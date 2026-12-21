@@ -23,7 +23,7 @@ import {
   memberContext,
   type TestContext,
 } from "../../helpers/auth.ts";
-import { ensurePersonalSpaceFor } from "../../../src/services/spaces.ts";
+import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 import { seedApiKey } from "../../helpers/seed.ts";
 
 const app = getTestApp();

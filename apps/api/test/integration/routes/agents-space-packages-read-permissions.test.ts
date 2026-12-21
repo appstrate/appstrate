@@ -80,7 +80,7 @@ describe("agent-config + space-package GET routes — read permission", () => {
       orgId: ctx.orgId,
       // HOMED here. The read routes resolve the agent by the placement rule
       // (home, offer, or system), so a row with neither is an orphan no space
-      // reads — the state `scripts/migration/0016` repairs, not a fixture.
+      // reads.
       homeSpaceId: ctx.defaultSpaceId,
       createdBy: ctx.user.id,
       draftManifest: {

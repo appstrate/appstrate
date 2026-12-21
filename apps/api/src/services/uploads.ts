@@ -387,32 +387,26 @@ interface UploadAccessContext {
 /**
  * Ownership gate: does `actor` match the principal recorded on the upload row?
  * A `user`/API-key upload records `createdBy`; an end-user upload records
- * `endUserId`. A row with NEITHER recorded has no owner to enforce, so it is
- * allowed — that shape is only reachable for rows written before end-user
- * attribution existed, and those drain within `UPLOAD_RETENTION_HOURS`. A
- * recorded owner that does not match the actor is rejected by the caller as a
- * 404 (indistinguishable from missing — same convention as the files ACL).
+ * `endUserId`. A row with neither (its user was deleted) belongs to nobody. An
+ * actor who is not the recorded owner is rejected by the caller as a 404
+ * (indistinguishable from missing — same convention as the files ACL).
  */
 function actorOwnsUpload(
   row: { createdBy: string | null; endUserId: string | null },
   actor: Actor,
 ): boolean {
-  if (row.createdBy === null && row.endUserId === null) return true; // unattributed row
   return actor.type === "user" ? row.createdBy === actor.id : row.endUserId === actor.id;
 }
 
 /**
  * SQL ownership predicate for the atomic consume claim: the acting principal
- * matches the row's recorded creator, OR the row is unattributed.
+ * matches the row's recorded creator.
  * Mirrors {@link actorOwnsUpload} in SQL so a non-owner NEVER wins the claim
  * (which would mark another member's upload consumed and let the rollback path
  * delete its bytes).
  */
 function ownershipClaimFilter(actor: Actor): SQL {
-  const unattributed = and(isNull(uploads.createdBy), isNull(uploads.endUserId));
-  const mine =
-    actor.type === "user" ? eq(uploads.createdBy, actor.id) : eq(uploads.endUserId, actor.id);
-  return or(mine, unattributed)!;
+  return actor.type === "user" ? eq(uploads.createdBy, actor.id) : eq(uploads.endUserId, actor.id);
 }
 
 /**

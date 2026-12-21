@@ -39,7 +39,7 @@
  * Scope: this resolver pins the agent's OWN definition (manifest + prompt) to
  * the selected version. It derives nothing: the readiness gate projects the
  * declared skills off the effective manifest itself. The transitive
- * skill closure that ships to the container is pinned separately, on the run
+ * skill closure of the run's bundle is pinned separately, on the run
  * hot path, by `RunPackageCatalog` — it resolves each
  * `dependencies.skills` entry against PUBLISHED versions honoring the manifest
  * pin, so a dependency's mutable draft never leaks into a run. Integration /
@@ -47,10 +47,10 @@
  * before the sidecar receives its spawn plan.
  */
 
-import { and, eq, exists, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
-import { packageDistTags, packages, packageVersions } from "@appstrate/db/schema";
+import { packageDistTags, packages } from "@appstrate/db/schema";
 import { ApiError, notFound } from "../lib/errors.ts";
 import {
   getLatestVersionInfo,
@@ -261,23 +261,7 @@ export async function selectorlessAgentManifest(
   return manifest!;
 }
 
-/** ON clause for the package's non-yanked `latest` dist-tag — at most one row per package. */
+/** ON clause for the package's `latest` dist-tag — at most one row per package. */
 export function latestTagJoin(packageIdColumn: AnyPgColumn) {
-  return and(
-    eq(packageDistTags.packageId, packageIdColumn),
-    eq(packageDistTags.tag, "latest"),
-    // A yanked target does not resolve as `latest` (`resolveVersionFromCatalog`).
-    exists(
-      db
-        .select({ one: sql`1` })
-        .from(packageVersions)
-        .where(
-          and(
-            eq(packageVersions.id, packageDistTags.versionId),
-            eq(packageVersions.packageId, packageIdColumn),
-            eq(packageVersions.yanked, false),
-          ),
-        ),
-    ),
-  );
+  return and(eq(packageDistTags.packageId, packageIdColumn), eq(packageDistTags.tag, "latest"));
 }

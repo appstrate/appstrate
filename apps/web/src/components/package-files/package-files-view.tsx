@@ -105,7 +105,7 @@ export function PackageFilesView({
   const activeFile = pickActiveEntry(visibleFiles, selectedPath, mainFile);
   const editedFile = editingPath ? entries?.find((file) => file.path === editingPath) : undefined;
 
-  const publishedVersions = versions?.filter((version) => !version.yanked) ?? [];
+  const publishedVersions = versions ?? [];
   const versionOptions = [
     { value: "draft", label: t("agents:detail.files.currentDraft") },
     ...publishedVersions.map((version) => ({

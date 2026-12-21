@@ -87,6 +87,13 @@ function sameOrigin(a: string, b: string): boolean {
 }
 
 /**
+ * An auto-provisioned auth takes no registered client (`assertClientAuth`, `oauth-clients.ts`):
+ * its manifest must first stop declaring a public one.
+ */
+const REGISTERED_CLIENT_REMEDY =
+  "declare token_endpoint_auth_method 'client_secret_post' or 'client_secret_basic' on this auth in the integration's manifest, then register an OAuth client";
+
+/**
  * No client could be provisioned for an auto-provisioned auth. `reason` is authored by the failing
  * step, remedy included; `status` is the authorization server's when it answered.
  */
@@ -294,7 +301,7 @@ export async function ensureIntegrationOAuthClient(
     throw provisioningFailed(
       packageId,
       authKey,
-      "the authorization server publishes no valid metadata (RFC 8414), so no client can be registered for it; register an OAuth client manually, or retry once it does",
+      `the authorization server publishes no valid metadata (RFC 8414), so no client can be registered with it; retry once it does, or ${REGISTERED_CLIENT_REMEDY}`,
     );
   }
 
@@ -545,10 +552,10 @@ async function registerAutoProvisionedClient(
 ): Promise<ResolvedOAuthConnect> {
   const { registrationEndpoint, issuer } = metadata;
   const redirectUri = integrationCallbackUrlFor(issuer);
-  // A server chosen per connection takes no manual client: the remedy is on its side.
+  // A server chosen per connection takes no registered client at all: the remedy is on its side.
   const manualRemedy = chosenPerConnection
     ? "a server chosen per connection must support it"
-    : "register an OAuth client manually for this integration";
+    : REGISTERED_CLIENT_REMEDY;
 
   if (!registrationEndpoint) {
     logger.warn("auto-DCR: no registration_endpoint discovered", {
@@ -563,11 +570,11 @@ async function registerAutoProvisionedClient(
         ? `${server} accepts client metadata documents but not dynamic client registration, and this instance presents no document: it takes a server that also advertises RFC 9207 iss (authorization_response_iss_parameter_supported), a public https APP_URL the server can fetch, and INTEGRATION_OAUTH_CIMD not set to 'off'; ${
             chosenPerConnection
               ? "meet those conditions to connect to it"
-              : "register an OAuth client manually, or meet those conditions"
+              : `meet those conditions, or ${REGISTERED_CLIENT_REMEDY}`
           }`
         : chosenPerConnection
           ? `${server} advertises neither client metadata documents nor dynamic client registration (RFC 7591), one of which a server chosen per connection requires`
-          : `${server} advertises neither client metadata documents nor dynamic client registration; register an OAuth client manually, or retry once the server advertises one of them`;
+          : `${server} advertises neither client metadata documents nor dynamic client registration; retry once it advertises one of them, or ${REGISTERED_CLIENT_REMEDY}`;
     throw provisioningFailed(packageId, authKey, message);
   }
 

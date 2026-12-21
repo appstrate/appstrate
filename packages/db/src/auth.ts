@@ -431,9 +431,9 @@ function formatFrom(override: SmtpOverride): string {
 // Flows driven by a `level=space` OIDC client must redirect through the
 // TENANT's Google/GitHub OAuth App, not the platform's — so the consent
 // screen shows the tenant's branding and audit/revocation happen on the
-// tenant's OAuth App. Only the client id and secret are overridden: the
-// space's stored `scopes` are not applied, and the provider's default scopes
-// are requested. Like SMTP, we can't
+// tenant's OAuth App. The override carries the client id and secret; the
+// space's stored `scopes` reach the outbound request as its `scopes`, which
+// Better Auth adds to the provider's defaults. Like SMTP, we can't
 // rebuild the BA singleton per request; instead the `socialProviders` entries
 // below expose `clientId` / `clientSecret` as **getters** that look up an
 // AsyncLocalStorage override before falling back to env. The OIDC module's
@@ -628,7 +628,10 @@ async function sendAuthMail(
 }
 
 /** The language of the account, found by id, else by address; French when there is none. */
-async function accountLocale(userId: string | undefined, email: string): Promise<SupportedLocale> {
+export async function accountLocale(
+  userId: string | undefined,
+  email: string,
+): Promise<SupportedLocale> {
   const [row] = await db
     .select({ language: profiles.language })
     .from(profiles)

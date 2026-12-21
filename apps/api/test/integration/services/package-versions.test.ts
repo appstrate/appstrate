@@ -238,31 +238,6 @@ describe("package-versions service", () => {
       const versions = await listPackageVersions(pkg.id);
       expect(versions).toHaveLength(0);
     });
-
-    it("includes yanked flag in results", async () => {
-      const pkg = await seedPackage({ orgId, id: `@${orgSlug}/yank-list` });
-
-      await createPackageVersion({
-        packageId: pkg.id,
-        version: "1.0.0",
-        integrity: "sha256-abc",
-        artifactSize: 1024,
-        manifest: { name: pkg.id, version: "1.0.0", type: "agent" },
-        createdBy: userId,
-      });
-
-      const before = await listPackageVersions(pkg.id);
-      expect(before[0]!.yanked).toBe(false);
-
-      // Directly mark as yanked via DB (yankVersion was removed — no route exposes it)
-      await db
-        .update(packageVersions)
-        .set({ yanked: true })
-        .where(and(eq(packageVersions.packageId, pkg.id), eq(packageVersions.version, "1.0.0")));
-
-      const after = await listPackageVersions(pkg.id);
-      expect(after[0]!.yanked).toBe(true);
-    });
   });
 
   // ── getLatestVersionId ────────────────────────────────────

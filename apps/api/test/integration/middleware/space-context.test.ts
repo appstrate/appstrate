@@ -31,8 +31,8 @@ import { prefixedId } from "@appstrate/db/ids";
 
 const app = getTestApp();
 
-/** A retired-prefix id whose UUID half is perfectly well-formed. */
-const WRONG_PREFIX_ID = "app_2f1c6d84-9a52-4f2b-b1a7-0c9d3e5f7a10";
+/** Another resource's prefix on a well-formed UUID. */
+const WRONG_PREFIX_ID = "org_2f1c6d84-9a52-4f2b-b1a7-0c9d3e5f7a10";
 
 /**
  * `spc_`-prefixed ids the strict regex rejects and `/^spc_.+/` would accept.
@@ -70,9 +70,6 @@ describe("space-context middleware — X-Space-Id shape", () => {
     expect(body.code).toBe("invalid_request");
     expect(body.param).toBe("space_id");
     expect(body.detail).toContain("Malformed");
-    // No rename, no migration: the platform does not recognise `app_` at all.
-    expect(body.detail).not.toContain("retired");
-    expect(body.detail).not.toContain("migration");
   });
 
   for (const id of MALFORMED_SPC_IDS) {
@@ -86,8 +83,6 @@ describe("space-context middleware — X-Space-Id shape", () => {
       expect(body.code).toBe("invalid_request");
       expect(body.detail).toContain("Malformed space id");
       expect(body.detail).toContain("canonical UUID");
-      // Not the migration diagnostic — the prefix is current, the id is junk.
-      expect(body.detail).not.toContain("retired");
     });
   }
 

@@ -96,8 +96,8 @@ const rawModelSchema = z.object({
    * Model-alias flag (LLM-gateway alias pattern). When true, the entry's `id`
    * is a public alias and the real binding (`modelId`, `apiShape`, `baseUrl`,
    * `apiKey`, `providerId`) is hidden from user-facing surfaces: the list
-   * projection strips it, the sidecar rewrites the `model` field in both
-   * directions, and the agent container only ever sees the alias. The real id
+   * projection strips it, the llm-proxy rewrites the `model` field in both
+   * directions, and the run loop is only ever given the alias. The real id
    * stays server-side (resolution + private `llm_usage` ledger).
    */
   aliased: z.boolean().optional(),

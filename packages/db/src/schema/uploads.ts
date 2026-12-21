@@ -31,7 +31,10 @@ export const uploads = pgTable(
     spaceId: text("space_id")
       .notNull()
       .references(() => spaces.id, { onDelete: "cascade" }),
-    /** Better Auth user who requested the upload (null = end-user / unattributed). */
+    /**
+     * Better Auth user who requested the upload; null when {@link uploads.endUserId} is set, or
+     * once that user is deleted, and then nobody can claim the upload.
+     */
     createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
     /**
      * End-user who requested the upload (null = dashboard-user context). Records
@@ -91,7 +94,7 @@ export const uploads = pgTable(
     index("idx_uploads_end_user")
       .on(table.endUserId)
       .where(sql`${table.endUserId} IS NOT NULL`),
-    // Partial (`IS NOT NULL`): end-user / unattributed uploads stay out.
+    // Partial (`IS NOT NULL`): end-user uploads stay out.
     index("idx_uploads_created_by")
       .on(table.createdBy)
       .where(sql`${table.createdBy} IS NOT NULL`),

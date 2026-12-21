@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { PackageVersionInfoResponse } from "@appstrate/shared-types";
-import { eq, and, desc, count, inArray, sql } from "drizzle-orm";
+import { eq, and, desc, count, inArray, ne, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { packages, packageVersions, packageDistTags } from "@appstrate/db/schema";
 import { logger } from "../lib/logger.ts";
@@ -83,7 +83,7 @@ interface CreateVersionParams {
   uploadZip?: () => Promise<void>;
 }
 
-/** Forward-only decision for `version` (yanked versions count: a duplicate stays one). */
+/** Forward-only decision for `version`. */
 async function planVersionCreation(executor: DbOrTx, packageId: string, version: string) {
   const allExisting = await executor
     .select({ version: packageVersions.version })
@@ -232,7 +232,6 @@ export async function listPackageVersions(packageId: string) {
       version: packageVersions.version,
       integrity: packageVersions.integrity,
       artifact_size: packageVersions.artifactSize,
-      yanked: packageVersions.yanked,
       created_by: packageVersions.createdBy,
       createdAt: packageVersions.createdAt,
     })
@@ -315,11 +314,7 @@ async function resolveVersion(
   executor: DbOrTx = db,
 ): Promise<number | null> {
   const allVersions: CatalogVersion[] = await executor
-    .select({
-      id: packageVersions.id,
-      version: packageVersions.version,
-      yanked: packageVersions.yanked,
-    })
+    .select({ id: packageVersions.id, version: packageVersions.version })
     .from(packageVersions)
     .where(eq(packageVersions.packageId, packageId));
 
@@ -340,7 +335,6 @@ export async function getVersionForDownload(
   version: string;
   integrity: string;
   artifactSize: number;
-  yanked: boolean;
 } | null> {
   const versionId = await resolveVersion(packageId, versionSpec);
   if (!versionId) return null;
@@ -351,7 +345,6 @@ export async function getVersionForDownload(
       version: packageVersions.version,
       integrity: packageVersions.integrity,
       artifactSize: packageVersions.artifactSize,
-      yanked: packageVersions.yanked,
     })
     .from(packageVersions)
     .where(eq(packageVersions.id, versionId))
@@ -369,8 +362,6 @@ export interface VersionDetail {
   version: string;
   manifest: Record<string, unknown>;
   content: Record<string, Uint8Array> | null;
-  yanked: boolean;
-  yankedReason: string | null;
   integrity: string;
   artifactSize: number;
   createdAt: string | null;
@@ -406,8 +397,6 @@ export async function getVersionRow(
       manifest: packageVersions.manifest,
       integrity: packageVersions.integrity,
       artifactSize: packageVersions.artifactSize,
-      yanked: packageVersions.yanked,
-      yankedReason: packageVersions.yankedReason,
       createdAt: packageVersions.createdAt,
     })
     .from(packageVersions)
@@ -419,8 +408,6 @@ export async function getVersionRow(
     id: row.id,
     version: row.version,
     manifest: asRecord(row.manifest),
-    yanked: row.yanked,
-    yankedReason: row.yankedReason,
     integrity: row.integrity,
     artifactSize: row.artifactSize,
     createdAt: toISO(row.createdAt),
@@ -583,10 +570,6 @@ export async function getVersionCount(packageId: string): Promise<number> {
 }
 
 // ─────────────────────────────────────────────
-// Yank
-// ─────────────────────────────────────────────
-
-// ─────────────────────────────────────────────
 // Delete version
 // ─────────────────────────────────────────────
 
@@ -617,14 +600,11 @@ export async function deletePackageVersion(
       .where(and(eq(packageDistTags.packageId, packageId), eq(packageDistTags.versionId, row.id)));
 
     if (affectedTags.length > 0) {
-      // Candidates = all non-yanked versions EXCEPT the one being deleted
       const candidates = await tx
         .select({ id: packageVersions.id, version: packageVersions.version })
         .from(packageVersions)
-        .where(and(eq(packageVersions.packageId, packageId), eq(packageVersions.yanked, false)));
-
-      const filteredCandidates = candidates.filter((c) => c.id !== row.id);
-      const instructions = planTagReassignment(affectedTags, filteredCandidates);
+        .where(and(eq(packageVersions.packageId, packageId), ne(packageVersions.id, row.id)));
+      const instructions = planTagReassignment(affectedTags, candidates);
 
       for (const instr of instructions) {
         if (instr.action === "reassign") {
@@ -1020,8 +1000,7 @@ export async function finalizeDraftPublication(params: {
  * rows (the derived index — a per-version projection of `manifest.dependencies`,
  * direct deps only; {@link detectCycle} walks the graph transitively by calling
  * this resolver per node). Used at publish time to reject cycles before
- * persistence. The graph is a conservative snapshot — yanked versions are
- * excluded by {@link getLatestVersionId}'s preference for "latest" dist-tag.
+ * persistence.
  */
 async function resolvePublishedDeps(scope: string, name: string): Promise<DepEntry[]> {
   const packageId = `${scope}/${name}`;
