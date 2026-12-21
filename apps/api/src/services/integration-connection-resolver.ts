@@ -560,11 +560,14 @@ function resolveOne(args: ResolveOneArgs): ResolveOneResult {
     return bindSet(args, membersOf(own, { source: "fallback_auto" }));
   }
   if (own.length > 0) {
-    return errorOf(args, {
-      code: "must_choose_connection",
-      message: `Integration '${args.integrationId}' needs a connection choice — pick one.`,
-      candidateConnections: rankedCandidates(args, serving),
-    });
+    return errorOf(
+      args,
+      mustChoose(
+        args,
+        serving,
+        `Integration '${args.integrationId}' needs a connection choice — pick one.`,
+      ),
+    );
   }
   const gap = nothingOwnServes(args, serving);
   if (servedWithoutConnection(args)) {
@@ -695,19 +698,29 @@ function unavailableIn(
   };
 }
 
-/** `serving` as a `must_choose_connection` item lists it: readiness's `candidates[]` order. */
-function rankedCandidates(args: ResolveOneArgs, serving: ConnectionRow[]): ConnectionCandidate[] {
-  return rankByLeastPrivilege(args, serving).map(({ row, missingScopes }) =>
-    candidateOf(args, row, missingScopes),
+/** Ends a `must_choose_connection` message whose list holds a candidate the refusal would answer. */
+export const REFUSED_CANDIDATE_NOTE =
+  " This integration refuses broader connections (setting refuse_broader_connections): do not pick a candidate with non-empty extra_scopes.";
+
+/** The open choice over `serving`, listed in readiness's `candidates[]` order. */
+function mustChoose(args: ResolveOneArgs, serving: ConnectionRow[], message: string) {
+  const candidates = rankByLeastPrivilege(args, serving).map(
+    ({ row, missingScopes, extraScopes }) => candidateOf(args, row, missingScopes, extraScopes),
   );
+  const refused = args.refusesBroader && candidates.some((c) => c.extraScopes.length > 0);
+  return {
+    code: "must_choose_connection" as const,
+    candidateConnections: candidates,
+    message: refused ? message + REFUSED_CANDIDATE_NOTE : message,
+  };
 }
 
 type ScopeSelection = Pick<ResolveOneArgs, "manifest" | "agentTools" | "agentScopes">;
 type ScopedRow = Pick<ConnectionRow, "authKey" | "scopesGranted" | "needsReconnection">;
 
 /**
- * `rows` least privilege first, each with its fit and the scopes the selection misses on it and
- * those it does not ask for ({@link excessScopesOf}).
+ * `rows` least privilege first, each with its fit, the scopes the selection misses on it and, on a
+ * `broader` row only, those it does not ask for ({@link excessScopesOf}).
  * Ordered by fit (`CONNECTION_SCOPE_FITS`), then what the agent misses, what the row grants
  * beyond the agent's scopes and the auth's `required_scopes`, what it misses of those, breadth,
  * then health: a narrow row (dead, or short of a newer required scope) stays ahead of a broader one. Ties keep
@@ -717,7 +730,7 @@ type ScopedRow = Pick<ConnectionRow, "authKey" | "scopesGranted" | "needsReconne
 export function rankByLeastPrivilege<T extends ScopedRow>(
   selection: ScopeSelection,
   rows: readonly T[],
-): { row: T; scopeFit: ConnectionScopeFit; missingScopes: string[]; excessScopes: string[] }[] {
+): { row: T; scopeFit: ConnectionScopeFit; missingScopes: string[]; extraScopes: string[] }[] {
   const { manifest } = selection;
   const standings = rows.map((row) => {
     const { authKey } = row;
@@ -746,7 +759,8 @@ export function rankByLeastPrivilege<T extends ScopedRow>(
       declared.length,
       Number(row.needsReconnection),
     ];
-    return { row, scopeFit, missingScopes, excessScopes, order };
+    const extraScopes = scopeFit === "broader" ? excessScopes : [];
+    return { row, scopeFit, missingScopes, extraScopes, order };
   });
   standings.sort((a, b) => {
     const at = a.order.findIndex((key, i) => key !== b.order[i]);
@@ -869,11 +883,11 @@ function nothingOwnServes(args: ResolveOneArgs, serving: ConnectionRow[]): Gap {
     return authKeyMismatch(args, requiredAuthKey, args.availableAuthKeys);
   }
   if (serving.length > 0) {
-    return {
-      code: "must_choose_connection",
-      candidateConnections: rankedCandidates(args, serving),
-      message: `Integration '${args.integrationId}' has only connections shared by other members — choose one explicitly (member pin or run override), or connect your own`,
-    };
+    return mustChoose(
+      args,
+      serving,
+      `Integration '${args.integrationId}' has only connections shared by other members — choose one explicitly (member pin or run override), or connect your own.`,
+    );
   }
   return {
     code: "not_connected",
@@ -988,7 +1002,7 @@ export function actorIdentityOf(actor: Actor): ActorIdentity {
   };
 }
 
-/** A candidate row as the 409 carries it; `missingScopes` is the selection's gap on it. */
+/** A candidate row as the 409 carries it, with the selection's gap and excess on it. */
 export function candidateOf(
   actor: ActorIdentity,
   conn: Pick<
@@ -996,6 +1010,7 @@ export function candidateOf(
     "id" | "label" | "accountId" | "needsReconnection" | "userId" | "endUserId" | "scopesGranted"
   >,
   missingScopes: string[],
+  extraScopes: string[],
 ): ConnectionCandidate {
   return {
     id: conn.id,
@@ -1005,6 +1020,7 @@ export function candidateOf(
     needsReconnection: conn.needsReconnection,
     scopesGranted: conn.scopesGranted,
     missingScopes,
+    extraScopes,
   };
 }
 
@@ -1402,6 +1418,7 @@ export function translateResolutionError(e: ResolutionItem): ResolutionFieldErro
             needs_reconnection: c.needsReconnection,
             scopes_granted: c.scopesGranted,
             missing_scopes: c.missingScopes,
+            extra_scopes: c.extraScopes,
           })),
         }
       : {}),

@@ -145,7 +145,9 @@ function ScheduleCandidatePicker({
   const { data: detail } = useIntegrationDetail(choice.integrationId);
   const refuses = !!detail && refusesBroaderConnections(detail);
   // One already picked stays listed, so it can be unticked.
-  const offered = choice.candidates.filter((c) => !(refuses && c.broader) || picked.includes(c.id));
+  const offered = choice.candidates.filter(
+    (c) => !(refuses && c.extra_scopes.length > 0) || picked.includes(c.id),
+  );
   const labels = {
     sharedByOther: t("schedule.connectionOverrides.sharedByOther"),
     needsReconnection: t("schedule.connectionOverrides.needsReconnection"),

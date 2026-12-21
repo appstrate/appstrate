@@ -501,6 +501,7 @@ export const schemas = {
             "needs_reconnection",
             "scopes_granted",
             "missing_scopes",
+            "extra_scopes",
           ],
           properties: {
             id: { type: "string" },
@@ -533,6 +534,12 @@ export const schemas = {
               items: { type: "string" },
               description:
                 "Scopes the agent's selected tools require that the connection lacks; empty when it covers them. A run naming a candidate with a non-empty list fails with `insufficient_scopes`. Always empty on the credential proxy, which selects no tool.",
+            },
+            extra_scopes: {
+              type: "array",
+              items: { type: "string" },
+              description:
+                "Catalog scopes the connection grants beyond the agent's selection, as readiness `candidates[].extra_scopes`; empty when none, when it also misses some, or when breadth is unjudged. Where the integration has `refuse_broader_connections`, a run naming a candidate with a non-empty list fails with `excess_scopes`, and `message` says so. Always empty on the credential proxy, which never refuses one.",
             },
           },
         },

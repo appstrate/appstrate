@@ -954,14 +954,14 @@ async function resolveAgentIntegrationPick(args: {
         row,
         scopeFit: "unjudged" as const,
         missingScopes: [],
-        excessScopes: [],
+        extraScopes: [],
       }));
   const candidates: IntegrationCandidate[] = ranked.map(
-    ({ row, scopeFit, missingScopes, excessScopes }) => ({
+    ({ row, scopeFit, missingScopes, extraScopes }) => ({
       ...row.c,
       missing_scopes: missingScopes,
       scope_fit: scopeFit,
-      extra_scopes: scopeFit === "broader" ? excessScopes : [],
+      extra_scopes: extraScopes,
       is_own:
         actor.type === "user"
           ? row.c.owner_user_id === actor.id

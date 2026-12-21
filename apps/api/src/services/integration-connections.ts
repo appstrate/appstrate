@@ -504,7 +504,7 @@ export async function selectConnection(
   let named = namedConnectionId?.toLowerCase() ?? null;
   const identity = actorIdentityOf(context.actor);
   const candidatesOf = (set: readonly SelectableRow[]) =>
-    set.map((r) => candidateOf(identity, r, []));
+    set.map((r) => candidateOf(identity, r, [], []));
   const { run, reach } = context;
   const param = connectionParam(context.naming);
   let rows: SelectableRow[];

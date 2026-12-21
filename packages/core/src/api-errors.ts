@@ -59,8 +59,8 @@ export interface ResolutionFieldError extends ValidationFieldError {
   /**
    * `must_choose_connection` — the connections the caller may pick from, each
    * carrying the fields that tell them apart (`label`, `account_id`,
-   * `owned_by_actor`, `scopes_granted`, `missing_scopes`) and `needs_reconnection` — a dead one
-   * is listed but must be reconnected before a run can use it. Pick some and send their `id`s back
+   * `owned_by_actor`, `scopes_granted`, `missing_scopes`, `extra_scopes`) and
+   * `needs_reconnection` — a dead one is listed but must be reconnected before a run can use it. Pick some and send their `id`s back
    * in the request's `connection_overrides` map. Ids alone would force a second
    * round-trip through the connection list before the caller could choose.
    * On the credential proxy the candidates are the `X-Run-Id` run's bound set
@@ -75,6 +75,7 @@ export interface ResolutionFieldError extends ValidationFieldError {
     needs_reconnection: boolean;
     scopes_granted: string[];
     missing_scopes: string[];
+    extra_scopes: string[];
   }[];
   /** `needs_reconnection`: the affected row, which a replacement remedy must rebind; `insufficient_scopes` / `excess_scopes`: the refused row; `auth_serves_no_selected_tool`: the member to remove. */
   connection_id?: string;

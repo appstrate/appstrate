@@ -14,6 +14,7 @@ import { collectAgentReadiness } from "./agent-readiness.ts";
 import {
   launchOverrideLayer,
   missingIntegrationConnection,
+  REFUSED_CANDIDATE_NOTE,
   resolveConnectionsForRun,
   sandboxMissingFor,
   toLaunchOverrides,
@@ -243,7 +244,9 @@ export async function assertScheduleConnectionsChosen(params: {
             e.code === "must_choose_connection"
               ? {
                   ...e,
-                  message: `Integration '${e.integrationId}' needs a connection choice for the schedule's end-user actor — name one of the candidates in connection_overrides.`,
+                  message:
+                    `Integration '${e.integrationId}' needs a connection choice for the schedule's end-user actor — name one of the candidates in connection_overrides.` +
+                    (e.message.endsWith(REFUSED_CANDIDATE_NOTE) ? REFUSED_CANDIDATE_NOTE : ""),
                 }
               : e,
           ),

@@ -2400,6 +2400,8 @@ export interface ConnectionCandidate {
   scopesGranted: string[];
   /** Scopes the agent's selection requires that the row lacks. */
   missingScopes: string[];
+  /** Scopes it grants beyond the agent's selection; empty on a row missing some, or unjudged. */
+  extraScopes: string[];
 }
 
 /** One unresolved integration plus structured detail. */

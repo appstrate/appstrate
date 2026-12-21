@@ -13,6 +13,7 @@ import {
   integrationConnections,
   orgPackageSettings,
   runs,
+  schedules,
   spacePackages,
 } from "@appstrate/db/schema";
 import { encryptCredentialEnvelope } from "@appstrate/connect";
@@ -24,7 +25,7 @@ import {
   orgOnlyHeaders,
   type TestContext,
 } from "../../helpers/auth.ts";
-import { seedPackage, seedPublishedVersion, seedSchedule } from "../../helpers/seed.ts";
+import { seedEndUser, seedPackage, seedPublishedVersion } from "../../helpers/seed.ts";
 import { localIntegrationManifest } from "../../helpers/integration-manifests.ts";
 import {
   inlineAgentManifest,
@@ -102,14 +103,14 @@ beforeEach(async () => {
   });
 });
 
-async function connect(scopesGranted: string[]): Promise<string> {
+async function connect(scopesGranted: string[], accountId = "me@example.com"): Promise<string> {
   const [row] = await db
     .insert(integrationConnections)
     .values({
       integrationId: INTEGRATION,
       authKey: "primary",
-      accountId: "me@example.com",
-      label: "Mine",
+      accountId,
+      label: accountId,
       orgId: ctx.orgId,
       spaceId: ctx.defaultSpaceId,
       userId: ctx.user.id,
@@ -236,22 +237,69 @@ describe("the space's refusal", () => {
     ]);
   });
 
-  it("accepts a schedule's write and fails its fire, keeping it armed", async () => {
-    await connect(["read", "write"]);
+  it("lists both of two own connections, naming the refused one's extra scopes", async () => {
+    const narrow = await connect(["read"]);
+    const broad = await connect(["read", "write"], "other@example.com");
     await setSpace({ refuse_broader_connections: true });
-    const schedule = await seedSchedule({
-      packageId: AGENT,
-      orgId: ctx.orgId,
-      spaceId: ctx.defaultSpaceId,
-      userId: ctx.user.id,
-      enabled: true,
+
+    const error = await expectExcess(await send("POST", `/api/agents/${AGENT}/run`, {}));
+    expect(error).toMatchObject({
+      code: "must_choose_connection",
+      candidate_connections: [
+        { id: narrow, extra_scopes: [] },
+        { id: broad, extra_scopes: ["write"] },
+      ],
     });
+    expect(error.message).toContain("refuse_broader_connections");
+  });
 
-    await triggerScheduledRun(schedule.id);
+  // As `insufficient_scopes`: the verdict is the fire's, not the schedule's own choice.
+  it("accepts a schedule's write and fails its fire, keeping it armed", async () => {
+    const connectionId = await connect(["read", "write"]);
+    await setSpace({ refuse_broader_connections: true });
+    const create = (body: Record<string, unknown> = {}) =>
+      send("POST", `/api/agents/${AGENT}/schedules`, { cron_expression: "0 9 * * *", ...body });
 
-    const [run] = await db.select().from(runs).where(eq(runs.scheduleId, schedule.id));
+    const open = await expectExcess(await create());
+    expect(open).toMatchObject({
+      code: "must_choose_connection",
+      candidate_connections: [{ id: connectionId, extra_scopes: ["write"] }],
+    });
+    const res = await create({ connection_overrides: { [INTEGRATION]: [connectionId] } });
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+
+    await triggerScheduledRun(id);
+
+    const [run] = await db.select().from(runs).where(eq(runs.scheduleId, id));
     expect(run!.status).toBe("failed");
     expect(run!.error).toContain("refuse_broader_connections");
+    const [schedule] = await db.select().from(schedules).where(eq(schedules.id, id));
+    expect(schedule).toMatchObject({ enabled: true, disabledReason: null });
+  });
+
+  it("keeps saying it in an end user's schedule refusal", async () => {
+    const { id: endUserId } = await seedEndUser({
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      externalId: "eu",
+    });
+    const connectionId = await connect(["read", "write"]);
+    await db
+      .update(integrationConnections)
+      .set({ userId: null, endUserId })
+      .where(eq(integrationConnections.id, connectionId));
+    await setSpace({ refuse_broader_connections: true });
+
+    const error = await expectExcess(
+      await send("POST", `/api/agents/${AGENT}/schedules`, {
+        cron_expression: "0 9 * * *",
+        actor: { endUserId },
+      }),
+    );
+    expect(error.code).toBe("must_choose_connection");
+    expect(error.message).toContain("end-user actor");
+    expect(error.message).toContain("refuse_broader_connections");
   });
 });
 

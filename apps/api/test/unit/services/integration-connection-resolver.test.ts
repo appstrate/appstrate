@@ -673,6 +673,7 @@ describe("resolveConnections — fallback (cascade layer 6)", () => {
         needsReconnection: false,
         scopesGranted: [],
         missingScopes: [],
+        extraScopes: [],
       },
     ]);
   });
@@ -698,6 +699,7 @@ describe("resolveConnections — fallback (cascade layer 6)", () => {
         needsReconnection: false,
         scopesGranted: [],
         missingScopes: [],
+        extraScopes: [],
       },
     ]);
   });
@@ -738,6 +740,7 @@ describe("resolveConnections — fallback (cascade layer 6)", () => {
         needsReconnection: false,
         scopesGranted: [],
         missingScopes: [],
+        extraScopes: [],
       },
       {
         id: theirsLive.id,
@@ -747,6 +750,7 @@ describe("resolveConnections — fallback (cascade layer 6)", () => {
         needsReconnection: false,
         scopesGranted: [],
         missingScopes: [],
+        extraScopes: [],
       },
       {
         id: mineDead.id,
@@ -756,6 +760,7 @@ describe("resolveConnections — fallback (cascade layer 6)", () => {
         needsReconnection: true,
         scopesGranted: [],
         missingScopes: [],
+        extraScopes: [],
       },
       {
         id: theirsDead.id,
@@ -765,6 +770,7 @@ describe("resolveConnections — fallback (cascade layer 6)", () => {
         needsReconnection: true,
         scopesGranted: [],
         missingScopes: [],
+        extraScopes: [],
       },
     ]);
     // …and the snake_case projection the 409 envelope carries.
@@ -1174,7 +1180,7 @@ describe("rankByLeastPrivilege", () => {
         { manifest: withEmail, agentTools: [], agentScopes: [READ] },
         [conn({ scopesGranted: ["openid", "email", READ] })],
       );
-      expect(ranked).toMatchObject({ scopeFit: "exact", excessScopes: [] });
+      expect(ranked).toMatchObject({ scopeFit: "exact", extraScopes: [] });
     });
 
     it("passes no breadth judgement off oauth2, or on an oauth2 auth with no catalog", () => {
@@ -1311,6 +1317,7 @@ describe("resolveConnections — must_choose candidates carry their scopes", () 
         needs_reconnection: false,
         scopes_granted: ["read", "write"],
         missing_scopes: [],
+        extra_scopes: [],
       },
       {
         id: narrow.id,
@@ -1320,6 +1327,7 @@ describe("resolveConnections — must_choose candidates carry their scopes", () 
         needs_reconnection: false,
         scopes_granted: ["read"],
         missing_scopes: ["write"],
+        extra_scopes: [],
       },
     ]);
   });
@@ -3773,6 +3781,30 @@ describe("resolveConnections — an integration refusing broader connections", (
     expect(result.errors.map((e) => [e.code, e.connectionId, e.remedy])).toEqual([
       ["excess_scopes", broad.id, "rebind_by_admin"],
     ]);
+  });
+
+  it("lists a broader candidate with its extra scopes, saying it is refused only when it is", () => {
+    const narrow = conn({ id: "conn_narrow", scopesGranted: ["read"] });
+    const broad = conn({ id: "conn_broad", scopesGranted: ["read", "write"] });
+    const choose = (input: Partial<Parameters<typeof resolveConnections>[0]>) =>
+      translateResolutionError(
+        run([], { accessibleConnections: [broad, narrow], ...input }).errors[0]!,
+      );
+
+    const refused = choose({});
+    expect(refused.code).toBe("must_choose_connection");
+    expect(refused.candidate_connections).toMatchObject([
+      { id: "conn_narrow", extra_scopes: [] },
+      { id: "conn_broad", extra_scopes: ["write"] },
+    ]);
+    expect(refused.message).toContain("refuse_broader_connections");
+
+    const allowed = choose({ refusesBroader: undefined });
+    expect(allowed.candidate_connections).toEqual(refused.candidate_connections);
+    expect(allowed.message).not.toContain("refuse_broader_connections");
+
+    const fitting = choose({ accessibleConnections: [narrow, conn({ scopesGranted: ["read"] })] });
+    expect(fitting.message).not.toContain("refuse_broader_connections");
   });
 
   it("changes nothing when off, the default", () => {
