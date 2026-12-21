@@ -266,3 +266,58 @@ describe("a run the reply launched", () => {
     expect(html).not.toContain("data-run-id=");
   });
 });
+
+describe("the footer of replies in a row", () => {
+  const OPUS = { model_label: "Opus", connection_label: "Team key" };
+  const reply = (id: string, model?: Record<string, unknown>) => [
+    assistantEntry(`e_${id}`, `Réponse ${id}.`),
+    turnEndEntry(`e_end_${id}`, model),
+  ];
+  const wake = (id: string) => stepEntry(`e_wake_${id}`, "reprompt", { reason: "runs_ended" });
+  const named = (html: string) => count(html, 'class="sr-only">model.answeredBy');
+
+  it("is the last one's only while the model stays the same", () => {
+    const html = render([...reply("a", OPUS), wake("b"), ...reply("b", OPUS)]);
+    expect(named(html)).toBe(1);
+    expect(html.lastIndexOf("model.answeredBy")).toBeGreaterThan(html.indexOf("Réponse b."));
+    // The user's own message and the last reply.
+    expect(count(html, 'aria-label="common:btn.copy"')).toBe(2);
+    expect(count(html, "py-2 pb-0")).toBe(1);
+  });
+
+  it("stays where the model or its connection changes", () => {
+    for (const other of [
+      { ...OPUS, model_label: "Sonnet" },
+      { ...OPUS, connection_label: "Other key" },
+    ]) {
+      const html = render([...reply("a", OPUS), wake("b"), ...reply("b", other)]);
+      expect(named(html)).toBe(2);
+      expect(html).not.toContain("pb-0");
+    }
+  });
+
+  it("stays above a user's message", () => {
+    const html = render([...reply("a", OPUS), userEntry("e_u2", "Et ?"), ...reply("b", OPUS)]);
+    expect(named(html)).toBe(2);
+    expect(html).not.toContain("pb-0");
+  });
+
+  it("leaves as the next turn starts, before that turn names its model", () => {
+    const html = render([...reply("a", OPUS), wake("b")], { running: true });
+    expect(html).not.toContain("model.answeredBy");
+    expect(count(html, "py-2 pb-0")).toBe(1);
+  });
+
+  it("stays above a notice naming no model, and a failed turn keeps its alert without it", () => {
+    const notice = render([...reply("a", OPUS), assistantEntry("e_n", "Réponse n.")]);
+    expect(named(notice)).toBe(1);
+    const failed = render([
+      ...reply("a", { ...OPUS, finish_reason: "error", error_category: "rate_limited" }),
+      wake("b"),
+      ...reply("b", OPUS),
+    ]);
+    expect(failed).toContain("turn.error.rateLimited");
+    expect(failed).not.toContain("model.failedWith");
+    expect(named(failed)).toBe(1);
+  });
+});

@@ -63,6 +63,7 @@ import { draftCrossesThreshold, estimateDraftTokens } from "./model-fit.ts";
 import { ConversationContextProvider, useConversationContext } from "./use-conversation-context.ts";
 import { useModelPicker } from "./model-picker.ts";
 import {
+  sameModelContinues,
   turnModelId,
   turnConnectionLabel,
   turnModelLabel,
@@ -825,7 +826,7 @@ export function UserMessage() {
 // branches that aren't persisted — corrupting history on reload — so they're
 // intentionally absent.
 
-/** Always shown, not on hover, so a mid-conversation model switch is visible. */
+/** Shown without hover, on the last reply of a chain, so a mid-conversation model switch is visible. */
 function TurnModelBadge() {
   const { t } = useChatHost();
   // A plain string selector — never a derived object. See `turn-error-state.ts`.
@@ -925,24 +926,35 @@ export function MessageError() {
 }
 
 function AssistantMessage() {
+  // A plain boolean from the selector, never a derived object. See `turn-error-state.ts`.
+  const continued = useAuiState((s) =>
+    sameModelContinues(s.message, s.thread.messages[s.message.index + 1]),
+  );
   return (
-    <MessagePrimitive.Root className="group flex w-full max-w-(--thread-max-width) flex-col py-2">
+    <MessagePrimitive.Root
+      className={cn(
+        "group flex w-full max-w-(--thread-max-width) flex-col py-2",
+        continued && "pb-0",
+      )}
+    >
       <div className={ASSISTANT_MESSAGE_CLASS}>
         <ChatReply />
         <MessageError />
       </div>
-      <div className={ACTION_ROW_CLASS}>
-        <TurnModelBadge />
-        {/* Space permanently reserved (fixed h-7 wrapper) and the bar ALWAYS
-            mounted, revealed by opacity only. `hideWhenRunning`/`autohide`
-            would unmount it and collapse every assistant message by the bar's
-            height at each inference start/finish — the whole transcript would
-            visibly jump. Copy stays usable mid-stream (copies the current
-            snapshot), which is the seamless behavior we want. */}
-        <ActionBarPrimitive.Root className={ACTION_BAR_CLASS}>
-          <CopyMessageButton />
-        </ActionBarPrimitive.Root>
-      </div>
+      {continued ? null : (
+        <div className={ACTION_ROW_CLASS}>
+          <TurnModelBadge />
+          {/* Space reserved (fixed h-7 wrapper) and the bar mounted for as long as the
+              reply ends its chain, revealed by opacity only. `hideWhenRunning`/`autohide`
+              would unmount it and collapse every assistant message by the bar's
+              height at each inference start/finish — the whole transcript would
+              visibly jump. Copy stays usable mid-stream (copies the current
+              snapshot), which is the seamless behavior we want. */}
+          <ActionBarPrimitive.Root className={ACTION_BAR_CLASS}>
+            <CopyMessageButton />
+          </ActionBarPrimitive.Root>
+        </div>
+      )}
     </MessagePrimitive.Root>
   );
 }
