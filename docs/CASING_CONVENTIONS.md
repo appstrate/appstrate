@@ -309,7 +309,7 @@ The runner→platform ingestion routes (`/api/runs/{id}/events*`) carry this voc
 | `CompactionJobData` (`retentionDays`)                     | `apps/api/src/services/inline-compaction.ts`                      |
 | `LlmUsageRetryJob` (`entry: LlmUsageEntry`, `onConflict`) | `apps/api/src/services/llm-usage-retry.ts`, `llm-usage-ledger.ts` |
 
-The credential refresh scan, the pairing cleanup and the personal-space sweeper queues carry an empty payload.
+The credential refresh scan, the pairing cleanup, the personal-space sweeper and the call journal retention queues carry an empty payload.
 
 #### Carve-out 4l — Logger fields (pino convention)
 

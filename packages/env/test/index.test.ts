@@ -22,6 +22,7 @@ const TRACKED = [
   "APP_VERSION",
   "FILE_MAX_BYTES",
   "FILE_RETENTION_DAYS",
+  "CONNECTION_CALLS_RETENTION_DAYS",
   "RUN_MAX_FILES",
   "WORKSPACE_MAX_FILES_BYTES",
   "EGRESS_ALLOW_INTERNAL_HOSTS",
@@ -753,6 +754,39 @@ describe("run-loop knobs and signature policy defaults", () => {
   it("fails boot on an invalid TOOL_RESULT_BYTE_LIMIT", () => {
     process.env.TOOL_RESULT_BYTE_LIMIT = "12.5";
     expect(() => getEnv()).toThrow(/TOOL_RESULT_BYTE_LIMIT/);
+  });
+});
+
+describe("CONNECTION_CALLS_RETENTION_DAYS", () => {
+  let s: Snap;
+
+  beforeEach(() => {
+    s = snap();
+    setBaseEnv();
+    delete process.env.CONNECTION_CALLS_RETENTION_DAYS;
+    _resetCacheForTesting();
+  });
+
+  afterEach(() => {
+    restore(s);
+    _resetCacheForTesting();
+  });
+
+  it("defaults to 90 days, a blank value included", () => {
+    expect(getEnv().CONNECTION_CALLS_RETENTION_DAYS).toBe(90);
+    process.env.CONNECTION_CALLS_RETENTION_DAYS = "";
+    _resetCacheForTesting();
+    expect(getEnv().CONNECTION_CALLS_RETENTION_DAYS).toBe(90);
+  });
+
+  it("takes the operator's window", () => {
+    process.env.CONNECTION_CALLS_RETENTION_DAYS = "365";
+    expect(getEnv().CONNECTION_CALLS_RETENTION_DAYS).toBe(365);
+  });
+
+  it.each(["0", "-1", "1.5", "3651"])("fails boot on %s", (value) => {
+    process.env.CONNECTION_CALLS_RETENTION_DAYS = value;
+    expect(() => getEnv()).toThrow(/CONNECTION_CALLS_RETENTION_DAYS/);
   });
 });
 

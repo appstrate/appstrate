@@ -53,6 +53,7 @@ import { listOrphanRunIds } from "../services/state/runs.ts";
 import { finalizeOrphanRun } from "../services/run-loop/platform-stop.ts";
 import { initScheduleWorker } from "../services/scheduler.ts";
 import { initInlineCompactionWorker } from "../services/inline-compaction.ts";
+import { initConnectionCallsRetentionWorker } from "../services/connection-calls-retention.ts";
 import { initPersonalSpaceSweeperWorker } from "../services/personal-space-sweeper.ts";
 import { initCredentialRefreshSweep } from "../services/credential-refresh-sweep.ts";
 import { initPairingCleanupWorker } from "../services/model-providers/pairing-cleanup-worker.ts";
@@ -466,6 +467,13 @@ export async function bootHousekeeping(): Promise<void> {
     bootStep("housekeeping", "personal-space-sweeper-worker", () =>
       initPersonalSpaceSweeperWorker().catch((err) => {
         logger.warn("Could not initialize personal-space sweeper", {
+          error: getErrorMessage(err),
+        });
+      }),
+    ),
+    bootStep("housekeeping", "connection-calls-retention-worker", () =>
+      initConnectionCallsRetentionWorker().catch((err) => {
+        logger.warn("Could not initialize the call journal retention worker", {
           error: getErrorMessage(err),
         });
       }),

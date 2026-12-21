@@ -20,6 +20,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - The live model catalog is built from the catalog Pi publishes on pi.dev for the Pi version an instance runs, several times a day between Pi releases, instead of from the latest Pi npm package: models Pi adds between its releases now reach instances (for example Mistral 5 Flash and Mistral 5 Nano on Pi 1.10.0). Nothing changes on an instance; its file's `source_version` is now the catalog's revision, `sha256-…`.
 
+- The integration call journal (`connection_calls`) is kept 90 days instead of forever: a daily sweep (03:37 UTC) deletes the rows recorded earlier, those of deleted organizations included, and logs `Call journal retention sweep finished` with the number deleted. The first sweep after the upgrade deletes the whole backlog, in batches of 5,000 rows, and what it deletes is gone: to keep more, set `CONNECTION_CALLS_RETENTION_DAYS` (1 to 3650) **before** upgrading. On a Compose install, take this release's compose file, which forwards the variable.
+
 ### Dashboard
 
 - In a transcript (the chat and a run's Journal), an activity made of reasoning alone, with no tool call, opens on its text in one click: the line under it that repeated its label, with a second disclosure, is gone.

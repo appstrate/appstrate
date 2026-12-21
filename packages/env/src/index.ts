@@ -290,6 +290,10 @@ export const envSchema = z
     // authorized URIs, retention). Shape: `apps/api/src/services/run-limits.ts`.
     INLINE_RUN_LIMITS: jsonEnv<Record<string, unknown>>("{}"),
 
+    // Days a row of the integration call journal (`connection_calls`) is kept before the daily
+    // sweep deletes it. The cap (ten years) keeps the cutoff a valid date.
+    CONNECTION_CALLS_RETENTION_DAYS: z.coerce.number().int().positive().max(3650).default(90),
+
     // LLM proxy limits — caps on `/api/llm-proxy/*` (per-call rate, body size).
     // Empty object means defaults apply. Validated strictly at boot via
     // `apps/api/src/services/proxy-limits.ts`; unknown keys fail-fast.

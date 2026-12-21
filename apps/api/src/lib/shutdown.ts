@@ -13,6 +13,7 @@ import {
 } from "../services/run-tracker.ts";
 import { shutdownScheduleWorker } from "../services/scheduler.ts";
 import { shutdownInlineCompactionWorker } from "../services/inline-compaction.ts";
+import { shutdownConnectionCallsRetentionWorker } from "../services/connection-calls-retention.ts";
 import { shutdownPersonalSpaceSweeperWorker } from "../services/personal-space-sweeper.ts";
 import { shutdownCredentialRefreshSweep } from "../services/credential-refresh-sweep.ts";
 import { shutdownPairingCleanupWorker } from "../services/model-providers/pairing-cleanup-worker.ts";
@@ -175,6 +176,9 @@ export function createShutdownHandler(): () => Promise<void> {
 
     logger.info("Shutting down personal-space sweeper...");
     await shutdownPersonalSpaceSweeperWorker();
+
+    logger.info("Shutting down call journal retention worker...");
+    await shutdownConnectionCallsRetentionWorker();
 
     logger.info("Shutting down credential refresh sweep...");
     await shutdownCredentialRefreshSweep();

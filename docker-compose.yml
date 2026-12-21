@@ -420,6 +420,7 @@ services:
       - PLATFORM_RUN_LIMITS=${PLATFORM_RUN_LIMITS:-{}}
       - INLINE_RUN_LIMITS=${INLINE_RUN_LIMITS:-{}}
       # ── Misc ──
+      - CONNECTION_CALLS_RETENTION_DAYS
       - API_BODY_LIMIT_BYTES
       - S3_PUBLIC_ENDPOINT=${S3_PUBLIC_ENDPOINT:-}
       # Separate origin for agent-generated HTML previews. SECURITY-RELEVANT:
