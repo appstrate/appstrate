@@ -36,9 +36,7 @@
  *     catches the exact leak shape (`finalManifest.displayName = …`) without
  *     dragging in DB queries or React `Foo.displayName = "Foo"`.
  *
- *  2. **Per-line exemptions**: `// canonical-casing-exempt`, `// back-compat`,
- *     the cleanup pattern (`<key>: undefined` / `delete m.<key>`), and read
- *     fallback chains (`?? m.<key>`).
+ *  2. **Per-line exemption**: `// canonical-casing-exempt`.
  *
  *  3. **`EXCLUDED_SCOPES`**: the measured inventory of places this repo
  *     legitimately spells one of these names in camelCase — Better Auth's
@@ -315,35 +313,11 @@ function isTestFile(filePath: string): boolean {
   );
 }
 
-// Per-line exemptions: legitimate read fallbacks and M8 cleanup writes.
-//
-// The patterns below that name a key are BUILT from `BANNED_KEYS` rather than
-// repeating its names inline: a key added to the list above but forgotten in one
-// of these alternations would be reported with none of its exemptions honoured —
-// a false positive nobody could silence except by editing this file.
-const KEY_ALT = BANNED_KEYS.join("|");
-const LINE_EXEMPTIONS: RegExp[] = [
-  // Documented per-line opt-outs.
-  /\/\/.*back-compat/i,
-  // Explicit per-line opt-out tag for documented TS-internal carve-outs
-  // (e.g. agent-editor `MetadataState`/`SchemaField` field names — these are
-  // TS-internal state types per CASING_CONVENTIONS.md, not manifest wire keys;
-  // they translate to canonical snake_case via `metadataToManifestPatch` /
-  // `fieldsToSchema`).
-  /\/\/.*canonical-casing-exempt\b/i,
-  // Read fallback: `?? <obj>.<bannedKey>` (and `?? (<obj>.<bannedKey> as ...)`).
-  new RegExp(`\\?\\?\\s*\\(?[\\w.\\[\\]'"\`]*\\.(${KEY_ALT})\\b`),
-  // M8 cleanup: `displayName: undefined` — a documented writer-side strip of a
-  // legacy sibling key.
-  new RegExp(`\\b(${KEY_ALT})\\s*:\\s*undefined\\b`),
-  // `as { displayName?: … }` type-narrowing READS. The writer-shape regex below
-  // filters most reads implicitly; this covers the cast form it cannot.
-  new RegExp(`\\bas\\s*\\{[^}]*\\b(${KEY_ALT})\\b`),
-];
-
-function lineIsExempt(line: string): boolean {
-  return LINE_EXEMPTIONS.some((re) => re.test(line));
-}
+// Per-line opt-out for documented TS-internal carve-outs (e.g. agent-editor
+// `MetadataState`/`SchemaField` field names — TS-internal state types per
+// CASING_CONVENTIONS.md, not manifest wire keys; they translate to canonical
+// snake_case via `metadataToManifestPatch` / `fieldsToSchema`).
+const LINE_EXEMPTION = /\/\/.*canonical-casing-exempt\b/i;
 
 interface Hit {
   file: string;
@@ -353,23 +327,14 @@ interface Hit {
 }
 
 // Writer-shape regexes for a banned key. Matches either:
-//   1. Object literal property:  `<key>: <something-not-undefined>`
+//   1. Object literal property:  `<key>: <value>`
 //   2. Manifest field assignment: `<obj>.<key> = <value>` where <obj> is one
 //      of manifest, finalManifest, m, payload, patch, wrapper, output, draft,
 //      entry, manif, item.
 //
-// Two defects measured in the form this replaces, both against
-// `apps/api/src/services/system-packages.ts` (a file no exclusion covers) with
-// the control `displayName: "x"` reported on the same run:
-//
-//   - `[^u\s]` was a cheap stand-in for "not `undefined`", so it also excused
-//     EVERY value beginning with `u`. `displayName: userName` — an ordinary
-//     write of a variable — got `exit=0`. It is a negative lookahead now, which
-//     costs nothing and means exactly what it says.
-//   - a prettier-wrapped property (`displayName:` on one line, the value on the
-//     next) matched nothing, because `\s*` cannot cross a line in a per-line
-//     scan. `displayName:\n  someVeryLongExpression,` got `exit=0` too. Hence
-//     `wrapped` below, which the caller pairs with the following line.
+// Prettier may wrap a property (`displayName:` on one line, the value on the
+// next), which a per-line scan cannot see whole: `wrapped` matches its first
+// line, and the caller pairs it with the following one.
 //
 // `wrapped` is a SEPARATE anchored pattern rather than a two-line window fed to
 // the same regex, on purpose: a window would also match a key that lives wholly
@@ -391,8 +356,7 @@ function buildWriterShapeRegex(key: string): WriterShape {
   const property = `(?:^|[^A-Za-z0-9_$])${key}\\s*:\\s*`;
   return {
     same: new RegExp(
-      `(?:${property}(?!undefined\\b)\\S)|` +
-        `(?:\\b${objNames}(?:\\.[A-Za-z0-9_$]+)*\\.${key}\\s*=(?!=|>))`,
+      `(?:${property}\\S)|` + `(?:\\b${objNames}(?:\\.[A-Za-z0-9_$]+)*\\.${key}\\s*=(?!=|>))`,
     ),
     wrapped: new RegExp(`${property}$`),
   };
@@ -427,17 +391,13 @@ function scan(): { hits: Hit[]; suppressed: Set<string>; scanned: number } {
       const next = lines[i + 1] ?? "";
       const trimmed = line.trimStart();
       if (trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")) continue;
-      if (lineIsExempt(line)) continue;
+      if (LINE_EXEMPTION.test(line)) continue;
       for (const { key, re } of keyPatterns) {
-        // The wrap case reads the NEXT line for two things: the per-line
-        // exemptions (a `// canonical-casing-exempt` sits with the value, not
-        // with the orphaned `key:`) and the `undefined` cleanup shape, which a
-        // wrap spells `key:\n  undefined`.
+        // The wrap case reads the NEXT line for the per-line exemption: a
+        // `// canonical-casing-exempt` sits with the value, not with the
+        // orphaned `key:`.
         const isWrappedWrite =
-          re.wrapped.test(line) &&
-          next.trim() !== "" &&
-          !/^\s*undefined\b/.test(next) &&
-          !lineIsExempt(next);
+          re.wrapped.test(line) && next.trim() !== "" && !LINE_EXEMPTION.test(next);
         if (!re.same.test(line) && !isWrappedWrite) continue;
         const scope = excludedBy(rel, key);
         if (scope) {
@@ -487,11 +447,10 @@ function reportHits(hits: Hit[]): void {
   );
   console.error(
     "AFPS requires canonical snake_case (display_name, schema_version, file_constraints, ui_hints,\n" +
-      "property_order, max_size, icon_url, …). If this hit is a legitimate read-fallback or\n" +
-      "documented carve-out, prefix the line with `// canonical-casing-exempt` or `// back-compat`. If a\n" +
-      "whole surface legitimately spells the name in camelCase (a DB column, a module descriptor, a view\n" +
-      "model), add a key-scoped entry to EXCLUDED_SCOPES with the reason. If it's a writer context, switch\n" +
-      "to the canonical snake_case key.\n",
+      "property_order, max_size, icon_url, …). If this hit is a documented carve-out, mark the line\n" +
+      "with `// canonical-casing-exempt`. If a whole surface legitimately spells the name in camelCase\n" +
+      "(a DB column, a module descriptor, a view model), add a key-scoped entry to EXCLUDED_SCOPES with\n" +
+      "the reason. If it's a writer context, switch to the canonical snake_case key.\n",
   );
   for (const h of hits) {
     console.error(`  ${h.file}:${h.line}  [${h.key}]  ${h.text}`);
