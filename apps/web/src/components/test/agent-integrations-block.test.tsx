@@ -11,6 +11,7 @@
 
 import { describe, expect, it, spyOn } from "bun:test";
 import type { ReactElement, ReactNode } from "react";
+import type { ApiAccess } from "@appstrate/core/api-access";
 import { QueryClient } from "@tanstack/react-query";
 import type { ListedIntegrationPin } from "../../hooks/use-integrations";
 import type { components } from "../../api/schema";
@@ -19,7 +20,8 @@ import { installFakeStorage } from "../../test/fake-storage.ts";
 
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
-const { AgentIntegrationsBlock } = await import("../package-detail/agent-integrations-block.tsx");
+const { AgentIntegrationsBlock, ApiAccessDetails } =
+  await import("../package-detail/agent-integrations-block.tsx");
 const { bindsConnection } = await import("../package-detail/binds-connection.ts");
 const { pinRowActions } = await import("../package-detail/pin-row-actions.ts");
 const { PinFormFields, PinFormModal } = await import("../integration-detail/pin-editor.tsx");
@@ -112,6 +114,7 @@ function renderCard(
     connectionRequired?: boolean;
     /** The manifest declares no auths (AFPS §7.2). */
     noAuths?: boolean;
+    apiAccess?: ApiAccess;
   } = {},
 ): string {
   const qc = new QueryClient();
@@ -159,6 +162,7 @@ function renderCard(
           tools: undefined,
           scopes: undefined,
           required: entry.required ?? false,
+          api_access: entry.apiAccess,
         },
       ]}
       agentPackageId={AGENT}
@@ -1144,5 +1148,30 @@ describe("an admin pin's writes", () => {
         del.mockRestore();
       }
     }
+  });
+});
+
+describe("AgentIntegrationsBlock — API access", () => {
+  const badge = (apiAccess: ApiAccess | undefined) => {
+    const html = renderCard(unbound(), { apiAccess });
+    return new RegExp(`data-testid="integration-api-access-${GMAIL}"[^>]*>([^<]*)<`).exec(
+      html,
+    )?.[1];
+  };
+
+  it("names the limit, and says nothing without one", () => {
+    expect(badge(undefined)).toBeUndefined();
+    expect(badge({ methods: ["GET"] })).toBe(label("apiAccessReadOnly"));
+    expect(badge({ methods: ["GET", "POST"] })).toBe(label("apiAccessLimited"));
+    expect(badge({ methods: ["GET"], uris: ["https://a.test/**"] })).toBe(
+      label("apiAccessLimited"),
+    );
+    expect(badge({ methods: [], uris: [] })).toBe(label("apiAccessUnreadable"));
+  });
+
+  it("lists the methods and URLs behind the badge", () => {
+    const html = render(<ApiAccessDetails access={{ uris: ["https://a.test/**"] }} />);
+    expect(html).toContain(label("apiAccessMethods", { methods: label("apiAccessAllMethods") }));
+    expect(html).toContain("https://a.test/**");
   });
 });
