@@ -116,8 +116,8 @@ export function watchRunTree(
       const child = await retried(() => readChildRun(scope, runId));
       if (!child) throw new Error("the run no longer exists");
       if (!child.done) continue;
-      const { packageId, status, payload } = child;
-      return { runId, packageId, status, payload };
+      const { packageId, name, status, payload } = child;
+      return { runId, packageId, name, status, payload };
     }
   };
 
@@ -130,7 +130,8 @@ export function watchRunTree(
         parentRunId: run.id,
         error: getErrorMessage(err),
       });
-      return { runId, packageId: null, status: null, payload: { id: runId, done: true, error } };
+      const payload = { id: runId, done: true, error };
+      return { runId, packageId: null, name: null, status: null, payload };
     });
     if (!end || closing.signal.aborted) return;
     child.end = end;

@@ -86,7 +86,7 @@ function wokenTurnsOf(history: readonly TranscriptEntry[]): number {
     ).length;
 }
 
-/** An ended run as `start_run` returns it: bare when its read fails, or outlasts `reads`. */
+/** An ended run as `start_run` returns it, named: bare when its read fails, or outlasts `reads`. */
 async function runPayload(
   run: OwedRun,
   client: StartRunClientOptions,
@@ -104,18 +104,19 @@ async function runPayload(
   };
   const record = await reads.race(read()).catch(() => null);
   const step = { payload: projectStartRunPayload({ ...(record ?? run) }, true) };
-  return reads.race(enrichTerminalStartRunStep(step, opts)).then(
+  const payload = await reads.race(enrichTerminalStartRunStep(step, opts)).then(
     (enriched) => enriched.step.payload,
     () => truncateStartRunPayload(step.payload),
   );
+  return { id: run.id, ...(run.name !== null ? { name: run.name } : {}), ...payload };
 }
 
 function wakePromptText(
   payloads: readonly Record<string, unknown>[],
   living: readonly { id: string }[],
 ): string {
-  const pointers = payloads.map(({ id, packageId, status, done }) =>
-    JSON.stringify({ id, packageId, status, done, message: "Read it with `getRun`." }),
+  const pointers = payloads.map(({ id, name, packageId, status, done }) =>
+    JSON.stringify({ id, name, packageId, status, done, message: "Read it with `getRun`." }),
   );
   let room = pointers.reduce(
     (left, text) => left - Buffer.byteLength(text),
@@ -174,7 +175,7 @@ export async function openWokenTurn(input: {
       data: {
         text: wakePromptText(payloads, living),
         reason: RUNS_ENDED_REASON,
-        runs: ended.map(({ id, packageId, status }) => ({ id, packageId, status })),
+        runs: ended.map(({ id, packageId, name, status }) => ({ id, packageId, name, status })),
       },
     },
     TRANSCRIPT_PART_BYTE_LIMIT,

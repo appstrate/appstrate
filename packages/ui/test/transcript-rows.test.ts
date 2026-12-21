@@ -397,12 +397,14 @@ describe("filters, search, counts, text", () => {
       runs: [
         { id: "run_a", packageId: "@acme/summary", status: "success" },
         { id: "run_b", packageId: null, status: "failed" },
+        { id: "run_c", packageId: "@inline/r-1", name: "Aides 2026", status: "success" },
       ],
       living: 0,
     });
     expect(stepText(ended as StepItem["step"], t)).toEqual({
-      label: "transcript.step.child_run_ended:2",
-      detail: "@acme/summary · run.status.success, run_b · run.status.failed",
+      label: "transcript.step.child_run_ended:3",
+      detail:
+        "@acme/summary · run.status.success, run_b · run.status.failed, Aides 2026 · run.status.success",
     });
     const one = step("2", "child_run_ended", "info", { runs: [{ id: "run_a" }] });
     expect(stepText(one as StepItem["step"], t).label).toBe("transcript.step.child_run_ended:1");

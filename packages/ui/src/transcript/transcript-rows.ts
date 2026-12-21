@@ -151,7 +151,7 @@ function partialArguments(content: string): unknown {
 }
 
 /**
- * The runs a step told the model ended (`{ id, packageId, status }` each), the same in a run
+ * The runs a step told the model ended (`{ id, packageId, name, status }` each), the same in a run
  * (`child_run_ended`) and in a conversation (the `reprompt` that opened a turn for them);
  * `undefined` for any other step.
  */
@@ -565,13 +565,13 @@ const STEP_LABEL_KEYS: Record<string, string> = {
   child_run_ended: "transcript.step.child_run_ended",
 };
 
-/** Each run that ended, its agent (or its id) with its status, as the run reads. */
+/** Each run that ended, by its name (else its agent's id, else its own) with its status. */
 function endedRunsText(
   runs: readonly Record<string, unknown>[],
   t: TranscriptTranslate,
 ): string | undefined {
   const lines = runs.flatMap((run) => {
-    const name = stringOf(run.packageId) ?? stringOf(run.id);
+    const name = stringOf(run.name) ?? stringOf(run.packageId) ?? stringOf(run.id);
     const status = stringOf(run.status);
     if (!name) return [];
     return [status ? `${name} · ${t(`run.status.${status}`)}` : name];

@@ -49,6 +49,8 @@ export interface ConversationRef {
 export interface OwedRun {
   id: string;
   packageId: string | null;
+  /** Its agent's display name: an inline run's package id says nothing. */
+  name: string | null;
   spaceId: string;
   status: string;
 }
@@ -60,6 +62,9 @@ export const OWED_WINDOW_MS = 6 * STALE_MARKER_MIN_AGE_MS;
 export const TURN_WAIT_MS = OWED_WINDOW_MS / 2;
 
 const OWED_RUNS_PER_LOOK = 50;
+
+/** Keeps the runs of one look under the limit of a transcript part: a cut list tells none. */
+const RUN_NAME_MAX_CHARS = 200;
 
 export const RUNS_ENDED_REASON = "runs_ended";
 
@@ -137,6 +142,7 @@ export function owedRuns(
     .select({
       id: runs.id,
       packageId: runs.packageId,
+      name: sql<string | null>`left(${runs.agentName}, ${RUN_NAME_MAX_CHARS}::int)`,
       spaceId: runs.spaceId,
       status: runs.status,
     })

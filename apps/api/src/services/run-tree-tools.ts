@@ -22,14 +22,13 @@ import {
 } from "@appstrate/core/start-run-client";
 import { AGENT_OUTPUT_FILE_PURPOSE, fileUri } from "@appstrate/core/file-uri";
 import { isPlainObject } from "@appstrate/core/safe-json";
-import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
 import { ApiError, conflict } from "../lib/errors.ts";
 import type { Actor } from "../lib/actor.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import { getRun } from "./state/runs.ts";
 import { readLastAssistantText } from "./state/transcript.ts";
 import { waitForRunTerminal } from "./run-wait.ts";
-import { holdsTool, hostedRunTreeScope } from "./run-tree.ts";
+import { hostedRunTreeScope } from "./run-tree.ts";
 import { runResultUri } from "./run-loop/bundle-resources.ts";
 import { cancelRun } from "./run-cancel.ts";
 import { recordAudit } from "./audit.ts";
@@ -54,14 +53,17 @@ export async function childRunResult(
   return message === null ? undefined : { message };
 }
 
-/** The JSON text of a child's whole result, or null when `parentRunId` launched no such child. */
+/**
+ * The JSON text of an ended child's whole result, or null when `runId` does not descend from
+ * `parentRunId`. Throws, in the words its model reads, for a descendant with none to give it.
+ */
 export async function readChildResultText(
   orgId: string,
   parentRunId: string,
   runId: string,
 ): Promise<string | null> {
   const [run] = await db
-    .select({ id: runs.id, result: runs.result })
+    .select({ id: runs.id, status: runs.status, result: runs.result })
     .from(runs)
     .where(
       and(
@@ -72,8 +74,24 @@ export async function readChildResultText(
       ),
     )
     .limit(1);
-  const result = run && (await childRunResult(orgId, run));
-  return result === undefined ? null : JSON.stringify(result, null, 2);
+  if (!run) {
+    if (!(await descendsFrom(orgId, runId, parentRunId))) return null;
+    throw new Error(
+      `Run '${runId}' was launched by one of your child runs, which receives its result: you ` +
+        "read only the results of the runs you launched.",
+    );
+  }
+  if (ACTIVE_RUN_STATUSES.has(run.status)) {
+    throw new Error(
+      `Run '${runId}' is still running: it has no result yet. You are told when it ends, in a ` +
+        "message that brings its result: end your turn to wait for it, do not read this again.",
+    );
+  }
+  const result = await childRunResult(orgId, run);
+  if (result === undefined) {
+    throw new Error(`Run '${runId}' ended \`${run.status}\` and delivered no result.`);
+  }
+  return JSON.stringify(result, null, 2);
 }
 
 /** How many published files a child's result lists, as the MCP server's `start_run` lists them. */
@@ -108,6 +126,8 @@ function boundError(payload: Record<string, unknown>): Record<string, unknown> {
 /** A child as `start_run` returns it, once its row is read. */
 export interface ChildRunState {
   packageId: string | null;
+  /** Its agent's display name, as the run list reads it. */
+  name: string | null;
   status: string;
   done: boolean;
   payload: Record<string, unknown>;
@@ -126,6 +146,7 @@ export async function readChildRun(
     .select({
       id: runs.id,
       packageId: runs.packageId,
+      agentName: runs.agentName,
       status: runs.status,
       result: runs.result,
       error: runs.error,
@@ -138,6 +159,7 @@ export async function readChildRun(
   if (!done) {
     return {
       packageId: run.packageId,
+      name: run.agentName,
       status: run.status,
       done,
       payload: projectStartRunPayload(run, false),
@@ -153,6 +175,7 @@ export async function readChildRun(
   );
   return {
     packageId: run.packageId,
+    name: run.agentName,
     status: run.status,
     done,
     payload: published.length > 0 ? { ...payload, files: published } : payload,
@@ -173,8 +196,7 @@ export async function startChildRun(
   const { wait, workspace, ...launchArgs } = args;
   const hosted = hostedRunTreeScope(caller.runId);
   const shaped = shapeStartRun(launchArgs, {
-    // A child holds only its parent's tools: `log` is no default for a parent without it.
-    platformLogDefault: holdsTool(hosted.tools, PLATFORM_INTEGRATION_ID, "log"),
+    childRun: true,
     callerArguments: ["workspace", "wait"],
   });
   if (!shaped.ok) {

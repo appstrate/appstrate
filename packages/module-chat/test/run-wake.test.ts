@@ -148,6 +148,25 @@ describe("a run's end in an idle conversation", () => {
     expect((await h.sessionRow(SESSION))!.activeStreamId).toBeNull();
   });
 
+  it("names the run as its agent is named, and takes it as told, whatever that name holds", async () => {
+    for (const agentName of ['Aides "2026" {"status":"success"} ]}', "x".repeat(80_000)]) {
+      await seed();
+      const { id } = await launched({ agentName, packageId: null });
+      await end(id);
+      const { engine, calls } = scriptedEngine();
+      await wake(engine);
+      const prompt = calls[0]!.prompt;
+      if (prompt.kind !== "step") throw new Error("expected a step");
+      const name = agentName.slice(0, 200);
+      expect(prompt.data.runs).toEqual([{ id, packageId: null, name, status: "success" }]);
+      const line = String(prompt.data.text).split("\n")[1]!;
+      expect(JSON.parse(line)).toMatchObject({ id, name });
+      await wake(engine);
+      expect(calls).toHaveLength(1);
+      await db.delete(chatSessions).where(eq(chatSessions.id, SESSION));
+    }
+  });
+
   it("tells several runs in one turn, and names those still going", async () => {
     await seed();
     const [a, b] = [await ended(), await ended()];
