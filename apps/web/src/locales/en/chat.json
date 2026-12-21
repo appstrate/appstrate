@@ -373,6 +373,7 @@
   "transcript.step.file_published": "File published",
   "transcript.step.log": "Log",
   "transcript.step.runtime_ready": "Environment ready",
+  "transcript.step.child_run_ended": "Child runs ended",
   "transcript.step.other": "System step",
   "transcript.steps_one": "{{count}} system step",
   "transcript.steps_other": "{{count}} system steps",

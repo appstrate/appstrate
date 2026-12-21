@@ -105,3 +105,11 @@ describe("spaceId filter", () => {
     expect(() => parse({ spaceId: ids(101).join(",") })).toThrow();
   });
 });
+
+describe("origin_run_id filter", () => {
+  it("reads absent and empty as no narrowing, and a run id as the launching run", () => {
+    expect(parse({}).originRunId).toBeUndefined();
+    expect(parse({ origin_run_id: "" }).originRunId).toBeUndefined();
+    expect(parse({ origin_run_id: "run_abc" }).originRunId).toBe("run_abc");
+  });
+});

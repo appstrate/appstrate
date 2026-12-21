@@ -434,8 +434,11 @@ const defineRunTools = (): RunTool[] => [
       "no later than this run. An inline child holds only what this run holds: the integrations it " +
       "declares, their tools and skills must be among this run's, at the same versions, and it uses " +
       "this run's connections. By default the call waits for the child to end and returns its result " +
-      "(its `output`, or else its last message); `wait: false` returns as soon as it is launched, with " +
-      `its id. At most ${RUN_TREE_MAX_LIVING_DESCENDANTS} runs of this run's tree run at once. ` +
+      "(its `output`, or else its last message) and the files it published; `wait: false` returns as " +
+      "soon as it is launched, with its id, and you are told when it ends, in a message bringing that " +
+      "same result: end your turn to wait for it. This run does not end while a run it launched is " +
+      "still running, so cancel with `cancel_run` a child you no longer need. " +
+      `At most ${RUN_TREE_MAX_LIVING_DESCENDANTS} runs of this run's tree run at once. ` +
       INLINE_MANIFEST_RULE,
     args: z.looseObject({
       kind: z.enum(["agent", "inline"]).describe("What to launch"),
@@ -458,7 +461,9 @@ const defineRunTools = (): RunTool[] => [
       wait: z
         .boolean()
         .optional()
-        .describe("Wait for the child to end (default true); false returns once it is launched"),
+        .describe(
+          "Wait for the child to end (default true); false returns once it is launched, and its end is told in a message",
+        ),
     }),
     run: async (args, { run }, call) => {
       if (!call.toolCallId) return errorResult("start_run: this call has no tool call id");

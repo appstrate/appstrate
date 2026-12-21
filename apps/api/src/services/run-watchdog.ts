@@ -76,6 +76,7 @@ import { stopWorkloadAndWait } from "./stop-workload.ts";
 import { abortRun } from "./run-tracker.ts";
 import { emptyRunResult, type TerminalRunResult } from "@appstrate/afps-runtime/runner";
 import { getErrorMessage } from "@appstrate/core/errors";
+import { cancelOrphanedTreeRuns } from "./run-tree.ts";
 
 /**
  * Stable 64-bit identifier for the advisory lock so concurrent replicas
@@ -135,6 +136,12 @@ function scheduleNext(config: RunWatchdogConfig): void {
  * code calls {@link startRunWatchdog} which schedules ticks on a loop.
  */
 export async function runWatchdogTick(config: RunWatchdogConfig): Promise<number> {
+  // A tree member outliving its ended parent is cancelled here: the cancel of the parent's end
+  // did not land (its process died first). Idempotent, like every cancel.
+  await cancelOrphanedTreeRuns().catch((err) => {
+    logger.error("run watchdog: orphaned tree run sweep failed", { error: getErrorMessage(err) });
+  });
+
   // Candidate collection is always a SELECT — in PostgreSQL mode we
   // wrap it in a transaction that tries the xact-lock first so
   // concurrent replicas don't duplicate scans. Session-scoped locks

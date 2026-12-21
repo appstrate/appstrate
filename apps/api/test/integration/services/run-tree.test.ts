@@ -2,7 +2,8 @@
 
 /**
  * Run trees (#2742): a run the platform hosts launches child runs with the native `start_run`
- * tool, cancels them with `cancel_run`, and its end cancels the ones still living.
+ * tool, cancels them with `cancel_run`, is told of the ends of the ones a call did not return,
+ * and its forced end cancels the ones still living.
  *
  * The parent is a seeded `running` row whose hosted scope is held as its loop would hold it
  * (`holdRunTreeScope`); every child goes through the real launch services.
@@ -10,7 +11,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { and, eq, inArray } from "drizzle-orm";
-import { runs } from "@appstrate/db/schema";
+import { files, runs } from "@appstrate/db/schema";
 import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
 import type { TerminalRunStatus } from "@appstrate/core/run-status";
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
@@ -26,7 +27,12 @@ import {
 } from "../../helpers/run-connection-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
-import { holdRunTreeScope, type HostedRunTreeScope } from "../../../src/services/run-tree.ts";
+import {
+  cancelOrphanedTreeRuns,
+  holdRunTreeScope,
+  type HostedRunTreeScope,
+} from "../../../src/services/run-tree.ts";
+import { watchRunTree, type RunTreeWatch } from "../../../src/services/run-tree-watch.ts";
 import { launchChildRun, type ChildRunRequest } from "../../../src/services/run-tree-launch.ts";
 import { cancelDescendantRun, childRunResult } from "../../../src/services/run-tree-tools.ts";
 import { synthesiseFinalize } from "../../../src/services/run-event-ingestion.ts";
@@ -93,19 +99,37 @@ describe("run trees", () => {
     });
   }
 
+  /** The watch of each hosted parent, and how many times its seat was given back. */
+  const watches = new Map<string, RunTreeWatch>();
+  const seatWaits = new Map<string, number>();
+
   /** A seeded run hosted as its loop would host it. */
   async function hostedParent(
     overrides: RunOverrides = {},
     scope: Partial<HostedRunTreeScope> = {},
   ) {
     const parent = await seedLivingRun(overrides);
+    const seat = {
+      whileWaiting: <T>(work: () => Promise<T>) => {
+        seatWaits.set(parent.id, (seatWaits.get(parent.id) ?? 0) + 1);
+        return work();
+      },
+    };
+    const children = watchRunTree(
+      { id: parent.id, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+      seat,
+    );
+    watches.set(parent.id, children);
     releases.push(
       holdRunTreeScope(parent.id, {
         deadlineAt: Date.now() + 600_000,
         skills: new Set(),
         tools: new Map(),
+        seat,
+        children,
         ...scope,
       }),
+      () => children.close(),
     );
     return parent;
   }
@@ -277,20 +301,26 @@ describe("run trees", () => {
   });
 
   describe("the end of a run", () => {
-    const ENDS: TerminalRunStatus[] = ["failed", "timeout", "cancelled", "success"];
+    const FORCED_ENDS: TerminalRunStatus[] = ["failed", "timeout", "cancelled"];
 
-    for (const status of ENDS) {
+    async function seedTree() {
+      // Usage recorded: a run that reached its model may end `success`.
+      const root = await seedLivingRun({ tokenUsage: { input_tokens: 100, output_tokens: 50 } });
+      const child = await seedLivingRun({ originRunId: root.id, rootRunId: root.id });
+      const grandchild = await seedLivingRun({ originRunId: child.id, rootRunId: root.id });
+      const ended = await seedLivingRun({
+        originRunId: root.id,
+        rootRunId: root.id,
+        status: "success",
+      });
+      // Launched by the root through the MCP server: an origin, no tree.
+      const mcpLaunched = await seedLivingRun({ originRunId: root.id });
+      return { root, child, grandchild, ended, mcpLaunched };
+    }
+
+    for (const status of FORCED_ENDS) {
       it(`cancels its living descendants when it ends ${status}, and nothing outside its tree`, async () => {
-        const root = await seedLivingRun();
-        const child = await seedLivingRun({ originRunId: root.id, rootRunId: root.id });
-        const grandchild = await seedLivingRun({ originRunId: child.id, rootRunId: root.id });
-        const ended = await seedLivingRun({
-          originRunId: root.id,
-          rootRunId: root.id,
-          status: "success",
-        });
-        // Launched by the root through the MCP server: an origin, no tree.
-        const mcpLaunched = await seedLivingRun({ originRunId: root.id });
+        const { root, child, grandchild, ended, mcpLaunched } = await seedTree();
 
         expect(await synthesiseFinalize(root.id, { status })).toBe(true);
         await waitUntil("the root's descendants to be cancelled", async () => {
@@ -305,6 +335,120 @@ describe("run trees", () => {
         expect((await rowOf(grandchild.id)).error).toContain(child.id);
       });
     }
+
+    it("a success cancels nothing; the watchdog's sweep cancels what outlived its parent", async () => {
+      const { root, child, grandchild, mcpLaunched } = await seedTree();
+      expect(await synthesiseFinalize(root.id, { status: "success" })).toBe(true);
+      // A cancel of the success's would have started with its finalize.
+      await Bun.sleep(200);
+      expect((await rowOf(child.id)).status).toBe("running");
+
+      expect(await cancelOrphanedTreeRuns()).toBe(1);
+      await waitUntil("the orphaned subtree to be cancelled", async () => {
+        const rows = await db
+          .select({ status: runs.status })
+          .from(runs)
+          .where(inArray(runs.id, [child.id, grandchild.id]));
+        return rows.every((row) => row.status === "cancelled");
+      });
+      expect((await rowOf(child.id)).error).toContain(root.id);
+      expect((await rowOf(mcpLaunched.id)).status).toBe("running");
+      expect(await cancelOrphanedTreeRuns()).toBe(0);
+    });
+  });
+
+  describe("the ends a parent is told", () => {
+    const signal = () => new AbortController().signal;
+
+    async function seedOutputFile(runId: string) {
+      const id = `file_${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}`;
+      await db.insert(files).values({
+        id,
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        purpose: "agent_output",
+        runId,
+        storageKey: `files/${ctx.defaultSpaceId}/${id}/report.md`,
+        name: "report.md",
+        mime: "text/markdown",
+        size: 12,
+        sha256: crypto.randomUUID().replace(/-/g, ""),
+      });
+      return id;
+    }
+
+    it("tells a followed child's end once, with its result and its files", async () => {
+      const parent = await hostedParent();
+      const watch = watches.get(parent.id)!;
+      const child = await seedLivingRun({ originRunId: parent.id, rootRunId: parent.id });
+      let heard = 0;
+      watch.onEnd(() => (heard += 1));
+      watch.follow(child.id);
+      watch.follow(child.id);
+      const fileId = await seedOutputFile(child.id);
+      await db
+        .update(runs)
+        .set({ status: "success", result: { output: { n: 1 } }, sinkClosedAt: new Date() })
+        .where(eq(runs.id, child.id));
+
+      const ends = await watch.next(signal());
+      expect(heard).toBe(1);
+      expect(ends).toHaveLength(1);
+      expect(ends![0]).toMatchObject({ runId: child.id, packageId: agentId, status: "success" });
+      expect(ends![0]!.payload).toMatchObject({
+        id: child.id,
+        status: "success",
+        done: true,
+        result: { output: { n: 1 } },
+        files: [{ id: fileId, name: "report.md", uri: `appfile://${fileId}` }],
+      });
+      expect(watch.take()).toEqual([]);
+      expect(await watch.next(signal())).toBeNull();
+    });
+
+    it("counts every living descendant, and waits for a grandchild no child is left to tell", async () => {
+      const parent = await hostedParent();
+      const watch = watches.get(parent.id)!;
+      watch.launched();
+      const child = await seedLivingRun({
+        originRunId: parent.id,
+        rootRunId: parent.id,
+        status: "failed",
+      });
+      const grandchild = await seedLivingRun({ originRunId: child.id, rootRunId: parent.id });
+      await seedLivingRun({ originRunId: parent.id });
+      expect((await watch.living()).map((run) => run.runId)).toEqual([grandchild.id]);
+
+      let settled = false;
+      const next = watch.next(signal()).then((ends) => ((settled = true), ends));
+      await Bun.sleep(100);
+      expect(settled).toBe(false);
+      expect(seatWaits.get(parent.id)).toBe(1);
+      expect(await synthesiseFinalize(grandchild.id, { status: "cancelled" })).toBe(true);
+      expect(await next).toBeNull();
+    });
+
+    it("a run that launched nothing reads no tree", async () => {
+      const parent = await hostedParent();
+      const watch = watches.get(parent.id)!;
+      await seedLivingRun({ originRunId: parent.id, rootRunId: parent.id });
+      expect(await watch.living()).toEqual([]);
+      expect(await watch.next(signal())).toBeNull();
+    });
+
+    it("a closed watch tells nothing more and stops waiting", async () => {
+      const parent = await hostedParent();
+      const watch = watches.get(parent.id)!;
+      const child = await seedLivingRun({ originRunId: parent.id, rootRunId: parent.id });
+      watch.follow(child.id);
+      const next = watch.next(signal());
+      await Bun.sleep(50);
+      watch.close();
+      expect(await next).toBeNull();
+      await synthesiseFinalize(child.id, { status: "success" });
+      await Bun.sleep(100);
+      expect(watch.take()).toEqual([]);
+    });
   });
 
   describe("cancel_run", () => {
@@ -444,6 +588,48 @@ describe("run trees", () => {
       expect(result.structuredContent).toMatchObject({ status: "pending", done: false });
       const child = await rowOf(result.structuredContent.id as string);
       expect(child).toMatchObject({ originRunId: parent.id, originToolCallId: "call_tool" });
+    });
+
+    it("tells the parent when a child launched without waiting ends", async () => {
+      const parent = await platformParent();
+      const result = await callStartRun(parent.id, {
+        kind: "inline",
+        manifest: { display_name: "Child" },
+        prompt: "Résume.",
+        wait: false,
+      });
+      const childId = result.structuredContent.id as string;
+      expect(seatWaits.get(parent.id) ?? 0).toBe(0);
+      const watch = watches.get(parent.id)!;
+      expect((await watch.living()).map((run) => run.runId)).toContain(childId);
+      await synthesiseFinalize(childId, { status: "cancelled" });
+      const ends = await watch.next(new AbortController().signal);
+      expect(ends?.map((ended) => ended.runId)).toEqual([childId]);
+    });
+
+    it("returns a child it waited for as its result, never as a notice, its slot given back meanwhile", async () => {
+      const parent = await platformParent();
+      const pending = callStartRun(parent.id, {
+        kind: "inline",
+        manifest: { display_name: "Child" },
+        prompt: "Résume.",
+      });
+      let childId: string | undefined;
+      await waitUntil("the child to exist", async () => {
+        [{ id: childId } = { id: undefined }] = await db
+          .select({ id: runs.id })
+          .from(runs)
+          .where(eq(runs.originRunId, parent.id));
+        return childId !== undefined;
+      });
+      await synthesiseFinalize(childId!, { status: "cancelled" });
+      const result = await pending;
+      expect(result.structuredContent).toMatchObject({ id: childId, done: true });
+      expect(seatWaits.get(parent.id)).toBe(1);
+      const watch = watches.get(parent.id)!;
+      await Bun.sleep(150);
+      expect(watch.take()).toEqual([]);
+      expect(await watch.next(new AbortController().signal)).toBeNull();
     });
 
     it("refuses an argument it does not declare, in the MCP start_run's vocabulary", async () => {

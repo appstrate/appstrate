@@ -1,0 +1,372 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The child runs a loop launched: each end reaches the model once, steered in while the loop
+ * works, as a wake-up turn once it settled; the loop does not settle while a descendant lives.
+ */
+
+import { describe, expect, it } from "bun:test";
+import {
+  childRunNoticeText,
+  createChildRunNotices,
+  outputRefusal,
+  type ChildRunEnd,
+  type ChildRunPort,
+  type LivingRun,
+  type NoticeSession,
+} from "../src/child-runs.ts";
+import type { TranscriptStepEntry } from "../src/transcript/driver.ts";
+import { runAgainstStub, stepsOf, stubGatewayModel, type StubRequest } from "./helpers.ts";
+
+function end(runId: string, status = "success"): ChildRunEnd {
+  return {
+    runId,
+    packageId: "@acme/child",
+    status,
+    payload: { id: runId, packageId: "@acme/child", status, done: true },
+  };
+}
+
+/** A port whose tree the test moves by hand. */
+function fakePort() {
+  const listeners = new Set<() => void>();
+  let ready: ChildRunEnd[] = [];
+  let living: LivingRun[] = [];
+  let wake: (() => void) | undefined;
+  const port: ChildRunPort & {
+    finish(...ends: ChildRunEnd[]): void;
+    setLiving(ids: string[]): void;
+    nextCalls: number;
+  } = {
+    nextCalls: 0,
+    onEnd(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    take: () => ready.splice(0),
+    living: async () => living,
+    async next(signal) {
+      port.nextCalls += 1;
+      for (;;) {
+        if (ready.length > 0) return ready.splice(0);
+        if (living.length === 0 || signal.aborted) return null;
+        await new Promise<void>((resolve) => {
+          wake = resolve;
+          signal.addEventListener("abort", () => resolve(), { once: true });
+        });
+      }
+    },
+    finish(...ends) {
+      ready = [...ready, ...ends];
+      living = living.filter((run) => !ends.some((ended) => ended.runId === run.runId));
+      for (const listener of [...listeners]) listener();
+      wake?.();
+    },
+    setLiving(ids) {
+      living = ids.map((runId) => ({ runId, packageId: "@acme/child" }));
+      wake?.();
+    },
+  };
+  return port;
+}
+
+/** Pi's steering surface: steers queue until the test delivers them at a turn boundary. */
+function fakeSession() {
+  const listeners: Array<(event: unknown) => void> = [];
+  const session: NoticeSession & {
+    isStreaming: boolean;
+    queue: string[];
+    steers: string[];
+    deliver(): void;
+  } = {
+    isStreaming: false,
+    queue: [],
+    steers: [],
+    async steer(text) {
+      session.steers.push(text);
+      session.queue.push(text);
+    },
+    getSteeringMessages: () => session.queue,
+    clearQueue() {
+      const steering = session.queue;
+      session.queue = [];
+      return { steering };
+    },
+    subscribe(listener) {
+      listeners.push(listener);
+      return () => listeners.splice(listeners.indexOf(listener), 1);
+    },
+    deliver() {
+      for (const text of session.queue.splice(0)) {
+        for (const listener of [...listeners]) {
+          listener({
+            type: "message_start",
+            message: { role: "user", content: [{ type: "text", text }] },
+          });
+        }
+      }
+    },
+  };
+  return session;
+}
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+function setup() {
+  const port = fakePort();
+  const session = fakeSession();
+  const steps: TranscriptStepEntry[] = [];
+  const prompts: string[] = [];
+  const notices = createChildRunNotices({
+    port,
+    session,
+    emitStep: async (step) => {
+      steps.push(step);
+    },
+  });
+  const settle = (opts: { onPrompt?: (text: string) => void; signal?: AbortSignal } = {}) =>
+    notices.settle({
+      prompt: async (text) => {
+        prompts.push(text);
+        opts.onPrompt?.(text);
+      },
+      signal: opts.signal,
+      stop: () => false,
+    });
+  return { port, session, steps, prompts, notices, settle };
+}
+
+const endedRuns = (step: TranscriptStepEntry) =>
+  (step.data.runs as Array<{ id: string }>).map((run) => run.id);
+
+describe("child run notices", () => {
+  it("settles at once when no run descends from the loop's", async () => {
+    const { settle, prompts, steps } = setup();
+    await settle();
+    expect(prompts).toEqual([]);
+    expect(steps).toEqual([]);
+  });
+
+  it("a settled loop waits while a child lives, and wakes with a turn when it ends", async () => {
+    const { port, settle, prompts, steps } = setup();
+    port.setLiving(["run_a"]);
+    let settled = false;
+    const settling = settle().then(() => (settled = true));
+    await tick();
+    expect(settled).toBe(false);
+
+    port.finish(end("run_a"));
+    await settling;
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain('"id":"run_a"');
+    expect(prompts[0]).toContain("this run's final answer");
+    expect(steps.map((step) => step.type)).toEqual(["child_run_ended"]);
+    expect(steps[0]!.data).toMatchObject({ living: 0, message: prompts[0] });
+    expect(endedRuns(steps[0]!)).toEqual(["run_a"]);
+  });
+
+  it("ends ready together wake one turn, which says how many still run", async () => {
+    const { port, settle, prompts, steps } = setup();
+    port.setLiving(["run_a", "run_b", "run_c"]);
+    port.finish(end("run_a"), end("run_b", "failed"));
+    let woken = 0;
+    const settling = settle({
+      onPrompt: () => {
+        woken += 1;
+        if (woken === 1) port.finish(end("run_c"));
+      },
+    });
+    await settling;
+    expect(prompts).toHaveLength(2);
+    expect(prompts[0]).toContain("2 child runs");
+    expect(prompts[0]).toContain("1 run launched from this run is still running");
+    expect(endedRuns(steps[0]!)).toEqual(["run_a", "run_b"]);
+    expect(endedRuns(steps[1]!)).toEqual(["run_c"]);
+  });
+
+  it("a working loop is steered, and the step is recorded when Pi delivers the notice", async () => {
+    const { port, session, settle, prompts, steps } = setup();
+    port.setLiving(["run_a"]);
+    session.isStreaming = true;
+    port.finish(end("run_a"));
+    await tick();
+    expect(session.steers).toHaveLength(1);
+    expect(steps).toEqual([]);
+
+    session.deliver();
+    await tick();
+    expect(endedRuns(steps[0]!)).toEqual(["run_a"]);
+
+    session.isStreaming = false;
+    await settle();
+    // Delivered once: no wake-up turn repeats it.
+    expect(prompts).toEqual([]);
+    expect(steps).toHaveLength(1);
+  });
+
+  it("a notice steered after the last turn boundary goes to the wake-up turn, other steers stay queued", async () => {
+    const { port, session, settle, prompts, steps } = setup();
+    port.setLiving(["run_a"]);
+    session.isStreaming = true;
+    port.finish(end("run_a"));
+    await tick();
+    await session.steer("Time check: about 30 seconds remain");
+    session.isStreaming = false;
+
+    await settle();
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain('"id":"run_a"');
+    expect(endedRuns(steps[0]!)).toEqual(["run_a"]);
+    expect(session.queue).toEqual(["Time check: about 30 seconds remain"]);
+  });
+
+  it("a stop ends the wait, and a stopped loop wakes no turn", async () => {
+    const { port, settle, prompts } = setup();
+    port.setLiving(["run_a"]);
+    const controller = new AbortController();
+    const settling = settle({ signal: controller.signal });
+    await tick();
+    controller.abort();
+    await settling;
+    port.finish(end("run_a"));
+    expect(prompts).toEqual([]);
+  });
+
+  it("a loop that delivered its output waits for nothing", async () => {
+    const { port, notices } = setup();
+    port.setLiving(["run_a"]);
+    await notices.settle({ prompt: async () => {}, signal: undefined, stop: () => true });
+    expect(port.nextCalls).toBe(0);
+  });
+
+  it("nothing is steered once disposed", async () => {
+    const { port, session, notices } = setup();
+    session.isStreaming = true;
+    notices.dispose();
+    port.finish(end("run_a"));
+    await tick();
+    expect(session.steers).toEqual([]);
+  });
+});
+
+describe("output while descendants live", () => {
+  it("is refused naming the living runs, and accepted once none lives", async () => {
+    const port = fakePort();
+    port.setLiving(["run_a", "run_b"]);
+    const refusal = await outputRefusal(port);
+    expect(refusal).toContain("run_a (@acme/child)");
+    expect(refusal).toContain("run_b (@acme/child)");
+    port.setLiving([]);
+    expect(await outputRefusal(port)).toBeUndefined();
+  });
+});
+
+describe("childRunNoticeText", () => {
+  it("states the results and the living count", () => {
+    const text = childRunNoticeText([end("run_a")], 2);
+    expect(text).toContain("A child run you launched with `start_run` ended");
+    expect(text).toContain("2 runs launched from this run are still running");
+    expect(text).toContain("cancel_run");
+  });
+});
+
+/** One streamed chat completion: a text reply, or a call of `name` with `args`. */
+function completion(reply: { text: string } | { call: string; args: unknown }): Response {
+  const chunk = (delta: unknown, finish: string | null) =>
+    `data: ${JSON.stringify({
+      id: "c1",
+      object: "chat.completion.chunk",
+      created: 0,
+      model: "gateway-model",
+      choices: [{ index: 0, delta, finish_reason: finish }],
+    })}\n\n`;
+  const body =
+    "text" in reply
+      ? chunk({ role: "assistant", content: reply.text }, null) + chunk({}, "stop")
+      : chunk(
+          {
+            role: "assistant",
+            tool_calls: [
+              {
+                index: 0,
+                id: `call_${reply.call}`,
+                type: "function",
+                function: { name: reply.call, arguments: JSON.stringify(reply.args) },
+              },
+            ],
+          },
+          null,
+        ) + chunk({}, "tool_calls");
+  return new Response(body + "data: [DONE]\n\n", {
+    headers: { "Content-Type": "text/event-stream" },
+  });
+}
+
+/** The text of the last user message a request sent. */
+function lastUserText(request: StubRequest): string {
+  const body = JSON.parse(request.body) as { messages: Array<{ role: string; content: unknown }> };
+  const user = body.messages.filter((message) => message.role === "user").at(-1);
+  if (typeof user?.content === "string") return user.content;
+  return ((user?.content ?? []) as Array<{ text?: string }>)
+    .map((part) => part.text ?? "")
+    .join("");
+}
+
+describe("PiRunner — a loop with child runs", () => {
+  it("does not end while a child lives: the child's end wakes a turn, whose answer ends the run", async () => {
+    const port = fakePort();
+    port.setLiving(["run_a"]);
+    let calls = 0;
+    const { requests, sink } = await runAgainstStub({
+      model: stubGatewayModel("openai-completions"),
+      runner: { modelRetry: false, childRuns: port },
+      respond: (request) => {
+        if (++calls === 1) {
+          // The child ends once the first turn has settled.
+          setTimeout(() => port.finish(end("run_a")), 50);
+          return completion({ text: "Waiting for my child run." });
+        }
+        expect(lastUserText(request)).toContain('"id":"run_a"');
+        return completion({ text: "Final answer." });
+      },
+    });
+    expect(requests).toHaveLength(2);
+    expect(sink.finalized?.status).toBe("success");
+    const notices = stepsOf(sink.events, "child_run_ended");
+    expect(notices).toHaveLength(1);
+    expect(notices[0]!.data).toMatchObject({
+      living: 0,
+      runs: [{ id: "run_a", status: "success" }],
+    });
+  });
+
+  it("refuses `output` while a child lives, and takes it once the child ended", async () => {
+    const port = fakePort();
+    port.setLiving(["run_a"]);
+    let calls = 0;
+    const { requests, sink } = await runAgainstStub({
+      model: stubGatewayModel("openai-completions"),
+      runner: { modelRetry: false, childRuns: port, outputSchema: { type: "object" } },
+      respond: (request) => {
+        switch (++calls) {
+          case 1:
+            return completion({ call: "output", args: { data: { early: true } } });
+          case 2:
+            expect(request.body).toContain("cannot be called while runs launched from this run");
+            setTimeout(() => port.finish(end("run_a")), 50);
+            return completion({ text: "I will wait." });
+          case 3:
+            return completion({ call: "output", args: { data: { done: true } } });
+          default:
+            return new Response("stop", { status: 400 });
+        }
+      },
+    });
+    expect(requests.length).toBeGreaterThanOrEqual(3);
+    expect(sink.finalized?.status).toBe("success");
+    expect(stepsOf(sink.events, "output").map((step) => step.data.output)).toEqual([
+      { done: true },
+    ]);
+    expect(stepsOf(sink.events, "child_run_ended")).toHaveLength(1);
+  });
+});

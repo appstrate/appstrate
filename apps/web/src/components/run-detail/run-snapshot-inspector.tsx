@@ -38,6 +38,7 @@ import { OverviewCardAction } from "../overview-card-action";
 import type { TranscriptFilter } from "@appstrate/ui/transcript/rows";
 import { RunDuration } from "../run-duration";
 import { DetailSectionCard } from "../detail-section-card";
+import { RunChildrenCard } from "./run-children-card";
 import { HealthAction, HealthCard, HealthCardItem } from "../health-card";
 import { useUrlModal } from "../../hooks/use-url-modal";
 import type { RunModelFallback } from "../../lib/run-model-fallback";
@@ -212,6 +213,8 @@ export function RunSnapshotInspector({
                 </Fact>
               </FactGrid>
             </DetailSectionCard>
+
+            <RunChildrenCard run={run} />
 
             <DetailSectionCard
               title={t("run.overview.activity")}

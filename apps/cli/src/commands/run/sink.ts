@@ -276,6 +276,9 @@ function renderStep(
     case "log":
     case "retry":
       return { stream: "stdout", text: arrow(message ?? step.type) };
+    case "child_run_ended":
+      // A run launched with `start_run` ended; the CLI's loop launches none.
+      return null;
     case "turn_end":
       // A conversation's turn boundary: a run's end prints at finalize.
       return null;

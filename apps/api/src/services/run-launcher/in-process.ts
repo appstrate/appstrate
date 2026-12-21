@@ -16,6 +16,7 @@
  */
 
 import { bundleSkills, holdRunTreeScope, specTools } from "../run-tree.ts";
+import { watchRunTree, type RunTreeWatch } from "../run-tree-watch.ts";
 import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { runs } from "@appstrate/db/schema";
@@ -58,7 +59,7 @@ import { ApiError } from "../../lib/errors.ts";
 import type { OAuthToken } from "../model-providers/credentials.ts";
 import { registerHostedRun } from "../run-tracker.ts";
 import { startRunHeartbeat } from "../run-heartbeat.ts";
-import { acquireRunSlot, runGateStats } from "../run-loop/run-gate.ts";
+import { acquireRunSeat, runGateStats, type RunSeat } from "../run-loop/run-gate.ts";
 import { openInProcessEventSink } from "../run-loop/in-process-sink.ts";
 import { orderedRunSink, type OrderedRunSink } from "./transcript-order.ts";
 import { openTranscriptLive, type TranscriptLiveHost } from "../transcript-live.ts";
@@ -418,7 +419,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
 
   const unregister = registerHostedRun(runId);
   const owner: LargeResultOwner = { orgId, spaceId, kind: "run", id: runId };
-  let slot: { release(): void } | undefined;
+  let seat: RunSeat | undefined;
   let heartbeat: { stop(): void } | undefined;
   let sources: Pick<RunToolSources, "required" | "close"> | undefined;
   // The run's sandbox while it starts or runs: stopped before the run's release.
@@ -428,8 +429,10 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
   // The run's published files.
   let publisher: RunFilePublisher | undefined;
   let safetyNet: ReturnType<typeof setTimeout> | undefined;
-  // What the run gives a child it launches with `start_run`, held while its loop runs.
+  // What the run gives a child it launches with `start_run`, held while its loop runs, and what
+  // it is told of its children.
   let releaseTreeScope: (() => void) | undefined;
+  let children: RunTreeWatch | undefined;
   let live: TranscriptLiveHost | undefined;
   let ordered: OrderedRunSink | undefined;
   let timedOut = false;
@@ -451,7 +454,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     const stats = runGateStats();
     if (stats.active >= stats.max) logger.info("run queued at the run gate", { runId, ...stats });
     try {
-      slot = await acquireRunSlot(runId, loop.signal);
+      seat = await acquireRunSeat(runId, loop.signal);
     } catch (err) {
       if (loop.signal.aborted) return stopped;
       throw err;
@@ -472,10 +475,13 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     }
     // The run's start, which its `runtime_ready` step counts from.
     const launchedAt = Date.now();
+    children = watchRunTree({ id: runId, orgId, spaceId }, seat);
     releaseTreeScope = holdRunTreeScope(runId, {
       deadlineAt: launchedAt + plan.timeout * 1000,
       skills: bundleSkills(plan.bundle),
       tools: specTools(plan.integrations ?? []),
+      seat,
+      children,
     });
     live = await openTranscriptLive({ runId }, runId);
     const opened = orderedRunSink(await openInProcessEventSink(runId), runId, {
@@ -654,6 +660,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       task,
       ...(workspace ? { workspace: { port: workspace, readToolName } } : { noWorkspace: true }),
       fileUploader: publisher.uploader,
+      childRuns: children,
       transport: PLATFORM_MODEL_TRANSPORT,
       extensionFactories: [
         ...(openedSources?.factories ?? []),
@@ -721,8 +728,9 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     // or timed-out loop gets its terminal after this block), refused past a terminal something
     // else wrote first (a cancel, the watchdog, the platform stopping).
     if (sandbox) await releaseSandbox(sandbox.opening, sandbox.backend, runId);
-    slot?.release();
+    seat?.release();
     largeResults.dispose(owner);
+    children?.close();
     releaseTreeScope?.();
     unregister();
   }

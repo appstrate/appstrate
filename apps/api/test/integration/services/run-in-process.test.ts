@@ -54,7 +54,7 @@ import type { LoadedPackage } from "../../../src/types/index.ts";
 import { runFilePublisher } from "../../../src/services/run-loop/run-file-publisher.ts";
 import type { WorkspacePort } from "@appstrate/runner-pi";
 import { abortRun, isHostedRun } from "../../../src/services/run-tracker.ts";
-import { acquireRunSlot, runGateStats } from "../../../src/services/run-loop/run-gate.ts";
+import { acquireRunSeat, runGateStats } from "../../../src/services/run-loop/run-gate.ts";
 import { createRunResourceResolver } from "../../../src/services/run-loop/bundle-resources.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
@@ -617,7 +617,7 @@ describe("in-process run", () => {
     const held = [];
     const { max } = runGateStats();
     for (let i = 0; i < max; i++)
-      held.push(await acquireRunSlot(`hold_${i}`, new AbortController().signal));
+      held.push(await acquireRunSeat(`hold_${i}`, new AbortController().signal));
     try {
       const done = launch(runId, buildPlan());
       while (runGateStats().waiting === 0) await Bun.sleep(5);
@@ -638,7 +638,7 @@ describe("a run left pending at the gate", () => {
     const held = [];
     const { max } = runGateStats();
     for (let i = 0; i < max; i++)
-      held.push(await acquireRunSlot(`hold_${i}`, new AbortController().signal));
+      held.push(await acquireRunSeat(`hold_${i}`, new AbortController().signal));
     let done: Promise<void>;
     try {
       done = launch(runId, buildPlan());

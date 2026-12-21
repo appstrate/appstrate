@@ -89,6 +89,25 @@ describe("listGlobalRuns", () => {
     expect(result.total).toBe(0);
   });
 
+  it("origin_run_id lists the runs one run launched, and no other", async () => {
+    const parent = await seedPackageRun("pending");
+    const child = await seedRun({
+      packageId: parent.packageId!,
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      originRunId: parent.id,
+      rootRunId: parent.id,
+    });
+    await seedPackageRun();
+
+    const result = await listSpaceRuns(
+      { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+      { originRunId: parent.id },
+    );
+    expect(result.data.map((run) => run.id)).toEqual([child.id]);
+    expect(result.total).toBe(1);
+  });
+
   it("returns all runs by default, with packageEphemeral flag", async () => {
     const inline = await seedInlineRun();
     const pkg = await seedPackageRun();

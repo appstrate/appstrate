@@ -7,6 +7,7 @@ import {
   ClockIcon,
   FileOutputIcon,
   FileUpIcon,
+  GitBranchIcon,
   InfoIcon,
   ListCollapseIcon,
   RefreshCwIcon,
@@ -40,6 +41,7 @@ const STEP_ICONS: Record<string, LucideIcon> = {
   output: FileOutputIcon,
   file_published: FileUpIcon,
   runtime_ready: RocketIcon,
+  child_run_ended: GitBranchIcon,
 };
 
 /** A system step on its line: its label, what it says, in the colour of its level. */

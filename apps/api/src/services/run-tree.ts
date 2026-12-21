@@ -10,10 +10,12 @@
  *     loop runs (the child is launched from the parent's own tool call, so in its process);
  *   - the scope an inline child may hold, judged against its parent's;
  *   - the child's deadline, clamped to its parent's;
- *   - the end of a run cancelling its living children.
+ *   - a forced end of a run cancelling its living children, and the sweep of a living child whose
+ *     parent ended anyway.
  */
 
-import { and, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, notInArray } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { runs } from "@appstrate/db/schema";
 import { activeRunStatusValues, type TerminalRunStatus } from "@appstrate/core/run-status";
@@ -25,6 +27,8 @@ import { ApiError } from "../lib/errors.ts";
 import { logger } from "../lib/logger.ts";
 import type { ResolvedIntegrationVersionMap } from "./integration-service.ts";
 import { cancelRun } from "./run-cancel.ts";
+import type { RunSeat } from "./run-loop/run-gate.ts";
+import type { RunTreeWatch } from "./run-tree-watch.ts";
 
 /** A run's tools per integration: the names it may call, or `"*"` for every tool served. */
 type ToolHoldings = ReadonlyMap<string, ReadonlySet<string> | "*">;
@@ -37,6 +41,10 @@ export interface HostedRunTreeScope {
   skills: ReadonlySet<string>;
   /** The tools it holds, per integration it starts with. */
   tools: ToolHoldings;
+  /** Its seat at the run gate, given back while a `start_run` call waits. */
+  seat: Pick<RunSeat, "whileWaiting">;
+  /** The children whose ends it is told. */
+  children: Pick<RunTreeWatch, "launched" | "follow">;
 }
 
 const hostedScopes = new Map<string, HostedRunTreeScope>();
@@ -234,15 +242,13 @@ export function clampChildTimeout(
 }
 
 /**
- * The terminal statuses of a run that cancel its living children. A forced end (failed, timeout,
- * cancelled) always does; a success does too, as long as nothing reports a child's end to a
- * parent that is no longer running.
+ * The terminal statuses of a run that cancel its living children: the forced ends. A run that
+ * succeeds has none left: its loop waits for them before it ends.
  */
 const CANCELS_CHILDREN: ReadonlySet<TerminalRunStatus> = new Set([
   "failed",
   "timeout",
   "cancelled",
-  "success",
 ]);
 
 /**
@@ -285,4 +291,41 @@ export async function cancelLivingChildren(
       error: getErrorMessage(err),
     });
   }
+}
+
+/**
+ * Cancel the living runs of a tree whose parent has ended: a child outlives its parent when the
+ * cancel of its parent's end did not land (the process died first, a cancel failed). Run by the
+ * watchdog's tick. Returns how many it cancelled.
+ */
+export async function cancelOrphanedTreeRuns(): Promise<number> {
+  const parent = alias(runs, "parent");
+  const orphans = await db
+    .select({ id: runs.id, parentRunId: parent.id, parentStatus: parent.status })
+    .from(runs)
+    .innerJoin(parent, and(eq(parent.id, runs.originRunId), eq(parent.orgId, runs.orgId)))
+    .where(
+      and(
+        isNotNull(runs.rootRunId),
+        inArray(runs.status, [...activeRunStatusValues]),
+        notInArray(parent.status, [...activeRunStatusValues]),
+      ),
+    );
+  let cancelled = 0;
+  for (const orphan of orphans) {
+    try {
+      const done = await cancelRun(
+        orphan.id,
+        `Cancelled: its parent run ${orphan.parentRunId} ended (${orphan.parentStatus})`,
+      );
+      if (done) cancelled += 1;
+    } catch (err) {
+      logger.warn("run tree: an orphaned child run could not be cancelled", {
+        runId: orphan.id,
+        parentRunId: orphan.parentRunId,
+        error: getErrorMessage(err),
+      });
+    }
+  }
+  return cancelled;
 }

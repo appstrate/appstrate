@@ -178,6 +178,8 @@ export interface GlobalRunListFilters {
   startDate?: Date;
   endDate?: Date;
   chatSessionId?: string;
+  /** Only the runs this run launched with a tool call (`origin_run_id`). */
+  originRunId?: string;
   /** Only the runs of this package; one the grants do not reach yields no row. */
   packageId?: string;
   /**
@@ -207,6 +209,7 @@ const runListQuerySchema = z
     start_date: z.iso.datetime({ offset: true }).optional(),
     end_date: z.iso.datetime({ offset: true }).optional(),
     chat_session_id: z.string().optional(),
+    origin_run_id: z.string().optional(),
     space_kind: closedSet(SPACE_KINDS),
     // Checked by `parseSpaceIdFilter`.
     spaceId: z.string().optional(),
@@ -243,6 +246,7 @@ export function parseGlobalRunListQuery(
     startDate: query.start_date ? new Date(query.start_date) : undefined,
     endDate: query.end_date ? new Date(query.end_date) : undefined,
     chatSessionId: query.chat_session_id || undefined,
+    originRunId: query.origin_run_id || undefined,
     packageId: query.packageId,
     spaceKind: query.space_kind,
     spaceIds: parseSpaceIdFilter(query.spaceId),

@@ -135,3 +135,5 @@ export {
 } from "./api-call-files.ts";
 
 export { createConcurrencyGate, type ConcurrencySlot } from "./concurrency-gate.ts";
+
+export type { ChildRunEnd, ChildRunPort, LivingRun } from "./child-runs.ts";

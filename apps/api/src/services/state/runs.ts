@@ -2048,7 +2048,7 @@ export function listScheduleRuns(
 
 /**
  * Runs of `orgId` across the spaces of `grants`, paginated, with optional
- * kind / status / date / package / chat-session filters. Powers `GET /api/runs` (one
+ * kind / status / date / package / chat-session / launching-run filters. Powers `GET /api/runs` (one
  * grant, the request's space) and `GET /api/orgs/{orgId}/runs` (one per space
  * the caller reaches): a space where the caller reads every run contributes
  * all of them, any other its actor's own (`runReadCondition`), and a row shows
@@ -2068,6 +2068,7 @@ export async function listGlobalRuns(
     startDate,
     endDate,
     chatSessionId,
+    originRunId,
     packageId,
     search,
     unread = false,
@@ -2084,6 +2085,7 @@ export async function listGlobalRuns(
   if (startDate) conditions.push(gte(runs.startedAt, startDate));
   if (endDate) conditions.push(lte(runs.startedAt, endDate));
   if (packageId) conditions.push(eq(runs.packageId, packageId));
+  if (originRunId) conditions.push(eq(runs.originRunId, originRunId));
   if (spaceKind) {
     // One more AND on top of the reach: it can only narrow. A personal space has an owner.
     const kindOfSpace = db

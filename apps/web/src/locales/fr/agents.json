@@ -506,6 +506,7 @@
   "run.infoMetadata": "Métadonnées",
   "run.infoInput": "Entrées",
   "run.infoExecution": "Exécution",
+  "run.childRuns": "Runs lancés",
   "run.overview.activity": "Activité",
   "run.overview.logEvents": "Événements du journal",
   "run.overview.toolCalls": "Appels d’outils",

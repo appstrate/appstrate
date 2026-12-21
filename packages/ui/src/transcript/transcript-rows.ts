@@ -534,7 +534,21 @@ const STEP_LABEL_KEYS: Record<string, string> = {
   file_published: "transcript.step.file_published",
   log: "transcript.step.log",
   runtime_ready: "transcript.step.runtime_ready",
+  child_run_ended: "transcript.step.child_run_ended",
 };
+
+/** A `child_run_ended` step's runs: each agent (or run id) with its status, as the run reads. */
+function endedRunsText(runs: unknown, t: TranscriptTranslate): string | undefined {
+  if (!Array.isArray(runs)) return undefined;
+  const lines = runs.flatMap((run) => {
+    const record = asRecordOrNull(run);
+    const name = stringOf(record?.packageId) ?? stringOf(record?.id);
+    const status = stringOf(record?.status);
+    if (!name) return [];
+    return [status ? `${name} · ${t(`run.status.${status}`)}` : name];
+  });
+  return lines.length > 0 ? lines.join(", ") : undefined;
+}
 
 /**
  * How a step reads on its line: its label, and what it says as the run stored it (a log's line, a
@@ -569,6 +583,9 @@ export function stepText(
       detail = category && message ? `${category} · ${message}` : (message ?? category);
       break;
     }
+    case "child_run_ended":
+      detail = endedRunsText(data.runs, t);
+      break;
     case "compaction":
     case "output":
     case "runtime_ready":

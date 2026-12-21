@@ -391,6 +391,21 @@ describe("filters, search, counts, text", () => {
     });
   });
 
+  it("says which child runs ended, and how", () => {
+    const ended = step("1", "child_run_ended", "info", {
+      message: "A child run you launched…",
+      runs: [
+        { id: "run_a", packageId: "@acme/summary", status: "success" },
+        { id: "run_b", packageId: null, status: "failed" },
+      ],
+      living: 0,
+    });
+    expect(stepText(ended as StepItem["step"], t)).toEqual({
+      label: "transcript.step.child_run_ended",
+      detail: "@acme/summary · run.status.success, run_b · run.status.failed",
+    });
+  });
+
   it("says a step as the run stored it", () => {
     const [, , warning, error, file] = items as StepItem[];
     expect(stepText(warning!.step, t)).toEqual({

@@ -111,3 +111,44 @@ describe("createConcurrencyGate — queue mode", () => {
     expect(gate.stats()).toMatchObject({ active: 1, waiting: 0 });
   });
 });
+
+describe("createConcurrencyGate — priority acquisitions", () => {
+  it("a priority caller is served before every waiter that is not, in arrival order among its kind", async () => {
+    const gate = createConcurrencyGate({ mode: "queue", max: () => 1 });
+    const held = await gate.acquire();
+    const order: string[] = [];
+    const queue = (name: string, priority: boolean) =>
+      gate.acquire(undefined, { priority }).then((slot) => (order.push(name), slot));
+    const plain = queue("plain", false);
+    const first = queue("first priority", true);
+    const second = queue("second priority", true);
+    expect(gate.stats()).toMatchObject({ active: 1, waiting: 3 });
+
+    held.release();
+    (await first).release();
+    (await second).release();
+    await plain;
+    expect(order).toEqual(["first priority", "second priority", "plain"]);
+  });
+
+  it("takes a free slot at once while only plain waiters queue", async () => {
+    let max = 1;
+    const gate = createConcurrencyGate({ mode: "queue", max: () => max });
+    await gate.acquire();
+    void gate.acquire();
+    max = 2;
+    // A plain newcomer would queue behind the plain waiter; a priority one does not.
+    await gate.acquire(undefined, { priority: true });
+    expect(gate.stats()).toMatchObject({ active: 2, waiting: 1 });
+  });
+
+  it("never exceeds the cap", async () => {
+    const gate = createConcurrencyGate({ mode: "queue", max: () => 1 });
+    await gate.acquire();
+    let granted = false;
+    void gate.acquire(undefined, { priority: true }).then(() => (granted = true));
+    await Promise.resolve();
+    expect(granted).toBe(false);
+    expect(gate.stats()).toMatchObject({ active: 1, waiting: 1 });
+  });
+});

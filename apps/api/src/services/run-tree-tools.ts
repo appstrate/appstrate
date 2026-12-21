@@ -9,18 +9,21 @@
  * `projectStartRunPayload`'s.
  */
 
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { runs } from "@appstrate/db/schema";
+import { files, runs } from "@appstrate/db/schema";
 import { ACTIVE_RUN_STATUSES } from "@appstrate/db/run-status";
 import {
   launchStartRun,
   projectStartRunPayload,
   truncateStartRunPayload,
+  type StartRunFile,
 } from "@appstrate/core/start-run-client";
+import { AGENT_OUTPUT_FILE_PURPOSE, fileUri } from "@appstrate/core/file-uri";
 import { isPlainObject } from "@appstrate/core/safe-json";
 import type { ConnectionOverrides } from "@appstrate/core/integration";
 import { ApiError, conflict } from "../lib/errors.ts";
+import type { SpaceScope } from "../lib/scope.ts";
 import { getRun } from "./state/runs.ts";
 import { readLastAssistantText } from "./state/transcript.ts";
 import { waitForRunTerminal } from "./run-wait.ts";
@@ -112,10 +115,82 @@ export async function childRunResult(
   return message === null ? undefined : { message };
 }
 
+/** How many published files a child's result lists, as the MCP server's `start_run` lists them. */
+const CHILD_RUN_FILES_LIMIT = 100;
+
+/** The files a run published, oldest first. */
+async function childRunFiles(orgId: string, runId: string): Promise<StartRunFile[]> {
+  const rows = await db
+    .select({ id: files.id, name: files.name, mime: files.mime, size: files.size })
+    .from(files)
+    .where(
+      and(
+        eq(files.orgId, orgId),
+        eq(files.runId, runId),
+        eq(files.purpose, AGENT_OUTPUT_FILE_PURPOSE),
+      ),
+    )
+    .orderBy(asc(files.createdAt))
+    .limit(CHILD_RUN_FILES_LIMIT);
+  return rows.map((row) => ({ ...row, uri: fileUri(row.id) }));
+}
+
+/** A child as `start_run` returns it, once its row is read. */
+export interface ChildRunState {
+  packageId: string | null;
+  status: string;
+  done: boolean;
+  payload: Record<string, unknown>;
+}
+
+/**
+ * What `start_run` returns for a child: its status, and once it ended its result or error and the
+ * files it published. `null` once the run is gone. The one shape both the call's return and the
+ * notice of an end (`run-tree-watch.ts`) carry.
+ */
+export async function readChildRun(
+  scope: SpaceScope,
+  runId: string,
+): Promise<ChildRunState | null> {
+  const [run] = await db
+    .select({
+      id: runs.id,
+      packageId: runs.packageId,
+      status: runs.status,
+      result: runs.result,
+      error: runs.error,
+    })
+    .from(runs)
+    .where(and(eq(runs.id, runId), eq(runs.orgId, scope.orgId), eq(runs.spaceId, scope.spaceId)))
+    .limit(1);
+  if (!run) return null;
+  const done = !ACTIVE_RUN_STATUSES.has(run.status);
+  if (!done) {
+    return {
+      packageId: run.packageId,
+      status: run.status,
+      done,
+      payload: projectStartRunPayload(run, false),
+    };
+  }
+  const [result, published] = await Promise.all([
+    childRunResult(scope.orgId, run),
+    childRunFiles(scope.orgId, runId),
+  ]);
+  const payload = truncateStartRunPayload(projectStartRunPayload({ ...run, result }, true));
+  return {
+    packageId: run.packageId,
+    status: run.status,
+    done,
+    payload: published.length > 0 ? { ...payload, files: published } : payload,
+  };
+}
+
 /**
  * Launch a child of the calling run and, unless `wait` is false, hold until it ends: the call
  * returns its result, or returns early when the calling run is stopped (`signal`) or reaches its
- * own deadline, the child then still running.
+ * own deadline, the child then still running. The run is told of a child's end the call did not
+ * return (`run-tree-watch.ts`); while the call waits, the run's slot at the run gate is given back.
  */
 export async function startChildRun(
   caller: RunTreeCaller & { spaceId: string },
@@ -131,22 +206,29 @@ export async function startChildRun(
   });
   if (!launched.ok) return { payload: launched.step.payload, isError: true };
   const { launch } = launched;
-  if (wait === false) return { payload: launch.preliminary, isError: false };
+  const hosted = hostedRunTreeScope(caller.runId);
+  // Its loop ended since the launch: the run's end cancels the child.
+  if (!hosted) return { payload: launch.preliminary, isError: false };
+  hosted.children.launched();
+  if (wait === false) {
+    hosted.children.follow(launch.runId);
+    return { payload: launch.preliminary, isError: false };
+  }
 
   const scope = { orgId: caller.orgId, spaceId: caller.spaceId };
-  const deadlineAt = hostedRunTreeScope(caller.runId)?.deadlineAt ?? Date.now();
-  await waitForRunTerminal({
-    runId: launch.runId,
-    scope,
-    timeoutMs: deadlineAt - Date.now(),
-    signal,
+  const child = await hosted.seat.whileWaiting(async () => {
+    await waitForRunTerminal({
+      runId: launch.runId,
+      scope,
+      timeoutMs: hosted.deadlineAt - Date.now(),
+      signal,
+    });
+    return readChildRun(scope, launch.runId);
   });
-  const run = await getRun(scope, launch.runId);
-  if (!run) return { payload: launch.preliminary, isError: false };
-  const done = !ACTIVE_RUN_STATUSES.has(run.status);
-  const result = done ? await childRunResult(caller.orgId, run) : undefined;
-  const payload = truncateStartRunPayload(projectStartRunPayload({ ...run, result }, done));
-  return { payload, isError: done && run.status !== "success" };
+  if (!child) return { payload: launch.preliminary, isError: false };
+  // Returned before its end: the end is told when it comes.
+  if (!child.done) hosted.children.follow(launch.runId);
+  return { payload: child.payload, isError: child.done && child.status !== "success" };
 }
 
 /** Whether `runId` descends from `ancestorId` through runs `start_run` launched. */

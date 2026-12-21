@@ -6,8 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- A run the platform hosts launches child runs with the new `start_run` tool of `@appstrate/platform` 1.1.0, and cancels them with `cancel_run` (#2742). Both are selected per agent like any tool of the integration, outside its default selection, and blockable per space; they are never served over a remote run's MCP endpoint. A child runs as its parent's actor, in its parent's space, paid by its parent's payer, and its timeout is clamped to what is left of its parent's. An inline child holds only what its parent holds: integrations at the same versions, tools, skills and connections. A tree holds at most 10 living descendants of its root. A run records its tree's root as `root_run_id` beside its parent, `origin_run_id`; a run launched through the MCP server keeps an origin and no root.
+- A run is told of each child run it launched with `wait: false` when that child ends (#2742), in a message carrying what `start_run` returns for an ended run: its status, its result or error, and the files it published. A child awaited inline by `start_run` is answered by the call and told of no further. While the parent works the message is delivered at its next turn boundary; once it has settled, the child's end wakes it with a new turn, ends close together arriving in one message. Each message says how many of the run's descendants are still running, and, when none is, that the turn's answer is the run's final answer. Each is recorded in the run's transcript as a `child_run_ended` step.
+- A run does not end while one of its descendants is running (#2742): its loop settles, the run stays `running`, and it ends once none is, after the turn the last end woke. The wait counts against its own timeout. `output` is refused while a descendant runs, naming them, and the refusal counts among the five a run may receive before it fails. A run waiting on a child, inside a waiting `start_run` or settled, gives its run slot back to the queue and takes one back ahead of the queued runs.
+- `GET /api/runs` and `GET /api/orgs/{orgId}/runs` take `origin_run_id`, which lists the runs a run launched (#2742).
+- Every run reads its skills' and its integrations' documents by URI with `read_resource`, whether or not it has a sandbox (#2742). A run with a workspace still has its skills at `.pi/skills/`, where their scripts run; the integration documents are no longer copied there.
+- `publish_file` publishes a text file from `content` and `name` (UTF-8, at most 1 MiB, the media type from the name), so a run with no sandbox can publish a deliverable (#2742). A run with a workspace may name a workspace `path` instead. The task message states the run's launch instant in UTC.
+
+### Changed
+
+- A run that ends `success` no longer cancels its living children: it cannot end while one runs (#2742). A run that ends `failed`, `timeout` or `cancelled`, or that the platform stops, cancels its living descendants, recursively, as before; a run tree member whose parent has ended is cancelled by the run watchdog's next pass.
+
 ### Upgrade and client changes
 
+- A transcript step's `type` takes a new value, `child_run_ended` (`data`: `message`, the text the run was given; `runs`, each ended child's `id`, `packageId` and `status`; `living`, how many of the run's descendants still ran), on `GET /api/runs/{id}/transcript` and the transcript stream (#2742). A client that switches over step types should read an unknown one as a generic step.
 - **BREAKING** (spec readers, generated clients): the OpenAPI spec describes the manifest a package or inline-run route takes, where it declared an open object or pointed outside itself. `AgentManifest` is no longer a reference to `https://schemas.afps.dev/v0/agent.schema.json`: like the new `SkillManifest` and `IntegrationManifest`, it is the JSON Schema generated from the validator the server applies (`author` optional, `schema_version` required), and the spec holds no external `$ref` any more. They type `manifest` on `createAgent`, `updateAgent`, `createSkill`, `updateSkill`, `createIntegrationPackage`, `updateIntegrationPackage`, `runInline`, `validateInlineRun` and the inline source of `createRemoteRun`. The server accepts and refuses the same manifests as before (an inline run still fills a missing `display_name` from `name`); a client generated from the spec now types them. `AgentDetail.manifest`, a read, is an open object like every other manifest a response carries: the spec no longer promises an `author` on it.
 
 ### MCP clients
@@ -18,7 +32,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Operators
 
+- Drizzle `0139` adds `runs.root_run_id` with its foreign key, and the partial index `idx_runs_root_run_status`, built without `CONCURRENTLY`: on a large `runs` table the index build holds writes to `runs` for the length of its scan (#2742).
+- Run `scripts/migration/0076-start-run-tool-calls.ts` (dry run, then `--apply`) after the deploy, with the app serving: it renames the `run_and_wait` tool calls stored in transcripts to `start_run`, without which those calls show as an unknown tool, lose their run card and connect offers, and are replayed to the model under a name it no longer has. It does not block boot. An integration that targets this platform's own MCP server must replace `run_and_wait` with `start_run` in its manifest (`tools_policy`, `default_tools`, an agent's selected tools).
 - The live model catalog is built from the catalog Pi publishes on pi.dev for the Pi version an instance runs, several times a day between Pi releases, instead of from the latest Pi npm package: models Pi adds between its releases now reach instances (for example Mistral 5 Flash and Mistral 5 Nano on Pi 1.10.0). Nothing changes on an instance; its file's `source_version` is now the catalog's revision, `sha256-…`.
+
+### Dashboard
+
+- A run's page lists the runs it launched, with their agent and status, each linking to its page, updated live (#2742). The run's Journal shows each end of a child run as a step, « Runs enfants terminés ».
 
 ## [1.0.0-beta.77] - 2026-12-21
 

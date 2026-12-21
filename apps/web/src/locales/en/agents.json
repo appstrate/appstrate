@@ -506,6 +506,7 @@
   "run.infoMetadata": "Metadata",
   "run.infoInput": "Input",
   "run.infoExecution": "Execution",
+  "run.childRuns": "Runs it launched",
   "run.overview.activity": "Activity",
   "run.overview.logEvents": "Log events",
   "run.overview.toolCalls": "Tool calls",

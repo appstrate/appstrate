@@ -55,6 +55,12 @@ import {
 } from "./transcript/driver.ts";
 import { createAbortRace, scheduleDeadlineNudges, settledWithin } from "./transcript/timing.ts";
 import { createModelRequestMeter } from "./transcript/usage.ts";
+import {
+  createChildRunNotices,
+  outputRefusal,
+  type ChildRunNotices,
+  type ChildRunPort,
+} from "./child-runs.ts";
 import { DEFAULT_CONTEXT_WINDOW } from "@appstrate/core/token-budget";
 import type { ModelApiShape } from "@appstrate/core/sidecar-types";
 import {
@@ -258,6 +264,12 @@ export interface PiRunnerOptions {
    * ({@link noWorkspace}) takes one without `path`: it publishes text only.
    */
   fileUploader?: FileUploader;
+  /**
+   * The runs this run launched (`start_run`). When set, each child's end reaches the model, the
+   * loop does not end while a descendant lives, and `output` is refused meanwhile. Omitted: a
+   * loop that launches no run.
+   */
+  childRuns?: ChildRunPort;
   /** Pi SDK retry on transient 429/5xx. Default `true`; off when an outer layer retries. */
   modelRetry?: boolean;
   /**
@@ -689,10 +701,18 @@ export class PiRunner {
       if (step.type === "output") internalSink.recordOutput(step.data.output);
       await driver?.emitEntry(step);
     };
-    const { outputSchema, fileUploader } = this.opts;
+    const { outputSchema, fileUploader, childRuns } = this.opts;
     const outputRequired = outputSchema !== undefined;
     const harnessExtensions: ExtensionFactory[] = [
-      ...(outputRequired ? [buildOutputExtension(outputSchema, recordHarnessStep)] : []),
+      ...(outputRequired
+        ? [
+            buildOutputExtension(
+              outputSchema,
+              recordHarnessStep,
+              childRuns ? () => outputRefusal(childRuns) : undefined,
+            ),
+          ]
+        : []),
       ...(fileUploader ? [buildPublishFileExtension(fileUploader, recordHarnessStep)] : []),
       ...(hosted ? [workspacelessPrompt(systemPrompt)] : []),
     ];
@@ -747,6 +767,7 @@ export class PiRunner {
     };
     /** Every prompt started on the session: an aborted run is released once they settle. */
     const prompts: Promise<unknown>[] = [];
+    let notices: ChildRunNotices | undefined;
     try {
       // Widen the tool set BEFORE the first prompt — see {@link enableSearchTools}
       // for why this placement is the cheap one. The search tools are built-ins.
@@ -812,6 +833,13 @@ export class PiRunner {
         steer: (text) => session.steer(text),
         emitStep: (step) => driver!.emitEntry(step),
       });
+      if (childRuns) {
+        notices = createChildRunNotices({
+          port: childRuns,
+          session,
+          emitStep: (step) => driver!.emitEntry(step),
+        });
+      }
       markSetup("createSessionMs");
       // The system instructions first, once (a model request carries them apart from the
       // conversation), then the task, which opens the run's one turn; Pi's echo of it is no entry.
@@ -848,6 +876,14 @@ export class PiRunner {
         cancelDeadlineNudges();
       }
 
+      // The loop settled while runs it launched may live: it waits for them, woken by each end,
+      // before anything ends the run. A run that failed or delivered its `output` waits no more.
+      await notices?.settle({
+        prompt,
+        signal,
+        stop: () => driver!.outputCompleted || driver!.terminalError() !== undefined,
+      });
+
       // The agent loop settled on its own. When the agent owed a structured
       // `output` and never delivered one, this is the LAST moment its context
       // still exists — give it exactly one nudge before the platform's
@@ -870,6 +906,7 @@ export class PiRunner {
       // `isCompacting` here lets that recovery actually drain.
       await waitForCompactionToSettle(session, signal);
     } finally {
+      notices?.dispose();
       signal?.removeEventListener("abort", stopSession);
       // The caller heard of the abort at once (the race above). The session is released once its
       // stop and its prompts settle — `dispose()` under a prompt still preparing would leave the

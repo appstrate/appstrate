@@ -98,6 +98,13 @@ const runListQueryParameters = [
     description: "Return only runs launched from this chat session.",
   },
   {
+    name: "origin_run_id",
+    in: "query",
+    schema: { type: "string" },
+    description:
+      "Return only the runs this run launched with a tool call: its child runs (`start_run`) and the runs its calls to the MCP server launched. Composes with every other filter; a run the caller does not reach launches none it can read.",
+  },
+  {
     name: "space_kind",
     in: "query",
     required: false,

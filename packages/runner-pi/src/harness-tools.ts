@@ -66,10 +66,12 @@ function harnessToolExtension(tool: HarnessTool, emit: Emit): ExtensionFactory {
  * the schema becomes the `data` argument schema (the model sees it in the tool
  * definition), every call is validated against it, and a valid call records
  * the `output` step `{ output }`. The agent must call it exactly once.
+ * `refusal`, when given, is asked first: the text it answers refuses the call.
  */
 export function buildOutputExtension(
   outputSchema: Record<string, unknown>,
   emit: Emit,
+  refusal?: () => Promise<string | undefined>,
 ): ExtensionFactory {
   // Compiled through the ONE shared Ajv2020 instance and its cache
   // (`@appstrate/core/schema-validation`), the instance the server's
@@ -108,6 +110,8 @@ export function buildOutputExtension(
         properties: { data: dataSchema },
       },
       call: async ({ data }) => {
+        const refused = await refusal?.();
+        if (refused) throw new Error(refused);
         if (typeof validate === "string") {
           throw new Error(
             `This agent's declared output schema cannot be compiled: ${validate}\n\n` +
