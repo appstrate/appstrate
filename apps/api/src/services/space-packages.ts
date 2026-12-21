@@ -555,9 +555,10 @@ export function activeInSpaces<Q extends PgSelect>(
   spaceIds: readonly string[],
   type: PackageType,
   groupBy: AnyPgColumn[] = [],
+  filter?: SQL,
 ) {
   return joinSpaces(query, orgId, spaceIds)
-    .where(activePackagesFilter({ orgId }, type, spaces.id))
+    .where(and(activePackagesFilter({ orgId }, type, spaces.id), filter))
     .groupBy(packages.id, ...groupBy);
 }
 
@@ -654,11 +655,15 @@ function packageListingOrder() {
  * the library (`services/package-library.ts`). The projection omits
  * `draft_content`, which an index card never reads; `latestVersionId` answers
  * {@link isPublished}. Ordered by {@link packageListingOrder}.
+ *
+ * `derived: false` leaves out the personal spaces where a package is placed only because one of
+ * their owner's teams has it (RBAC spec §6.10); a package homed there or shipped stays.
  */
 export async function listActivePackages(
   orgId: string,
   spaceIds: readonly string[],
   type: PackageType,
+  { derived = true } = {},
 ) {
   if (spaceIds.length === 0) return [];
   const query = db
@@ -674,9 +679,14 @@ export async function listActivePackages(
     .from(packages)
     .leftJoin(packageDistTags, latestTagJoin(packages.id))
     .$dynamic();
-  return activeInSpaces(query, orgId, spaceIds, type, [packageDistTags.versionId]).orderBy(
-    ...packageListingOrder(),
-  );
+  return activeInSpaces(
+    query,
+    orgId,
+    spaceIds,
+    type,
+    [packageDistTags.versionId],
+    derived ? undefined : placedSql(spaces.id, { derived: false }),
+  ).orderBy(...packageListingOrder());
 }
 
 /** Active skill placements and their non-yanked latest archive in one statement.

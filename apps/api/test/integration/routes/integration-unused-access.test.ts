@@ -18,6 +18,7 @@ import {
 } from "../../helpers/auth.ts";
 import {
   seedApiKey,
+  seedOrgOffer,
   seedPackage,
   seedPublishedVersion,
   seedRun,
@@ -29,6 +30,7 @@ import {
 import { agentSelectingTools } from "../../helpers/integration-manifests.ts";
 import { journalCall } from "../../helpers/journal-calls.ts";
 import type { UnusedAccess } from "../../../src/services/connection-usage.ts";
+import { listActivePackages } from "../../../src/services/space-packages.ts";
 
 const app = getTestApp();
 
@@ -237,5 +239,120 @@ describe("integration unused access", () => {
       [ctx.defaultSpaceId, operated.id].sort(),
     );
     expect(owners.agents_with_unused_tools.map((row) => row.spaceId)).toEqual([second.id]);
+  });
+
+  describe("in a personal space", () => {
+    const personalSpace = async (reader: TestContext): Promise<TestContext> => {
+      const space = await seedSpace({
+        orgId: ctx.orgId,
+        name: "Personal",
+        ownerUserId: reader.user.id,
+        visibility: "private",
+      });
+      return { ...reader, defaultSpaceId: space.id };
+    };
+    const derivesIn = async (spaceId: string) =>
+      (await listActivePackages(ctx.orgId, [spaceId], "agent")).map((row) => row.id);
+
+    beforeEach(() => seedSpacePackage(ctx.defaultSpaceId, CRM));
+
+    it("judges the agents homed there, not the ones it derives from the owner's teams", async () => {
+      const home = await personalSpace(ctx);
+      const used = await agent("used", ["search"]);
+      const dormant = await agent("dormant", ["search"]);
+      // Switched on at home by the owner: still a decision about a derived agent, not a placement.
+      const chosen = await agent("chosen", ["search", "create"]);
+      await seedSpacePackage(home.defaultSpaceId, chosen, { placedByOffer: true });
+      await calls(used);
+      await calls(chosen, {}, home.defaultSpaceId);
+      const own = "@unused/own";
+      await seedPackage({
+        id: own,
+        orgId: ctx.orgId,
+        homeSpaceId: home.defaultSpaceId,
+        draftManifest: {
+          ...agentSelectingTools(CRM, ["search"], { name: own }),
+          display_name: "Own",
+        },
+      });
+      await seedSpacePackage(home.defaultSpaceId, own);
+      expect(await derivesIn(home.defaultSpaceId)).toEqual([chosen, dormant, own, used]);
+
+      const ownRow = { spaceId: home.defaultSpaceId, agent_package_id: own, name: "Own" };
+      expect(await unused(spaceDoor, authHeaders(home))).toMatchObject({
+        declaring_agents: 1,
+        agents_without_call: [ownRow],
+        agents_with_unused_tools: [],
+      });
+
+      // Each derived agent once, in the team space that gives it the access.
+      const across = await unused(orgDoor());
+      expect(across).toMatchObject({ declaring_agents: 4, agents_with_unused_tools: [] });
+      expect(across.agents_without_call).toEqual([
+        { spaceId: ctx.defaultSpaceId, agent_package_id: chosen, name: "The chosen" },
+        { spaceId: ctx.defaultSpaceId, agent_package_id: dormant, name: "The dormant" },
+        ownRow,
+      ]);
+
+      await calls(own, { tool: "other" }, home.defaultSpaceId);
+      expect(await unused(spaceDoor, authHeaders(home))).toMatchObject({
+        agents_without_call: [],
+        agents_with_unused_tools: [{ ...ownRow, tools: ["search"] }],
+      });
+    });
+
+    it("tells nothing of a team's agents to a member who configures only at home", async () => {
+      const home = await personalSpace(await memberContext(ctx, "member", "operator"));
+      const id = await agent("dormant", ["search"]);
+      expect(await derivesIn(home.defaultSpaceId)).toEqual([id]);
+
+      const nothing = {
+        declaring_agents: 0,
+        agents_without_call: [],
+        agents_with_unused_tools: [],
+      };
+      expect(await unused(spaceDoor, authHeaders(home))).toMatchObject(nothing);
+      expect(await unused(orgDoor(), { Cookie: home.cookie })).toMatchObject(nothing);
+    });
+
+    it("judges an agent homed there that a team has too, whose own space holds no row", async () => {
+      const home = await personalSpace(ctx);
+      const id = "@unused/lent";
+      await seedPackage({
+        id,
+        orgId: ctx.orgId,
+        homeSpaceId: home.defaultSpaceId,
+        draftManifest: agentSelectingTools(CRM, ["search"], { name: id }),
+      });
+      await seedSpacePackage(ctx.defaultSpaceId, id);
+
+      const across = await unused(orgDoor());
+      expect(across.declaring_agents).toBe(1);
+      expect(across.agents_without_call.map((row) => row.spaceId).sort()).toEqual(
+        [ctx.defaultSpaceId, home.defaultSpaceId].sort(),
+      );
+    });
+  });
+
+  it("judges a platform agent and one offered to every team space where they are active", async () => {
+    const shipped = "@unused/shipped";
+    await seedPackage({
+      id: shipped,
+      orgId: null,
+      source: "system",
+      draftManifest: agentSelectingTools(CRM, ["search"], { name: shipped }),
+    });
+    const offered = await agent("offered", ["search"], []);
+    await seedOrgOffer(ctx.orgId, offered);
+    const second = await seedSpace({ orgId: ctx.orgId, name: "Second" });
+
+    const across = await unused(orgDoor());
+    expect(across.declaring_agents).toBe(2);
+    for (const id of [offered, shipped]) {
+      const spaceIds = across.agents_without_call
+        .filter((row) => row.agent_package_id === id)
+        .map((row) => row.spaceId);
+      expect(spaceIds.sort()).toEqual([ctx.defaultSpaceId, second.id].sort());
+    }
   });
 });

@@ -2175,7 +2175,7 @@ export interface paths {
         };
         /**
          * The access to an integration no recorded call has used
-         * @description Over everything the journal keeps: the agents active in the space whose definition (the one a launch without a version runs) declares the integration and that never called it, and the tools the others select and never called. Also requires `agents:read`: which tools an agent selects is its content. Rate-limited to 60/min. Requires `integrations:configure`, a session-only permission: no API key reads it.
+         * @description Over everything the journal keeps: the agents active in the space whose definition (the one a launch without a version runs) declares the integration and that never called it, and the tools the others select and never called. A personal space is judged on the agents homed there and the platform's: one it only gets from its owner's teams is judged in the team's space, where the access is given. Also requires `agents:read`: which tools an agent selects is its content. Rate-limited to 60/min. Requires `integrations:configure`, a session-only permission: no API key reads it.
          */
         get: operations["getIntegrationUnusedAccess"];
         put?: never;
@@ -4163,7 +4163,7 @@ export interface paths {
         };
         /**
          * The unused access to an integration across the organization's spaces
-         * @description Over everything the journal keeps: the agents active in the space whose definition (the one a launch without a version runs) declares the integration and that never called it, and the tools the others select and never called. Also requires `agents:read`: which tools an agent selects is its content. Rate-limited to 60/min. Reads the spaces where the caller holds `integrations:configure` and `agents:read`, judging an agent in each space it is active in; `404` when none of them has the integration. A space the caller holds no role in (a `closed` space not joined, a `private` space they are not a member of) contributes nothing, and a credential pinned to a space (a space API key, a space-bound MCP token) reaches that space only. No `X-Space-Id`: the organization is the path's. An end-user is refused with `403`.
+         * @description Over everything the journal keeps: the agents active in the space whose definition (the one a launch without a version runs) declares the integration and that never called it, and the tools the others select and never called. A personal space is judged on the agents homed there and the platform's: one it only gets from its owner's teams is judged in the team's space, where the access is given. Also requires `agents:read`: which tools an agent selects is its content. Rate-limited to 60/min. Reads the spaces where the caller holds `integrations:configure` and `agents:read`, judging an agent in each space it is active in; `404` when none of them has the integration. A space the caller holds no role in (a `closed` space not joined, a `private` space they are not a member of) contributes nothing, and a credential pinned to a space (a space API key, a space-bound MCP token) reaches that space only. No `X-Space-Id`: the organization is the path's. An end-user is refused with `403`.
          */
         get: operations["getOrgIntegrationUnusedAccess"];
         put?: never;
@@ -19590,7 +19590,7 @@ export interface operations {
                          * @description Since when the calls of this integration carry their tool: `agents_with_unused_tools` claims nothing about earlier ones. Null when none does, and then no tool is listed.
                          */
                         tools_recorded_since: string | null;
-                        /** @description The distinct agents active in the spaces read that declare the integration. */
+                        /** @description The distinct agents active in the spaces read that declare the integration, those a personal space only gets from its owner's teams left out. */
                         declaring_agents: number;
                         /** @description Of those, by space, the ones with no recorded call to the integration. */
                         agents_without_call: {
@@ -28381,7 +28381,7 @@ export interface operations {
                          * @description Since when the calls of this integration carry their tool: `agents_with_unused_tools` claims nothing about earlier ones. Null when none does, and then no tool is listed.
                          */
                         tools_recorded_since: string | null;
-                        /** @description The distinct agents active in the spaces read that declare the integration. */
+                        /** @description The distinct agents active in the spaces read that declare the integration, those a personal space only gets from its owner's teams left out. */
                         declaring_agents: number;
                         /** @description Of those, by space, the ones with no recorded call to the integration. */
                         agents_without_call: {

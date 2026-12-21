@@ -477,7 +477,9 @@ const unusedAccessSchema = {
     declaring_agents: {
       type: "integer",
       minimum: 0,
-      description: "The distinct agents active in the spaces read that declare the integration.",
+      description:
+        "The distinct agents active in the spaces read that declare the integration, those a " +
+        "personal space only gets from its owner's teams left out.",
     },
     agents_without_call: {
       type: "array",
@@ -596,8 +598,10 @@ const USAGE_DESCRIPTION =
 const UNUSED_ACCESS_DESCRIPTION =
   "Over everything the journal keeps: the agents active in the space whose definition (the one a " +
   "launch without a version runs) declares the integration and that never called it, and the tools " +
-  "the others select and never called. Also requires `agents:read`: which tools an agent selects is " +
-  "its content. Rate-limited to 60/min. ";
+  "the others select and never called. A personal space is judged on the agents homed there and the " +
+  "platform's: one it only gets from its owner's teams is judged in the team's space, where the " +
+  "access is given. Also requires `agents:read`: which tools an agent selects is its content. " +
+  "Rate-limited to 60/min. ";
 
 const orgPackageParameters = [
   { $ref: "#/components/parameters/OrgIdPath" },

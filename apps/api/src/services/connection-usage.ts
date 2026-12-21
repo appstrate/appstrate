@@ -255,7 +255,7 @@ export interface UnusedAccess {
    * its tool. NULL when none is, and then no tool is called unused.
    */
   tools_recorded_since: string | null;
-  /** The agents active in the spaces read that declare the integration. */
+  /** The distinct agents judged: active in the spaces read, not by derivation alone, declaring it. */
   declaring_agents: number;
   agents_without_call: { spaceId: string; agent_package_id: string; name: string }[];
   /** Agents that did call it, with the tools they select and no recorded call named. */
@@ -280,7 +280,8 @@ function namedSelection(tools: readonly string[] | string | undefined): string[]
 
 /**
  * Per space of `scope`, the agents active there whose definition a launch without a version runs
- * declares the integration, and what of that access no call kept in the journal has used.
+ * declares the integration, and what of that access no call kept in the journal has used. An agent a
+ * personal space only derives from a team is judged in the team space, where the access is given.
  */
 export async function readUnusedAccess(
   scope: SpacesScope,
@@ -288,7 +289,7 @@ export async function readUnusedAccess(
 ): Promise<UnusedAccess> {
   const { orgId, spaceIds } = scope;
   const [agents, since, used] = await Promise.all([
-    listActivePackages(orgId, spaceIds, "agent"),
+    listActivePackages(orgId, spaceIds, "agent", { derived: false }),
     recordedSince(scope),
     db
       .select({
