@@ -110,6 +110,35 @@ describe("IntegrationToolsTab", () => {
     expect(html).not.toContain("avant votre décision");
   });
 
+  describe("reviewing every pending tool at once", () => {
+    const pendingTools = (listed: string[], unlisted: string[] = []): ToolPolicy => ({
+      ...POLICY,
+      listed: listed.map((name) => ({
+        name,
+        fingerprint: `fp-${name}`,
+        definition: { name },
+        connection_ids: [],
+        listed_at: SNAPSHOT.summary.listed_at,
+      })),
+      tools: [...listed, ...unlisted].map((name) =>
+        tool(name, { status: "pending", organization_status: "pending", origin: "listed" }),
+      ),
+    });
+    const offered = (decides: boolean, policy: ToolPolicy) =>
+      tab({ decides, oauth: false, policy }).includes('data-testid="tool-review-all"');
+
+    it("is offered on the notice to whoever decides", () => {
+      expect(offered(true, pendingTools(["a", "b"]))).toBe(true);
+      expect(offered(false, pendingTools(["a", "b"]))).toBe(false);
+    });
+
+    it("is not offered for a lone tool, nor when none can be approved", () => {
+      expect(offered(true, pendingTools(["a"]))).toBe(false);
+      expect(offered(true, pendingTools([], ["a", "b"]))).toBe(false);
+      expect(offered(true, pendingTools(["a"], ["b"]))).toBe(true);
+    });
+  });
+
   it("states the listing, a truncated one with its warning, and why it cannot be read again", () => {
     const html = tab({
       decides: true,

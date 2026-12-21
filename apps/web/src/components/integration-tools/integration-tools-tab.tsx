@@ -13,11 +13,12 @@
  * edits it here (`edit`), saved and published with the draft.
  */
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FilePlus2, ListPlus, Pencil, Plus, Trash2, Undo2, Wrench } from "lucide-react";
 import { asRecord } from "@appstrate/core/safe-json";
 import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
+import { Button } from "@appstrate/ui/components/button";
 import { cn } from "@appstrate/ui/cn";
 import {
   useOrgToolPolicyActions,
@@ -34,7 +35,6 @@ import {
   isToolWithoutPermission,
   reviewItems,
   type ReviewItem,
-  TOOL_ADMISSION_KEYS,
   type ToolAdmission,
   type ToolPolicy,
 } from "../../lib/integration-tool-policy";
@@ -49,6 +49,7 @@ import {
   toolRowDeeds,
 } from "../../lib/org-tool-governance";
 import { matchesSearch } from "../../lib/strings";
+import { toolBatch } from "../../lib/tool-batch-decision";
 import { scopedAuthKeys, toolStatusFilter } from "../../lib/tool-status";
 import { ConfirmModal } from "../confirm-modal";
 import { ListToolbar } from "../list-toolbar";
@@ -67,6 +68,7 @@ import {
   type ToolPolicyState,
 } from "../integration-editor/utils";
 import { ToolAdmissionRule } from "./tool-admission-rule";
+import { ToolBatchReviewDialog } from "./tool-batch-review-dialog";
 import { ToolPolicyForm } from "./tool-draft-controls";
 import type { ToolTableRow } from "./tool-labels";
 import { ToolReviewDialog } from "./tool-review-dialog";
@@ -217,6 +219,16 @@ export function IntegrationToolsTab({
   } | null>(null);
   // The tool under review.
   const [reviewed, setReviewed] = useState<ReviewItem | null>(null);
+  // Every pending tool under review at once.
+  const [reviewsAll, setReviewsAll] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const closeReviewAll = () => {
+    setReviewsAll(false);
+    // The last decision removes the notice, and with it the button the focus would return to.
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) root.current?.focus({ preventScroll: true });
+    });
+  };
 
   const policies = edit ? getToolsPolicy(edit.manifest) : null;
   const auths = getAuths(asRecord(edit?.manifest ?? detail.manifest));
@@ -245,6 +257,14 @@ export function IntegrationToolsTab({
         policy,
       )
     : [];
+  const { tools: decidable, undecidable } = toolBatch(policy);
+  const batch = {
+    // The scopes the table shows: the draft's, for its writer.
+    tools: decidable.map((tool) => ({ ...tool, permissions: byName.get(tool.name)?.permissions })),
+    undecidable,
+  };
+  // A lone tool is reviewed from its row.
+  const canReviewAll = decides && pending.length > 1 && decidable.length > 0;
   const changed = pending.filter((row) => row.changed).length;
   // Approvals a stricter rule never withdraws: a change that grants some is confirmed first.
   const changeRule = (rule: ToolAdmission) => {
@@ -329,7 +349,12 @@ export function IntegrationToolsTab({
   const hasRowMenu = rows.some((row) => rowMenu(row).some((action) => !action.hidden));
 
   return (
-    <div className="@container/tools flex flex-col gap-6" data-testid="integration-tools-tab">
+    <div
+      ref={root}
+      tabIndex={-1}
+      className="@container/tools flex flex-col gap-6 outline-none"
+      data-testid="integration-tools-tab"
+    >
       {!decides && <RoleLimitNotice>{decideReason}</RoleLimitNotice>}
       {edit && (
         <Alert variant="info" size="sm" role="note" data-testid="integration-tools-draft-note">
@@ -349,7 +374,24 @@ export function IntegrationToolsTab({
             />
           )}
           {pending.length > 0 && (
-            <Alert variant="warning" role="note" data-testid="tool-review-notice">
+            <Alert
+              variant="warning"
+              role="note"
+              data-testid="tool-review-notice"
+              action={
+                canReviewAll && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setReviewsAll(true)}
+                    data-testid="tool-review-all"
+                  >
+                    {t("integrationTools.batch.review.open")}
+                  </Button>
+                )
+              }
+            >
               <AlertTitle>
                 {t("integrationTools.review.notice", { count: pending.length })}
               </AlertTitle>
@@ -532,16 +574,11 @@ export function IntegrationToolsTab({
       <ConfirmModal
         open={!!ruleChange?.open}
         onClose={() => setRuleChange((prev) => prev && { ...prev, open: false })}
-        title={
-          ruleChange
-            ? t("integrationTools.rule.confirm.title", { count: ruleChange.admitted.length })
-            : ""
-        }
+        title={t("integrationTools.rule.confirm.title")}
         description={
           ruleChange
             ? t("integrationTools.rule.confirm.description", {
                 count: ruleChange.admitted.length,
-                rule: t(TOOL_ADMISSION_KEYS[ruleChange.rule].title),
               })
             : ""
         }
@@ -554,13 +591,18 @@ export function IntegrationToolsTab({
         }
       >
         {ruleChange && (
-          <ul className="flex flex-col gap-1 text-sm" data-testid="tool-rule-admitted">
-            {ruleChange.admitted.map((name) => (
-              <li key={name}>
-                <code className="font-mono">{name}</code>
-              </li>
-            ))}
-          </ul>
+          <>
+            <ul className="flex flex-col gap-1 text-sm" data-testid="tool-rule-admitted">
+              {ruleChange.admitted.map((name) => (
+                <li key={name}>
+                  <code className="font-mono">{name}</code>
+                </li>
+              ))}
+            </ul>
+            <p className="text-muted-foreground text-xs">
+              {t("integrationTools.rule.confirm.hint", { count: ruleChange.admitted.length })}
+            </p>
+          </>
         )}
       </ConfirmModal>
       {reviewed && (
@@ -572,6 +614,15 @@ export function IntegrationToolsTab({
           writes={writes}
           nameOf={nameOf}
           onClose={() => setReviewed(null)}
+        />
+      )}
+      {reviewsAll && (
+        <ToolBatchReviewDialog
+          packageId={packageId}
+          batch={batch}
+          scoped={oauth}
+          nameOf={nameOf}
+          onClose={closeReviewAll}
         />
       )}
     </div>
