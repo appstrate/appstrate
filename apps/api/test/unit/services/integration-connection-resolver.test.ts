@@ -3783,28 +3783,17 @@ describe("resolveConnections — an integration refusing broader connections", (
     ]);
   });
 
-  it("lists a broader candidate with its extra scopes, saying it is refused only when it is", () => {
+  it("lists a broader candidate with its extra scopes", () => {
     const narrow = conn({ id: "conn_narrow", scopesGranted: ["read"] });
     const broad = conn({ id: "conn_broad", scopesGranted: ["read", "write"] });
-    const choose = (input: Partial<Parameters<typeof resolveConnections>[0]>) =>
-      translateResolutionError(
-        run([], { accessibleConnections: [broad, narrow], ...input }).errors[0]!,
-      );
-
-    const refused = choose({});
-    expect(refused.code).toBe("must_choose_connection");
-    expect(refused.candidate_connections).toMatchObject([
-      { id: "conn_narrow", extra_scopes: [] },
-      { id: "conn_broad", extra_scopes: ["write"] },
-    ]);
-    expect(refused.message).toContain("refuse_broader_connections");
-
-    const allowed = choose({ refusesBroader: undefined });
-    expect(allowed.candidate_connections).toEqual(refused.candidate_connections);
-    expect(allowed.message).not.toContain("refuse_broader_connections");
-
-    const fitting = choose({ accessibleConnections: [narrow, conn({ scopesGranted: ["read"] })] });
-    expect(fitting.message).not.toContain("refuse_broader_connections");
+    const { errors } = run([], { accessibleConnections: [broad, narrow] });
+    expect(translateResolutionError(errors[0]!)).toMatchObject({
+      code: "must_choose_connection",
+      candidate_connections: [
+        { id: "conn_narrow", extra_scopes: [] },
+        { id: "conn_broad", extra_scopes: ["write"] },
+      ],
+    });
   });
 
   it("changes nothing when off, the default", () => {

@@ -16,6 +16,7 @@ import { ShieldCheck, KeyRound, Plug, Wrench, LayoutGrid, SlidersHorizontal } fr
 import { Button } from "@appstrate/ui/components/button";
 import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
 import { Badge } from "@appstrate/ui/components/badge";
+import { judgesExtraScopes } from "@appstrate/core/integration";
 import { useUrlModal } from "../hooks/use-url-modal";
 import { EDIT_OAUTH_CLIENT_PARAM, integrationClientModalRef } from "../lib/integration-clients";
 import { useTabWithHash } from "../hooks/use-tab-with-hash";
@@ -264,10 +265,7 @@ export function IntegrationConfiguration({
                   blocked={detail.block_user_connections}
                   blockedByOrganization={detail.organization.block_user_connections}
                   broader={
-                    // What the resolver can judge: an oauth2 auth with a scope catalog.
-                    Object.values(detail.manifest.auths ?? {}).some(
-                      (auth) => auth.type === "oauth2" && (auth.scope_catalog?.length ?? 0) > 0,
-                    )
+                    Object.values(detail.manifest.auths ?? {}).some(judgesExtraScopes)
                       ? {
                           refused: detail.refuse_broader_connections,
                           refusedByOrganization: detail.organization.refuse_broader_connections,

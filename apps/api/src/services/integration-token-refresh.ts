@@ -31,7 +31,7 @@ import type { Actor } from "../lib/actor.ts";
 import { logger } from "../lib/logger.ts";
 import { dedupedRefresh } from "../lib/deduped-refresh.ts";
 import { encryptionKeyUnavailable } from "../lib/stored-credential.ts";
-import { recordAudit, trackAudit } from "./audit.ts";
+import { auditDiff, recordAudit, trackAudit } from "./audit.ts";
 import { OAUTH_REFRESH_LEAD_MS, type CredentialFailureCause } from "@appstrate/core/sidecar-types";
 import {
   credentialRevision,
@@ -256,9 +256,10 @@ function auditScopeChange(
   held: readonly string[],
   granted: readonly string[],
 ): void {
-  const before = [...new Set(held)].sort();
-  const after = [...new Set(granted)].sort();
-  if (before.length === after.length && before.every((scope, i) => scope === after[i])) return;
+  const changed = auditDiff({
+    scopesGranted: [[...new Set(held)].sort(), [...new Set(granted)].sort()],
+  });
+  if (!changed) return;
   void trackAudit(
     recordAudit({
       orgId: connection.orgId,
@@ -267,8 +268,7 @@ function auditScopeChange(
       action: "integration.connection.scopes_changed",
       resourceType: "integration_connection",
       resourceId: connection.connectionId,
-      before: { scopesGranted: before },
-      after: { scopesGranted: after },
+      ...changed,
     }),
   );
 }

@@ -59,6 +59,7 @@ import {
   isUnauthenticatedIntegration,
   isConnectionOptional,
   isIdentityScope,
+  judgesExtraScopes,
   CONNECT_FLOW_CODES,
   CONNECTION_SCOPE_FITS,
   MAX_CONNECTIONS_PER_INTEGRATION,
@@ -560,14 +561,11 @@ function resolveOne(args: ResolveOneArgs): ResolveOneResult {
     return bindSet(args, membersOf(own, { source: "fallback_auto" }));
   }
   if (own.length > 0) {
-    return errorOf(
-      args,
-      mustChoose(
-        args,
-        serving,
-        `Integration '${args.integrationId}' needs a connection choice — pick one.`,
-      ),
-    );
+    return errorOf(args, {
+      code: "must_choose_connection",
+      message: `Integration '${args.integrationId}' needs a connection choice — pick one.`,
+      candidateConnections: rankedCandidates(args, serving),
+    });
   }
   const gap = nothingOwnServes(args, serving);
   if (servedWithoutConnection(args)) {
@@ -698,21 +696,11 @@ function unavailableIn(
   };
 }
 
-/** Ends a `must_choose_connection` message whose list holds a candidate the refusal would answer. */
-export const REFUSED_CANDIDATE_NOTE =
-  " This integration refuses broader connections (setting refuse_broader_connections): do not pick a candidate with non-empty extra_scopes.";
-
-/** The open choice over `serving`, listed in readiness's `candidates[]` order. */
-function mustChoose(args: ResolveOneArgs, serving: ConnectionRow[], message: string) {
-  const candidates = rankByLeastPrivilege(args, serving).map(
-    ({ row, missingScopes, extraScopes }) => candidateOf(args, row, missingScopes, extraScopes),
+/** `serving` as a `must_choose_connection` item lists it: readiness's `candidates[]` order. */
+function rankedCandidates(args: ResolveOneArgs, serving: ConnectionRow[]): ConnectionCandidate[] {
+  return rankByLeastPrivilege(args, serving).map(({ row, missingScopes, extraScopes }) =>
+    candidateOf(args, row, missingScopes, extraScopes),
   );
-  const refused = args.refusesBroader && candidates.some((c) => c.extraScopes.length > 0);
-  return {
-    code: "must_choose_connection" as const,
-    candidateConnections: candidates,
-    message: refused ? message + REFUSED_CANDIDATE_NOTE : message,
-  };
 }
 
 type ScopeSelection = Pick<ResolveOneArgs, "manifest" | "agentTools" | "agentScopes">;
@@ -793,7 +781,7 @@ function excessScopesOf(
     expandScopesGranted(conn.scopesGranted, manifest, authKey),
   );
   return {
-    judged: auth?.type === "oauth2" && (auth.scope_catalog?.length ?? 0) > 0,
+    judged: judgesExtraScopes(auth),
     scopes: declared.filter((scope) => !allowed.has(scope) && !isIdentityScope(scope)),
   };
 }
@@ -883,11 +871,11 @@ function nothingOwnServes(args: ResolveOneArgs, serving: ConnectionRow[]): Gap {
     return authKeyMismatch(args, requiredAuthKey, args.availableAuthKeys);
   }
   if (serving.length > 0) {
-    return mustChoose(
-      args,
-      serving,
-      `Integration '${args.integrationId}' has only connections shared by other members — choose one explicitly (member pin or run override), or connect your own.`,
-    );
+    return {
+      code: "must_choose_connection",
+      candidateConnections: rankedCandidates(args, serving),
+      message: `Integration '${args.integrationId}' has only connections shared by other members — choose one explicitly (member pin or run override), or connect your own`,
+    };
   }
   return {
     code: "not_connected",

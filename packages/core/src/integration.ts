@@ -2054,6 +2054,13 @@ export function isIdentityScope(scope: string): boolean {
   return IDENTITY_SCOPES.has(scope);
 }
 
+/** Whether a grant on `auth` can be judged broader than asked: only an oauth2 catalog says what is extra. */
+export function judgesExtraScopes(
+  auth: { type: string; scope_catalog?: readonly unknown[] } | undefined,
+): boolean {
+  return auth?.type === "oauth2" && (auth.scope_catalog?.length ?? 0) > 0;
+}
+
 /**
  * The `granted` scopes a consent carried beyond `requested` (expanded as in
  * {@link scopesNotCovered}), identity scopes aside. Never filtered by the catalog: a provider can

@@ -26,6 +26,7 @@ import * as nodePath from "node:path";
 
 import { z } from "zod";
 import { isTextShapedMime, normalizeMime } from "@appstrate/afps-shared/mime";
+import { API_METHODS } from "@appstrate/core/api-access";
 import { PLACEHOLDER } from "@appstrate/afps-shared/request-template";
 import type { JSONSchema, Tool, ToolContext, ToolResult } from "@afps-spec/types";
 import { ResolverError } from "../errors.ts";
@@ -295,9 +296,7 @@ const URL_FIELD_TARGET = new RegExp(`^${PLACEHOLDER.source}(?:[/?#].*)?$`);
 
 /** Zod schema for `api_call` arguments — validated at runtime in execute(). */
 export const apiCallRequestSchema = z.object({
-  method: z
-    .enum(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"])
-    .describe("HTTP method for the upstream request"),
+  method: z.enum(API_METHODS).describe("HTTP method for the upstream request"),
   // A union, not a refine: it reaches the JSON schema every api_call tool publishes.
   target: z
     .union([httpUrl, z.string().regex(URL_FIELD_TARGET)], {

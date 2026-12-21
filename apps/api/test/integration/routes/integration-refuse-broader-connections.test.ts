@@ -25,7 +25,7 @@ import {
   orgOnlyHeaders,
   type TestContext,
 } from "../../helpers/auth.ts";
-import { seedEndUser, seedPackage, seedPublishedVersion } from "../../helpers/seed.ts";
+import { seedPackage, seedPublishedVersion } from "../../helpers/seed.ts";
 import { localIntegrationManifest } from "../../helpers/integration-manifests.ts";
 import {
   inlineAgentManifest,
@@ -250,7 +250,6 @@ describe("the space's refusal", () => {
         { id: broad, extra_scopes: ["write"] },
       ],
     });
-    expect(error.message).toContain("refuse_broader_connections");
   });
 
   // As `insufficient_scopes`: the verdict is the fire's, not the schedule's own choice.
@@ -276,30 +275,6 @@ describe("the space's refusal", () => {
     expect(run!.error).toContain("refuse_broader_connections");
     const [schedule] = await db.select().from(schedules).where(eq(schedules.id, id));
     expect(schedule).toMatchObject({ enabled: true, disabledReason: null });
-  });
-
-  it("keeps saying it in an end user's schedule refusal", async () => {
-    const { id: endUserId } = await seedEndUser({
-      orgId: ctx.orgId,
-      spaceId: ctx.defaultSpaceId,
-      externalId: "eu",
-    });
-    const connectionId = await connect(["read", "write"]);
-    await db
-      .update(integrationConnections)
-      .set({ userId: null, endUserId })
-      .where(eq(integrationConnections.id, connectionId));
-    await setSpace({ refuse_broader_connections: true });
-
-    const error = await expectExcess(
-      await send("POST", `/api/agents/${AGENT}/schedules`, {
-        cron_expression: "0 9 * * *",
-        actor: { endUserId },
-      }),
-    );
-    expect(error.code).toBe("must_choose_connection");
-    expect(error.message).toContain("end-user actor");
-    expect(error.message).toContain("refuse_broader_connections");
   });
 });
 

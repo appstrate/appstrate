@@ -15,7 +15,7 @@ import {
 import { API_META_KEY } from "./integration.ts";
 import { asRecord } from "./safe-json.ts";
 
-/** The methods `api_call` takes (`apiCallRequestSchema`, which this package does not depend on). */
+/** The methods `api_call` takes. */
 export const API_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"] as const;
 
 /** Request headers some servers read as the method to run instead of the request line's. */
