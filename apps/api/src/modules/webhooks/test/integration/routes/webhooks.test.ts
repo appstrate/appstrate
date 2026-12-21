@@ -61,16 +61,6 @@ describe("Webhooks API", () => {
       expect(body.events).toContain("run.success");
     });
 
-    /**
-     * `spaceId` shape enforcement on this route goes through the same
-     * `assertSpaceId` as `X-Space-Id`, so the diagnostics must be the same
-     * two: "retired prefix, run the migration" vs "malformed".
-     *
-     * These assertions pin the CONSTRAINT, not the prefix. `toContain("spc_")`
-     * would pass for a rule that only checked the prefix, which is exactly the
-     * rule this route must NOT have — the id has to be `spc_` + a canonical
-     * UUID, and a `spc_`-prefixed id that isn't one has to be rejected.
-     */
     it("names a private-network target with its own code", async () => {
       const res = await app.request("/api/webhooks", {
         method: "POST",
@@ -87,6 +77,8 @@ describe("Webhooks API", () => {
       expect(body.param).toBe("url");
     });
 
+    // `spaceId` goes through the same `assertSpaceId` as `X-Space-Id`: the id is
+    // `spc_` + a canonical UUID, and the prefix alone is not enough.
     it("rejects a space webhook whose spaceId is not a space id at all", async () => {
       const res = await app.request("/api/webhooks", {
         method: "POST",
@@ -126,7 +118,6 @@ describe("Webhooks API", () => {
         expect(res.status).toBe(400);
         const body = (await res.json()) as any;
         expect(body.detail).toContain("Malformed space id");
-        expect(body.detail).not.toContain("retired");
       });
     }
 
@@ -136,7 +127,7 @@ describe("Webhooks API", () => {
         headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
         body: JSON.stringify({
           level: "space",
-          spaceId: "app_2f1c6d84-9a52-4f2b-b1a7-0c9d3e5f7a10",
+          spaceId: "org_2f1c6d84-9a52-4f2b-b1a7-0c9d3e5f7a10",
           url: "https://example.com/hook",
           events: ["run.success"],
         }),
@@ -145,11 +136,7 @@ describe("Webhooks API", () => {
       const body = (await res.json()) as any;
       expect(body.code).toBe("invalid_request");
       expect(body.param).toBe("spaceId");
-      // Same diagnostic the `X-Space-Id` path gives — one implementation, and
-      // it names no rename: `app_` is simply not a space id shape.
       expect(body.detail).toContain("Malformed space id");
-      expect(body.detail).not.toContain("retired");
-      expect(body.detail).not.toContain("migration");
     });
 
     it("returns secret only at creation", async () => {
@@ -169,7 +156,7 @@ describe("Webhooks API", () => {
 
   describe("GET /api/webhooks", () => {
     // The `?spaceId=` filter shares `assertSpaceId` with the create body and
-    // with `X-Space-Id` — same shape, same two diagnostics, one implementation.
+    // with `X-Space-Id` — same shape, same diagnostic.
     it("400s a malformed `?spaceId=` on shape, not on prefix", async () => {
       const res = await app.request("/api/webhooks?spaceId=spc_1", {
         headers: authHeaders(ctx),
@@ -183,14 +170,12 @@ describe("Webhooks API", () => {
 
     it("400s a wrong-prefix `?spaceId=` on shape", async () => {
       const res = await app.request(
-        "/api/webhooks?spaceId=app_2f1c6d84-9a52-4f2b-b1a7-0c9d3e5f7a10",
+        "/api/webhooks?spaceId=org_2f1c6d84-9a52-4f2b-b1a7-0c9d3e5f7a10",
         { headers: authHeaders(ctx) },
       );
       expect(res.status).toBe(400);
       const body = (await res.json()) as any;
       expect(body.detail).toContain("Malformed space id");
-      expect(body.detail).not.toContain("retired");
-      expect(body.detail).not.toContain("migration");
     });
 
     it("lists space-level webhooks when spaceId is passed", async () => {

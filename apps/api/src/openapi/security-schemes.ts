@@ -27,6 +27,6 @@ export const securitySchemes = {
   bearerExecToken: {
     type: "http" as const,
     scheme: "bearer",
-    description: "Run token for container-to-host internal routes.",
+    description: "Run token of the internal routes, held by the run's sidecar and run loop.",
   },
 } as const;

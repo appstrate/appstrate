@@ -12,19 +12,23 @@ import { encrypt } from "@appstrate/connect";
 import { modelProviderCredentials } from "@appstrate/db/schema";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext } from "../../helpers/auth.ts";
+import { seedModelConfigFor } from "../../helpers/seed.ts";
 import { assertKeyringCoversCiphertexts } from "../../../src/lib/boot-guards/schema-invariants.ts";
 
 describe("assertKeyringCoversCiphertexts — live inventory", () => {
   let orgId: string;
+  let configId: string;
 
   beforeEach(async () => {
     await truncateAll();
     ({ orgId } = await createTestContext({ orgSlug: "keyringorg" }));
+    configId = await seedModelConfigFor(orgId, "openai");
   });
 
   it("boots on ciphertexts the configured keyring opens", async () => {
     await db.insert(modelProviderCredentials).values({
       orgId,
+      configId,
       label: "M",
       providerId: "openai",
       credentialsEncrypted: encrypt("sk-test"),
@@ -35,6 +39,7 @@ describe("assertKeyringCoversCiphertexts — live inventory", () => {
   it("refuses, naming the kid and its column, for one row under a missing kid", async () => {
     await db.insert(modelProviderCredentials).values({
       orgId,
+      configId,
       label: "M",
       providerId: "openai",
       credentialsEncrypted: `v1:k0gone:${Buffer.alloc(40).toString("base64")}`,

@@ -120,7 +120,6 @@ describe("personal model credentials — instance token", () => {
         modelId: "gpt-5.5",
         configId,
         aliased: false,
-        source: "custom",
         createdBy: owner.id,
       })
       .returning({ id: orgModels.id });

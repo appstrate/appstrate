@@ -71,7 +71,10 @@ export function getTestApp(): Hono<BillingTestEnv> {
   // prefixes), so we mount it at the origin root, NOT under `/api`.
   // Mounting under `/api` would resolve every path to `/api/api/billing/*`
   // and 404 every test.
-  app.route("/", createBillingRoutes("http://localhost:3000"));
+  app.route(
+    "/",
+    createBillingRoutes("http://localhost:3000", () => (_c, next) => next()),
+  );
 
   cachedApp = app;
   return app;

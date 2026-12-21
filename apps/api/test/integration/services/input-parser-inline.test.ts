@@ -183,7 +183,7 @@ describe("parseRequestInput — inline data: URIs", () => {
       id: uploadId,
       orgId: ctx.orgId,
       spaceId: ctx.defaultSpaceId,
-      createdBy: null,
+      createdBy: ctx.user.id,
       storageKey: `uploads/${storagePath}`,
       name: "file.pdf",
       mime: "application/pdf",
@@ -193,7 +193,7 @@ describe("parseRequestInput — inline data: URIs", () => {
 
     const inlineUri = `data:application/pdf;base64,${PDF_BYTES.toString("base64")}`;
     const result = await parseRequestInput(
-      fakeCtx(scope),
+      fakeCtx({ ...scope, user: ctx.user }),
       { input: { docs: [`upload://${uploadId}`, inlineUri] } },
       runId,
       arrayFileSchema,

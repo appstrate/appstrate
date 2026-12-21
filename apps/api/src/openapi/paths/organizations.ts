@@ -784,7 +784,8 @@ export const organizationsPaths = {
       "x-appstrate-space": { kind: "organization" },
       tags: ["Organizations"],
       summary: "Cancel an invitation",
-      description: "Cancel a pending invitation.",
+      description:
+        "Cancel a pending invitation. An unknown invitation, or one already accepted, declined, cancelled or expired, answers `404`.",
       parameters: [
         { name: "orgId", in: "path", required: true, schema: { type: "string" } },
         { name: "invitationId", in: "path", required: true, schema: { type: "string" } },

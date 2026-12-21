@@ -2,7 +2,7 @@
 
 // The generic behaviour of the transitional boot refusal: the list's own invariants and the
 // message assembled from injected entries. Each entry's predicate against a live database is
-// exercised in its own test (scripts/test/00NN-*-boot-gate.test.ts).
+// exercised in its script's test (scripts/test/00NN-*.test.ts).
 
 import { describe, it, expect } from "bun:test";
 import { existsSync } from "node:fs";
@@ -26,7 +26,6 @@ const entry = (script: string, after: string, pending: number): PendingDataScrip
 
 describe("PENDING_DATA_SCRIPTS", () => {
   it("names a script that exists, with a consequence and a removal condition", () => {
-    expect(PENDING_DATA_SCRIPTS.length).toBeGreaterThan(0);
     for (const e of PENDING_DATA_SCRIPTS) {
       expect(existsSync(resolve(REPO_ROOT, e.script))).toBe(true);
       if (e.opens !== "upgrade") expect(e.opens.migration).toMatch(/^\d{4}$/);

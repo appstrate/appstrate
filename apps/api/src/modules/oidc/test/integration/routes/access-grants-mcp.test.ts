@@ -44,7 +44,8 @@ import {
   seedSpace,
   seedSpaceMember,
 } from "../../../../../../test/helpers/seed.ts";
-import { deleteSpace, ensurePersonalSpaceFor } from "../../../../../services/spaces.ts";
+import { deleteSpace } from "../../../../../services/spaces.ts";
+import { ensurePersonalSpaceFor } from "../../../../../../test/helpers/personal-space.ts";
 import { MCP_ACCEPT } from "../../../../../../test/helpers/mcp.ts";
 import { registerTestPlatformApp } from "../../../../../../test/helpers/platform-app.ts";
 import { getMcpOrgResourceUri, getMcpSpaceResourceUri } from "../../../../../lib/audiences.ts";

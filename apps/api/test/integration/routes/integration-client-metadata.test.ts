@@ -987,6 +987,8 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
     expect(refusal).toMatchObject({ status: 403 });
     expect((refusal as Error).message).toContain("public https APP_URL");
     expect((refusal as Error).message).toContain("INTEGRATION_OAUTH_CIMD");
+    // A client may be registered only once the manifest stops declaring a public one.
+    expect((refusal as Error).message).toContain("token_endpoint_auth_method 'client_secret_post'");
     expect(await db.select().from(integrationOauthClients)).toEqual([]);
   });
 

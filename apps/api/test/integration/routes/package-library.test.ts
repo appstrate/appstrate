@@ -27,6 +27,7 @@ import {
   createTestUser,
   type TestContext,
 } from "../../helpers/auth.ts";
+import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 import {
   seedAgent,
   seedApiKey,
@@ -419,16 +420,9 @@ describe("GET /api/spaces/{id}/library — one space's page", () => {
   });
 
   it("lists in a PERSONAL destination what its owner's teams run, as reached, never as a candidate", async () => {
-    // `GET /api/spaces` says `personal: true` and never whose (§3.6), and the
-    // listing only ever carries the caller's OWN — which is what makes the
-    // flag enough to find it. The lazy repair provisions it on that same call.
-    const listed = await app.request("/api/spaces", { headers: owner(alphaId) });
-    expect(listed.status, await listed.clone().text()).toBe(200);
-    const mine = ((await listed.json()) as { data: { id: string; personal: boolean }[] }).data;
-    const own = mine.find((space) => space.personal);
-    expect(own).toBeDefined();
-    const row = rowOf(await spaceLibrary(owner(own!.id), own!.id), "agent", AGENT);
-    expect(placementOf(row, own!.id)).toMatchObject({ via: "organization", state: "active" });
+    const own = await ensurePersonalSpaceFor(ctx.orgId, ctx.user.id);
+    const row = rowOf(await spaceLibrary(owner(own.id), own.id), "agent", AGENT);
+    expect(placementOf(row, own.id)).toMatchObject({ via: "organization", state: "active" });
   });
 
   it("never lets the owner activate in their personal space what does not reach it", async () => {
@@ -443,9 +437,7 @@ describe("GET /api/spaces/{id}/library — one space's page", () => {
       homeSpaceId: alphaId,
       draftManifest: { name: unplaced, version: "0.1.0", type: "agent" },
     });
-    const listed = await app.request("/api/spaces", { headers: owner(alphaId) });
-    const mine = ((await listed.json()) as { data: { id: string; personal: boolean }[] }).data;
-    const own = mine.find((space) => space.personal)!;
+    const own = await ensurePersonalSpaceFor(ctx.orgId, ctx.user.id);
     const row = rowOf(await orgLibrary(owner(alphaId)), "agent", unplaced);
     const cell = (spaceId: string) => row?.activation.find((c) => c.spaceId === spaceId);
     expect(cell(own.id)).toMatchObject({ activate: "not_shareable" });
@@ -559,9 +551,7 @@ describe("integrations take their state from the activation resolver", () => {
     const SYSTEM_INTEGRATION = "@appstrate/platform";
     const restore = await installRuntimeBoundSystemPackages();
     try {
-      const listed = await app.request("/api/spaces", { headers: owner(alphaId) });
-      const mine = ((await listed.json()) as { data: { id: string; personal: boolean }[] }).data;
-      const personalId = mine.find((space) => space.personal)!.id;
+      const { id: personalId } = await ensurePersonalSpaceFor(ctx.orgId, ctx.user.id);
 
       const placementIn = async () =>
         placementOf(
@@ -606,9 +596,7 @@ describe("integrations take their state from the activation resolver", () => {
       draftManifest: { name: CATALOG_INTEGRATION, version: "1.0.0", type: "integration" },
     });
 
-    const listed = await app.request("/api/spaces", { headers: owner(alphaId) });
-    const mine = ((await listed.json()) as { data: { id: string; personal: boolean }[] }).data;
-    const personalId = mine.find((space) => space.personal)!.id;
+    const { id: personalId } = await ensurePersonalSpaceFor(ctx.orgId, ctx.user.id);
 
     const placement = placementOf(
       rowOf(await spaceLibrary(owner(personalId), personalId), "integration", CATALOG_INTEGRATION),

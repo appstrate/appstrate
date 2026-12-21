@@ -177,7 +177,7 @@ export function oidcBetterAuthPlugins(opts: OidcBetterAuthPluginsOptions = {}): 
     // token (e.g. legacy integrations).
     bearer(),
     // CLI token plugin — exposes `/api/auth/cli/token` and
-    // `/api/auth/cli/revoke` for the 2.x appstrate CLI. Runs ALONGSIDE
+    // `/api/auth/cli/revoke` for the appstrate CLI. Runs ALONGSIDE
     // BA's default `deviceAuthorization()` plugin below; the device-flow
     // `/device/code`, `/device/approve`, `/device/deny` endpoints are
     // reused unchanged (no reason to duplicate the user-facing surface).

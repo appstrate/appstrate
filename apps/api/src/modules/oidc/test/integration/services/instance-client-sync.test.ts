@@ -240,47 +240,9 @@ describe("syncInstanceClientsFromEnv — drift", () => {
     await expect(syncInstanceClientsFromEnv()).rejects.toThrow(/scopes/);
   });
 
-  // A scope string that a data migration rewrote (`documents:*` -> `files:*`,
-  // `applications:*` -> `spaces:*`) used to get its own diagnostic naming the
-  // rename. That branch was retirement machinery and went with the transition
-  // (`docs/NO_TRANSITIONAL_CODE.md` §4): the retired spelling is now an unknown
-  // scope like any other, and an operator whose env still names it gets the
-  // ordinary drift path. These pin that it is REFUSED — the property that
-  // matters — and that no rename vocabulary survives anywhere in the message.
-  for (const retired of ["documents:read", "applications:read"]) {
-    it(`refuses the retired spelling ${retired} as an unknown scope, naming no rename`, async () => {
-      setDeclaration([validEntry({ scopes: ["openid", "profile", "files:read"] })]);
-      await syncInstanceClientsFromEnv();
-
-      setDeclaration([validEntry({ scopes: ["openid", "profile", retired] })]);
-      let caught: unknown;
-      try {
-        await syncInstanceClientsFromEnv();
-      } catch (e) {
-        caught = e;
-      }
-      expect(caught).toBeInstanceOf(InstanceClientSyncError);
-      const message = (caught as Error).message;
-      expect(message).toContain("OIDC_INSTANCE_CLIENTS");
-      // No rename vocabulary survives: the platform does not know these were
-      // renamed, only that they are not scopes.
-      expect(message).not.toContain("renamed");
-      expect(message).not.toContain("-> files:read");
-      expect(message).not.toContain("-> spaces:read");
-      // But the DESTRUCTIVE remedy must still be withheld — not because the
-      // spelling is retired, because the declaration would not survive its own
-      // re-create. Deleting the row would lose every satellite session AND
-      // still not boot.
-      expect(message).not.toContain("DELETE FROM oauth_clients");
-      expect(message).toContain("outside the OIDC vocabulary");
-      expect(message).toContain("Do NOT delete the oauth_clients row");
-    });
-  }
-
-  it("withholds the delete remedy for ANY unusable scope, not just a renamed one", async () => {
-    // The property is "would this declaration survive a re-create?", so a plain
-    // typo gets the same protection. Without this the guard reads as if it were
-    // still about retired spellings.
+  it("refuses an unknown scope and withholds the delete remedy", async () => {
+    // The declaration would not survive its own re-create: deleting the row
+    // would lose every satellite session and still not boot.
     setDeclaration([validEntry({ scopes: ["openid", "profile", "files:read"] })]);
     await syncInstanceClientsFromEnv();
 
@@ -291,8 +253,12 @@ describe("syncInstanceClientsFromEnv — drift", () => {
     } catch (e) {
       caught = e;
     }
+    expect(caught).toBeInstanceOf(InstanceClientSyncError);
     const message = (caught as Error).message;
+    expect(message).toContain("OIDC_INSTANCE_CLIENTS");
     expect(message).toContain("flies:raed");
+    expect(message).toContain("outside the OIDC vocabulary");
+    expect(message).toContain("Do NOT delete the oauth_clients row");
     expect(message).not.toContain("DELETE FROM oauth_clients");
   });
 
@@ -315,8 +281,8 @@ describe("syncInstanceClientsFromEnv — drift", () => {
     expect((caught as Error).message).toContain("DELETE FROM oauth_clients");
   });
 
-  it("refuses a retired spelling on the create path too", async () => {
-    setDeclaration([validEntry({ scopes: ["openid", "profile", "documents:read"] })]);
+  it("refuses an unknown scope on the create path too", async () => {
+    setDeclaration([validEntry({ scopes: ["openid", "profile", "flies:raed"] })]);
     let caught: unknown;
     try {
       await syncInstanceClientsFromEnv();
@@ -500,6 +466,7 @@ describe("oidcModule.init() — boot wiring", () => {
       getOrgOwnerEmails: async () => [],
       getOrgMembers: async () => [],
       getOrgName: async () => null,
+      getAccountLocale: async () => "fr" as const,
       services: {} as import("@appstrate/core/module").PlatformServices,
     };
 
@@ -539,6 +506,7 @@ describe("oidcModule.init() — boot wiring", () => {
       getOrgOwnerEmails: async () => [],
       getOrgMembers: async () => [],
       getOrgName: async () => null,
+      getAccountLocale: async () => "fr" as const,
       services: {} as import("@appstrate/core/module").PlatformServices,
     };
 

@@ -96,7 +96,6 @@ async function resolvePostImportManifest(
     .select({
       id: packageVersions.id,
       version: packageVersions.version,
-      yanked: packageVersions.yanked,
       manifest: packageVersions.manifest,
     })
     .from(packageVersions)
@@ -112,7 +111,7 @@ async function resolvePostImportManifest(
     .from(packageDistTags)
     .where(eq(packageDistTags.packageId, packageId));
 
-  const catalog = existing.map((v) => ({ id: v.id, version: v.version, yanked: v.yanked }));
+  const catalog = existing.map((v) => ({ id: v.id, version: v.version }));
   const manifestById = new Map<number, Record<string, unknown>>();
   const existingByVersion = new Map(existing.map((v) => [v.version, v]));
   for (const v of existing) {
@@ -145,7 +144,7 @@ async function resolvePostImportManifest(
     }
 
     const id = syntheticId--;
-    catalog.push({ id, version: candidate.version, yanked: false });
+    catalog.push({ id, version: candidate.version });
     manifestById.set(id, candidate.manifest);
     plannedVersions.push(candidate.version);
     if (outcome.shouldUpdateLatest) {
@@ -171,11 +170,6 @@ interface ValidateAgentIntegrationSelectionsInput {
   /** Org owning the agent — bounds the integration visibility lookup. */
   orgId: string;
   /**
-   * The space whose approved tools count as selectable. `null` when no space is in play (a
-   * whole-organization audit): only the manifest's own catalog is.
-   */
-  toolPolicySpaceId: string | null;
-  /**
    * Also refuse a DECLARED integration whose effective tool selection is
    * empty (AFPS §4.4) — the state `assertIntegrationExposesTools` turns into
    * a failed run — and an `auth_key` serving none of the selected tools.
@@ -187,13 +181,11 @@ interface ValidateAgentIntegrationSelectionsInput {
    */
   requireCallableTools?: boolean;
   /**
-   * Count every name the space COULD approve as approved: a bundle import carries an agent into a
-   * space whose approvals do not exist yet (they cannot, before the integration is there to read).
+   * Count every name the organization COULD approve as approved: a bundle import carries an agent
+   * into an organization that has approved nothing yet (it cannot, before the integration is there).
    * Until they are given, its runs go without those tools (`definition_not_approved`).
    */
   approvalsFollow?: boolean;
-  /** Per-run integration pins, used by the pre-deploy schedule audit. */
-  dependencyOverrides?: Record<string, string>;
   /**
    * Manifests travelling WITH the agent — the packages of an incoming
    * `.afps-bundle`, keyed by package id, each carrying EVERY version the bundle
@@ -204,7 +196,7 @@ interface ValidateAgentIntegrationSelectionsInput {
    * "not in the catalog → skip silently" waved the agent through into an
    * immutable version. The catalog a bundle must be judged against is
    * `incoming ∪ already-published`, not the DB alone. Resolution models the
-   * post-import catalog, including yanks, dist-tags and `latest` movement.
+   * post-import catalog, including dist-tags and `latest` movement.
    *
    * KEYED BY ID BUT VERSIONED. A bundle can legitimately carry several versions
    * of one package, and the agent's `dependencies.integrations.<id>` spec picks
@@ -231,7 +223,7 @@ interface ValidateAgentIntegrationSelectionsInput {
   manifestCache?: IntegrationManifestCache;
 }
 
-/** The names of `tools` a space could approve on `manifest`: undeclared and not hidden, on a closed remote catalog. */
+/** The names of `tools` the organization could approve on `manifest`: undeclared and not hidden, on a closed remote catalog. */
 function approvableSelection(
   tools: ManifestIntegrationEntry["tools"],
   manifest: IntegrationManifest,
@@ -312,7 +304,6 @@ function selectsNoCallableTool(
 async function resolvePinnedIntegrationManifests(
   manifest: Record<string, unknown>,
   orgId: string,
-  dependencyOverrides?: Record<string, string>,
 ): Promise<Map<string, IntegrationManifest>> {
   const cache: IntegrationManifestCache = new Map();
   // Return value ignored: every id that DID resolve is seeded into the cache
@@ -320,7 +311,6 @@ async function resolvePinnedIntegrationManifests(
   await resolveRunIntegrationVersions({
     agentManifest: manifest,
     orgId,
-    ...(dependencyOverrides ? { dependencyOverrides } : {}),
     manifestCache: cache,
   });
   return collectResolvedManifests(cache);
@@ -360,10 +350,8 @@ export async function validateAgentIntegrationSelections(
   const {
     manifest,
     orgId,
-    toolPolicySpaceId,
     requireCallableTools = false,
     approvalsFollow = false,
-    dependencyOverrides,
     extraManifests,
     manifestCache,
   } = input;
@@ -402,7 +390,7 @@ export async function validateAgentIntegrationSelections(
   const pinnedManifests = manifestCache
     ? await collectResolvedManifests(manifestCache)
     : requireCallableTools
-      ? await resolvePinnedIntegrationManifests(manifest, orgId, dependencyOverrides)
+      ? await resolvePinnedIntegrationManifests(manifest, orgId)
       : undefined;
 
   // Sequential DB lookups keep the implementation simple and the
@@ -465,18 +453,12 @@ export async function validateAgentIntegrationSelections(
     // Undeclared tools the organization approved: callable and nameable like declared ones.
     // An approval the server's current definition moved past is withheld, declared tool or not:
     // the picker shows that tool as pending, and the run would go without it.
-    const { standing, moved } = toolPolicySpaceId
-      ? await approvedToolStanding({
-          orgId,
-          packageId: entry.id,
-          manifest: judgedManifest,
-          policy: await loadToolPolicy(
-            { orgId, spaceId: toolPolicySpaceId },
-            entry.id,
-            judgedManifest,
-          ),
-        })
-      : { standing: new Set<string>(), moved: new Set<string>() };
+    const { standing, moved } = await approvedToolStanding({
+      orgId,
+      packageId: entry.id,
+      manifest: judgedManifest,
+      policy: await loadToolPolicy({ orgId, spaceId: null }, entry.id, judgedManifest),
+    });
     const catalog = resolveIntegrationToolCatalog({ integration: judgedManifest });
     // Approvals still to come may re-approve what moved: nothing is withheld then.
     const approvals = approvalsFollow

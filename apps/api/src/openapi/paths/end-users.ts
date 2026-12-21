@@ -90,7 +90,7 @@ export const endUsersPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "Conflict — a request with the same Idempotency-Key is already being processed (idempotency_in_progress), the externalId is already in use by another end-user in the space (external_id_taken), or the current space is a personal space (personal_space_takes_no_end_users; end-users are team-space only)",
+            "Conflict — a request with the same Idempotency-Key is already being processed (idempotency_in_progress), the externalId (external_id_taken) or the email (email_taken) is already in use by another end-user in the space, or the current space is a personal space (personal_space_takes_no_end_users; end-users are team-space only)",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -113,8 +113,21 @@ export const endUsersPaths = {
                     type: "https://docs.appstrate.dev/errors/external-id-taken",
                     title: "Conflict",
                     status: 409,
-                    detail: "An end-user with this externalId already exists in the space.",
+                    detail: "externalId 'usr_12345' is already in use in this space",
                     code: "external_id_taken",
+                    param: "externalId",
+                    request_id: "req_abc123",
+                  },
+                },
+                emailTaken: {
+                  summary: "email already in use",
+                  value: {
+                    type: "https://docs.appstrate.dev/errors/email-taken",
+                    title: "Conflict",
+                    status: 409,
+                    detail: "email 'alice@example.com' is already in use in this space",
+                    code: "email_taken",
+                    param: "email",
                     request_id: "req_abc123",
                   },
                 },
@@ -171,6 +184,7 @@ export const endUsersPaths = {
           description: "Paginated end-user list",
           headers: {
             ...STD_RESPONSE_HEADERS,
+            Link: { $ref: "#/components/headers/Link" },
             RateLimit: { $ref: "#/components/headers/RateLimit" },
             "RateLimit-Policy": { $ref: "#/components/headers/RateLimitPolicy" },
           },
@@ -260,7 +274,8 @@ export const endUsersPaths = {
       operationId: "updateEndUser",
       tags: ["End Users"],
       summary: "Update an end-user",
-      description: "Update end-user name, email, externalId, or metadata.",
+      description:
+        "Update end-user name, email, externalId, or metadata. An absent field is left unchanged; `null` clears `name`, `email` or `externalId`. `metadata` is merged key by key into the stored value.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -329,7 +344,8 @@ export const endUsersPaths = {
         "403": { $ref: "#/components/responses/Forbidden" },
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
-          description: "The externalId is already in use by another end-user in the space",
+          description:
+            "The externalId (external_id_taken) or the email (email_taken) is already in use by another end-user in the space",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -337,8 +353,9 @@ export const endUsersPaths = {
                 type: "https://docs.appstrate.dev/errors/external-id-taken",
                 title: "Conflict",
                 status: 409,
-                detail: "An end-user with this externalId already exists in the space.",
+                detail: "externalId 'usr_12345' is already in use in this space",
                 code: "external_id_taken",
+                param: "externalId",
                 request_id: "req_abc123",
               },
             },

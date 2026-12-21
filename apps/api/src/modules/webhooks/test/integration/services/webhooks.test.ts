@@ -1,6 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, it, expect, beforeEach, beforeAll, afterAll, setDefaultTimeout } from "bun:test";
+import {
+  describe,
+  it,
+  expect,
+  beforeEach,
+  beforeAll,
+  afterAll,
+  setDefaultTimeout,
+  spyOn,
+} from "bun:test";
+import { createHmac } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { truncateAll, db } from "../../../../../../test/helpers/db.ts";
 import { createTestUser, createTestOrg } from "../../../../../../test/helpers/auth.ts";
@@ -18,7 +28,7 @@ import {
   initWebhookWorker,
   shutdownWebhookWorker,
 } from "../../../service.ts";
-import { webhookDeliveries } from "@appstrate/db/schema";
+import { webhookDeliveries, webhooks } from "@appstrate/db/schema";
 import { PermanentJobError } from "../../../../../infra/queue/index.ts";
 
 setDefaultTimeout(30_000);
@@ -78,10 +88,15 @@ describe("webhooks service", () => {
       expect(wh.spaceId).toBeNull();
     });
 
-    it("returns a secret on creation", async () => {
-      const wh = await createWebhook(appLevel());
-
-      expect(wh.secret).toStartWith("whsec_");
+    it("mints a secret a Standard Webhooks library can decode", async () => {
+      // `atob` is a strict standard-base64 decoder; several secrets, as a URL-safe
+      // one is refused only when it holds a `-` or a `_`.
+      for (let i = 0; i < 15; i++) {
+        const { secret } = await createWebhook(appLevel());
+        expect(secret).toStartWith("whsec_");
+        expect(atob(secret.slice("whsec_".length))).toHaveLength(32);
+        expect(secret).toEndWith("=");
+      }
     });
 
     it("respects enabled=false override", async () => {
@@ -269,6 +284,52 @@ describe("webhooks service", () => {
       // Allow ±5s slack for execution time.
       expect(deadline).toBeGreaterThan(Date.now() + 55_000);
       expect(deadline).toBeLessThan(Date.now() + 65_000);
+    });
+  });
+
+  // ── signature ─────────────────────────────────────────────
+
+  describe("delivery signature", () => {
+    it("signs with the key bytes of a secret in either base64 alphabet", async () => {
+      // Bytes whose encoding needs `+` and `/`, or `-` and `_` in the URL-safe alphabet.
+      const key = Buffer.alloc(32, new Uint8Array([0xfb, 0xff, 0xfe]));
+      const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(
+        (async () => new Response(null, { status: 204 })) as unknown as typeof fetch,
+      );
+      try {
+        for (const alphabet of ["base64", "base64url"] as const) {
+          const encoded = key.toString(alphabet);
+          expect(encoded).toMatch(alphabet === "base64" ? /[+/]/ : /[-_]/);
+          const wh = await createWebhook(appLevel());
+          await db
+            .update(webhooks)
+            .set({ secret: `whsec_${encoded}` })
+            .where(eq(webhooks.id, wh.id));
+
+          await processDelivery(
+            {
+              id: "job_sign",
+              name: "deliver",
+              attemptsMade: 0,
+              data: {
+                webhookId: wh.id,
+                eventId: "evt_sign",
+                eventType: "run.success",
+                payload: '{"a":1}',
+              },
+            },
+            async () => ["93.184.216.34"],
+          );
+
+          const headers = new Headers(fetchSpy.mock.lastCall![1]!.headers);
+          const expected = createHmac("sha256", key)
+            .update(`evt_sign.${headers.get("webhook-timestamp")}.{"a":1}`)
+            .digest("base64");
+          expect(headers.get("webhook-signature")).toBe(`v1,${expected}`);
+        }
+      } finally {
+        fetchSpy.mockRestore();
+      }
     });
   });
 

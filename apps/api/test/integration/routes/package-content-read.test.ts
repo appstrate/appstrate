@@ -37,7 +37,7 @@ import { loopbackHeaders } from "../../helpers/loopback.ts";
 import { invokeOperation, mintMcpInstanceToken } from "../../helpers/mcp.ts";
 import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
 import { orgPermissions, presetPermissions } from "../../../src/lib/permissions.ts";
-import { ensurePersonalSpaceFor } from "../../../src/services/spaces.ts";
+import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 
 const app = getTestApp();
 await registerTestPlatformApp();

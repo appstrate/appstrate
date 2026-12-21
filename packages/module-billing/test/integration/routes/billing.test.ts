@@ -10,7 +10,6 @@ import {
   setSubscriptionResponse,
   requests,
 } from "../../helpers/stripe.ts";
-import { flushBillingRedis } from "../../helpers/redis.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { getPlans } from "../../../src/config.ts";
 import { useBillingTestSeams } from "../../helpers/setup.ts";
@@ -34,7 +33,6 @@ describe("billing routes", () => {
   beforeEach(async () => {
     await truncateBillingTables();
     resetStripeMock();
-    await flushBillingRedis();
   });
 
   describe("GET /api/billing", () => {

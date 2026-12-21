@@ -26,15 +26,15 @@ import { eq, and } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@appstrate/db/client";
 import { decryptCredentials, encryptCredentials } from "@appstrate/connect";
+import { createCache } from "@appstrate/core/cache";
 import type { SocialProviderId, SocialProviderView } from "@appstrate/shared-types";
 import { spaceSocialProviders } from "@appstrate/db/schema";
 import type { OAuthClientRecord } from "./oauth-admin.ts";
-import { createTtlCache } from "./ttl-cache.ts";
 import { decryptStoredCredential } from "../../../lib/stored-credential.ts";
 
 export type { SocialProviderId };
 
-interface ResolvedSocialProvider {
+export interface ResolvedSocialProvider {
   clientId: string;
   clientSecret: string;
   scopes: string[] | null;
@@ -64,7 +64,10 @@ void _assertAllProvidersListed;
 /** A provider a space can configure — the route parameter and the social override both parse with it. */
 export const socialProviderIdSchema = z.enum(SOCIAL_PROVIDER_IDS);
 
-const cache = createTtlCache<ResolvedSocialProvider>("oidc:social-cache-invalidate");
+const cache = createCache<ResolvedSocialProvider | null>({
+  name: "oidc-space-social",
+  ttlMs: 60_000,
+});
 
 function cacheKey(spaceId: string, provider: SocialProviderId): string {
   return `${spaceId}:${provider}`;
@@ -99,7 +102,7 @@ async function resolvePerApp(
   provider: SocialProviderId,
 ): Promise<ResolvedSocialProvider | null> {
   const key = cacheKey(spaceId, provider);
-  const value = await cache.getOrLoad(key, async () => {
+  const load = async (): Promise<ResolvedSocialProvider | null> => {
     const [row] = await db
       .select()
       .from(spaceSocialProviders)
@@ -121,7 +124,8 @@ async function resolvePerApp(
       scopes: row.scopes,
       source: "per-space",
     };
-  });
+  };
+  const value = await cache.get(key, load, { store: (v) => v !== null });
   if (socialResolveSpy) socialResolveSpy({ spaceId, provider, hit: value !== null });
   return value;
 }
@@ -137,20 +141,14 @@ export async function resolveSocialProviderForClient(
 }
 
 /** Invalidate cached entries for a space (both providers when `provider` omitted). */
-export async function invalidateSocialCache(
-  spaceId: string,
-  provider?: SocialProviderId,
-): Promise<void> {
-  if (provider) {
-    await cache.delete(cacheKey(spaceId, provider));
-    return;
-  }
-  await Promise.all(SOCIAL_PROVIDER_IDS.map((p) => cache.delete(cacheKey(spaceId, p))));
+export function invalidateSocialCache(spaceId: string, provider?: SocialProviderId): void {
+  for (const p of provider ? [provider] : SOCIAL_PROVIDER_IDS)
+    cache.invalidate(cacheKey(spaceId, p));
 }
 
 /** Test-only: clear the entire cache. */
 export function _clearSocialCacheForTesting(): void {
-  cache.clearForTesting();
+  cache.clear();
 }
 
 // ───────────────────────── Admin CRUD ─────────────────────────
@@ -192,7 +190,7 @@ export async function upsertSocialProvider(
       set: values,
     })
     .returning();
-  await invalidateSocialCache(spaceId, provider);
+  invalidateSocialCache(spaceId, provider);
   return mapRow(row!);
 }
 
@@ -206,6 +204,6 @@ export async function deleteSocialProvider(
       and(eq(spaceSocialProviders.spaceId, spaceId), eq(spaceSocialProviders.provider, provider)),
     )
     .returning({ spaceId: spaceSocialProviders.spaceId });
-  await invalidateSocialCache(spaceId, provider);
+  invalidateSocialCache(spaceId, provider);
   return deleted.length > 0;
 }

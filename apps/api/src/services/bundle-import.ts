@@ -73,7 +73,6 @@ import { downloadVersionZip } from "./package-storage.ts";
 import { logger } from "../lib/logger.ts";
 import {
   collectLoginCriteriaWarnings,
-  collectMetaWarnings,
   collectRetiredDependencyKeyWarnings,
 } from "./integration-import-warnings.ts";
 import { collectAgentImportWarnings } from "./agent-import-warnings.ts";
@@ -254,8 +253,8 @@ interface ImportBundleResult {
   root_type: PackageType;
   /**
    * Non-blocking import-time warnings, each prefixed with its package identity
-   * (e.g. `_meta` soft-fails, retired dependency keys, an expression a
-   * dependency integration holds that its connect will refuse).
+   * (e.g. retired dependency keys, an expression a dependency integration
+   * holds that its connect will refuse).
    * Empty when nothing is degraded.
    */
   warnings: string[];
@@ -450,14 +449,6 @@ export async function importBundle(
     // Insertions of every type need the fully parsed content. Agent packages
     // reuse the parse above; other types are parsed only after the reuse check.
     parsedZip ??= parseIncomingPackage();
-
-    // Surface `_meta` policy warnings for all package types — the validator
-    // soft-fails malformed namespace keys to console.warn only (per AFPS §10.1
-    // "consumers MUST NOT reject unknown `_meta` keys"). Lift them to the
-    // import-warning channel so publishers see them.
-    for (const w of collectMetaWarnings(parsedZip.manifest)) {
-      warnings.push(`${identity}: ${w}`);
-    }
 
     // READ direction (see the parse above): this manifest was validated with
     // `retiredDependencyKeys: "tolerate"`, so a retired
@@ -691,7 +682,6 @@ function carriedVersionsById(bundle: Bundle): Map<string, CarriedVersion[]> {
 async function assertBundleAgentsExposeCallableTools(
   bundle: Bundle,
   orgId: string,
-  spaceId: string,
   carried: ReadonlyMap<string, CarriedVersion[]>,
 ): Promise<void> {
   const errors: ValidationFieldError[] = [];
@@ -703,7 +693,6 @@ async function assertBundleAgentsExposeCallableTools(
     const packageErrors = await validateAgentIntegrationSelections({
       manifest: pkg.manifest as unknown as Record<string, unknown>,
       orgId,
-      toolPolicySpaceId: spaceId,
       requireCallableTools: true,
       approvalsFollow: true,
       extraManifests: carried,
@@ -782,7 +771,7 @@ export async function preflightBundleImport(
   assertBundleDependenciesStorable(bundle);
   await authorize(bundle);
   const carried = carriedVersionsById(bundle);
-  await assertBundleAgentsExposeCallableTools(bundle, scope.orgId, scope.spaceId, carried);
+  await assertBundleAgentsExposeCallableTools(bundle, scope.orgId, carried);
   const conflicts = await detectBundleConflicts(bundle, scope);
   return { bundle, conflicts };
 }

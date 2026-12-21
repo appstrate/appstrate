@@ -62,7 +62,7 @@ async function withEnv(key: string, value: string, fn: () => Promise<void>): Pro
 /** Stage an upload row + write its bytes into the uploads bucket (FS). */
 async function stageUpload(
   scope: Scope,
-  createdBy: string | null,
+  createdBy: string,
   name: string,
   bytes: Uint8Array,
   mime = "text/plain",
@@ -91,7 +91,7 @@ async function stageUpload(
  */
 let runOwner: string;
 
-/** Seed a `running` run with a sink secret so `finalizeRun` can converge it. */
+/** Seed a `running` run with an open sink, for `finalizeRun` to converge. */
 async function seedRunRow(scope: Scope, extra: { input?: Record<string, unknown> } = {}) {
   const id = `run_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
   await db.insert(runs).values({
@@ -102,8 +102,6 @@ async function seedRunRow(scope: Scope, extra: { input?: Record<string, unknown>
     userId: runOwner,
     input: extra.input ?? null,
     runOrigin: "platform",
-    sinkSecretEncrypted: "test-sink-secret",
-    sinkExpiresAt: new Date(Date.now() + 3_600_000),
     startedAt: new Date(),
     // Non-zero usage so finalize's zero-token heuristic does not flip success.
     tokenUsage: { input_tokens: 10, output_tokens: 5 },
