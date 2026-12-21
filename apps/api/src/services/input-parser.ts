@@ -57,9 +57,10 @@ import {
   streamFileContent,
   assertWithinFileLimits,
   type PendingUploadMaterialization,
+  type ResolvedFile,
 } from "./files.ts";
 import { isUploadUri, isFileUri, parseFileUri, fileUri } from "@appstrate/core/file-uri";
-import { getActor } from "../lib/actor.ts";
+import { getActor, type Actor } from "../lib/actor.ts";
 import { requestFileAccess } from "../lib/file-access.ts";
 import { assertRunVisible } from "../lib/run-visibility.ts";
 import { prefixedId } from "@appstrate/db/ids";
@@ -500,10 +501,47 @@ async function resolveRerunInput(
   return (input as Record<string, unknown> | null) ?? {};
 }
 
+/** Who launches a run: the space it launches in, its actor, and the files that actor may read. */
+export interface RunInputCaller {
+  orgId: string;
+  spaceId: string;
+  actor: Actor;
+  /** The files among `ids` it reaches, in their own spaces; a refused one is left out. */
+  resolveFiles(ids: readonly string[]): Promise<ResolvedFile[]>;
+}
+
+interface RunInputOptions {
+  /**
+   * Server-synthesized input fields merged into the request's `input` before
+   * any file ref is collected. The ONLY sanctioned way to add an input field
+   * the caller did not send: the merged values then travel the normal
+   * `collectFileRefs` path (ACL, caps, streaming, `file_links`) and are
+   * announced to the agent by the platform prompt like any other input
+   * file — nothing is mounted by a side path.
+   *
+   * Used by the inline launches for the reserved `_context_files` field
+   * (see `services/inline-run.ts`); the field must already be declared on the
+   * `inputSchema` passed here, or it is inert.
+   */
+  injectedInput?: Record<string, unknown>;
+  /**
+   * Values the editor stored once on `space_packages.input_settings`
+   * (`values`) — layer 2 of the input resolution (see
+   * `input-resolution.ts`). Omitted by origins that have no per-space
+   * row (inline runs on a shadow package).
+   */
+  editorDefaults?: Record<string, unknown>;
+  /**
+   * `space_packages.input_settings` (`locked`) — input fields the
+   * caller may not set. A request naming one is refused with 400
+   * `locked_input_field`.
+   */
+  lockedFields?: readonly string[];
+}
+
 /**
- * Parse and validate the run request body. Returns parsed input + resolved
- * uploaded files. Throws `ApiError` (invalidRequest / notFound / conflict /
- * gone) on any validation or resolution failure.
+ * {@link resolveRunInput} for a launch request: its caller is the request's, and `rerun_from` is
+ * resolved to the prior run's input.
  *
  * `body` is the ALREADY-VALIDATED body of the calling surface (see
  * {@link RunRequestBody}). The parser does not read the request body itself:
@@ -518,7 +556,7 @@ export async function parseRequestInput(
   body: RunRequestBody,
   runId: string,
   inputSchema?: JSONSchemaObject,
-  opts?: {
+  opts?: RunInputOptions & {
     /**
      * The triggered agent's package id — `rerun_from` is rejected with a 409
      * when the prior run belongs to a different agent. When omitted, the
@@ -526,36 +564,11 @@ export async function parseRequestInput(
      * ownership).
      */
     agentPackageId?: string;
-    /**
-     * Server-synthesized input fields merged into the request's `input` before
-     * any file ref is collected. The ONLY sanctioned way to add an input field
-     * the caller did not send: the merged values then travel the normal
-     * `collectFileRefs` path (ACL, caps, streaming, `file_links`) and are
-     * announced to the agent by the platform prompt like any other input
-     * file — nothing is mounted by a side path.
-     *
-     * Used by `POST /runs/inline` for the reserved `_context_files` field
-     * (see `services/inline-run.ts`); the field must already be declared on the
-     * `inputSchema` passed here, or it is inert.
-     */
-    injectedInput?: Record<string, unknown>;
-    /**
-     * Values the editor stored once on `space_packages.input_settings`
-     * (`values`) — layer 2 of the input resolution (see
-     * `input-resolution.ts`). Omitted by origins that have no per-space
-     * row (inline runs on a shadow package).
-     */
-    editorDefaults?: Record<string, unknown>;
-    /**
-     * `space_packages.input_settings` (`locked`) — input fields the
-     * caller may not set. A request naming one is refused with 400
-     * `locked_input_field`.
-     */
-    lockedFields?: readonly string[];
   },
 ): Promise<ParsedInput> {
-  let input = body.input ?? {};
-  const isRerun = body.rerun_from !== undefined;
+  const orgId = c.get("orgId");
+  const actor = getActor(c);
+  let replayed: Record<string, unknown> | undefined;
   if (body.rerun_from !== undefined) {
     if (body.input !== undefined) {
       throw invalidRequest(
@@ -563,15 +576,47 @@ export async function parseRequestInput(
         "rerun_from",
       );
     }
-    // A replay carries the prior run's RESOLVED input, which includes whatever
-    // the locked fields resolved to back then. The caller sent a run id, not
-    // values, so those keys are dropped rather than refused — they resolve
-    // again from the current editor value just below.
-    input = withoutLockedFields(
-      await resolveRerunInput(c, body.rerun_from, opts?.agentPackageId),
-      opts?.lockedFields,
-    );
+    replayed = await resolveRerunInput(c, body.rerun_from, opts?.agentPackageId);
   }
+  return resolveRunInput(
+    {
+      orgId,
+      spaceId: c.get("spaceId"),
+      actor,
+      resolveFiles: async (ids) =>
+        resolveFilesAcrossSpaces(orgId, actor, ids, await requestFileAccess(c)),
+    },
+    body,
+    runId,
+    inputSchema,
+    { ...opts, replayed },
+  );
+}
+
+/**
+ * Resolve and validate a launch's input for `caller`. Returns parsed input + resolved
+ * uploaded files. Throws `ApiError` (invalidRequest / notFound / conflict /
+ * gone) on any validation or resolution failure.
+ */
+export async function resolveRunInput(
+  caller: RunInputCaller,
+  body: Omit<RunRequestBody, "rerun_from">,
+  runId: string,
+  inputSchema?: JSONSchemaObject,
+  opts?: RunInputOptions & {
+    /** The input of the run being replayed, in place of the body's. */
+    replayed?: Record<string, unknown>;
+  },
+): Promise<ParsedInput> {
+  const { orgId, spaceId, actor } = caller;
+  const isRerun = opts?.replayed !== undefined;
+  // A replay carries the prior run's RESOLVED input, which includes whatever
+  // the locked fields resolved to back then. The caller sent a run id, not
+  // values, so those keys are dropped rather than refused — they resolve
+  // again from the current editor value just below.
+  let input = opts?.replayed
+    ? withoutLockedFields(opts.replayed, opts.lockedFields)
+    : (body.input ?? {});
   // Server-synthesized fields last: they are platform-owned reserved names the
   // caller cannot legitimately hold (the route 400s on a collision before we
   // get here), and a fresh object keeps the request body untouched.
@@ -595,8 +640,6 @@ export async function parseRequestInput(
 
   if (inputSchema) {
     const refs = collectFileRefs(inputSchema, input);
-    const orgId = c.get("orgId");
-    const spaceId = c.get("spaceId");
 
     // Resolve every upload URI to an upload id up front so a malformed URI
     // fails before we touch storage.
@@ -660,15 +703,9 @@ export async function parseRequestInput(
           );
         }
 
-        // The run-triggering actor — resolved once and threaded into both the
-        // file ACL check AND the upload ownership gate (peek/consume), so a
-        // member can only deliver files/uploads they may read. Both gates
-        // REQUIRE a principal: every route reaching here is authenticated, and a
-        // missing actor used to degrade the upload gate to tenant-only scoping
-        // (any org member could consume another member's staged bytes).
-        const actor = getActor(c);
-
-        // In the file's own space, as the credential reaches it; refused = missing (404).
+        // The caller's actor goes to both the file ACL check AND the upload ownership
+        // gate (peek/consume), so a member can only deliver files/uploads they may read.
+        // In the file's own space, as the caller reaches it; refused = missing (404).
         // Cross-actor ACL (S2): the container ACL is the outer gate and narrows a
         // run-contained output to the runs the caller may read (`runs:read-all`, else
         // its own); the `download` capability adds the per-file rule on top — a
@@ -677,15 +714,9 @@ export async function parseRequestInput(
         // `agent_output` — chainable within the container the outer gate already
         // granted (D6) — and true for an upload only for its creator.
         const readable = new Map(
-          (fileRefs.length > 0
-            ? await resolveFilesAcrossSpaces(
-                orgId,
-                actor,
-                fileRefs.map(({ id }) => id),
-                await requestFileAccess(c),
-              )
-            : []
-          ).map((doc) => [doc.row.id, doc]),
+          (fileRefs.length > 0 ? await caller.resolveFiles(fileRefs.map(({ id }) => id)) : []).map(
+            (doc) => [doc.row.id, doc],
+          ),
         );
         const resolvedDocs = fileRefs.map(({ ref, id }) => {
           const doc = readable.get(id);

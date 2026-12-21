@@ -21,7 +21,6 @@ function sizedSpec(integrationId: string): IntegrationSpawnSpec {
       server: { type: "pi", entry_point: "x.ts" },
     },
     spawnEnv: {},
-    toolAllowlist: [],
     sized: true,
   } as IntegrationSpawnSpec;
 }

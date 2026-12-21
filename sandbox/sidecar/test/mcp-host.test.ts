@@ -786,10 +786,6 @@ describe("McpHost — dispose", () => {
   });
 });
 
-// ─────────────────────────────────────────────
-// Niveau 2 Phase 3 — allowedTools filter
-// ─────────────────────────────────────────────
-
 describe("McpHost — the poisoning sanitiser", () => {
   // A runner's schema is third-party text: every `description` is capped
   // before it reaches the agent.
@@ -868,8 +864,8 @@ describe("McpHost — the poisoning sanitiser", () => {
   });
 });
 
-describe("McpHost — allowedTools filter", () => {
-  it("registers only the tools in the allowlist (originalName-based)", async () => {
+describe("McpHost — hiddenTools", () => {
+  it("serves every listed tool but the hidden ones, named as the upstream lists them", async () => {
     const fs = await makeUpstream(fsTool());
     try {
       const host = new McpHost();
@@ -878,170 +874,9 @@ describe("McpHost — allowedTools filter", () => {
         integrationId: "fs",
         namespace: "fs",
         client: fs.client,
-        allowedTools: ["read_file"],
+        hiddenTools: ["write_file", "fs__read_file"],
       });
-      expect(host.buildTools().length).toBe(1);
-      const built = host.buildTools();
-      expect(built.map((t) => t.descriptor.name)).toEqual(["fs__read_file"]);
-    } finally {
-      await fs.pair.close();
-    }
-  });
-
-  it("undefined allowedTools preserves the legacy 'all tools allowed' default", async () => {
-    const fs = await makeUpstream(fsTool());
-    try {
-      const host = new McpHost();
-      await host.register({
-        connection: CONN_A,
-        integrationId: "fs",
-        namespace: "fs",
-        client: fs.client,
-      });
-      expect(host.buildTools().length).toBe(2);
-    } finally {
-      await fs.pair.close();
-    }
-  });
-
-  it("empty allowlist registers nothing (explicit lockdown)", async () => {
-    const fs = await makeUpstream(fsTool());
-    try {
-      const host = new McpHost();
-      await host.register({
-        connection: CONN_A,
-        integrationId: "fs",
-        namespace: "fs",
-        client: fs.client,
-        allowedTools: [],
-      });
-      expect(host.buildTools().length).toBe(0);
-    } finally {
-      await fs.pair.close();
-    }
-  });
-
-  it("emits a 'tool_excluded_by_allowlist' log entry for each filtered tool", async () => {
-    const fs = await makeUpstream(fsTool());
-    try {
-      const logs: Array<{ source: string; level: string; data: unknown }> = [];
-      const host = new McpHost({ onLog: (e) => logs.push(e) });
-      await host.register({
-        connection: CONN_A,
-        integrationId: "fs",
-        namespace: "fs",
-        client: fs.client,
-        allowedTools: ["read_file"],
-      });
-      const excluded = logs.filter((l) => {
-        const d = l.data as Record<string, unknown>;
-        return d?.event === "tool_excluded_by_allowlist";
-      });
-      expect(excluded).toHaveLength(1);
-      expect((excluded[0]!.data as { originalName: string }).originalName).toBe("write_file");
-    } finally {
-      await fs.pair.close();
-    }
-  });
-
-  it("allowlist using the namespaced name does NOT match (we filter by original name)", async () => {
-    const fs = await makeUpstream(fsTool());
-    try {
-      const host = new McpHost();
-      await host.register({
-        connection: CONN_A,
-        integrationId: "fs",
-        namespace: "fs",
-        client: fs.client,
-        // Mistake: caller passed `fs__read_file` instead of `read_file`.
-        // The filter is intentionally strict to make the failure visible
-        // (zero tools registered) rather than silently let through.
-        allowedTools: ["fs__read_file"],
-      });
-      expect(host.buildTools().length).toBe(0);
-    } finally {
-      await fs.pair.close();
-    }
-  });
-});
-
-describe("McpHost — hidden_tools defensive filter (R8a)", () => {
-  it("drops tools listed in hiddenTools, after the allowlist", async () => {
-    const fs = await makeUpstream(fsTool());
-    try {
-      const host = new McpHost();
-      await host.register({
-        connection: CONN_A,
-        integrationId: "fs",
-        namespace: "fs",
-        client: fs.client,
-        // Allowlist permits both; hiddenTools claws back `write_file`.
-        allowedTools: ["read_file", "write_file"],
-        hiddenTools: ["write_file"],
-      });
-      expect(host.buildTools().length).toBe(1);
-      const built = host.buildTools();
-      expect(built.map((t) => t.descriptor.name)).toEqual(["fs__read_file"]);
-    } finally {
-      await fs.pair.close();
-    }
-  });
-
-  it("emits a 'tool_excluded_by_hidden_tools' log entry on each drop", async () => {
-    const fs = await makeUpstream(fsTool());
-    try {
-      const logs: Array<{ source: string; level: string; data: unknown }> = [];
-      const host = new McpHost({ onLog: (e) => logs.push(e) });
-      await host.register({
-        connection: CONN_A,
-        integrationId: "fs",
-        namespace: "fs",
-        client: fs.client,
-        hiddenTools: ["write_file"],
-      });
-      const excluded = logs.filter(
-        (l) => (l.data as { event?: string }).event === "tool_excluded_by_hidden_tools",
-      );
-      expect(excluded).toHaveLength(1);
-      expect((excluded[0]!.data as { originalName: string }).originalName).toBe("write_file");
-    } finally {
-      await fs.pair.close();
-    }
-  });
-
-  it("undefined hiddenTools preserves the legacy behaviour (no extra filter)", async () => {
-    const fs = await makeUpstream(fsTool());
-    try {
-      const host = new McpHost();
-      await host.register({
-        connection: CONN_A,
-        integrationId: "fs",
-        namespace: "fs",
-        client: fs.client,
-      });
-      expect(host.buildTools().length).toBe(2);
-    } finally {
-      await fs.pair.close();
-    }
-  });
-
-  it("hides a tool even when allowlist is undefined (default permissive)", async () => {
-    // Without an allowlist, `hidden_tools` is the SINGLE filter — it must
-    // still kick in (the defensive guard is for fixtures that bypassed
-    // catalog resolution, where the allowlist is often left undefined).
-    const fs = await makeUpstream(fsTool());
-    try {
-      const host = new McpHost();
-      await host.register({
-        connection: CONN_A,
-        integrationId: "fs",
-        namespace: "fs",
-        client: fs.client,
-        hiddenTools: ["write_file"],
-      });
-      expect(host.buildTools().length).toBe(1);
-      const built = host.buildTools();
-      expect(built.map((t) => t.descriptor.name)).toEqual(["fs__read_file"]);
+      expect(host.buildTools().map((t) => t.descriptor.name)).toEqual(["fs__read_file"]);
     } finally {
       await fs.pair.close();
     }
@@ -1288,45 +1123,7 @@ describe("McpHost — one integration, several connections", () => {
     }
   });
 
-  it("fails the second connection when the upstream already declares `connection`", async () => {
-    const conflicting = (): AppstrateToolDefinition[] => [
-      {
-        descriptor: {
-          name: "query",
-          description: "query",
-          inputSchema: {
-            type: "object",
-            properties: { connection: { type: "string" } },
-          },
-        },
-        handler: async () => ({ content: [{ type: "text", text: "ok" }] }),
-      },
-    ];
-    const work = await makeUpstream(conflicting());
-    const perso = await makeUpstream(conflicting());
-    try {
-      const host = new McpHost();
-      await host.register({
-        integrationId: "@orga/db",
-        namespace: "@orga/db",
-        client: work.client,
-        connection: CONN_A,
-      });
-      await expect(
-        host.register({
-          integrationId: "@orga/db",
-          namespace: "@orga/db",
-          client: perso.client,
-          connection: CONN_B,
-        }),
-      ).rejects.toThrow(/connection_param_conflict/);
-    } finally {
-      await work.pair.close();
-      await perso.pair.close();
-    }
-  });
-
-  it("fails a second connection when a tool only the first serves declares `connection`", async () => {
+  it("serves no tool declaring `connection` itself once two connections share the namespace", async () => {
     const work = await makeUpstream([
       {
         descriptor: {
@@ -1336,24 +1133,25 @@ describe("McpHost — one integration, several connections", () => {
         },
         handler: async () => ({ content: [{ type: "text", text: "ok" }] }),
       },
+      ...sshTool("db"),
     ]);
     const perso = await makeUpstream(sshTool("db"));
     try {
       const host = new McpHost();
-      await host.register({
-        integrationId: "@orga/db",
-        namespace: "@orga/db",
-        client: work.client,
-        connection: CONN_A,
-      });
-      await expect(
+      const register = (client: typeof work.client, connection: typeof CONN_A) =>
         host.register({
           integrationId: "@orga/db",
           namespace: "@orga/db",
-          client: perso.client,
-          connection: CONN_B,
-        }),
-      ).rejects.toThrow(/connection_param_conflict — tool "orga_db__query"/);
+          client,
+          connection,
+        });
+      await register(work.client, CONN_A);
+      const alone = host.buildTools().map((t) => t.descriptor.name);
+      expect(alone).toContain("orga_db__query");
+      await register(perso.client, CONN_B);
+      expect(host.buildTools().map((t) => t.descriptor.name)).toEqual(
+        alone.filter((name) => name !== "orga_db__query"),
+      );
     } finally {
       await work.pair.close();
       await perso.pair.close();

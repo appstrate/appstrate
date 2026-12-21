@@ -2046,7 +2046,7 @@ export const schemas = {
       run_size: {
         ...NULLABLE_RUN_SIZE,
         description:
-          "The workload size the run's plan was sized to at launch: the size in force (the space's, else the organization's, else the default size) held under the instance's ceiling, not the one a settings level named. `null` for a run launched before the size was recorded.",
+          "The workload size the run's plan was sized to at launch: the size in force (the space's, else the organization's, else the default size) held under the instance's ceiling, not the one a settings level named. A child run that works in the sandbox of another run records that run's size. `null` for a run launched before the size was recorded.",
       },
       sandbox_egress: {
         type: ["string", "null"],

@@ -201,6 +201,8 @@ interface CreateMitmListenerOptions {
   isPeerAllowed: PeerCheck;
   /** Where each forwarded request is journaled; `null` in a connect run, which has no run row. */
   journal: CallJournal | null;
+  /** The run a request arriving now is made for (`RunnerTurns.current`): its row is that run's. */
+  callingRun?: () => string | undefined;
 }
 
 export type MitmListenerEvent =
@@ -317,8 +319,11 @@ export function createIntegrationMitmListener(
         // included) and source paths.
         development: false,
         error: () => new Response("MITM listener: internal error", { status: 500 }),
-        fetch: (req) =>
-          handleInnerRequest(
+        fetch: (req) => {
+          const { journal } = options;
+          // Read on arrival: the turn may have passed by the time the upstream answers.
+          const runToken = options.callingRun?.();
+          return handleInnerRequest(
             req,
             authority,
             options.credentials,
@@ -326,8 +331,9 @@ export function createIntegrationMitmListener(
             maxRequestBytes,
             emit,
             options.egressPolicy,
-            options.journal,
-          ),
+            journal && runToken !== undefined ? (call) => journal({ ...call, runToken }) : journal,
+          );
+        },
       });
       return { socketPath, stop: () => server.stop() };
     })().catch((err) => {

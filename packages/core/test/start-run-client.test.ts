@@ -660,11 +660,14 @@ describe("launchStartRun launch body", () => {
   });
 
   /** The manifest `launchStartRun` sends for an inline run of `manifest`. */
-  async function materialized(manifest: Record<string, unknown>): Promise<Record<string, unknown>> {
+  async function materialized(
+    manifest: Record<string, unknown>,
+    opts: { platformLogDefault?: boolean } = {},
+  ): Promise<Record<string, unknown>> {
     const { fetchImpl, captured } = captureLaunch();
     const result = await launchStartRun(
       { kind: "inline", manifest, prompt: "do it" },
-      { origin: "https://test.local", headers: {}, fetch: fetchImpl },
+      { origin: "https://test.local", headers: {}, fetch: fetchImpl, ...opts },
     );
     expect(result.ok).toBe(true);
     return (captured()?.body as { manifest: Record<string, unknown> }).manifest;
@@ -751,6 +754,25 @@ describe("launchStartRun launch body", () => {
     } else {
       expect(manifest.integrations_configuration).toEqual(configuration);
     }
+  });
+
+  it("kind:inline adds neither the platform entry nor `log` without `platformLogDefault`, unless configured", async () => {
+    const opts = { platformLogDefault: false };
+    const gmail = { integrations: { "@appstrate/gmail": "^1.2.0" } };
+    const bare = await materialized({ display_name: "Inline" }, opts);
+    expect(bare).not.toHaveProperty("dependencies");
+    expect(bare).not.toHaveProperty("integrations_configuration");
+    const other = await materialized({ display_name: "Inline", dependencies: gmail }, opts);
+    expect(other.dependencies).toEqual(gmail);
+    expect(other).not.toHaveProperty("integrations_configuration");
+
+    const configuration = { "@appstrate/platform": { tools: ["note"] } };
+    const configured = await materialized(
+      { display_name: "Inline", integrations_configuration: configuration },
+      opts,
+    );
+    expect(configured.dependencies).toEqual(PLATFORM_DEPENDENCY);
+    expect(configured.integrations_configuration).toEqual(configuration);
   });
 
   it("kind:inline rejects a minimal manifest with no usable identity before dispatch", async () => {

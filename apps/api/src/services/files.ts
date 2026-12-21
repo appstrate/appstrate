@@ -278,7 +278,7 @@ export interface FileCapabilities {
 }
 
 /** A file resolved for a caller, with its derived access capabilities. */
-interface ResolvedFile {
+export interface ResolvedFile {
   row: FileRow;
   capabilities: FileCapabilities;
 }

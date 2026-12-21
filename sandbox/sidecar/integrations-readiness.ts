@@ -117,16 +117,25 @@ export class IntegrationReadiness {
 
   /**
    * Replace each ready descriptor with the one the host finally serves (the connection selector
-   * of a namespace several connections share is added once every connection registered).
+   * of a namespace several connections share is added once every connection registered). A tool the
+   * host does not serve in the end (one declaring that selector itself) is `invalid_definition`.
    */
   finalize(tools: readonly AppstrateToolDefinition[]): void {
     const served = new Map(tools.map((tool) => [tool.descriptor.name, tool.descriptor]));
     for (const [index, entry] of this.entries.entries()) {
-      for (const tool of entry.tools ?? []) {
-        const descriptor = served.get(tool.descriptor.name);
+      const serverNames = this.serverNames[index] ?? new Map<string, string>();
+      const unserved: UnavailableTool[] = [];
+      entry.tools = entry.tools?.filter((tool) => {
+        const { name } = tool.descriptor;
+        const descriptor = served.get(name);
         if (descriptor) tool.descriptor = descriptor as unknown as ReportedTool["descriptor"];
+        else unserved.push({ name: serverNames.get(name) ?? name, reason: "invalid_definition" });
+        return descriptor !== undefined;
+      });
+      if (unserved.length > 0) {
+        entry.unavailable_tools = [...(entry.unavailable_tools ?? []), ...unserved];
       }
-      bound(entry, this.serverNames[index] ?? new Map());
+      bound(entry, serverNames);
     }
   }
 

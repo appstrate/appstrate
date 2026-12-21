@@ -61,7 +61,7 @@ const bundle: Bundle = {
 
 function render(
   hostedWorkspace?: HostedWorkspace,
-  machine: { sandboxEgress?: "open" | "closed" } = {},
+  machine: { sandboxEgress?: "open" | "closed"; sharedWorkspaceRoot?: string } = {},
 ): PlatformPrompt {
   const uploadPath =
     hostedWorkspace === "none" ? "appstrate://run-input/brief.txt" : "files/brief.txt";
@@ -135,6 +135,27 @@ describe("platform prompt forms", () => {
     for (const absent of ["container", "cwd", "working directory", "sidecar"]) {
       expect(systemPrompt).not.toContain(absent);
       expect(task).not.toContain(absent);
+    }
+  });
+
+  it("a shared workspace: whose it is, that nothing locks it, where this run's files are, and who publishes", () => {
+    const { systemPrompt } = render("sandbox", { sharedWorkspaceRoot: ".runs/run_x/" });
+    expect(systemPrompt).toContain("share with other runs");
+    expect(systemPrompt).toContain("act on the workspace of the run that launched you");
+    expect(systemPrompt).toContain("nothing locks a file");
+    expect(systemPrompt).toContain("The files placed for you are under `.runs/run_x/`.");
+    expect(systemPrompt).toContain("hand your work back by naming its paths in your result");
+    expect(systemPrompt).toContain("under `.runs/run_x/.pi/skills/` at the path");
+    expect(systemPrompt).toContain(
+      "when the run that owns this shared workspace ends, not when yours does, except hidden files",
+    );
+    for (const absent of [
+      "isolated",
+      "is destroyed when your run ends",
+      "when the run ends, except",
+    ]) {
+      expect(systemPrompt).not.toContain(absent);
+      expect(render("sandbox").systemPrompt).toContain(absent);
     }
   });
 

@@ -24,7 +24,7 @@ export function platformToolSource(input: {
   const exposure = exposeSpecTools(
     input.spec,
     [...tools.values()].map((t) => upstreamTool(t.descriptor)),
-    { trusted: false },
+    { from: "server" },
   );
   return {
     integrationId: input.spec.integrationId,

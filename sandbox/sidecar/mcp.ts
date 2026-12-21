@@ -38,6 +38,8 @@ import {
   readRequestBodyBounded,
 } from "./helpers.ts";
 import type { BlobStore } from "@appstrate/runner-pi/large-result";
+import { SIDECAR_CALLING_RUN_HEADER } from "@appstrate/core/sidecar-types";
+import { forCallingRun } from "./calling-run.ts";
 
 /**
  * Re-exported alias for the JSON-RPC envelope cap so call sites in this
@@ -210,16 +212,18 @@ export function mountMcp(app: Hono, options: MountMcpOptions): void {
     const serverOptions = resources ? { resources } : {};
     // The handler aborts its signal when the caller closes the request (`c.req.raw.signal`), so
     // the abort reaches the runner's `callTool` and the runner is told to cancel.
-    return serveModernPost(
-      {
-        tools,
-        serverInfo: MCP_SERVER_INFO,
-        options: serverOptions,
-        request: c.req.raw,
-        body: bodyBytes,
-        post: parseMcpPost(bodyBytes),
-      },
-      mcpLogger,
+    return forCallingRun(c.req.header(SIDECAR_CALLING_RUN_HEADER), () =>
+      serveModernPost(
+        {
+          tools,
+          serverInfo: MCP_SERVER_INFO,
+          options: serverOptions,
+          request: c.req.raw,
+          body: bodyBytes,
+          post: parseMcpPost(bodyBytes),
+        },
+        mcpLogger,
+      ),
     );
   });
 }

@@ -188,6 +188,12 @@ export interface PlatformPromptOptions {
     skills: ReadonlyArray<BundleSkill>;
   };
 
+  /**
+   * The sandbox's workspace is the one of the run that launched this run: the directory of it, with
+   * its final `/`, where the platform places this run's skills. Absent: the workspace is its own.
+   */
+  sharedWorkspaceRoot?: string;
+
   /** When the run was launched: stated in the task, never in the cached system prompt. */
   launchedAt?: Date;
 }
@@ -328,7 +334,7 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
         `read its \`<location>\` with the ${readTool()} tool before acting. ` +
         "The skill's other files are read the same way: replace `SKILL.md` in that URI with the file's path relative to the skill." +
         (workspace === "sandbox"
-          ? ` To run one of a skill's scripts, use its copy in your workspace, under \`${PI_SKILLS_DIR}/\` at the path that follows \`skill://\`.`
+          ? ` To run one of a skill's scripts, use its copy in your workspace, under \`${opts.sharedWorkspaceRoot ?? ""}${PI_SKILLS_DIR}/\` at the path that follows \`skill://\`.`
           : "") +
         "\n",
     );
@@ -528,8 +534,11 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
           ? ""
           : " A file produced by code (a conversion, a chart, an archive), or one you build over " +
             "several passes, goes under `./outputs/`: everything there is published automatically " +
-            "as a downloadable file when the run ends, except hidden files (dotfiles, and anything " +
-            "under a hidden directory).") +
+            "as a downloadable file when " +
+            (opts.sharedWorkspaceRoot
+              ? "the run that owns this shared workspace ends, not when yours does"
+              : "the run ends") +
+            ", except hidden files (dotfiles, and anything under a hidden directory).") +
         " Give every deliverable a concise, descriptive, task-specific kebab-case filename in the " +
         "user's language, including enough subject or scope to remain understandable outside " +
         "this run (for example, `analyse-concurrents-restaurants-lyon.md`). Never use " +
@@ -746,15 +755,22 @@ function renderMachineBullets(
  */
 function renderRemoteSandboxEnvironment(sections: string[], opts: PlatformPromptOptions): void {
   sections.push(
-    "You execute a specific task in an isolated, ephemeral workspace that you reach through your tools.\n",
+    opts.sharedWorkspaceRoot
+      ? "You execute a specific task in an ephemeral workspace that you reach through your tools and share with other runs.\n"
+      : "You execute a specific task in an isolated, ephemeral workspace that you reach through your tools.\n",
   );
   sections.push("### Environment");
   renderMachineBullets(
     sections,
     opts,
     SANDBOX_MACHINE,
-    "- **Workspace**: your file and terminal tools act on the run's workspace; every path is relative to its root. " +
-      "The workspace is destroyed when your run ends: do NOT rely on it for persistence.",
+    opts.sharedWorkspaceRoot
+      ? "- **Workspace**: your file and terminal tools act on the workspace of the run that launched you; every path is relative to its root. " +
+          "That run, and others it launched, may be working in it at the same time and nothing locks a file: write to paths of your own, and change another run's file only when your task says so. " +
+          `The files placed for you are under \`${opts.sharedWorkspaceRoot}\`. ` +
+          "What you write stays there after your run ends: hand your work back by naming its paths in your result."
+      : "- **Workspace**: your file and terminal tools act on the run's workspace; every path is relative to its root. " +
+          "The workspace is destroyed when your run ends: do NOT rely on it for persistence.",
   );
   sections.push("");
 }

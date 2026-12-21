@@ -351,8 +351,8 @@ export function remoteMcpToolSource(input: {
     const { opening, listing } = await openWithRetry();
     session = opening;
     listed = exposeSpecTools(spec, listing.tools.map(upstreamTool), {
-      trusted: false,
-      invalid: listing.invalid,
+      from: "server",
+      unserved: listing.invalid.map((name) => ({ name, reason: "invalid_definition" as const })),
     });
     for (const { descriptor, fingerprint } of listed.definitions) {
       exposedFingerprints.set(descriptor.name, fingerprint);
@@ -377,7 +377,7 @@ export function remoteMcpToolSource(input: {
       )
     : null;
   const announcedBeforeStart = snapshotTools
-    ? exposeSpecTools(spec, snapshotTools, { trusted: false }).definitions
+    ? exposeSpecTools(spec, snapshotTools, { from: "server" }).definitions
     : null;
 
   return {

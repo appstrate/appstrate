@@ -59,7 +59,7 @@ import { SidecarEnvError } from "./env.ts";
 
 import type { CredentialBundle } from "@appstrate/connect/connect";
 
-import { McpHost, type HostUnavailableTool, type McpHostRegistration } from "./mcp-host.ts";
+import { McpHost, type HostRefusedTool, type McpHostRegistration } from "./mcp-host.ts";
 import type { IntegrationReadiness } from "./integrations-readiness.ts";
 import { runnerKeyOf } from "./runner-peers.ts";
 import { logger } from "./logger.ts";
@@ -81,6 +81,7 @@ import {
   type IntegrationCredentialsSource,
 } from "./integration-credentials-source.ts";
 import { connectionCallJournal, type CallJournal, type CallReporter } from "./call-reporter.ts";
+import { callingRunToken, runnerTurns, type RunnerTurns } from "./calling-run.ts";
 import { runConnectLogin } from "./connect-login.ts";
 import {
   makeBundleEntryExecutable,
@@ -555,6 +556,8 @@ async function startLocalIntegration(params: {
   onCredentialRejected?: () => void;
   /** The runner's call journal; `null` in a connect run, which has no run row. */
   journal: CallJournal | null;
+  /** The runs' turns on this runner, taken by the agent-facing client; `null` in a connect run. */
+  turns: RunnerTurns | null;
   /** Caller-owned teardown collectors — appended to as resources are built. */
   clients: AppstrateMcpClient[];
   mitmListeners: MitmListenerHandle[];
@@ -601,6 +604,7 @@ async function startLocalIntegration(params: {
       egressPolicy: policy,
       isPeerAllowed,
       journal: params.journal,
+      ...(params.turns ? { callingRun: params.turns.current } : {}),
       onEvent: (event) => {
         // Surface enough to debug auth-injection bugs without leaking
         // signed query params. URL is reduced to `host + path` (no
@@ -782,29 +786,6 @@ async function registerLocalIntegration(
   host: McpHost,
   spec: IntegrationSpawnSpec,
   wrapped: AppstrateMcpClient,
-  filters: {
-    /**
-     * Allowlist for `host.register`. `undefined` = no allowlist (AFPS §4.4
-     * wildcard). `[]` exposes nothing, which {@link assertIntegrationExposesTools}
-     * then turns into a failed boot.
-     */
-    allowedTools: readonly string[] | undefined;
-    /**
-     * R8a defensive filter — `manifest.hidden_tools` echoed back from the
-     * platform via `IntegrationSpawnSpec.hiddenTools`. The host applies it
-     * after the allowlist to defend against fixtures / direct DB writes
-     * that bypass install-time catalog resolution. `undefined` / empty =
-     * no extra filtering.
-     */
-    hiddenTools?: readonly string[];
-    /** `IntegrationSpawnSpec.blockedTools`: names the space blocks. */
-    blockedTools?: readonly string[];
-    /**
-     * `IntegrationSpawnSpec.approvedToolFingerprints`: a gated tool is offered only when its
-     * listed definition hashes to one the space or the organization approved.
-     */
-    approvedToolFingerprints?: Readonly<Record<string, readonly string[]>>;
-  },
 ): Promise<{ allocatedNs: string; toolCount: number; registration: McpHostRegistration }> {
   const sizeBefore = host.routeCount();
   const registration = await host.register({
@@ -812,10 +793,7 @@ async function registerLocalIntegration(
     namespace: spec.namespace,
     client: wrapped,
     connection: spec.connection,
-    ...(filters.allowedTools !== undefined ? { allowedTools: filters.allowedTools } : {}),
-    ...((filters.hiddenTools?.length ?? 0) > 0 ? { hiddenTools: filters.hiddenTools } : {}),
-    blockedTools: filters.blockedTools,
-    approvedToolFingerprints: filters.approvedToolFingerprints,
+    ...(spec.connectLogin ? { hiddenTools: [spec.connectLogin.toolName] } : {}),
   });
   return {
     allocatedNs: registration.namespace,
@@ -884,6 +862,7 @@ export function journalToolCalls(
     async callTool(args, options) {
       const started = performance.now();
       const startedAtMs = Date.now();
+      const runToken = callingRunToken();
       const record = (outcome: string) =>
         journal({
           method: "POST",
@@ -892,6 +871,7 @@ export function journalToolCalls(
           durationMs: performance.now() - started,
           startedAtMs,
           credential: null,
+          ...(runToken !== undefined ? { runToken } : {}),
         });
       try {
         const result = await client.callTool(args, options);
@@ -956,63 +936,42 @@ function reportRejectedCredential(
 }
 
 /**
- * No-silent-degradation guard: the agent author selected `spec.toolAllowlist`
- * tools, but only `added` of the server's native tools survived registration
- * (a selected tool can vanish if the server doesn't advertise it under the
- * declared name, or if no free exposed name is left for it). The platform takes
- * the names of the tools it serves itself (`api_call`, `api_upload`) out of the
- * allowlist before it hands the spec over (`nativeUpstreamSpec`,
- * `apps/api/src/services/run-loop/tool-sources/exposure.ts`).
- * Surface the shortfall as a `warn` breadcrumb so it reaches the boot report
- * and run logs instead of the LLM silently behaving as if the tool was never
- * authorised. Non-fatal by design: an optional tool that the upstream dropped
- * shouldn't abort an otherwise-healthy run. Tools `refused` under `"*"` are named too, not a loss.
+ * Name the listed tools the host cannot serve in the boot report, so the shortfall reaches the
+ * operator's log with its detail. Whether a run loses anything by it depends on its selection,
+ * which the platform applies.
  */
-export function pushUnavailableToolBreadcrumb(
+export function pushRefusedToolBreadcrumb(
   spec: IntegrationSpawnSpec,
-  unavailable: readonly HostUnavailableTool[],
+  refused: readonly HostRefusedTool[],
   breadcrumbs: IntegrationBootBreadcrumb[],
-  refused: readonly HostUnavailableTool[] = [],
 ): void {
-  if (unavailable.length + refused.length === 0) return;
-  // The selection, plus any gated tool outside it: the denominator never falls below the shortfall.
-  const requested = new Set([...(spec.toolAllowlist ?? []), ...unavailable.map(({ name }) => name)])
-    .size;
-  const all = [...unavailable, ...refused];
+  if (refused.length === 0) return;
   // Server-controlled names reach the run log: only plain tokens are quoted.
-  const shown = all.filter(({ name }) => isMcpToolName(name)).slice(0, UNAVAILABLE_TOOLS_NAMED_MAX);
+  const shown = refused.filter(({ name }) => isMcpToolName(name)).slice(0, REFUSED_TOOLS_NAMED_MAX);
   const named = shown
     .map(({ name, reason, detail }) => `${name} (${reason}${detail ? `: ${detail}` : ""})`)
     .join(", ");
   // Unquotable names are counted in the rest.
-  const rest = all.length - shown.length;
-  const counts = [
-    ...(unavailable.length > 0
-      ? [`${unavailable.length}/${requested} selected tool(s) unavailable`]
-      : []),
-    ...(refused.length > 0 ? [`${refused.length} listed tool(s) not exposed`] : []),
-  ];
+  const rest = refused.length - shown.length;
   breadcrumbs.push({
     message:
-      `${specTag(spec)}: ${counts.join(", ")}` +
+      `${specTag(spec)}: ${refused.length} listed tool(s) not exposed` +
       (named ? `: ${named}${rest > 0 ? ` +${rest} more` : ""}` : ""),
-    level: unavailable.length > 0 ? "warn" : "info",
+    level: "info",
     data: {
       integrationId: spec.integrationId,
       ...connectionLabelOf(spec),
-      requested,
-      missing: unavailable.length,
-      ...(refused.length > 0 ? { refused: refused.length } : {}),
+      refused: refused.length,
     },
   });
 }
 
 /** Tools named in one breadcrumb; the rest are counted. */
-const UNAVAILABLE_TOOLS_NAMED_MAX = 20;
+const REFUSED_TOOLS_NAMED_MAX = 20;
 
-/** The unavailable tools as the platform receives them: the host's `detail` stays in the run log. */
-function toWireUnavailable(unavailable: readonly HostUnavailableTool[]): UnavailableTool[] {
-  return unavailable.map(({ name, reason }) => ({ name, reason }));
+/** The refused tools as the platform receives them: the host's `detail` stays in the run log. */
+function toWireUnavailable(refused: readonly HostRefusedTool[]): UnavailableTool[] {
+  return refused.map(({ name, reason }) => ({ name, reason }));
 }
 
 /**
@@ -1041,45 +1000,6 @@ function assertServedSpec(spec: IntegrationSpawnSpec): void {
 }
 
 /**
- * Actionable reason string for a declared integration that ended registration
- * with zero callable tools. Branches on the selection form rather than always
- * blaming the agent's `tools` key: under the wildcard the author already
- * selected everything, so an empty surface is integration-side.
- */
-function zeroToolReason(spec: IntegrationSpawnSpec): string {
-  const key = `integrations_configuration["${spec.integrationId}"].tools`;
-  if (spec.toolAllowlist === undefined) {
-    return `0 tools registered under tools: "*" — nothing callable. The agent selected every upstream tool, so ${key} is not the problem: integration ${spec.integrationId} advertised no tool, or its manifest's hidden_tools suppressed all of them.`;
-  }
-  return `0 tools registered — nothing callable. Check ${key} (it must list at least one tool this integration advertises).`;
-}
-
-/**
- * Boot contract: a declared integration that exposes no callable tool did not
- * launch as declared, so it fails the run.
- *
- * The contract behind `INTEGRATIONS_TO_SPAWN_JSON` is "declared ⇒ callable" —
- * the agent's prompt was written against that surface. A `warn` breadcrumb is
- * not enough: it goes to the platform run log, never into the model's context.
- *
- * Throwing routes the spec through the per-spec catch in
- * {@link bootIntegrations}, which records it in `failed[]` — the SAME abort
- * path a spawn/connect failure takes. No second failure mechanism.
- *
- * `unavailable` is the exception: a surface emptied because each selected tool is unavailable
- * (any {@link UnavailableTool} reason) is a degraded run, reported as such, not a misconfigured
- * one — the run goes on without this integration's tools.
- */
-export function assertIntegrationExposesTools(
-  spec: IntegrationSpawnSpec,
-  toolCount: number,
-  unavailable: readonly UnavailableTool[] = [],
-): void {
-  if (toolCount > 0 || unavailable.length > 0) return;
-  throw new Error(zeroToolReason(spec));
-}
-
-/**
  * How many connections prepare at once during boot. Bounded because each local
  * runner in flight is a `docker` CLI child process inside the sidecar's own
  * cgroup (`SIDECAR_MEMORY_BYTES`, `SIDECAR_NANO_CPUS`), and every connection
@@ -1092,7 +1012,9 @@ type PreparedConnection = {
   /** Runner stderr captured so far; the runner keeps appending to it. */
   stderrTail: string[];
   prepareMs: number;
-} & ({ ok: false; error: unknown } | { ok: true; started: StartedLocalIntegration });
+} & (
+  { ok: false; error: unknown } | { ok: true; started: StartedLocalIntegration; turns: RunnerTurns }
+);
 
 /**
  * Boot each spec (one per bound connection): prepare them concurrently, register the surviving
@@ -1321,6 +1243,7 @@ export async function bootIntegrations(
       // source the MITM listener reads from. `spec.egress` is the
       // fallback: a no-injection runner that still needs an outbound route gets
       // a plain CONNECT egress listener instead.
+      const turns = runnerTurns();
       const started = await startLocalIntegration({
         spec,
         runId,
@@ -1337,11 +1260,12 @@ export async function bootIntegrations(
         onCredentialRejected: () =>
           reportRejectedCredential(spec, bundleFetchOpts, source?.snapshot().credentialRevision),
         journal: journalOf(spec, source),
+        turns,
         clients,
         mitmListeners,
         stderrTail,
       });
-      return settle({ ok: true as const, started });
+      return settle({ ok: true as const, started, turns });
     } catch (error) {
       return settle({ ok: false as const, error });
     }
@@ -1359,6 +1283,8 @@ export async function bootIntegrations(
     try {
       if (!prep.ok) throw prep.error;
       const { wrapped: runnerClient, mitmSource, diagnosticId, spawnMs, connectMs } = prep.started;
+      // Only a runner whose upstream requests the MITM listener journals needs turns.
+      const served = mitmSource ? prep.turns.through(runnerClient) : runnerClient;
       const {
         allocatedNs,
         toolCount: added,
@@ -1366,21 +1292,14 @@ export async function bootIntegrations(
       } = await registerLocalIntegration(
         host,
         spec,
-        // The login itself (below) keeps the unwrapped client: it passes no arguments.
+        // The login itself (below) keeps the unwrapped client: it passes no arguments, and one
+        // renewing the session runs within the turn of the call that found it dead.
         spec.connectLogin
-          ? refuseLoginPlaceholders(runnerClient, Object.keys(spec.connectLogin.inputs))
-          : runnerClient,
-        {
-          allowedTools: spec.toolAllowlist,
-          // R8a — propagate `hidden_tools` so the host filters them out at
-          // runtime, regardless of whether install-time validation removed them.
-          hiddenTools: spec.hiddenTools,
-          blockedTools: spec.blockedTools,
-          approvedToolFingerprints: spec.approvedToolFingerprints,
-        },
+          ? refuseLoginPlaceholders(served, Object.keys(spec.connectLogin.inputs))
+          : served,
       );
-      const { unavailable, refused, listed: localListed } = registration;
-      pushUnavailableToolBreadcrumb(spec, unavailable, breadcrumbs, refused);
+      const { refused, listed: localListed } = registration;
+      pushRefusedToolBreadcrumb(spec, refused, breadcrumbs);
 
       // ─── P2 — connect.tool `runAt: "run-start"` session acquisition ───
       // Only the login secret was stored at dashboard connect; mint the
@@ -1396,20 +1315,19 @@ export async function bootIntegrations(
         await runConnectLoginHook(spec, runnerClient, mitmSource, allocatedNs);
       }
 
-      assertIntegrationExposesTools(spec, added, unavailable);
       readiness?.ready(
         index,
         allocatedNs,
         host.exposedTools(allocatedNs),
         localListed,
-        toWireUnavailable(unavailable),
+        toWireUnavailable(refused),
       );
       spawned.push({
         integrationId: spec.integrationId,
         namespace: allocatedNs,
         ...connectionLabelOf(spec),
         toolCount: added,
-        ...(unavailable.length > 0 ? { unavailableTools: toWireUnavailable(unavailable) } : {}),
+        ...(refused.length > 0 ? { unavailableTools: toWireUnavailable(refused) } : {}),
       });
       logger.info("integration registered", {
         integrationId: spec.integrationId,
@@ -1618,9 +1536,8 @@ export async function runConnectOnce(
       ),
     });
 
-    // Same spawn→connect→register pipeline the agent-run path uses, but
-    // `allowedTools: []` (connect-run never serves an agent) and `wantsMitm`
-    // forced on.
+    // Same spawn→connect→register pipeline the agent-run path uses, with `wantsMitm` forced on;
+    // the host's tools are never served (a connect run has no agent).
     const { wrapped, mitmSource } = await startLocalIntegration({
       // connect-run never reaches an agent — the integration spawns only
       // long enough to mint a session, so workspace exposure is a
@@ -1643,12 +1560,11 @@ export async function runConnectOnce(
       wantsMitm: true,
       logLabel: "connect-run",
       journal: null,
+      turns: null,
       clients,
       mitmListeners,
     });
-    const { allocatedNs } = await registerLocalIntegration(host, spec, wrapped, {
-      allowedTools: [],
-    });
+    const { allocatedNs } = await registerLocalIntegration(host, spec, wrapped);
     if (!mitmSource) {
       // Unreachable: wantsMitm=true + ca!=null always builds the source. Guard
       // narrows the type and fails loudly if that invariant ever breaks.

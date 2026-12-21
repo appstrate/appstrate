@@ -35,9 +35,9 @@ const INPUT_FILES_DIR = "files";
  * Where the input file named `workspaceName` lands, workspace-relative, or
  * `null` for a name that is not one plain path segment: the platform
  * sanitises names to one segment, and a malformed manifest never writes
- * outside `files/`.
+ * outside `files/`. `root` is the run's placement root ({@link placeRunFiles}).
  */
-export function inputFilePath(workspaceName: string): string | null {
+export function inputFilePath(workspaceName: string, root = ""): string | null {
   if (
     !workspaceName ||
     workspaceName === "." ||
@@ -46,7 +46,7 @@ export function inputFilePath(workspaceName: string): string | null {
   ) {
     return null;
   }
-  return `${INPUT_FILES_DIR}/${workspaceName}`;
+  return `${root}${INPUT_FILES_DIR}/${workspaceName}`;
 }
 
 /** An input file of the run, opened only when it is placed. */
@@ -61,18 +61,21 @@ export interface RunInputFile {
  * workspace holds them: the bundle's skill members
  * ({@link bundleWorkspaceMembers}) and the input files ({@link inputFilePath}).
  * One file at a time: input sets are small and a file may be large.
+ * `root` prefixes every path: empty for the run whose workspace it is, a
+ * directory of its own (with its final `/`) for a run sharing another's.
  */
 export async function placeRunFiles(
   port: WorkspacePort,
-  run: { bundle: Bundle; inputs: readonly RunInputFile[] },
+  run: { bundle: Bundle; inputs: readonly RunInputFile[]; root?: string },
   signal?: AbortSignal,
 ): Promise<void> {
   const o = signal ? { signal } : {};
+  const root = run.root ?? "";
   for (const member of bundleWorkspaceMembers(run.bundle)) {
-    for (const file of member.files) await port.write(file.path, file.bytes, o);
+    for (const file of member.files) await port.write(`${root}${file.path}`, file.bytes, o);
   }
   for (const input of run.inputs) {
-    const target = inputFilePath(input.workspaceName);
+    const target = inputFilePath(input.workspaceName, root);
     if (!target) throw new Error(`Refusing unsafe file name: ${input.workspaceName}`);
     await port.write(target, await input.open(signal), o);
   }
@@ -189,6 +192,14 @@ type PortFileUploader = (
   signal?: AbortSignal,
 ) => Promise<PublishedFile>;
 
+/** What was published out of a workspace, as an uploader records it. */
+export interface PublishedIdentities {
+  /** Server identities `${sha256}:${sanitizedName}`. */
+  keys: Set<string>;
+  /** Source identity → last published sha256. */
+  sources: Map<string, string>;
+}
+
 export interface SweepOutputsDeps {
   /** The uploader the `publish_file` tool uses. */
   uploader: PortFileUploader;
@@ -196,6 +207,11 @@ export interface SweepOutputsDeps {
   publishedKeys: Set<string>;
   /** Source identity → last published sha256, shared with the uploader. */
   publishedSourceHashes: Map<string, string>;
+  /**
+   * The same two records of the runs sharing the workspace: what one of them published is not
+   * published again, and does not count toward `maxFiles`.
+   */
+  sharers?: PublishedIdentities;
   /** Per-file ceiling; files above it are skipped with a warning (the server also caps). */
   maxFileBytes: number;
   /**
@@ -312,7 +328,10 @@ export async function sweepOutputs(
       return;
     }
     const fileName = posix.basename(rel);
-    if (deps.publishedSourceHashes.get(identity) === sha) {
+    if (
+      deps.publishedSourceHashes.get(identity) === sha ||
+      deps.sharers?.sources.get(identity) === sha
+    ) {
       // This exact, unchanged file was already published explicitly, perhaps
       // under another display name: the source identity prevents a duplicate.
       result.skipped.push({ name: rel, reason: "already_published" });
@@ -321,7 +340,7 @@ export async function sweepOutputs(
     // Keyed on the SANITIZED name: the server stores `sanitizeFilename(name)`,
     // indexes `(run_id, sha256, name)` on it, and the uploader records it back.
     const key = `${sha}:${sanitizeFilename(fileName)}`;
-    if (deps.publishedKeys.has(key)) {
+    if (deps.publishedKeys.has(key) || deps.sharers?.keys.has(key)) {
       result.skipped.push({ name: rel, reason: "already_published" });
       return;
     }

@@ -1289,3 +1289,58 @@ describe("the sidecar token", () => {
     for (const err of errors) expect(described(err)).not.toContain(token);
   });
 });
+
+describe("a session attached for another run", () => {
+  const attachment = () => ({
+    runToken: "child-token",
+    callTimeoutMs: 2_000,
+    signal: new AbortController().signal,
+  });
+  const exec = (session: SandboxSession, signal = new AbortController().signal) =>
+    session.callTool({ name: "shell__exec", arguments: {} }, signal);
+
+  it("names its run on its calls, on the same runner and workspace; the owner's name none", async () => {
+    const { fake, opening } = open();
+    const session = await opening;
+    const attached = session.attach(attachment());
+    await exec(session);
+    await exec(attached);
+    expect(fake.callers).toEqual([
+      { sandboxId: RUN_ID, name: "shell__exec", runToken: null },
+      { sandboxId: RUN_ID, name: "shell__exec", runToken: "child-token" },
+    ]);
+    await attached.workspace!.write("a.md", encode("a"));
+    expect(new TextDecoder().decode(fake.workspace.get("a.md"))).toBe("a");
+    expect(attached.runnerOf({ ...SPEC, namespace: "shell_2" })).toEqual({
+      namespace: "shell",
+      connectionLabel: null,
+    });
+    expect(() => attached.runnerOf({ ...SPEC, integrationId: "@acme/other" })).toThrow(
+      "does not run '@acme/other'",
+    );
+  });
+
+  it("stops its own calls alone, never the sandbox", async () => {
+    const { fake, opening } = open();
+    const session = await opening;
+    const attached = session.attach(attachment());
+    await exec(attached);
+    await attached.stop();
+    await expect(exec(attached)).rejects.toThrow();
+    expect(fake.stops).toEqual([]);
+    await exec(session);
+    expect(fake.calls).toHaveLength(2);
+  });
+
+  it("is lost with the sandbox, by the same error", async () => {
+    const { fake, opening } = open({}, { intervalMs: 20, recheckMs: 10 });
+    const session = await opening;
+    const attached = session.attach(attachment());
+    fake.kill();
+    fake.close();
+    const lost = await attached.lost.catch((err: unknown) => err);
+    expect(attached.lostError()).toBeInstanceOf(SandboxStoppedError);
+    expect(attached.lostError()).toBe(session.lostError()!);
+    expect(lost).toBe(await session.lost.catch((err: unknown) => err));
+  });
+});

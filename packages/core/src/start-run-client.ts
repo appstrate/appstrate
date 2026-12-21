@@ -12,9 +12,7 @@ import type { ModelGenerationSettings } from "./model-generation.ts";
  * Fallback wait ceiling for a caller that has no deadline of its own.
  *
  * A caller that DOES have one (a chat turn, whose ceiling is
- * `CHAT_TURN_DEADLINE_MS` = 10 min) must pass `maxMs` derived from it — this
- * default is three times longer than such a turn, so relying on it means waiting
- * for a result the caller will not be alive to read. See
+ * `CHAT_TURN_DEADLINE_MS` = 10 min) must pass `maxMs` derived from it. See
  * `module-chat/src/run-budget.ts`.
  */
 export const START_RUN_MAX_MS = 30 * 60_000;
@@ -22,7 +20,7 @@ export const START_RUN_BACKOFF_MS = 500;
 
 /**
  * What a `done:false` result asks of its reader (`error` only ever reports the run's own
- * failure). No long-poll advice: the chat reads this with only its closing-reply margin left.
+ * failure). Not of the chat, whose conversation the run's end resumes.
  */
 export const START_RUN_RESUME_INSTRUCTION =
   "The run is still going: never call `start_run` again for it — read its outcome " +
@@ -132,6 +130,11 @@ export interface StartRunClientOptions {
    * cascade's) choice. The route judges it like any explicit `modelId`.
    */
   inlineRunModel?: InlineRunModel;
+  /**
+   * False: an INLINE manifest that does not name `@appstrate/platform` itself is not given it with
+   * its `log` tool ({@link INLINE_MANIFEST_RULE}). For a caller whose run may not hold that tool.
+   */
+  platformLogDefault?: boolean;
 }
 
 export interface StartRunLaunchResult {
@@ -192,9 +195,13 @@ export const INLINE_MANIFEST_RULE =
  * Turn the concise manifest accepted by `start_run` into the one canonical
  * AFPS manifest sent to the inline-run route, as {@link INLINE_MANIFEST_RULE}
  * states. A `dependencies` or `dependencies.integrations` value that is not an
- * object is left as written, for manifest validation to refuse.
+ * object is left as written, for manifest validation to refuse. `platformLogDefault` as in
+ * {@link StartRunClientOptions}.
  */
-function materializeInlineManifest(manifest: Record<string, unknown>): MaterializedManifest {
+function materializeInlineManifest(
+  manifest: Record<string, unknown>,
+  platformLogDefault: boolean,
+): MaterializedManifest {
   const hasOwn = (key: string): boolean => Object.prototype.hasOwnProperty.call(manifest, key);
 
   let derivedName: string | undefined;
@@ -236,7 +243,8 @@ function materializeInlineManifest(manifest: Record<string, unknown>): Materiali
     ? asRecordOrNull(manifest.integrations_configuration)
     : {};
 
-  if (dependencies && integrations && !names(integrations)) {
+  const wanted = platformLogDefault || (configuration !== null && names(configuration));
+  if (wanted && dependencies && integrations && !names(integrations)) {
     materialized.dependencies = {
       ...dependencies,
       integrations: { ...integrations, [PLATFORM_INTEGRATION_ID]: PLATFORM_INTEGRATION_RANGE },
@@ -264,9 +272,8 @@ function materializeInlineManifest(manifest: Record<string, unknown>): Materiali
  * never had. That failure mode has no other place to be caught.
  *
  * Must match the MCP descriptor's `inputSchema.properties` (apps/api
- * `modules/mcp/tools.ts`), except `wait`: the MCP tool reads it and launches
- * with the other arguments, and the chat, whose wait descends from its turn
- * budget, is not offered it. The MCP module refuses any argument its schema
+ * `modules/mcp/tools.ts`), except `wait`, which each caller takes off first
+ * ({@link takeStartRunWait}). The MCP module refuses any argument its schema
  * does not declare, so a name on only one side is refused on one path, never
  * dropped.
  */
@@ -408,6 +415,22 @@ function contextFilesArgument(args: Record<string, unknown>): {
     };
   }
   return value.length > 0 ? { uris: value } : {};
+}
+
+/** Take `wait` off a call's arguments, which the launch refuses; the caller defaults and caps it. */
+export function takeStartRunWait(
+  rawArgs: unknown,
+): { ok: true; args: Record<string, unknown>; waitSeconds?: number } | StartRunFailureResult {
+  const { wait, ...args } = asRecordOrUndefined(rawArgs) ?? {};
+  if (wait === undefined) return { ok: true, args };
+  if (typeof wait === "number" && Number.isInteger(wait) && wait >= 0) {
+    return { ok: true, args, waitSeconds: wait };
+  }
+  return refuseArguments(
+    "invalid_argument",
+    "`wait` must be a non-negative integer number of seconds.",
+    ["wait"],
+  );
 }
 
 const CONNECTION_OVERRIDES_SHAPE = '`{"@scope/integration": ["<connection_id>", ...]}`';
@@ -731,7 +754,7 @@ export async function launchStartRun(
               "alongside `manifest` (not inside it).",
       );
     }
-    const materialized = materializeInlineManifest(manifest);
+    const materialized = materializeInlineManifest(manifest, opts.platformLogDefault ?? true);
     if (!materialized.manifest) {
       return refuseArguments("invalid_argument", materialized.error, ["manifest"]);
     }

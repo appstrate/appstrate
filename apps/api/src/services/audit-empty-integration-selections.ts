@@ -4,8 +4,8 @@
  * Pre-deploy audit for the zero-callable integration gate.
  *
  * Finds every agent artifact whose declared integration would expose no
- * callable tool — the state `assertIntegrationExposesTools` turns into a failed
- * run — and reports, per row, whether it is merely explicitly selectable or
+ * callable tool — the state `noToolExposedError` turns into a failed
+ * integration — and reports, per row, whether it is merely explicitly selectable or
  * actively targeted by a space default / enabled schedule.
  *
  * WHY NOT A SQL QUERY. A SQL approximation shipped first and was wrong in three

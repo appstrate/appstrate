@@ -76,7 +76,7 @@ import { stopWorkloadAndWait } from "./stop-workload.ts";
 import { abortRun } from "./run-tracker.ts";
 import { emptyRunResult, type TerminalRunResult } from "@appstrate/afps-runtime/runner";
 import { getErrorMessage } from "@appstrate/core/errors";
-import { cancelOrphanedTreeRuns } from "./run-tree.ts";
+import { cancelOrphanedTreeRuns, listOrphanedTreeRuns } from "./run-tree.ts";
 
 /**
  * Stable 64-bit identifier for the advisory lock so concurrent replicas
@@ -131,18 +131,31 @@ function scheduleNext(config: RunWatchdogConfig): void {
 }
 
 /**
- * Single watchdog sweep: find stalled runs, finalize each as `failed`,
- * return the number of rows finalized. Exported for tests — production
- * code calls {@link startRunWatchdog} which schedules ticks on a loop.
+ * Single watchdog tick: finalize each stalled run as `failed`, then cancel the
+ * child runs outliving their parent. Returns the number of stalled runs
+ * finalized. Exported for tests — production code calls {@link startRunWatchdog}
+ * which schedules ticks on a loop.
  */
 export async function runWatchdogTick(config: RunWatchdogConfig): Promise<number> {
-  // A tree member outliving its ended parent is cancelled here: the cancel of the parent's end
-  // did not land (its process died first). Idempotent, like every cancel.
-  await cancelOrphanedTreeRuns().catch((err) => {
+  const finalized = await sweepStalledRuns(config);
+  // Second, so orphans never delay a stalled run's end.
+  try {
+    await cancelOrphanedTreeRuns(
+      await underSweepLock((executor) =>
+        listOrphanedTreeRuns(executor, config.maxFinalizesPerTick),
+      ),
+    );
+  } catch (err) {
     logger.error("run watchdog: orphaned tree run sweep failed", { error: getErrorMessage(err) });
-  });
+  }
+  return finalized;
+}
 
-  // Candidate collection is always a SELECT — in PostgreSQL mode we
+type Executor = Pick<typeof db, "select">;
+
+/** `read`'s rows, or none when another replica holds the sweep lock. */
+async function underSweepLock<T>(read: (executor: Executor) => Promise<T[]>): Promise<T[]> {
+  // A collection is always a SELECT — in PostgreSQL mode we
   // wrap it in a transaction that tries the xact-lock first so
   // concurrent replicas don't duplicate scans. Session-scoped locks
   // don't work under postgres.js connection pooling (acquire on
@@ -152,13 +165,27 @@ export async function runWatchdogTick(config: RunWatchdogConfig): Promise<number
   // pool-safe. Embedded mode skips the lock entirely — PGlite is
   // single-process by definition.
   //
-  // We only hold the lock long enough to collect the candidate IDs;
+  // We only hold the lock long enough to collect the IDs;
   // the actual `finalizeRun()` work happens outside the transaction
   // because each finalize opens its own connections for updates,
   // log appends, memory inserts, and webhook dispatch. The CAS on
   // `sink_closed_at IS NULL` inside finalizeRun is the ultimate
   // exactly-once guarantee — the advisory lock is belt-and-suspenders
   // to keep multi-replica log volume sane.
+  if (isEmbeddedDb) return read(db);
+
+  return await db.transaction(async (tx) => {
+    const raw = await tx.execute(
+      sql`SELECT pg_try_advisory_xact_lock(${String(WATCHDOG_ADVISORY_LOCK_KEY)}::bigint) AS acquired`,
+    );
+    const lockRows = raw as unknown as Array<{ acquired: boolean }>;
+    if (!lockRows[0]?.acquired) return [];
+
+    return read(tx);
+  });
+}
+
+async function sweepStalledRuns(config: RunWatchdogConfig): Promise<number> {
   let candidates: WatchdogCandidate[];
   try {
     candidates = await collectCandidates(config);
@@ -229,12 +256,7 @@ async function collectCandidates(config: RunWatchdogConfig): Promise<WatchdogCan
     ),
   );
 
-  // One query, one classification — the embedded and locked paths differ
-  // ONLY in which executor runs it. Keeping the chain in a single place is
-  // what stops the two branches from drifting into different predicates.
-  const fetchCandidates = async (executor: {
-    select: typeof db.select;
-  }): Promise<WatchdogCandidate[]> => {
+  return underSweepLock(async (executor) => {
     const rows = await executor
       .select({
         id: runs.id,
@@ -257,18 +279,6 @@ async function collectCandidates(config: RunWatchdogConfig): Promise<WatchdogCan
         bootBudgetSeconds: Math.max(1, Math.round(budgetMs / 1000)),
       };
     });
-  };
-
-  if (isEmbeddedDb) return fetchCandidates(db);
-
-  return await db.transaction(async (tx) => {
-    const raw = await tx.execute(
-      sql`SELECT pg_try_advisory_xact_lock(${String(WATCHDOG_ADVISORY_LOCK_KEY)}::bigint) AS acquired`,
-    );
-    const lockRows = raw as unknown as Array<{ acquired: boolean }>;
-    if (!lockRows[0]?.acquired) return [];
-
-    return fetchCandidates(tx);
   });
 }
 

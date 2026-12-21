@@ -21,16 +21,21 @@ import {
 } from "@appstrate/core/start-run-client";
 import { AGENT_OUTPUT_FILE_PURPOSE, fileUri } from "@appstrate/core/file-uri";
 import { isPlainObject } from "@appstrate/core/safe-json";
-import type { ConnectionOverrides } from "@appstrate/core/integration";
+import { PLATFORM_INTEGRATION_ID, type ConnectionOverrides } from "@appstrate/core/integration";
 import { ApiError, conflict } from "../lib/errors.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import { getRun } from "./state/runs.ts";
 import { readLastAssistantText } from "./state/transcript.ts";
 import { waitForRunTerminal } from "./run-wait.ts";
-import { hostedRunTreeScope } from "./run-tree.ts";
+import { holdsTool, hostedRunTreeScope } from "./run-tree.ts";
 import { cancelRun } from "./run-cancel.ts";
 import { recordAudit } from "./audit.ts";
-import { launchChildRun, type ChildRunRequest, type RunTreeCaller } from "./run-tree-launch.ts";
+import {
+  launchChildRun,
+  type ChildRunRequest,
+  type ChildWorkspace,
+  type RunTreeCaller,
+} from "./run-tree-launch.ts";
 
 /** The origin `launchStartRun` addresses; its requests never leave this process. */
 const CHILD_LAUNCH_ORIGIN = "http://run-tree.invalid";
@@ -48,27 +53,19 @@ function problem(err: ApiError): Response {
   );
 }
 
-/** The child run a `launchStartRun` request names, or a refusal of what a child cannot take. */
+/** The child run a `launchStartRun` request names. */
 function childRequest(url: URL, body: Record<string, unknown>): ChildRunRequest {
   const connectionOverrides = isPlainObject(body.connection_overrides)
     ? (body.connection_overrides as ConnectionOverrides)
     : undefined;
   const input = isPlainObject(body.input) ? body.input : undefined;
   if (url.pathname === "/api/runs/inline") {
-    if (body.context_files !== undefined) {
-      throw new ApiError({
-        status: 400,
-        code: "run_tree_context_files_unsupported",
-        title: "Bad Request",
-        detail:
-          "`context_files` is not supported for a child run: pass the file's appfile:// URI in `input`.",
-      });
-    }
     return {
       kind: "inline",
       manifest: body.manifest,
       prompt: typeof body.prompt === "string" ? body.prompt : "",
       ...(input ? { input } : {}),
+      ...(body.context_files !== undefined ? { contextFiles: body.context_files } : {}),
       ...(connectionOverrides ? { connectionOverrides } : {}),
     };
   }
@@ -85,15 +82,18 @@ function childRequest(url: URL, body: Record<string, unknown>): ChildRunRequest 
 }
 
 /** `launchStartRun`'s transport: its launch request answered by {@link launchChildRun}. */
-function childLaunchFetch(caller: RunTreeCaller): typeof fetch {
+function childLaunchFetch(
+  caller: RunTreeCaller,
+  workspace: ChildWorkspace | undefined,
+): typeof fetch {
   return (async (target: string | URL | Request, init?: RequestInit) => {
     const url = new URL(target instanceof Request ? target.url : target.toString());
     const body = typeof init?.body === "string" ? (JSON.parse(init.body) as unknown) : {};
     try {
-      const { runId, packageId } = await launchChildRun(
-        caller,
-        childRequest(url, isPlainObject(body) ? body : {}),
-      );
+      const { runId, packageId } = await launchChildRun(caller, {
+        ...childRequest(url, isPlainObject(body) ? body : {}),
+        workspace,
+      });
       return Response.json({ id: runId, packageId, status: "pending" }, { status: 201 });
     } catch (err) {
       if (err instanceof ApiError && err.status < 500) return problem(err);
@@ -194,41 +194,45 @@ export async function readChildRun(
  */
 export async function startChildRun(
   caller: RunTreeCaller & { spaceId: string },
-  args: Record<string, unknown>,
+  args: { wait?: boolean; workspace?: ChildWorkspace } & Record<string, unknown>,
   signal: AbortSignal,
 ): Promise<RunTreeToolOutcome> {
-  const { wait, ...launchArgs } = args;
-  const launched = await launchStartRun(launchArgs, {
-    origin: CHILD_LAUNCH_ORIGIN,
-    headers: {},
-    fetch: childLaunchFetch(caller),
-    signal,
-  });
-  if (!launched.ok) return { payload: launched.step.payload, isError: true };
-  const { launch } = launched;
+  const { wait, workspace, ...launchArgs } = args;
   const hosted = hostedRunTreeScope(caller.runId);
-  // Its loop ended since the launch: the run's end cancels the child.
-  if (!hosted) return { payload: launch.preliminary, isError: false };
-  hosted.children.launched();
-  if (wait === false) {
-    hosted.children.follow(launch.runId);
-    return { payload: launch.preliminary, isError: false };
-  }
-
-  const scope = { orgId: caller.orgId, spaceId: caller.spaceId };
-  const child = await hosted.seat.whileWaiting(async () => {
-    await waitForRunTerminal({
-      runId: launch.runId,
-      scope,
-      timeoutMs: hosted.deadlineAt - Date.now(),
+  const watched = hosted?.children.launch();
+  let returned = false;
+  try {
+    const launched = await launchStartRun(launchArgs, {
+      origin: CHILD_LAUNCH_ORIGIN,
+      headers: {},
+      fetch: childLaunchFetch(caller, workspace),
       signal,
+      // A child holds only its parent's tools: `log` is no default for a parent without it.
+      platformLogDefault:
+        hosted !== undefined && holdsTool(hosted.tools, PLATFORM_INTEGRATION_ID, "log"),
     });
-    return readChildRun(scope, launch.runId);
-  });
-  if (!child) return { payload: launch.preliminary, isError: false };
-  // Returned before its end: the end is told when it comes.
-  if (!child.done) hosted.children.follow(launch.runId);
-  return { payload: child.payload, isError: child.done && child.status !== "success" };
+    if (!launched.ok) return { payload: launched.step.payload, isError: true };
+    const { runId, preliminary } = launched.launch;
+    watched?.launched(runId);
+    if (!hosted || wait === false) return { payload: preliminary, isError: false };
+
+    const scope = { orgId: caller.orgId, spaceId: caller.spaceId };
+    const child = await hosted.seat.whileWaiting(async () => {
+      await waitForRunTerminal({
+        runId,
+        scope,
+        timeoutMs: hosted.deadlineAt - Date.now(),
+        signal,
+      });
+      return readChildRun(scope, runId);
+    }, signal);
+    if (!child) return { payload: preliminary, isError: false };
+    returned = child.done;
+    return { payload: child.payload, isError: child.done && child.status !== "success" };
+  } finally {
+    // A child this call does not return, a throw included, is told when it ends.
+    watched?.settle(returned);
+  }
 }
 
 /** Whether `runId` descends from `ancestorId` through runs `start_run` launched. */

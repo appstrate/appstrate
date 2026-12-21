@@ -215,8 +215,6 @@ export async function buildConnectLoginSpec(
         expiresAtEpochMs: null,
       },
     },
-    // No agent — expose nothing.
-    toolAllowlist: [],
     connectLogin: {
       toolName: execution.toolName,
       ...(execution.produces ? { produces: execution.produces } : {}),

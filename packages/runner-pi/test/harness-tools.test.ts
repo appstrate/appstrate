@@ -193,6 +193,26 @@ describe("publish_file", () => {
     expect(tool.parameters.additionalProperties).toBe(false);
   });
 
+  it("says whose end publishes `./outputs/` in a workspace shared with another run", () => {
+    const upload = async () => publishedFile;
+    const described = (shared: boolean) =>
+      JSON.stringify(
+        registered(
+          buildPublishFileExtension(
+            {
+              content: upload,
+              path: upload,
+              ...(shared ? { sharedWorkspace: true as const } : {}),
+            },
+            emit,
+          ),
+        ),
+      );
+    expect(described(true)).toContain("at the end of the run that owns this shared workspace");
+    expect(described(true)).not.toContain("published automatically at the end of the run");
+    expect(described(false)).toContain("published automatically at the end of the run");
+  });
+
   it("without a workspace, declares only `content` and `name`, both required", () => {
     const { tool } = publishRecording(false);
     expect(Object.keys(tool.parameters.properties).sort()).toEqual(["content", "name"]);

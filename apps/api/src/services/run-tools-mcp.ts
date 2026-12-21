@@ -439,7 +439,15 @@ const defineRunTools = (): RunTool[] => [
       "same result: end your turn to wait for it. This run does not end while a run it launched is " +
       "still running, so cancel with `cancel_run` a child you no longer need. " +
       `At most ${RUN_TREE_MAX_LIVING_DESCENDANTS} runs of this run's tree run at once. ` +
-      INLINE_MANIFEST_RULE,
+      "By default the child works in this run's workspace: it reads the files you leave there, you " +
+      "read the ones it names in its result, and what it writes under `./outputs/` is published " +
+      "when this run ends. Nothing is locked, so give children running side by side paths of their " +
+      'own, or `workspace: "separate"`, a workspace of its own, when they must be isolated. A ' +
+      "shared launch is refused when an integration the child starts there does not run in this " +
+      "workspace with the same version, connections and settings; the refusal names what differs. " +
+      INLINE_MANIFEST_RULE +
+      " In a child run, the default `@appstrate/platform` dependency and its `log` tool are added " +
+      "only when this run holds `log`.",
     args: z.looseObject({
       kind: z.enum(["agent", "inline"]).describe("What to launch"),
       scope: z.string().optional().describe('kind "agent": the agent\'s scope, e.g. "@acme"'),
@@ -454,10 +462,18 @@ const defineRunTools = (): RunTool[] => [
         .optional()
         .describe('kind "inline": the partial AFPS manifest'),
       prompt: z.string().optional().describe('kind "inline": the task, as a top-level argument'),
+      context_files: z
+        .array(z.string())
+        .optional()
+        .describe('kind "inline": appfile:// URIs of files to give the child'),
       connection_overrides: z
         .record(z.string(), z.array(z.string()))
         .optional()
         .describe("Connection ids per integration; an inline child takes only this run's"),
+      workspace: z
+        .enum(["shared", "separate"])
+        .optional()
+        .describe('Run in this run\'s workspace ("shared", the default) or in one of its own'),
       wait: z
         .boolean()
         .optional()

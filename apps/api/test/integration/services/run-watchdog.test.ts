@@ -59,6 +59,7 @@ async function seedRun(
     sinkClosedAt?: Date | null;
     sinkExpiresAt?: Date | null;
     bootDeadlineAt?: Date | null;
+    originRunId?: string;
     lastEventSequence?: number;
     startedAt?: Date;
     runOrigin?: "platform" | "remote";
@@ -80,6 +81,8 @@ async function seedRun(
     sinkSecretEncrypted: encrypt(RUN_SECRET),
     sinkExpiresAt,
     sinkClosedAt: overrides.sinkClosedAt ?? null,
+    originRunId: overrides.originRunId ?? null,
+    rootRunId: overrides.originRunId ?? null,
     startedAt: overrides.startedAt ?? new Date(),
     lastHeartbeatAt: overrides.lastHeartbeatAt ?? new Date(),
     // Mirrors production: a row with an open sink always carries a
@@ -121,6 +124,40 @@ describe("run watchdog — unified stall detection", () => {
     expect(row?.status).toBe("failed");
     expect(row?.sinkClosedAt).not.toBeNull();
     expect(row?.error).toContain("Runner stopped reporting");
+  });
+
+  it("cancels orphaned child runs after the stalled runs, within the tick's bound", async () => {
+    const parent = await seedRun(ctx, "@test/watchdog-agent", {
+      status: "failed",
+      sinkClosedAt: new Date(),
+    });
+    for (let i = 0; i < 3; i += 1) {
+      await seedRun(ctx, "@test/watchdog-agent", { originRunId: parent });
+    }
+    const stalled = await seedRun(ctx, "@test/watchdog-agent", {
+      lastHeartbeatAt: new Date(Date.now() - 300_000),
+    });
+    const tick = { intervalSeconds: 30, stallThresholdSeconds: 60, maxFinalizesPerTick: 2 };
+    const children = async () =>
+      db.select().from(runs).where(eq(runs.originRunId, parent)).orderBy(runs.sinkClosedAt);
+
+    expect(await runWatchdogTick(tick)).toBe(1);
+    const swept = (await children()).filter((row) => row.status === "cancelled");
+    expect(swept).toHaveLength(2);
+    const [stalledRow] = await db.select().from(runs).where(eq(runs.id, stalled));
+    for (const row of swept) {
+      expect(row.sinkClosedAt!.getTime()).toBeGreaterThanOrEqual(
+        stalledRow!.sinkClosedAt!.getTime(),
+      );
+    }
+
+    // No stalled run left: the rest is still swept.
+    expect(await runWatchdogTick(tick)).toBe(0);
+    expect((await children()).map((row) => row.status)).toEqual([
+      "cancelled",
+      "cancelled",
+      "cancelled",
+    ]);
   });
 
   it("leaves runs with fresh heartbeats untouched", async () => {

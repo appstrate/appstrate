@@ -31,6 +31,14 @@ export type ManifestDeliveryHttp = NonNullable<
 export const SIDECAR_AUTH_HEADER = "x-appstrate-sidecar-auth";
 
 /**
+ * Header naming the run a `/mcp` request is made for when it is not the run the sandbox was
+ * started for: that run's own signed run token. The sidecar journals the request's tool calls
+ * (`POST /internal/integration-calls`) with it, so a call lands on the run that made it and a run
+ * the platform never let into the sandbox cannot be named.
+ */
+export const SIDECAR_CALLING_RUN_HEADER = "x-appstrate-calling-run";
+
+/**
  * The call-journal shutdown budget, one margin at each step so every wait outlasts the one inside
  * it: the sidecar's drain gives up first, a `POST /calls/flush` wait ends after it, and the
  * sandbox backends' SIGTERM grace ends after both.
@@ -615,17 +623,13 @@ export interface IntegrationSpawnSpec {
    */
   egress?: { authorizedUris: string[]; declaredUris: string[]; allowAllUris: boolean };
   /**
-   * R8a defensive filter — names from `manifest.hidden_tools` (AFPS
-   * §3.4 / `integration.schema.json`). Install-time validation already
-   * subtracts these from the agent's tool catalog via
-   * {@link resolveIntegrationToolCatalog}, so in the happy path the
-   * sidecar's allowlist never references a hidden name. The sidecar
-   * applies the same filter at runtime as a belt-and-suspenders guard
-   * against misconfigurations that bypass import-time validation
-   * (test fixtures, direct DB writes, schema relaxations on disk).
+   * Names from `manifest.hidden_tools` (AFPS §3.4), which install-time validation already
+   * subtracts from the agent's catalog ({@link resolveIntegrationToolCatalog}). The platform
+   * applies them again when it exposes the run's tools, against a selection that bypassed it.
    *
-   * Empty / undefined = no extra filtering (the import-time catalog
-   * resolution is the authoritative source).
+   * This field, {@link blockedTools}, {@link toolAllowlist} and {@link approvedToolFingerprints}
+   * are one run's exposure, enforced by the platform and never sent to the sidecar: a sandbox
+   * serves every tool of its runners to each run sharing it.
    */
   hiddenTools?: readonly string[];
   /**
@@ -635,16 +639,10 @@ export interface IntegrationSpawnSpec {
    */
   blockedTools?: readonly string[];
   /**
-   * Agent-declared MCP tool allowlist. When
-   * non-undefined, restricts the set of tools the namespace advertises
-   * via `tools/list`. Tools not in the allowlist are silently omitted
-   * from `tools/list` and consequently unreachable via `tools/call`
-   * (the agent's MCP client never learns of them, so they cannot be
-   * named in a call; the sidecar's `McpHost` has no mapping for them
-   * either, so a forged call would fail as an unknown tool). An empty
-   * array surfaces no tool at all — which is not a supported end state:
-   * the boot gate `assertIntegrationExposesTools` fails the run, and
-   * publish/import refuse the manifest that produced it.
+   * Agent-declared MCP tool allowlist. When non-undefined, the run is given only the tools it
+   * names: any other has no tool of the loop, hence no way to be called. An empty array exposes
+   * no tool at all, which is not a supported end state: the integration fails for the run
+   * (`noToolExposedError`), and publish/import refuse the manifest that produced it.
    *
    * Usually an array — the platform builds it from the EFFECTIVE selection:
    * `integrations_configuration[id].tools` when the agent declared one,
@@ -653,10 +651,9 @@ export interface IntegrationSpawnSpec {
    *
    * AFPS §4.4 wildcard — when the agent set `tools: "*"` (and the
    * integration declares `allow_undeclared_tools: true`, §7.8) the
-   * platform emits `undefined` here. The sidecar's `McpHost.register`
-   * treats undefined as "no allowlist" and surfaces every tool the
-   * upstream advertises — forward-compatible passthrough for remote MCP
-   * servers that grow their surface between manifest republishes.
+   * platform emits `undefined` here: no allowlist, every tool the upstream
+   * advertises is exposed, those a remote MCP server grows between manifest
+   * republishes included.
    */
   toolAllowlist?: readonly string[];
   /**
@@ -673,7 +670,7 @@ export interface IntegrationSpawnSpec {
   /**
    * Fingerprints the space or the organization approved, per gated tool: every selected tool holding an approval
    * (declared or not, closed or open catalog), and every selected tool the manifest does not
-   * declare on a closed catalog (`allow_undeclared_tools` absent). The sidecar offers such a tool
+   * declare on a closed catalog (`allow_undeclared_tools` absent). The run is given such a tool
    * only when its listed definition hashes to one of them; an empty array means none is approved.
    * A tool absent from the map is not gated.
    */
@@ -690,7 +687,7 @@ export interface IntegrationSpawnSpec {
    * `inputs` is the decrypted login-secret plane — sidecar-only, same trust
    * level as {@link spawnEnv} (travels in `INTEGRATIONS_TO_SPAWN_JSON`).
    * Never logged. The login tool is excluded from {@link toolAllowlist} so
-   * the agent can never invoke it directly.
+   * the agent is never given it.
    */
   connectLogin?: {
     /** MCP tool name from `auths.{key}.connect.tool`. */
@@ -1129,13 +1126,11 @@ export interface IntegrationBootReport {
     /** Tells apart N entries sharing `integrationId` + `namespace`. */
     connectionLabel?: string;
     toolCount: number;
-    /** Selected tools this connection does not expose, with the reason. */
+    /** Listed tools this connection does not serve, with the reason. */
     unavailableTools?: UnavailableTool[];
   }>;
   /**
-   * Per-connection failure — the error that prevented spawn/connect/register,
-   * OR the boot-contract violation of registering zero callable tools (a
-   * declared integration that exposes nothing did not launch as declared).
+   * Per-connection failure — the error that prevented spawn/connect/register.
    */
   failed: Array<{
     integrationId: string;

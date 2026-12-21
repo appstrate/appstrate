@@ -1755,6 +1755,8 @@ describe("a run whose plan holds a local source", () => {
     workspace?: Record<string, string>;
     /** The tool definitions the integration's manifest declares: the model is given them at once. */
     declaredTools?: IntegrationSpawnSpec["declaredTools"];
+    /** The tools the agent selects (`exec` alone otherwise). */
+    toolAllowlist?: string[];
     /** The model is a subscription's: the runner reports its usage on its terminal result. */
     subscription?: true;
     deps?: InProcessRunDeps;
@@ -1798,7 +1800,7 @@ describe("a run whose plan holds a local source", () => {
           sourceKind: "local",
           manifest: { name: LOCAL, version: "1.0.0" },
           spawnEnv: {},
-          toolAllowlist: ["exec"],
+          toolAllowlist: options.toolAllowlist ?? ["exec"],
           ...(options.declaredTools ? { declaredTools: options.declaredTools } : {}),
         },
       ],
@@ -1941,17 +1943,15 @@ describe("a run whose plan holds a local source", () => {
     expect(phases).toEqual(["running:204", "running:204"]);
   });
 
-  it("records the selected tools its sandbox could not expose, from the sidecar's report alone, even when no tool is called", async () => {
+  it("records the selected tools its sandbox does not serve, from the sidecar's report alone, even when no tool is called", async () => {
     model.turns.push({ text: "done" });
     const { runId, done } = await launchLocal({
       required: true,
+      toolAllowlist: ["exec", "grep", "glob"],
       tools: {
         tools: { [LOCAL]: [{ name: "exec" }] },
         unavailable: {
-          [LOCAL]: [
-            { name: "grep", reason: "not_listed" },
-            { name: "glob", reason: "listing_too_large" },
-          ],
+          [LOCAL]: [{ name: "glob", reason: "listing_too_large" }],
         },
       },
     });
@@ -1961,8 +1961,8 @@ describe("a run whose plan holds a local source", () => {
     expect(sandbox!.calls).toEqual([]);
     const [row] = await db.select({ metadata: runs.metadata }).from(runs).where(eq(runs.id, runId));
     expect((row!.metadata as { unavailable_tools?: unknown }).unavailable_tools).toEqual([
-      { integration_id: LOCAL, name: "grep", reason: "not_listed" },
       { integration_id: LOCAL, name: "glob", reason: "listing_too_large" },
+      { integration_id: LOCAL, name: "grep", reason: "not_listed" },
     ]);
   });
 

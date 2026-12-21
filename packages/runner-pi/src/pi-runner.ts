@@ -53,7 +53,12 @@ import {
   type TranscriptDriverOptions,
   type TranscriptStepEntry,
 } from "./transcript/driver.ts";
-import { createAbortRace, scheduleDeadlineNudges, settledWithin } from "./transcript/timing.ts";
+import {
+  createAbortRace,
+  DEADLINE_NUDGE_FRACTIONS,
+  scheduleDeadlineNudges,
+  settledWithin,
+} from "./transcript/timing.ts";
 import { createModelRequestMeter } from "./transcript/usage.ts";
 import {
   createChildRunNotices,
@@ -264,11 +269,7 @@ export interface PiRunnerOptions {
    * ({@link noWorkspace}) takes one without `path`: it publishes text only.
    */
   fileUploader?: FileUploader;
-  /**
-   * The runs this run launched (`start_run`). When set, each child's end reaches the model, the
-   * loop does not end while a descendant lives, and `output` is refused meanwhile. Omitted: a
-   * loop that launches no run.
-   */
+  /** The runs this run launched (`child-runs.ts`). Omitted: a loop that launches no run. */
   childRuns?: ChildRunPort;
   /** Pi SDK retry on transient 429/5xx. Default `true`; off when an outer layer retries. */
   modelRetry?: boolean;
@@ -709,7 +710,13 @@ export class PiRunner {
             buildOutputExtension(
               outputSchema,
               recordHarnessStep,
-              childRuns ? () => outputRefusal(childRuns) : undefined,
+              childRuns
+                ? async () => {
+                    const refused = await outputRefusal(childRuns);
+                    if (refused) driver?.deferOutput();
+                    return refused;
+                  }
+                : undefined,
             ),
           ]
         : []),
@@ -827,12 +834,21 @@ export class PiRunner {
       // once in the system prompt. The checkpoints count from here, after session
       // construction, a delta D after the watchdog's `runStart`: each nudge fires D
       // late and advertises D seconds more than the watchdog grants. Accepted: D is
-      // sub-second to a few seconds against budgets of minutes.
+      // sub-second to a few seconds against budgets of minutes. A checkpoint passing while the
+      // run waits for its child runs reaches no model: the next wake-up turn states the time left.
+      const timeoutSeconds = context.timeoutSeconds ?? 0;
+      const budgetStart = Date.now();
       const cancelDeadlineNudges = scheduleDeadlineNudges({
-        timeoutSeconds: context.timeoutSeconds ?? 0,
-        steer: (text) => session.steer(text),
-        emitStep: (step) => driver!.emitEntry(step),
+        timeoutSeconds,
+        steer: async (text) => (session.isStreaming ? session.steer(text) : undefined),
+        emitStep: (step) => (session.isStreaming ? driver!.emitEntry(step) : undefined),
       });
+      const timeLeft = (): string | undefined => {
+        const elapsed = (Date.now() - budgetStart) / 1000;
+        if (timeoutSeconds <= 0 || elapsed < timeoutSeconds * DEADLINE_NUDGE_FRACTIONS[0]) return;
+        const left = Math.max(0, Math.round(timeoutSeconds - elapsed));
+        return `Time check: about ${left} seconds remain of your ${timeoutSeconds}-second budget.`;
+      };
       if (childRuns) {
         notices = createChildRunNotices({
           port: childRuns,
@@ -869,20 +885,24 @@ export class PiRunner {
       });
       try {
         await prompt(task);
+        // Runs it launched may live: it waits for them, woken by each end, before anything ends
+        // the run. A run that failed or delivered its `output` waits no more.
+        if (notices) {
+          await abortRace.race(
+            notices.settle({
+              prompt,
+              signal,
+              stop: () => driver!.outputCompleted || driver!.terminalError() !== undefined,
+              time: timeLeft,
+            }),
+          );
+        }
       } finally {
         // Stand the nudges down the moment the loop settles — before the
         // missing-`output` re-prompt below, so a checkpoint firing during that
         // corrective turn cannot compete with it for the agent's attention.
         cancelDeadlineNudges();
       }
-
-      // The loop settled while runs it launched may live: it waits for them, woken by each end,
-      // before anything ends the run. A run that failed or delivered its `output` waits no more.
-      await notices?.settle({
-        prompt,
-        signal,
-        stop: () => driver!.outputCompleted || driver!.terminalError() !== undefined,
-      });
 
       // The agent loop settled on its own. When the agent owed a structured
       // `output` and never delivered one, this is the LAST moment its context

@@ -177,8 +177,8 @@ interface ValidateAgentIntegrationSelectionsInput {
   toolPolicySpaceId: string | null;
   /**
    * Also refuse a DECLARED integration whose effective tool selection is
-   * empty (AFPS §4.4) — the state `assertIntegrationExposesTools` turns into
-   * a failed run — and an `auth_key` serving none of the selected tools.
+   * empty (AFPS §4.4) — the state `noToolExposedError` turns into a failed
+   * integration at run time — and an `auth_key` serving none of the selected tools.
    *
    * OFF by default, and that default is load-bearing: the agent editor's own
    * flow passes THROUGH the empty state (add the dependency, then tick a tool)

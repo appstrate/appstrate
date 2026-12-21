@@ -54,7 +54,6 @@ function connectSpec(
         expiresAtEpochMs: null,
       },
     },
-    toolAllowlist: [],
     connectLogin: {
       toolName: "login",
       produces: ["session_token"],

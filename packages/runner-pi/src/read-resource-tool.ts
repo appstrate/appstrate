@@ -134,6 +134,8 @@ export type LargeResultFinish = (
 /** The workspace a loop reaches through a port, as {@link largeResultFinisher} writes to it. */
 interface FinisherWorkspace {
   port: WorkspacePort;
+  /** Prefix of `resources/`: the run's placement root (`placeRunFiles`). */
+  root?: string;
   runId: string;
   /** Receives `resource.spilled` for each file written. */
   emit: RuntimeEventEmitter;
@@ -160,6 +162,7 @@ export function largeResultFinisher(
     const budgeted = budgetMcpToolResult(result, budget, integrationId);
     const spilled = await spillResourcesToWorkspace(budgeted, {
       workspace: workspace.port,
+      ...(workspace.root ? { root: workspace.root } : {}),
       toolCallId,
       runId: workspace.runId,
       emit: workspace.emit,

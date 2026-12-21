@@ -126,7 +126,6 @@ export async function startSandboxContainers(options: {
       server: { type: "pi", entry_point: "server/index.ts" },
     },
     spawnEnv: {},
-    toolAllowlist: SANDBOX_TOOLS,
     workspaceMount: { mount: "/workspace", access: "rw" },
     ...(options.egressGrant ?? { network: "proxy" }),
     sized: true,

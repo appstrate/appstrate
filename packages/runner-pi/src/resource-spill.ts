@@ -61,6 +61,8 @@ export interface ResourceSpillOptions {
    * directory of this machine it stands for.
    */
   workspace: string | WorkspacePort;
+  /** Prefix of `resources/`: the run's placement root (`placeRunFiles`); empty when omitted. */
+  root?: string;
   /** Tool call id — namespaces the spilled filename to avoid cross-call collisions. */
   toolCallId: string;
   /** Telemetry sink — emits `resource.spilled` per materialised file. */
@@ -235,7 +237,7 @@ async function writeAndPointer(
 
 /**
  * Reserve the workspace-relative path of a spilled file,
- * `resources/<toolCallId>-<base>`. Every block of a call gets its own path:
+ * `<root>resources/<toolCallId>-<base>`. Every block of a call gets its own path:
  * a name already handed out in this call (an image's `image-0.png` against a
  * resource's URI basename, two URIs with the same tail, a post-sniff rename)
  * becomes `<stem>-2.<ext>`, `-3`, … so no spilled file overwrites another.
@@ -243,7 +245,7 @@ async function writeAndPointer(
  * case-insensitive FS (macOS); names are ASCII-sanitised, so lowercasing is enough.
  */
 function spillRel(base: string, ctx: SpillContext): string {
-  const prefix = `${SPILL_DIR}/${sanitizeSegment(ctx.toolCallId)}-`;
+  const prefix = `${ctx.root ?? ""}${SPILL_DIR}/${sanitizeSegment(ctx.toolCallId)}-`;
   const ext = /\.[A-Za-z0-9]{1,8}$/.exec(base)?.[0] ?? "";
   const stem = base.slice(0, base.length - ext.length);
   let rel = `${prefix}${base}`;

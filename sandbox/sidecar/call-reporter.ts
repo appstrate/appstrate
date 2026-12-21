@@ -2,8 +2,8 @@
 
 /**
  * The run's call journal on the sidecar side: every upstream call the sidecar dispatches for an
- * integration is queued here and POSTed in batches to `/internal/integration-calls` with the run
- * token; the platform derives org, space, actor and owner from the run. Best-effort: a POST that
+ * integration is queued here and POSTed in batches to `/internal/integration-calls` with the token
+ * of the run that made it; the platform derives org, space, actor and owner from the run. Best-effort: a POST that
  * fails in transport or answers 5xx is retried once after a short backoff (`postToPlatform`; each record
  * carries its `call_id`, so a batch the platform already took is stored once), then logged and its
  * records dropped, never thrown into the call path. A drain ends by a deadline
@@ -21,13 +21,22 @@ import { logger } from "./logger.ts";
 import { postToPlatform } from "./platform-post.ts";
 
 export interface CallReporter {
-  /** `onUndelivered` runs when the POST carrying the record does not answer 2xx. */
-  report(record: IntegrationCallRecord, onUndelivered?: () => void): void;
+  /**
+   * `onUndelivered` runs when the POST carrying the record does not answer 2xx. `runToken` is the
+   * calling run's ({@link DispatchedCall.runToken}); absent, the sandbox's own.
+   */
+  report(record: IntegrationCallRecord, onUndelivered?: () => void, runToken?: string): void;
   /**
    * Sends what is queued and resolves once every POST in flight has settled, or at the deadline.
    * Drains that overlap share the one running deadline.
    */
   drain(): Promise<void>;
+}
+
+interface QueuedCall {
+  record: IntegrationCallRecord;
+  runToken: string;
+  onUndelivered?: () => void;
 }
 
 const DEFAULT_FLUSH_INTERVAL_MS = 2_000;
@@ -40,6 +49,7 @@ const POST_BACKOFF = { baseMs: 200, capMs: 1_000, jitterRatio: 0.5 } as const;
 
 export function createCallReporter(opts: {
   platformApiUrl: string;
+  /** The token of the run the sandbox was started for. */
   runToken: string;
   fetchFn?: typeof fetch;
   flushIntervalMs?: number;
@@ -50,11 +60,11 @@ export function createCallReporter(opts: {
   const flushIntervalMs = opts.flushIntervalMs ?? DEFAULT_FLUSH_INTERVAL_MS;
   const maxBatch = opts.maxBatch ?? INTEGRATION_CALLS_MAX_PER_BATCH;
   const drainDeadlineMs = opts.drainDeadlineMs ?? CALL_JOURNAL_DRAIN_DEADLINE_MS;
-  let queue: { record: IntegrationCallRecord; onUndelivered?: () => void }[] = [];
+  let queue: QueuedCall[] = [];
   let dropped = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   // One POST at a time, in queue order: the journal's ids follow the calls.
-  const batches: (typeof queue)[] = [];
+  const batches: QueuedCall[][] = [];
   let sending: Promise<void> | undefined;
   // The running drain's deadline: it also bounds every POST attempt made while it runs.
   let drainDeadline: AbortSignal | undefined;
@@ -62,16 +72,16 @@ export function createCallReporter(opts: {
   let draining: Promise<void> | undefined;
   const held = () => queue.length + batches.reduce((sum, batch) => sum + batch.length, 0);
 
-  const undeliver = (entries: typeof queue) => {
+  const undeliver = (entries: QueuedCall[]) => {
     for (const entry of entries) entry.onUndelivered?.();
   };
 
-  const post = async (entries: typeof queue): Promise<void> => {
+  const post = async (entries: QueuedCall[]): Promise<void> => {
     const calls = entries.map((entry) => entry.record);
     try {
       const res = await postToPlatform({
         platformApiUrl: opts.platformApiUrl,
-        runToken: opts.runToken,
+        runToken: entries[0]!.runToken,
         ...(opts.fetchFn ? { fetchFn: opts.fetchFn } : {}),
         path: "/internal/integration-calls",
         body: JSON.stringify({ calls }),
@@ -103,7 +113,12 @@ export function createCallReporter(opts: {
       logger.warn("integration call journal full, records dropped", { records: dropped });
       dropped = 0;
     }
-    for (let i = 0; i < queue.length; i += maxBatch) batches.push(queue.slice(i, i + maxBatch));
+    // A batch is one run's: its token is what the platform attributes the batch by.
+    for (const entry of queue) {
+      const last = batches.at(-1);
+      if (last && last.length < maxBatch && last[0]!.runToken === entry.runToken) last.push(entry);
+      else batches.push([entry]);
+    }
     queue = [];
     // Nothing to send: a sender that finished at once would clear `sending` before it is assigned.
     if (sending || batches.length === 0) return;
@@ -114,10 +129,11 @@ export function createCallReporter(opts: {
   };
 
   return {
-    report(record, onUndelivered) {
+    report(record, onUndelivered, runToken = opts.runToken) {
+      const entry = { record, runToken, ...(onUndelivered ? { onUndelivered } : {}) };
       // A streak-ending record goes at once: the connection is shown as failing until it lands.
       if (record.credential_revision !== undefined) {
-        queue.push({ record, ...(onUndelivered ? { onUndelivered } : {}) });
+        queue.push(entry);
         flush();
         return;
       }
@@ -125,7 +141,7 @@ export function createCallReporter(opts: {
         dropped++;
         return;
       }
-      queue.push({ record, ...(onUndelivered ? { onUndelivered } : {}) });
+      queue.push(entry);
       if (timer === undefined) {
         timer = setTimeout(flush, flushIntervalMs);
         timer.unref?.();
@@ -183,6 +199,8 @@ export interface DispatchedCall {
   credential: { revision: string | undefined } | null;
   /** The response's `WWW-Authenticate` header, when it answered with one. */
   challenge?: string | null;
+  /** The token of the run the call was made for; absent, the run the sandbox was started for. */
+  runToken?: string;
 }
 
 export type CallJournal = (call: DispatchedCall) => void;
@@ -229,6 +247,7 @@ export function connectionCallJournal(
         ...(requiredScopes ? { required_scopes: requiredScopes } : {}),
       },
       revision !== undefined && source ? () => source.streakNotEnded(revision) : undefined,
+      call.runToken,
     );
   };
 }

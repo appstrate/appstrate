@@ -12,6 +12,7 @@ import {
   specTools,
   type RunTreeLaunch,
 } from "./run-tree.ts";
+import { sharedSandboxRefusal, type SharedSandbox } from "./run-loop/shared-sandbox.ts";
 import type { LaunchOrigin } from "@appstrate/core/module";
 import type { ModelPayer } from "@appstrate/core/model-payer";
 import { logger } from "../lib/logger.ts";
@@ -652,9 +653,10 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
     throw err;
   }
 
-  // --- Step 3b: A child run's scope and deadline, against its parent's ---
+  // --- Step 3b: A child run's scope, sandbox and deadline, against its parent's ---
+  let sharing: { sandbox: SharedSandbox; parentRunId: string } | undefined;
   if (params.runTree) {
-    const { parentScope, parentDeadlineAt } = params.runTree;
+    const { parentRunId, parentScope, parentDeadlineAt, workspace } = params.runTree;
     const refusal =
       parentScope &&
       childScopeRefusal(parentScope, {
@@ -664,6 +666,23 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
         connections: resolvedConnections,
       });
     if (refusal) throw refusal;
+    if (workspace.mode === "shared") {
+      const { sandbox } = workspace;
+      const specs = (plan.integrations ?? []).filter((spec) => spec.sourceKind === "local");
+      const unshared = sharedSandboxRefusal(sandbox, {
+        specs,
+        integrationVersions: resolvedIntegrationVersions,
+      });
+      if (unshared) throw unshared;
+      if (sandbox) {
+        sharing = { sandbox, parentRunId };
+        // It runs on the machine its owner's size gave: that size is the one it is told and recorded.
+        if (specs.length > 0) {
+          plan = { ...plan, resources: sandbox.owner.resources };
+          runSize = sandbox.owner.runSize ?? runSize;
+        }
+      }
+    }
     plan = { ...plan, timeout: clampChildTimeout(plan.timeout, parentDeadlineAt) };
   }
 
@@ -796,6 +815,7 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
     plan,
     modelSource,
     integrationsUnbound,
+    ...(sharing ? { sharing } : {}),
     launchSteps,
   }).catch((err) => {
     logger.error("Unhandled error in background run", {

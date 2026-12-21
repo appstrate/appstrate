@@ -15,6 +15,7 @@ import { emitEvent } from "../../lib/modules/module-loader.ts";
 import { isInlineShadowPackageId } from "../inline-run.ts";
 import { synthesiseFinalize } from "../run-event-ingestion.ts";
 import { runWithSpan } from "@appstrate/core/telemetry";
+import type { SharedSandbox } from "../run-loop/shared-sandbox.ts";
 
 // --- Background run (decoupled from client) ---
 
@@ -28,6 +29,11 @@ export interface ExecuteAgentInBackgroundInput {
   modelSource?: ModelPayer;
   /** `runs.integrations_unbound`, forwarded on the `started` event; omitted when not recorded. */
   integrationsUnbound?: RunIntegrationUnbound[];
+  /**
+   * A child launched `shared` (`run-tree-launch.ts`): the sandbox its parent offers. It runs its
+   * local integrations there, or, having none, offers it to its own children.
+   */
+  sharing?: { sandbox: SharedSandbox; parentRunId: string };
   /** The launch's `warning` steps, stored right after the message that launches the run. */
   launchSteps?: readonly TranscriptStep[];
   /**
@@ -107,7 +113,13 @@ async function executeAgentInBackgroundImpl(input: ExecuteAgentInBackgroundInput
   const timeoutGrace =
     input.timeoutBootGraceMs !== undefined ? { timeoutBootGraceMs: input.timeoutBootGraceMs } : {};
 
+  let leaveSandbox: (() => void) | null = null;
   try {
+    if (input.sharing && plan.integrations?.some((spec) => spec.sourceKind === "local")) {
+      // From before its loop starts until its terminal is written, the sandbox's owner ends it.
+      leaveSandbox = await input.sharing.sandbox.join(runId, input.sharing.parentRunId);
+      if (!leaveSandbox) return;
+    }
     let lifecycle: InProcessRunResult;
     try {
       // The run flips to running once it holds a slot of the run gate.
@@ -119,6 +131,7 @@ async function executeAgentInBackgroundImpl(input: ExecuteAgentInBackgroundInput
         plan,
         signal,
         start,
+        ...(input.sharing ? { sharedSandbox: input.sharing.sandbox } : {}),
         ...(input.launchSteps ? { launchSteps: input.launchSteps } : {}),
         ...timeoutGrace,
         ...(input.inProcess ? { deps: input.inProcess } : {}),
@@ -179,6 +192,7 @@ async function executeAgentInBackgroundImpl(input: ExecuteAgentInBackgroundInput
       durationMs: Date.now() - startTime,
     });
   } finally {
+    leaveSandbox?.();
     untrackRun(runId);
   }
 }

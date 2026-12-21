@@ -94,6 +94,30 @@ describe("createCallReporter", () => {
     expect(logs.join("\n")).toContain('"records":2');
   });
 
+  it("sends each run's records under that run's token, in queue order", async () => {
+    const { posts, fetchFn } = platform();
+    const reporter = createCallReporter({
+      platformApiUrl: "http://platform",
+      runToken: "owner",
+      fetchFn,
+      flushIntervalMs: 60_000,
+    });
+    for (const [outcome, token] of [
+      ["200", undefined],
+      ["201", "child"],
+      ["202", "child"],
+      ["203", undefined],
+    ] as const) {
+      reporter.report(record({ outcome }), undefined, token);
+    }
+    await reporter.drain();
+    expect(posts.map((p) => [p.authorization, p.calls.map((c) => c.outcome)])).toEqual([
+      ["Bearer owner", ["200"]],
+      ["Bearer child", ["201", "202"]],
+      ["Bearer owner", ["203"]],
+    ]);
+  });
+
   it("sends one batch at a time, in queue order", async () => {
     let inFlight = 0;
     let most = 0;

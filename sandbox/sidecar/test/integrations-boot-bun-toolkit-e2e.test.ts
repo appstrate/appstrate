@@ -58,7 +58,6 @@ function spec(): IntegrationSpawnSpec {
     },
     spawnEnv: {},
     // Native-tool subset under test (fetch_echo needs creds + MITM).
-    toolAllowlist: ["kv_set", "kv_get", "kv_list", "hash", "uuid", "system_info"],
   };
 }
 

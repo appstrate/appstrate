@@ -176,6 +176,8 @@ export interface FileUploader {
   content(text: string, name: string, signal?: AbortSignal): Promise<PublishedFile>;
   /** A file of the run's workspace; absent when the run has none. */
   path?(path: string, name?: string, signal?: AbortSignal): Promise<PublishedFile>;
+  /** The workspace is another run's: `outputs/` is published at that run's end, not at this one's. */
+  sharedWorkspace?: true;
 }
 
 const NAME_DESCRIPTION =
@@ -201,10 +203,13 @@ export function buildPublishFileExtension(uploader: FileUploader, emit: Emit): E
         `UTF-8 text, at most ${PUBLISH_FILE_CONTENT_MAX_BYTES / (1024 * 1024)} MiB).` +
         (readsWorkspace
           ? " Pass `path` instead for a file of your workspace (an HTML report, a PDF, an " +
-            "image, an archive: anything on disk). Files written under `./outputs/` are " +
-            "published automatically at the end of the run, which is enough for a plain " +
-            "end-of-run deliverable, but that happens after you are done: you never get their " +
-            "URIs."
+            "image, an archive: anything on disk). " +
+            (uploader.sharedWorkspace
+              ? "Files written under `./outputs/` are published at the end of the run that owns " +
+                "this shared workspace, not of yours."
+              : "Files written under `./outputs/` are published automatically at the end of the " +
+                "run, which is enough for a plain end-of-run deliverable, but that happens after " +
+                "you are done: you never get their URIs.")
           : "") +
         " Publishing the same name again adds another file; it does not replace the first.",
       inputSchema: {

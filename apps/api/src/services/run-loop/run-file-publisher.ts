@@ -16,6 +16,7 @@ import {
   portOutputsSource,
   summarizeArtifacts,
   sweepOutputs,
+  type PublishedIdentities,
   type PublishFileBytes,
   type UploadFailureCode,
   type WorkspacePort,
@@ -53,7 +54,8 @@ export interface RunFilePublisher {
    * `file_published` step through `emit`, within
    * {@link OUTPUTS_SWEEP_TIMEOUT_MS} (`timeoutMs` for a test). A listing of `outputs/` that failed
    * and each file that did are counted in the summary; null only when the run's own signal ended
-   * the sweep. Null without a workspace: there is no `outputs/`.
+   * the sweep. Null without a workspace (there is no `outputs/`) and in another run's workspace
+   * (its owner's sweep publishes it).
    */
   sweep:
     | ((
@@ -67,10 +69,12 @@ export function runFilePublisher(
   run: PublishingRun,
   signal: AbortSignal,
   port: WorkspacePort | null,
+  /** The record of what the runs sharing the workspace published, `run` being one or its owner. */
+  sharing?: { as: "owner" | "sharer"; published: PublishedIdentities },
 ): RunFilePublisher {
   const maxFileBytes = getEnv().FILE_MAX_BYTES;
-  const publishedKeys = new Set<string>();
-  const publishedSourceHashes = new Map<string, string>();
+  const { keys: publishedKeys, sources: publishedSourceHashes }: PublishedIdentities =
+    sharing?.as === "sharer" ? sharing.published : { keys: new Set(), sources: new Map() };
   const publish: PublishFileBytes = async (file, bound) => {
     const name = sanitizeFilename(file.name);
     try {
@@ -113,11 +117,13 @@ export function runFilePublisher(
     publishedSourceHashes,
     maxFileBytes,
   });
+  const path: FileUploader["path"] = (rel, name, call) =>
+    uploader(rel, name, undefined, within(call));
+  if (sharing?.as === "sharer") {
+    return { uploader: { content, path, sharedWorkspace: true }, sweep: null };
+  }
   return {
-    uploader: {
-      content,
-      path: (path, name, call) => uploader(path, name, undefined, within(call)),
-    },
+    uploader: { content, path },
     async sweep(emit, timeoutMs = OUTPUTS_SWEEP_TIMEOUT_MS) {
       const bound = AbortSignal.timeout(timeoutMs);
       const swept = AbortSignal.any([signal, bound]);
@@ -125,6 +131,7 @@ export function runFilePublisher(
         uploader,
         publishedKeys,
         publishedSourceHashes,
+        ...(sharing ? { sharers: sharing.published } : {}),
         maxFileBytes,
         maxFiles: getEnv().RUN_MAX_FILES,
         emit,

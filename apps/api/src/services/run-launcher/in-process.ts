@@ -80,17 +80,19 @@ import {
   deferredWorkspacePort,
   openSandboxSession,
   releaseSandbox,
+  sandboxCallTimeoutMs,
   SandboxStoppedError,
   specsProvideWorkspace,
   type SandboxHealthWatch,
   type SandboxSession,
 } from "../run-loop/sandbox-session.ts";
+import { sharedSandbox, type SharedSandbox } from "../run-loop/shared-sandbox.ts";
 import { downloadRunFileStream } from "../run-workspace-storage.ts";
 import { runFilePublisher, type RunFilePublisher } from "../run-loop/run-file-publisher.ts";
 import { providesWorkspace } from "@appstrate/core/integration";
 import { assertOauthRunNotAliased, resolveCredentialDelivery } from "./subscription-run-policy.ts";
 import type { AppstrateRunPlan } from "./types.ts";
-import type { SandboxBackend } from "@appstrate/core/platform-types";
+import type { RunSize } from "@appstrate/db/schema";
 
 /**
  * Bytes of large tool results this process keeps: per run or chat, and for all of them. A
@@ -225,6 +227,8 @@ interface InProcessRunInput {
   start: () => Promise<boolean>;
   /** Grace added to `plan.timeout` before the safety net aborts the loop. */
   timeoutBootGraceMs?: number;
+  /** The sandbox the run was launched to share, for its local integrations and its children. */
+  sharedSandbox?: SharedSandbox;
   /** The launch's `warning` steps: stored right after the message that launches the run. */
   launchSteps?: readonly TranscriptStep[];
   deps?: InProcessRunDeps;
@@ -238,14 +242,20 @@ interface RunHostRow {
   endUserId: string | null;
   apiKeyId: string | null;
   runOrigin: RunToolHost["runOrigin"];
+  runSize: RunSize | null;
   resolvedConnections: RunToolHost["resolvedConnections"];
   resolvedIntegrationVersions: RunToolHost["resolvedIntegrationVersions"];
 }
 
-/** What the run's integrations act for (null without a package), and when it was launched. */
-async function loadRunHost(
-  input: InProcessRunInput,
-): Promise<{ host: RunToolHost | null; startedAt: Date | undefined }> {
+/**
+ * What the run's integrations act for (null without a package), when it was launched and the size
+ * recorded for it.
+ */
+async function loadRunHost(input: InProcessRunInput): Promise<{
+  host: RunToolHost | null;
+  startedAt: Date | undefined;
+  runSize: RunSize | null;
+}> {
   const [row] = (await db
     .select({
       startedAt: runs.startedAt,
@@ -255,12 +265,14 @@ async function loadRunHost(
       endUserId: runs.endUserId,
       apiKeyId: runs.apiKeyId,
       runOrigin: runs.runOrigin,
+      runSize: runs.runSize,
       resolvedConnections: runs.resolvedConnections,
       resolvedIntegrationVersions: runs.resolvedIntegrationVersions,
     })
     .from(runs)
     .where(and(eq(runs.id, input.runId), eq(runs.orgId, input.orgId)))) as RunHostRow[];
-  if (!row?.packageId) return { host: null, startedAt: row?.startedAt };
+  const runSize = row?.runSize ?? null;
+  if (!row?.packageId) return { host: null, startedAt: row?.startedAt, runSize };
   const host: RunToolHost = {
     id: input.runId,
     orgId: input.orgId,
@@ -276,7 +288,7 @@ async function loadRunHost(
     resolvedConnections: row.resolvedConnections,
     resolvedIntegrationVersions: row.resolvedIntegrationVersions,
   };
-  return { host, startedAt: row.startedAt };
+  return { host, startedAt: row.startedAt, runSize };
 }
 
 /**
@@ -392,6 +404,13 @@ function requiredIntegrationIds(plan: AppstrateRunPlan): Set<string> {
   );
 }
 
+/**
+ * Where the platform places what it gives a run sharing another's workspace: a directory of its
+ * own, holding the layout a run has at the root of its own workspace (skills, input files, large
+ * results).
+ */
+const sharedPlacementRoot = (runId: string): string => `.runs/${runId}/`;
+
 /** The run's input files, opened from the run's storage when they are placed. */
 function runInputFiles(runId: string, plan: AppstrateRunPlan): RunInputFile[] {
   return (plan.files ?? []).map((file) => ({
@@ -422,8 +441,10 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
   let seat: RunSeat | undefined;
   let heartbeat: { stop(): void } | undefined;
   let sources: Pick<RunToolSources, "required" | "close"> | undefined;
-  // The run's sandbox while it starts or runs: stopped before the run's release.
-  let sandbox: { opening: Promise<SandboxSession>; backend: SandboxBackend } | undefined;
+  // The run's sandbox while it starts or runs, its own or a shared one: released before the run.
+  let sandbox: { opening: Promise<SandboxSession>; release: () => Promise<void> } | undefined;
+  // Its own sandbox, as the runs it launches share it: they end before it is stopped.
+  let owned: SharedSandbox | undefined;
   // The run's sandbox once it has opened: a sandbox still starting has served no call.
   let openedSandbox: SandboxSession | undefined;
   // The run's published files.
@@ -476,13 +497,6 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     // The run's start, which its `runtime_ready` step counts from.
     const launchedAt = Date.now();
     children = watchRunTree({ id: runId, orgId, spaceId }, seat);
-    releaseTreeScope = holdRunTreeScope(runId, {
-      deadlineAt: launchedAt + plan.timeout * 1000,
-      skills: bundleSkills(plan.bundle),
-      tools: specTools(plan.integrations ?? []),
-      seat,
-      children,
-    });
     live = await openTranscriptLive({ runId }, runId);
     const opened = orderedRunSink(await openInProcessEventSink(runId), runId, {
       ...(input.launchSteps ? { launchSteps: input.launchSteps } : {}),
@@ -513,6 +527,10 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
             }
           }
           if (loop.signal.aborted) return;
+          // The runs sharing its sandbox end before `outputs/` is published and the sandbox stops:
+          // none is living after a success, but for a launch racing it.
+          await owned?.end();
+          if (loop.signal.aborted) return;
           const artifacts = publisher?.sweep
             ? await publisher.sweep((step) => opened.handle(transcriptEntryEvent(runId, step)))
             : null;
@@ -536,7 +554,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     );
 
     const specs = plan.integrations ?? [];
-    const { host, startedAt } = await loadRunHost(input);
+    const { host, startedAt, runSize } = await loadRunHost(input);
     if (!host && specs.length > 0) {
       throw new Error(`Run ${runId} has no row its integrations could act for`);
     }
@@ -554,13 +572,37 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     // carrying a local integration was refused there on an instance with no sandbox backend.
     if (locals.length > 0) assertSandboxBackend();
     const backend = locals.length > 0 ? getSandboxBackend() : null;
+    const offered = input.sharedSandbox;
+    const shared = locals.length > 0 ? offered : undefined;
+    const placementRoot = shared ? sharedPlacementRoot(runId) : "";
+    if (locals.length > 0 && !shared) {
+      owned = sharedSandbox({
+        runId,
+        specs: locals,
+        integrationVersions: host?.resolvedIntegrationVersions ?? {},
+        runSize,
+        resources: plan.resources,
+      });
+    }
+    const sharedWithChildren = owned ?? offered;
+    releaseTreeScope = holdRunTreeScope(runId, {
+      deadlineAt: launchedAt + plan.timeout * 1000,
+      skills: bundleSkills(plan.bundle),
+      tools: specTools(specs),
+      seat,
+      children,
+      ...(sharedWithChildren ? { sandbox: sharedWithChildren } : {}),
+    });
     const workspace: WorkspacePort | null =
       backend && specsProvideWorkspace(plan.bundle, locals)
         ? deferredWorkspacePort(
             () => sandbox?.opening ?? Promise.reject(new Error("The run's sandbox did not start")),
           )
         : null;
-    publisher = runFilePublisher({ id: runId, orgId, spaceId }, loop.signal, workspace);
+    const sharing = shared
+      ? { as: "sharer" as const, published: shared.published }
+      : owned && { as: "owner" as const, published: owned.published };
+    publisher = runFilePublisher({ id: runId, orgId, spaceId }, loop.signal, workspace, sharing);
     const sourcesStart = Date.now();
     const openedSources =
       host && specs.length > 0
@@ -576,7 +618,11 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
               : {}),
             finishResult: largeResultFinisher(
               budget,
-              workspace ? { workspace: { port: workspace, runId, emit: sink.emit } } : {},
+              workspace
+                ? {
+                    workspace: { port: workspace, root: placementRoot, runId, emit: sink.emit },
+                  }
+                : {},
             ),
             // A sandbox lost mid-run fails the run with its own error; anything else, as an
             // integration that did not start.
@@ -588,26 +634,37 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
             ...(backend
               ? {
                   startSandbox: (localSpecs) => {
-                    const opening = openSandboxSession({
-                      runId,
-                      plan,
-                      specs: localSpecs,
-                      signal: loop.signal,
-                      backend,
-                      connectDeadlineMs: REMOTE_INTEGRATION_CONNECT_DEADLINE_MS,
-                      bootGraceMs,
-                      ...(deps.sandboxHealth ? { health: deps.sandboxHealth } : {}),
-                      ...(deps.workspaceBusyRetryMs !== undefined
-                        ? { workspaceBusyRetryMs: deps.workspaceBusyRetryMs }
-                        : {}),
-                    }).then(async (session) => {
+                    const starting = shared
+                      ? shared.attach({
+                          runToken: plan.runToken,
+                          callTimeoutMs: sandboxCallTimeoutMs(plan.timeout, bootGraceMs),
+                          signal: loop.signal,
+                        })
+                      : openSandboxSession({
+                          runId,
+                          plan,
+                          specs: localSpecs,
+                          signal: loop.signal,
+                          backend,
+                          connectDeadlineMs: REMOTE_INTEGRATION_CONNECT_DEADLINE_MS,
+                          bootGraceMs,
+                          ...(deps.sandboxHealth ? { health: deps.sandboxHealth } : {}),
+                          ...(deps.workspaceBusyRetryMs !== undefined
+                            ? { workspaceBusyRetryMs: deps.workspaceBusyRetryMs }
+                            : {}),
+                        });
+                    const opening = starting.then(async (session) => {
                       if (!session.workspace) return session;
                       // The skills and input files, where scripts and the sandbox's tools find
                       // them, before anything of the run reaches the sandbox.
                       try {
                         await placeRunFiles(
                           session.workspace,
-                          { bundle: plan.bundle, inputs: runInputFiles(runId, plan) },
+                          {
+                            bundle: plan.bundle,
+                            inputs: runInputFiles(runId, plan),
+                            root: placementRoot,
+                          },
                           loop.signal,
                         );
                       } catch (err) {
@@ -616,7 +673,18 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
                       }
                       return session;
                     });
-                    sandbox = { opening, backend };
+                    owned?.open(opening, loop.signal);
+                    sandbox = {
+                      opening,
+                      // An attached session ends its own calls alone; its start stops with the loop.
+                      release: shared
+                        ? () =>
+                            opening.then(
+                              (session) => session.stop(),
+                              () => {},
+                            )
+                        : () => releaseSandbox(opening, backend, runId),
+                    };
                     void opening.then(
                       (session) => {
                         openedSandbox = session;
@@ -646,7 +714,12 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       : null;
     // A run with a workspace has its input files there, not by URI.
     const resources = { runId, bundle: plan.bundle, files: workspace ? [] : (plan.files ?? []) };
-    const { systemPrompt, task } = buildPlatformPrompt(input.context, plan, startedAt);
+    const { systemPrompt, task } = buildPlatformPrompt(
+      input.context,
+      plan,
+      startedAt,
+      placementRoot,
+    );
     const bound = await bindModel(input, deps, fail);
     const outputSchema = readDeclaredOutputSchema(
       plan.bundle.packages.get(plan.bundle.root)?.manifest,
@@ -700,6 +773,8 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     return ended();
   } finally {
     input.signal.removeEventListener("abort", forward);
+    // Aborted now, with the loop that owns their sandbox: none of them reads its stop as a failure.
+    const sharersEnded = owned?.end();
     // A run that never recorded its launch message still keeps its launch's warnings.
     if (ordered) {
       await ordered.flushHeld();
@@ -727,7 +802,8 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     // Its stop drains the call journal once more: delivered for a run still `running` (a failed
     // or timed-out loop gets its terminal after this block), refused past a terminal something
     // else wrote first (a cancel, the watchdog, the platform stopping).
-    if (sandbox) await releaseSandbox(sandbox.opening, sandbox.backend, runId);
+    await sharersEnded;
+    await sandbox?.release();
     seat?.release();
     largeResults.dispose(owner);
     children?.close();

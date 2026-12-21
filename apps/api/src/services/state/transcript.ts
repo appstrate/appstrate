@@ -278,12 +278,13 @@ export async function readLastOutputStep(scope: OrgScope, runId: string): Promis
   return output === undefined || isTruncationMarker(output) ? null : output;
 }
 
-/** Assistant messages read back, newest first, looking for one with text (tool calls carry none). */
+/** Entries read back, newest first, looking for an assistant message with text (tool calls carry none). */
 const LAST_ASSISTANT_TEXT_SCAN = 20;
 
 /**
- * The text of the run's last assistant message that says something: what a run that never called
- * `output` last told its reader. `null` when no assistant message of the run carries text.
+ * The last text of the run's last turn: what a run that never called `output` last told its
+ * reader. A child run's end starts a turn, so what the run said before it (that it waits) is no
+ * answer. `null` when that turn carries no text.
  */
 export async function readLastAssistantText(
   scope: OrgScope,
@@ -296,13 +297,22 @@ export async function readLastAssistantText(
       and(
         eq(transcriptEntries.runId, runId),
         eq(transcriptEntries.orgId, scope.orgId),
-        eq(transcriptEntries.kind, "message"),
-        sql`(${transcriptEntries.entry} ->> 'role') = 'assistant'`,
+        or(
+          and(
+            eq(transcriptEntries.kind, "message"),
+            sql`(${transcriptEntries.entry} ->> 'role') = 'assistant'`,
+          ),
+          and(
+            eq(transcriptEntries.kind, "step"),
+            sql`(${transcriptEntries.entry} ->> 'type') = 'child_run_ended'`,
+          ),
+        ),
       ),
     )
     .orderBy(desc(transcriptEntries.id))
     .limit(LAST_ASSISTANT_TEXT_SCAN);
   for (const { entry } of rows) {
+    if (entry.kind === "step") return null;
     if (entry.kind !== "message" || entry.role !== "assistant") continue;
     const text = entry.parts
       .flatMap((part) => (part.type === "text" ? [part.content] : []))

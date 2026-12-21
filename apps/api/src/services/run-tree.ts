@@ -6,11 +6,12 @@
  * and its tree's root (`runs.root_run_id`); `createRun` admits it under the tree's cap.
  *
  * This module holds the tree's rules that are not the admission's:
- *   - what a hosted run gives a child: its deadline and its capabilities, held in memory while its
- *     loop runs (the child is launched from the parent's own tool call, so in its process);
+ *   - what a hosted run gives a child: its deadline, its capabilities and the sandbox it shares
+ *     (`run-loop/shared-sandbox.ts`, which judges what may share it), held in memory while its loop
+ *     runs (the child is launched from the parent's own tool call, so in its process);
  *   - the scope an inline child may hold, judged against its parent's;
  *   - the child's deadline, clamped to its parent's;
- *   - a forced end of a run cancelling its living children, and the sweep of a living child whose
+ *   - the end of a run cancelling its living children, and the sweep of a living child whose
  *     parent ended anyway.
  */
 
@@ -28,6 +29,7 @@ import { logger } from "../lib/logger.ts";
 import type { ResolvedIntegrationVersionMap } from "./integration-service.ts";
 import { cancelRun } from "./run-cancel.ts";
 import type { RunSeat } from "./run-loop/run-gate.ts";
+import type { SharedSandbox } from "./run-loop/shared-sandbox.ts";
 import type { RunTreeWatch } from "./run-tree-watch.ts";
 
 /** A run's tools per integration: the names it may call, or `"*"` for every tool served. */
@@ -44,7 +46,15 @@ export interface HostedRunTreeScope {
   /** Its seat at the run gate, given back while a `start_run` call waits. */
   seat: Pick<RunSeat, "whileWaiting">;
   /** The children whose ends it is told. */
-  children: Pick<RunTreeWatch, "launched" | "follow">;
+  children: Pick<RunTreeWatch, "launch">;
+  /** The sandbox its children share: its own, or the one it was itself launched to share. */
+  sandbox?: SharedSandbox;
+}
+
+/** Whether `held` holds `tool` of `integrationId`. */
+export function holdsTool(held: ToolHoldings, integrationId: string, tool: string): boolean {
+  const tools = held.get(integrationId);
+  return tools === "*" || tools?.has(tool) === true;
 }
 
 const hostedScopes = new Map<string, HostedRunTreeScope>();
@@ -103,12 +113,16 @@ export interface RunTreeScope {
 }
 
 /**
- * What a child's launch carries into the run pipeline: its parent's deadline and, for an inline
- * child, the parent's scope it is judged against (null for a named agent, which has its own).
+ * What a child's launch carries into the run pipeline: its parent's deadline, for an inline child
+ * the parent's scope it is judged against (null for a named agent, which has its own), and where
+ * its local integrations run.
  */
 export interface RunTreeLaunch {
+  parentRunId: string;
   parentDeadlineAt: number;
   parentScope: RunTreeScope | null;
+  /** `shared`: in `sandbox`, null when the parent has none to share; `separate`: in its own. */
+  workspace: { mode: "shared"; sandbox: SharedSandbox | null } | { mode: "separate" };
 }
 
 function sameVersion(
@@ -242,17 +256,8 @@ export function clampChildTimeout(
 }
 
 /**
- * The terminal statuses of a run that cancel its living children: the forced ends. A run that
- * succeeds has none left: its loop waits for them before it ends.
- */
-const CANCELS_CHILDREN: ReadonlySet<TerminalRunStatus> = new Set([
-  "failed",
-  "timeout",
-  "cancelled",
-]);
-
-/**
- * Cancel the living children `run` launched with `start_run`, through the run cancel every other
+ * Cancel the living children `run` launched with `start_run`, on every terminal status: a loop
+ * waits for its children before it succeeds, but a launch racing its end leaves one. Through the run cancel every other
  * door uses: each child's own end cancels its own children in turn, wherever it runs (the abort
  * reaches the instance hosting it). Never rejects: a child it cannot cancel is logged, and its
  * deadline, never past its parent's, still ends it.
@@ -261,7 +266,6 @@ export async function cancelLivingChildren(
   run: { id: string; orgId: string },
   status: TerminalRunStatus,
 ): Promise<void> {
-  if (!CANCELS_CHILDREN.has(status)) return;
   try {
     const children = await db
       .select({ id: runs.id })
@@ -293,14 +297,10 @@ export async function cancelLivingChildren(
   }
 }
 
-/**
- * Cancel the living runs of a tree whose parent has ended: a child outlives its parent when the
- * cancel of its parent's end did not land (the process died first, a cancel failed). Run by the
- * watchdog's tick. Returns how many it cancelled.
- */
-export async function cancelOrphanedTreeRuns(): Promise<number> {
+/** The living runs of a tree whose parent has ended, at most `limit`. */
+export async function listOrphanedTreeRuns(executor: Pick<typeof db, "select">, limit: number) {
   const parent = alias(runs, "parent");
-  const orphans = await db
+  return executor
     .select({ id: runs.id, parentRunId: parent.id, parentStatus: parent.status })
     .from(runs)
     .innerJoin(parent, and(eq(parent.id, runs.originRunId), eq(parent.orgId, runs.orgId)))
@@ -310,7 +310,18 @@ export async function cancelOrphanedTreeRuns(): Promise<number> {
         inArray(runs.status, [...activeRunStatusValues]),
         notInArray(parent.status, [...activeRunStatusValues]),
       ),
-    );
+    )
+    .limit(limit);
+}
+
+/**
+ * Cancel the living runs of a tree whose parent has ended: a child outlives its parent when the
+ * cancel of its parent's end did not land (the process died first, a cancel failed). Run by the
+ * watchdog's tick, which lists them under its lock. Returns how many it cancelled.
+ */
+export async function cancelOrphanedTreeRuns(
+  orphans: Awaited<ReturnType<typeof listOrphanedTreeRuns>>,
+): Promise<number> {
   let cancelled = 0;
   for (const orphan of orphans) {
     try {

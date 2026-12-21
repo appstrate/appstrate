@@ -50,17 +50,21 @@ import {
   specsProvideWorkspace,
 } from "../run-loop/sandbox-session.ts";
 
-/** `launchedAt` is the run's launch instant, stated in its task. */
+/**
+ * `launchedAt` is the run's launch instant, stated in its task. `sharedRoot` is the placement root
+ * of a run sharing another's workspace (`in-process.ts`), empty for a run with its own.
+ */
 export function buildPlatformPrompt(
   context: ExecutionContext,
   plan: AppstrateRunPlan,
   launchedAt?: Date,
+  sharedRoot = "",
 ): PlatformPrompt {
   const sandbox = specsProvideWorkspace(plan.bundle, localSpecs(plan));
   // Where `placeRunFiles` (`@appstrate/runner-pi`) writes each input file in the workspace.
   const uploads = sandbox
     ? plan.files?.flatMap((f) => {
-        const path = inputFilePath(f.workspaceName);
+        const path = inputFilePath(f.workspaceName, sharedRoot);
         return path
           ? [{ name: f.name, path: `./${path}`, size: f.size, ...(f.type ? { type: f.type } : {}) }]
           : [];
@@ -82,6 +86,7 @@ export function buildPlatformPrompt(
     resourceReadTool: READ_RESOURCE_TOOL,
     hostedWorkspace: sandbox ? "sandbox" : "none",
     ...(sandbox ? sandboxMachine(plan) : {}),
+    ...(sandbox && sharedRoot ? { sharedWorkspaceRoot: sharedRoot } : {}),
     ...(launchedAt ? { launchedAt } : {}),
     ...(uploads && uploads.length > 0 ? { uploads } : {}),
     availableIntegrationIds: spawnedIds,

@@ -21,9 +21,7 @@
  * no list would ever name it. A run the gate cuts has its signal aborted, as a cancel would.
  *
  * A run waiting on runs it launched gives its slot back for the wait ({@link RunSeat}): a gate
- * full of waiting parents would otherwise never start their children. It takes a slot back ahead
- * of the queued runs ({@link RunGate.reacquire}) before its next model request, so the runs
- * reading a model stream never outnumber the cap.
+ * full of waiting parents would otherwise never start their children.
  */
 
 import { and, eq, isNull } from "drizzle-orm";
@@ -56,8 +54,8 @@ export interface RunGate {
    */
   acquire(runId: string, signal: AbortSignal): Promise<ConcurrencySlot>;
   /**
-   * A slot for a run that gave its own back to wait, ahead of every queued run. Already started,
-   * it has no boot deadline to hold; once the gate closed it gets none and waits for its signal.
+   * A slot for a run that gave its own back to wait, ahead of every queued run. A closed gate still
+   * serves it, as the shutdown drain waits for it; a sealed one leaves it to wait for its signal.
    */
   reacquire(signal: AbortSignal): Promise<ConcurrencySlot>;
   /** Grants nothing from now on. Idempotent. */
@@ -215,9 +213,9 @@ export function createRunGate(options: RunGateOptions): RunGate {
     },
     async reacquire(signal) {
       if (signal.aborted) throw signal.reason;
-      if (!closed) {
+      if (!sealed) {
         const slot = await gate.acquire(signal, { priority: true });
-        if (!closed) return slot;
+        if (!sealed) return slot;
         slot.release();
       }
       return untilAborted(signal);
@@ -242,15 +240,13 @@ export function createRunGate(options: RunGateOptions): RunGate {
 export interface RunSeat {
   /**
    * Runs `work` without the slot: given back when the first of concurrent waits starts, taken
-   * back ahead of the queue when the last ends, before this resolves. A run stopping meanwhile
-   * takes none back.
+   * back when the last ends, before this resolves, unless its `signal` aborted or the run stops.
    */
-  whileWaiting<T>(work: () => Promise<T>): Promise<T>;
-  /** Gives the slot back for good. Idempotent. */
+  whileWaiting<T>(work: () => Promise<T>, signal: AbortSignal): Promise<T>;
+  /** For good. Idempotent. */
   release(): void;
 }
 
-/** Exported for tests; the process seats its runs through {@link acquireRunSeat}. */
 export function createRunSeat(
   gate: Pick<RunGate, "reacquire">,
   slot: ConcurrencySlot,
@@ -259,11 +255,10 @@ export function createRunSeat(
   let held: ConcurrencySlot | null = slot;
   let waits = 0;
   let released = false;
-  // The take-back in flight: a wait starting meanwhile cancels it, and a slot it still gets is
-  // handed on.
+  // The take-back in flight: a wait starting meanwhile cancels it.
   let regain: AbortController | null = null;
   return {
-    async whileWaiting(work) {
+    async whileWaiting(work, waitSignal) {
       waits += 1;
       if (waits === 1) {
         regain?.abort();
@@ -275,17 +270,19 @@ export function createRunSeat(
         return await work();
       } finally {
         waits -= 1;
-        if (waits === 0 && !released) {
+        if (waits === 0 && !released && !waitSignal.aborted) {
           const controller = new AbortController();
           regain = controller;
           try {
-            const taken = await gate.reacquire(AbortSignal.any([signal, controller.signal]));
+            const taken = await gate.reacquire(
+              AbortSignal.any([signal, waitSignal, controller.signal]),
+            );
             if (regain === controller && !released) {
               held = taken;
               regain = null;
             } else taken.release();
           } catch {
-            // The run stops, or a newer wait took the take-back over.
+            // The run or this wait stops, or a newer wait took the take-back over.
           }
         }
       }

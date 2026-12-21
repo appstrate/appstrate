@@ -80,7 +80,6 @@ async function withBoot(
             server: { type: "binary", entry_point: "./bin/server" },
           },
           spawnEnv: {},
-          toolAllowlist: ["system_info"],
         },
       ],
       {
