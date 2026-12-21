@@ -14,10 +14,12 @@
  * Every other field flows straight from the bundle — the same code
  * path used by the `appstrate run` CLI. Outbound API access is surfaced
  * via integration MCP tools (`{ns}__api_call`); the prompt only lists
- * each integration and where its INTEGRATION.md sits in the workspace.
+ * each integration and the URI of its INTEGRATION.md.
  *
- * A run whose sandbox gives it a workspace is also told the facts of that sandbox's machine, each
- * from its source ({@link sandboxMachine}); a run without one is told none.
+ * The run's skills and integration docs are read by URI with `read_resource`, whatever its
+ * sandbox. A run whose sandbox gives it a workspace has its input files there and is told the
+ * facts of that sandbox's machine, each from its source ({@link sandboxMachine}); a run without
+ * one reads its input files by URI and is told no machine.
  *
  * Run history and archive memories are NOT rendered in the prompt: an agent
  * that declares `@appstrate/platform` reads them through its `run_history`
@@ -31,12 +33,13 @@ import {
   renderPlatformPrompt,
   UNAVAILABLE_INTEGRATION_REASONS,
   type PlatformPrompt,
-  type PromptViewUpload,
 } from "@appstrate/afps-runtime/bundle";
 import { providesWorkspace } from "@appstrate/core/integration";
 import { getEnv } from "@appstrate/env";
 import { inputFilePath } from "@appstrate/runner-pi";
+import { READ_RESOURCE_TOOL } from "@appstrate/runner-pi/read-resource-tool";
 import type { DroppedIntegration } from "../integration-spawn-resolver.ts";
+import { listRunInputFiles } from "../run-loop/bundle-resources.ts";
 import {
   sandboxBackendAppliesWorkspaceTmpfsCap,
   sandboxBackendResources,
@@ -47,41 +50,22 @@ import {
   specsProvideWorkspace,
 } from "../run-loop/sandbox-session.ts";
 
-/**
- * The run's documents are read by URI with `readTool`: it has no tool that reads a file of a
- * workspace. `uploads` lists its input files by URI, for the run with no workspace to hold them.
- */
-interface UriReading {
-  readTool: string;
-  uploads: PromptViewUpload[];
-}
-
-/** The agent selected this read tool of its sandbox: documents are read in the workspace. */
-interface WorkspaceReading {
-  sandboxReadTool: string;
-}
-
-/**
- * `reading` says which tool reads the run's documents, and nothing of whether the run has a
- * sandbox: that is read from the plan ({@link specsProvideWorkspace}, as the launcher does), so
- * a sandbox is described whatever tools the agent selected in it.
- */
+/** `launchedAt` is the run's launch instant, stated in its task. */
 export function buildPlatformPrompt(
   context: ExecutionContext,
   plan: AppstrateRunPlan,
-  reading: UriReading | WorkspaceReading,
+  launchedAt?: Date,
 ): PlatformPrompt {
-  const byUri = "readTool" in reading ? reading : null;
-  const noSandbox = byUri && !specsProvideWorkspace(plan.bundle, localSpecs(plan)) ? byUri : null;
+  const sandbox = specsProvideWorkspace(plan.bundle, localSpecs(plan));
   // Where `placeRunFiles` (`@appstrate/runner-pi`) writes each input file in the workspace.
-  const uploads = noSandbox
-    ? noSandbox.uploads
-    : plan.files?.flatMap((f) => {
+  const uploads = sandbox
+    ? plan.files?.flatMap((f) => {
         const path = inputFilePath(f.workspaceName);
         return path
           ? [{ name: f.name, path: `./${path}`, size: f.size, ...(f.type ? { type: f.type } : {}) }]
           : [];
-      });
+      })
+    : listRunInputFiles(plan.files ?? []);
 
   // Only the integrations spawned for this run: a declared one that is
   // inactive or unbound is not spawned, and a dropped one is listed under
@@ -93,20 +77,14 @@ export function buildPlatformPrompt(
   const inputs = buildPlatformPromptInputs(plan.bundle, context, {
     platformName: "Appstrate",
     timeoutSeconds: plan.timeout,
-    // Deliverables convention: files the agent writes under
-    // `./outputs/` are swept and published as durable run files at
-    // finalize. A platform-managed section of the system prompt.
+    // Deliverables convention: a platform-managed section of the system prompt.
     deliverables: true,
+    resourceReadTool: READ_RESOURCE_TOOL,
+    hostedWorkspace: sandbox ? "sandbox" : "none",
+    ...(sandbox ? sandboxMachine(plan) : {}),
+    ...(launchedAt ? { launchedAt } : {}),
     ...(uploads && uploads.length > 0 ? { uploads } : {}),
     availableIntegrationIds: spawnedIds,
-    ...(noSandbox
-      ? { noSandboxReadTool: noSandbox.readTool }
-      : {
-          ...(byUri
-            ? { sandboxUriReadTool: byUri.readTool }
-            : { sandboxReadTool: (reading as WorkspaceReading).sandboxReadTool }),
-          ...sandboxMachine(plan),
-        }),
     ...(unavailableIntegrations.length > 0 ? { unavailableIntegrations } : {}),
   });
 

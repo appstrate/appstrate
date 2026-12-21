@@ -146,6 +146,7 @@ describe("cross-path prompt parity", () => {
     buildPlatformPromptInputs(bundle, context, {
       platformName: "Appstrate",
       availableIntegrationIds,
+      resourceReadTool: "read_resource",
       // Platform-specific: DB-backed uploads.
       uploads: [
         { name: "brief.pdf", path: "./files/brief.pdf", size: 12345, type: "application/pdf" },
@@ -157,6 +158,7 @@ describe("cross-path prompt parity", () => {
     buildPlatformPromptInputs(bundle, context, {
       platformName: "External Runner",
       availableIntegrationIds,
+      resourceReadTool: "read_resource",
     }),
   );
 
@@ -164,6 +166,7 @@ describe("cross-path prompt parity", () => {
     buildPlatformPromptInputs(bundle, context, {
       platformName: "Appstrate CLI",
       availableIntegrationIds,
+      resourceReadTool: "read_resource",
     }),
   );
 
@@ -182,7 +185,7 @@ describe("cross-path prompt parity", () => {
       expect(prompt).not.toContain("### Skills");
       expect(prompt).not.toContain("Write clear prose");
       expect(prompt).toContain("<name>@fixture/crm</name>");
-      expect(prompt).toContain("<location>.pi/integrations/@fixture/crm/INTEGRATION.md</location>");
+      expect(prompt).toContain("<location>integration://@fixture/crm/INTEGRATION.md</location>");
       expect(prompt).not.toContain("# CRM API");
       expect(prompt).toContain("## User Input");
       expect(prompt).toContain("**query**");

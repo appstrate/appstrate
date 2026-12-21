@@ -164,7 +164,7 @@ An agent manifest splits the version from the configuration. Excerpt of the agen
 - `tools: "*"` (every tool the upstream server advertises) is allowed only when the integration sets `allow_undeclared_tools: true`. Without it, a tool the server lists but the manifest does not declare is unavailable in a space until a person approves its definition there; see [Remote tool approvals](/integrations/remote-tool-approvals).
 - `scopes` adds scopes beyond the inferred ones, and `auth_key` picks one auth when the integration has several.
 
-An integration may ship an `INTEGRATION.md` of usage notes. It is not pasted into the prompt (Preview): the run's integrations are listed there with the file's location, under `.pi/integrations/` in the workspace, and the agent reads it before its first call to that integration's tools.
+An integration may ship an `INTEGRATION.md` of usage notes. It is not pasted into the prompt (Preview): the run's integrations are listed there with the file's `integration://` URI, and the agent reads it with `read_resource` before its first call to that integration's tools.
 
 See [Agents](/features/agents) for the rest of the manifest.
 

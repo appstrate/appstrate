@@ -44,7 +44,7 @@ The run size applies to the sandbox: on Docker, to the memory and CPU of the run
 | Use its terminal and file tools in its own workspace, when it declares `@appstrate/sandbox`                              | Read a credential: they stay in the platform and the sidecar                   |
 | Call the tools of its integrations, `@appstrate/platform` among them                                                     | Reach the platform, or call the sidecar: its token never leaves the platform   |
 | Reach public hosts through its runner's forward proxy, unless the instance's [network policy](#network-policy) closes it | Reach the host network, a private address or another run (Docker, Firecracker) |
-| Write deliverables under `./outputs/`                                                                                    | Keep anything after the run: the sandbox is ephemeral                          |
+| Write the files its code produces under `./outputs/`                                                                     | Keep anything after the run: the sandbox is ephemeral                          |
 
 ## Where each tool runs
 

@@ -50,10 +50,10 @@ When the run starts, uploads are copied into durable files and the stored input 
 
 ## Getting deliverables out
 
-An agent whose run has a workspace produces output files in two ways:
+An agent produces output files in two ways:
 
-- It writes them under **`./outputs/`**. At the end of the run, everything there is published automatically. Files and folders whose name starts with a dot are skipped.
-- It calls the **`publish_file`** [harness tool](/features/tools#harness-tools), present on every platform run that has a workspace, to publish a file immediately and get its `appfile://` URI back, for example to cite it in its output.
+- It calls the **`publish_file`** [harness tool](/features/tools#harness-tools), present on every platform run, to publish a file immediately and get its `appfile://` URI back, for example to cite it in its output. It passes the text of a file it wrote itself (up to 1 MiB) with its name, or, when the run has a workspace, the path of a file there.
+- When the run has a workspace, it writes them under **`./outputs/`**. At the end of the run, everything there is published automatically. Files and folders whose name starts with a dot are skipped.
 
 The platform prompt asks agents to use a concise, descriptive file name, which is the name you see. The run reports what was stored: `file_counts` and an `artifacts` summary that lists any file that could not be saved.
 

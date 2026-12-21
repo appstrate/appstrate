@@ -544,7 +544,7 @@ export function truncateRunAndWaitPayload(
       `(a prefix — not parseable on its own). The complete result is stored on the run` +
       `${runId ? ` (\`${runId}\`)` : ""}: call \`getRun\` to read it, and only if the ` +
       `head does not already answer the question. A deliverable meant for the user ` +
-      `belongs in the run's \`outputs/\` directory, not in this payload.`,
+      `belongs in a file the run publishes, not in this payload.`,
   };
 }
 

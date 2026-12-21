@@ -2009,12 +2009,12 @@ function buildRunAndWaitTool(ctx: McpToolContext, inline: boolean): AppstrateToo
       `${RUN_LAUNCH_WARNING_PHRASE}. If its wait ends first, it ` +
       `returns \`done:false\` with the run \`id\`. ${RUN_AND_WAIT_RESUME_INSTRUCTION} ` +
       "After `done:true`, do NOT call `getRun` to wait; the run is over. " +
-      "File deliverables: every file the run writes under its workspace `outputs/` directory is " +
-      "published as a file when the run ends and returned here as a `resource_link`" +
+      "File deliverables: every file the run publishes, with its `publish_file` tool or, with a " +
+      "workspace, by writing it under `outputs/`, is returned here as a `resource_link`" +
       (inline
         ? " — when the " +
-          "goal is a downloadable file (report, CSV, image…), instruct the run's `prompt` to write it " +
-          "into `outputs/` with a descriptive, task-specific filename that remains understandable " +
+          "goal is a downloadable file (report, CSV, image…), instruct the run's `prompt` to publish " +
+          "it with a descriptive, task-specific filename that remains understandable " +
           `outside this run; never use context-free names such as ${CONTEXT_FREE_FILENAMES_PHRASE}. ` +
           "For several files or an executable package, instruct the run to build a `.zip` or `.afps` " +
           "archive with its normal shell tools, then publish that single archive with " +

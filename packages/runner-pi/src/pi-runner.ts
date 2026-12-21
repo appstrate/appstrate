@@ -252,11 +252,10 @@ export interface PiRunnerOptions {
    */
   outputSchema?: Record<string, unknown>;
   /**
-   * Uploads a workspace file as a durable file of the run. When set, the
-   * runner registers the `publish_file` tool around it, recording a
-   * `file_published` step. Omitted: no `publish_file` tool.
-   * A loop with no workspace ({@link noWorkspace}) takes none: there is no
-   * file to publish.
+   * Stores a file as a durable file of the run. When set, the runner registers
+   * the `publish_file` tool around it, recording a `file_published` step.
+   * Omitted: no `publish_file` tool. A loop with no workspace
+   * ({@link noWorkspace}) takes one without `path`: it publishes text only.
    */
   fileUploader?: FileUploader;
   /** Pi SDK retry on transient 429/5xx. Default `true`; off when an outer layer retries. */
@@ -444,8 +443,8 @@ export class PiRunner {
     if (opts.workspace && (opts.noWorkspace || opts.cwd !== undefined)) {
       throw new Error("PiRunner: `workspace` excludes `noWorkspace` and `cwd`");
     }
-    if (opts.noWorkspace && opts.fileUploader) {
-      throw new Error("PiRunner: a loop with no workspace has no file to publish");
+    if (opts.noWorkspace && opts.fileUploader?.path) {
+      throw new Error("PiRunner: a loop with no workspace has no workspace file to publish");
     }
     this.opts = opts;
   }
@@ -859,7 +858,7 @@ export class PiRunner {
         outputRequired,
         signal,
         prompt,
-        ...(this.opts.workspace ? { readTool: this.opts.workspace.readToolName } : {}),
+        ...(hosted ? { readTool: this.opts.workspace?.readToolName ?? null } : {}),
       });
 
       // Pi SDK's auto-compaction recovery is fire-and-forget: an
@@ -900,10 +899,10 @@ export class PiRunner {
  * The only tools the corrective turn may use.
  *
  * `output` is the point of the turn. The read tool (`read`, or the sandbox's
- * read tool for a workspace reached through a port) is there because the findings may
- * no longer be in context: this platform tells agents a deliverable belongs in
- * the run's `outputs/` directory (`@appstrate/core/run-and-wait-client`), and
- * Pi auto-compaction (on unless `MODEL_COMPACTION_ENABLED=false`, see
+ * read tool for a workspace reached through a port; none for a loop with no
+ * workspace) is there because the findings may no longer be in context: an
+ * agent may build its work in files of its workspace, and Pi auto-compaction
+ * (on unless `MODEL_COMPACTION_ENABLED=false`, see
  * {@link derivePiCompactionSettings}) can summarise the detailed history away
  * before the loop settles — leaving a model whose report is on disk but not in
  * context to fabricate the required fields. Reading recovers work already done
@@ -924,7 +923,7 @@ const outputRepromptInstruction = (readTool: string | null): string =>
   (readTool === null
     ? "Do not call any other tool"
     : `You may use \`${readTool}\` to re-open files you wrote ` +
-      "yourself (your `outputs/` directory) if their contents are no longer in " +
+      "yourself in your workspace if their contents are no longer in " +
       "context; do not call any other tool") +
   ", do not research anything new, and do not reply with plain text.";
 

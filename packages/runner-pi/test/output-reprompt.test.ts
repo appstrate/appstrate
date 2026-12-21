@@ -241,7 +241,7 @@ describe("maybeRepromptForOutput — corrective turn is restricted to `output` +
     const instruction = session.prompts[0] ?? "";
     // Model-facing text must match the tool set it is issued with.
     expect(instruction).toContain("`read`");
-    expect(instruction).toContain("`outputs/`");
+    expect(instruction).toContain("re-open files you wrote yourself in your workspace");
     // The pre-`read` clause, which forbade exactly what the turn now grants.
     expect(instruction).not.toContain("do not call any other tool, and do not reply");
   });

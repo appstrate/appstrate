@@ -51,7 +51,7 @@ import {
   runVolumeName,
 } from "../../../src/services/orchestrator/docker-run-resources.ts";
 import type { LoadedPackage } from "../../../src/types/index.ts";
-import { workspacePublisher } from "../../../src/services/run-loop/workspace-publish.ts";
+import { runFilePublisher } from "../../../src/services/run-loop/run-file-publisher.ts";
 import type { WorkspacePort } from "@appstrate/runner-pi";
 import { abortRun, isHostedRun } from "../../../src/services/run-tracker.ts";
 import { acquireRunSlot, runGateStats } from "../../../src/services/run-loop/run-gate.ts";
@@ -474,14 +474,20 @@ describe("in-process run", () => {
     expect(system).not.toContain("<cwd>");
     expect(system).not.toContain(process.cwd());
     if (Bun.env.HOME) expect(system).not.toContain(Bun.env.HOME);
-    // Only the read tool and no Pi built-in reached the model, describing what it serves.
+    // Only the read tool, publish_file and no Pi built-in reached the model.
     const declared = (
       model.requests[0]!.body as {
-        tools?: Array<{ function: { name: string; description: string } }>;
+        tools?: Array<{
+          function: { name: string; description: string; parameters: Record<string, any> };
+        }>;
       }
     ).tools!;
-    expect(declared.map((t) => t.function.name)).toEqual(["read_resource"]);
-    const described = declared[0]!.function.description;
+    expect(declared.map((t) => t.function.name).sort()).toEqual(["publish_file", "read_resource"]);
+    // With no workspace, publish_file takes text only.
+    const publish = declared.find((t) => t.function.name === "publish_file")!.function;
+    expect(Object.keys(publish.parameters.properties).sort()).toEqual(["content", "name"]);
+    const described = declared.find((t) => t.function.name === "read_resource")!.function
+      .description;
     expect(described).toContain("skill://");
     expect(described).toContain("appstrate://tool-output/");
     expect(described).not.toContain("appfile://");
@@ -494,6 +500,16 @@ describe("in-process run", () => {
     expect(users).toHaveLength(1);
     expect(JSON.stringify(users[0])).not.toContain("## System");
     expect(JSON.stringify(users[0])).toContain("Do the task.");
+    // The task states the run's launch instant, read from its row.
+    const [row] = await db
+      .select({ startedAt: runs.startedAt })
+      .from(runs)
+      .where(eq(runs.id, runId));
+    const launchedAt = row!.startedAt.toISOString().replace(/\.\d{3}Z$/, "Z");
+    expect(JSON.stringify(users[0])).toContain(`This run was launched at ${launchedAt} (UTC).`);
+    const instructions = messages.filter((m) => m.role === "system");
+    expect(JSON.stringify(instructions)).toContain("## System");
+    expect(JSON.stringify(instructions)).not.toContain("This run was launched");
 
     const entries = await runTranscript(runId);
     // The transcript opens on the run's system instructions, then the message that launched it.
@@ -2488,6 +2504,15 @@ describe("a run whose plan holds a local source", () => {
 
     expect((await statusOf(runId))?.status).toBe("success");
     expect(sandbox!.starts[0]!.workspace).toBe(true);
+    // A run with a workspace still reads its documents by URI, and publishes text or a file.
+    const declared = (
+      model.requests[0]!.body as {
+        tools: Array<{ function: { name: string; parameters: Record<string, any> } }>;
+      }
+    ).tools;
+    expect(declared.map((t) => t.function.name)).toContain("read_resource");
+    const publish = declared.find((t) => t.function.name === "publish_file")!.function;
+    expect(Object.keys(publish.parameters.properties).sort()).toEqual(["content", "name", "path"]);
     expect(toolMessage(1)).toContain("Published report.txt");
     const published = await db
       .select({ name: files.name, size: files.size })
@@ -2706,12 +2731,12 @@ describe("the outputs sweep's time bound", () => {
 
   it("keeps what it published and says partial when the bound cuts a read", async () => {
     const run = await seedPendingRun({ status: "running" });
-    const publisher = workspacePublisher(
+    const publisher = runFilePublisher(
       { id: run, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
-      port("answers"),
       new AbortController().signal,
+      port("answers"),
     );
-    const summary = await publisher.sweep(() => {}, 300);
+    const summary = await publisher.sweep!(() => {}, 300);
 
     expect(summary?.status).toBe("partial");
     expect(summary?.published).toBe(1);
@@ -2723,28 +2748,30 @@ describe("the outputs sweep's time bound", () => {
   it("says partial, the listing failed, when outputs/ could not be listed, and nothing when the run's signal ends the sweep", async () => {
     const run = await seedPendingRun({ status: "running" });
     const publisherOf = (p: WorkspacePort, signal: AbortSignal) =>
-      workspacePublisher({ id: run, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, p, signal);
+      runFilePublisher({ id: run, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, signal, p);
 
-    expect(await publisherOf(port("fails"), new AbortController().signal).sweep(() => {})).toEqual({
-      status: "partial",
-      published: 0,
-      failed: [{ name: "outputs/", code: "listing_failed" }],
-    });
+    expect(await publisherOf(port("fails"), new AbortController().signal).sweep!(() => {})).toEqual(
+      {
+        status: "partial",
+        published: 0,
+        failed: [{ name: "outputs/", code: "listing_failed" }],
+      },
+    );
     const cancelled = new AbortController();
-    const sweeping = publisherOf(port("hangs"), cancelled.signal).sweep(() => {});
+    const sweeping = publisherOf(port("hangs"), cancelled.signal).sweep!(() => {});
     cancelled.abort(new Error("cancelled"));
     expect(await sweeping).toBeNull();
   });
 
   it("says partial, the listing cut, when the bound passes before outputs/ is listed", async () => {
     const run = await seedPendingRun({ status: "running" });
-    const publisher = workspacePublisher(
+    const publisher = runFilePublisher(
       { id: run, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
-      port("hangs"),
       new AbortController().signal,
+      port("hangs"),
     );
 
-    expect(await publisher.sweep(() => {}, 100)).toEqual({
+    expect(await publisher.sweep!(() => {}, 100)).toEqual({
       status: "partial",
       published: 0,
       failed: [{ name: "outputs/", code: "listing_truncated" }],
@@ -2779,13 +2806,14 @@ describe("the publish_file uploader's signals", () => {
   });
 
   const publisherOf = (port: WorkspacePort, signal: AbortSignal) =>
-    workspacePublisher({ id: run, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, port, signal);
+    runFilePublisher({ id: run, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, signal, port)
+      .uploader.path!;
   const stored = () => db.select({ name: files.name }).from(files).where(eq(files.runId, run));
 
   it("stops the read when the tool call is aborted, and stores nothing", async () => {
     const { port, reading } = hangingPort();
     const call = new AbortController();
-    const uploading = publisherOf(port, new AbortController().signal).uploader(
+    const uploading = publisherOf(port, new AbortController().signal)(
       "report.md",
       undefined,
       call.signal,
@@ -2800,7 +2828,7 @@ describe("the publish_file uploader's signals", () => {
   it("stops the read when the run's own signal aborts, whatever the call's", async () => {
     const { port, reading } = hangingPort();
     const cancelled = new AbortController();
-    const uploading = publisherOf(port, cancelled.signal).uploader("report.md");
+    const uploading = publisherOf(port, cancelled.signal)("report.md");
     await reading;
     cancelled.abort(new Error("run cancelled"));
 
@@ -2819,9 +2847,60 @@ describe("the publish_file uploader's signals", () => {
     };
 
     await expect(
-      publisherOf(port, new AbortController().signal).uploader("report.md", undefined, call.signal),
+      publisherOf(port, new AbortController().signal)("report.md", undefined, call.signal),
     ).rejects.toThrow("session stopped");
     expect(await stored()).toEqual([]);
+  });
+});
+
+describe("the publish_file uploader without a workspace", () => {
+  let run: string;
+
+  beforeEach(async () => {
+    run = await seedPendingRun({ status: "running" });
+  });
+
+  const uploader = () =>
+    runFilePublisher(
+      { id: run, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+      new AbortController().signal,
+      null,
+    );
+
+  it("takes text only and sweeps nothing", () => {
+    const publisher = uploader();
+    expect(publisher.uploader.path).toBeUndefined();
+    expect(publisher.sweep).toBeNull();
+  });
+
+  it("stores the text as an agent output of the run, typed from its name, and audits it", async () => {
+    const doc = await uploader().uploader.content("# Ventes\n", "rapport-ventes.md");
+    expect(doc).toMatchObject({ name: "rapport-ventes.md", size: 9 });
+    expect(doc.uri).toBe(`appfile://${doc.id}`);
+    const [row] = await db
+      .select({ purpose: files.purpose, mime: files.mime, runId: files.runId })
+      .from(files)
+      .where(eq(files.id, doc.id));
+    expect(row).toEqual({ purpose: "agent_output", mime: "text/markdown", runId: run });
+    const audited = await db
+      .select({ action: auditEvents.action })
+      .from(auditEvents)
+      .where(eq(auditEvents.resourceId, doc.id));
+    expect(audited).toContainEqual({ action: "file.published" });
+  });
+
+  it("stores two files for one name published twice", async () => {
+    const { uploader: up } = uploader();
+    const first = await up.content("v1", "notes.txt");
+    const second = await up.content("v2", "notes.txt");
+    expect(second.id).not.toBe(first.id);
+    const stored = await db.select({ name: files.name }).from(files).where(eq(files.runId, run));
+    expect(stored).toEqual([{ name: "notes.txt" }, { name: "notes.txt" }]);
+  });
+
+  it("refuses a run that is no longer running", async () => {
+    await db.update(runs).set({ status: "success" }).where(eq(runs.id, run));
+    await expect(uploader().uploader.content("x", "a.txt")).rejects.toThrow("not running");
   });
 });
 

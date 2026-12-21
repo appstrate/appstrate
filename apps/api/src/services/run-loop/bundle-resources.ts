@@ -2,15 +2,16 @@
 // Copyright 2026 Appstrate
 
 /**
- * What a run without a sandbox reads by URI through `read_resource`, and nothing else:
+ * What a run reads by URI through `read_resource`, and nothing else:
  *
- * - `appstrate://tool-output/…`: a large tool result kept for THIS run (another run's link
- *   resolves to nothing, the store being keyed by owner);
  * - `skill://…` and `integration://…`: documents of the run's frozen bundle, never the
  *   space's current skills;
- * - `appstrate://run-input/…`: a file the run was launched with, read from the copy the launch
- *   streamed into the run's workspace storage, as a container run reads it from `./files/`.
- *   The launch authorised each file against the launcher's access; the run reads only its copy.
+ * - `appstrate://tool-output/…`: a large tool result kept for THIS run (another run's link
+ *   resolves to nothing, the store being keyed by owner);
+ * - without a sandbox, `appstrate://run-input/…`: a file the run was launched with, read from
+ *   the copy the launch streamed into the run's workspace storage, as a run with a sandbox reads
+ *   it from `./files/`. The launch authorised each file against the launcher's access; the run
+ *   reads only its copy.
  *
  * Nothing here touches the host's file system.
  */
@@ -39,7 +40,7 @@ interface ResourceText {
 interface RunResources {
   runId: string;
   bundle: Bundle;
-  /** The run's input files, in its workspace storage (`plan.files`). */
+  /** The input files it reads by URI: `plan.files` without a sandbox, none with one. */
   files: readonly FileReference[];
 }
 
@@ -52,9 +53,9 @@ const runInputUri = (file: FileReference) =>
 const isReadable = (file: FileReference) =>
   isTextShapedMime(normalizeMime(file.type)) && file.size <= MAX_SOURCE_BYTES;
 
-/** The run's input files as the prompt lists them: by URI, or as unreadable here. */
-export function listRunInputFiles(resources: RunResources): PromptViewUpload[] {
-  return resources.files.map((file) => ({
+/** A run's input files as the prompt lists them: by URI, or as unreadable here. */
+export function listRunInputFiles(files: readonly FileReference[]): PromptViewUpload[] {
+  return files.map((file) => ({
     name: file.name,
     path: runInputUri(file),
     size: file.size,

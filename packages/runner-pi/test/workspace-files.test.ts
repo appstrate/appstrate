@@ -80,7 +80,7 @@ function recordingPublish(): PublishFileBytes & {
 }
 
 describe("placeRunFiles", () => {
-  it("places the bundle's members where the local materialiser does, and the input files under files/", async () => {
+  it("places the bundle's skills where the local materialiser does, no integration, and the input files under files/", async () => {
     const bundle = runBundle();
     const port = memoryWorkspace();
     await placeRunFiles(port, {
@@ -98,8 +98,7 @@ describe("placeRunFiles", () => {
     }
     expect(port.text(".pi/skills/@acme/writer/SKILL.md")).toContain("name: writer");
     expect(port.text(".pi/skills/@acme/writer/refs/style.md")).toBe("style");
-    expect(port.text(".pi/integrations/@acme/gmail/INTEGRATION.md")).toBe("# Gmail");
-    expect(port.files.has(".pi/integrations/@acme/gmail/server/index.js")).toBe(false);
+    expect([...port.files.keys()].some((p) => p.startsWith(".pi/integrations/"))).toBe(false);
     expect(port.text("files/report.pdf")).toBe("pdf");
   });
 

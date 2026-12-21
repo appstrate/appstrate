@@ -5,7 +5,7 @@
  * Harness tools — the two tools {@link PiRunner} itself offers the model, as
  * Pi extensions: `output` ({@link buildOutputExtension}), registered when the
  * agent declares an `output.schema`, and `publish_file`
- * ({@link buildPublishFileExtension}), registered around an injected HTTP
+ * ({@link buildPublishFileExtension}), registered around an injected
  * uploader.
  *
  * Delivery: the runner passes each extension an `emit` function that records
@@ -17,6 +17,7 @@
  */
 
 import { asJSONSchemaObject } from "@appstrate/core/form";
+import { getErrorMessage } from "@appstrate/core/errors";
 import { compileCached } from "@appstrate/core/schema-validation";
 import type { RunAndWaitFile } from "@appstrate/core/run-and-wait-client";
 import { unsafeSchema, type ExtensionAPI, type ExtensionFactory } from "./pi-sdk.ts";
@@ -158,69 +159,119 @@ export function filePublishedStep(file: PublishedFile): TranscriptStepEntry {
   });
 }
 
-/**
- * Uploads a workspace file to the platform and returns its durable file
- * metadata. Injected into {@link buildPublishFileExtension} by the host (which
- * holds the run's HMAC sink signer). `signal` is the tool call's: once it
- * aborts, the upload stops reading and storing.
- */
-export type FileUploader = (
-  path: string,
-  name?: string,
-  signal?: AbortSignal,
-) => Promise<PublishedFile>;
+/** Largest `content` `publish_file` takes, counted in UTF-8 bytes: binary content needs code. */
+export const PUBLISH_FILE_CONTENT_MAX_BYTES = 1024 * 1024;
 
 /**
- * Build the `publish_file` Pi extension around an injected
- * {@link FileUploader}: the call performs the upload, then records its
- * `file_published` step. An upload failure
- * (cap / quota / HTTP) refuses the call with a clear message the agent can
- * react to.
+ * Stores a file of the run on the platform and returns its durable metadata. Injected into
+ * {@link buildPublishFileExtension} by the host. `signal` is the tool call's: once it aborts,
+ * the upload stops reading and storing.
+ */
+export interface FileUploader {
+  /** Text the model wrote, stored under `name`, which gives its media type. */
+  content(text: string, name: string, signal?: AbortSignal): Promise<PublishedFile>;
+  /** A file of the run's workspace; absent when the run has none. */
+  path?(path: string, name?: string, signal?: AbortSignal): Promise<PublishedFile>;
+}
+
+const NAME_DESCRIPTION =
+  "The file's name, in kebab-case, whose extension gives its media type (for example " +
+  "`analyse-concurrents-restaurants-lyon.md`).";
+
+/**
+ * Build the `publish_file` Pi extension around an injected {@link FileUploader}: the call
+ * stores the file, then records its `file_published` step. The source is `content` + `name`,
+ * or, when the uploader reads a workspace, a workspace `path`: exactly one of the two, which
+ * the declared schema cannot state to every provider, so the call checks it. A refused or
+ * failed upload (cap, quota, HTTP) refuses the call with a message the agent can react to.
  */
 export function buildPublishFileExtension(uploader: FileUploader, emit: Emit): ExtensionFactory {
+  const readsWorkspace = uploader.path !== undefined;
   return harnessToolExtension(
     {
       name: "publish_file",
       description:
-        "Publish a workspace file (an HTML report, a CSV, a PDF, an image, source code — " +
-        "anything on disk) as a durable file attached to this run, right now: the file appears " +
-        "while the run is still going and the call returns its stable `appfile://` URI. Use it " +
-        "whenever you need to reference, " +
-        "link or send the file within this same run — cite the URI in your output, hand it to " +
-        "another tool — or to see an upload failure in time to react. Files written under " +
-        "`./outputs/` are published automatically at the end of the run, which is enough for a " +
-        "plain end-of-run deliverable, but that happens after you are done: you never get their " +
-        "URIs.",
+        "Publish a file as a durable file attached to this run, right now: the file appears " +
+        "while the run is still going and the call returns its stable `appfile://` URI. Pass " +
+        "`content` and `name` for a file you write yourself (a report, a CSV, source code: any " +
+        `UTF-8 text, at most ${PUBLISH_FILE_CONTENT_MAX_BYTES / (1024 * 1024)} MiB).` +
+        (readsWorkspace
+          ? " Pass `path` instead for a file of your workspace (an HTML report, a PDF, an " +
+            "image, an archive: anything on disk). Files written under `./outputs/` are " +
+            "published automatically at the end of the run, which is enough for a plain " +
+            "end-of-run deliverable, but that happens after you are done: you never get their " +
+            "URIs."
+          : "") +
+        " Publishing the same name again adds another file; it does not replace the first.",
       inputSchema: {
         type: "object",
         additionalProperties: false,
-        required: ["path"],
+        ...(readsWorkspace ? {} : { required: ["content", "name"] }),
         properties: {
-          path: {
+          ...(readsWorkspace
+            ? {
+                path: {
+                  type: "string",
+                  description:
+                    "A file of your workspace, relative to its root. Exclusive with `content`.",
+                },
+              }
+            : {}),
+          content: {
             type: "string",
-            description: "Path to the file to publish, relative to the workspace root.",
+            description:
+              "The file's text." + (readsWorkspace ? " Exclusive with `path`; needs `name`." : ""),
           },
           name: {
             type: "string",
-            description: "Optional display name for the file (defaults to the file name on disk).",
+            description:
+              NAME_DESCRIPTION +
+              (readsWorkspace
+                ? " Required with `content`; with `path`, the file's own name by default."
+                : ""),
           },
         },
       },
       // Only the declared arguments are read; any other key is ignored.
-      call: async ({ path, name }, signal) => {
-        if (typeof path !== "string" || path.length === 0) {
-          throw new Error("publish_file requires a non-empty `path`.");
+      call: async ({ path, content, name }, signal) => {
+        const named = typeof name === "string" && name.length > 0 ? name : undefined;
+        const hasPath = readsWorkspace && path !== undefined;
+        if (hasPath === (content !== undefined)) {
+          throw new Error(
+            readsWorkspace
+              ? "publish_file takes exactly one of `path` and `content`."
+              : "publish_file requires `content`.",
+          );
         }
         let file: PublishedFile;
-        try {
-          file = await uploader(
-            path,
-            typeof name === "string" && name.length > 0 ? name : undefined,
-            signal,
-          );
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          throw new Error(`Failed to publish '${path}': ${message}`, { cause: err });
+        if (hasPath) {
+          if (typeof path !== "string" || path.length === 0) {
+            throw new Error("publish_file requires a non-empty `path`.");
+          }
+          try {
+            file = await uploader.path!(path, named, signal);
+          } catch (err) {
+            throw new Error(`Failed to publish '${path}': ${getErrorMessage(err)}`, { cause: err });
+          }
+        } else {
+          if (typeof content !== "string") throw new Error("`content` must be a string.");
+          if (!named) throw new Error("publish_file requires a non-empty `name` with `content`.");
+          const bytes = new TextEncoder().encode(content).byteLength;
+          if (bytes > PUBLISH_FILE_CONTENT_MAX_BYTES) {
+            throw new Error(
+              `\`content\` is ${bytes} bytes, over the ${PUBLISH_FILE_CONTENT_MAX_BYTES}-byte cap: ` +
+                (readsWorkspace
+                  ? "write the file in your workspace and publish it by `path`."
+                  : "publish a shorter file, or split it in several."),
+            );
+          }
+          try {
+            file = await uploader.content(content, named, signal);
+          } catch (err) {
+            throw new Error(`Failed to publish '${named}': ${getErrorMessage(err)}`, {
+              cause: err,
+            });
+          }
         }
         return { step: filePublishedStep(file), reply: `Published ${file.name} → ${file.uri}` };
       },

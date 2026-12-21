@@ -4,9 +4,9 @@
 /**
  * The run's files in its workspace, whatever holds the workspace:
  *
- * - in: the bundle's skills and integration docs (`.pi/skills/<id>/…`,
- *   `.pi/integrations/<id>/…`) and the run's input files (`files/<name>`),
- *   placed by {@link placeRunFiles} through a {@link WorkspacePort};
+ * - in: the bundle's skills (`.pi/skills/<id>/…`) and the run's input files
+ *   (`files/<name>`), placed by {@link placeRunFiles} through a
+ *   {@link WorkspacePort};
  * - out: the files under `outputs/`, published at the end of the run by
  *   {@link sweepOutputs} (one rule, two sources: a directory of this machine,
  *   a port for a sandbox), and the `publish_file`
@@ -58,7 +58,7 @@ export interface RunInputFile {
 
 /**
  * Put the run's files in its workspace through `port`, where a local
- * workspace holds them: the bundle's skill and integration members
+ * workspace holds them: the bundle's skill members
  * ({@link bundleWorkspaceMembers}) and the input files ({@link inputFilePath}).
  * One file at a time: input sets are small and a file may be large.
  */

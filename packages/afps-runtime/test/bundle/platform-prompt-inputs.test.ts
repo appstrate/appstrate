@@ -219,9 +219,9 @@ describe("integrationsFromBundle", () => {
       {
         id: "@appstrate/vapi",
         description: "Voice calls",
-        location: ".pi/integrations/@appstrate/vapi/INTEGRATION.md",
+        location: "integration://@appstrate/vapi/INTEGRATION.md",
       },
-      { id: "@appstrate/gmail", location: ".pi/integrations/@appstrate/gmail/INTEGRATION.md" },
+      { id: "@appstrate/gmail", location: "integration://@appstrate/gmail/INTEGRATION.md" },
     ]);
   });
 
@@ -240,7 +240,7 @@ describe("integrationsFromBundle", () => {
     );
     expect(integrationsFromBundle(bundle)).toEqual([
       { id: "@appstrate/vapi" },
-      { id: "@appstrate/gmail", location: ".pi/integrations/@appstrate/gmail/INTEGRATION.md" },
+      { id: "@appstrate/gmail", location: "integration://@appstrate/gmail/INTEGRATION.md" },
     ]);
   });
 
@@ -276,10 +276,13 @@ describe("buildPlatformPromptInputs integrations", () => {
       unavailableIntegrations: [{ id: "@appstrate/gmail", reason: "it is switched off" }],
     });
     expect(inputs.integrations).toEqual([
-      { id: "@appstrate/vapi", location: ".pi/integrations/@appstrate/vapi/INTEGRATION.md" },
+      { id: "@appstrate/vapi", location: "integration://@appstrate/vapi/INTEGRATION.md" },
     ]);
     expect("availableIntegrationIds" in inputs).toBe(false);
-    const prompt = renderPlatformPrompt(inputs).systemPrompt;
+    const prompt = renderPlatformPrompt({
+      ...inputs,
+      resourceReadTool: "read_resource",
+    }).systemPrompt;
     expect(prompt).toContain("<name>@appstrate/vapi</name>");
     expect(prompt).not.toContain("<name>@appstrate/gmail</name>");
     expect(prompt).toContain("- **@appstrate/gmail**: it is switched off");
@@ -299,12 +302,13 @@ describe("buildPlatformPromptInputs integrations", () => {
       integration("@appstrate/vapi@1.0.0", {}, { "INTEGRATION.md": doc }),
     );
     const prompt = renderPlatformPrompt(
-      buildPlatformPromptInputs(big, ctx(), { availableIntegrationIds: ["@appstrate/vapi"] }),
+      buildPlatformPromptInputs(big, ctx(), {
+        availableIntegrationIds: ["@appstrate/vapi"],
+        resourceReadTool: "read_resource",
+      }),
     ).systemPrompt;
     expect(prompt).not.toContain(marker);
-    expect(prompt).toContain(
-      "<location>.pi/integrations/@appstrate/vapi/INTEGRATION.md</location>",
-    );
+    expect(prompt).toContain("<location>integration://@appstrate/vapi/INTEGRATION.md</location>");
     expect(prompt.length).toBeLessThan(20 * 1024);
   });
 });

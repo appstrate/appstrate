@@ -68,7 +68,7 @@ const uploads = [
 ];
 
 /** The run's whole model input: the system prompt, then the task. */
-function render(noSandboxReadTool?: string): string {
+function render(hostedWorkspace?: "none"): string {
   const { systemPrompt, task } = renderPlatformPrompt(
     buildPlatformPromptInputs(
       bundle,
@@ -80,9 +80,10 @@ function render(noSandboxReadTool?: string): string {
         workspaceTmpfsSizeMb: 512,
         agentResources: { memoryMb: 1024, cpu: 1, semantics: "limits" },
         deliverables: true,
+        resourceReadTool: "read_resource",
         uploads,
         availableIntegrationIds: ["@acme/docs"],
-        ...(noSandboxReadTool ? { noSandboxReadTool } : {}),
+        ...(hostedWorkspace ? { hostedWorkspace } : {}),
       },
     ),
   );
@@ -90,9 +91,9 @@ function render(noSandboxReadTool?: string): string {
 }
 
 describe("platform prompt without a sandbox", () => {
-  const prompt = render("read_resource");
+  const prompt = render("none");
 
-  it("says nothing of a container, workspace, disk, compute, shell or deliverables", () => {
+  it("says nothing of a container, workspace, disk, compute, shell or `./outputs/`", () => {
     for (const absent of [
       "container",
       "Workspace",
@@ -100,8 +101,7 @@ describe("platform prompt without a sandbox", () => {
       "Compute",
       "Python",
       "curl",
-      "./outputs/",
-      "Deliverables",
+      "outputs/",
       "filesystem",
       "working directory",
       ".pi/",
@@ -109,6 +109,11 @@ describe("platform prompt without a sandbox", () => {
       expect(prompt).not.toContain(absent);
     }
     expect(prompt).toContain("You have 120 seconds to complete this task.");
+  });
+
+  it("publishes what the agent writes with `publish_file`", () => {
+    expect(prompt).toContain("## Deliverables");
+    expect(prompt).toContain("with the `publish_file` tool, passing its content.");
   });
 
   it("lists the skills and the integration doc by URI, read with the named tool", () => {
@@ -133,15 +138,15 @@ describe("platform prompt without a sandbox", () => {
   });
 });
 
-describe("platform prompt in a sandbox", () => {
+describe("platform prompt of a loop in its own workspace", () => {
   const prompt = render();
 
-  it("keeps the sandbox wording, lists no skills and points at workspace paths", () => {
+  it("keeps the container wording, lists no skills and reads integration docs by URI", () => {
     expect(prompt).toContain("inside an isolated, ephemeral container");
     expect(prompt).toContain("## Deliverables");
     expect(prompt).not.toContain("<available_skills>");
-    expect(prompt).toContain("<location>.pi/integrations/@acme/docs/INTEGRATION.md</location>");
-    expect(prompt).not.toContain("read_resource");
+    expect(prompt).toContain("<location>integration://@acme/docs/INTEGRATION.md</location>");
+    expect(prompt).not.toContain(".pi/");
   });
 });
 

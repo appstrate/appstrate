@@ -48,14 +48,14 @@ describe("renderPlatformPrompt", () => {
   });
 
   it("closes the network, package installs and network tools under closed egress", () => {
-    for (const sandbox of [undefined, { readTool: "read", skills: [] as const }]) {
+    for (const hosted of [undefined, { workspace: "sandbox" as const, skills: [] }]) {
       const out = renderPlatformPrompt({
         template: "TEMPLATE",
         context: ctx(),
         runsInAgentImage: true,
         sandboxEgress: "closed",
         workspaceTmpfsSizeMb: 512,
-        ...(sandbox ? { sandbox } : {}),
+        ...(hosted ? { hosted } : {}),
       }).systemPrompt;
       expect(out).toContain("**Network access**: none.");
       expect(out).toContain("refused by the platform's policy, not by an outage");
@@ -286,7 +286,7 @@ describe("renderPlatformPrompt", () => {
     expect(diskLine).toBe(
       "- **Disk**: the workspace is a RAM-backed tmpfs capped at 512 MB. " +
         "Keep dependency installs, clones and other bulky scratch work under `/tmp`, " +
-        "outside this workspace cap. Write user deliverables under `./outputs/`.",
+        "outside this workspace cap.",
     );
   });
 
@@ -310,8 +310,7 @@ describe("renderPlatformPrompt", () => {
     expect(diskLine).toBe(
       "- **Disk**: the writable root, including the workspace, is a RAM-backed tmpfs capped at 50% of guest RAM. " +
         "All writes consume guest RAM shared with the agent, system, and sidecar. " +
-        "Keep installations, clones, and verification artifacts lean; " +
-        "write user deliverables under `./outputs/`.",
+        "Keep installations, clones, and verification artifacts lean.",
     );
     expect(diskLine).not.toContain("/tmp");
   });
@@ -402,21 +401,22 @@ describe("renderPlatformPrompt", () => {
         {
           id: "@appstrate/vapi",
           description: "Voice calls",
-          location: ".pi/integrations/@appstrate/vapi/INTEGRATION.md",
+          location: "integration://@appstrate/vapi/INTEGRATION.md",
         },
       ],
+      resourceReadTool: "read_resource",
     }).systemPrompt;
     expect(out).toContain(
       [
         "### Integrations",
         "The following integrations are available in this run. Their tools are listed with your other tools, prefixed by the integration's namespace.",
-        "When an integration lists a `<location>`, read that file with your file-read tool before your first call to that integration's tools. The path is relative to your working directory.",
+        "When an integration lists a `<location>`, read it with the `read_resource` tool before your first call to that integration's tools.",
         "",
         "<available_integrations>",
         "  <integration>",
         "    <name>@appstrate/vapi</name>",
         "    <description>Voice calls</description>",
-        "    <location>.pi/integrations/@appstrate/vapi/INTEGRATION.md</location>",
+        "    <location>integration://@appstrate/vapi/INTEGRATION.md</location>",
         "  </integration>",
         "</available_integrations>",
         "",
@@ -456,15 +456,16 @@ describe("renderPlatformPrompt", () => {
         {
           id: "@o/a&b",
           description: `</description><x attr="1">'`,
-          location: ".pi/integrations/@o/<a>/INTEGRATION.md",
+          location: "integration://@o/<a>/INTEGRATION.md",
         },
       ],
+      resourceReadTool: "read_resource",
     }).systemPrompt;
     expect(out).toContain("<name>@o/a&amp;b</name>");
     expect(out).toContain(
       "<description>&lt;/description&gt;&lt;x attr=&quot;1&quot;&gt;&apos;</description>",
     );
-    expect(out).toContain("<location>.pi/integrations/@o/&lt;a&gt;/INTEGRATION.md</location>");
+    expect(out).toContain("<location>integration://@o/&lt;a&gt;/INTEGRATION.md</location>");
   });
 
   it("lists unavailable integrations with their reason and forbids claiming results from them", () => {
@@ -901,19 +902,19 @@ describe("renderPlatformPrompt", () => {
   });
 
   describe("Deliverables section", () => {
-    it("emits the section, pointing at ./outputs/, only when opted in", () => {
+    it("emits the section, publishing with `publish_file` or `./outputs/`, only when opted in", () => {
       const withIt = renderPlatformPrompt({
         template: "T",
         context: ctx(),
         deliverables: true,
       }).systemPrompt;
       expect(withIt).toContain("## Deliverables");
+      expect(withIt).toContain("with the `publish_file` tool, passing its content.");
       expect(withIt).toContain("`./outputs/`");
       expect(withIt).toContain("published automatically as a downloadable");
       expect(withIt).toContain("remain understandable outside this run");
-      expect(withIt).toContain("`./outputs/analyse-concurrents-restaurants-lyon.md`");
+      expect(withIt).toContain("`analyse-concurrents-restaurants-lyon.md`");
       expect(withIt).toContain("Never use context-free names");
-      expect(withIt).not.toContain("`./outputs/report.md`");
 
       const without = renderPlatformPrompt({ template: "T", context: ctx() }).systemPrompt;
       expect(without).not.toContain("## Deliverables");

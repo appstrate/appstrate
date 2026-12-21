@@ -7,11 +7,12 @@
  *
  * The model reaches nothing of the host: no Pi built-in tool, no skill directory, no file it
  * could write. Its tools are its integrations' (in-process tool sources), `read_resource` over
- * the run's own documents (`run-loop/bundle-resources.ts`) when it has no sandbox to read them
- * in, and `output` when the agent declares an output schema. A run with a local integration gets
- * a sandbox from the instance's sandbox backend (`run-loop/sandbox-session.ts`), started with
- * its tool sources and stopped when the loop ends, whatever the ending: its local tools run
- * there, and its workspace, when it has one, is reached through the sandbox's gateway.
+ * the run's own documents (`run-loop/bundle-resources.ts`), `publish_file`
+ * (`run-loop/run-file-publisher.ts`) and `output` when the agent declares an output schema. A
+ * run with a local integration gets a sandbox from the instance's sandbox backend
+ * (`run-loop/sandbox-session.ts`), started with its tool sources and stopped when the loop ends,
+ * whatever the ending: its local tools run there, and its workspace, when it has one, is reached
+ * through the sandbox's gateway.
  */
 
 import { and, eq } from "drizzle-orm";
@@ -45,7 +46,6 @@ import {
 } from "@appstrate/runner-pi/model-binding";
 import { createLargeResultStore, type LargeResultOwner } from "@appstrate/runner-pi/large-result";
 import {
-  READ_RESOURCE_TOOL,
   largeResultFinisher,
   readResourceToolFactory,
 } from "@appstrate/runner-pi/read-resource-tool";
@@ -68,11 +68,7 @@ import {
   type RunToolHost,
   type RunToolSources,
 } from "../run-loop/tool-sources/index.ts";
-import {
-  createRunResourceResolver,
-  describeRunResources,
-  listRunInputFiles,
-} from "../run-loop/bundle-resources.ts";
+import { createRunResourceResolver, describeRunResources } from "../run-loop/bundle-resources.ts";
 import { buildPlatformPrompt } from "./prompt-builder.ts";
 import { IN_PROCESS_PLATFORM_ORIGIN, inProcessRunTransport } from "./run-transport.ts";
 import { LLM_FIRST_RESPONSE_TIMEOUT_MS, LLM_STREAM_IDLE_TIMEOUT_MS } from "../llm-proxy/helpers.ts";
@@ -88,7 +84,7 @@ import {
   type SandboxSession,
 } from "../run-loop/sandbox-session.ts";
 import { downloadRunFileStream } from "../run-workspace-storage.ts";
-import { workspacePublisher, type WorkspacePublisher } from "../run-loop/workspace-publish.ts";
+import { runFilePublisher, type RunFilePublisher } from "../run-loop/run-file-publisher.ts";
 import { providesWorkspace } from "@appstrate/core/integration";
 import { assertOauthRunNotAliased, resolveCredentialDelivery } from "./subscription-run-policy.ts";
 import type { AppstrateRunPlan } from "./types.ts";
@@ -233,6 +229,7 @@ interface InProcessRunInput {
 }
 
 interface RunHostRow {
+  startedAt: Date;
   packageId: string | null;
   versionRef: string;
   userId: string | null;
@@ -243,9 +240,13 @@ interface RunHostRow {
   resolvedIntegrationVersions: RunToolHost["resolvedIntegrationVersions"];
 }
 
-async function loadRunHost(input: InProcessRunInput): Promise<RunToolHost | null> {
+/** What the run's integrations act for (null without a package), and when it was launched. */
+async function loadRunHost(
+  input: InProcessRunInput,
+): Promise<{ host: RunToolHost | null; startedAt: Date | undefined }> {
   const [row] = (await db
     .select({
+      startedAt: runs.startedAt,
       packageId: runs.packageId,
       versionRef: runs.versionRef,
       userId: runs.userId,
@@ -257,8 +258,8 @@ async function loadRunHost(input: InProcessRunInput): Promise<RunToolHost | null
     })
     .from(runs)
     .where(and(eq(runs.id, input.runId), eq(runs.orgId, input.orgId)))) as RunHostRow[];
-  if (!row?.packageId) return null;
-  return {
+  if (!row?.packageId) return { host: null, startedAt: row?.startedAt };
+  const host: RunToolHost = {
     id: input.runId,
     orgId: input.orgId,
     spaceId: input.spaceId,
@@ -273,6 +274,7 @@ async function loadRunHost(input: InProcessRunInput): Promise<RunToolHost | null
     resolvedConnections: row.resolvedConnections,
     resolvedIntegrationVersions: row.resolvedIntegrationVersions,
   };
+  return { host, startedAt: row.startedAt };
 }
 
 /**
@@ -422,8 +424,8 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
   let sandbox: { opening: Promise<SandboxSession>; backend: SandboxBackend } | undefined;
   // The run's sandbox once it has opened: a sandbox still starting has served no call.
   let openedSandbox: SandboxSession | undefined;
-  // The run's published files, when its sandbox gives it a workspace.
-  let publisher: WorkspacePublisher | undefined;
+  // The run's published files.
+  let publisher: RunFilePublisher | undefined;
   let safetyNet: ReturnType<typeof setTimeout> | undefined;
   let live: TranscriptLiveHost | undefined;
   let ordered: OrderedRunSink | undefined;
@@ -497,7 +499,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
             }
           }
           if (loop.signal.aborted) return;
-          const artifacts = publisher
+          const artifacts = publisher?.sweep
             ? await publisher.sweep((step) => opened.handle(transcriptEntryEvent(runId, step)))
             : null;
           // Bounded, and it never rejects: a failed drain does not hold the terminal back.
@@ -520,7 +522,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     );
 
     const specs = plan.integrations ?? [];
-    const host = await loadRunHost(input);
+    const { host, startedAt } = await loadRunHost(input);
     if (!host && specs.length > 0) {
       throw new Error(`Run ${runId} has no row its integrations could act for`);
     }
@@ -544,8 +546,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
             () => sandbox?.opening ?? Promise.reject(new Error("The run's sandbox did not start")),
           )
         : null;
-    if (workspace)
-      publisher = workspacePublisher({ id: runId, orgId, spaceId }, workspace, loop.signal);
+    publisher = runFilePublisher({ id: runId, orgId, spaceId }, loop.signal, workspace);
     const sourcesStart = Date.now();
     const openedSources =
       host && specs.length > 0
@@ -587,8 +588,8 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
                         : {}),
                     }).then(async (session) => {
                       if (!session.workspace) return session;
-                      // The skills, integration docs and input files, where scripts and the read
-                      // tool find them, before anything of the run reaches the sandbox.
+                      // The skills and input files, where scripts and the sandbox's tools find
+                      // them, before anything of the run reaches the sandbox.
                       try {
                         await placeRunFiles(
                           session.workspace,
@@ -620,7 +621,8 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     // Stopped while its tool sources opened: no prompt is built, no model bound.
     if (loop.signal.aborted) return ended();
 
-    // The sandbox's read tool the agent selected, when its integration gives the run a workspace.
+    // The sandbox's read tool the agent selected, when its integration gives the run a workspace:
+    // the missing-`output` re-prompt offers it.
     const readToolName = workspace
       ? (openedSources?.announced.find(
           ({ integrationId, definition }) =>
@@ -628,15 +630,9 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
             readToolIntegration(definition.descriptor)?.tool === SANDBOX_READ_TOOL,
         )?.definition.descriptor.name ?? null)
       : null;
-    const resources = { runId, bundle: plan.bundle, files: plan.files ?? [] };
-    // Only which tool reads the run's documents: the prompt reads the sandbox off the plan.
-    const { systemPrompt, task } = buildPlatformPrompt(
-      input.context,
-      plan,
-      readToolName
-        ? { sandboxReadTool: readToolName }
-        : { readTool: READ_RESOURCE_TOOL, uploads: listRunInputFiles(resources) },
-    );
+    // A run with a workspace has its input files there, not by URI.
+    const resources = { runId, bundle: plan.bundle, files: workspace ? [] : (plan.files ?? []) };
+    const { systemPrompt, task } = buildPlatformPrompt(input.context, plan, startedAt);
     const bound = await bindModel(input, deps, fail);
     const outputSchema = readDeclaredOutputSchema(
       plan.bundle.packages.get(plan.bundle.root)?.manifest,
@@ -648,21 +644,15 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       ...(plan.llmConfig.contextWindow == null ? { contextWindowAssumed: true as const } : {}),
       systemPrompt,
       task,
-      ...(workspace && publisher
-        ? { workspace: { port: workspace, readToolName }, fileUploader: publisher.uploader }
-        : { noWorkspace: true }),
+      ...(workspace ? { workspace: { port: workspace, readToolName } } : { noWorkspace: true }),
+      fileUploader: publisher.uploader,
       transport: PLATFORM_MODEL_TRANSPORT,
       extensionFactories: [
         ...(openedSources?.factories ?? []),
-        // The run's documents by URI, unless the prompt points at the sandbox's read tool.
-        ...(readToolName
-          ? []
-          : [
-              readResourceToolFactory({
-                description: describeRunResources(resources),
-                resolve: createRunResourceResolver(resources, largeResults, owner),
-              }),
-            ]),
+        readResourceToolFactory({
+          description: describeRunResources(resources),
+          resolve: createRunResourceResolver(resources, largeResults, owner),
+        }),
         ...bound.extensions,
       ],
       modelRequests: bound.modelRequests,

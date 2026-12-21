@@ -29,7 +29,7 @@ Both frontmatter fields are required on every path that writes a skill (editor, 
 
 Save the file without a byte-order mark. The frontmatter is parsed as YAML, so anything YAML rejects is rejected too (for example `description: a: b`).
 
-Other files in the folder (reference documents, scripts, templates) travel with the skill. At run time the whole folder is written to the agent's workspace under `.pi/skills/<package id>/`, and the agent reads what it needs with its file and shell tools.
+Other files in the folder (reference documents, scripts, templates) travel with the skill. At run time the agent reads them with `read_resource`, by the skill's `skill://` URI. When the run has a workspace, the whole folder is also written there under `.pi/skills/<package id>/`, where the agent runs the skill's scripts.
 
 ## Package form
 
@@ -103,7 +103,7 @@ Skills are attached in the agent manifest and nowhere else. Excerpt of the agent
 }
 ```
 
-At launch, each range resolves to a published version. Its files are placed in the run's workspace when it has one, and otherwise read by the model with `read_resource`. The prompt announces the available skills to the model with the `description` of each `SKILL.md`. To test an unpublished skill without republishing the agent, launch with `dependency_overrides: { "@acme/ticket-tone": "draft" }`, which needs write access to that skill. See [Runs](/features/runs).
+At launch, each range resolves to a published version. The model reads its files with `read_resource`, and they are also placed in the run's workspace when it has one. The prompt announces the available skills to the model with the `description` of each `SKILL.md`. To test an unpublished skill without republishing the agent, launch with `dependency_overrides: { "@acme/ticket-tone": "draft" }`, which needs write access to that skill. See [Runs](/features/runs).
 
 ## Skills in the chat assistant
 
