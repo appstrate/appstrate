@@ -149,10 +149,10 @@ export type StartRunRequest = {
 
 interface ShapeStartRunOptions {
   /**
-   * False: an INLINE manifest that does not name `@appstrate/platform` itself is not given it with
-   * its `log` tool ({@link INLINE_MANIFEST_RULE}). For a caller whose run may not hold that tool.
+   * The launch is a run's child: an INLINE manifest gets neither the default `output` schema nor
+   * `@appstrate/platform` ({@link INLINE_MANIFEST_RULE}). Its parent's launch says what it holds.
    */
-  platformLogDefault?: boolean;
+  childRun?: boolean;
   /** The arguments the caller's tool declares besides and has taken off: a refusal lists them too. */
   callerArguments?: readonly string[];
 }
@@ -215,12 +215,12 @@ export const INLINE_MANIFEST_RULE =
  * Turn the concise manifest accepted by `start_run` into the one canonical
  * AFPS manifest sent to the inline-run route, as {@link INLINE_MANIFEST_RULE}
  * states. A `dependencies` or `dependencies.integrations` value that is not an
- * object is left as written, for manifest validation to refuse. `platformLogDefault` as in
+ * object is left as written, for manifest validation to refuse. `childRun` as in
  * {@link ShapeStartRunOptions}.
  */
 function materializeInlineManifest(
   manifest: Record<string, unknown>,
-  platformLogDefault: boolean,
+  childRun: boolean,
 ): MaterializedManifest {
   const hasOwn = (key: string): boolean => Object.prototype.hasOwnProperty.call(manifest, key);
 
@@ -244,13 +244,14 @@ function materializeInlineManifest(
   if (!hasOwn("name")) defaults.name = derivedName;
   if (!hasOwn("type")) defaults.type = "agent";
   if (!hasOwn("version")) defaults.version = "1.0.0";
-  if (!hasOwn("output")) {
+  if (!childRun && !hasOwn("output")) {
     defaults.output = {
       schema: { type: "object", properties: {}, additionalProperties: true },
     };
   }
 
   const materialized: Record<string, unknown> = { ...defaults, ...manifest };
+  if (childRun) return { manifest: materialized };
   const names = (table: Record<string, unknown>): boolean =>
     Object.prototype.hasOwnProperty.call(table, PLATFORM_INTEGRATION_ID);
 
@@ -263,8 +264,7 @@ function materializeInlineManifest(
     ? asRecordOrNull(manifest.integrations_configuration)
     : {};
 
-  const wanted = platformLogDefault || (configuration !== null && names(configuration));
-  if (wanted && dependencies && integrations && !names(integrations)) {
+  if (dependencies && integrations && !names(integrations)) {
     materialized.dependencies = {
       ...dependencies,
       integrations: { ...integrations, [PLATFORM_INTEGRATION_ID]: PLATFORM_INTEGRATION_RANGE },
@@ -770,7 +770,7 @@ export function shapeStartRun(
               "alongside `manifest` (not inside it).",
       );
     }
-    const materialized = materializeInlineManifest(manifest, opts.platformLogDefault ?? true);
+    const materialized = materializeInlineManifest(manifest, opts.childRun ?? false);
     if (!materialized.manifest) {
       return refuseArguments("invalid_argument", materialized.error, ["manifest"]);
     }

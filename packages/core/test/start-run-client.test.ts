@@ -754,30 +754,27 @@ describe("launchStartRun launch body", () => {
     }
   });
 
-  it("kind:inline adds neither the platform entry nor `log` without `platformLogDefault`, unless configured", () => {
+  it("kind:inline gives a child run's manifest neither an `output` schema nor a dependency", () => {
     const shaped = (manifest: Record<string, unknown>) => {
       const result = shapeStartRun(
         { kind: "inline", manifest, prompt: "do it" },
-        { platformLogDefault: false },
+        { childRun: true },
       );
       if (!result.ok || result.request.kind !== "inline") throw new Error("expected a launch");
       return result.request.manifest;
     };
-    const gmail = { integrations: { "@appstrate/gmail": "^1.2.0" } };
     const bare = shaped({ display_name: "Inline" });
-    expect(bare).not.toHaveProperty("dependencies");
-    expect(bare).not.toHaveProperty("integrations_configuration");
-    const other = shaped({ display_name: "Inline", dependencies: gmail });
-    expect(other.dependencies).toEqual(gmail);
-    expect(other).not.toHaveProperty("integrations_configuration");
-
-    const configuration = { "@appstrate/platform": { tools: ["note"] } };
-    const configured = shaped({
-      display_name: "Inline",
-      integrations_configuration: configuration,
-    });
-    expect(configured.dependencies).toEqual(PLATFORM_DEPENDENCY);
-    expect(configured.integrations_configuration).toEqual(configuration);
+    expect(bare).toMatchObject({ name: "@inline/inline", type: "agent", version: "1.0.0" });
+    for (const field of ["output", "dependencies", "integrations_configuration"]) {
+      expect(bare).not.toHaveProperty(field);
+    }
+    const own = {
+      output: { schema: { type: "object", properties: { n: { type: "number" } } } },
+      dependencies: { integrations: { "@appstrate/gmail": "^1.2.0" } },
+      integrations_configuration: { "@appstrate/platform": { tools: ["note"] } },
+    };
+    expect(shaped({ display_name: "Inline", ...own })).toMatchObject(own);
+    expect(shaped({ display_name: "Inline", ...own }).dependencies).toEqual(own.dependencies);
   });
 
   it("an unknown argument is refused with the arguments of the caller's own tool", () => {

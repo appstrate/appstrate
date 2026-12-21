@@ -954,6 +954,7 @@ function integrationDocReader(bundle: Bundle) {
         "characters with the offset to continue from and the total size, or, with `pattern`, the " +
         "lines that contain a literal text.",
       resolve: async (uri) => readBundleResource(bundle, uri),
+      hasWorkspace: true,
     }),
   ];
 }

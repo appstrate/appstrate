@@ -232,7 +232,7 @@ describe("a run tree, both loops in this process", () => {
     );
     expect(steps).toHaveLength(1);
     expect(steps[0]).toMatchObject({
-      data: { living: 0, runs: [{ id: child.id, status: "success" }] },
+      data: { living: 0, runs: [{ id: child.id, name: "Counter", status: "success" }] },
     });
   });
 

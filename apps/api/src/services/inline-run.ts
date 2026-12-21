@@ -384,6 +384,8 @@ export async function triggerInlineRun(params: {
   /** The generation settings and size of the run launching this one, as stored defaults. */
   generationConfig?: ModelGenerationSettings | null;
   runSize?: RunSize | null;
+  /** The dependencies run from their working copy: those the preflight was given. */
+  dependencyOverrides?: Record<string, string>;
   /** What launched the run in-process (`dispatchOrigin`). */
   launchOrigin?: LaunchOrigin;
   /** Set when the run's parent launched it with `start_run` (`run-tree-launch.ts`). */
@@ -404,6 +406,7 @@ export async function triggerInlineRun(params: {
     apiKeyId,
     generationConfig,
     runSize,
+    dependencyOverrides,
     launchOrigin,
     runTree,
     traceparent,
@@ -457,6 +460,9 @@ export async function triggerInlineRun(params: {
       runSize,
       spaceId,
       apiKeyId,
+      ...(dependencyOverrides && Object.keys(dependencyOverrides).length > 0
+        ? { dependencyOverrides }
+        : {}),
       launchOrigin,
       ...(runTree ? { runTree } : {}),
       launchOverrides,

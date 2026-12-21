@@ -186,6 +186,9 @@ export interface PlatformPromptOptions {
 
   /** Another run launched this one, and receives its `output`, or else its last message. */
   launchedByRun?: boolean;
+
+  /** It can launch runs: ending a turn while one of them runs waits for it. */
+  launchesRuns?: boolean;
 }
 
 export type HostedWorkspace = "sandbox" | "none";
@@ -215,6 +218,29 @@ export interface PlatformPrompt {
    * left by previous runs), then the agent's template, strictly last.
    */
   task: string;
+}
+
+/** How a run ends: one that is not told keeps calling tools to say that it is done. */
+function renderEnding(
+  opts: Pick<PlatformPromptOptions, "outputSchema" | "launchedByRun" | "launchesRuns">,
+): string {
+  const last = opts.outputSchema
+    ? 'Before that, deliver the result with `output`, as "Output Format" below says.'
+    : opts.launchedByRun
+      ? "Once the work is done, end your turn with your result as text and no tool call: this run " +
+        "was launched by another run, and your last message is the result that run receives. Put " +
+        "in it everything that run needs."
+      : "Once the work is done and everything the user needs went through a tool, end your turn " +
+        "with one short sentence and no tool call.";
+  const waiting = opts.launchesRuns
+    ? " While a run you launched is still running, ending your turn does not end this run: it is " +
+      "how you wait. A message then brings you that run's result, and this run ends with your " +
+      "turn once none is left."
+    : "";
+  return (
+    `**A turn without a tool call ends the run.** ${last} ` +
+    `Never call a tool to say that you are finished.${waiting}`
+  );
 }
 
 export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPrompt {
@@ -291,12 +317,7 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
       "If no available tool can carry a given piece of information, that information cannot reach " +
       "the user — do not assume a final text message will be read.\n",
   );
-  if (opts.launchedByRun && !opts.outputSchema) {
-    sections.push(
-      "**One exception:** this run was launched by another run, and your last message is the " +
-        "result that run receives. Put in it everything that run needs.\n",
-    );
-  }
+  sections.push(`${renderEnding(opts)}\n`);
   // Batching. Measured on a reference run: 1.24 tool calls per turn,
   // 84 of 108 turns carrying exactly one, median turn latency 5.3s / p90
   // 24.1s — serialised independent calls, not model thinking, dominate the

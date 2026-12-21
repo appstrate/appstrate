@@ -12,6 +12,7 @@ import type { ResolvedConnectionMap } from "@appstrate/core/integration";
 import {
   childDeadline,
   childScopeRefusal,
+  inheritDependencies,
   secondsLeft,
   specTools,
   type RunTreeScope,
@@ -143,6 +144,87 @@ describe("childScopeRefusal", () => {
   });
 });
 
+describe("inheritDependencies", () => {
+  const PLATFORM = "@appstrate/platform";
+  const inherit = (
+    manifest: Record<string, unknown>,
+    parent: Partial<RunTreeScope> = {},
+    drafts: string[] = [],
+  ) => inheritDependencies(manifest, scope(parent), new Set(drafts));
+
+  it("gives a manifest that names no dependency its parent's, at its parent's versions", () => {
+    const completed = {
+      display_name: "Child",
+      dependencies: {
+        integrations: { [GMAIL]: "1.2.0" },
+        skills: { "@acme/summarize": "1.0.0" },
+      },
+      integrations_configuration: { [GMAIL]: { tools: ["search", "send"] } },
+    };
+    for (const dependencies of [undefined, {}, { integrations: {}, skills: {} }]) {
+      expect(inherit({ display_name: "Child", ...(dependencies ? { dependencies } : {}) })).toEqual(
+        completed,
+      );
+    }
+  });
+
+  it("leaves a manifest that names one, or is malformed, as it is", () => {
+    for (const manifest of [
+      { dependencies: { integrations: { [GMAIL]: "^1.0.0" } } },
+      { dependencies: { skills: { "@acme/summarize": "^1.0.0" } } },
+      { dependencies: { integrations: [] } },
+      { dependencies: "none" },
+      { integrations_configuration: [] },
+    ]) {
+      expect(inherit(manifest)).toBe(manifest);
+    }
+  });
+
+  it("takes every tool as every tool, and a definition with no version as any", () => {
+    const parent = {
+      integrationVersions: {
+        [GMAIL]: { version: null, source: "draft" as const },
+        [SLACK]: { version: null, source: "system" as const },
+      },
+      tools: new Map<string, ReadonlySet<string> | "*">([
+        [GMAIL, "*"],
+        [SLACK, new Set(["post"])],
+      ]),
+    };
+    expect(inherit({}, parent, [GMAIL, "@acme/summarize"])).toEqual({
+      dependencies: {
+        integrations: { [GMAIL]: "*", [SLACK]: "*" },
+        skills: { "@acme/summarize": "*" },
+      },
+      integrations_configuration: { [GMAIL]: { tools: "*" }, [SLACK]: { tools: ["post"] } },
+    });
+  });
+
+  it("leaves out an integration its parent runs without, and `start_run` with `cancel_run`", () => {
+    const parent = (platform: string[]) => ({
+      integrationVersions: {
+        [PLATFORM]: { version: null, source: "system" as const },
+        [SLACK]: { version: "1.0.0", source: "version" as const },
+      },
+      tools: new Map([[PLATFORM, new Set(platform)]]),
+      skills: new Set<string>(),
+    });
+    expect(inherit({}, parent(["start_run", "cancel_run", "log"]))).toEqual({
+      dependencies: { integrations: { [PLATFORM]: "*" }, skills: {} },
+      integrations_configuration: { [PLATFORM]: { tools: ["log"] } },
+    });
+    expect(inherit({}, parent(["start_run"]))).toEqual({
+      dependencies: { integrations: {}, skills: {} },
+      integrations_configuration: {},
+    });
+    const selecting = { integrations_configuration: { [PLATFORM]: { tools: ["start_run"] } } };
+    expect(inherit(selecting, parent(["start_run"]))).toEqual({
+      dependencies: { integrations: { [PLATFORM]: "*" }, skills: {} },
+      ...selecting,
+    });
+  });
+});
+
 describe("a child's deadline", () => {
   const now = 1_000_000;
 
@@ -174,6 +256,14 @@ describe("specTools", () => {
       spec({ toolAllowlist: ["search", "send", "delete"], blockedTools: ["delete"] }),
     ]);
     expect(tools.get(GMAIL)).toEqual(new Set(["search", "send"]));
+  });
+
+  it("does not hold a tool whose definition was never approved: it is never exposed", () => {
+    const approvedToolFingerprints = { search: ["sha"], send: [] };
+    const tools = specTools([
+      spec({ toolAllowlist: ["search", "send"], approvedToolFingerprints }),
+    ]);
+    expect(tools.get(GMAIL)).toEqual(new Set(["search"]));
   });
 
   it("holds the platform's `api_call`, and the `api_upload` of one that uploads", () => {

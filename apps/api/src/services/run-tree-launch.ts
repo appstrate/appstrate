@@ -10,8 +10,9 @@
  *   - the actor, under the scopes of the API key the parent was launched with, must hold
  *     `agents:run` there, for an inline child too: composing it grants nothing its parent's own
  *     loop could not do;
- *   - an inline child holds only what its parent holds (`childScopeRefusal`), is bound to its
- *     parent's connections, and runs on its parent's model, generation settings and size;
+ *   - an inline child holds what its parent holds (`inheritDependencies`) or the part of it its
+ *     manifest names (`childScopeRefusal` judges both), is bound to its parent's connections, and
+ *     runs on its parent's model, generation settings and size;
  *   - its input files are read as the parent's actor reads them, or as the parent run received them;
  *   - the child joins the parent's tree under its cap and its launch rate, and ends before it;
  *   - it runs its local integrations in its parent's sandbox, or in its own (`workspace`).
@@ -66,6 +67,7 @@ import { checkRunTreeRateLimit } from "./org-run-rate-limit.ts";
 import { getInlineRunLimits } from "./run-limits.ts";
 import {
   hostedRunTreeScope,
+  inheritDependencies,
   undeclaredByParent,
   type RunTreeLaunch,
   type RunTreeScope,
@@ -111,6 +113,7 @@ async function loadParent(caller: RunTreeCaller) {
       runSize: runs.runSize,
       resolvedConnections: runs.resolvedConnections,
       resolvedIntegrationVersions: runs.resolvedIntegrationVersions,
+      dependencyOverrides: runs.dependencyOverrides,
     })
     .from(runs)
     .where(and(eq(runs.id, caller.runId), eq(runs.orgId, caller.orgId)))
@@ -393,11 +396,25 @@ async function launchInlineChild(
     skills: parent.hosted.skills,
     connections: parent.resolvedConnections,
   };
+  const drafts = Object.entries(parent.dependencyOverrides ?? {}).filter(
+    ([, version]) => version === VERSION_SELECTOR_DRAFT,
+  );
+  const completed = inheritDependencies(
+    request.manifest,
+    parentScope,
+    new Set(drafts.map(([id]) => id)),
+  );
+  // What the child inherits of its parent's working copies, it runs as its parent does.
+  const inherited =
+    completed === request.manifest
+      ? []
+      : [...dependencyIds(completed, "integrations"), ...dependencyIds(completed, "skills")];
+  const dependencyOverrides = Object.fromEntries(drafts.filter(([id]) => inherited.includes(id)));
   const body: InlineRunBody = {
-    manifest: request.manifest,
+    manifest: completed,
     prompt: request.prompt,
     ...(request.input ? { input: request.input } : {}),
-    connection_overrides: imposedConnections(request.manifest, parentScope, connectionOverrides),
+    connection_overrides: imposedConnections(completed, parentScope, connectionOverrides),
     // The parent's model, as a conversation gives its own to the inline runs it launches.
     ...(parent.modelId ? { modelId: parent.modelId } : {}),
   };
@@ -406,6 +423,7 @@ async function launchInlineChild(
     spaceId,
     actor,
     body,
+    dependencyOverrides,
     // What the parent holds, the child may depend on: the rest is refused before readiness.
     authorizeDependencies: async (manifest) => {
       const refusal = undeclaredByParent(
@@ -443,6 +461,7 @@ async function launchInlineChild(
       runSize: parent.runSize,
       runId,
       preflight: { ...preflight, manifest },
+      dependencyOverrides,
       parsed: input,
       launchOrigin: { runId: caller.runId, toolCallId: caller.toolCallId },
       runTree: {

@@ -1709,6 +1709,8 @@ describe("a run of a tree", () => {
     // Its own timeout is 60 seconds: it is told the time its parent leaves it.
     expect(asked).toMatch(/You have [23]\d seconds to complete this task/);
     expect(asked).toContain("appstrate://run-result/");
+    // It launches runs itself: ending its turn is how it waits for them.
+    expect(asked).toContain("it is how you wait");
     const { messages } = model.requests[1]!.body as { messages: Array<{ content: unknown }> };
     expect(JSON.stringify(messages.at(-1))).toContain("invoices");
   });
@@ -1726,6 +1728,7 @@ describe("a run of a tree", () => {
       expect(body).not.toContain(CHILD_IS_TOLD);
       expect(body).not.toContain("appstrate://run-result/");
       expect(body).not.toContain("refused while a run launched from this run");
+      expect(body).not.toContain("it is how you wait");
     }
   });
 });

@@ -65,6 +65,7 @@ function render(
     sandboxEgress?: "open" | "closed";
     sharedWorkspaceRoot?: string;
     launchedByRun?: boolean;
+    launchesRuns?: boolean;
     outputSchema?: Record<string, unknown>;
   } = {},
 ): PlatformPrompt {
@@ -100,12 +101,27 @@ const PUBLISH_RULE =
   "with the `publish_file` tool, passing its content.";
 
 describe("platform prompt forms", () => {
-  it("tells a run another run launched, without `output`, where its result goes", () => {
-    const told = "your last message is the result that run receives";
+  it("says how the run ends: its last message, `output` first, or its result to the run above", () => {
     const outputSchema = { type: "object", properties: { n: { type: "number" } } };
-    expect(render("none", { launchedByRun: true }).systemPrompt).toContain(told);
-    expect(render("none", { launchedByRun: true, outputSchema }).systemPrompt).not.toContain(told);
-    expect(render("none").systemPrompt).not.toContain(told);
+    const ends = "**A turn without a tool call ends the run.**";
+    const sentence = "one short sentence";
+    const output = "deliver the result with `output`";
+    const result = "your last message is the result that run receives";
+    const waiting = "it is how you wait";
+    for (const [machine, said] of [
+      [{}, [sentence]],
+      [{ outputSchema }, [output]],
+      [{ launchedByRun: true }, [result]],
+      [{ launchedByRun: true, outputSchema }, [output]],
+      [{ launchesRuns: true }, [sentence, waiting]],
+      [{ launchesRuns: true, launchedByRun: true }, [result, waiting]],
+    ] as const) {
+      const { systemPrompt } = render("none", machine);
+      expect(systemPrompt).toContain(ends);
+      expect(
+        [sentence, output, result, waiting].filter((text) => systemPrompt.includes(text)),
+      ).toEqual([...said]);
+    }
   });
 
   it("the loop in its own workspace", () => {

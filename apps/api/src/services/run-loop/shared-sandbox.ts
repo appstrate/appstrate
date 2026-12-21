@@ -149,8 +149,8 @@ function runnerDifference(a: IntegrationSpawnSpec, b: IntegrationSpawnSpec): str
 }
 
 /**
- * Why the runners of `owner` cannot serve `id` to `child`, or null. Two drafts never meet here:
- * only a launch's `dependency_overrides` selects one, and a child is launched with none.
+ * Why the runners of `owner` cannot serve `id` to `child`, or null. A child runs a draft only by
+ * inheriting its parent's: two of one integration are the same.
  */
 function integrationDifference(
   owner: Pick<SandboxOwner, "specs" | "integrationVersions">,

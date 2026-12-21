@@ -728,6 +728,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       ...(startedAt ? { launchedAt: startedAt } : {}),
       sharedRoot: placementRoot,
       launchedByRun: deadlineAt !== undefined,
+      launchesRuns,
     });
     const bound = await bindModel(input, deps, fail);
     const outputSchema = readDeclaredOutputSchema(
@@ -749,6 +750,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
         readResourceToolFactory({
           description: describeRunResources(resources),
           resolve: createRunResourceResolver(resources, largeResults, owner),
+          hasWorkspace: workspace !== null,
         }),
         ...bound.extensions,
       ],

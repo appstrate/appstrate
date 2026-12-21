@@ -37,7 +37,9 @@ run, so a child of a run launched with one is judged on its actor's role alone.
 
 `startChildRun` (`services/run-tree-tools.ts`) shapes the call with `shapeStartRun`
 (`@appstrate/core/start-run-client`), the half of `launchStartRun` that sends nothing: argument
-checks, inline manifest materialization and the result's shape are the MCP server's `start_run`'s.
+checks, the inline manifest's envelope and the result's shape are the MCP server's `start_run`'s.
+With `childRun`, the materialized manifest gets no default `output` schema, so a child may answer in
+text, and no `@appstrate/platform`: what the child holds is decided once, below.
 `workspace` and `wait` are the native tool's own: its `wait` is a boolean, the MCP server's a number
 of seconds. A refusal, of the arguments or of the launch, reaches the model as `{ code, error }`.
 
@@ -50,8 +52,7 @@ before the run is created: a parent stopped mid-launch creates no child.
 The files an `input` names, and the `context_files` of an inline child, are resolved for the
 parent's actor by the run endpoints' own code (`resolveRunInput`, `input-parser.ts`), under
 those permissions; a file the parent run itself received or published needs no `files:read`, and a
-file of another space is accepted only when the parent received it. `materializeInlineManifest`
-selects `log` by default in a child only when the parent holds it.
+file of another space is accepted only when the parent received it.
 
 The parent's hosted scope (deadline, skills, tools per integration, its seat at the run gate, the
 watch of its children and the sandbox it offers them) is held in memory by the process hosting its
@@ -59,6 +60,15 @@ loop (`holdRunTreeScope`, registered in `run-launcher/in-process.ts`); a run thi
 host cannot launch (`409 run_tree_parent_not_hosted`).
 
 ## Scope of an inline child
+
+An inline child whose manifest names no dependency holds what its parent holds (its integrations,
+their tools, its skills), except `start_run` and `cancel_run`; one that names any holds those only.
+`inheritDependencies` (`services/run-tree.ts`) writes that into the manifest in `launchInlineChild`,
+from the parent's hosted scope: the tools its specs expose, so defaults, blocks and hidden tools are
+already applied and an integration the parent started without is left out, at the versions the
+parent resolved. The working copies the parent runs (`runs.dependency_overrides` at `draft`) are the
+child's too. A child selects `start_run` in `integrations_configuration`, whose own fields win.
+The rules below judge an inherited scope like a written one.
 
 `childScopeRefusal` (`services/run-tree.ts`) holds the truth table: every integration the child
 declares is declared by the parent, resolved at the same version and source; every tool the child
@@ -80,8 +90,7 @@ has one sandbox, the root's, and under a `separate` child the shared ones use th
   each local integration the child starts with, the sandbox runs it, at the same version and source,
   bound to the same set of connections, by a runner started alike: server, workspace mount, network
   and egress rules, machine grant, how credentials are delivered, login. Credential values are not
-  compared: a refresh changes them. A sandbox running an integration's draft never passes: only a
-  launch's `dependency_overrides` selects a draft, and a child is launched with none. Otherwise
+  compared: a refresh changes them. Otherwise
   `409 run_tree_sandbox_mismatch`, naming the integration and the difference; with no sandbox
   running to share, `409 run_tree_no_sandbox_to_share`. A child with no local integration needs none
   and passes. No runner is ever added to a running sandbox.
@@ -146,8 +155,10 @@ payload: status, the child's `output` when it called it, else its last assistant
 (`readLastAssistantText`), its error, and the files it published. A result past
 `RUN_RESULT_INLINE_MAX_BYTES` is cut, an error too; a cut result names the URI to read it whole with
 `read_resource`, `appstrate://run-result/<runId>` (`run-loop/bundle-resources.ts`): only the run
-that launched the child reads it. A child with no `output` tool is told by its prompt that its last
-message is its result.
+that launched the child reads it. Read while the child runs, that URI answers that its end will be
+told, and to end the turn (`readChildResultText`). The prompt tells a child with no `output` tool
+that its last message is its result, and a run that launches runs that ending its turn is how it
+waits (`renderEnding`, `@appstrate/afps-runtime` `platform-prompt.ts`).
 
 ## Notices and the waiting parent
 
@@ -180,7 +191,8 @@ The runner gets the children through a port (`ChildRunPort`, `@appstrate/runner-
   `child_run_ended` step. Then comes the missing-`output` re-prompt, then the finalize. A loop that
   delivered its `output` or failed waits no more.
 - **The notice** presents the results as data, not instructions, and says how many runs are still
-  open, or, when none is, to finish the task now. A result and an `error` are each bounded at
+  open, or, when none is, to finish the task now. The ends of the notices queued before it count as
+  told: Pi delivers them first, and what it does not deliver is taken back with this one. A result and an `error` are each bounded at
   `RUN_RESULT_INLINE_MAX_BYTES`.
 - **`output`** is refused while a run is open, naming them (`outputRefusal`). Such a refusal does
   not count toward the tool's refusal limit; as many of them in a row, with no other call succeeding

@@ -39,6 +39,7 @@ describe("readResourceToolFactory with a resolver", () => {
   const tool = register({
     description: "Read a skill's file.",
     resolve: async (uri) => (uri === "skill://doc" ? { text, mimeType: "text/markdown" } : null),
+    hasWorkspace: false,
   });
 
   it("is read_resource, taking a URI and a range or a pattern", () => {
@@ -67,6 +68,24 @@ describe("readResourceToolFactory with a resolver", () => {
     };
     expect(JSON.parse(result.content[0]!.text)).toMatchObject({ match_count: 11 });
     expect(result.content[1]!.text.split("\n")[0]).toBe("5:28: line 4");
+  });
+
+  it("tells, on an unknown URI, what it reads and how the loop's other files are read", async () => {
+    const refusal = (hasWorkspace: boolean) =>
+      register({ description: "Read.", resolve: async () => null, hasWorkspace })
+        .execute("c", { uri: "notes.txt" })
+        .then(
+          () => "",
+          (err: Error) => err.message,
+        );
+    const [without, within] = [await refusal(false), await refusal(true)];
+    for (const message of [without, within]) {
+      expect(message).toContain("Resource not found: notes.txt");
+      expect(message).toContain("only a URI you were given");
+      expect(message).toContain("do not try variants");
+    }
+    expect(without).toContain("You have no workspace");
+    expect(within).toContain("read with the tools of that workspace");
   });
 
   it("fails on an unknown URI and on an invalid request", async () => {
@@ -226,6 +245,7 @@ describe("largeResultFinisher", () => {
     const tool = register({
       description: "Read a large tool result.",
       resolve: async (u) => store.read(owner, u),
+      hasWorkspace: false,
     });
     const first = (await tool.execute("c", { uri })) as { content: Array<{ text: string }> };
     expect(JSON.parse(first.content[0]!.text)).toMatchObject({ total_size: large.length });

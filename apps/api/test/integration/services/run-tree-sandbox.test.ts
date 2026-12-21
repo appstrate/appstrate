@@ -27,6 +27,7 @@ import {
   trackRun,
   untrackRun,
 } from "../../../src/services/run-tracker.ts";
+import { uploadPackageFiles } from "../../../src/services/package-items/storage.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import { parseSignedToken } from "../../../src/lib/run-token.ts";
 import { getTestApp } from "../../helpers/app.ts";
@@ -48,6 +49,7 @@ import {
   seedAgent,
   seedOrgModel,
   seedOrgModelProviderKey,
+  seedPackage,
   seedPublishedVersion,
   seedRun,
 } from "../../helpers/seed.ts";
@@ -753,7 +755,7 @@ describe("a run tree and its sandboxes", () => {
       });
       const order: string[] = [];
       sandbox.close();
-      startSandboxes({ onStop: async () => void order.push("stopped") });
+      startSandboxes({ onStop: async (id) => void order.push(`stopped ${id}`) });
       serve({
         "Root task.": [call("read", { path: "brief.md" }), { hang: true }],
       });
@@ -766,33 +768,44 @@ describe("a run tree and its sandboxes", () => {
       await cancelRun(rootId, "Cancelled by user");
       expect((await ended(rootId)).status).toBe("cancelled");
       await ended(sharer);
-      expect(order).toEqual(["sharer ended", "stopped"]);
+      // The sharer's cancel asks the backend to stop a sandbox under its own id: it has none.
+      await waitForRunPipelineSettled();
+      expect(order.filter((event) => event !== `stopped ${sharer}`)).toEqual([
+        "sharer ended",
+        `stopped ${rootId}`,
+      ]);
     });
 
-    /** The status of every run of the tree but its root, read as the sandbox is stopped. */
+    /** At each stop asked of the backend: its id, and the status of every other run of its tree. */
     function statusesAtStop() {
-      const seen: string[][] = [];
+      const seen: Array<{ id: string; statuses: string[] }> = [];
       sandbox.close();
       startSandboxes({
         onStop: async (id) => {
           const rows = await db.select().from(runs).where(eq(runs.rootRunId, id));
-          seen.push(rows.map((row) => row.status).sort());
+          seen.push({ id, statuses: rows.map((row) => row.status).sort() });
         },
       });
       return seen;
     }
 
-    /** A child and its own child, both still working when the owner ends. */
+    /** A child and its own child, both still working in the sandbox when the owner ends. */
     const living = (): Record<string, Script> => ({
       "Root task.": [startChild("Child task.", { wait: false }), { hang: true }],
       "Child task.": [startChild("Grandchild task.", { wait: false }), { hang: true }],
-      "Grandchild task.": [{ hang: true }],
+      "Grandchild task.": [call("read", { path: "brief.md" }), { hang: true }],
     });
 
-    const untilAsked = (prompt: string) =>
-      until(`a request of ${prompt}`, () => asked.get(prompt)![0]);
+    const untilAsked = (prompt: string, turn = 1) =>
+      until(`turn ${turn} of ${prompt}`, () => asked.get(prompt)![turn - 1]);
 
-    async function expectSharersCancelled(rootId: string, seen: string[][]) {
+    /** The sandbox started, and serves them: an owner cut before that stops it at once. */
+    const untilSharing = () => untilAsked("Grandchild task.", 2);
+
+    async function expectSharersCancelled(
+      rootId: string,
+      seen: Array<{ id: string; statuses: string[] }>,
+    ) {
       const [child] = await childrenOf(rootId);
       const [grandchild] = await childrenOf(child!.id);
       for (const sharer of [child!, grandchild!]) {
@@ -800,16 +813,19 @@ describe("a run tree and its sandboxes", () => {
         expect(sharer.error).toContain("Cancelled");
         expect(sharer.error).not.toContain("stopped answering");
       }
-      // Both had ended when their sandbox stopped, once.
-      expect(seen).toEqual([["cancelled", "cancelled"]]);
-      expect(sandbox.stops).toEqual([rootId]);
+      // Both had ended when their sandbox stopped, once. A sharer cancelled from two sides may be
+      // asked to stop under its own id too: it started none, so that stops nothing.
+      expect(seen.filter(({ id }) => id === rootId)).toEqual([
+        { id: rootId, statuses: ["cancelled", "cancelled"] },
+      ]);
+      expect(sandbox.starts.map((start) => start.id)).toEqual([rootId]);
     }
 
     it("cancelled: its sharers end `cancelled` before the sandbox stops", async () => {
       const seen = statusesAtStop();
       serve(living());
       const rootId = await launchRoot("Root task.");
-      await untilAsked("Grandchild task.");
+      await untilSharing();
       expect(await cancelRun(rootId, "Cancelled by user")).toBe(true);
       expect((await ended(rootId)).status).toBe("cancelled");
       await waitForRunPipelineSettled();
@@ -823,7 +839,7 @@ describe("a run tree and its sandboxes", () => {
         "Root task.": [
           startChild("Child task.", { wait: false }),
           async () => {
-            await untilAsked("Grandchild task.");
+            await untilSharing();
             return { refused: true };
           },
         ],
@@ -854,26 +870,167 @@ describe("a run tree and its sandboxes", () => {
     });
   });
 
-  describe("the platform's `log` tool by default", () => {
-    const child = { manifest: { display_name: "Child" } };
-    const declaredBy = (prompt: string) =>
-      (JSON.parse(asked.get(prompt)![0]!) as { tools: { function: { name: string } }[] }).tools.map(
-        (tool) => tool.function.name,
-      );
+  describe("an inline child whose manifest names no dependency", () => {
+    const NOTES = "@acme/notes";
+    const bare = (extra: Record<string, unknown> = {}) =>
+      startChild("Child task.", { manifest: { display_name: "Child", ...extra } });
 
-    it("goes to an inline child whose parent holds it, and is left out otherwise", async () => {
-      for (const [tools, given] of [
-        [["start_run", "log"], true],
-        [["start_run"], false],
+    /** The tools a run's model was given, without their integration's prefix. */
+    const toolsOf = (prompt: string) =>
+      (JSON.parse(asked.get(prompt)![0]!) as { tools: { function: { name: string } }[] }).tools
+        .map((tool) => tool.function.name.split("__").at(-1)!)
+        .toSorted();
+
+    async function runTree(child: Reply, root: Record<string, unknown>, script: Script = []) {
+      serve({ "Root task.": [child], "Child task.": script });
+      const rootId = await launchRoot("Root task.", root);
+      expect((await ended(rootId)).status).toBe("success");
+      const [row] = await childrenOf(rootId);
+      return { rootId, child: await ended(row!.id) };
+    }
+
+    it("holds what its parent holds but `start_run`, and its text answer is its result", async () => {
+      await seedConnectionTestIntegration(ctx, NOTES);
+      const connection = await seedIntegrationConnection(ctx, NOTES);
+      // Declared by the parent with nothing to bind: the parent starts without it, so does its child.
+      await seedConnectionTestIntegration(ctx, "@acme/unbound");
+      sandbox.close();
+      startSandboxes({ tools: { [NOTES]: [{ name: "search" }] } });
+      const root = manifest("Root", {
+        [SANDBOX]: ["read"],
+        [NOTES]: ["search"],
+        "@acme/unbound": ["search"],
+        [PLATFORM]: ["start_run", "cancel_run", "log"],
+      });
+      const { rootId, child } = await runTree(bare(), root, [
+        call("search", { q: "invoices" }),
+        { text: "Three invoices." },
+      ]);
+      expect(child.status).toBe("success");
+      expect(callersOf("search")).toEqual([{ sandboxId: rootId, runId: child.id }]);
+      expect(child.resolvedConnections![NOTES]!.map((c) => c.connectionId)).toEqual([connection]);
+      expect(toolsOf("Root task.")).toEqual(
+        [...toolsOf("Child task."), "cancel_run", "start_run"].toSorted(),
+      );
+      expect(toolsOf("Child task.")).toEqual(
+        expect.arrayContaining(["log", "publish_file", "read", "read_resource", "search"]),
+      );
+      expect(toolsOf("Child task.")).not.toContain("output");
+      // It answered in text and was asked for nothing more.
+      expect(asked.get("Child task.")).toHaveLength(2);
+      expect(asked.get("Root task.")![1]).toContain("Three invoices.");
+    });
+
+    it("holds the tools its parent took by default", async () => {
+      const root = manifest("Root", { [SANDBOX]: [], [PLATFORM]: ["start_run"] });
+      delete (root.integrations_configuration as Record<string, unknown>)[SANDBOX];
+      const { child } = await runTree(bare(), root);
+      expect(child.status).toBe("success");
+      expect(toolsOf("Child task.")).toEqual(
+        expect.arrayContaining(["bash", "edit", "find", "grep", "ls", "read", "write"]),
+      );
+    });
+
+    it("runs the working copies its parent runs", async () => {
+      const [agent, skill] = [`@${ctx.org.slug}/drafter`, `@${ctx.org.slug}/rules`];
+      const body = (wording: string) => `---\nname: rules\ndescription: ${wording}\n---\nBe brief.`;
+      const skillManifest = { name: skill, version: "1.0.0", type: "skill", schema_version: "0.2" };
+      await seedPackage({
+        id: skill,
+        orgId: ctx.orgId,
+        homeSpaceId: ctx.defaultSpaceId,
+        createdBy: ctx.user.id,
+        type: "skill",
+        draftManifest: skillManifest,
+        draftContent: body("Working copy."),
+      });
+      const bytes = (content: string) => new TextEncoder().encode(content);
+      await uploadPackageFiles("skills", ctx.orgId, skill, {
+        "manifest.json": bytes(JSON.stringify(skillManifest)),
+        "SKILL.md": bytes(body("Working copy.")),
+      });
+      await seedPublishedVersion(skill, "1.0.0", {
+        manifest: skillManifest,
+        content: body("Published copy."),
+      });
+      await activatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, skill);
+      await seedConnectionTestIntegration(ctx, NOTES);
+      await seedIntegrationConnection(ctx, NOTES);
+      const root = manifest("Named", { [NOTES]: ["search"], [PLATFORM]: ["start_run"] });
+      const draftManifest = {
+        name: agent,
+        version: "1.0.0",
+        type: "agent",
+        schema_version: "0.2",
+        ...root,
+        dependencies: { ...root.dependencies, skills: { [skill]: "^1.0.0" } },
+      };
+      await seedAgent({
+        id: agent,
+        orgId: ctx.orgId,
+        homeSpaceId: ctx.defaultSpaceId,
+        createdBy: ctx.user.id,
+        draftManifest,
+        draftContent: "Root task.",
+      });
+      await seedPublishedVersion(agent, "1.0.0", {
+        manifest: draftManifest,
+        content: "Root task.",
+      });
+      await activatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, agent);
+
+      for (const [overrides, wording, source] of [
+        [{}, "Published copy.", "version"],
+        [{ [skill]: "draft", [NOTES]: "draft" }, "Working copy.", "draft"],
       ] as const) {
-        serve({ "Root task.": [startChild("Child task.", child)], "Child task.": [] });
-        const rootId = await launchRoot("Root task.", manifest("Root", { [PLATFORM]: [...tools] }));
-        expect((await ended(rootId)).status).toBe("success");
-        expect((await childrenOf(rootId)).map((row) => row.status)).toEqual(["success"]);
-        expect(declaredBy("Child task.").some((name) => name.endsWith("__log"))).toBe(given);
+        serve({ "Root task.": [bare()], "Child task.": [] });
+        const response = await app.request(`/api/agents/${agent}/run`, {
+          method: "POST",
+          headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+          body: JSON.stringify({ dependency_overrides: overrides }),
+        });
+        const launched = (await response.json()) as { id: string };
+        expect({ status: response.status, launched }).toMatchObject({ status: 201 });
+        const rootId = launched.id;
+        await ended(rootId);
+        const [child] = await childrenOf(rootId);
+        expect((await ended(child!.id)).status).toBe("success");
+        expect(asked.get("Child task.")![0]).toContain(wording);
+        expect(child!.resolvedIntegrationVersions![NOTES]!.source).toBe(source);
         await waitForRunPipelineSettled();
         setInProcessRunTransport(appTransport);
       }
+    });
+
+    it("runs in a sandbox of its own with `separate`", async () => {
+      const separate = startChild("Child task.", {
+        manifest: { display_name: "Child" },
+        workspace: "separate",
+      });
+      const { rootId, child } = await runTree(separate, manifest("Root"), [
+        call("read", { path: "brief.md" }),
+      ]);
+      expect(sandbox.starts.map((start) => start.id)).toEqual([rootId, child.id]);
+      expect(callersOf("read")).toEqual([{ sandboxId: child.id, runId: child.id }]);
+    });
+
+    it("launches runs once it selects `start_run`, the rest still its parent's", async () => {
+      const selecting = bare({
+        integrations_configuration: { [PLATFORM]: { tools: ["start_run"] } },
+      });
+      await runTree(selecting, manifest("Root"));
+      expect(toolsOf("Child task.")).toEqual(
+        expect.arrayContaining(["start_run", "read", "write"]),
+      );
+      expect(toolsOf("Child task.")).not.toContain("log");
+    });
+
+    it("holds what it names, and that only, once it names any", async () => {
+      await runTree(
+        startChild("Child task.", { manifest: manifest("Child", { [PLATFORM]: ["log"] }) }),
+        manifest("Root"),
+      );
+      expect(toolsOf("Child task.")).toEqual(["log", "publish_file", "read_resource"]);
     });
   });
 });

@@ -12,7 +12,8 @@
  *   the copy the launch streamed into the run's workspace storage, as a run with a sandbox reads
  *   it from `./files/`. The launch authorised each file against the launcher's access; the run
  *   reads only its copy;
- * - when it can launch runs, `appstrate://run-result/…`: the whole result of a run it launched.
+ * - when it can launch runs, `appstrate://run-result/…`: the whole result of a run it launched,
+ *   which the model received cut.
  *
  * Nothing here touches the host's file system.
  */
@@ -43,7 +44,10 @@ interface RunResources {
   bundle: Bundle;
   /** The input files it reads by URI: `plan.files` without a sandbox, none with one. */
   files: readonly FileReference[];
-  /** The whole result of a run it launched, by run id; absent for a run that can launch none. */
+  /**
+   * The whole result of a run it launched, by run id, throwing why there is none to read; null for
+   * a run it did not launch. Absent for a run that can launch none.
+   */
   readChildResult?: (runId: string) => Promise<string | null>;
 }
 
@@ -82,7 +86,7 @@ export function describeRunResources(resources: RunResources): string {
       ? ["a file the run was launched with (`appstrate://run-input/…`)"]
       : []),
     ...(resources.readChildResult
-      ? ["the whole result of a run you launched (`appstrate://run-result/…`)"]
+      ? ["a child run's result you received cut, in whole (`appstrate://run-result/…`)"]
       : []),
     "a tool result too large to show inline (`appstrate://tool-output/…`)",
   ];

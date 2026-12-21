@@ -61,7 +61,6 @@ import { resolveRunRecipients } from "./state/run-reads.ts";
 import { isPlainObject } from "@appstrate/core/safe-json";
 import { getErrorMessage } from "@appstrate/core/errors";
 import type { RunSinkContext } from "../types/run-sink.ts";
-import { INLINE_MANIFEST_RULE } from "@appstrate/core/start-run-client";
 import { cancelDescendantRun, startChildRun } from "./run-tree-tools.ts";
 
 /** Server identity returned by `initialize`. */
@@ -429,31 +428,25 @@ const defineRunTools = (): RunTool[] => [
     title: "Start a child run",
     hostedOnly: true,
     description:
-      'Launch a child run of this run: an agent of this space (`kind: "agent"`, `scope` + `name`, ' +
-      'optional `version` and `input`) or an inline agent (`kind: "inline"`, `manifest` + top-level ' +
-      "`prompt`, optional `input`). The child acts for this run's actor in this run's space, and ends " +
-      "shortly before this run would time out. An inline child holds only what this run holds: the " +
-      "integrations it declares, their tools and skills must be among this run's, at the same " +
-      "versions, and it uses this run's connections, model and size. By default the call waits for the child to end and returns its result " +
-      "(its `output`, or else its last message) and the files it published; `wait: false` returns as " +
-      "soon as it is launched, with its id, and you are told when it ends, in a message bringing that " +
-      "same result: end your turn to wait for it. This run does not end while a run it launched is " +
-      "still running, so cancel with `cancel_run` a child you no longer need. " +
-      `At most ${RUN_TREE_MAX_LIVING_DESCENDANTS} runs of this run's tree run at once. ` +
-      "By default the child works in this run's workspace: it reads the files you leave there, you " +
-      "read the ones it names in its result, and what it writes under `./outputs/` is published " +
-      "when the run that owns the workspace ends. Nothing is locked, so give children running side by side paths of their " +
-      'own, or `workspace: "separate"`, a workspace of its own, when they must be isolated. A ' +
-      "shared launch is refused when an integration the child starts there does not run in this " +
-      "workspace with the same version, connections and settings; the refusal names what differs. " +
-      INLINE_MANIFEST_RULE +
-      " `dependencies.integrations` and `dependencies.skills` each map a package id " +
-      '(`"@scope/name"`) to a version range that resolves to this run\'s version (`"*"`: the ' +
-      'latest). `integrations_configuration["@scope/name"].tools` lists the names of the tools to ' +
-      "select, without the prefix your own tool names carry; omitted, it selects the integration's " +
-      "`default_tools`, which this run must all hold. " +
-      "In a child run, the default `@appstrate/platform` dependency and its `log` tool are added " +
-      "only when this run holds `log`.",
+      "Launch a child run of this run and get its result. " +
+      '`{"kind": "inline", "manifest": {"display_name": "…"}, "prompt": "…"}` is enough: the child ' +
+      "can do what this run can, with the same tools, skills, connections and model, in the same " +
+      "workspace if this run has one, except launch runs. It knows of the task only what `prompt` " +
+      'says. `kind: "agent"` launches an agent of this space (`scope` + `name`) with its own tools.\n\n' +
+      "Several calls in one turn run side by side. A call waits for its child to end and returns its " +
+      "result (its `output`, or else its last message) and the files it published. With " +
+      "`wait: false` it returns once the child is launched: end your turn, and a message brings you " +
+      "that result when the child ends. This run does not end while a child is running: cancel with " +
+      `\`cancel_run\` one you no longer need. At most ${RUN_TREE_MAX_LIVING_DESCENDANTS} runs of ` +
+      "this run's tree run at once.\n\n" +
+      "In the shared workspace nothing is locked: give children running side by side paths of their " +
+      'own, or `workspace: "separate"`, a workspace of its own. What they write under `./outputs/` ' +
+      "is published when the run that owns the workspace ends.\n\n" +
+      "To give an inline child less, name in `manifest.dependencies` (`integrations`, `skills`: " +
+      "package id to version range) which of this run's it holds: it then holds those only. " +
+      '`manifest.integrations_configuration["@scope/name"].tools` lists the only tools it holds of ' +
+      "one, without the prefix your own tool names carry; a child launches runs only when " +
+      "`start_run` is listed there. `manifest.output.schema` makes it return that shape.",
     args: z.looseObject({
       kind: z.enum(["agent", "inline"]).describe("What to launch"),
       scope: z.string().optional().describe('kind "agent": the agent\'s scope, e.g. "@acme"'),

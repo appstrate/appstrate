@@ -18,9 +18,11 @@ import {
   type RunStatus,
   type TerminalRunStatus,
 } from "@appstrate/core/run-status";
-import type { ResolvedConnectionMap } from "@appstrate/core/integration";
+import { PLATFORM_INTEGRATION_ID, type ResolvedConnectionMap } from "@appstrate/core/integration";
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import { getErrorMessage } from "@appstrate/core/errors";
+import { TOOLS_WILDCARD } from "@appstrate/core/dependencies";
+import { isPlainObject } from "@appstrate/core/safe-json";
 import type { Bundle } from "@appstrate/afps-runtime/bundle";
 import { ApiError, conflict } from "../lib/errors.ts";
 import { logger } from "../lib/logger.ts";
@@ -81,7 +83,8 @@ export function bundleSkills(bundle: Bundle): Set<string> {
 
 /**
  * The tools a run's specs expose: those listed, less those the space blocks or the manifest hides,
- * and the platform's own (`api_call`). No allowlist exposes every tool.
+ * those with no approved definition, and the platform's own (`api_call`). No allowlist exposes
+ * every tool.
  */
 export function specTools(specs: readonly IntegrationSpawnSpec[]): ToolHoldings {
   const tools = new Map<string, Set<string> | "*">();
@@ -93,7 +96,13 @@ export function specTools(specs: readonly IntegrationSpawnSpec[]): ToolHoldings 
       continue;
     }
     const names = held ?? new Set<string>();
-    const withheld = new Set([...(spec.blockedTools ?? []), ...(spec.hiddenTools ?? [])]);
+    const withheld = new Set([
+      ...(spec.blockedTools ?? []),
+      ...(spec.hiddenTools ?? []),
+      ...Object.entries(spec.approvedToolFingerprints ?? {}).flatMap(([name, approved]) =>
+        approved.length === 0 ? [name] : [],
+      ),
+    ]);
     for (const name of spec.toolAllowlist) if (!withheld.has(name)) names.add(name);
     for (const name of apiToolNames(spec)) names.add(name);
     tools.set(spec.integrationId, names);
@@ -126,6 +135,60 @@ function sameVersion(
 
 function packageIdOf(identity: string): string {
   return identity.slice(0, identity.lastIndexOf("@"));
+}
+
+/** Whether a manifest's `dependencies` names no package; a malformed one is left to validation. */
+function namesNoDependency(dependencies: unknown): boolean {
+  if (dependencies === undefined) return true;
+  return (
+    isPlainObject(dependencies) &&
+    Object.values(dependencies).every(
+      (table) => isPlainObject(table) && Object.keys(table).length === 0,
+    )
+  );
+}
+
+/** The platform tools a child holds only when its manifest selects them. */
+const SELECTED_ONLY: ReadonlySet<string> = new Set(["start_run", "cancel_run"]);
+
+/**
+ * An inline child whose manifest names no dependency holds what its parent holds (its integrations,
+ * their tools, its skills), except `start_run` and `cancel_run`; one that names any holds those
+ * only. A field its own `integrations_configuration` sets wins: such a child selects `start_run`
+ * there. `drafts`: the parent's dependencies resolved to their working copy.
+ */
+export function inheritDependencies(
+  manifest: Record<string, unknown>,
+  parent: Pick<RunTreeScope, "integrationVersions" | "tools" | "skills">,
+  drafts: ReadonlySet<string>,
+): Record<string, unknown> {
+  const own = manifest.integrations_configuration ?? {};
+  if (!namesNoDependency(manifest.dependencies) || !isPlainObject(own)) return manifest;
+
+  const integrations: Record<string, string> = {};
+  const configuration: Record<string, unknown> = { ...own };
+  for (const [id, held] of parent.tools) {
+    const tools =
+      held === "*"
+        ? TOOLS_WILDCARD
+        : [...held].filter((name) => id !== PLATFORM_INTEGRATION_ID || !SELECTED_ONLY.has(name));
+    if (tools.length === 0 && !Object.hasOwn(own, id)) continue;
+    // No version: the definition the platform ships, or a draft.
+    integrations[id] = parent.integrationVersions[id]?.version ?? "*";
+    const selected = own[id] ?? {};
+    configuration[id] = isPlainObject(selected) ? { tools, ...selected } : selected;
+  }
+  const skills = Object.fromEntries(
+    [...parent.skills].map((identity) => {
+      const id = packageIdOf(identity);
+      return [id, drafts.has(id) ? "*" : identity.slice(id.length + 1)];
+    }),
+  );
+  return {
+    ...manifest,
+    dependencies: { integrations, skills },
+    integrations_configuration: configuration,
+  };
 }
 
 export function undeclaredByParent(

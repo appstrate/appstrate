@@ -643,7 +643,11 @@ describe("run trees", () => {
     it("tells a followed child's end once, with its result and its files", async () => {
       const parent = await hostedParent();
       const watch = watches.get(parent.id)!;
-      const child = await seedLivingRun({ originRunId: parent.id, rootRunId: parent.id });
+      const child = await seedLivingRun({
+        originRunId: parent.id,
+        rootRunId: parent.id,
+        agentName: "Count the invoices",
+      });
       let heard = 0;
       watch.onEnd(() => (heard += 1));
       follow(watch, child.id);
@@ -657,6 +661,7 @@ describe("run trees", () => {
       expect(heard).toBe(1);
       expect(ends).toHaveLength(1);
       expect(ends![0]).toMatchObject({ runId: child.id, packageId: agentId, status: "success" });
+      expect(ends![0]!.name).toBe("Count the invoices");
       expect(ends![0]!.payload).toMatchObject({
         id: child.id,
         status: "success",
@@ -1092,16 +1097,6 @@ describe("run trees", () => {
   });
 
   describe("start_run, called by a hosted run's loop", () => {
-    /**
-     * A parent holding what an inline manifest declares by default: `log` of the platform
-     * integration, which `start_run` adds to a manifest that names no integration.
-     */
-    const platformParent = () =>
-      hostedParent(
-        { resolvedIntegrationVersions: { [PLATFORM]: { version: null, source: "system" } } },
-        { tools: new Map([[PLATFORM, new Set(["log"])]]) },
-      );
-
     async function callStartRun(
       parentId: string,
       args: Record<string, unknown>,
@@ -1124,7 +1119,7 @@ describe("run trees", () => {
     }
 
     it("returns the launched child at once without waiting", async () => {
-      const parent = await platformParent();
+      const parent = await hostedParent();
       const result = await callStartRun(parent.id, {
         kind: "inline",
         manifest: { display_name: "Child" },
@@ -1138,7 +1133,7 @@ describe("run trees", () => {
     });
 
     it("tells the parent when a child launched without waiting ends", async () => {
-      const parent = await platformParent();
+      const parent = await hostedParent();
       const result = await callStartRun(parent.id, {
         kind: "inline",
         manifest: { display_name: "Child" },
@@ -1155,7 +1150,7 @@ describe("run trees", () => {
     });
 
     it("returns a child it waited for as its result, never as a notice, its slot given back meanwhile", async () => {
-      const parent = await platformParent();
+      const parent = await hostedParent();
       const pending = callStartRun(parent.id, {
         kind: "inline",
         manifest: { display_name: "Child" },
@@ -1180,7 +1175,7 @@ describe("run trees", () => {
     });
 
     it("returns the cancelled child to the call waiting for it when another call cancels it", async () => {
-      const parent = await platformParent();
+      const parent = await hostedParent();
       const pending = callStartRun(parent.id, {
         kind: "inline",
         manifest: { display_name: "Child" },
@@ -1199,7 +1194,7 @@ describe("run trees", () => {
     });
 
     it("holds the run open while the launch is in flight", async () => {
-      const parent = await platformParent();
+      const parent = await hostedParent();
       const watch = watches.get(parent.id)!;
       const started = startChildRun(
         { runId: parent.id, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId, toolCallId: "call_1" },
@@ -1212,7 +1207,7 @@ describe("run trees", () => {
     });
 
     it("tells the end of a child whose waiting call failed", async () => {
-      const parent = await platformParent();
+      const parent = await hostedParent();
       const watch = watches.get(parent.id)!;
       const hosted = hostedRunTreeScope(parent.id)!;
       hosted.seat = {
@@ -1260,7 +1255,7 @@ describe("run trees", () => {
     });
 
     it("stops waiting when the calling run is stopped, the child still running", async () => {
-      const parent = await platformParent();
+      const parent = await hostedParent();
       const stop = new AbortController();
       const started = Date.now();
       const pending = callStartRun(
@@ -1344,8 +1339,29 @@ describe("run trees", () => {
     const sibling = await seedLivingRun({ originRunId: parent.id, rootRunId: parent.id });
     const mcpLaunched = await seedLivingRun({ originRunId: parent.id, ...ended });
     expect(await readChildResultText(ctx.orgId, sibling.id, child.id)).toBeNull();
+    // Nothing of a run outside its descendants is told, a living one's status included.
+    expect(await readChildResultText(ctx.orgId, child.id, sibling.id)).toBeNull();
     expect(await readChildResultText(ctx.orgId, parent.id, mcpLaunched.id)).toBeNull();
     expect(await readChildResultText(ctx.orgId, parent.id, "run_unknown")).toBeNull();
+  });
+
+  it("a descendant with no result to give says why, and what to do instead", async () => {
+    const parent = await seedLivingRun();
+    const tree = { rootRunId: parent.id };
+    const child = await seedLivingRun({ originRunId: parent.id, ...tree });
+    const grandchild = await seedLivingRun({ originRunId: child.id, ...tree });
+    const silent = await seedLivingRun({ originRunId: parent.id, ...tree, status: "failed" });
+    const answer = (runId: string) =>
+      readChildResultText(ctx.orgId, parent.id, runId).then(
+        () => "",
+        (err: Error) => err.message,
+      );
+    const living = await answer(child.id);
+    expect(living).toContain("is still running");
+    expect(living).toContain("in a message that brings its result");
+    expect(living).toContain("end your turn");
+    expect(await answer(grandchild.id)).toContain("launched by one of your child runs");
+    expect(await answer(silent.id)).toContain("ended `failed` and delivered no result");
   });
 
   it("an oversized error is cut where the child's state is read, for its call and its notice alike", async () => {

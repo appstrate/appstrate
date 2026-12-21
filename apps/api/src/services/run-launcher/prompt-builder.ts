@@ -56,12 +56,19 @@ interface PlatformPromptFacts {
   sharedRoot?: string;
   /** Another run launched it with `start_run`, and receives its result. */
   launchedByRun?: boolean;
+  /** It holds `start_run`. */
+  launchesRuns?: boolean;
 }
 
 export function buildPlatformPrompt(
   context: ExecutionContext,
   plan: AppstrateRunPlan,
-  { launchedAt, sharedRoot = "", launchedByRun = false }: PlatformPromptFacts = {},
+  {
+    launchedAt,
+    sharedRoot = "",
+    launchedByRun = false,
+    launchesRuns = false,
+  }: PlatformPromptFacts = {},
 ): PlatformPrompt {
   const sandbox = specsProvideWorkspace(plan.bundle, localSpecs(plan));
   // Where `placeRunFiles` (`@appstrate/runner-pi`) writes each input file in the workspace.
@@ -92,6 +99,7 @@ export function buildPlatformPrompt(
     ...(sandbox && sharedRoot ? { sharedWorkspaceRoot: sharedRoot } : {}),
     ...(launchedAt ? { launchedAt } : {}),
     ...(launchedByRun ? { launchedByRun } : {}),
+    ...(launchesRuns ? { launchesRuns } : {}),
     ...(uploads && uploads.length > 0 ? { uploads } : {}),
     availableIntegrationIds: spawnedIds,
     ...(unavailableIntegrations.length > 0 ? { unavailableIntegrations } : {}),

@@ -60,6 +60,8 @@ export type ReadResourceToolOptions =
       uriDescription?: string;
       /** Text sources, served by range and by pattern. */
       resolve: ResourceResolver;
+      /** Whether the loop has a workspace, whose files its other tools read: told on an unknown URI. */
+      hasWorkspace: boolean;
     }
   | {
       description: string;
@@ -72,6 +74,13 @@ export type ReadResourceToolOptions =
       resolve: ResourceResolver;
       render: ResourceRenderer;
     };
+
+const notServed = (uri: string, hasWorkspace: boolean): string =>
+  `Resource not found: ${uri}. ${READ_RESOURCE_TOOL} reads only a URI you were given, copied ` +
+  "verbatim, never a path: do not try variants of this one. " +
+  (hasWorkspace
+    ? "The files of your workspace are read with the tools of that workspace."
+    : "You have no workspace: there is no file here to read another way.");
 
 export function readResourceToolFactory(options: ReadResourceToolOptions): ExtensionFactory {
   const chunked = "resolve" in options;
@@ -102,7 +111,7 @@ export function readResourceToolFactory(options: ReadResourceToolOptions): Exten
         const request = parseChunkRequest(args);
         const source = await options.resolve(uri, signal);
         if (!source) {
-          if (!("render" in options)) throw new Error(`Resource not found: ${uri}`);
+          if (!("render" in options)) throw new Error(notServed(uri, options.hasWorkspace));
           if (isChunkRequested(request)) {
             throw new ChunkRequestError(
               `${uri} is read whole: \`offset\`, \`limit\` and \`pattern\` do not apply to it. ` +

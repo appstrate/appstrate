@@ -135,7 +135,8 @@ The platform validates manifests on every write path.
 - the run's launch date and time, in UTC, then the **User Input** and **Files** of this run;
 - the **Checkpoint** and **Pinned Slots** left by earlier runs (see [Memory](/features/memory));
 - a **Deliverables** section telling it to publish the files it writes for the user with `publish_file` and, when the run has a workspace, to put the files its code produces under `./outputs/`;
-- the **Output Format**, with the full schema, when `output.schema` is declared.
+- the **Output Format**, with the full schema, when `output.schema` is declared;
+- how the run ends: with a turn that calls no tool, once the work is done and `output` is delivered when there is one. A run that launched [child runs](/features/tools#child-runs) still in progress waits for them by ending its turn.
 
 Tools are not listed in the prompt. The model discovers them through MCP, each tool carrying its own description. Write the prompt as the task and constraints, not as a tool manual.
 
