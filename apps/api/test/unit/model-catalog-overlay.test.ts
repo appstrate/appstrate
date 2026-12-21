@@ -56,7 +56,11 @@ const read = async (payload: string, signature?: string) =>
 describe("readModelCatalog — the file", () => {
   it("accepts a signed file built for this Pi version", async () => {
     const catalog = await read(catalogFile([next()], { serial: 7 }));
-    expect(catalog).toMatchObject({ serial: 7, sourceVersion: "99.0.0", skipped: [] });
+    expect(catalog).toMatchObject({
+      serial: 7,
+      sourceVersion: `sha256-${"0".repeat(64)}`,
+      skipped: [],
+    });
     expect(catalog.models.map((m) => `${m.provider}/${m.id}`)).toEqual([`anthropic/${NEXT}`]);
   });
 

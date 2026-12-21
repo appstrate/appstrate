@@ -34,7 +34,7 @@ export async function createCatalogSigner(): Promise<CatalogSigner> {
   };
 }
 
-/** A catalog record: the bundled record of `bundledId`, as a later registry would list it under `id`. */
+/** A catalog record: the bundled record of `bundledId`, as Pi's catalog would list it under `id`. */
 export function catalogRecordLike(
   provider: string,
   bundledId: string,
@@ -62,7 +62,7 @@ export function catalogFile(records: unknown[], over: Record<string, unknown> = 
   return JSON.stringify({
     schema: 1,
     sdk_version: PI_SDK_VERSION,
-    source_version: "99.0.0",
+    source_version: `sha256-${"0".repeat(64)}`,
     serial: 100,
     records,
     ...over,

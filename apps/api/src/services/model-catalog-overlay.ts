@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The live model catalog: the models a later Pi registry records and this
- * build's Pi code can serve, read from a signed file so that a new model needs
+ * The live model catalog: the models Pi's catalog records for this build's Pi
+ * version and its Pi code can serve, read from a signed file so that a new model needs
  * no release (`docs/architecture/MODEL_CATALOG.md`). This module accepts
  * a file and holds it in memory, with no database and no network. The overlay
  * only ADDS to the bundled registry; `model-catalog.ts` decides who reads it.

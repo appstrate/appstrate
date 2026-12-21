@@ -3,25 +3,20 @@
 
 /**
  * Build and sign the live model catalog for this checkout's Pi version
- * (`docs/architecture/MODEL_CATALOG.md`): the models a later Pi registry, or
- * the catalog Pi publishes between its releases, records that the pinned Pi
- * code can serve.
+ * (`docs/architecture/MODEL_CATALOG.md`): the models the catalog Pi serves to
+ * that version records that the pinned Pi code can serve.
  *
- *   bun run build:model-catalog --data <dir> --source-version <version>
- *     [--live <file> --live-revision <revision>] --out <dir>
+ *   bun run build:model-catalog --catalog <file> --out <dir>
  *
- * `--data` is `dist/providers/data` of the latest `@earendil-works/pi-ai`, read
- * as JSON: nothing of that package is imported or run. `--live` is the catalog
- * pi.dev serves to the pinned Pi version between releases, and `--live-revision`
- * the revision pi.dev names it by. Writes
- * `pi-<PI_SDK_VERSION>.json` and its `.sig` under `--out` unless the file there
- * already lists the same records under a signature this checkout accepts.
- * `MODEL_CATALOG_SIGNING_KEY` is the base64 raw Ed25519 seed; a key pair comes
- * from `bun scripts/sign-firecracker-manifest.ts --generate`.
+ * `--catalog` is the body of `https://pi.dev/api/models?pi-version=<version>&types=chat,image,classifier`,
+ * read as JSON. Writes `pi-<PI_SDK_VERSION>.json` and its `.sig` under `--out`
+ * unless the file there already lists the same records under a signature this
+ * checkout accepts. `MODEL_CATALOG_SIGNING_KEY` is the base64 raw Ed25519
+ * seed; a key pair comes from `bun scripts/sign-firecracker-manifest.ts --generate`.
  */
 
 import { sign } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { getErrorMessage } from "@appstrate/core/errors";
@@ -50,7 +45,7 @@ import { privateKeyFromSeed } from "./lib/ed25519-seed.ts";
 const SECRET_ENV = "MODEL_CATALOG_SIGNING_KEY";
 const SERVED_SHAPES: ReadonlySet<string> = new Set(ALIAS_BACKING_API_SHAPES);
 
-/** A record of a Pi data file, as Pi wrote it. */
+/** A record of Pi's catalog, as Pi wrote it. */
 interface SourceRecord extends Record<string, unknown> {
   type: string;
   provider: string;
@@ -76,80 +71,34 @@ export interface DroppedRecord {
 }
 
 /**
- * The chat records of a Pi data directory, as Pi's own loader flattens them:
- * one file per provider, the last record of an id winning. Any other layout throws.
+ * The chat records of Pi's catalog, in its typed representation: provider →
+ * records, the last record of an id winning. Any other layout throws. The
+ * catalog is named by the SHA-256 of its bytes, the revision pi.dev serves it under.
  */
-export function readChatRecords(dataDir: string): SourceRecord[] {
-  const records: SourceRecord[] = [];
-  for (const name of readdirSync(dataDir).sort()) {
-    if (name.startsWith(".") || !name.endsWith(".json")) continue;
-    const provider = name.slice(0, -".json".length);
-    // One data file: API shape → record key → record.
-    const groups: unknown = JSON.parse(readFileSync(join(dataDir, name), "utf8"));
-    if (!isObject(groups)) throw new Error(`${name}: not a map of API shapes`);
-    const byId = new Map<string, SourceRecord>();
-    for (const [api, group] of Object.entries(groups)) {
-      if (!isObject(group)) throw new Error(`${name}: "${api}" is not a group of records`);
-      for (const record of Object.values(group)) {
-        if (!isSourceRecord(record)) throw new Error(`${name}: "${api}" holds a non-record`);
-        if (record.provider !== provider || record.api !== api) {
-          throw new Error(`${name}: record ${record.id} is not filed under its provider and API`);
-        }
-        if (record.type === "chat") byId.set(record.id, record);
-      }
-    }
-    records.push(...byId.values());
-  }
-  if (records.length === 0) throw new Error(`${dataDir}: no chat record — not a Pi data directory`);
-  return records;
-}
-
-/**
- * The chat records of the catalog pi.dev serves, typed representation
- * (`?types=…`): provider → records, the last record of an id winning. Its
- * revision is the SHA-256 of these exact bytes; a body that does not hash to
- * it, or any other layout, throws.
- */
-export function readLiveChatRecords(bytes: Uint8Array, revision: string): SourceRecord[] {
-  const digest = `sha256-${new Bun.CryptoHasher("sha256").update(bytes).digest("hex")}`;
-  if (digest !== revision) throw new Error(`live catalog: body is ${digest}, not ${revision}`);
+export function readChatRecords(bytes: Uint8Array): { revision: string; records: SourceRecord[] } {
   const providers: unknown = JSON.parse(new TextDecoder().decode(bytes));
-  if (!isObject(providers)) throw new Error("live catalog: not a map of providers");
+  if (!isObject(providers)) throw new Error("catalog: not a map of providers");
   const records: SourceRecord[] = [];
   for (const [provider, list] of Object.entries(providers)) {
-    if (!Array.isArray(list))
-      throw new Error(`live catalog: "${provider}" is not a list of records`);
+    if (!Array.isArray(list)) throw new Error(`catalog: "${provider}" is not a list of records`);
     const byId = new Map<string, SourceRecord>();
     for (const record of list) {
-      if (!isSourceRecord(record))
-        throw new Error(`live catalog: "${provider}" holds a non-record`);
+      if (!isSourceRecord(record)) throw new Error(`catalog: "${provider}" holds a non-record`);
       if (record.provider !== provider) {
-        throw new Error(`live catalog: record ${record.id} is not filed under its provider`);
+        throw new Error(`catalog: record ${record.id} is not filed under its provider`);
       }
       if (record.type === "chat") byId.set(record.id, record);
     }
     records.push(...byId.values());
   }
-  if (records.length === 0) throw new Error("live catalog: no chat record");
-  return records;
+  const revision = `sha256-${new Bun.CryptoHasher("sha256").update(bytes).digest("hex")}`;
+  return { revision, records };
 }
 
-/**
- * One record per provider and id. The live catalog's wins: pi.dev serves it to
- * the pinned version, after checking it against Pi's latest release.
- */
-function mergeSources(live: SourceRecord[], registry: SourceRecord[]): SourceRecord[] {
-  const merged = new Map<string, SourceRecord>();
-  for (const record of [...registry, ...live]) {
-    merged.set(`${record.provider}\u0000${record.id}`, record);
-  }
-  return [...merged.values()];
-}
-
-const catalogFile = (records: CatalogRecord[], sourceVersion: string, serial: number) => ({
+const catalogFile = (records: CatalogRecord[], revision: string, serial: number) => ({
   schema: 1,
   sdk_version: PI_SDK_VERSION,
-  source_version: sourceVersion,
+  source_version: revision,
   serial,
   records,
 });
@@ -246,10 +195,8 @@ function statedSerial(payload: string): number {
 }
 
 interface BuildOptions {
-  dataDir: string;
-  sourceVersion: string;
-  /** The catalog pi.dev serves to the pinned version, and its revision. */
-  live?: { bytes: Uint8Array; revision: string };
+  /** The catalog pi.dev serves to the pinned version, as it served it. */
+  catalog: Uint8Array;
   previous?: { payload: string; signature: string };
   seed: string;
   publicKey?: string;
@@ -259,22 +206,15 @@ interface BuildOptions {
 export interface BuiltCatalog {
   /** Null when the published file already lists these records. */
   file: { payload: string; signature: string } | null;
-  /** What the records were read from: the file's `source_version`. */
-  source: string;
+  /** The catalog's revision: the file's `source_version`. */
+  revision: string;
   records: CatalogRecord[];
   dropped: DroppedRecord[];
 }
 
 export async function buildModelCatalog(options: BuildOptions): Promise<BuiltCatalog> {
-  // What a registry no later than the pinned one lists beyond it was removed.
-  // The live catalog is not weighed by version: pi.dev serves it to this one.
-  const later = Bun.semver.order(options.sourceVersion, PI_SDK_VERSION) > 0;
-  const registry = later ? readChatRecords(options.dataDir) : [];
-  const live = options.live ? readLiveChatRecords(options.live.bytes, options.live.revision) : [];
-  const source = options.live
-    ? `${options.sourceVersion}+pi.dev.${options.live.revision}`
-    : options.sourceVersion;
-  const { records, dropped } = await selectCatalogRecords(mergeSources(live, registry));
+  const { revision, records: source } = readChatRecords(options.catalog);
+  const { records, dropped } = await selectCatalogRecords(source);
 
   // A published file this checkout refuses (another key, damaged bytes) is
   // published again, above its serial when it still states one.
@@ -286,7 +226,7 @@ export async function buildModelCatalog(options: BuildOptions): Promise<BuiltCat
     );
     const published = accepted ? (JSON.parse(payload) as { records: unknown }) : null;
     if (published && JSON.stringify(published.records) === JSON.stringify(records)) {
-      return { file: null, source, records, dropped };
+      return { file: null, revision, records, dropped };
     }
     previousSerial = accepted?.serial ?? statedSerial(payload);
   }
@@ -294,7 +234,7 @@ export async function buildModelCatalog(options: BuildOptions): Promise<BuiltCat
   // A serial only grows, whatever the clock says.
   const now = Math.floor((options.now ?? Date.now)() / 1000);
   const serial = Math.max(now, previousSerial + 1);
-  const payload = `${JSON.stringify(catalogFile(records, source, serial), null, 2)}\n`;
+  const payload = `${JSON.stringify(catalogFile(records, revision, serial), null, 2)}\n`;
   const signature = sign(null, Buffer.from(payload), privateKeyFromSeed(options.seed)).toString(
     "base64",
   );
@@ -303,12 +243,12 @@ export async function buildModelCatalog(options: BuildOptions): Promise<BuiltCat
   if (accepted.skipped.length > 0 || accepted.models.length !== records.length) {
     throw new Error(`an instance would skip ${JSON.stringify(accepted.skipped)}`);
   }
-  return { file: { payload, signature }, source, records, dropped };
+  return { file: { payload, signature }, revision, records, dropped };
 }
 
 export function summarize(built: BuiltCatalog): string {
   const lines = [
-    `### Model catalog for Pi ${PI_SDK_VERSION} (from ${built.source})`,
+    `### Model catalog for Pi ${PI_SDK_VERSION} (catalog ${built.revision})`,
     "",
     built.file ? "Published a new file." : "Unchanged: nothing published.",
     "",
@@ -324,23 +264,12 @@ export function summarize(built: BuiltCatalog): string {
 async function main(): Promise<void> {
   const { values } = parseArgs({
     options: {
-      data: { type: "string" },
-      "source-version": { type: "string" },
-      live: { type: "string" },
-      "live-revision": { type: "string" },
+      catalog: { type: "string" },
       out: { type: "string" },
     },
   });
-  const { data: dataDir, "source-version": sourceVersion, out } = values;
-  const { live: livePath, "live-revision": liveRevision } = values;
-  // The workflow always passes the live catalog; leaving it out is the kill switch's
-  // empty file (docs/architecture/MODEL_CATALOG.md, "Operating it").
-  if (!dataDir || !sourceVersion || !out || !livePath !== !liveRevision) {
-    throw new Error(
-      "usage: --data <dir> --source-version <version> [--live <file> --live-revision <revision>] --out <dir>",
-    );
-  }
-  const live = livePath ? { bytes: readFileSync(livePath), revision: liveRevision! } : undefined;
+  const { catalog: catalogPath, out } = values;
+  if (!catalogPath || !out) throw new Error("usage: --catalog <file> --out <dir>");
   const seed = process.env[SECRET_ENV];
   if (!seed) throw new Error(`${SECRET_ENV} is not set`);
 
@@ -351,7 +280,7 @@ async function main(): Promise<void> {
         signature: readFileSync(`${path}.sig`, "utf8").trim(),
       }
     : undefined;
-  const built = await buildModelCatalog({ dataDir, sourceVersion, live, previous, seed });
+  const built = await buildModelCatalog({ catalog: readFileSync(catalogPath), previous, seed });
   if (built.file) {
     mkdirSync(out, { recursive: true });
     writeFileSync(path, built.file.payload);
