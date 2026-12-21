@@ -1039,6 +1039,7 @@ surface that picks a model uses this component.
   (disabled) while an administrator's does.
 - **A queue to decide** (the tools waiting for a review) is never a stack of cards under the
   table. One item opens a state `Modal` from its row (`ToolReviewDialog`); the decision closes it.
+  A blocked item nobody approved opens it from its switch: approving also lifts the block.
   From two items, the warning notice that counts the queue also opens a batch dialog
   (`ToolBatchReviewDialog`): one checkbox list, everything ticked, its groups folded past ten
   items, each item's detail expanding in place (never a nested dialog), and the decisions in the

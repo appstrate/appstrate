@@ -32,9 +32,9 @@ const TOOLS_SENTENCE: Record<Exclude<WizardToolsOutcome["kind"], "decided">, str
 function ToolsOutcome({ outcome }: { outcome: WizardToolsOutcome }) {
   const { t } = useTranslation("agents");
   if (outcome.kind !== "decided") return <p>{t(TOOLS_SENTENCE[outcome.kind])}</p>;
-  const { allowed, blocked, waiting } = outcome;
+  const { available, blocked, waiting } = outcome;
   const decided = [
-    allowed > 0 && t("integrationWizard.ready.tools.allowed", { count: allowed }),
+    available > 0 && t("integrationWizard.ready.tools.available", { count: available }),
     blocked > 0 && t("integrationWizard.ready.tools.blocked", { count: blocked }),
   ].filter(Boolean);
   return (

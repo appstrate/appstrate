@@ -38,7 +38,7 @@ Many servers ask for a credential to call a tool, not to list the tools. When th
 - only the listing and the server's identity are read this way; a tool call of a required connection, in a run or outside one, still needs a connected account;
 - a server URL built from a connection's variables (`{$variable.<name>}`) has no address without a connection: the read is not attempted;
 - a server that refuses the anonymous read (`401`, or `403` asking for a credential) answers `502 upstream_connection_required`, with the connect offer: connect an account, then read again;
-- the listing is stored with `connection_id: null`. The strip says **Read without a connection: a connected account may see other tools.** It judges the space's tools for a member none of whose connections has been read; once one of yours is read, its listing takes the place of the one without a connection for you, and the tools it adds or changes go through the review like any other.
+- the listing is stored with `connection_id: null`. The strip says **Server read without a connection: a connected account may see other tools.** It judges the space's tools for a member none of whose connections has been read; once one of yours is read, its listing takes the place of the one without a connection for you, and the tools it adds or changes go through the review like any other.
 
 The strip at the top of the tab shows how many tools the server lists, the date of the last read and the connection used, or that the read was made without one; how many tools wait for a decision is said under it. If the server returned more tools than the platform keeps, the list is marked **Truncated list**. A tool missing from a truncated list is never judged gone.
 
@@ -80,7 +80,7 @@ When a listing is recorded, the platform approves some definitions on its own, f
 | Rule                              | `tool_admission` | Effect                                                                          |
 | --------------------------------- | ---------------- | ------------------------------------------------------------------------------- |
 | **Hold for review** (recommended) | `review`         | Nothing is approved on its own: the tool stays `pending` until someone decides. |
-| **Authorize everything**          | `auto`           | Every added or changed tool is approved on its own.                             |
+| **Approve everything**            | `auto`           | Every added or changed tool is approved on its own.                             |
 
 Changing the rule applies it at once to the tools waiting now, as a new listing would (each automatic approval audited as `integration.tool.approved`), then to every listing recorded afterwards. Going back to review withdraws no approval, so on the **Tools** tab a change that approves tools waiting now lists them first and asks for confirmation. When a tool's definition changes, its automatic approvals at definitions no stored listing still offers are replaced; a person's are never withdrawn. A definition too large to keep is never approved.
 
@@ -95,7 +95,7 @@ What happens to an undeclared tool depends on `allow_undeclared_tools` in the in
 | **Closed** (default)                      | Unavailable in every space until the organization approves its exact definition, by a decision or by its rule. |
 | **Open** (`allow_undeclared_tools: true`) | Usable without approval, unless someone pinned it by approving a definition. Blocking still applies.           |
 
-To let new tools through without review, set the rule to **Authorize everything** (above): it applies at once, records an approval for each definition, and is undone by choosing another rule. `allow_undeclared_tools` is an AFPS manifest field, set in the manifest itself and effective when the draft is published; the platform offers no control for it. Tools in `hidden_tools` (and the connect and login tools the platform keeps out of reach) are never offered and can never be approved, whatever the catalog.
+To let new tools through without review, set the rule to **Approve everything** (above): it applies at once, records an approval for each definition, and is undone by choosing another rule. `allow_undeclared_tools` is an AFPS manifest field, set in the manifest itself and effective when the draft is published; the platform offers no control for it. Tools in `hidden_tools` (and the connect and login tools the platform keeps out of reach) are never offered and can never be approved, whatever the catalog.
 
 ## Review the tools
 
@@ -135,11 +135,11 @@ The draft's changes (declarations, scopes, the wildcard) apply when it is publis
 
 ### An integration created from an MCP URL
 
-An integration created [from an MCP URL](/integrations/custom-integrations#pack-import-publish) declares no tool. Its server is read right after the publish, and the wizard's last step asks which tools to allow, with the same list as **Review all**. One difference: a tool left unticked there is **blocked** for the organization, not left pending, and the step says how many before you confirm. **Decide later** leaves them all pending. The rule stays **Hold for review** unless you tick **Also allow future additions and changes**; it is left unchanged when an approval is refused.
+An integration created [from an MCP URL](/integrations/custom-integrations#pack-import-publish) declares no tool. Its server is read right after the publish, and the wizard's last step asks which **Tools to approve**, with the same list as **Review all**. Above the list, the step says when the server was read without a connection and when the list is truncated, as the **Tools** tab does. One difference: a tool left unticked there is **blocked** for the organization, not left pending, and the step says how many before you confirm. **Decide later** leaves them all pending. The rule stays **Hold for review** unless you tick **Also approve future additions and changes**; it is left unchanged when an approval is refused.
 
 ## Block a tool
 
-In the **Tools** tab, the **Authorized** switch of a tool blocks it for the organization (after a confirmation), and turning it back on lifts the block. A blocked tool is neither offered nor callable in any space, declared or not, on an open or a closed catalog. Blocking applies to the tools of every integration source (remote, local or none) and to `api_call` and `api_upload`; blocking `api_upload` alone applies to runs only. A policy route accepts any name the server listed (1 to 128 characters). A blocked tool requests no scope at connection.
+In the **Tools** tab, turning off the **Available** switch of a tool blocks it for the organization (after a confirmation), and turning it back on lifts the block. When lifting the block would only send the tool to review (no definition the server lists is approved, and one is needed: a tool left unticked in the guided creation, for instance), turning it on opens its review instead: **Approve** approves the definition shown, then lifts the block, and closing the review leaves the tool blocked. A blocked tool is neither offered nor callable in any space, declared or not, on an open or a closed catalog. Blocking applies to the tools of every integration source (remote, local or none) and to `api_call` and `api_upload`; blocking `api_upload` alone applies to runs only. A policy route accepts any name the server listed (1 to 128 characters). A blocked tool requests no scope at connection.
 
 ## Restrict a tool in a space
 

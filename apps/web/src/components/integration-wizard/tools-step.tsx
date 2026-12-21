@@ -20,6 +20,10 @@ import { approvalsOf, splitBySelection } from "../../lib/tool-batch-decision";
 import { ServerReadControl } from "../integration-editor/server-read-control";
 import { ToolBatchList } from "../integration-tools/tool-batch-list";
 import { ToolBatchRefusals } from "../integration-tools/tool-batch-refusals";
+import {
+  SnapshotTruncatedNote,
+  SnapshotWithoutConnectionNote,
+} from "../integration-tools/tool-snapshot-notes";
 import { ToolBatchListSkeleton } from "../loading-skeletons";
 import { ErrorState } from "../page-states";
 import { WizardSection } from "./wizard-section";
@@ -29,8 +33,8 @@ export interface ToolsStepProps {
   /** The tools on screen and which are ticked. */
   review: ReturnType<typeof useToolBatchReview>;
   policyError: unknown;
-  /** The organization already allows the tools to come: nothing to ask. */
-  futureAllowed: boolean;
+  /** The organization already approves the tools to come: nothing to ask. */
+  futureApproved: boolean;
   /** The integration has an OAuth auth: a tool's scopes are shown. */
   scoped: boolean;
   snapshot: ToolSnapshot | undefined;
@@ -45,7 +49,7 @@ export function ToolsStep({
   phase,
   review,
   policyError,
-  futureAllowed,
+  futureApproved,
   scoped,
   snapshot,
   read,
@@ -55,7 +59,7 @@ export function ToolsStep({
   const { t } = useTranslation("agents");
   const consequenceId = useId();
   const nameOf = useMemberName();
-  const [allowFuture, setAllowFuture] = useState(false);
+  const [approveFuture, setApproveFuture] = useState(false);
   const { selected, unselected } = splitBySelection(review.tools, review.unticked);
   const refused = decision.data?.refused ?? [];
 
@@ -72,9 +76,9 @@ export function ToolsStep({
       {
         approve: approvalsOf(selected),
         block: unselected.map((tool) => tool.name),
-        ...(allowFuture ? { rule: "auto" as const } : {}),
+        ...(approveFuture ? { rule: "auto" as const } : {}),
       },
-      { onSuccess: () => setAllowFuture(false) },
+      { onSuccess: () => setApproveFuture(false) },
     );
   };
 
@@ -122,6 +126,12 @@ export function ToolsStep({
           )}
         </div>
       )}
+      {(phase === "waiting" || phase === "refused") && (
+        <>
+          <SnapshotWithoutConnectionNote snapshot={snapshot} />
+          <SnapshotTruncatedNote snapshot={snapshot} />
+        </>
+      )}
       {phase === "reading" && <ToolBatchListSkeleton />}
       {phase === "unavailable" && <ErrorState error={policyError} compact />}
       {phase === "unread" && snapshot && (
@@ -144,18 +154,18 @@ export function ToolsStep({
             scoped={scoped}
             nameOf={nameOf}
           />
-          {!futureAllowed && (
+          {!futureApproved && (
             <CheckboxField
               id="integration-wizard-future-tools"
               label={t("integrationWizard.tools.future")}
               description={t("integrationWizard.tools.futureHelp")}
-              checked={allowFuture}
+              checked={approveFuture}
               disabled={decision.isPending}
-              onCheckedChange={setAllowFuture}
+              onCheckedChange={setApproveFuture}
             />
           )}
           {/* A tool the server changes comes back for review only while the rule holds it. */}
-          {!futureAllowed && !allowFuture && (
+          {!futureApproved && !approveFuture && (
             <p className="text-muted-foreground max-w-2xl text-xs">
               {t("integrationTools.review.scope")}
             </p>
@@ -176,7 +186,7 @@ export function ToolsStep({
               pending={decision.isPending}
               disabled={selected.length === 0}
               aria-describedby={consequence ? consequenceId : undefined}
-              data-testid="integration-wizard-allow"
+              data-testid="integration-wizard-approve"
             >
               {t("integrationWizard.tools.submit", { count: selected.length })}
             </PendingButton>

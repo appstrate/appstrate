@@ -535,7 +535,7 @@ describe("wizardToolsOutcome", () => {
     const counted = outcome({
       policy: policy("available", "available", "blocked", "pending", "missing"),
     });
-    expect(counted).toEqual({ kind: "decided", allowed: 2, blocked: 1, waiting: 1 });
+    expect(counted).toEqual({ kind: "decided", available: 2, blocked: 1, waiting: 1 });
     expect(noToolCallable(counted)).toBe(false);
     expect(noToolCallable(outcome({ policy: policy("blocked", "pending") }))).toBe(true);
   });

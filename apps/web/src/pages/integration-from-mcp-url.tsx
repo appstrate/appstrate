@@ -328,7 +328,7 @@ function ExistingPackageWizard({ packageId }: { packageId: string }) {
           phase={phase}
           review={review}
           policyError={policy.error}
-          futureAllowed={policy.data?.tool_admission === "auto"}
+          futureApproved={policy.data?.tool_admission === "auto"}
           scoped={hasOAuthAuth(getAuths(manifest))}
           snapshot={snapshot}
           read={read}

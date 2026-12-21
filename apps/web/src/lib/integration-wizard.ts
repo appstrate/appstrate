@@ -306,7 +306,7 @@ export type WizardToolsPhase =
 export interface WizardToolsFacts {
   /** The reader decides for the organization. */
   decides: boolean;
-  /** The server can be listed and its catalog is not open: a tool is allowed by a decision. */
+  /** The server can be listed and its catalog is not open: a tool is approved by a decision. */
   governed: boolean;
   /** The integration's detail still predates the publication. */
   settling: boolean;
@@ -342,7 +342,7 @@ const UNLISTED = { idle: "unread", pending: "reading", failed: "readFailed" } as
 /** What « Intégration prête » says of the tools. */
 export type WizardToolsOutcome =
   | { kind: "unknown" | "open" | "none" | (typeof UNLISTED)[keyof typeof UNLISTED] }
-  | { kind: "decided"; allowed: number; blocked: number; waiting: number };
+  | { kind: "decided"; available: number; blocked: number; waiting: number };
 
 export function wizardToolsOutcome(facts: {
   /** The organization's policy; absent for a reader who does not decide, or not loaded. */
@@ -358,18 +358,18 @@ export function wizardToolsOutcome(facts: {
   const count = (status: ToolPolicy["tools"][number]["organization_status"]) =>
     facts.policy!.tools.filter((tool) => tool.organization_status === status).length;
   const counts = {
-    allowed: count("available"),
+    available: count("available"),
     blocked: count("blocked"),
     waiting: count("pending"),
   };
-  if (counts.allowed + counts.blocked + counts.waiting > 0) return { kind: "decided", ...counts };
+  if (counts.available + counts.blocked + counts.waiting > 0) return { kind: "decided", ...counts };
   if (facts.listed === null) return { kind: "unknown" };
   return { kind: facts.listed ? "none" : UNLISTED[facts.read] };
 }
 
 /** Known for sure: an agent given the integration would have nothing to call. */
 export function noToolCallable(outcome: WizardToolsOutcome): boolean {
-  if (outcome.kind === "decided") return outcome.allowed === 0;
+  if (outcome.kind === "decided") return outcome.available === 0;
   return outcome.kind !== "unknown" && outcome.kind !== "open";
 }
 

@@ -142,7 +142,7 @@ describe("the wizard of a published integration", () => {
   it("is ready once they are decided, saying what is allowed", () => {
     const html = page({ published: true, policy: allowed });
     expect(html).toContain(ready);
-    expect(html).toContain("1 outil autorisé");
+    expect(html).toContain("1 outil disponible");
   });
 
   it("shows neither while the policy loads", () => {

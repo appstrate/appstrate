@@ -4,7 +4,7 @@
  * An integration's « Outils » on its sheet: what its tools are for the whole organization. The
  * server's listing and the way to read it again, how many tools wait for a decision, the rule for
  * the tools the server adds or changes, then every tool, with ONE status and ONE control each (the
- * « Autorisé » switch, or « Examiner », which opens the tool's review). Its aside says what a
+ * « Disponible » switch, or « Examiner », which opens the tool's review). Its aside says what a
  * connection asks for.
  *
  * Decisions (approve, block, the rule) are the organization's and apply at once, for a holder of
@@ -34,6 +34,7 @@ import {
   hasOAuthAuth,
   isToolWithoutPermission,
   reviewItems,
+  reviewKey,
   type ReviewItem,
   type ToolAdmission,
   type ToolPolicy,
@@ -46,6 +47,7 @@ import {
   orgToolRows,
   requestedScopes,
   toolRowDeeds,
+  unblockNeedsReview,
 } from "../../lib/org-tool-governance";
 import { matchesSearch } from "../../lib/strings";
 import { toolBatch } from "../../lib/tool-batch-decision";
@@ -71,6 +73,7 @@ import { ToolBatchReviewDialog } from "./tool-batch-review-dialog";
 import { ToolPolicyForm } from "./tool-draft-controls";
 import type { ToolTableRow } from "./tool-labels";
 import { ToolReviewDialog } from "./tool-review-dialog";
+import { SnapshotTruncatedNote, SnapshotWithoutConnectionNote } from "./tool-snapshot-notes";
 import { ToolTable } from "./tool-table";
 
 /** Each confirmed write's dialog, spelled out so the locale audit sees every key. */
@@ -137,14 +140,7 @@ function ServerStrip({
               {t("integrationTools.strip.connection", { label: snapshot.connectionLabel })}
             </p>
           )}
-          {summary && snapshot?.readWithoutConnection && (
-            <p
-              className="text-muted-foreground text-xs"
-              data-testid="integration-tool-snapshot-without-connection"
-            >
-              {t("integrationTools.strip.withoutConnection")}
-            </p>
-          )}
+          <SnapshotWithoutConnectionNote snapshot={snapshot} />
           {snapshot?.refreshBlock === null && (
             <p
               className="text-muted-foreground text-xs"
@@ -169,16 +165,7 @@ function ServerStrip({
           </div>
         )}
       </div>
-      {summary?.truncated && (
-        <Alert
-          variant="warning"
-          size="sm"
-          role="note"
-          data-testid="integration-tool-snapshot-truncated"
-        >
-          <AlertDescription>{t("integrationTools.snapshot.truncated")}</AlertDescription>
-        </Alert>
-      )}
+      <SnapshotTruncatedNote snapshot={snapshot} />
     </div>
   );
 }
@@ -212,8 +199,8 @@ export function IntegrationToolsTab({
     admitted: string[];
     open: boolean;
   } | null>(null);
-  // The tool under review.
-  const [reviewed, setReviewed] = useState<ReviewItem | null>(null);
+  // The tool under review, its row as it was opened: approving refreshes the policy under the dialog.
+  const [reviewed, setReviewed] = useState<{ item: ReviewItem; row: ToolTableRow } | null>(null);
   // Every pending tool under review at once.
   const [reviewsAll, setReviewsAll] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -281,12 +268,15 @@ export function IntegrationToolsTab({
   );
   const decideReason = decides ? undefined : t("integrationTools.decideReason");
 
-  const openReview = (name: string) =>
-    setReviewed(items.find((item) => item.name === name) ?? null);
-  const onToggle = (row: ToolTableRow, checked: boolean) =>
-    checked
-      ? writes.unblock(row.name)
-      : setConfirm({ action: "block", name: row.name, open: true });
+  const openReview = (row: ToolTableRow) => {
+    const [item] = reviewItems([row.name], policy);
+    if (item) setReviewed({ item, row });
+  };
+  const onToggle = (row: ToolTableRow, checked: boolean) => {
+    if (!checked) setConfirm({ action: "block", name: row.name, open: true });
+    else if (unblockNeedsReview(row.name, policy, detail.allow_undeclared_tools)) openReview(row);
+    else writes.unblock(row.name);
+  };
 
   // Declaring a listed tool edits the draft; saving and publishing stay the author's.
   const declared = new Set(Object.keys(asRecord(edit?.manifest.tools_policy)));
@@ -396,6 +386,7 @@ export function IntegrationToolsTab({
                     ? "integrationTools.review.noticeDescription"
                     : "integrationTools.review.noticeDescriptionReader",
                   {
+                    count: pending.length,
                     list: [
                       pending.length > changed
                         ? t("integrationTools.review.noticeNew", {
@@ -602,9 +593,9 @@ export function IntegrationToolsTab({
       </ConfirmModal>
       {reviewed && (
         <ToolReviewDialog
-          key={`${reviewed.name}:${reviewed.fingerprint}`}
-          item={reviewed}
-          row={byName.get(reviewed.name)}
+          key={reviewKey(reviewed.item)}
+          item={reviewed.item}
+          row={reviewed.row}
           scoped={oauth}
           writes={writes}
           nameOf={nameOf}

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import type { IntegrationManifestView } from "@appstrate/shared-types";
 import { installThemeEnv } from "../../../test/theme-env.ts";
 import type { ToolPolicy } from "../../../lib/integration-tool-policy.ts";
@@ -9,11 +9,14 @@ import { toolSnapshot, type ToolSnapshot } from "../../../lib/integration-tool-s
 installThemeEnv();
 
 const { i18nReady } = await import("../../../i18n.ts");
+const { client } = await import("../../../api/client.ts");
 const { renderInOrganization } = await import("../../../test/render.tsx");
+const { findElement } = await import("../../../test/testid-walker.tsx");
 const { IntegrationToolsTab } = await import("../integration-tools-tab.tsx");
 
 await i18nReady;
 
+type ToolTable = (typeof import("../tool-table.tsx"))["ToolTable"];
 type PolicyTool = ToolPolicy["tools"][number];
 const tool = (name: string, part: Partial<PolicyTool> = {}): PolicyTool => ({
   name,
@@ -110,6 +113,80 @@ describe("IntegrationToolsTab", () => {
     expect(html).not.toContain("avant votre décision");
   });
 
+  it("speaks of one waiting tool in the singular, of several in the plural", () => {
+    const several = {
+      ...POLICY,
+      tools: ["a", "b"].map((name) =>
+        tool(name, { status: "pending", organization_status: "pending", origin: "listed" }),
+      ),
+    };
+    for (const decides of [true, false]) {
+      expect(tab({ decides, oauth: false })).toContain("1 nouveau. Aucun agent ne peut l’appeler");
+      expect(tab({ decides, oauth: false, policy: several })).toContain(
+        "2 nouveaux. Aucun agent ne peut les appeler",
+      );
+    }
+  });
+
+  describe("turning a blocked tool back on", () => {
+    type Row = Parameters<ToolTable>[0]["rows"][number];
+    /** The item under review once the switch of the blocked `search` is turned on. */
+    const turnedOn = (origin: PolicyTool["origin"]) => {
+      const block = {
+        blocked_by: "u_1",
+        blocked_at: "2026-12-02T00:00:00.000Z",
+        level: "organization",
+      } as const;
+      const policy: ToolPolicy = {
+        ...POLICY,
+        listed: [{ name: "search", fingerprint: "fp", definition: { name: "search" } }],
+        tools: [
+          tool("search", { status: "blocked", organization_status: "blocked", origin, block }),
+        ],
+      };
+      let turned = false;
+      let reviewed: unknown;
+      function Probe() {
+        const tree = IntegrationToolsTab({
+          packageId: "@acme/notes",
+          detail: { manifest: manifest({}), allow_undeclared_tools: false },
+          policy,
+          remote: true,
+          decides: true,
+          forkable: false,
+        });
+        const table = findElement<{ rows: Row[]; onToggle: (row: Row, on: boolean) => void }>(
+          tree,
+          (element) => "onToggle" in element.props,
+        )!.props;
+        if (!turned) {
+          turned = true;
+          table.onToggle(table.rows[0]!, true);
+        }
+        reviewed = findElement(tree, (element) => "writes" in element.props)?.props.item;
+        return null;
+      }
+      renderInOrganization(<Probe />);
+      return reviewed;
+    };
+
+    it("reviews a tool nobody approved, and unblocks one that is available without it", async () => {
+      const unblock = spyOn(client, "DELETE").mockImplementation((async () => ({
+        response: new Response(),
+      })) as never);
+      try {
+        expect(turnedOn("listed")).toMatchObject({ name: "search", fingerprint: "fp" });
+        await Bun.sleep(0);
+        expect(unblock).not.toHaveBeenCalled();
+        expect(turnedOn("declared")).toBeUndefined();
+        await Bun.sleep(0);
+        expect(unblock).toHaveBeenCalledTimes(1);
+      } finally {
+        unblock.mockRestore();
+      }
+    });
+  });
+
   describe("reviewing every pending tool at once", () => {
     const pendingTools = (listed: string[], unlisted: string[] = []): ToolPolicy => ({
       ...POLICY,
@@ -204,7 +281,7 @@ describe("IntegrationToolsTab", () => {
         "available",
         true,
       )!;
-    const LINE = "Lu sans connexion : un compte connecté peut voir d’autres outils.";
+    const LINE = "Serveur lu sans connexion : un compte connecté peut voir d’autres outils.";
     const ANONYMOUS_HINT =
       "La lecture se fait sans connexion, avec la dernière version publiée de l’intégration.";
     const HINT = "La lecture se fait avec la dernière version publiée de l’intégration.";

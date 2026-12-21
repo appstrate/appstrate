@@ -465,7 +465,7 @@ describe("the tools step", () => {
     phase,
     review: shown({ tools: [], undecidable: [] }),
     policyError: null,
-    futureAllowed: false,
+    futureApproved: false,
     scoped: false,
     snapshot: SNAPSHOT,
     read: { isPending: false, error: null, run: noop },
@@ -484,8 +484,8 @@ describe("the tools step", () => {
     const html = step("waiting", { review: shown(two) });
     expect(tag(html, "tool-batch-tick-search")).toContain('aria-checked="true"');
     expect(html).toContain("tous les espaces de l’organisation");
-    expect(html).toContain("Autoriser 2 outils");
-    expect(tag(html, "integration-wizard-allow")).not.toMatch(/ (data-)?disabled=/);
+    expect(html).toContain("Approuver 2 outils");
+    expect(tag(html, "integration-wizard-approve")).not.toMatch(/ (data-)?disabled=/);
     expect(html).toContain(later);
     // Nothing unticked: nothing is announced as blocked.
     expect(html).not.toContain("integration-wizard-consequence");
@@ -498,16 +498,46 @@ describe("the tools step", () => {
     expect(tag(html, "integration-wizard-consequence")).toBe("");
     expect(html).toContain(future);
     expect(html).toContain(freezes);
-    const auto = step("waiting", { review: shown(two), futureAllowed: true });
+    const auto = step("waiting", { review: shown(two), futureApproved: true });
     expect(auto).not.toContain(future);
     expect(auto).not.toContain(freezes);
+  });
+
+  it("says what the read behind the tools on screen may have left out, and only then", () => {
+    const partial: Props["snapshot"] = {
+      ...SNAPSHOT,
+      summary: {
+        connection_id: null,
+        listed_at: "2026-12-15T10:00:00.000Z",
+        truncated: true,
+        added: 0,
+        missing: 0,
+        modified: 0,
+      },
+      readWithoutConnection: true,
+    };
+    const notes = [
+      agentsFr["integrationTools.strip.withoutConnection"],
+      agentsFr["integrationTools.snapshot.truncated"],
+    ];
+    const said = (phase: Props["phase"], snapshot: Props["snapshot"]) => {
+      const html = step(phase, { review: shown(two), snapshot });
+      return notes.filter((note) => html.includes(note));
+    };
+    for (const phase of ["waiting", "refused"] as const) {
+      expect(said(phase, partial)).toEqual(notes);
+      expect(said(phase, SNAPSHOT)).toEqual([]);
+    }
+    for (const phase of ["reading", "unread", "unavailable"] as const) {
+      expect(said(phase, partial)).toEqual([]);
+    }
   });
 
   it("holds the list's place while the server is read, and says so", () => {
     const html = step("reading");
     expect(html).toContain(agentsFr["integrationWizard.tools.reading"]);
     expect(html).toContain("tool-batch-list-skeleton");
-    expect(html).not.toContain("integration-wizard-allow");
+    expect(html).not.toContain("integration-wizard-approve");
     expect(html).toContain(later);
   });
 
@@ -576,22 +606,22 @@ describe("the tools step", () => {
     (...names: string[]) =>
     (control: Controls) =>
       (control("unticked").onChange as (names: Set<string>) => void)(new Set(names));
-  const allowFuture = (control: Controls) =>
+  const approveFuture = (control: Controls) =>
     (control("checked").onCheckedChange as (on: boolean) => void)(true);
   const click = (control: Controls) => (control("pending").onClick as () => void)();
 
   it("says what the unticked tools become before the click", () => {
     const html = used({}, untick("delete"));
     expect(html).toContain("1 outil décoché sera bloqué pour toute l’organisation.");
-    expect(html).toContain("Autoriser 1 outil");
+    expect(html).toContain("Approuver 1 outil");
     const none = used({}, untick("search", "delete"));
     expect(none).toContain(agentsFr["integrationWizard.tools.nonePicked"]);
     expect(none).not.toContain("décochés seront bloqués");
-    expect(tag(none, "integration-wizard-allow")).toMatch(/ (data-)?disabled=/);
+    expect(tag(none, "integration-wizard-approve")).toMatch(/ (data-)?disabled=/);
   });
 
-  it("no longer says a changed tool comes back for review once the future ones are allowed", () => {
-    expect(used({}, allowFuture)).not.toContain(agentsFr["integrationTools.review.scope"]);
+  it("no longer says a changed tool comes back for review once the future ones are approved", () => {
+    expect(used({}, approveFuture)).not.toContain(agentsFr["integrationTools.review.scope"]);
   });
 
   it("unticks the rule for the future tools once a decision is written, not when it failed", () => {
@@ -602,19 +632,19 @@ describe("the tools step", () => {
     }) as Props["decision"]["mutate"];
     const decision = { ...idle, mutate };
     const freezes = agentsFr["integrationTools.review.scope"];
-    expect(used({ decision }, allowFuture, click)).not.toContain(freezes);
+    expect(used({ decision }, approveFuture, click)).not.toContain(freezes);
     const refused = (control: Controls) => {
       click(control);
       written();
     };
-    expect(used({ decision }, allowFuture, refused)).toContain(freezes);
+    expect(used({ decision }, approveFuture, refused)).toContain(freezes);
   });
 
   it("sends the ticked tools as shown, the others to block, and no rule unless asked", () => {
     const sent: unknown[] = [];
     const mutate = ((decision: unknown) => sent.push(decision)) as Props["decision"]["mutate"];
     used({ decision: { ...idle, mutate } }, untick("delete"), click);
-    used({ decision: { ...idle, mutate } }, allowFuture, click);
+    used({ decision: { ...idle, mutate } }, approveFuture, click);
     const search = { name: "search", fingerprint: "fp-search" };
     expect(sent).toEqual([
       { approve: [search], block: ["delete"] },
@@ -658,21 +688,21 @@ describe("the ready step", () => {
     "integration-wizard-use-in-agent",
   ];
 
-  it("says how many tools are allowed and blocked, and offers an agent first", () => {
-    const html = ready({ kind: "decided", allowed: 5, blocked: 1, waiting: 0 });
-    expect(said(html)).toBe("Pour toute l’organisation : 5 outils autorisés, 1 outil bloqué.");
+  it("says how many tools are available and blocked, and offers an agent first", () => {
+    const html = ready({ kind: "decided", available: 5, blocked: 1, waiting: 0 });
+    expect(said(html)).toBe("Pour toute l’organisation : 5 outils disponibles, 1 outil bloqué.");
     expect(before(html, AGENT_LINK, TOOLS_LINK)).toBe(true);
     expect(html).toContain(`href="${TOOLS}"`);
   });
 
   it("says the tools still waiting and puts them before the agent, which has nothing to call", () => {
-    const html = ready({ kind: "decided", allowed: 0, blocked: 0, waiting: 3 });
+    const html = ready({ kind: "decided", available: 0, blocked: 0, waiting: 3 });
     expect(said(html)).toBe(
       "3 outils attendent votre décision : aucun agent ne peut les appeler d’ici là.",
     );
     expect(before(html, TOOLS_LINK, AGENT_LINK)).toBe(true);
-    const partial = ready({ kind: "decided", allowed: 1, blocked: 0, waiting: 3 });
-    expect(said(partial)).toContain("1 outil autorisé");
+    const partial = ready({ kind: "decided", available: 1, blocked: 0, waiting: 3 });
+    expect(said(partial)).toContain("1 outil disponible");
     expect(said(partial)).toContain("3 outils attendent");
     expect(before(partial, AGENT_LINK, TOOLS_LINK)).toBe(true);
   });

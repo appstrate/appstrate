@@ -92,17 +92,17 @@ test("the wizard approves the ticked tools and blocks the others", async ({
     const integration = new URL(page.url()).searchParams.get("package")!;
     await publish(page);
 
-    await expect(page.getByRole("heading", { name: "Outils autorisés" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Outils à approuver" })).toBeVisible();
     for (const { name } of TOOLS) await expect(tick(page, name)).toBeChecked();
     await tick(page, "delete_note").click();
     await expect(
       page.getByText("1 outil décoché sera bloqué pour toute l’organisation."),
     ).toBeVisible();
-    await page.getByRole("button", { name: "Autoriser 2 outils", exact: true }).click();
+    await page.getByRole("button", { name: "Approuver 2 outils", exact: true }).click();
 
     await expect(page.getByRole("heading", { name: "Intégration prête" })).toBeVisible();
     await expect(page.getByTestId("integration-wizard-ready-tools")).toHaveText(
-      "Pour toute l’organisation : 2 outils autorisés, 1 outil bloqué.",
+      "Pour toute l’organisation : 2 outils disponibles, 1 outil bloqué.",
     );
 
     const { policy, statuses } = await readPolicy(apiClient, integration);
@@ -147,7 +147,7 @@ test("a tool that changes under the open list is refused, never approved unseen"
       await publish(page);
       for (const { name } of TOOLS) await expect(tick(page, name)).toBeChecked();
       const future = page.getByRole("checkbox", {
-        name: "Autoriser aussi les futurs ajouts et modifications",
+        name: "Approuver aussi les futurs ajouts et modifications",
       });
       await future.click();
 
@@ -165,7 +165,7 @@ test("a tool that changes under the open list is refused, never approved unseen"
       await expect(detail).toContainText("Runs read_note");
       await expect(detail).not.toContainText("for everyone");
 
-      await page.getByRole("button", { name: "Autoriser 3 outils", exact: true }).click();
+      await page.getByRole("button", { name: "Approuver 3 outils", exact: true }).click();
       const refused = page.getByTestId("tool-batch-refused-tool_snapshot_stale");
       await expect(refused).toContainText("read_note");
       await expect(page.getByTestId("tool-batch-refused")).toBeFocused();
@@ -174,7 +174,7 @@ test("a tool that changes under the open list is refused, never approved unseen"
       await expect(tick(page, "read_note")).not.toBeChecked();
       await expect(tick(page, "list_notes")).toHaveCount(0);
       await expect(future).not.toBeChecked();
-      await expect(page.getByTestId("integration-wizard-allow")).toBeDisabled();
+      await expect(page.getByTestId("integration-wizard-approve")).toBeDisabled();
 
       const { policy, statuses } = await readPolicy(apiClient, integration);
       expect(statuses).toEqual({
@@ -191,9 +191,9 @@ test("a tool that changes under the open list is refused, never approved unseen"
 
       // Opened and ticked by hand, the new definition is approved.
       await tick(page, "read_note").click();
-      await page.getByRole("button", { name: "Autoriser 1 outil", exact: true }).click();
+      await page.getByRole("button", { name: "Approuver 1 outil", exact: true }).click();
       await expect(page.getByTestId("integration-wizard-ready-tools")).toHaveText(
-        "Pour toute l’organisation : 3 outils autorisés.",
+        "Pour toute l’organisation : 3 outils disponibles.",
       );
     },
   );
@@ -208,7 +208,7 @@ test("tools left for later are reviewed together on the « Outils » tab", async
   const wizard = addressesOf(browserCtx.org).studio(
     `integrations/new/mcp?package=${encodeURIComponent(integration)}`,
   );
-  const toolsStep = page.getByRole("heading", { name: "Outils autorisés" });
+  const toolsStep = page.getByRole("heading", { name: "Outils à approuver" });
   await withMcpServer(notesServer(), async (url) => {
     await createDraft(apiClient, integration, url);
     await page.goto(wizard);
@@ -251,6 +251,51 @@ test("tools left for later are reviewed together on the « Outils » tab", async
   });
 });
 
+test("a tool blocked in the wizard is reviewed before it is turned back on", async ({
+  authedPage: page,
+  apiClient,
+  browserCtx,
+}) => {
+  const integration = `@${browserCtx.org.orgSlug}/notes`;
+  await withMcpServer(notesServer(), async (url) => {
+    await createDraft(apiClient, integration, url);
+    await page.goto(
+      addressesOf(browserCtx.org).studio(
+        `integrations/new/mcp?package=${encodeURIComponent(integration)}`,
+      ),
+    );
+    await publish(page);
+    await tick(page, "delete_note").click();
+    await page.getByRole("button", { name: "Approuver 2 outils", exact: true }).click();
+    await page.getByRole("link", { name: "Ouvrir l’onglet Outils", exact: true }).click();
+
+    const available = page.getByRole("switch", { name: "Disponible : delete_note", exact: true });
+    const dialog = page.getByRole("dialog", { name: "Examiner l’outil", exact: true });
+    await available.click();
+    await expect(dialog).toContainText("Bloqué par l’organisation");
+    await expect(dialog).toContainText("Runs delete_note");
+    await expect(dialog.getByTestId("tool-review-block")).toHaveCount(0);
+
+    // Closed without a decision, the tool stays blocked.
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(available).toBeFocused();
+    await expect(available).not.toBeChecked();
+    expect((await readPolicy(apiClient, integration)).statuses.delete_note).toBe("blocked");
+
+    await available.click();
+    await dialog.getByRole("button", { name: "Approuver delete_note", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(available).toBeChecked();
+    await expect(available).toBeFocused();
+
+    const { policy, statuses } = await readPolicy(apiClient, integration);
+    expect(statuses.delete_note).toBe("available");
+    expect(policy.blocks).toEqual([]);
+    expect(policy.approvals.map((a) => a.tool_name)).toContain("delete_note");
+  });
+});
+
 test("a failed read of the server is said, and read again", async ({
   authedPage: page,
   apiClient,
@@ -272,7 +317,7 @@ test("a failed read of the server is said, and read again", async ({
 
       const status = page.getByTestId("integration-wizard-tools-status");
       await expect(status).toHaveText("Les outils du serveur n’ont pas pu être lus.");
-      await expect(page.getByTestId("integration-wizard-allow")).toHaveCount(0);
+      await expect(page.getByTestId("integration-wizard-approve")).toHaveCount(0);
 
       down = false;
       await page.getByTestId("integration-wizard-read").click();
