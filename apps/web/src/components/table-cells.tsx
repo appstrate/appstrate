@@ -56,7 +56,6 @@ export function CellIdentity({
   nameTitle,
   marks,
   detail,
-  detailTitle,
   mono = false,
   detailNodes,
 }: {
@@ -68,8 +67,6 @@ export function CellIdentity({
   marks?: ReactNode;
   /** The sub-line's text pieces; empty ones are skipped, and none at all draws the dash. */
   detail: readonly (string | null | undefined | false)[];
-  /** Full sub-line on hover; the joined text by default. */
-  detailTitle?: string;
   /** The text is an identifier. */
   mono?: boolean;
   /** Elements after the text (the row's space). One that renders nothing takes its « · » with it. */
@@ -89,7 +86,7 @@ export function CellIdentity({
           {marks}
         </span>
         <span className="text-muted-foreground flex min-w-0 items-center gap-1 text-xs">
-          <CellText mono={mono} title={detailTitle ?? (text || undefined)}>
+          <CellText mono={mono} title={text || undefined}>
             {text || <CellEmpty />}
           </CellText>
           {detailNodes?.map((node, i) => (
@@ -131,22 +128,14 @@ export function CellDate({
  * (`icon` carries the real tile's size and radius), then `CellText`'s lines — the
  * row's name over a muted line with `twoLines`, else one muted line.
  */
-export function CellPlaceholder({
-  icon,
-  twoLines = false,
-  width = "w-3/4",
-}: {
-  icon?: string;
-  twoLines?: boolean;
-  width?: string;
-}) {
+export function CellPlaceholder({ icon, twoLines = false }: { icon?: string; twoLines?: boolean }) {
   const lines = twoLines ? (
     <div className="flex min-w-0 flex-1 flex-col">
       <SkeletonLine className="w-32 max-w-full text-sm font-medium" />
       <SkeletonLine className="w-48 max-w-full text-xs" />
     </div>
   ) : (
-    <SkeletonLine className={cn("max-w-full text-xs", width)} />
+    <SkeletonLine className="w-3/4 max-w-full text-xs" />
   );
   if (!icon) return lines;
   return (

@@ -221,10 +221,7 @@ function integrationRowsOptions(header: ReturnType<typeof useOrgScope>["header"]
  * here has no row; `undefined` until every request answered. When `ids` changes, the previous set's
  * rows stand in (`isPlaceholderData`) until the new set's answer.
  */
-export function useIntegrationsById(
-  ids: readonly string[],
-  options?: { enabled?: boolean },
-): {
+export function useIntegrationsById(ids: readonly string[]): {
   data: IntegrationSummaryWire[] | undefined;
   isLoading: boolean;
   isPlaceholderData: boolean;
@@ -236,7 +233,7 @@ export function useIntegrationsById(
   const spaceId = scope.header["X-Space-Id"];
   const query = useQuery({
     ...integrationRowsOptions(scope.header, unique),
-    enabled: scope.enabled && (options?.enabled ?? true),
+    enabled: scope.enabled,
     // One observer retains the combined result; useQueries cannot retain changed keys.
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[3] === orgId && previousQuery?.queryKey[4] === spaceId

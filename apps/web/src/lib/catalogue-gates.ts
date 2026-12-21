@@ -67,8 +67,8 @@ export const offerUnset = (
 ) => mayOffer(pkg) && !hasOrgAxis(pkg.access) && !pkg.active_by_default;
 
 /**
- * Whether activating `pkg` asks its audience first: the reader may offer it, no offer stands, and
- * the working space cannot take it alone or no space runs it yet.
+ * Whether activating `pkg` asks its audience first: the working space may switch it on (`gate`),
+ * the reader may offer it, no offer stands, and no space runs it yet. A refused gate asks nothing.
  */
 export function audienceAsked(
   pkg: Pick<LibraryPackageItem, "access" | "allowed_actions" | "active_by_default">,

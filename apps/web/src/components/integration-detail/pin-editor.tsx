@@ -222,7 +222,7 @@ export function PinFormFields({
   onChange: (patch: Partial<PinDraft>) => void;
 }) {
   const { t } = useTranslation("settings");
-  const spaceWording = useWorkingSpaceWording("settings");
+  const spaceWording = useWorkingSpaceWording();
   return (
     <>
       <FormItem id="pin-form-agent" label={t("integration.admin.pinManagement.colAgent")}>

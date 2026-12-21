@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { requestScopeChange } from "../hooks/use-unsaved-changes";
+import { requestPersonaChange } from "../hooks/use-unsaved-changes";
 
 import { useEffect } from "react";
 import { Trans, useTranslation } from "react-i18next";
@@ -62,7 +62,7 @@ export function ViewAsBanner() {
   const noSpace = !inPersonaSpace && !!spaces && !spaces.some(isSpaceEnterable);
 
   // The reader stays on the address they are on: leaving clears the persona, nothing else.
-  const exit = () => requestScopeChange(() => exitViewAs());
+  const exit = () => requestPersonaChange(() => exitViewAs());
 
   return (
     <Alert

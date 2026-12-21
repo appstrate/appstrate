@@ -187,7 +187,7 @@ export function ConnectionSubtitle({
       {scopes.length > 0 && (
         <>
           {" · "}
-          <ScopeSummaryText manifest={manifest} authKey={authKey} scopes={scopes} className="" />
+          <ScopeSummaryText manifest={manifest} authKey={authKey} scopes={scopes} />
         </>
       )}
     </p>

@@ -8,9 +8,9 @@ import { useOrgDetail } from "./use-org";
  * Single source of truth for the org storage gauge. `limitBytes` null = unlimited; `percent` is
  * the clamped 0–100 integer (null when unlimited); `usageLabel` is the usage sentence, null until loaded.
  */
-export function useOrgStorage(options?: { enabled?: boolean }) {
+export function useOrgStorage() {
   const { t } = useTranslation("settings");
-  const { data: orgDetail, isLoading } = useOrgDetail(options);
+  const { data: orgDetail, isLoading } = useOrgDetail();
 
   const storage = orgDetail?.storage;
   const usedBytes = storage?.used_bytes ?? null;

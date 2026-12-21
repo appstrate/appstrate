@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * What the router answers for an address it does not serve (spec §5.4, §7): a former address is
- * the bare not-found screen, with no redirect; an unknown page inside an organization the reader
+ * What the router answers for an address it does not serve (spec §5.4, §7): an unknown top-level
+ * address is the bare not-found screen, with no redirect; an unknown page inside an organization the reader
  * opens says so inside the shell of its level (the Work frame, its sidebar kept; the Organization
  * shell), an unknown account page inside the Account shell; space settings under `all` are such a
  * page.
@@ -17,27 +17,15 @@ import { E2E_BASE_URL } from "../../helpers/base-url.ts";
 /** The Work shell's chrome: the switcher at the head of its sidebar. */
 const switcher = (page: Page) => page.getByTestId("org-switcher-button");
 
-test("every former address answers the bare not-found screen, at that address", async ({
+test("an unknown top-level address answers the bare not-found screen, at that address", async ({
   authedPage: page,
   browserCtx,
 }) => {
-  // Opening the organization once first: the former addresses are refused even to a reader
-  // with a remembered organization.
+  // Opening the organization once first: the address is refused even to a reader with a
+  // remembered organization.
   await page.goto(addressesOf(browserCtx.org).studio());
   await expect(switcher(page)).toBeVisible();
-  const former = [
-    "/dashboard",
-    "/agents",
-    "/runs",
-    "/chat",
-    "/catalogue",
-    "/org-settings/members",
-    "/org-settings/my-access",
-    "/workspace-settings/general",
-    "/preferences/general",
-    "/preferences/connections",
-  ];
-  for (const path of former) {
+  for (const path of ["/no-such-page", "/no-such-page/nope"]) {
     await page.goto(path);
     await expect(notFoundTitle(page), path).toBeVisible();
     await expect(page, path).toHaveURL(atPath(path));

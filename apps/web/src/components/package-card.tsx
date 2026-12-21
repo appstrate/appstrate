@@ -51,7 +51,6 @@ export function PackageCard({
   showSpace = false,
   showRun = true,
   href,
-  onOpen,
   headingLevel = 2,
 }: CardItem & {
   /** Stack the item's spaces in the footer: a list spanning spaces (like `FileTile`'s). */
@@ -63,8 +62,6 @@ export function PackageCard({
   showRun?: boolean;
   /** Where the card leads instead of its Studio page (the catalogue: the package's sheet). */
   href?: string;
-  /** What the card does when it has no `href`, instead of navigating. */
-  onOpen?: () => void;
   /** 3 where the cards sit under a section's `<h2>` (the dashboard). */
   headingLevel?: 2 | 3;
 }) {
@@ -73,7 +70,6 @@ export function PackageCard({
   const packagePage = usePackagePagePath();
   const page = packagePage(type, id);
   const to = href ?? (page ? linkInSpace(page, spaceIds) : undefined);
-  const opens = Boolean(to || onOpen);
   // The focus ring is drawn on the stretched overlay, i.e. around the whole
   // card: on the title itself `truncate` would clip it.
   const titleClass =
@@ -109,7 +105,7 @@ export function PackageCard({
     <Card
       className={cn(
         "relative flex h-full w-full flex-col gap-3 p-4 transition-colors [--tile-ring:var(--color-card)]",
-        opens &&
+        to &&
           "hover:border-foreground/20 hover:bg-muted/50 hover:[--tile-ring:color-mix(in_oklab,var(--color-muted)_50%,var(--color-card))]",
       )}
     >
@@ -141,11 +137,7 @@ export function PackageCard({
         <div className="min-w-0 flex-1">
           <div className="flex h-5 min-w-0 items-center gap-1.5">
             <Heading className="text-foreground truncate text-sm font-medium">
-              {onOpen && !href ? (
-                <button type="button" className={titleClass} onClick={onOpen}>
-                  {displayName}
-                </button>
-              ) : to ? (
+              {to ? (
                 <Link to={to} className={titleClass}>
                   {displayName}
                 </Link>

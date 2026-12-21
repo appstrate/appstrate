@@ -28,19 +28,8 @@ export function isNeverPublishedForReader(detail: AgentDetail | undefined): bool
 type AgentLaunchRefusal =
   "detail.titleNotActive" | "detail.titleNotActiveAcross" | "detail.titleNeverPublished";
 type AgentModelBlocker = "detail.titleModel" | "detail.titleNoDefaultModel";
-type AgentRunBlocker =
+export type AgentRunBlocker =
   AgentLaunchRefusal | "detail.titleEmptyPrompt" | "detail.titleMissingSkill" | AgentModelBlocker;
-
-/** Every blocker key, checked exhaustive by `satisfies`: the run button renders `t(blocker)`, so a test holds each in both locales. */
-export const AGENT_RUN_BLOCKERS = Object.keys({
-  "detail.titleNotActive": true,
-  "detail.titleNotActiveAcross": true,
-  "detail.titleNeverPublished": true,
-  "detail.titleEmptyPrompt": true,
-  "detail.titleMissingSkill": true,
-  "detail.titleModel": true,
-  "detail.titleNoDefaultModel": true,
-} satisfies Record<AgentRunBlocker, true>);
 
 /**
  * Where a verdict is judged: the space the detail was read in, or, `spanning` (« Tous les espaces »,

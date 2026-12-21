@@ -19,7 +19,6 @@ import { replacingNavigation, type MenuAction } from "../lib/menu-action";
 
 interface PageActionsMenuProps {
   primary?: MenuAction;
-  filled?: boolean;
   actions?: readonly MenuAction[];
   children?: ReactNode;
   disabled?: boolean;
@@ -27,8 +26,7 @@ interface PageActionsMenuProps {
 }
 
 /**
- * A page's actions: its `primary` deed as a header button (`filled` for the bar's
- * one filled button, Activer), then one stable « Actions » trigger at every width
+ * A page's actions: its `primary` deed as a header button, then one stable « Actions » trigger at every width
  * carrying the rest — `actions` first, then any `children` (an entry `MenuAction`
  * cannot say). A menu with nothing left to offer draws no trigger. `disabled` keeps
  * the trigger where it always is when the caller may not act (wrap it in a
@@ -37,7 +35,6 @@ interface PageActionsMenuProps {
  */
 export function PageActionsMenu({
   primary,
-  filled = false,
   actions,
   children,
   disabled = false,
@@ -46,8 +43,7 @@ export function PageActionsMenu({
   const { t } = useTranslation("common");
   const offered = (actions ?? []).filter((action) => !action.hidden);
   const hasChildren = Children.toArray(children).length > 0;
-  const button =
-    primary && !primary.hidden ? <PageActionButton action={primary} filled={filled} /> : null;
+  const button = primary && !primary.hidden ? <PageActionButton action={primary} /> : null;
 
   const empty = offered.length === 0 && !hasChildren;
   const trigger = (
@@ -89,15 +85,14 @@ export function PageActionsMenu({
 }
 
 /**
- * A page's primary deed as a header button (`HeaderActionButton`, `filled` for Activer), read
+ * A page's primary deed as a header button (`HeaderActionButton`), read
  * from the same `MenuAction` a menu entry would be: a link for `to`/`href`, held back with its
  * `reason`. Marked `data-page-action` with its id, like the menu
  * entry it replaces. The caller skips a `hidden` one.
  */
-function PageActionButton({ action, filled }: { action: MenuAction; filled: boolean }) {
+function PageActionButton({ action }: { action: MenuAction }) {
   const Icon = action.icon;
   const button = {
-    primary: filled,
     className: TOOLBAR_PHONE_ICON,
     "data-page-action": action.id,
     ...(action.testId ? { "data-testid": action.testId } : {}),

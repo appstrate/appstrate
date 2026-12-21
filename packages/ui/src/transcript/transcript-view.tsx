@@ -10,9 +10,8 @@ import * as React from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { cn } from "../cn.ts";
 import { useActivityAutoOpenEnabled } from "./activity-auto-open.ts";
-import type { AgentGlyph } from "./subject-glyph.tsx";
 import { scrollPlan } from "./transcript-scroll.ts";
-import { blockRenderer, type BlockRendering, type TranscriptSlots } from "./transcript-blocks.tsx";
+import { blockRenderer, type BlockRendering } from "./transcript-blocks.tsx";
 import type { TranscriptBlock, TranscriptItem } from "./transcript-rows.ts";
 
 export interface TranscriptViewProps {
@@ -36,9 +35,6 @@ export interface TranscriptViewProps {
   onFollowTailChange?: ((follow: boolean) => void) | undefined;
   /** Controls at the end of an item's line (inspect, copy a link). */
   itemActions?: ((item: TranscriptItem) => React.ReactNode) | undefined;
-  agentGlyph?: AgentGlyph | undefined;
-  /** What the host draws in place of, or around, the shared lines. */
-  slots?: TranscriptSlots | undefined;
   className?: string;
   style?: React.CSSProperties;
   "aria-label"?: string;
@@ -58,8 +54,6 @@ export function TranscriptView({
   followTail = false,
   onFollowTailChange,
   itemActions,
-  agentGlyph,
-  slots,
   className,
   style,
   "aria-label": ariaLabel,
@@ -112,7 +106,7 @@ export function TranscriptView({
 
   const renderBlock = blockRenderer(
     blocks,
-    { open, onOpenChange, running, focusEntryId, itemActions, agentGlyph, slots },
+    { open, onOpenChange, running, focusEntryId, itemActions },
     useActivityAutoOpenEnabled(),
   );
 

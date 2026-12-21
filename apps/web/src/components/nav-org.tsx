@@ -7,6 +7,7 @@ import { isUnder } from "../lib/route-access";
 import { useAddress, useStudioPath } from "../hooks/use-scope";
 import { breadcrumbStore } from "../stores/breadcrumb-store";
 import { useTranslation } from "react-i18next";
+import { activeRunStatusValues } from "@appstrate/core/run-status";
 import {
   LayoutDashboard,
   Layers,
@@ -36,16 +37,17 @@ import {
 } from "@appstrate/ui/components/sidebar";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 
-/** A run in flight: queued or running, inline runs included. */
-const IN_FLIGHT = ["pending", "running"] as const;
-
 /**
  * Whether a run is in flight where the reader stands: the working space, or in « Tous les
  * espaces » any space reached. One definition in both modes: the first page of the runs in flight,
  * which the organization's realtime stream refreshes (`broadRunKeys`).
  */
 function useRunning(overview: boolean): boolean {
-  const { data } = useFirstRunsPage({ status: [...IN_FLIGHT], spanning: overview, limit: 1 });
+  const { data } = useFirstRunsPage({
+    status: [...activeRunStatusValues],
+    spanning: overview,
+    limit: 1,
+  });
   return (data?.total ?? 0) > 0;
 }
 

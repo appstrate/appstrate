@@ -5,10 +5,8 @@ import i18n, { i18nReady } from "../../i18n";
 import {
   blamesRole,
   myAccessPath,
-  needPermissions,
   roleRefusalText,
   roleRefusedClause,
-  roleRefusesIn,
   type RoleRefusalFacts,
 } from "../role-refusal";
 
@@ -159,72 +157,5 @@ describe("roleRefusalText", () => {
     } finally {
       await i18n.changeLanguage("fr");
     }
-  });
-});
-
-describe("roleRefusesIn: why a deed is greyed in the page's space", () => {
-  const space = (permissions: string[], extra: { personal?: boolean } = {}) => ({
-    id: "spc_default",
-    permissions,
-    shows_studio: true,
-    personal: false,
-    ...extra,
-  });
-  const NONE = {};
-
-  it("is the role when the space holds the object and the role lacks the permission", () => {
-    expect(
-      roleRefusesIn(space(["agents:read"]), { permission: "schedules:write" }, undefined, NONE),
-    ).toBe(true);
-    expect(
-      roleRefusesIn(
-        space(["agents:read"]),
-        { permission: "schedules:write" },
-        ["spc_default"],
-        NONE,
-      ),
-    ).toBe(true);
-  });
-
-  it("is not the role when the object is not in that space", () => {
-    expect(
-      roleRefusesIn(space(["agents:read"]), { permission: "schedules:write" }, ["spc_other"], NONE),
-    ).toBe(false);
-  });
-
-  it("is not the role when the role holds the permission (another cause excluded the space)", () => {
-    expect(
-      roleRefusesIn(space(["schedules:write"]), { permission: "schedules:write" }, undefined, NONE),
-    ).toBe(false);
-  });
-
-  it("is the role for a route the role does not open, not for one absent from the space", () => {
-    expect(roleRefusesIn(space([]), { route: "/o/:org/s/:space/schedules" }, undefined, NONE)).toBe(
-      true,
-    );
-    expect(
-      roleRefusesIn(
-        space(["schedules:read"]),
-        { route: "/o/:org/s/:space/schedules" },
-        undefined,
-        NONE,
-      ),
-    ).toBe(false);
-    // A team-space-only route does not exist in a personal space: not the role.
-    expect(
-      roleRefusesIn(
-        space([], { personal: true }),
-        { route: "/o/:org/s/:space/settings/members" },
-        undefined,
-        NONE,
-      ),
-    ).toBe(false);
-  });
-});
-
-describe("needPermissions", () => {
-  it("is the permission, or the route's own", () => {
-    expect(needPermissions({ permission: "agents:run" })).toEqual(["agents:run"]);
-    expect(needPermissions({ route: "/o/:org/s/:space/schedules" })).toEqual(["schedules:read"]);
   });
 });

@@ -25,7 +25,6 @@ import { SpaceNameOf } from "../components/space-name";
 import { useHereSpaceId, useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useFile } from "../hooks/use-files";
 import { useOrgSlug, useStudioPath, useCurrentOrgId } from "../hooks/use-scope";
-import { requestScopeChange } from "../hooks/use-unsaved-changes";
 import { fileRest, isSpaceId, studioPath } from "../lib/addresses";
 import type { FileContext } from "../lib/file-link";
 
@@ -52,7 +51,7 @@ export function FileReaderPage() {
   // is the one move that changes something.
   const elsewhere = fileSpace !== hereSpaceId;
   const ownAddress = studioPath({ org, space: fileSpace }, fileRest(fileId));
-  const openInSpace = () => requestScopeChange(() => navigate(ownAddress));
+  const openInSpace = () => navigate(ownAddress);
   // The content is read in the file's own space where the address names none.
   const context: FileContext | undefined =
     spanning && orgId ? { orgId, spaceId: file.spaceId } : undefined;

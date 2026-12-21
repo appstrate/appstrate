@@ -8,6 +8,7 @@ import { Button } from "@appstrate/ui/components/button";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { useSettingDraft } from "../../hooks/use-setting-draft";
 import { useSettingLevel } from "../../hooks/use-org-package-settings";
+import { useHereSpaceId } from "../../hooks/use-spans-spaces";
 import { usePermissions } from "../../hooks/use-permissions";
 import {
   useSpaceIntegrationDefault,
@@ -55,10 +56,12 @@ export function IntegrationDefaultSection({
   existingOnly?: boolean;
 }) {
   const { level, canWrite } = useSettingLevel("integration");
+  const spaceId = useHereSpaceId();
   return level === "organization" ? (
     <OrganizationDefault packageId={packageId} canWrite={canWrite} existingOnly={existingOnly} />
   ) : (
-    <SpaceDefault packageId={packageId} existingOnly={existingOnly} />
+    // A draft never changes space: the page stays mounted when the address moves to another.
+    <SpaceDefault key={spaceId} packageId={packageId} existingOnly={existingOnly} />
   );
 }
 

@@ -281,7 +281,10 @@ describe("TranscriptView", () => {
 describe("scrollPlan", () => {
   const blocks = transcriptBlocks(transcriptItems(entries, [], { running: false }), { fold: true });
   const none = { positionedOn: null, followTail: false };
-  const anchor = (id: string) => ({ to: "anchor", index: blockIndexOfEntry(blocks, id) });
+  const anchor = (id: string) => ({
+    to: "anchor" as const,
+    index: blockIndexOfEntry(blocks, id),
+  });
 
   it("goes to the entry a link names, wherever the page it came with put it", () => {
     expect(scrollPlan({ blocks, anchorEntryId: "7", ...none })).toEqual({

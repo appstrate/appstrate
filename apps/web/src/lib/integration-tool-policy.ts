@@ -105,11 +105,6 @@ export function reviewItems(
   });
 }
 
-/** A review's identity: the tool at the definition it waits with (one tool may list several). */
-export function reviewKey(item: Pick<ReviewItem, "name" | "fingerprint">): string {
-  return `${item.name}\0${item.fingerprint ?? ""}`;
-}
-
 /** A tool an agent can call: no verdict (a catalog without one) or `available`. */
 export function isUsableToolStatus(status: ToolCatalogEntry["status"] | undefined): boolean {
   return status === undefined || status === "available";

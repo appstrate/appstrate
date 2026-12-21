@@ -46,22 +46,16 @@ export function SpaceTile({
 
 /**
  * Several spaces' tiles stacked ({@link TileStack}): the first in front and each next one behind
- * it. Past `max`, the rest is counted.
+ * it. Past three, the rest is counted.
  */
-export function SpaceTileStack({
-  spaces,
-  max,
-}: {
-  spaces: readonly (SpaceListed & { id: string })[];
-  max?: number;
-}) {
+export function SpaceTileStack({ spaces }: { spaces: readonly (SpaceListed & { id: string })[] }) {
   return (
     <TileStack
       items={spaces}
       keyOf={(space) => space.id}
       render={(space, className) => <SpaceTile space={space} className={className} />}
       tileClass={STACK_TILE}
-      max={max}
+      max={3}
       testId="space-tile-stack"
     />
   );

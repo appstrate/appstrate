@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The dashboard's addresses, as the suite builds them (`docs/plans/frames-package-vs-activation.md`
- * §5). Every spec builds its paths here: a hand-written path is one the grammar below cannot check.
+ * The dashboard's addresses, as the suite builds them (`docs/architecture/SPACES.md`,
+ * « Dashboard addresses »). Every spec builds its paths here: a hand-written path is one the
+ * grammar below cannot check.
  * Kept apart from `apps/web/src/lib/addresses.ts` on purpose: the suite states the addresses it
  * expects instead of reading the ones the app emits.
  *

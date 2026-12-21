@@ -56,16 +56,16 @@ export function useUnreadCount({ spanning = false } = {}) {
 }
 
 /**
- * Recipient's notifications (newest first), keyset-paged. `unread` filters to unread only;
- * `spanning` lists every reached space's, each row carrying its `spaceId`. `enabled: false`
+ * Recipient's unread notifications (newest first), keyset-paged; `spanning`
+ * lists every reached space's, each row carrying its `spaceId`. `enabled: false`
  * reads nothing (the bell's list while it is closed: its badge is the count's).
  */
-export function useNotifications(
-  opts: { unread?: boolean; limit?: number; spanning?: boolean; enabled?: boolean } = {},
-) {
-  const { unread = true, limit = 50, spanning = false, enabled = true } = opts;
+export function useNotifications({
+  spanning = false,
+  enabled = true,
+}: { spanning?: boolean; enabled?: boolean } = {}) {
   const scope = useFeedScope(spanning);
-  const query = { unread, limit };
+  const query = { unread: true, limit: 50 };
   return useInfiniteQuery({
     queryKey: spanning
       ? pagedQueryKey("/api/orgs/{orgId}/notifications", {
