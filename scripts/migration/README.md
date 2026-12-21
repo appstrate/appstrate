@@ -2362,3 +2362,56 @@ that message and applies nothing; once `0075 --apply` has run, it drops the tabl
 and keeps every other setting and the run history but `proxy_label`. A database where `0075` has
 run passes it; the permission strings and audit urls do not gate it, the boot guard already
 required them gone.
+
+## Detail — `run_and_wait` calls renamed `start_run` (script `0076`)
+
+**Display only; not a boot guard.** The MCP tool `run_and_wait` is now `start_run` (#2742), with no
+alias, and every reader keys on the new name: the run card of a call (`isRunLaunchCall`,
+`@appstrate/ui/transcript/run-call`), its presentation, its connect-offer breakout and the redaction
+of its connect offers when the conversation is replayed to the model (`OFFER_SOURCES`,
+`packages/module-chat/src/connect-offer.ts`). Without `0076`, a call stored before the release
+shows as an unknown tool, its run card and connect offers gone, and is replayed to the model under a
+name it no longer offers. Nothing is refused, nothing is lost; the app may keep running.
+
+The one stored field naming the tool is `name` of an assistant entry's `tool_call` part in
+`transcript_entries`, whatever its owner, a conversation or a run (`@appstrate/core/transcript`).
+The `tool_call_response` part names no tool, only the call's `id`, and the `run_launched` step only
+the call id. No other store records it: the MCP audit trail records `invoke_operation` alone, the
+runs record the launching call by id (`runs.origin_tool_call_id`), the chat rebuilds its Pi session
+from the transcript every turn and a run keeps its own in memory, neither writing a session file, and its cache of the server's tool list
+is in memory, for 5 minutes. `chat_messages` is read by `0074` alone, which converts a stored
+`tool-run_and_wait` part to a `run_and_wait` call: run `0076` once `0074` has run (the boot guard of
+the release that shipped `0074` refuses to serve before).
+
+`0076` renames a call named exactly `run_and_wait`. It leaves as is the text that mentions the name
+(a message, a reasoning, a tool's response: the old resume instruction among them) and an
+integration's namespaced `<ns>__run_and_wait`: a remote server's tool, the platform's own MCP server
+reached through an integration included, whose name is the one that server listed. The report counts
+those entries. An integration that targets this platform's MCP server names `run_and_wait` in its own
+manifest (`tools_policy`, `default_tools`, an agent's selected tools) and in its tool snapshot,
+approvals and blocks: that is the author's to update, and its next listing shows `start_run` as a
+tool the organization has not decided on (its `tool_admission` applies).
+
+Dry run by default: it prints the database, `before` (entries and calls it would rename) and the
+entries `left as is`, and writes nothing. `--apply` commits per page of 100 entries (each page
+selected `FOR UPDATE`, rewritten and committed in its own transaction, `lock_timeout` 5s), so the
+app can keep serving and an interrupted run is re-run to resume, then prints `renamed` and `after`
+and exits 1 unless `after` is 0. The store only appends otherwise, and its NOTIFY trigger fires on
+`INSERT`: the rewrite sends nothing to a live reader, which sees the new name on its next load.
+Idempotent: a second run finds nothing.
+
+`set -a && . ./.env && set +a && bun scripts/migration/0076-start-run-tool-calls.ts [--apply]`; under
+PGlite, the database named and the app stopped (`lib/database-target.ts`). It has no entry in
+`PENDING_DATA_SCRIPTS`, so `MIGRATIONS_DATA_SCRIPTS=apply-disposable-data` does not apply it: run it
+by hand on staging too. Rows: UNMEASURED; rehearse on a restored dump and record the counts in the
+Log.
+
+Verification, read-only (`after` of the script is the same count):
+
+```sql
+SELECT count(*) FROM transcript_entries
+WHERE kind = 'message'
+  AND entry @> '{"role":"assistant","parts":[{"type":"tool_call","name":"run_and_wait"}]}'::jsonb;
+```
+
+Rollback: restore the `pg_dump`; the previous release reads only `run_and_wait`.
