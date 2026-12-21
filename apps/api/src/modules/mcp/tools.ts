@@ -380,17 +380,36 @@ function fileResourceLink(doc: RunAndWaitFile): {
   };
 }
 
+/** Each response of an operation without its body and headers: its status and description. */
+function responseStatuses(responses: unknown): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(asRecord(responses) ?? {}).map(([status, response]) => {
+      const description = asRecord(response)?.description;
+      return [status, typeof description === "string" ? { description } : {}];
+    }),
+  );
+}
+
 /**
- * The full, invoke-ready definition of one operation: parameters, request body,
- * responses, and every referenced component schema inlined. This is the payload
- * `describe` returns for an operation.
+ * The invoke-ready definition of one operation, the payload `describe` returns for it: parameters
+ * and request body with every component schema they reference inlined. A call is built from the
+ * request alone, and response bodies are most of an operation's definition: they and their schemas
+ * are returned only with `includeResponses`; otherwise each response is its status and description.
  */
 function describePayload(
   op: CatalogOperation,
   componentSchemas: Record<string, unknown>,
   ctx: Pick<McpToolContext, "permissions" | "ceiling" | "orgSpaces">,
   namedSpace: unknown,
+  includeResponses: boolean,
 ): Record<string, unknown> {
+  const definition = {
+    parameters: op.operation.parameters ?? [],
+    request_body: op.operation.requestBody ?? null,
+    responses: includeResponses
+      ? (op.operation.responses ?? {})
+      : responseStatuses(op.operation.responses),
+  };
   const scope = effectiveOperationScope(op, ctx.orgSpaces?.orgPermissions ?? ctx.permissions);
   const organization = scope.kind === "organization";
   const selected = !ctx.orgSpaces || namedSpace !== undefined;
@@ -427,10 +446,8 @@ function describePayload(
     ceiling_permissions: op.requirement.ceilingRequirements,
     ...(granted === undefined ? {} : { granted }),
     ...(ctx.orgSpaces && !organization && granted === false ? { hint: NO_FALLBACK_HINT } : {}),
-    parameters: op.operation.parameters ?? [],
-    request_body: op.operation.requestBody ?? null,
-    responses: op.operation.responses ?? {},
-    referenced_schemas: collectReferencedSchemas(op.operation, componentSchemas),
+    ...definition,
+    referenced_schemas: collectReferencedSchemas(definition, componentSchemas),
   };
 }
 
@@ -966,6 +983,14 @@ async function searchIntegrationKind({
  */
 export const MAX_DESCRIBE_IDS = 10;
 
+/** What one `describe` call asks of each item it names. */
+interface DescribeRequest {
+  /** The call's `space_id`, as sent. */
+  namedSpace: unknown;
+  /** An operation's response bodies and headers, beside its request definition. */
+  includeResponses: boolean;
+}
+
 /** `ids` read: absent, its distinct ids in order, or why it is refused. */
 function describeIds(raw: unknown): { list?: string[] } | { refusal: Refusal } {
   if (raw === undefined) return {};
@@ -1030,8 +1055,10 @@ function buildDescribeTool(
       "Return everything needed to act on an item search returned, by its `kind` and `id`; pass " +
       `\`ids\` instead to describe up to ${MAX_DESCRIBE_IDS} items of one kind in one call: the ` +
       "tools you are about to call, all at once, rather than one describe per tool. " +
-      "An `operation`: its full OpenAPI definition (parameters, request body, responses) with " +
-      "every referenced component schema inlined and its space_rule for invocation. An operation can be described before choosing a space" +
+      "An `operation`: its OpenAPI request definition (parameters, request body) with every " +
+      "component schema they reference inlined, each response's status and description, and its " +
+      "space_rule for invocation; pass `include_responses: true` only when you need the response " +
+      "bodies, which are several times the size of the rest. An operation can be described before choosing a space" +
       (invokes ? ", to build a valid invoke_operation call (its `id` is the `operation_id`)" : "") +
       "; whether your role clears the route's guards (`granted`) and the permissions it requires " +
       "in the space of the call (`required_permissions`). `target_space_permissions` are decided in the " +
@@ -1082,6 +1109,13 @@ function buildDescribeTool(
             "described is its refusal, with `kind` `tool_refusal` or `route_refusal`, and does not fail the others. " +
             "A `usage` every described integration tool shares is given once, at the top.",
         },
+        include_responses: {
+          type: "boolean",
+          description:
+            "For an `operation` only: also return each response's body schema and headers, with " +
+            "the component schemas they reference. Default false: a call is built from the " +
+            "parameters and the request body alone.",
+        },
       },
       required: ["kind"],
     },
@@ -1120,13 +1154,33 @@ function buildDescribeTool(
         accepted: [...kinds],
       });
     }
+    const includeResponses = args.include_responses;
+    if (includeResponses !== undefined && typeof includeResponses !== "boolean") {
+      return refusalResult({
+        code: "invalid_argument",
+        error: "include_responses must be a boolean.",
+        arguments: ["include_responses"],
+      });
+    }
+    // Only an operation has responses: asking for them of another kind would return nothing.
+    if (includeResponses === true && kind !== "operation") {
+      return refusalResult({
+        code: "invalid_argument",
+        error: "include_responses applies to kind `operation` only.",
+        arguments: ["include_responses"],
+      });
+    }
     if (kind === "integration_tool") {
       const refusal = integrationKindRefusal(ctx);
       if (refusal) return refusalResult(refusal);
     }
-    if (!ids.list) return describeOne(kind!, id!, args.space_id, extra);
+    const request: DescribeRequest = {
+      namedSpace: args.space_id,
+      includeResponses: includeResponses === true,
+    };
+    if (!ids.list) return describeOne(kind!, id!, request, extra);
     const results = await Promise.all(
-      ids.list.map((one) => describeOne(kind!, one, args.space_id, extra)),
+      ids.list.map((one) => describeOne(kind!, one, request, extra)),
     );
     return batchDescribeResult(kind!, ids.list, results);
   };
@@ -1134,12 +1188,12 @@ function buildDescribeTool(
   const describeOne = async (
     kind: DiscoveryKind,
     id: string,
-    namedSpace: unknown,
+    request: DescribeRequest,
     extra: AppstrateRequestExtra,
   ): Promise<CallToolResult> => {
     if (kind === "integration_tool") return describeIntegrationTool(integrations, id, extra.signal);
     const start = performance.now();
-    const result = await describeItem(kind, id, namedSpace);
+    const result = await describeItem(kind, id, request);
     // An unknown operationId is not an event.
     if (kind !== "operation" || !result.isError) {
       emit(ctx, {
@@ -1154,7 +1208,7 @@ function buildDescribeTool(
   const describeItem = async (
     kind: DiscoveryKind,
     id: string,
-    namedSpace: unknown,
+    { namedSpace, includeResponses }: DescribeRequest,
   ): Promise<CallToolResult> => {
     switch (kind) {
       case "agent": {
@@ -1182,7 +1236,7 @@ function buildDescribeTool(
         const { operations, componentSchemas } = getCatalog();
         const op = operations.get(id);
         return op
-          ? jsonResult(describePayload(op, componentSchemas, ctx, namedSpace))
+          ? jsonResult(describePayload(op, componentSchemas, ctx, namedSpace, includeResponses))
           : refusalResult({
               code: "unknown_operation",
               error: `Unknown operationId: ${id}. Find it with search.`,

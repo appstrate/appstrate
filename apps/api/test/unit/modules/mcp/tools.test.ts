@@ -498,6 +498,139 @@ describe("describe", () => {
     },
   );
 
+  /** The part of an operation's describe payload these tests read. */
+  interface DescribedOperation {
+    request_body: { content: Record<string, { schema: { properties: Record<string, unknown> } }> };
+    responses: Record<string, unknown>;
+    referenced_schemas: Record<string, { required: string[]; properties: Record<string, unknown> }>;
+    items: DescribedOperation[];
+  }
+  const describedOperation = (result: Parameters<typeof parseResult>[0]) =>
+    parseResult(result) as unknown as DescribedOperation;
+
+  // A call is built from the request alone, and response bodies are most of a definition.
+  describe("request by default, responses on demand", () => {
+    const describeOp = async (args: Record<string, unknown>) => {
+      const { byName } = makeTools(["mcp:read"]);
+      return byName.get("describe")!.handler({ kind: "operation", ...args }, noExtra);
+    };
+
+    it("returns each response's status and description, without bodies or their schemas", async () => {
+      const body = describedOperation(await describeOp({ id: "createAgent" }));
+      const spec = getCatalog().operations.get("createAgent")!.operation.responses as Record<
+        string,
+        { description: string }
+      >;
+      expect(Object.keys(body.responses).sort()).toEqual(Object.keys(spec).sort());
+      for (const [status, response] of Object.entries(body.responses)) {
+        expect(response).toEqual({ description: spec[status]!.description });
+      }
+      // The request body's manifest is inlined; the response-only detail is not.
+      expect(Object.keys(body.referenced_schemas)).toContain("AgentManifest");
+      expect(Object.keys(body.referenced_schemas)).not.toContain("AgentDetail");
+    });
+
+    it("returns the response bodies and their schemas with include_responses", async () => {
+      const body = describedOperation(
+        await describeOp({ id: "createAgent", include_responses: true }),
+      );
+      expect(body.responses).toEqual(
+        getCatalog().operations.get("createAgent")!.operation.responses as Record<string, unknown>,
+      );
+      expect(Object.keys(body.referenced_schemas)).toEqual(
+        expect.arrayContaining(["AgentManifest", "AgentDetail"]),
+      );
+    });
+
+    it("applies include_responses to each item of `ids`", async () => {
+      const body = describedOperation(
+        await describeOp({ ids: ["createAgent", "listRuns"], include_responses: true }),
+      );
+      for (const item of body.items) expect(JSON.stringify(item.responses)).toContain('"content"');
+    });
+
+    it("refuses an include_responses that is not a boolean", async () => {
+      const res = await describeOp({ id: "createAgent", include_responses: "true" });
+      expect(res.isError).toBe(true);
+      expect(parseResult(res)).toMatchObject({
+        code: "invalid_argument",
+        arguments: ["include_responses"],
+      });
+    });
+
+    it("refuses include_responses on a kind that has no responses", async () => {
+      const { byName } = makeTools(["mcp:read", "agents:read"]);
+      const res = await byName
+        .get("describe")!
+        .handler({ kind: "agent", id: "@acme/a", include_responses: true }, noExtra);
+      expect(res.isError).toBe(true);
+      expect(parseResult(res)).toMatchObject({
+        code: "invalid_argument",
+        arguments: ["include_responses"],
+      });
+    });
+  });
+
+  // The routes read `manifest` as an open object and validate it afterwards: describe is where a
+  // caller learns its fields.
+  describe("manifest of a package body", () => {
+    const manifestAt: Record<string, (body: Record<string, unknown>) => unknown> = {
+      createAgent: (b) => b.manifest,
+      updateAgent: (b) => b.manifest,
+      createSkill: (b) => b.manifest,
+      updateSkill: (b) => b.manifest,
+      createIntegrationPackage: (b) => b.manifest,
+      updateIntegrationPackage: (b) => b.manifest,
+      runInline: (b) => b.manifest,
+      validateInlineRun: (b) => b.manifest,
+      createRemoteRun: (b) =>
+        (
+          (b.source as { oneOf: { properties: Record<string, unknown> }[] }).oneOf.find(
+            (branch) => (branch.properties.kind as { const?: string }).const === "inline",
+          )!.properties as Record<string, unknown>
+        ).manifest,
+    };
+    const component: Record<string, string> = {
+      createAgent: "AgentManifest",
+      updateAgent: "AgentManifest",
+      createSkill: "SkillManifest",
+      updateSkill: "SkillManifest",
+      createIntegrationPackage: "IntegrationManifest",
+      updateIntegrationPackage: "IntegrationManifest",
+      runInline: "AgentManifest",
+      validateInlineRun: "AgentManifest",
+      createRemoteRun: "AgentManifest",
+    };
+
+    it.each(Object.keys(component))("%s names its manifest's fields", async (operationId) => {
+      const { byName } = makeTools(["mcp:read"]);
+      const body = describedOperation(
+        await byName.get("describe")!.handler({ kind: "operation", id: operationId }, noExtra),
+      );
+      const schema = body.request_body.content["application/json"]!.schema;
+      const name = component[operationId]!;
+      expect(JSON.stringify(manifestAt[operationId]!(schema.properties))).toContain(
+        `"$ref":"#/components/schemas/${name}"`,
+      );
+      const described = body.referenced_schemas[name]!;
+      expect(described.required).toEqual(expect.arrayContaining(["name", "version", "type"]));
+      expect(Object.keys(described.properties)).toEqual(
+        expect.arrayContaining(["name", "version", "type", "dependencies"]),
+      );
+    });
+
+    it("leaves no reference describe cannot inline", () => {
+      const { operations, componentSchemas } = getCatalog();
+      const external = new Set<string>();
+      JSON.stringify({ operations: [...operations.values()], componentSchemas }, (_key, value) => {
+        const ref = (value as { $ref?: unknown } | null)?.$ref;
+        if (typeof ref === "string" && !ref.startsWith("#/components/schemas/")) external.add(ref);
+        return value;
+      });
+      expect([...external]).toEqual([]);
+    });
+  });
+
   // What the route's own guards ask for, and whether this caller holds it —
   // both read off the mounted guards, never a hand-kept list beside them.
   describe("permission fields", () => {
@@ -854,11 +987,14 @@ describe("invoke_operation", () => {
   it("resolves component parameters for describe and uses their declared CSV wire format", async () => {
     const { byName, calls } = makeTools(FULL_SURFACE);
     const body = parseResult(
-      await byName.get("describe")!.handler({ kind: "operation", id: "listRuns" }, noExtra),
+      await byName
+        .get("describe")!
+        .handler({ kind: "operation", id: "listRuns", include_responses: true }, noExtra),
     );
     expect(body.parameters).toContainEqual(
       expect.objectContaining({ in: "query", name: "status", explode: false }),
     );
+    expect(JSON.stringify(body.responses)).toContain('"content"');
     expect(JSON.stringify(body.responses)).not.toContain("#/components/responses/");
     expect(JSON.stringify(body.responses)).not.toContain("#/components/headers/");
     await byName

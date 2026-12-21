@@ -6652,7 +6652,7 @@ export interface components {
              */
             definition: "draft" | "published";
             /** @description Full manifest object (user agents only) */
-            manifest?: components["schemas"]["AgentManifest"];
+            manifest?: components["schemas"]["StoredAgentManifest"];
             /** @description Agent prompt markdown (user agents only) */
             prompt?: string;
             /**
@@ -6807,7 +6807,7 @@ export interface components {
                 };
             };
         };
-        /** @description AFPS Agent manifest. Standard fields are defined by the AFPS Agent schema; Appstrate's extensions live under `_meta` keys of the `dev.appstrate/` namespace (`_meta["dev.appstrate/*"]`, AFPS §10). */
+        /** @description Agent manifest (AFPS agent, `type: "agent"`). Appstrate's extensions live under `_meta` keys of the `dev.appstrate/` namespace (`_meta["dev.appstrate/*"]`, AFPS §10). `name` is the package id (`@scope/name`). `version` is a semver version (`1.2.0`, not `1.2`). Each value under `dependencies.skills` and `dependencies.integrations` is a semver RANGE (`^1.2.0`, `1.2.0`, `*`), never a dist-tag such as `latest`. `dependencies` holds versions only: the tools, scopes, `auth_key` and `required` of an integration go in `integrations_configuration`, whose every key must also be a key of `dependencies.integrations`. `input` and `output` are wrappers, `{ schema: { type: "object", properties: { … } } }`, never a bare JSON Schema. */
         AgentManifest: {
             name: string;
             version: string;
@@ -6818,7 +6818,7 @@ export interface components {
             long_description?: string;
             keywords?: string[];
             license?: string;
-            author: string | ({
+            author?: string | ({
                 name: string;
                 email?: string;
                 url?: string;
@@ -7455,6 +7455,312 @@ export interface components {
             /** @description Whether the integration declares `auths`. `false` for an unauthenticated integration (AFPS §7.2): it injects no credential and binds no connection. */
             authenticated: boolean;
         };
+        /** @description Integration manifest (AFPS integration, `type: "integration"`). `name` is the package id (`@scope/name`). `version` is a semver version (`1.2.0`, not `1.2`). Each value under `dependencies.skills` and `dependencies.integrations` is a semver RANGE (`^1.2.0`, `1.2.0`, `*`), never a dist-tag such as `latest`. Each auth declares at least one `authorized_uris` entry unless it sets `allow_all_uris: true`, which an auth whose credential is injected over HTTP may not. */
+        IntegrationManifest: ({
+            name: string;
+            version: string;
+            /** @constant */
+            type: "integration";
+            display_name?: string;
+            description?: string;
+            long_description?: string;
+            keywords?: string[];
+            license?: string;
+            author?: string | ({
+                name: string;
+                email?: string;
+                url?: string;
+            } & {
+                [key: string]: unknown;
+            });
+            repository?: string | ({
+                type: string;
+                url: string;
+                directory?: string;
+            } & {
+                [key: string]: unknown;
+            });
+            homepage?: string;
+            documentation?: string;
+            support?: string;
+            icon?: string;
+            icons?: ({
+                src: string;
+                size?: string;
+                /** @enum {string} */
+                theme?: "light" | "dark" | "high-contrast";
+            } & {
+                [key: string]: unknown;
+            })[];
+            screenshots?: string[];
+            privacy_policies?: string[];
+            compatibility?: {
+                platforms?: ("darwin" | "win32" | "linux")[];
+                runtimes?: {
+                    [key: string]: string;
+                };
+                clients?: {
+                    [key: string]: string;
+                };
+            } & {
+                [key: string]: unknown;
+            };
+            /** @description AFPS schema version this manifest targets, in MAJOR.MINOR format (e.g. "0.0"). Distinct from the package "version" field, which uses full MAJOR.MINOR.PATCH semver. */
+            schema_version?: string;
+            dependencies?: {
+                skills?: {
+                    [key: string]: string;
+                };
+                integrations?: {
+                    [key: string]: string;
+                };
+            } & {
+                [key: string]: unknown;
+            };
+            _meta?: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+            source: ({
+                /** @constant */
+                kind: "local";
+                server: {
+                    /** @enum {string} */
+                    type: "node" | "python" | "binary" | "uv";
+                    entry_point: string;
+                    mcp_config: {
+                        command: string;
+                        args?: string[];
+                        env?: {
+                            [key: string]: string;
+                        };
+                        platform_overrides?: {
+                            [key: string]: unknown;
+                        };
+                    } & {
+                        [key: string]: unknown;
+                    };
+                    tools?: ({
+                        name: string;
+                        description?: string;
+                    } & {
+                        [key: string]: unknown;
+                    })[];
+                } & {
+                    [key: string]: unknown;
+                };
+            } & {
+                [key: string]: unknown;
+            }) | ({
+                /** @constant */
+                kind: "remote";
+                remote: {
+                    url: string;
+                    /** @enum {string} */
+                    transport: "streamable-http" | "sse";
+                } & {
+                    [key: string]: unknown;
+                };
+            } & {
+                [key: string]: unknown;
+            }) | ({
+                /** @constant */
+                kind: "none";
+            } & {
+                [key: string]: unknown;
+            });
+            variables?: {
+                schema: {
+                    [key: string]: unknown;
+                } & {
+                    /** @constant */
+                    type: "object";
+                } & {
+                    properties?: {
+                        [key: string]: {
+                            /** @constant */
+                            type: "string";
+                        };
+                    };
+                };
+            } & {
+                [key: string]: unknown;
+            };
+            auths?: {
+                [key: string]: ({
+                    /** @enum {string} */
+                    type: "oauth2" | "api_key" | "basic" | "mtls" | "custom";
+                    issuer?: string;
+                    /** Format: uri */
+                    authorization_endpoint?: string;
+                    /** Format: uri */
+                    token_endpoint?: string;
+                    /** Format: uri */
+                    userinfo_endpoint?: string;
+                    /** @enum {string} */
+                    token_endpoint_auth_method?: "client_secret_basic" | "client_secret_post" | "client_secret_jwt" | "private_key_jwt" | "tls_client_auth" | "self_signed_tls_client_auth" | "none";
+                    code_challenge_methods_supported?: string[];
+                    resource?: string;
+                    authorization_params?: {
+                        [key: string]: unknown;
+                    };
+                    required_scopes?: string[];
+                    scope_catalog?: ({
+                        value: string;
+                        label: string;
+                        description?: string;
+                        implies?: string[];
+                    } & {
+                        [key: string]: unknown;
+                    })[];
+                    identity_claims?: {
+                        [key: string]: string;
+                    };
+                    required_identity_claims?: string[];
+                    credentials?: {
+                        schema: {
+                            [key: string]: unknown;
+                        } & {
+                            /** @constant */
+                            type: "object";
+                        };
+                    } & {
+                        [key: string]: unknown;
+                    };
+                    connect?: {
+                        login?: {
+                            request: {
+                                method: string;
+                                url: string;
+                                headers?: {
+                                    [key: string]: string;
+                                };
+                                body?: string;
+                                content_type?: string;
+                            } & {
+                                [key: string]: unknown;
+                            };
+                            success_criteria?: ({
+                                condition: string;
+                                context?: string;
+                                /** @enum {string} */
+                                type?: "simple" | "regex" | "jsonpath" | "xpath";
+                            } & {
+                                [key: string]: unknown;
+                            })[];
+                            outputs?: {
+                                [key: string]: string | ({
+                                    context: string;
+                                    selector: string;
+                                    /** @enum {string} */
+                                    type: "jsonpath" | "xpath" | "jsonpointer";
+                                } & {
+                                    [key: string]: unknown;
+                                }) | (({
+                                    /** @constant */
+                                    from: "cookie";
+                                    name: string;
+                                } & {
+                                    [key: string]: unknown;
+                                }) | ({
+                                    /** @constant */
+                                    from: "jwt";
+                                    token: string;
+                                    path: string;
+                                } & {
+                                    [key: string]: unknown;
+                                }) | ({
+                                    /** @constant */
+                                    from: "regex";
+                                    source: string;
+                                    pattern: string;
+                                    group?: number;
+                                } & {
+                                    [key: string]: unknown;
+                                }));
+                            };
+                            expires_in_output?: string;
+                            identity_outputs?: string[];
+                        } & {
+                            [key: string]: unknown;
+                        };
+                        tool?: {
+                            [key: string]: unknown;
+                        };
+                        limits?: {
+                            request_timeout_ms?: number;
+                            max_response_bytes?: number;
+                        } & {
+                            [key: string]: unknown;
+                        };
+                    } & {
+                        [key: string]: unknown;
+                    };
+                    delivery: ({
+                        http?: {
+                            /** @enum {string} */
+                            in: "header" | "query" | "cookie";
+                            name: string;
+                            prefix?: string;
+                            value: string;
+                            /** @enum {string} */
+                            encoding?: "base64";
+                            allow_server_override?: boolean;
+                        } & {
+                            [key: string]: unknown;
+                        };
+                        env?: {
+                            [key: string]: {
+                                value: string;
+                                sensitive?: boolean;
+                            } & {
+                                [key: string]: unknown;
+                            };
+                        };
+                        files?: {
+                            [key: string]: {
+                                value: string;
+                                mode?: string;
+                            } & {
+                                [key: string]: unknown;
+                            };
+                        };
+                    } & {
+                        [key: string]: unknown;
+                    }) & ((unknown | unknown | unknown) & unknown);
+                    authorized_uris?: (string | unknown | unknown | unknown)[];
+                    allow_all_uris?: boolean;
+                    callback_url_hint?: string;
+                } & {
+                    [key: string]: unknown;
+                }) & (unknown & unknown & unknown & unknown);
+            };
+            tools_policy?: {
+                [key: string]: {
+                    required_scopes?: {
+                        [key: string]: string[];
+                    };
+                } & {
+                    [key: string]: unknown;
+                };
+            };
+            hidden_tools?: string[];
+            allow_undeclared_tools?: boolean;
+            default_tools?: string[] | "*";
+            setup_guide?: {
+                steps?: ({
+                    label: string;
+                    url?: string;
+                } & {
+                    [key: string]: unknown;
+                })[];
+            } & {
+                [key: string]: unknown;
+            };
+        } & {
+            [key: string]: unknown;
+        }) & (unknown & unknown & unknown & unknown & unknown);
         IntegrationPin: {
             agent_package_id: string;
             integration_package_id: string;
@@ -8930,6 +9236,76 @@ export interface components {
             /** @description Highest run number this schedule ever produced; 0 when it never fired. */
             last_run_number: number;
         };
+        /** @description Skill manifest (AFPS skill, `type: "skill"`). `name` is the package id (`@scope/name`). `version` is a semver version (`1.2.0`, not `1.2`). Each value under `dependencies.skills` and `dependencies.integrations` is a semver RANGE (`^1.2.0`, `1.2.0`, `*`), never a dist-tag such as `latest`. The `name` and `description` an agent reads are the frontmatter of `SKILL.md`, a different namespace from this `name`. */
+        SkillManifest: {
+            name: string;
+            version: string;
+            /** @constant */
+            type: "skill";
+            display_name?: string;
+            description?: string;
+            long_description?: string;
+            keywords?: string[];
+            license?: string;
+            author?: string | ({
+                name: string;
+                email?: string;
+                url?: string;
+            } & {
+                [key: string]: unknown;
+            });
+            repository?: string | ({
+                type: string;
+                url: string;
+                directory?: string;
+            } & {
+                [key: string]: unknown;
+            });
+            homepage?: string;
+            documentation?: string;
+            support?: string;
+            icon?: string;
+            icons?: ({
+                src: string;
+                size?: string;
+                /** @enum {string} */
+                theme?: "light" | "dark" | "high-contrast";
+            } & {
+                [key: string]: unknown;
+            })[];
+            screenshots?: string[];
+            privacy_policies?: string[];
+            compatibility?: {
+                platforms?: ("darwin" | "win32" | "linux")[];
+                runtimes?: {
+                    [key: string]: string;
+                };
+                clients?: {
+                    [key: string]: string;
+                };
+            } & {
+                [key: string]: unknown;
+            };
+            /** @description AFPS schema version this manifest targets, in MAJOR.MINOR format (e.g. "0.0"). Distinct from the package "version" field, which uses full MAJOR.MINOR.PATCH semver. */
+            schema_version?: string;
+            dependencies?: {
+                skills?: {
+                    [key: string]: string;
+                };
+                integrations?: {
+                    [key: string]: string;
+                };
+            } & {
+                [key: string]: unknown;
+            };
+            _meta?: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+        } & {
+            [key: string]: unknown;
+        };
         SmtpConfigView: {
             spaceId: string;
             host: string;
@@ -9106,6 +9482,146 @@ export interface components {
             rehomed_packages: number;
             /** @description Packages this space homed that no other space had placed: deleted */
             deleted_packages: number;
+        };
+        /** @description An agent manifest as stored: the fields of `AgentManifest`, which a write must satisfy. A read returns the manifest as it was saved, so a rule added since is not guaranteed on it. */
+        StoredAgentManifest: {
+            name?: string;
+            version?: string;
+            /** @constant */
+            type?: "agent";
+            display_name?: string;
+            description?: string;
+            long_description?: string;
+            keywords?: string[];
+            license?: string;
+            author?: string | ({
+                name?: string;
+                email?: string;
+                url?: string;
+            } & {
+                [key: string]: unknown;
+            });
+            repository?: string | ({
+                type?: string;
+                url?: string;
+                directory?: string;
+            } & {
+                [key: string]: unknown;
+            });
+            homepage?: string;
+            documentation?: string;
+            support?: string;
+            icon?: string;
+            icons?: ({
+                src?: string;
+                size?: string;
+                /** @enum {string} */
+                theme?: "light" | "dark" | "high-contrast";
+            } & {
+                [key: string]: unknown;
+            })[];
+            screenshots?: string[];
+            privacy_policies?: string[];
+            compatibility?: {
+                platforms?: ("darwin" | "win32" | "linux")[];
+                runtimes?: {
+                    [key: string]: string;
+                };
+                clients?: {
+                    [key: string]: string;
+                };
+            } & {
+                [key: string]: unknown;
+            };
+            /** @description AFPS schema version this manifest targets, in MAJOR.MINOR format (e.g. "0.0"). Distinct from the package "version" field, which uses full MAJOR.MINOR.PATCH semver. */
+            schema_version?: string;
+            dependencies?: {
+                skills?: {
+                    [key: string]: string;
+                };
+                integrations?: {
+                    [key: string]: string;
+                };
+            } & {
+                [key: string]: unknown;
+            };
+            _meta?: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+            integrations_configuration?: {
+                [key: string]: {
+                    tools?: string[] | "*";
+                    scopes?: string[];
+                    auth_key?: string;
+                    /** @description Whether an execution of the agent needs a credential for this integration to start (default false). See AFPS §4.4. */
+                    required?: boolean;
+                } & {
+                    [key: string]: unknown;
+                };
+            };
+            input?: {
+                schema?: {
+                    [key: string]: unknown;
+                } & {
+                    /** @constant */
+                    type?: "object";
+                };
+                file_constraints?: {
+                    [key: string]: {
+                        accept?: string;
+                        max_size?: number;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+                ui_hints?: {
+                    [key: string]: {
+                        placeholder?: string;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+                property_order?: string[];
+                _meta?: {
+                    [key: string]: {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            output?: {
+                schema?: {
+                    [key: string]: unknown;
+                } & {
+                    /** @constant */
+                    type?: "object";
+                };
+                file_constraints?: {
+                    [key: string]: {
+                        accept?: string;
+                        max_size?: number;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+                ui_hints?: {
+                    [key: string]: {
+                        placeholder?: string;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+                property_order?: string[];
+                _meta?: {
+                    [key: string]: {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            timeout?: number;
+        } & {
+            [key: string]: unknown;
         };
         TestResult: {
             ok: boolean;
@@ -29127,6 +29643,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    /** @description When sent, the complete manifest: it replaces the draft's. Its `name` must stay the package's id (`400` otherwise). Omitted, the stored manifest is kept. */
                     manifest?: components["schemas"]["AgentManifest"];
                     content?: string;
                     /** @description Ordered file edits saved with the manifest. On creation they are validated before creating the package and included in its initial version. Updates are guarded by the same `If-Match` as the manifest; a stale draft returns 412 without applying the batch. manifest.json is edited through manifest; required content cannot be deleted or moved. Executable file edits validate bundle references. There is no cap on the number of operations, so a whole working folder can be written in one atomic request: the bounds are bytes — the global request body limit (`API_BODY_LIMIT_BYTES`), 1 MiB per written file (`413 file_too_large`), and 50 MB / 10,000 entries for the resulting tree (`413 tree_too_large`). Legacy content, when supplied, is applied before operations. */
@@ -29728,10 +30245,8 @@ export interface operations {
                 "application/json": {
                     /** @description Ordered file edits saved with the manifest. On creation they are validated before creating the package and included in its initial version. Updates are guarded by the same `If-Match` as the manifest; a stale draft returns 412 without applying the batch. manifest.json is edited through manifest; required content cannot be deleted or moved. Executable file edits validate bundle references. There is no cap on the number of operations, so a whole working folder can be written in one atomic request: the bounds are bytes — the global request body limit (`API_BODY_LIMIT_BYTES`), 1 MiB per written file (`413 file_too_large`), and 50 MB / 10,000 entries for the resulting tree (`413 tree_too_large`). Legacy content, when supplied, is applied before operations. */
                     operations?: components["schemas"]["PackageFileWriteOperation"][];
-                    /** @description Integration package manifest (AFPS). The package ID is derived from `manifest.name`. */
-                    manifest: {
-                        [key: string]: unknown;
-                    };
+                    /** @description The package ID is derived from `manifest.name`. */
+                    manifest: components["schemas"]["IntegrationManifest"];
                     /** @description Primary package file content (manifest file). */
                     content?: string;
                     /**
@@ -29886,10 +30401,8 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Package manifest */
-                    manifest?: {
-                        [key: string]: unknown;
-                    };
+                    /** @description When sent, the complete manifest: it replaces the draft's. Its `name` must stay the package's id (`400` otherwise). Omitted, the stored manifest is kept. */
+                    manifest?: components["schemas"]["IntegrationManifest"];
                     content?: string;
                     /** @description Ordered file edits saved with the manifest. On creation they are validated before creating the package and included in its initial version. Updates are guarded by the same `If-Match` as the manifest; a stale draft returns 412 without applying the batch. manifest.json is edited through manifest; required content cannot be deleted or moved. Executable file edits validate bundle references. There is no cap on the number of operations, so a whole working folder can be written in one atomic request: the bounds are bytes — the global request body limit (`API_BODY_LIMIT_BYTES`), 1 MiB per written file (`413 file_too_large`), and 50 MB / 10,000 entries for the resulting tree (`413 tree_too_large`). Legacy content, when supplied, is applied before operations. */
                     operations?: components["schemas"]["PackageFileWriteOperation"][];
@@ -30262,10 +30775,8 @@ export interface operations {
                 "application/json": {
                     /** @description Ordered file edits saved with the manifest. On creation they are validated before creating the package and included in its initial version. Updates are guarded by the same `If-Match` as the manifest; a stale draft returns 412 without applying the batch. manifest.json is edited through manifest; required content cannot be deleted or moved. Executable file edits validate bundle references. There is no cap on the number of operations, so a whole working folder can be written in one atomic request: the bounds are bytes — the global request body limit (`API_BODY_LIMIT_BYTES`), 1 MiB per written file (`413 file_too_large`), and 50 MB / 10,000 entries for the resulting tree (`413 tree_too_large`). Legacy content, when supplied, is applied before operations. */
                     operations?: components["schemas"]["PackageFileWriteOperation"][];
-                    /** @description Skill package manifest (AFPS). The package ID is derived from `manifest.name`. */
-                    manifest: {
-                        [key: string]: unknown;
-                    };
+                    /** @description The package ID is derived from `manifest.name`. */
+                    manifest: components["schemas"]["SkillManifest"];
                     /** @description SKILL.md content (markdown with YAML frontmatter). Must not be blank. */
                     content: string;
                 };
@@ -30511,10 +31022,8 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Package manifest */
-                    manifest?: {
-                        [key: string]: unknown;
-                    };
+                    /** @description When sent, the complete manifest: it replaces the draft's. Its `name` must stay the package's id (`400` otherwise). Omitted, the stored manifest is kept. */
+                    manifest?: components["schemas"]["SkillManifest"];
                     content?: string;
                     /** @description Ordered file edits saved with the manifest. On creation they are validated before creating the package and included in its initial version. Updates are guarded by the same `If-Match` as the manifest; a stale draft returns 412 without applying the batch. manifest.json is edited through manifest; required content cannot be deleted or moved. Executable file edits validate bundle references. There is no cap on the number of operations, so a whole working folder can be written in one atomic request: the bounds are bytes — the global request body limit (`API_BODY_LIMIT_BYTES`), 1 MiB per written file (`413 file_too_large`), and 50 MB / 10,000 entries for the resulting tree (`413 tree_too_large`). Legacy content, when supplied, is applied before operations. */
                     operations?: components["schemas"]["PackageFileWriteOperation"][];
@@ -32156,7 +32665,7 @@ export interface operations {
                  */
                 "application/json": {
                     /** @description Full AFPS manifest (agent type). Give each inline run a concise, task-specific `display_name` in the user's language and a matching descriptive `@inline/<kebab-case-slug>` name — never an id or a generic label such as `one-shot`. All referenced skills/integrations must already exist in the org or system catalog — registry-only dependencies. */
-                    manifest: Record<string, never>;
+                    manifest: components["schemas"]["AgentManifest"];
                     /** @description Contents of prompt.md — the agent's system prompt. */
                     prompt: string;
                     /** @description Run input validated against manifest.input.schema (AJV). File fields take `upload://upl_xxx` references (from `createUpload`), `appfile://file_xxx` references, or inline `data:<mime>;name=<filename>;base64,<payload>` URIs (≤4 MiB decoded) — same contract as `POST /agents/{scope}/{name}/run`. */
@@ -32345,7 +32854,7 @@ export interface operations {
             content: {
                 "application/json": {
                     /** @description Full AFPS manifest, with the same task-specific `display_name` and descriptive `@inline/<kebab-case-slug>` naming guidance as `POST /api/runs/inline`. */
-                    manifest: Record<string, never>;
+                    manifest: components["schemas"]["AgentManifest"];
                     prompt: string;
                     input?: Record<string, never>;
                     /** @description Same field as `POST /api/runs/inline` — validated here for shape and for the reserved `_context_files` name collision, never mounted. */
@@ -32476,7 +32985,7 @@ export interface operations {
                         /** @constant */
                         kind: "inline";
                         /** @description Full AFPS manifest (agent type). All referenced skills/integrations must already exist in the org or system catalog. */
-                        manifest: Record<string, never>;
+                        manifest: components["schemas"]["AgentManifest"];
                         prompt: string;
                     } | {
                         /** @constant */

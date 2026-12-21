@@ -45,6 +45,7 @@ import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { dirname, join, normalize, relative } from "node:path";
 import { lintFromString, createConfig } from "@redocly/openapi-core";
 import { sseEventSchemas } from "../apps/api/src/openapi/sse-events.ts";
+import { manifestSchemas } from "../apps/api/src/openapi/manifest-schemas.ts";
 import type { OpenApiSchemaEntry } from "@appstrate/core/module";
 import { buildOpenApiSpec } from "../apps/api/src/openapi/index.ts";
 import { resolveRef } from "./lib/openapi-pointer.ts";
@@ -182,23 +183,7 @@ try {
     },
   });
 
-  // Strip remote $refs (AFPS schema URLs) before linting — Redocly's lintFromString
-  // has no option equivalent to the parser's `resolve: { external: false }`, and
-  // fetching the 4 AFPS schemas over HTTPS adds ~20s with no disk cache. The AFPS
-  // schemas are validated separately by the afps-spec repo, so replacing them with a
-  // stub object is safe and drops this step from ~20s to ~150ms.
-  const strippedSpec = JSON.parse(JSON.stringify(openApiSpec), (_key, value) => {
-    if (
-      value &&
-      typeof value === "object" &&
-      typeof (value as { $ref?: unknown }).$ref === "string" &&
-      /^https?:\/\//.test((value as { $ref: string }).$ref)
-    ) {
-      return { type: "object", description: `external: ${(value as { $ref: string }).$ref}` };
-    }
-    return value;
-  });
-  const source = JSON.stringify(strippedSpec, null, 2);
+  const source = JSON.stringify(openApiSpec, null, 2);
   const rawProblems = await lintFromString({ source, config });
 
   // Allow-list: individual (ruleId, pointer) pairs that are intentional
@@ -240,8 +225,26 @@ try {
       (name) => `no-unused-components@#/components/schemas/${name}`,
     ),
   ]);
+  // The manifest components are JSON Schemas generated from the validators the server applies
+  // (`openapi/manifest-schemas.ts`). Their conditional branches (`if` / `then` / `not` / `anyOf`)
+  // name a property the enclosing schema declares, and wrap a single branch in `allOf`: both are
+  // what these two rules report, and neither can be rewritten here without leaving the generator.
+  // Scoped to those components and those two rules; every other rule still reads them.
+  const GENERATED_SCHEMA_RULES = new Set([
+    "no-required-schema-properties-undefined",
+    "no-illogical-composition-keywords",
+  ]);
+  const generatedSchemaPointers = Object.keys(manifestSchemas).map(
+    (name) => `#/components/schemas/${name}/`,
+  );
   const problems = rawProblems.filter((p) => {
     const pointer = p.location?.[0]?.pointer ?? "";
+    if (
+      GENERATED_SCHEMA_RULES.has(p.ruleId) &&
+      generatedSchemaPointers.some((prefix) => pointer.startsWith(prefix))
+    ) {
+      return false;
+    }
     return !LINT_ALLOWLIST.has(`${p.ruleId}@${pointer}`);
   });
 

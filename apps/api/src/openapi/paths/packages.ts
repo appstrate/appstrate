@@ -1132,10 +1132,8 @@ export const packagesPaths = {
               properties: {
                 operations: fileOperationsProperty,
                 manifest: {
-                  type: "object",
-                  additionalProperties: true,
-                  description:
-                    "Skill package manifest (AFPS). The package ID is derived from `manifest.name`.",
+                  allOf: [{ $ref: "#/components/schemas/SkillManifest" }],
+                  description: "The package ID is derived from `manifest.name`.",
                 },
                 content: {
                   type: "string",
@@ -1552,9 +1550,9 @@ export const packagesPaths = {
               type: "object",
               properties: {
                 manifest: {
-                  type: "object",
-                  additionalProperties: true,
-                  description: "Package manifest",
+                  allOf: [{ $ref: "#/components/schemas/SkillManifest" }],
+                  description:
+                    "When sent, the complete manifest: it replaces the draft's. Its `name` must stay the package's id (`400` otherwise). Omitted, the stored manifest is kept.",
                 },
                 content: { type: "string" },
                 operations: fileOperationsProperty,
@@ -1797,7 +1795,11 @@ export const packagesPaths = {
             schema: {
               type: "object",
               properties: {
-                manifest: { $ref: "#/components/schemas/AgentManifest" },
+                manifest: {
+                  allOf: [{ $ref: "#/components/schemas/AgentManifest" }],
+                  description:
+                    "When sent, the complete manifest: it replaces the draft's. Its `name` must stay the package's id (`400` otherwise). Omitted, the stored manifest is kept.",
+                },
                 content: { type: "string" },
                 operations: fileOperationsProperty,
               },
@@ -2522,10 +2524,8 @@ export const packagesPaths = {
               properties: {
                 operations: fileOperationsProperty,
                 manifest: {
-                  type: "object",
-                  additionalProperties: true,
-                  description:
-                    "Integration package manifest (AFPS). The package ID is derived from `manifest.name`.",
+                  allOf: [{ $ref: "#/components/schemas/IntegrationManifest" }],
+                  description: "The package ID is derived from `manifest.name`.",
                 },
                 content: {
                   type: "string",
@@ -2852,9 +2852,9 @@ export const packagesPaths = {
               type: "object",
               properties: {
                 manifest: {
-                  type: "object",
-                  additionalProperties: true,
-                  description: "Package manifest",
+                  allOf: [{ $ref: "#/components/schemas/IntegrationManifest" }],
+                  description:
+                    "When sent, the complete manifest: it replaces the draft's. Its `name` must stay the package's id (`400` otherwise). Omitted, the stored manifest is kept.",
                 },
                 content: { type: "string" },
                 operations: fileOperationsProperty,

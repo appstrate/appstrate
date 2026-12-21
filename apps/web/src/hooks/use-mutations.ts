@@ -10,7 +10,6 @@ import {
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import { client, type components } from "../api/client";
-import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import type { PackageType } from "./use-packages";
 import { invalidateIntegrationQueries } from "./use-integrations";
 import { splitPackageRef } from "../lib/package-paths";
@@ -349,7 +348,8 @@ export function useCreatePackage<T extends PackageType>(type: T, spaceId: string
           const agentBody = body as CreatePackageBody<"agent">;
           const { data } = await client.POST("/api/packages/agents", {
             params: { header: scopeHeader({ spaceId }) },
-            // Assert only the manifest across the dynamic-object → strict `AgentManifest` boundary; the server validates it.
+            // Assert only the manifest across the dynamic-object → strict manifest boundary, here
+            // and in the two cases below; the server validates it.
             body: {
               ...agentBody,
               manifest: agentBody.manifest as components["schemas"]["AgentManifest"],
@@ -358,16 +358,23 @@ export function useCreatePackage<T extends PackageType>(type: T, spaceId: string
           return data!;
         }
         case "skill": {
+          const skillBody = body as CreatePackageBody<"skill">;
           const { data } = await client.POST("/api/packages/skills", {
             params: { header: scopeHeader({ spaceId }) },
-            body: body as CreatePackageBody<"skill">,
+            body: {
+              ...skillBody,
+              manifest: skillBody.manifest as components["schemas"]["SkillManifest"],
+            },
           });
           return data!;
         }
         case "integration": {
           const { data } = await client.POST("/api/packages/integrations", {
             params: { header: scopeHeader({ spaceId }) },
-            body,
+            body: {
+              ...body,
+              manifest: body.manifest as components["schemas"]["IntegrationManifest"],
+            },
           });
           return data!;
         }
@@ -394,7 +401,6 @@ export function invalidateCreatedPackage(qc: QueryClient, type: PackageType): vo
 export function useUpdatePackage(type: PackageType, packageId: string) {
   const qc = useQueryClient();
   const spaceId = useCurrentSpaceId();
-  const segment = PACKAGE_TYPE_ROUTE_SEGMENT[type];
   return useMutation({
     // Callers build `body` via `packageUpdateBody` and never send `content`: the primary file is written as a file operation.
     meta: { errorHandledByCaller: true },
@@ -409,13 +415,34 @@ export function useUpdatePackage(type: PackageType, packageId: string) {
         operations?: import("../lib/package-file-tree").PackageFileWriteOperation[];
       };
     }): Promise<{ id: string; etag: string | null }> => {
-      const { data, response } = await client.PATCH(`/api/packages/${segment}/{scope}/{name}`, {
-        params: {
-          path: splitPackageRef(packageId),
-          header: { "If-Match": etag, ...scopeHeader({ spaceId }) },
-        },
-        body,
-      });
+      const params = {
+        path: splitPackageRef(packageId),
+        header: { "If-Match": etag, ...scopeHeader({ spaceId }) },
+      };
+      // The same boundary as a creation: the editor holds a dynamic object, the server validates it.
+      const sent = (() => {
+        switch (type) {
+          case "agent":
+            return client.PATCH("/api/packages/agents/{scope}/{name}", {
+              params,
+              body: { ...body, manifest: body.manifest as components["schemas"]["AgentManifest"] },
+            });
+          case "skill":
+            return client.PATCH("/api/packages/skills/{scope}/{name}", {
+              params,
+              body: { ...body, manifest: body.manifest as components["schemas"]["SkillManifest"] },
+            });
+          case "integration":
+            return client.PATCH("/api/packages/integrations/{scope}/{name}", {
+              params,
+              body: {
+                ...body,
+                manifest: body.manifest as components["schemas"]["IntegrationManifest"],
+              },
+            });
+        }
+      })();
+      const { data, response } = await sent;
       return { id: data!.id, etag: response.headers.get("ETag") };
     },
     onSuccess: () => {

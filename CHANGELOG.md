@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Upgrade and client changes
+
+- **BREAKING** (MCP clients): `describe` of an `operation` returns what a call is built from: its parameters and request body, with the component schemas they reference. Each response is now its status and description only; the response bodies, their headers and the schemas they reference, most of a definition, come back with the new `include_responses: true` argument. An `include_responses` that is not a boolean, or sent with another `kind`, is refused (`invalid_argument`).
+- **BREAKING** (spec readers, generated clients): the OpenAPI spec describes the manifest a package route takes, where it declared an open object or pointed outside itself. `AgentManifest` is no longer a reference to `https://schemas.afps.dev/v0/agent.schema.json`: like the new `SkillManifest` and `IntegrationManifest`, it is the JSON Schema generated from the validator the server applies (`author` optional, `schema_version` required), and the spec holds no external `$ref` any more. They type `manifest` on `createAgent`, `updateAgent`, `createSkill`, `updateSkill`, `createIntegrationPackage`, `updateIntegrationPackage`, `runInline`, `validateInlineRun` and the inline source of `createRemoteRun`, so `describe` of those operations names the manifest's fields. The server accepts and refuses the same manifests as before (an inline run still fills a missing `display_name` from `name`); a client generated from the spec now types them. `AgentDetail.manifest` becomes `StoredAgentManifest`, the same fields with none guaranteed: a read returns the manifest as stored, and the spec no longer promises an `author` on it.
+
 ## [1.0.0-beta.77] - 2026-12-21
 
 ### Operators
