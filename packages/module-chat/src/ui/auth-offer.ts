@@ -146,7 +146,7 @@ export function isOfferExpired(expiresAt: string | undefined, now = Date.now()):
 }
 
 /** Withheld while the call is in flight: a connect then would append a resume turn over it. */
-export function extractRunAndWaitAuthOffers(part: {
+export function extractStartRunAuthOffers(part: {
   result?: unknown;
   isPreliminary?: boolean;
 }): AuthOffer[] {

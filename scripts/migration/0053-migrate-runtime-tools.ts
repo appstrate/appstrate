@@ -40,7 +40,7 @@
  *   3. a `runtime_tools` selecting `output` without a non-empty `output.schema`
  *      gets `output.schema` = `{ type: "object", properties: {},
  *      additionalProperties: true }`, the open schema an inline run receives
- *      (`run-and-wait-client.ts`): the agent keeps its `output` tool, a run that
+ *      (`start-run-client.ts`): the agent keeps its `output` tool, a run that
  *      ends without calling it gets one corrective turn, and the platform prompt
  *      tells the model to call `output` exactly once, as its final action; the
  *      schema requires no property, so a run that never calls it still succeeds;

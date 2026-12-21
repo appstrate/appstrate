@@ -46,7 +46,7 @@ export const OIDC_ALLOWED_SCOPES: ReadonlySet<Permission> = new Set<Permission>(
   "runs:cancel",
   // Files — the deliverables a run produced. Requestable for the same
   // reason `runs:read` is: an embedding app that may read a run must be able
-  // to read what that run published, and `run_and_wait`'s file enrichment
+  // to read what that run published, and `start_run`'s file enrichment
   // (`fetchRunFiles`) is best-effort, so without this scope the list
   // silently comes back EMPTY rather than erroring. Read-only and still
   // narrowed per row by the container ACL (an end-user only ever resolves its

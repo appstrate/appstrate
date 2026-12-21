@@ -44599,19 +44599,19 @@
           }
         ]
       },
-      "RunAndWaitResult": {
+      "StartRunResult": {
         "type": "object",
-        "description": "The `run_and_wait` MCP tool's result. `done` is its only discriminant: `true` once the run reached a terminal status, `false` when the wait ended first — the run is still going, and the payload carries no outcome. The run is still going: never call `run_and_wait` again for it — read its outcome with `getRun` on its `id`.",
+        "description": "The `start_run` MCP tool's result. `done` is its only discriminant: `true` once the run reached a terminal status, `false` when the wait ended first — the run is still going, and the payload carries no outcome. The run is still going: never call `start_run` again for it — read its outcome with `getRun` on its `id`.",
         "oneOf": [
           {
-            "$ref": "#/components/schemas/RunAndWaitPending"
+            "$ref": "#/components/schemas/StartRunPending"
           },
           {
-            "$ref": "#/components/schemas/RunAndWaitTerminal"
+            "$ref": "#/components/schemas/StartRunTerminal"
           }
         ]
       },
-      "RunAndWaitPending": {
+      "StartRunPending": {
         "type": "object",
         "required": ["id", "packageId", "status", "done", "warnings"],
         "properties": {
@@ -44655,7 +44655,7 @@
         },
         "additionalProperties": false
       },
-      "RunAndWaitTerminal": {
+      "StartRunTerminal": {
         "type": "object",
         "required": ["id", "packageId", "status", "done", "warnings"],
         "properties": {

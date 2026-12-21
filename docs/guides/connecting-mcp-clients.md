@@ -155,7 +155,7 @@ What happens under the hood:
 > an unknown tool name is a JSON-RPC `-32602`.
 >
 > A refusal is about the call itself. An operation the route answered with an
-> HTTP error (an `invoke_operation` call, or a `run_and_wait` launch the route
+> HTTP error (an `invoke_operation` call, or a `start_run` launch the route
 > rejected) is an outcome, not a refusal: it comes back as `{ status, body }`
 > with `isError: true`, and `body` is the route's own problem document. The one
 > exception is an `invoke_operation` `403` that your permissions explain: it is
@@ -233,7 +233,7 @@ What happens under the hood:
 
 The server declares the MCP `prompts` capability: `prompts/list` returns one
 prompt per agent you can launch, in every space of the connection where you
-hold what `run_and_wait` needs there (the same agents as `GET /api/agents` in
+hold what `start_run` needs there (the same agents as `GET /api/agents` in
 that space). A delegated credential is held to its scopes, as for the tools. A
 pinned connection (`/api/mcp/o/<orgId>/s/<spaceId>`) lists the agents of its
 space alone.
@@ -246,7 +246,7 @@ space alone.
   words. The model builds the run's `input` from it against the agent's schema,
   and asks only for a missing required field.
 - **Text.** `prompts/get` returns one `user` message: the steps to launch the
-  agent at its latest published version with this server's `run_and_wait`
+  agent at its latest published version with this server's `start_run`
   (in the agent's space, `space_id`), to follow a run still going with
   `getRun`, to upload a file input, and to handle warnings and errors, followed
   by the agent's input contract (its JSON Schema and which fields are prompted,
@@ -259,7 +259,7 @@ space alone.
 A prompt is user-controlled: clients expose it as a command (Claude Code as
 `/mcp__<server>__<prompt>`) and the model cannot invoke it on its own, so
 choosing the command is the user asking for the metered run. The launch itself
-is still a `run_and_wait` call, which your client may ask you to approve.
+is still a `start_run` call, which your client may ask you to approve.
 
 ## Skills
 
@@ -362,28 +362,28 @@ operation each tool dispatches to (for `import_package_file`, the
 guards require today. The package `:write` permissions are `agents:write`,
 `skills:write` and `integrations:write` — any one will do.
 
-| Tool                       | Permission                                                                | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| -------------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `get_me`                   | `mcp:read`                                                                | Caller identity, org role, already-connected integrations and the active ones that need no connection (`unauthenticated_integrations`). **Call this first** — it grounds everything below. The dashboard chat, whose prompt already states the caller, calls it for a space's connections and agents.                                                                                                                                                                                                                                                                                                                                   |
-| `search`                   | `mcp:read`                                                                | Keyword search over every kind you may act on: `operation`, `integration_tool`, `agent`, `skill` (a kind is declared only where its listing is granted). One section per kind, each `{ total, items }`, every item carrying the `id` `describe` takes. The `integration_tool` kind needs the grants of `call_integration_tool` (see below). A kind a search names and may not read in the space is refused; one it does not name is left out. `tag` filters operations and `integration` filters integration tools: alone, each narrows an omitted `kinds` to its kind, and beside `kinds` that exclude it they are `invalid_argument`. |
-| `describe`                 | `mcp:read`                                                                | Definition of one item, by `kind` and `id`, or of up to 10 items of one kind, by `ids` (`{ kind, usage?, items }`, a refused item is its refusal, recognised by its `kind`, `tool_refusal` or `route_refusal`, without failing the others): an operation's input schema (and its response bodies with `include_responses: true`), an integration tool's schemas and usage, an agent's launch contract at the definition a launch with `version` omitted runs, a skill's frontmatter and files, in the space the call enters.                                                                                                            |
-| `read`                     | `mcp:read`                                                                | Read one `appfile://` file (its own ACL decides on the row) or one `skill://` skill file, the bytes `resources/read` serves.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `validate_package_file`    | `mcp:invoke` plus `import_package_file`'s grants, or an inline run's      | Check an `.afps`/ZIP archive before importing it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `get_runtime_capabilities` | `run_and_wait` with `kind:"inline"` (`agents:write` on top of its grants) | The local MCP server runtimes and manifest templates package authoring works from.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `invoke_operation`         | `mcp:invoke`                                                              | Execute one operation (validated + authorized exactly as the equivalent REST call).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `run_and_wait`             | `mcp:invoke` + `agents:run` + `runs:read` or `runs:read-all`              | **Launch and wait.** Starts an agent run (`kind:"agent"`) or an inline run (`kind:"inline"`) and waits for its outcome (see below).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `list_files`               | `files:read`                                                              | List files visible to the caller (uploads + agent outputs), each with an `appfile://` URI.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `import_package_file`      | `mcp:invoke` + a package `:write` permission; not end-users               | Import a validated archive as a package.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `call_integration_tool`    | `mcp:invoke` + `credential-proxy:call-own` or `credential-proxy:call`     | Call an integration tool by its `id`, found with `search`: `{ns}__api_call` (a third-party API, credential injected) or a remote MCP server's `{ns}__{tool}` (see below). Absent in a space that closes direct connection access.                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Tool                       | Permission                                                             | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| -------------------------- | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `get_me`                   | `mcp:read`                                                             | Caller identity, org role, already-connected integrations and the active ones that need no connection (`unauthenticated_integrations`). **Call this first** — it grounds everything below. The dashboard chat, whose prompt already states the caller, calls it for a space's connections and agents.                                                                                                                                                                                                                                                                                                                                   |
+| `search`                   | `mcp:read`                                                             | Keyword search over every kind you may act on: `operation`, `integration_tool`, `agent`, `skill` (a kind is declared only where its listing is granted). One section per kind, each `{ total, items }`, every item carrying the `id` `describe` takes. The `integration_tool` kind needs the grants of `call_integration_tool` (see below). A kind a search names and may not read in the space is refused; one it does not name is left out. `tag` filters operations and `integration` filters integration tools: alone, each narrows an omitted `kinds` to its kind, and beside `kinds` that exclude it they are `invalid_argument`. |
+| `describe`                 | `mcp:read`                                                             | Definition of one item, by `kind` and `id`, or of up to 10 items of one kind, by `ids` (`{ kind, usage?, items }`, a refused item is its refusal, recognised by its `kind`, `tool_refusal` or `route_refusal`, without failing the others): an operation's input schema (and its response bodies with `include_responses: true`), an integration tool's schemas and usage, an agent's launch contract at the definition a launch with `version` omitted runs, a skill's frontmatter and files, in the space the call enters.                                                                                                            |
+| `read`                     | `mcp:read`                                                             | Read one `appfile://` file (its own ACL decides on the row) or one `skill://` skill file, the bytes `resources/read` serves.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `validate_package_file`    | `mcp:invoke` plus `import_package_file`'s grants, or an inline run's   | Check an `.afps`/ZIP archive before importing it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `get_runtime_capabilities` | `start_run` with `kind:"inline"` (`agents:write` on top of its grants) | The local MCP server runtimes and manifest templates package authoring works from.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `invoke_operation`         | `mcp:invoke`                                                           | Execute one operation (validated + authorized exactly as the equivalent REST call).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `start_run`                | `mcp:invoke` + `agents:run` + `runs:read` or `runs:read-all`           | **Launch a run.** Starts an agent run (`kind:"agent"`) or an inline run (`kind:"inline"`), then waits for its outcome or, with `wait: 0`, returns right after the launch (see below).                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `list_files`               | `files:read`                                                           | List files visible to the caller (uploads + agent outputs), each with an `appfile://` URI.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `import_package_file`      | `mcp:invoke` + a package `:write` permission; not end-users            | Import a validated archive as a package.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `call_integration_tool`    | `mcp:invoke` + `credential-proxy:call-own` or `credential-proxy:call`  | Call an integration tool by its `id`, found with `search`: `{ns}__api_call` (a third-party API, credential injected) or a remote MCP server's `{ns}__{tool}` (see below). Absent in a space that closes direct connection access.                                                                                                                                                                                                                                                                                                                                                                                                       |
 
-`run_and_wait` needs both halves because it launches AND polls the run back
+`start_run` needs both halves because it launches AND polls the run back
 under your own credentials: `agents:run` without a run-read permission would
 bill a run you could never read. It declares the inline kind and its arguments
 (`manifest`, `prompt`, `context_files`) only to a caller who also holds
 `agents:write`; anyone else is offered `kind:"agent"` alone.
 
 Its `structuredContent` follows the tool's declared `outputSchema` (the
-`RunAndWaitResult` component of the OpenAPI spec), and the server refuses to
+`StartRunResult` component of the OpenAPI spec), and the server refuses to
 answer anything else: `{ id, packageId, status, done, warnings }`, plus
 `result`, `error` and `files` once the run is over. `done` is the only thing
 that tells a finished run from one still going; `error` is always the run's own
@@ -398,8 +398,8 @@ ends within the wait, the call returns `done:true` with its outcome. Otherwise
 it returns `done:false` with the run `id` and no outcome, and a second text
 block saying what to do next: continue with `getRun` (`query: { wait: true }`,
 which the server holds for at most 55 s) on that id, never with a second
-`run_and_wait`. A wait longer than 55 s is a chain of such reads inside the one
-call. `run_and_wait` takes `wait` as a non-negative integer number of seconds
+`start_run`. A wait longer than 55 s is a chain of such reads inside the one
+call. `start_run` takes `wait` as a non-negative integer number of seconds
 and refuses any other value. The `wait` query of `getRun` also accepts `true`
 (its 55 s ceiling) and `false` (no wait), clamps integer seconds to 55, and
 does not wait when omitted.
@@ -444,12 +444,12 @@ declared for that space, whatever your role, and the REST route answers
 admin closed it. On the organization URL, `space_id` naming such a
 space is refused with `credential_proxy_closed`, which names the space and no
 role. Runs keep their connections there:
-`run_and_wait` can still have an agent make the call inside a run.
+`start_run` can still have an agent make the call inside a run.
 
 - **What you reach.** With `credential-proxy:call-own` alone, your OWN
   connections usable in the space, never one another member shared: that one,
   and every connection of an integration under an enforced organization default
-  (`call_permission_required` in the listing), is reached by an agent run (`run_and_wait`).
+  (`call_permission_required` in the listing), is reached by an agent run (`start_run`).
   With `credential-proxy:call`, the connections usable in the space,
   yours and those another member shared into it, under the space's
   organization defaults. A shared connection is used when you name it
@@ -735,16 +735,16 @@ moved, and a name that is no longer registered answers the JSON-RPC error
 **Re-list your tools after upgrading the platform or changing your
 permissions** — that is the supported recovery, and it is one round trip.
 
-Prefer `run_and_wait` when you need a newly launched run's progress or terminal
+Prefer `start_run` when you need a newly launched run's progress or terminal
 result. `runAgent` (and `runInline`, for a caller holding `agents:write` and
 `agents:run`) remain fully discoverable and invokable for
 intentional fire-and-forget flows (`201` with the created run resource). Calling either and then
-polling `getRun` merely reimplements what `run_and_wait` already does, without
+polling `getRun` merely reimplements what `start_run` already does, without
 its in-chat progress surface or `resource_link` deliverables.
 
 For `kind:"inline"`, `manifest` is a partial canonical AFPS manifest. A normal
 call can provide only a task-specific `display_name` plus its dependencies and
-integration configuration; `run_and_wait` derives `name` and defaults the
+integration configuration; `start_run` derives `name` and defaults the
 omitted AFPS boilerplate and an open object output schema. Defaults fill absent
 top-level fields. Every supplied field is preserved as an exact
 replacement—arrays and nested objects are not merged—except the two tables
@@ -762,7 +762,7 @@ a complete deterministic manifest and override every field, including a strict
 declares a non-empty `output.schema`.
 
 Streaming/SSE operations (live logs, realtime) cannot be called through
-`invoke_operation` — use `run_and_wait`, fetch logs, or poll instead. Nor can
+`invoke_operation` — use `start_run`, fetch logs, or poll instead. Nor can
 the credential proxy: use `call_integration_tool`.
 
 ### Showing a call

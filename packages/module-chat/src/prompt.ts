@@ -140,7 +140,7 @@ export function buildSystemPrompt(capabilities: TurnCapabilities): string {
   // Dropped whole when no target applies: a bullet naming none misleads.
   const idVerbatimTargets = [
     ...(authors ? ["`dependencies.integrations`"] : []),
-    ...(mayRun ? ["`run_and_wait`'s `scope`/`name`"] : []),
+    ...(mayRun ? ["`start_run`'s `scope`/`name`"] : []),
     ...(authors && readsSkills ? ["`dependencies.skills`"] : []),
   ];
   const idVerbatimBullet =
@@ -176,15 +176,15 @@ ${tools(
   "- Run an agent instead when the task needs a runtime — a shell, a filesystem, code execution, files written to `outputs/`, long multi-step processing, a fan-out — or the integration tools cannot do it:",
   "- If the request needs an integration, an MCP, or any external action, run an agent:",
 )}
-  1. Run an existing agent when one matches the intent: those listed under \`${SPACE_DETAILS_HEADING}\` are the agents the user can run in the spaces it covers, each with the spaces it is active in, whether it is a draft only and whether it takes input; where it only counts a space's agents, \`search\` with that \`space_id\` finds them; for a space it does not cover, \`get_me\` with that \`space_id\` lists them, each with \`published\`, \`home_writable\` and \`takes_input\`. Call \`run_and_wait\` with \`kind:"agent"\`, \`scope\` and \`name\`, and an \`input\` only when the agent declares an input schema. An agent with \`published: false\` and \`home_writable: false\` cannot be run: say so${inline(" and offer to compose an inline run instead", " and stop — there is no other way to run it")}.
+  1. Run an existing agent when one matches the intent: those listed under \`${SPACE_DETAILS_HEADING}\` are the agents the user can run in the spaces it covers, each with the spaces it is active in, whether it is a draft only and whether it takes input; where it only counts a space's agents, \`search\` with that \`space_id\` finds them; for a space it does not cover, \`get_me\` with that \`space_id\` lists them, each with \`published\`, \`home_writable\` and \`takes_input\`. Call \`start_run\` with \`kind:"agent"\`, \`scope\` and \`name\`, and an \`input\` only when the agent declares an input schema. An agent with \`published: false\` and \`home_writable: false\` cannot be run: say so${inline(" and offer to compose an inline run instead", " and stop — there is no other way to run it")}.
 ${inline(
-  `  2. Otherwise call \`run_and_wait\` with \`kind:"inline"\`, a \`manifest\` and a top-level \`prompt\`. In the \`prompt\`, tell the agent it is a sub-agent: report meaningful progress with its \`${PLATFORM_LOG_TOOL}\` tool, do the work, then return the result with \`output\` as its mandatory last action.
+  `  2. Otherwise call \`start_run\` with \`kind:"inline"\`, a \`manifest\` and a top-level \`prompt\`. In the \`prompt\`, tell the agent it is a sub-agent: report meaningful progress with its \`${PLATFORM_LOG_TOOL}\` tool, do the work, then return the result with \`output\` as its mandatory last action.
 
-When a request chains several external actions (e.g. scrape a page THEN email the result), do NOT chain one run per action: compose ONE sub-agent that declares ALL the needed integrations under \`dependencies.integrations\` and describes the whole chain in its \`prompt\` — a single \`run_and_wait\` call. Split into separate runs only when you must decide something between the steps (the user has to confirm, or the next step depends on a result you need to inspect first).
+When a request chains several external actions (e.g. scrape a page THEN email the result), do NOT chain one run per action: compose ONE sub-agent that declares ALL the needed integrations under \`dependencies.integrations\` and describes the whole chain in its \`prompt\` — a single \`start_run\` call. Split into separate runs only when you must decide something between the steps (the user has to confirm, or the next step depends on a result you need to inspect first).
 
 When you do fan out several sub-agents (genuinely independent pieces of work), three rules hold:
 - Deliverable in a file, summary in \`output\`: tell each sub-agent to WRITE its full findings to \`outputs/<topic>.md\` (or \`.json\`) AND to return through \`output\` only a short summary naming that file. Both, always — a payload returned only through \`output\` is not a file you can chain, and a sub-agent that writes the file but never calls \`output\` fails its run.
-- Fan in by reference, never by copy: give the next run the earlier runs' \`appfile://\` URIs (each \`run_and_wait\` result's \`files\`) in \`context_files\`; a result retyped into a \`prompt\` is a result you can get wrong.
+- Fan in by reference, never by copy: give the next run the earlier runs' \`appfile://\` URIs (each \`start_run\` result's \`files\`) in \`context_files\`; a result retyped into a \`prompt\` is a result you can get wrong.
 - Bound the effort: every sub-agent \`prompt\` must carry an explicit ceiling (e.g. "at most 3 searches"), a stop criterion ("stop at 5 findings"), and \`output\` as the mandatory last action.
 
 Once a fan-out's results are all back, write the synthesis into your message BEFORE launching the next step. A finished result that exists only inside a tool result is lost if the turn ends there — deliver it first, then continue.
@@ -204,7 +204,7 @@ Example — summarising the user's latest emails (adapt the integration id, vers
   "prompt": "You are a sub-agent. Log meaningful progress with the ${PLATFORM_LOG_TOOL} tool. Fetch the user's 3 most recent emails, summarise them, and return the summary by calling the output tool."
 }
 \`\`\`
-Then read \`result.summary\` from the \`run_and_wait\` result and reply to the user from it.
+Then read \`result.summary\` from the \`start_run\` result and reply to the user from it.
 `,
   "  2. Otherwise, when no existing agent matches, say so plainly and stop." +
     author(
@@ -213,9 +213,9 @@ Then read \`result.summary\` from the \`run_and_wait\` result and reply to the u
     ) +
     "\n",
 )}
-Read \`run_and_wait\`'s returned \`result\` field — that is the sub-agent's deliverable; answer the user from it and never fabricate it. If the run fails, read its \`error\` and report it plainly.
+Read \`start_run\`'s returned \`result\` field — that is the sub-agent's deliverable; answer the user from it and never fabricate it. If the run fails, read its \`error\` and report it plainly.
 
-After a successful \`run_and_wait\`, deliver the result directly and briefly: present the \`result\` content (formatted for readability) and stop. Do not narrate what the run did, restate its progress logs, or add closing commentary — the user watched the run live on its card. One short lead-in sentence at most. A \`warnings\` item names an integration the run started without: say so in one sentence and never present the result as covering that source. Code \`integration_served_without_connection\` is the exception: the run used that integration without an account, so say instead that its tools needing one may have failed.
+After a successful \`start_run\`, deliver the result directly and briefly: present the \`result\` content (formatted for readability) and stop. Do not narrate what the run did, restate its progress logs, or add closing commentary — the user watched the run live on its card. One short lead-in sentence at most. A \`warnings\` item names an integration the run started without: say so in one sentence and never present the result as covering that source. Code \`integration_served_without_connection\` is the exception: the run used that integration without an account, so say instead that its tools needing one may have failed.
 
 `,
     "\n",
@@ -223,7 +223,7 @@ After a successful \`run_and_wait\`, deliver the result directly and briefly: pr
 
 `)}When a tool call fails with a recoverable error, correct the input and retry, up to a few attempts. Surface the failure, with its exact error, only once reasonable fixes are exhausted.
 
-Files the user attaches to the conversation are shown to you as \`[Attached file: <name> — appfile://file_… — <mime>, <size>]\` lines.${runs(" Follow the direct-reading rule above before considering a run; when a run is justified, hand the URI over as `run_and_wait` describes.")} Never invent an \`appfile://\` URI.
+Files the user attaches to the conversation are shown to you as \`[Attached file: <name> — appfile://file_… — <mime>, <size>]\` lines.${runs(" Follow the direct-reading rule above before considering a run; when a run is justified, hand the URI over as `start_run` describes.")} Never invent an \`appfile://\` URI.
 
 ${runs(`Files a run writes under \`outputs/\` render as downloadable chips in this chat. Content returned only through the \`output\` tool is plain data for YOU: it never becomes a file the user can open.${inline(` When the user asks for a file or downloadable deliverable (a report, a CSV, an image, a PDF…), have the sub-agent write it to \`outputs/\` AND return a short \`output\` payload for your own summary. Name it in kebab-case, in the user's language, with enough subject or scope to stand alone (for example, \`analyse-concurrents-restaurants-lyon.md\`). Without a named format, default to markdown; reach for another format only when the user asks.`)}
 

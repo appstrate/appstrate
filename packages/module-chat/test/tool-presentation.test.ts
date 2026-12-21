@@ -279,8 +279,8 @@ describe("showCall — any other tool", () => {
       showCall({ toolName: "invoke_operation", args: { operation_id: "deleteAgent" } }, t),
     ).toMatchObject({ label: "Opération", idText: "deleteAgent", Icon: ZapIcon });
     expect(
-      showCall({ toolName: "run_and_wait", args: { scope: "@acme", name: "triage" } }, t),
-    ).toMatchObject({ label: "run_and_wait", idText: "@acme/triage" });
+      showCall({ toolName: "start_run", args: { scope: "@acme", name: "triage" } }, t),
+    ).toMatchObject({ label: "start_run", idText: "@acme/triage" });
     // The tool's own name: the namespace (never holding `__`) is a lossy cut of the package id.
     expect(
       showCall(

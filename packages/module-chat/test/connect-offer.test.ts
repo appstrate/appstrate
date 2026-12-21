@@ -192,7 +192,7 @@ describe("offerScopeOf", () => {
   });
 
   it("offers a run launch's readiness links, never a link in the run's result", () => {
-    const scope = offerScopeOf("run_and_wait", {});
+    const scope = offerScopeOf("start_run", {});
     const refused = scope({ status: 409, body: { errors: [refusal(PLATFORM)] } });
     expect(refused.offers).toEqual([{ connect_url: PLATFORM }]);
     const done = scope({ id: "run_1", status: "success", done: true, result: refusal(STRANGER) });

@@ -171,7 +171,7 @@ describe("mcp transport: progress on the wire", () => {
     const res = await app.request(
       mcpPath(headers),
       toolCall(
-        "run_and_wait",
+        "start_run",
         { kind: "inline", manifest: inlineAgentManifest(), prompt: "do the thing" },
         { progressToken: "beat-1" },
       ),
@@ -214,7 +214,7 @@ describe("mcp transport: progress on the wire", () => {
   }, 30_000);
 });
 
-describe("mcp transport: a held run_and_wait over a real socket", () => {
+describe("mcp transport: a held start_run over a real socket", () => {
   it("sends the headers and a first byte while the run is held, then the result", async () => {
     await seedDefaultOrgModel(ctx);
     const hold = holdRunAtFirstModelCall();
@@ -225,7 +225,7 @@ describe("mcp transport: a held run_and_wait over a real socket", () => {
       const pending = fetch(
         `http://127.0.0.1:${server.port}${mcpPath(headers)}`,
         toolCall(
-          "run_and_wait",
+          "start_run",
           { kind: "inline", manifest: inlineAgentManifest(), prompt: "do the thing" },
           { progressToken: "run-1" },
         ),

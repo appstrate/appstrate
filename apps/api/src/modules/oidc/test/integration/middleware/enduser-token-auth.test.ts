@@ -737,7 +737,7 @@ describe("OIDC auth strategy — end-to-end via getTestApp", () => {
   // permissions are derived from its SCOPES, so the scope has to be in the
   // requestable vocabulary (`OIDC_ALLOWED_SCOPES`, which also feeds
   // `APPSTRATE_BUILTIN_SCOPES` → discovery `scopes_supported`) or every OIDC
-  // caller loses file access outright — including `run_and_wait`'s
+  // caller loses file access outright — including `start_run`'s
   // file enrichment, which is best-effort and would silently return an
   // EMPTY list rather than an error.
   // -------------------------------------------------------------------------

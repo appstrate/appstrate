@@ -11,7 +11,7 @@
  * `runInlinePreflight` forwards it as the launch override. While that wiring was
  * missing, an inline caller facing >1 candidate connection could never escape
  * the 409 — the picker had a remedy the route refused to accept. That is the
- * chat/MCP `run_and_wait` path, so the loop was unexitable there too.
+ * chat/MCP `start_run` path, so the loop was unexitable there too.
  *
  * Covered here:
  *   - >1 candidate + no pick        → 409 must_choose_connection (unchanged)
@@ -53,7 +53,7 @@ import { useFakeSandboxBackend, type FakeSandbox } from "../../helpers/fake-sand
 import { seedPackage, seedPublishedVersion } from "../../helpers/seed.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import { localIntegrationManifest } from "../../helpers/integration-manifests.ts";
-import { RUN_CONNECT_OFFERS_HEADER } from "@appstrate/core/run-and-wait-client";
+import { RUN_CONNECT_OFFERS_HEADER } from "@appstrate/core/start-run-client";
 import { readConnectToken } from "../../../src/services/connect/connect-session.ts";
 
 const app = getTestApp();
@@ -422,7 +422,7 @@ describe("POST /api/runs/inline — connection_overrides disambiguation", () => 
 
   // ─── Connect-offer relay (#1207) ───────────
   //
-  // The inline route is the one the chat's `run_and_wait` actually launches
+  // The inline route is the one the chat's `start_run` actually launches
   // through, so the relay has to reach the fail-fast preflight and not just the
   // cataloged-agent route. `/inline/validate` is the deliberate exception: it
   // launches nothing, and a dry run must not burn a single-use capability.

@@ -83,7 +83,7 @@ describe("conversationTools", () => {
         turn(
           1,
           [
-            toolCallPart("e1", "run_and_wait"),
+            toolCallPart("e1", "start_run"),
             toolCallPart("e2", "invoke_operation", { operation_id: "deleteAgent" }),
           ],
           [
@@ -115,7 +115,7 @@ describe("conversationTools", () => {
         userEntry("u2", "again"),
         assistantEntry("a2", [
           toolCallPart("p1", "invoke_operation"),
-          toolCallPart("p2", "run_and_wait"),
+          toolCallPart("p2", "start_run"),
         ]),
       ],
       { running: true },

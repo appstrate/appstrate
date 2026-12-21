@@ -19,7 +19,7 @@
 import { asJSONSchemaObject } from "@appstrate/core/form";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { compileCached } from "@appstrate/core/schema-validation";
-import type { RunAndWaitFile } from "@appstrate/core/run-and-wait-client";
+import type { StartRunFile } from "@appstrate/core/start-run-client";
 import { unsafeSchema, type ExtensionAPI, type ExtensionFactory } from "./pi-sdk.ts";
 import type { PiToolResult } from "./pi-tool-result.ts";
 import { transcriptStep } from "@appstrate/afps-runtime/events";
@@ -136,10 +136,10 @@ export function buildOutputExtension(
 
 /**
  * Durable file metadata returned by a successful upload. Extends the
- * {@link RunAndWaitFile} projection (`{ id, uri, name, mime, size }` — the
- * shape the run_and_wait tool result embeds) with upload integrity.
+ * {@link StartRunFile} projection (`{ id, uri, name, mime, size }` — the
+ * shape the start_run tool result embeds) with upload integrity.
  */
-export interface PublishedFile extends RunAndWaitFile {
+export interface PublishedFile extends StartRunFile {
   sha256: string;
 }
 

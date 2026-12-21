@@ -904,7 +904,7 @@ describe("view as role", () => {
 
   it("narrows the advertised MCP tool surface to the previewed role", async () => {
     // A preview must get the answers the real role would, declarations
-    // included: `viewer` holds no `agents:run`, so `run_and_wait` is not among
+    // included: `viewer` holds no `agents:run`, so `start_run` is not among
     // the tools it is shown; `operator` — same session, same endpoint — is.
     const toolNames = async (view?: string): Promise<string[]> => {
       const envelope = await expectJson<{ result?: { tools?: Array<{ name: string }> } }>(
@@ -917,12 +917,12 @@ describe("view as role", () => {
       return (envelope.result?.tools ?? []).map((tool) => tool.name);
     };
 
-    expect(await toolNames(persona("member", "preset:viewer"))).not.toContain("run_and_wait");
-    expect(await toolNames(persona("member", "preset:operator"))).toContain("run_and_wait");
+    expect(await toolNames(persona("member", "preset:viewer"))).not.toContain("start_run");
+    expect(await toolNames(persona("member", "preset:operator"))).toContain("start_run");
     // The control: the same session with no persona is preset `admin` and
     // keeps the tool, so the line above is the header narrowing the surface
     // rather than the surface being empty.
-    expect(await toolNames()).toContain("run_and_wait");
+    expect(await toolNames()).toContain("start_run");
   });
 
   it("resolves the persona in the space the REQUEST names, not the one the persona names", async () => {
@@ -946,7 +946,7 @@ describe("view as role", () => {
     const listed = await expectJson<{ result?: { tools?: Array<{ name: string }> } }>(
       await tools(named),
     );
-    expect((listed.result?.tools ?? []).map((tool) => tool.name)).toContain("run_and_wait");
+    expect((listed.result?.tools ?? []).map((tool) => tool.name)).toContain("start_run");
     expect((await agents(named)).status).toBe(200);
 
     // The same role named in the OTHER space: a closed space admits this

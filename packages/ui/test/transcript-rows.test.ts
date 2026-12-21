@@ -199,7 +199,7 @@ describe("transcriptBlocks", () => {
       assistant("2", [
         { type: "reasoning", content: "Plan" },
         { type: "tool_call", id: "a", name: "search", arguments: {}, lookup: true },
-        { type: "tool_call", id: "b", name: "run_and_wait", arguments: {} },
+        { type: "tool_call", id: "b", name: "start_run", arguments: {} },
         { type: "tool_call", id: "c", name: "write", arguments: {} },
       ]),
       response("3", "a"),

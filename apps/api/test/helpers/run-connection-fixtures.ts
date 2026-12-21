@@ -11,7 +11,7 @@
  * default org model (without one the launch dies before run creation).
  *
  * The same arrangement is needed on both sides of the seam the remedy travels:
- * the REST route (`POST /api/runs/inline`) and the MCP `run_and_wait` tool that
+ * the REST route (`POST /api/runs/inline`) and the MCP `start_run` tool that
  * dispatches into it. Keeping ONE copy is what stops the two suites from
  * drifting into testing subtly different worlds.
  */

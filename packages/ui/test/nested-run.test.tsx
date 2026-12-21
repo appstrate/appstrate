@@ -69,7 +69,7 @@ function call(
 
 const AGENT = { scope: "@acme", name: "digest" };
 const launched = (status: string) =>
-  call("run_and_wait", AGENT, {
+  call("start_run", AGENT, {
     response: { id: "run_1", status, packageId: "@acme/digest" },
   });
 /** The platform's record of `c1` launching `run_1` (a `run_launched` step). */
@@ -82,13 +82,13 @@ const LAUNCH: RunLaunchedStepData = {
 
 describe("runCallOf", () => {
   it("knows a launch from its first chunk, by the platform's own tool names only", () => {
-    expect(isRunLaunchCall("run_and_wait", {})).toBe(true);
-    expect(isRunLaunchCall("x__run_and_wait", {})).toBe(false);
+    expect(isRunLaunchCall("start_run", {})).toBe(true);
+    expect(isRunLaunchCall("x__start_run", {})).toBe(false);
     expect(isRunLaunchCall("x__invoke_operation", { operation_id: "runAgent" })).toBe(false);
     expect(isRunLaunchCall("invoke_operation", { operation_id: "runAgent" })).toBe(true);
     expect(isRunLaunchCall("invoke_operation", { operation_id: "runInline" })).toBe(true);
     expect(isRunLaunchCall("invoke_operation", { operation_id: "listRuns" })).toBe(false);
-    expect(runCallOf(call("run_and_wait", AGENT))).toEqual({ runId: null, launchFailed: false });
+    expect(runCallOf(call("start_run", AGENT))).toEqual({ runId: null, launchFailed: false });
   });
 
   it("reads the run a response names: its id, status, space and agent", () => {
@@ -110,7 +110,7 @@ describe("runCallOf", () => {
   });
 
   it("names the run before the call returns, from the platform's record of the launch", () => {
-    expect(runCallOf(call("run_and_wait", AGENT, undefined, "running", LAUNCH))).toEqual({
+    expect(runCallOf(call("start_run", AGENT, undefined, "running", LAUNCH))).toEqual({
       runId: "run_1",
       spaceId: "spc_2",
       packageId: "@acme/digest",
@@ -118,7 +118,7 @@ describe("runCallOf", () => {
     });
     // Once there, the response is what the call says of its run.
     const answered = call(
-      "run_and_wait",
+      "start_run",
       AGENT,
       { response: { id: "run_1", status: "success", spaceId: "spc_2" } },
       "success",
@@ -133,7 +133,7 @@ describe("runCallOf", () => {
     });
     // A launch that failed after its run was created still names that run.
     const failed = call(
-      "run_and_wait",
+      "start_run",
       AGENT,
       { response: "timeout", is_error: true },
       "error",
@@ -143,7 +143,7 @@ describe("runCallOf", () => {
   });
 
   it("says a launch that started no run failed, and leaves every other call alone", () => {
-    const refused = call("run_and_wait", AGENT, { response: "409", is_error: true }, "error");
+    const refused = call("start_run", AGENT, { response: "409", is_error: true }, "error");
     expect(runCallOf(refused)).toEqual({ runId: null, launchFailed: true });
     // A read returning a run resource is not that run.
     expect(runCallOf(call("get_run", {}, { response: { id: "run_x" } }))).toBeNull();
@@ -209,7 +209,7 @@ describe("a run among a transcript's blocks", () => {
     turn_id: "trn_1",
     kind: "message",
     role: "assistant",
-    parts: [{ type: "tool_call", id: "c1", name: "run_and_wait", arguments: AGENT }],
+    parts: [{ type: "tool_call", id: "c1", name: "start_run", arguments: AGENT }],
   };
 
   it("gives an unanswered launch its run from the platform's record, which draws no line", () => {
@@ -333,7 +333,7 @@ describe("NestedRunBlock", () => {
     expect(pending).not.toContain("transcript.run.running");
     expect(pending).not.toContain("shimmer-text");
     const interrupted = render(
-      block({ ...call("run_and_wait", AGENT), state: "interrupted" }, undefined, {
+      block({ ...call("start_run", AGENT), state: "interrupted" }, undefined, {
         aroundRunning: true,
       }),
     );
@@ -352,14 +352,14 @@ describe("NestedRunBlock", () => {
   });
 
   it("shows a call with no response yet as a run starting, with nothing to open", () => {
-    const html = render(block(call("run_and_wait", AGENT)));
+    const html = render(block(call("start_run", AGENT)));
     expect(html).toContain("run.starting");
     expect(html).toContain("shimmer-text");
     expect(html).not.toContain("aria-expanded");
   });
 
   it("draws a launch the platform recorded, before its call returns, as that run running", () => {
-    const item = call("run_and_wait", AGENT, undefined, "running", LAUNCH);
+    const item = call("start_run", AGENT, undefined, "running", LAUNCH);
     const html = render(block(item, undefined, { aroundRunning: true }));
     expect(html).not.toContain("run.starting");
     expect(html).toContain("transcript.run.running");
@@ -441,7 +441,7 @@ describe("NestedRunBlock", () => {
           <NestedRunHostContext value={{ ...host, spaceId: null }}>{node}</NestedRunHostContext>
         </TranscriptTextContext>,
       );
-    const named = call("run_and_wait", AGENT, {
+    const named = call("start_run", AGENT, {
       response: { id: "run_1", status: "running", packageId: "@acme/digest", spaceId: "spc_2" },
     });
     const opened = acrossSpaces(block(named, true));
@@ -470,7 +470,7 @@ describe("NestedRunBlock", () => {
           turn_id: "trn_1",
           kind: "message",
           role: "assistant",
-          parts: [{ type: "tool_call", id: "c1", name: "run_and_wait", arguments: AGENT }],
+          parts: [{ type: "tool_call", id: "c1", name: "start_run", arguments: AGENT }],
         },
         {
           id: "2",

@@ -335,7 +335,7 @@ export const TOOL_NAME_MAX_LEN = MCP_TOOL_NAME_MAX_LENGTH;
  *
  * Lives in core, not beside the prompt that first needed it, because THREE
  * prompts issue this instruction and they do not share a package: the platform
- * run prompt (`@appstrate/afps-runtime/bundle`), the MCP `run_and_wait` tool
+ * run prompt (`@appstrate/afps-runtime/bundle`), the MCP `start_run` tool
  * descriptions (`apps/api/src/modules/mcp/tools.ts`), and the chat system
  * prompt (`@appstrate/module-chat`). `module-chat` does not depend on
  * afps-runtime, so a constant anywhere else would be hand-copied, and the

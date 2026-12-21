@@ -32,7 +32,7 @@ pour la vue par espace (N = 1) et la vue multi-espaces (N > 1). Les clients MCP 
 profitent de la même donnée par `get_me`.
 
 Hors périmètre : `recent_runs` dans le prompt (casse le cache), la disponibilité des
-intégrations requises d'un agent (reste au pré-vol de `run_and_wait`), un réglage d'organisation ou d'instance (le seul réglage est la préférence
+intégrations requises d'un agent (reste au pré-vol de `start_run`), un réglage d'organisation ou d'instance (le seul réglage est la préférence
 d'utilisateur du niveau 3).
 
 ## Faits vérifiés sur `origin/main`
@@ -284,7 +284,7 @@ préférence par utilisateur ; corps du tour. Labels `integration` et `e2e`.
 Avec un vrai modèle sur une instance de campagne (harnais de #2347) :
 
 1. conversation limitée à un espace d'équipe, « lance l'agent X » : aucun `get_me` avant
-   `run_and_wait` ;
+   `start_run` ;
 2. conversation sans origine, « résume mes derniers mails » : run inline dans l'espace
    personnel sans `get_me` ;
 3. connexion d'équipe absente de l'espace personnel : le modèle s'arrête et propose l'espace

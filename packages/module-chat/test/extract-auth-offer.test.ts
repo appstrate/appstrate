@@ -4,14 +4,14 @@ import { describe, it, expect } from "bun:test";
 import {
   connectedSince,
   extractAuthOffers,
-  extractRunAndWaitAuthOffers,
+  extractStartRunAuthOffers,
   isOfferExpired,
   offerTaken,
   isStartedRunResult,
   resumeInstruction,
   resumeMessage,
 } from "../src/ui/auth-offer.ts";
-import { runAndWaitSteps } from "@appstrate/core/run-and-wait-client";
+import { startRunSteps } from "@appstrate/core/start-run-client";
 import { toPiToolResult } from "../src/pi-chat/mcp-tools.ts";
 import { splitConnectPayload } from "../src/connect-offer.ts";
 import { assistantEntry, threadOf, turnEndEntry, userEntry } from "./thread-fixture.tsx";
@@ -151,7 +151,7 @@ describe("extractAuthOffers", () => {
   });
 });
 
-describe("extractRunAndWaitAuthOffers", () => {
+describe("extractStartRunAuthOffers", () => {
   const warning = {
     field: "integrations.@appstrate/gmail",
     code: "not_connected",
@@ -174,7 +174,7 @@ describe("extractRunAndWaitAuthOffers", () => {
       });
     }) as typeof fetch;
     const steps = [];
-    for await (const step of runAndWaitSteps(
+    for await (const step of startRunSteps(
       { kind: "agent", scope: "@acme", name: "writer" },
       { origin: "https://test.local", headers: {}, fetch: fetchImpl, maxMs },
     )) {
@@ -188,9 +188,9 @@ describe("extractRunAndWaitAuthOffers", () => {
 
   it("withholds a started run's offers while the call is in flight (#1830)", async () => {
     const [live] = await parts({ status: "success" });
-    expect(extractRunAndWaitAuthOffers(live!)).toEqual([]);
+    expect(extractStartRunAuthOffers(live!)).toEqual([]);
     // The same payload settled (a page reload reads only the settled result) shows them.
-    expect(extractRunAndWaitAuthOffers({ ...live!, isPreliminary: false })).toEqual([
+    expect(extractStartRunAuthOffers({ ...live!, isPreliminary: false })).toEqual([
       { authUrl: OFFER.connect_url },
     ]);
   });
@@ -200,13 +200,13 @@ describe("extractRunAndWaitAuthOffers", () => {
       (await parts({ status: "success" })).at(-1)!,
       (await parts({ status: "running" }, 0)).at(-1)!,
     ]) {
-      expect(extractRunAndWaitAuthOffers(settled)).toEqual([{ authUrl: OFFER.connect_url }]);
+      expect(extractStartRunAuthOffers(settled)).toEqual([{ authUrl: OFFER.connect_url }]);
     }
   });
 
   it("shows them on a refused launch", () => {
     const refused = { content: [], connectOffers: [OFFER] };
-    expect(extractRunAndWaitAuthOffers({ result: refused })).toEqual([
+    expect(extractStartRunAuthOffers({ result: refused })).toEqual([
       { authUrl: OFFER.connect_url },
     ]);
   });
@@ -228,7 +228,7 @@ describe("isOfferExpired", () => {
   });
 });
 
-describe("resuming after a connect from run_and_wait", () => {
+describe("resuming after a connect from start_run", () => {
   const result = (payload: Record<string, unknown>) => ({
     content: [{ type: "text", text: JSON.stringify(payload) }],
   });

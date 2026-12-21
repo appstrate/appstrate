@@ -20,7 +20,7 @@ describe("chat turn metadata", () => {
   });
 
   it("keeps a child call's budget strictly inside the turn that hosts it", () => {
-    // The defect: RUN_AND_WAIT_MAX_MS (30 min) was three times the turn ceiling.
+    // The defect: START_RUN_MAX_MS (30 min) was three times the turn ceiling.
     expect(CHAT_TURN_DEADLINE_MS).toBe(10 * 60_000);
     const now = 1_800_000_000_000;
     const budget = computeTurnRunBudget(now + CHAT_TURN_DEADLINE_MS, now);

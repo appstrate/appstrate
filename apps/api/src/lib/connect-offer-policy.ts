@@ -8,7 +8,7 @@
  */
 
 import type { Context } from "hono";
-import { RUN_CONNECT_OFFERS_HEADER } from "@appstrate/core/run-and-wait-client";
+import { RUN_CONNECT_OFFERS_HEADER } from "@appstrate/core/start-run-client";
 import { callerPermissions } from "./permissions.ts";
 import { connectionPrincipal, writesDelegated } from "./connection-principal.ts";
 import type { AppEnv } from "../types/index.ts";

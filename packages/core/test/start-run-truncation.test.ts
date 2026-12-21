@@ -19,10 +19,10 @@
 import { describe, expect, it } from "bun:test";
 import {
   RUN_RESULT_INLINE_MAX_BYTES,
-  runAndWaitStepsWithFiles,
-  truncateRunAndWaitPayload,
-  type RunAndWaitFile,
-} from "../src/run-and-wait-client.ts";
+  startRunStepsWithFiles,
+  truncateStartRunPayload,
+  type StartRunFile,
+} from "../src/start-run-client.ts";
 
 /**
  * A `{ output: { text } }` result whose JSON serialization is EXACTLY
@@ -33,7 +33,7 @@ function resultOfExactlyBytes(bytes: number): { output: { text: string } } {
   return { output: { text: "x".repeat(bytes - envelope) } };
 }
 
-const reportFile: RunAndWaitFile = {
+const reportFile: StartRunFile = {
   id: "file_report001",
   uri: "appfile://file_report001",
   name: "report.html",
@@ -41,17 +41,17 @@ const reportFile: RunAndWaitFile = {
   size: 22_846,
 };
 
-describe("truncateRunAndWaitPayload", () => {
+describe("truncateStartRunPayload", () => {
   const base = { id: "run_1", packageId: "@acme/writer", status: "success", done: true };
 
   it("leaves a payload exactly on the limit untouched", () => {
     const payload = { ...base, result: resultOfExactlyBytes(RUN_RESULT_INLINE_MAX_BYTES) };
-    expect(truncateRunAndWaitPayload(payload)).toBe(payload);
+    expect(truncateStartRunPayload(payload)).toBe(payload);
   });
 
   it("truncates one byte over the limit, keeping a usable head and the run id", () => {
     const result = resultOfExactlyBytes(RUN_RESULT_INLINE_MAX_BYTES + 1);
-    const out = truncateRunAndWaitPayload({ ...base, result });
+    const out = truncateStartRunPayload({ ...base, result });
 
     // The full copy is gone from the transcript, and unmistakably so.
     expect(out).not.toHaveProperty("result");
@@ -77,12 +77,12 @@ describe("truncateRunAndWaitPayload", () => {
     // The removed spill design skipped truncation when its copy was absent.
     // Nothing the run did (or failed to do) may disarm the cap now.
     const payload = { ...base, result: resultOfExactlyBytes(RUN_RESULT_INLINE_MAX_BYTES + 5_000) };
-    expect(truncateRunAndWaitPayload(payload).truncated).toBe(true);
+    expect(truncateStartRunPayload(payload).truncated).toBe(true);
   });
 
   it("still truncates when the payload carries no run id, minus the id in the text", () => {
     const { id: _id, ...noId } = base;
-    const out = truncateRunAndWaitPayload({
+    const out = truncateStartRunPayload({
       ...noId,
       result: resultOfExactlyBytes(RUN_RESULT_INLINE_MAX_BYTES + 1),
     });
@@ -93,7 +93,7 @@ describe("truncateRunAndWaitPayload", () => {
   it("leaves the sizes that produced the audited incident alone (9–11.6 KB)", () => {
     for (const size of [9_057, 11_583]) {
       const payload = { ...base, result: resultOfExactlyBytes(size) };
-      expect(truncateRunAndWaitPayload(payload)).toBe(payload);
+      expect(truncateStartRunPayload(payload)).toBe(payload);
     }
   });
 
@@ -101,17 +101,17 @@ describe("truncateRunAndWaitPayload", () => {
     const cyclic: Record<string, unknown> = {};
     cyclic.self = cyclic;
     const payload = { ...base, result: cyclic };
-    expect(truncateRunAndWaitPayload(payload)).toBe(payload);
+    expect(truncateStartRunPayload(payload)).toBe(payload);
   });
 
   it("leaves a resultless payload alone", () => {
     const payload = { ...base };
-    expect(truncateRunAndWaitPayload(payload)).toBe(payload);
+    expect(truncateStartRunPayload(payload)).toBe(payload);
   });
 });
 
-describe("run_and_wait terminal step", () => {
-  async function terminalPayload(files: RunAndWaitFile[]): Promise<Record<string, unknown>> {
+describe("start_run terminal step", () => {
+  async function terminalPayload(files: StartRunFile[]): Promise<Record<string, unknown>> {
     const bigResult = resultOfExactlyBytes(RUN_RESULT_INLINE_MAX_BYTES * 2);
     const fetchImpl = (async (input: unknown) => {
       const url = String(input);
@@ -136,7 +136,7 @@ describe("run_and_wait terminal step", () => {
     }) as unknown as typeof fetch;
 
     const payloads: Record<string, unknown>[] = [];
-    for await (const step of runAndWaitStepsWithFiles(
+    for await (const step of startRunStepsWithFiles(
       { kind: "agent", scope: "@acme", name: "writer" },
       { origin: "https://test.local", headers: {}, fetch: fetchImpl },
     )) {

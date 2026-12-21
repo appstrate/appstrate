@@ -35,7 +35,7 @@ import {
 import { seedShares } from "../../helpers/connection-shares.ts";
 import { activatePackage, deactivatePackage } from "../../../src/services/space-packages.ts";
 import { setBlockUserConnections } from "../../../src/services/integration-pins-service.ts";
-import { RUN_CONNECT_OFFERS_HEADER } from "@appstrate/core/run-and-wait-client";
+import { RUN_CONNECT_OFFERS_HEADER } from "@appstrate/core/start-run-client";
 import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
 import { useFakeSandboxBackend, type FakeSandbox } from "../../helpers/fake-sandbox.ts";
 import {

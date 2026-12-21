@@ -99,7 +99,7 @@ export async function runInlinePreflight(params: {
    * Run-kickoff connect-link relay, honoured on the fail-fast branch
    * only: accumulate mode serves the dry-run validator, which launches nothing
    * and so must not burn a single-use capability nobody will open. See
-   * `RUN_CONNECT_OFFERS_HEADER` (`@appstrate/core/run-and-wait-client`).
+   * `RUN_CONNECT_OFFERS_HEADER` (`@appstrate/core/start-run-client`).
    */
   connectOffers?: ConnectOfferPolicy | null;
   /** Fail-fast only, like `connectOffers`: the launch 409's `active_in_spaces`. */

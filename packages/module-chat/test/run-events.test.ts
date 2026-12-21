@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import { runProducedFilesPath } from "@appstrate/core/run-and-wait-client";
+import { runProducedFilesPath } from "@appstrate/core/start-run-client";
 import { fileURLToPath } from "node:url";
 import {
   requestInSpace,
@@ -27,7 +27,7 @@ describe("shouldOpenLiveTail", () => {
   });
 
   it("does not open the tail for a line mounted on a terminal status (negative control)", () => {
-    // A `run_and_wait` result / reopened conversation: nothing more will be
+    // A `start_run` result / reopened conversation: nothing more will be
     // emitted, the one-shot `/api/runs/:id` read fires the produced-file read.
     expect(shouldOpenLiveTail({ initialStatus: "success", hasSseContext: true })).toBe(false);
     expect(shouldOpenLiveTail({ initialStatus: "failed", hasSseContext: true })).toBe(false);
@@ -117,8 +117,8 @@ describe("run-events helpers", () => {
     expect(parseRunResource(null)).toBeUndefined();
   });
 
-  it("extracts published files from the persisted run_and_wait result", () => {
-    // Top-level (run_and_wait tool result shape).
+  it("extracts published files from the persisted start_run result", () => {
+    // Top-level (start_run tool result shape).
     expect(
       extractRunFiles({
         id: "run_1",
@@ -350,7 +350,7 @@ describe("useRunStatus source guards", () => {
 
 /**
  * The readers accept the canonical spellings only: `event: "file"` frames and the `files`
- * list of a `run_and_wait` result. A `document` frame (`document_id`) or `documents` list is
+ * list of a `start_run` result. A `document` frame (`document_id`) or `documents` list is
  * ignored.
  *
  * Asserted because the failure is silent: a reader that quietly accepted a second wire

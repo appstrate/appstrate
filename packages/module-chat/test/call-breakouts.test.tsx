@@ -2,7 +2,7 @@
 
 /**
  * What a call keeps in view under its activity's line (`CallBreakout`): #2491's connect card for
- * both connect operations of `invoke_operation`, the connect cards of a `run_and_wait` refused for
+ * both connect operations of `invoke_operation`, the connect cards of a `start_run` refused for
  * a missing connection; nothing for any other call. SSR only.
  */
 
@@ -99,18 +99,18 @@ describe("an invoke_operation's connect card", () => {
   });
 });
 
-describe("a run_and_wait's connect cards", () => {
+describe("a start_run's connect cards", () => {
   const refused = {
     connectOffers: [{ connect_url: "https://app/c?t=1", packageId: "@appstrate/gmail" }],
   };
 
   it("draws a card per offer once the call settled", () => {
-    const item = callItem("run_and_wait", { scope: "@acme", name: "digest" }, refused);
+    const item = callItem("start_run", { scope: "@acme", name: "digest" }, refused);
     expect(renderConnectCard(<CallBreakout item={item} />)).toContain("connect.start");
   });
 
   it("withholds them while the call runs", () => {
-    const item = callItem("run_and_wait", { scope: "@acme", name: "digest" }, refused, {
+    const item = callItem("start_run", { scope: "@acme", name: "digest" }, refused, {
       state: "running",
     });
     expect(renderConnectCard(<CallBreakout item={item} />)).toBe("");

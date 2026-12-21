@@ -13,7 +13,7 @@ export const TOOL_SPACE_RULES = {
   search: { kind: "search", grant: null },
   describe: { kind: "describe", grant: null },
   invoke_operation: { kind: "operation", grant: "invokes" },
-  run_and_wait: { kind: "run", grant: "runs" },
+  start_run: { kind: "run", grant: "runs" },
   list_files: { kind: "request", grant: "listsFiles" },
   read: { kind: "read", grant: null },
   // The preflight judges conflicts in the space an import would land in: import's own.

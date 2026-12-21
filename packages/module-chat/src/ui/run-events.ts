@@ -4,7 +4,7 @@
  * Pure (React-free, unit-testable) helpers for a run the conversation launched.
  *
  * When the assistant launches a run — via `invoke_operation(runAgent|runInline)`
- * or the bundled `run_and_wait` tool — the result carries the created run's
+ * or the bundled `start_run` tool — the result carries the created run's
  * `id`. The chat reads the run resource once, then follows the run's status over
  * its SSE stream (`GET /api/realtime/runs/:id`), and reads what it produced once
  * it ends. These helpers parse those sources so the React layer
@@ -32,7 +32,7 @@ import { unwrapMcpResult } from "@appstrate/core/mcp-result";
 /**
  * Whether `useRunStatus` should open the live SSE tail for a run.
  *
- * A line mounted with a TERMINAL `initialStatus` (a `run_and_wait` result, or a
+ * A line mounted with a TERMINAL `initialStatus` (a `start_run` result, or a
  * reopened conversation whose launch call carries the final status) has nothing
  * to tail: the run will never emit another `run_update`, and a stream would
  * only cost a connection and a duplicate `/api/files` read on the snapshot frame. Without a tail
@@ -119,7 +119,7 @@ export function parseRunUpdateFrame(raw: string): RunUpdateLite | undefined {
  * Parse a `GET /api/runs/:id` run resource down to the same lifecycle subset as
  * a `run_update` frame (the resource is a superset — extra fields are dropped).
  * Used to seed the run line's status immediately on a mid-run reload, instead of waiting
- * for the SSE snapshot: the persisted `run_and_wait` result only carries the
+ * for the SSE snapshot: the persisted `start_run` result only carries the
  * transient launch status (`pending`), so without this the line would read
  * "Lancement" for an already-running run until the first live frame arrives.
  */
@@ -217,7 +217,7 @@ function asChatRunFile(raw: unknown): ChatRunFile | undefined {
 }
 
 /**
- * The published file list of a persisted `run_and_wait` result. The tool
+ * The published file list of a persisted `start_run` result. The tool
  * writes it under `files`, and that is the only key read.
  */
 function rawFileList(record: Record<string, unknown> | null | undefined): unknown[] | undefined {
@@ -226,7 +226,7 @@ function rawFileList(record: Record<string, unknown> | null | undefined): unknow
 }
 
 /**
- * Read files from a persisted run_and_wait result or the body of an invoke envelope.
+ * Read files from a persisted start_run result or the body of an invoke envelope.
  * An empty list means the run produced no files.
  */
 export function extractRunFiles(result: unknown): ChatRunFile[] {
@@ -270,7 +270,7 @@ interface ProducedFileList {
  *
  * Which rows count is `isFileProducedByRun` (`@appstrate/core/file-uri`), the
  * one predicate the run page's Outcome pane and the server-side
- * `run_and_wait` payload also read — a package may not import from
+ * `start_run` payload also read — a package may not import from
  * `apps/web`, but all three can import core.
  */
 export function producedFilesFromFileList(

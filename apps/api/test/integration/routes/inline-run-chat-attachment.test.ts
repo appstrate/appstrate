@@ -9,10 +9,10 @@
  *   1. the composer stages an upload and the chat materializes it into a
  *      chat-session-scoped file (`resolveChatAttachment`);
  *   2. the model reads the resulting `appfile://` URI off the attachment line
- *      and calls `run_and_wait` (kind:"inline") with it;
- *   3. `run-and-wait-client` POSTs the launch body to `/api/runs/inline`.
+ *      and calls `start_run` (kind:"inline") with it;
+ *   3. `start-run-client` POSTs the launch body to `/api/runs/inline`.
  *
- * Step 3 goes through the REAL client (`launchRunAndWait`) rather than a
+ * Step 3 goes through the REAL client (`launchStartRun`) rather than a
  * hand-written body, because that is where the defect lived: the client builds
  * the launch body from an allowlist, and a file argument it does not recognise
  * is dropped BEFORE the HTTP call — the route never sees it, so it cannot
@@ -20,12 +20,12 @@
  * and every layer reports success.
  *
  * The retired spelling gets its own case. `context_documents` is the pre-#1177
- * ARGUMENT name of the `run_and_wait` tool, and a model reaches for it from its
+ * ARGUMENT name of the `start_run` tool, and a model reaches for it from its
  * own transcript (an earlier turn of the same conversation) or from a tool
  * listing taken before the upgrade — the MCP server advertises
  * `tools.listChanged: false`, so calling the old shape afterwards is correct
  * client behaviour. It survives nowhere: the client refuses every argument it
- * does not declare, and `RUN_AND_WAIT_RETIRED_ARGUMENTS` only names the
+ * does not declare, and `START_RUN_RETIRED_ARGUMENTS` only names the
  * replacement in the refusal message — "a message-quality table, not an alias
  * table: nothing here is accepted, canonicalized or relayed". The HTTP route
  * never knew the old name either (its body schema is `.strict()`). What that
@@ -48,7 +48,7 @@ import { createUpload } from "../../../src/services/uploads.ts";
 import { resolveChatAttachment } from "../../../src/services/files.ts";
 import { CONTEXT_FILES_FIELD } from "../../../src/services/inline-run.ts";
 import { ensurePersonalSpaceFor } from "../../../src/services/spaces.ts";
-import { launchRunAndWait } from "@appstrate/core/run-and-wait-client";
+import { launchStartRun } from "@appstrate/core/start-run-client";
 import { parseFileUri } from "@appstrate/core/file-uri";
 import {
   seedDefaultOrgModel,
@@ -119,9 +119,9 @@ describe("inline run launched from the chat with an attached file", () => {
     return { uri: resolved.uri, fileId: parseFileUri(resolved.uri)! };
   }
 
-  /** Drive the REAL run_and_wait launch path against the test app. */
+  /** Drive the REAL start_run launch path against the test app. */
   async function launchFromChat(args: Record<string, unknown>) {
-    return launchRunAndWait(args, {
+    return launchStartRun(args, {
       origin: "http://localhost",
       headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
       fetch: ((input: Parameters<typeof fetch>[0], init?: RequestInit) =>

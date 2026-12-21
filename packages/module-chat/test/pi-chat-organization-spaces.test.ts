@@ -5,7 +5,7 @@
  * endpoint, whose space-acting tools each take a `space_id` (a limited
  * conversation's spaces are its origin alone).
  *
- * The local `run_and_wait` resolves the destination before launching, records it, then sends
+ * The local `start_run` resolves the destination before launching, records it, then sends
  * it as `X-Space-Id` on the REST hops. Forwarded tools let the server resolve and record the
  * scope. Cross-space results and live file reads must be recorded before their data is shown.
  */
@@ -106,7 +106,7 @@ function transcript(searchKinds?: string[]) {
       return {
         tools: [
           {
-            name: "run_and_wait",
+            name: "start_run",
             description: "Launch a run.",
             inputSchema: {
               type: "object",
@@ -310,16 +310,10 @@ const REPLAY_MODEL: PiHistoryModel = {
 };
 
 describe("a forwarded tool", () => {
-  it("is offered in the server's order, run_and_wait in its place, read_resource last", async () => {
+  it("is offered in the server's order, start_run in its place, read_resource last", async () => {
     const { built, names } = await tools(transcript());
     try {
-      expect(names).toEqual([
-        "run_and_wait",
-        "read",
-        "search",
-        "invoke_operation",
-        "read_resource",
-      ]);
+      expect(names).toEqual(["start_run", "read", "search", "invoke_operation", "read_resource"]);
     } finally {
       await built.close();
     }
@@ -434,7 +428,7 @@ describe("a forwarded tool", () => {
 describe("launch alternatives on a conversation", () => {
   const wanted = { id: "spc_alpha", name: "An active destination" };
   const problem = { code: "missing_integration_connection", active_in_spaces: [wanted] };
-  for (const name of ["invoke_operation", "run_and_wait"]) {
+  for (const name of ["invoke_operation", "start_run"]) {
     const args =
       name === "invoke_operation"
         ? { operation_id: "runAgent", space_id: "spc_beta" }
@@ -472,7 +466,7 @@ describe("launch alternatives on a conversation", () => {
     });
   }
 
-  it("suggests only spaces where the chat's local run_and_wait can also read the run", async () => {
+  it("suggests only spaces where the chat's local start_run can also read the run", async () => {
     const transport = transcript();
     transport.answers.launchProblem = {
       ...problem,
@@ -480,7 +474,7 @@ describe("launch alternatives on a conversation", () => {
     };
     const { built, tool } = await tools(transport);
     try {
-      const result = await tool("run_and_wait").execute("c", {
+      const result = await tool("start_run").execute("c", {
         kind: "agent",
         scope: "@acme",
         name: "demo",
@@ -494,12 +488,12 @@ describe("launch alternatives on a conversation", () => {
   });
 });
 
-describe("the conversation's run_and_wait", () => {
+describe("the conversation's start_run", () => {
   it("takes the space from its arguments, strips it, sends it as X-Space-Id, and records it first", async () => {
     const transport = transcript();
     const { built, tool } = await tools(transport);
     try {
-      const result = await tool("run_and_wait").execute("call_1", {
+      const result = await tool("start_run").execute("call_1", {
         kind: "agent",
         scope: "@acme",
         name: "demo",
@@ -521,7 +515,7 @@ describe("the conversation's run_and_wait", () => {
     const transport = transcript();
     const { built, tool } = await tools(transport);
     try {
-      const run = tool("run_and_wait");
+      const run = tool("start_run");
       const unknown = await run.execute("c1", { kind: "agent", space_id: "spc_nope" });
       expect(JSON.parse(text(unknown)).code).toBe("unknown_space");
       const missing = await run.execute("c2", { kind: "agent" });
@@ -543,7 +537,7 @@ describe("the conversation's run_and_wait", () => {
       spaces: SPACES.map((s) => ({ ...s, personal: s.id === "spc_runonly" })),
     });
     try {
-      const result = await tool("run_and_wait").execute("c", { kind: "inline" });
+      const result = await tool("start_run").execute("c", { kind: "inline" });
       expect(JSON.parse(text(result)).code).toBe("not_granted");
       expect(transport.events).toEqual([]);
     } finally {
@@ -717,7 +711,7 @@ describe("the files a call names", () => {
         space_id: "spc_alpha",
         again: ["appfile://file_gamma001", { deep: "appfile://file_own00001" }],
       });
-      await tool("run_and_wait").execute("c2", {
+      await tool("start_run").execute("c2", {
         kind: "agent",
         scope: "@acme",
         name: "demo",

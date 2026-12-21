@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Turn-budget propagation for `run_and_wait`, consumed by
+ * Turn-budget propagation for `start_run`, consumed by
  * `pi-chat/mcp-tools.ts`.
  *
- * The defect this closes: `RUN_AND_WAIT_MAX_MS` is 30 minutes and the chat
+ * The defect this closes: `START_RUN_MAX_MS` is 30 minutes and the chat
  * never passed `maxMs`, so a tool call was allowed to wait THREE TIMES longer
  * than the 10-minute turn hosting it. Measured consequence: a run launched at
  * T+9:38 of a 10-minute turn, the turn died 22 s later, the run succeeded 2
@@ -28,10 +28,10 @@ import {
   formatBudgetDuration,
 } from "@appstrate/core/chat-turn-metadata";
 import {
-  runAndWaitStepsWithFiles,
-  type RunAndWaitClientOptions,
-  type RunAndWaitStep,
-} from "@appstrate/core/run-and-wait-client";
+  startRunStepsWithFiles,
+  type StartRunClientOptions,
+  type StartRunStep,
+} from "@appstrate/core/start-run-client";
 import { logger } from "./logger.ts";
 
 /** The turn's time budget, as seen by a tool call inside it. */
@@ -58,7 +58,7 @@ type RunBudgetDecision =
  * cannot confuse it with a run failure: `launched:false` + a stable `reason`,
  * no `error`/`status` field, and the step is never flagged `isError`.
  */
-export function decideRunAndWaitBudget(
+export function decideStartRunBudget(
   ctx: TurnBudgetContext,
   log: BudgetLogger = logger,
 ): RunBudgetDecision {
@@ -66,7 +66,7 @@ export function decideRunAndWaitBudget(
   const budget = computeTurnRunBudget(ctx.turnDeadlineAt, now);
 
   if (!budget.launchable) {
-    log.warn("chat run_and_wait refused — insufficient turn budget", {
+    log.warn("chat start_run refused — insufficient turn budget", {
       chatSessionId: ctx.chatSessionId ?? null,
       remainingMs: budget.remainingMs,
       runBudgetMs: budget.maxMs,
@@ -101,21 +101,21 @@ export function decideRunAndWaitBudget(
 }
 
 /**
- * {@link runAndWaitStepsWithFiles}, bounded by the hosting turn's deadline.
- * The chat's `run_and_wait` calls THIS — the gate and the `maxMs` derivation
+ * {@link startRunStepsWithFiles}, bounded by the hosting turn's deadline.
+ * The chat's `start_run` calls THIS — the gate and the `maxMs` derivation
  * exist once. The run records its launching conversation itself, at creation,
  * from the dispatch's origin (`launch-origin.ts`).
  *
  * `steps` is injected (production default) so the budget can be asserted in a
  * unit test without stubbing modules.
  */
-export async function* runAndWaitStepsWithinTurnBudget(
+export async function* startRunStepsWithinTurnBudget(
   rawArgs: unknown,
-  opts: Omit<RunAndWaitClientOptions, "maxMs"> & { budget: TurnBudgetContext },
-  steps: typeof runAndWaitStepsWithFiles = runAndWaitStepsWithFiles,
-): AsyncGenerator<RunAndWaitStep> {
+  opts: Omit<StartRunClientOptions, "maxMs"> & { budget: TurnBudgetContext },
+  steps: typeof startRunStepsWithFiles = startRunStepsWithFiles,
+): AsyncGenerator<StartRunStep> {
   const { budget, ...clientOpts } = opts;
-  const decision = decideRunAndWaitBudget(budget);
+  const decision = decideStartRunBudget(budget);
   if (!decision.launch) {
     // Returned BEFORE any HTTP call — no `runs` row, no cost, no orphan.
     yield { payload: decision.payload };

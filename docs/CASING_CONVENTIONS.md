@@ -447,7 +447,7 @@ SSE Run payload is camelCase (per Carve-out 4h). REST Run payload mixes snake_ca
 
 **Same name, different fact**: on `OrgModel`, its create/`PATCH` bodies and the `POST /api/models/test` body, `modelId` is the UPSTREAM provider model id (`gpt-4o`, …) that an org model binds — not the org model id (`OrgModel.id`) that `PUT /api/models/default`, the run-launch and chat bodies, `space_package` and `/api/agents/{scope}/{name}/model` call `modelId`. Only the spelling is shared.
 
-**Other names are Zone 1**: a schedule's overrides are `model_id_override`, `version_override`. The MCP `run_and_wait` tool takes no model.
+**Other names are Zone 1**: a schedule's overrides are `model_id_override`, `version_override`. The MCP `start_run` tool takes no model.
 
 **Why**: one fact, one spelling. The same id travels from the space package to `run-config` to a launch body; two spellings of it are the drift this document exists to prevent. They are not 4b names because they are not DB-convention columns shared across tables. A new field holding one of these ids uses the same name.
 

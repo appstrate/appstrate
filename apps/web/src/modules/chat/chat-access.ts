@@ -72,7 +72,7 @@ const CHAT_CAPABILITIES: readonly ChatCapability[] = [
     held: (_ctx, turn) => turn.invokes,
   },
   {
-    // `run_and_wait` is not declared without run-read.
+    // `start_run` is not declared without run-read.
     id: "runAgents",
     labelKey: "access.capability.runAgents",
     held: (_ctx, turn) => reaches(turn.runLevel, "run"),

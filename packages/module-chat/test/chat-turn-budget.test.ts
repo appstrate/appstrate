@@ -18,10 +18,10 @@ import {
   computeTurnRunBudget,
   formatTurnBudgetNote,
 } from "@appstrate/core/chat-turn-metadata";
-import type { RunAndWaitStep } from "@appstrate/core/run-and-wait-client";
+import type { StartRunStep } from "@appstrate/core/start-run-client";
 import {
-  decideRunAndWaitBudget,
-  runAndWaitStepsWithinTurnBudget,
+  decideStartRunBudget,
+  startRunStepsWithinTurnBudget,
   type BudgetLogger,
 } from "../src/run-budget.ts";
 import { withTurnBudgetNote } from "../src/pi-chat/mcp-tools.ts";
@@ -65,10 +65,10 @@ describe("computeTurnRunBudget", () => {
   });
 });
 
-describe("decideRunAndWaitBudget", () => {
+describe("decideStartRunBudget", () => {
   it("grants the derived budget on an ample turn, silently", () => {
     const { log, warnings } = captureLogger();
-    const decision = decideRunAndWaitBudget(
+    const decision = decideStartRunBudget(
       { turnDeadlineAt: NOW + CHAT_TURN_DEADLINE_MS, now: () => NOW },
       log,
     );
@@ -83,7 +83,7 @@ describe("decideRunAndWaitBudget", () => {
     // Past the floor there is one outcome and no middle tier: only a REFUSAL
     // warns. Two minutes of run budget used to trip a "thin budget" warn.
     const { log, warnings } = captureLogger();
-    const decision = decideRunAndWaitBudget(
+    const decision = decideStartRunBudget(
       {
         turnDeadlineAt: NOW + 2 * 60_000 + CHAT_TURN_SAFETY_MARGIN_MS,
         chatSessionId: "chs_1",
@@ -98,7 +98,7 @@ describe("decideRunAndWaitBudget", () => {
   it("refuses below the floor with an actionable, non-error payload", () => {
     const { log, warnings } = captureLogger();
     // The audited incident: 22 s left on the turn.
-    const decision = decideRunAndWaitBudget({ turnDeadlineAt: NOW + 22_000, now: () => NOW }, log);
+    const decision = decideStartRunBudget({ turnDeadlineAt: NOW + 22_000, now: () => NOW }, log);
     expect(decision.launch).toBe(false);
     if (decision.launch) throw new Error("unreachable");
     expect(decision.payload).toMatchObject({
@@ -124,7 +124,7 @@ describe("decideRunAndWaitBudget", () => {
   });
 });
 
-describe("runAndWaitStepsWithinTurnBudget", () => {
+describe("startRunStepsWithinTurnBudget", () => {
   const clientOpts = {
     origin: "https://test.local",
     headers: {},
@@ -138,13 +138,13 @@ describe("runAndWaitStepsWithinTurnBudget", () => {
     async function* fakeSteps(
       _args: unknown,
       opts: { maxMs?: number },
-    ): AsyncGenerator<RunAndWaitStep> {
+    ): AsyncGenerator<StartRunStep> {
       seen.push(opts.maxMs);
       yield { payload: { id: "run_1", done: true } };
     }
 
-    const steps: RunAndWaitStep[] = [];
-    for await (const step of runAndWaitStepsWithinTurnBudget(
+    const steps: StartRunStep[] = [];
+    for await (const step of startRunStepsWithinTurnBudget(
       { kind: "agent", scope: "@acme", name: "writer" },
       {
         ...clientOpts,
@@ -161,13 +161,13 @@ describe("runAndWaitStepsWithinTurnBudget", () => {
 
   it("never reaches the run client — nor the network — when the budget is spent", async () => {
     let called = false;
-    async function* fakeSteps(): AsyncGenerator<RunAndWaitStep> {
+    async function* fakeSteps(): AsyncGenerator<StartRunStep> {
       called = true;
       yield { payload: {} };
     }
 
-    const steps: RunAndWaitStep[] = [];
-    for await (const step of runAndWaitStepsWithinTurnBudget(
+    const steps: StartRunStep[] = [];
+    for await (const step of startRunStepsWithinTurnBudget(
       { kind: "agent", scope: "@acme", name: "writer" },
       {
         ...clientOpts,
@@ -195,8 +195,8 @@ describe("runAndWaitStepsWithinTurnBudget", () => {
       throw new Error("must not reach the platform");
     };
 
-    const steps: RunAndWaitStep[] = [];
-    for await (const step of runAndWaitStepsWithinTurnBudget(
+    const steps: StartRunStep[] = [];
+    for await (const step of startRunStepsWithinTurnBudget(
       { kind: "agent", scope: "@acme", name: "writer" },
       {
         origin: "https://test.local",

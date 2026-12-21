@@ -235,7 +235,7 @@ describe("convertChatMessage", () => {
 
   it("keeps a call without response running while the turn runs", () => {
     const messages = threadOf(
-      [userEntry("1", "lance"), assistantEntry("2", [toolCallPart("c1", "run_and_wait", "raw")])],
+      [userEntry("1", "lance"), assistantEntry("2", [toolCallPart("c1", "start_run", "raw")])],
       { running: true },
     );
     const [item] = replyItems(reply(messages, 1));

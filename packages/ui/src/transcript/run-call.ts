@@ -2,7 +2,7 @@
 
 /**
  * A tool call that launched a run, read off the call, the platform's record of the launch and the
- * call's response: pure. A call launching a run by its name and arguments (`run_and_wait`,
+ * call's response: pure. A call launching a run by its name and arguments (`start_run`,
  * `invoke_operation` of `runAgent` / `runInline`) is a run from its first chunk; any call the platform recorded launching one
  * (`ToolCallItem.launched`, a `run_launched` step) is one too. A call that only reads a run is an
  * ordinary call. The renderer draws such a call as that run (`nested-run.tsx`).
@@ -20,11 +20,11 @@ const TERMINAL: ReadonlySet<string> = new Set(terminalRunStatusValues);
 /**
  * The call launches a run, known from its name and arguments before any response. Only the
  * platform's own tools, which carry no namespace: an integration's tool is `<ns>__<tool>`, and a
- * third party's `x__run_and_wait` is none of ours (the platform's record of a launch,
+ * third party's `x__start_run` is none of ours (the platform's record of a launch,
  * `ToolCallItem.launched`, covers a launch reached any other way).
  */
 export function isRunLaunchCall(name: string, args: unknown): boolean {
-  if (name === "run_and_wait") return true;
+  if (name === "start_run") return true;
   if (name !== "invoke_operation") return false;
   const operation = asRecordOrNull(args)?.operation_id;
   return typeof operation === "string" && RUN_LAUNCH_OPERATIONS.has(operation);
@@ -32,7 +32,7 @@ export function isRunLaunchCall(name: string, args: unknown): boolean {
 
 /**
  * The run resource a response carries: the invoke envelope's `body`, else the response itself
- * (`run_and_wait`). Only a `run_`-prefixed id names a run.
+ * (`start_run`). Only a `run_`-prefixed id names a run.
  */
 function runResource(response: unknown): Record<string, unknown> | null {
   const unwrapped = asRecordOrNull(unwrapMcpResult(response));
@@ -143,7 +143,7 @@ function nonEmpty(value: unknown): string | undefined {
 
 /**
  * The run a launch names, from its arguments: the agent's `@scope/name` (`invoke_operation`'s
- * `path_params`, `run_and_wait`'s `scope` / `name`), an inline run's manifest name; `undefined`
+ * `path_params`, `start_run`'s `scope` / `name`), an inline run's manifest name; `undefined`
  * when they name neither.
  */
 export function runCallLabel(args: unknown): string | undefined {

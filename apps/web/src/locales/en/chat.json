@@ -93,7 +93,7 @@
   "tool.name.import_package_file": "Package import",
   "tool.name.search": "Search",
   "tool.name.describe": "Description",
-  "tool.name.run_and_wait": "Launch",
+  "tool.name.start_run": "Launch",
   "tool.tag.Packages": "Packages",
   "tool.tag.Integrations": "Integrations",
   "tool.tag.Runs": "Runs",

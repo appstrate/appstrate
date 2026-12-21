@@ -439,7 +439,7 @@ describe("the activation remedy, through every door", () => {
 
   it("offers only spaces where the same MCP tool can repeat the call", async () => {
     // REST can run in both destinations. Only one admits invoke_operation, and
-    // neither admits run_and_wait: following the run requires a read grant.
+    // neither admits start_run: following the run requires a read grant.
     const caller = await memberHolding(ctx, ["agents:run"]);
     const invokeOnly = await seedSpace({ orgId: ctx.orgId, name: "Invoke only" });
     await seedSpaceMember({ spaceId: vitrine, userId: caller.user.id, presetRole: "operator" });
@@ -483,7 +483,7 @@ describe("the activation remedy, through every door", () => {
         name: "needy",
         space_id: vitrine,
       },
-      "run_and_wait",
+      "start_run",
     );
     expect(waited.status).toBe(404);
     expect(waited.body.active_in_spaces).toEqual([]);

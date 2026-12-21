@@ -106,7 +106,7 @@
     "./model-error": "./src/model-error.ts",
     "./bearer": "./src/bearer.ts",
     "./url": "./src/url.ts",
-    "./run-and-wait-client": "./src/run-and-wait-client.ts",
+    "./start-run-client": "./src/start-run-client.ts",
     "./run-status": "./src/run-status.ts",
     "./sandbox-egress": "./src/sandbox-egress.ts",
     "./log-line": "./src/log-line.ts",

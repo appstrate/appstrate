@@ -214,7 +214,7 @@ Plain-props components over entries plus the live partial:
   the Journal and the runs nested anywhere render it; the chat's own streamed
   answer keeps assistant-ui's primitive in the same prose.
 - **Nested runs, at any depth.** A tool call that launched a run (the chat's
-  `run_and_wait`, `runAgent`, `runInline`, known from its name and arguments; any
+  `start_run`, `runAgent`, `runInline`, known from its name and arguments; any
   call a `run_launched` step names, a run reaching the Appstrate MCP server
   through an integration included) renders as that run, named by the step until
   its response names it; a call that only reads a run is an ordinary call. It renders: collapsed, a header

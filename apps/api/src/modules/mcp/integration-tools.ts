@@ -54,7 +54,7 @@ import type { McpObserver, McpToolName } from "./tools.ts";
 
 export interface IntegrationToolContext extends DispatchContext {
   observe: McpObserver;
-  /** The caller is also offered `run_and_wait`, so the descriptions may name it. */
+  /** The caller is also offered `start_run`, so the descriptions may name it. */
   runs: boolean;
 }
 
@@ -601,7 +601,7 @@ export function buildCallIntegrationToolTool(ctx: IntegrationToolContext): Appst
       "nothing was sent, and a retry may succeed once a listing reads it. Call " +
       "directly for deterministic or bulk reads and writes" +
       (ctx.runs
-        ? "; delegate to run_and_wait instead when the task needs judgement, several dependent " +
+        ? "; delegate to start_run instead when the task needs judgement, several dependent " +
           "steps, an agent's configured tools, or, holding `credential-proxy:call-own` alone, a " +
           "connection another member shared."
         : "."),

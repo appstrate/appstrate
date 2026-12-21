@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { CallToolResult } from "@appstrate/mcp-transport";
-import type { RunAndWaitArgumentCode } from "@appstrate/core/run-and-wait-client";
+import type { StartRunArgumentCode } from "@appstrate/core/start-run-client";
 import { internalDispatchHeader } from "../../lib/internal-dispatch.ts";
 
 /**
@@ -51,7 +51,7 @@ export function trySetHeader(headers: Headers, name: string, value: string): boo
 
 /** Why a tool call was refused. Stable machine codes. */
 type RefusalCode =
-  | RunAndWaitArgumentCode
+  | StartRunArgumentCode
   | "unknown_operation"
   | "unknown_tool"
   | "ambiguous_tool"

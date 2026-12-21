@@ -29,7 +29,7 @@ import {
   CHAT_TURN_DEADLINE_MS,
 } from "@appstrate/core/chat-turn-metadata";
 import type { ChatUsageRecord } from "@appstrate/core/chat-contract";
-import type { InlineRunModel } from "@appstrate/core/run-and-wait-client";
+import type { InlineRunModel } from "@appstrate/core/start-run-client";
 import type { ConversationLiveHost } from "@appstrate/core/module";
 import {
   TRANSCRIPT_PART_BYTE_LIMIT,

@@ -34,7 +34,7 @@
  *
  * Consequences, accepted deliberately:
  *  - a run still being awaited by its own live turn is skipped — that turn's
- *    `run_and_wait` receives the result and the model reports it (the turn
+ *    `start_run` receives the result and the model reports it (the turn
  *    budget guarantees the wait cannot outlive the turn), so a notice would
  *    duplicate what the user is already reading;
  *  - if a NEWER turn happens to be generating at the instant the orphan
@@ -72,7 +72,7 @@ const NOTICE_NAME_MAX_CHARS = 80;
  * stored as an assistant message and replayed to the model on the next
  * turn, so an unquoted name would let a file name become text the orchestrator
  * reads back as its OWN prior statement — prompt injection with the assistant's
- * authority. File names already reach the model through `run_and_wait`'s
+ * authority. File names already reach the model through `start_run`'s
  * `files` list, but that is a tool result, not the assistant channel.
  *
  * Two defences: a hard length cap well under `sanitizeFilename`'s 255, and a

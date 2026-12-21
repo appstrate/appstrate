@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * MCP `run_and_wait` × `connection_overrides` — the joined seam.
+ * MCP `start_run` × `connection_overrides` — the joined seam.
  *
  * An org with two connections on one integration auth makes run readiness answer
  * `409 missing_integration_connection` / `must_choose_connection`, and the only
@@ -10,8 +10,8 @@
  *
  *   - the MCP tool did not declare the argument and the shared launch client
  *     did not put it in the launch body (unit-covered in
- *     `packages/core/test/run-and-wait-client.test.ts` +
- *     `apps/api/test/unit/modules/mcp/run-and-wait.test.ts`);
+ *     `packages/core/test/start-run-client.test.ts` +
+ *     `apps/api/test/unit/modules/mcp/start-run.test.ts`);
  *   - `POST /api/runs/inline` stripped the field and never handed it to the
  *     readiness resolver (covered in
  *     `apps/api/test/integration/routes/inline-run-missing-connection.test.ts`).
@@ -67,7 +67,7 @@ import { localIntegrationManifest } from "../../../../../test/helpers/integratio
 import { activatePackage, deactivatePackage } from "../../../../services/space-packages.ts";
 
 const app = getTestApp();
-// Wire in-process dispatch to the test app — without it `run_and_wait` has no
+// Wire in-process dispatch to the test app — without it `start_run` has no
 // platform to launch the run against (production registers its app in
 // `index.ts` once every route is mounted).
 await registerTestPlatformApp();
@@ -120,7 +120,7 @@ interface ProblemDetails {
   errors?: ValidationFieldError[];
 }
 
-describe("mcp run_and_wait — connection_overrides", () => {
+describe("mcp start_run — connection_overrides", () => {
   let ctx: TestContext;
   let headers: Record<string, string>;
   let restoreSystemPackages: () => void;
@@ -156,7 +156,7 @@ describe("mcp run_and_wait — connection_overrides", () => {
     const conn1 = await seedIntegrationConnection(ctx, INTEGRATION);
     const conn2 = await seedIntegrationConnection(ctx, INTEGRATION);
 
-    const result = await callTool(headers, "run_and_wait", {
+    const result = await callTool(headers, "start_run", {
       kind: "inline",
       manifest: inlineAgentManifest([INTEGRATION]),
       prompt: "do the thing",
@@ -193,7 +193,7 @@ describe("mcp run_and_wait — connection_overrides", () => {
     const other = await seedIntegrationConnection(ctx, INTEGRATION, { label: "Staging server" });
     const manifest = inlineAgentManifest([INTEGRATION], { required: [INTEGRATION] });
 
-    const refused = await callTool(headers, "run_and_wait", {
+    const refused = await callTool(headers, "start_run", {
       kind: "inline",
       manifest,
       prompt: "do the thing",
@@ -207,7 +207,7 @@ describe("mcp run_and_wait — connection_overrides", () => {
     expect(err!.candidate_connections!.map((c) => c.id).sort()).toEqual([named, other].sort());
     expect(await db.select().from(runs)).toHaveLength(0);
 
-    const launched = await callTool(headers, "run_and_wait", {
+    const launched = await callTool(headers, "start_run", {
       kind: "inline",
       manifest,
       prompt: "do the thing",
@@ -230,7 +230,7 @@ describe("mcp run_and_wait — connection_overrides", () => {
     await seedSpacePackage(ready.id, INTEGRATION);
 
     const launch = async (h: Record<string, string>, args: Record<string, unknown> = {}) => {
-      const result = await callTool(h, "run_and_wait", {
+      const result = await callTool(h, "start_run", {
         kind: "inline",
         manifest: inlineAgentManifest([INTEGRATION], { required: [INTEGRATION] }),
         prompt: "do the thing",
@@ -260,7 +260,7 @@ describe("mcp run_and_wait — connection_overrides", () => {
     // silence it.
     await seedIntegrationConnection(ctx, INTEGRATION);
 
-    const result = await callTool(headers, "run_and_wait", {
+    const result = await callTool(headers, "start_run", {
       kind: "inline",
       manifest: inlineAgentManifest([INTEGRATION]),
       prompt: "do the thing",
@@ -299,7 +299,7 @@ describe("mcp run_and_wait — connection_overrides", () => {
     const first = await seedIntegrationConnection(ctx, INTEGRATION, { label: "compte-a" });
     const second = await seedIntegrationConnection(ctx, INTEGRATION, { label: "compte-b" });
 
-    const result = await callTool(headers, "run_and_wait", {
+    const result = await callTool(headers, "start_run", {
       kind: "inline",
       manifest: inlineAgentManifest([INTEGRATION]),
       prompt: "do the thing",
@@ -322,7 +322,7 @@ describe("mcp run_and_wait — connection_overrides", () => {
     await seedDefaultOrgModel(ctx);
     const picked = await seedIntegrationConnection(ctx, INTEGRATION);
 
-    const result = await callTool(headers, "run_and_wait", {
+    const result = await callTool(headers, "start_run", {
       kind: "inline",
       manifest: inlineAgentManifest([INTEGRATION]),
       prompt: "do the thing",
@@ -343,7 +343,7 @@ describe("mcp run_and_wait — connection_overrides", () => {
     await seedIntegrationConnection(ctx, INTEGRATION);
     await seedIntegrationConnection(ctx, INTEGRATION);
 
-    const result = await callTool(headers, "run_and_wait", {
+    const result = await callTool(headers, "start_run", {
       kind: "inline",
       manifest: inlineAgentManifest([INTEGRATION]),
       prompt: "do the thing",
@@ -367,7 +367,7 @@ describe("mcp run_and_wait — connection_overrides", () => {
       INTEGRATION
     ]!.required = true;
 
-    const result = await callTool(headers, "run_and_wait", {
+    const result = await callTool(headers, "start_run", {
       kind: "inline",
       manifest,
       prompt: "do the thing",
@@ -422,7 +422,7 @@ describe("mcp run_and_wait — connection_overrides", () => {
       }
       return callTool(
         headers,
-        "run_and_wait",
+        "start_run",
         { kind: "inline", manifest: agent, prompt: "do the thing" },
         query,
       );

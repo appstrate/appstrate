@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### MCP clients
 
+- **BREAKING**: the `run_and_wait` tool is renamed `start_run`, with the same arguments, defaults and result; a client calling `run_and_wait` gets `Unknown tool` and must re-list. Its description says what the tool does: it launches a run, then waits for it within the call (50 s unless `wait` says otherwise), or returns right after the launch with `wait: 0`. `@appstrate/core/run-and-wait-client` is renamed `@appstrate/core/start-run-client` with it (see the `@appstrate/core` changelog). The OpenAPI components of the tool's result, `RunAndWaitResult`, `RunAndWaitPending` and `RunAndWaitTerminal`, are renamed `StartRunResult`, `StartRunPending` and `StartRunTerminal`.
 - **BREAKING**: `describe` of an `operation` returns what a call is built from: its parameters and request body, with the component schemas they reference. Each response is now its status and description only; the response bodies, their headers and the schemas they reference, most of a definition, come back with the new `include_responses: true` argument. An `include_responses` that is not a boolean, or sent with another `kind`, is refused (`invalid_argument`).
 - `describe` of an operation that takes a manifest (the nine above) names the manifest's fields.
 

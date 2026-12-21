@@ -4,7 +4,7 @@
  * `BuildPlatformMcpToolsOptions.fetch` — the seam that keeps the tool layer's
  * platform hops IN-PROCESS.
  *
- * The MCP handshake has always ridden it. `run_and_wait` did not: its ctx took
+ * The MCP handshake has always ridden it. `start_run` did not: its ctx took
  * no transport and closed over the global `fetch`, so the launch POST and the
  * whole poll loop opened real loopback sockets back into this same process —
  * on the tool that makes by far the most hops (two handshake calls on a turn
@@ -50,7 +50,7 @@ function capturePi() {
 
 /**
  * One transport playing both servers the tool layer talks to: the platform MCP
- * endpoint (2026-07-28, advertising `run_and_wait` plus `forwarded`) and
+ * endpoint (2026-07-28, advertising `start_run` plus `forwarded`) and
  * the run REST API. Every call it answers is a call that did NOT open a socket.
  */
 function seamFetch(forwarded: string[] = []) {
@@ -83,7 +83,7 @@ function seamFetch(forwarded: string[] = []) {
   const mcp = modernMcpHandler({
     tools: [
       tool({
-        name: "run_and_wait",
+        name: "start_run",
         description: "Launch an Appstrate run and wait for completion.",
         inputSchema: {
           type: "object",
@@ -154,17 +154,17 @@ function buildTurn(
 }
 
 describe("buildPlatformMcpTools fetch seam", () => {
-  it("routes the run_and_wait launch AND poll through the injected fetch", async () => {
+  it("routes the start_run launch AND poll through the injected fetch", async () => {
     const transport = seamFetch();
     const built = await buildTurn(transport);
 
     try {
       const { pi, tools } = capturePi();
       for (const factory of built.extensionFactories) factory(pi);
-      const runAndWait = tools.find((t) => t.name === "run_and_wait");
-      expect(runAndWait).toBeDefined();
+      const startRun = tools.find((t) => t.name === "start_run");
+      expect(startRun).toBeDefined();
 
-      const result = await runAndWait!.execute("call_1", {
+      const result = await startRun!.execute("call_1", {
         kind: "agent",
         scope: "@acme",
         name: "demo",
@@ -195,11 +195,11 @@ describe("buildPlatformMcpTools fetch seam", () => {
     try {
       const { pi, tools } = capturePi();
       for (const factory of built.extensionFactories) factory(pi);
-      const runAndWait = tools.find((t) => t.name === "run_and_wait")!;
+      const startRun = tools.find((t) => t.name === "start_run")!;
       // The turn's deadline bounds the chat's wait: the platform's `wait` is dropped.
-      expect(Object.keys(runAndWait.parameters.properties ?? {})).toEqual(["kind"]);
+      expect(Object.keys(startRun.parameters.properties ?? {})).toEqual(["kind"]);
 
-      const result = await runAndWait.execute("call_1", {
+      const result = await startRun.execute("call_1", {
         kind: "agent",
         scope: "@acme",
         name: "demo",
@@ -223,15 +223,15 @@ describe("buildPlatformMcpTools fetch seam", () => {
     try {
       const { pi, tools } = capturePi();
       for (const factory of built.extensionFactories) factory(pi);
-      const runAndWait = tools.find((t) => t.name === "run_and_wait")!;
+      const startRun = tools.find((t) => t.name === "start_run")!;
 
-      await runAndWait.execute("call_1", {
+      await startRun.execute("call_1", {
         kind: "inline",
         manifest: { display_name: "Demo" },
         prompt: "do it",
         space_id: "spc_1",
       });
-      await runAndWait.execute("call_2", {
+      await startRun.execute("call_2", {
         kind: "agent",
         scope: "@acme",
         name: "demo",

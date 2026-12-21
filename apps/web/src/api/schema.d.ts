@@ -2295,7 +2295,7 @@ export interface paths {
         put?: never;
         /**
          * Per-organization MCP Streamable HTTP endpoint
-         * @description Model Context Protocol server (Streamable HTTP, stateless) for a single organization. Accepts JSON-RPC 2.0 messages (`server/discover` or `initialize`, `tools/list`, `tools/call`). The tools it declares follow the caller's permissions: the read-only set (`search`, `describe`, `read` and `get_me`) is always present, while the acting tools — `invoke_operation` (`mcp:invoke`), `run_and_wait` (`mcp:invoke` plus `agents:run` and a run-read permission), `list_files` (whatever guards the `listFiles` operation's own route), `import_package_file`, `get_runtime_capabilities` (the grants of an inline run), `validate_package_file` (those of `import_package_file` or of an inline run), and `call_integration_tool`, with the `integration_tool` kind of `search` and `describe` (`mcp:invoke` plus `credential-proxy:call-own` or `credential-proxy:call`, on a bearer credential the credential proxy accepts) — are declared only to a caller whose grants make them usable, so `tools/list` differs by role. Together they let an MCP client discover and call platform API operations, launch and wait for agent runs, and call third-party APIs through the caller's own connections (and those shared into the space, for a caller holding `credential-proxy:call`), with the caller's own credentials. `call_integration_tool` is the only MCP path to the credential proxy: `/api/credential-proxy/proxy` is not an operation `invoke_operation` serves. Each organization has its own endpoint: a token obtained for this endpoint is audience-bound (RFC 8707) to the per-org resource URI `<APP_URL>/api/mcp/o/{org}` and cannot drive any other organization. To use several organizations, configure one MCP server entry per organization. Without a pinned space (no space-bound credential, no `/s/{space}` in the URL) the connection reaches every space where the caller holds a role. Describe an operation before choosing its destination. Organization-level operations need no space. A space-dependent call can name its destination in its operation arguments. When the destination is still open, pass one of the reachable ids as `space_id`. Requires the `mcp:read` permission (and `mcp:invoke` to call operations). A refused tool call (missing, unknown or invalid argument, unknown operation or space, missing grant) is a `tools/call` result with `isError: true` whose text is `{ code, error, … }`; an operation the route answered with an HTTP error is returned as `{ status, body }` with `isError: true`, except a 403 the caller's permissions explain, which is a `not_granted` refusal. Only an unknown tool name is a JSON-RPC `-32602`.
+         * @description Model Context Protocol server (Streamable HTTP, stateless) for a single organization. Accepts JSON-RPC 2.0 messages (`server/discover` or `initialize`, `tools/list`, `tools/call`). The tools it declares follow the caller's permissions: the read-only set (`search`, `describe`, `read` and `get_me`) is always present, while the acting tools — `invoke_operation` (`mcp:invoke`), `start_run` (`mcp:invoke` plus `agents:run` and a run-read permission), `list_files` (whatever guards the `listFiles` operation's own route), `import_package_file`, `get_runtime_capabilities` (the grants of an inline run), `validate_package_file` (those of `import_package_file` or of an inline run), and `call_integration_tool`, with the `integration_tool` kind of `search` and `describe` (`mcp:invoke` plus `credential-proxy:call-own` or `credential-proxy:call`, on a bearer credential the credential proxy accepts) — are declared only to a caller whose grants make them usable, so `tools/list` differs by role. Together they let an MCP client discover and call platform API operations, launch agent runs and follow them, and call third-party APIs through the caller's own connections (and those shared into the space, for a caller holding `credential-proxy:call`), with the caller's own credentials. `call_integration_tool` is the only MCP path to the credential proxy: `/api/credential-proxy/proxy` is not an operation `invoke_operation` serves. Each organization has its own endpoint: a token obtained for this endpoint is audience-bound (RFC 8707) to the per-org resource URI `<APP_URL>/api/mcp/o/{org}` and cannot drive any other organization. To use several organizations, configure one MCP server entry per organization. Without a pinned space (no space-bound credential, no `/s/{space}` in the URL) the connection reaches every space where the caller holds a role. Describe an operation before choosing its destination. Organization-level operations need no space. A space-dependent call can name its destination in its operation arguments. When the destination is still open, pass one of the reachable ids as `space_id`. Requires the `mcp:read` permission (and `mcp:invoke` to call operations). A refused tool call (missing, unknown or invalid argument, unknown operation or space, missing grant) is a `tools/call` result with `isError: true` whose text is `{ code, error, … }`; an operation the route answered with an HTTP error is returned as `{ status, body }` with `isError: true`, except a 403 the caller's permissions explain, which is a `not_granted` refusal. Only an unknown tool name is a JSON-RPC `-32602`.
          */
         post: operations["mcpStreamableHttpPost"];
         delete?: never;
@@ -2319,7 +2319,7 @@ export interface paths {
         put?: never;
         /**
          * Space-pinned MCP Streamable HTTP endpoint
-         * @description Model Context Protocol server (Streamable HTTP, stateless) for one space of an organization: the organization's endpoint pinned to `{space}` by its URL, usable by any client. Every call acts in `{space}`, and tools take no `space_id`. Accepts JSON-RPC 2.0 messages (`server/discover` or `initialize`, `tools/list`, `tools/call`). The tools it declares follow the caller's permissions: the read-only set (`search`, `describe`, `read` and `get_me`) is always present, while the acting tools — `invoke_operation` (`mcp:invoke`), `run_and_wait` (`mcp:invoke` plus `agents:run` and a run-read permission), `list_files` (whatever guards the `listFiles` operation's own route), `import_package_file`, `get_runtime_capabilities` (the grants of an inline run), `validate_package_file` (those of `import_package_file` or of an inline run), and `call_integration_tool`, with the `integration_tool` kind of `search` and `describe` (`mcp:invoke` plus `credential-proxy:call-own` or `credential-proxy:call`, on a bearer credential the credential proxy accepts) — are declared only to a caller whose grants make them usable, so `tools/list` differs by role. Together they let an MCP client discover and call platform API operations, launch and wait for agent runs, and call third-party APIs through the caller's own connections (and those shared into the space, for a caller holding `credential-proxy:call`), with the caller's own credentials. `call_integration_tool` is the only MCP path to the credential proxy: `/api/credential-proxy/proxy` is not an operation `invoke_operation` serves. The endpoint is its own OAuth protected resource, `<APP_URL>/api/mcp/o/{org}/s/{space}` (RFC 8707, RFC 9728). It accepts a token bound to that URI or to the organization's resource `<APP_URL>/api/mcp/o/{org}`. A token bound to the space reaches neither another space nor the organization's endpoint. Whatever credential reaches it (a space-bound or organization-bound token, a session), the endpoint confines the request to `{space}` and caps it like a space API key: no organization-level permission (member management, organization settings) is in its reach, another space cannot be named (a 403), and neither the user's other spaces nor their other organizations are listed. Requires the `mcp:read` permission (and `mcp:invoke` to call operations). A refused tool call (missing, unknown or invalid argument, unknown operation or space, missing grant) is a `tools/call` result with `isError: true` whose text is `{ code, error, … }`; an operation the route answered with an HTTP error is returned as `{ status, body }` with `isError: true`, except a 403 the caller's permissions explain, which is a `not_granted` refusal. Only an unknown tool name is a JSON-RPC `-32602`.
+         * @description Model Context Protocol server (Streamable HTTP, stateless) for one space of an organization: the organization's endpoint pinned to `{space}` by its URL, usable by any client. Every call acts in `{space}`, and tools take no `space_id`. Accepts JSON-RPC 2.0 messages (`server/discover` or `initialize`, `tools/list`, `tools/call`). The tools it declares follow the caller's permissions: the read-only set (`search`, `describe`, `read` and `get_me`) is always present, while the acting tools — `invoke_operation` (`mcp:invoke`), `start_run` (`mcp:invoke` plus `agents:run` and a run-read permission), `list_files` (whatever guards the `listFiles` operation's own route), `import_package_file`, `get_runtime_capabilities` (the grants of an inline run), `validate_package_file` (those of `import_package_file` or of an inline run), and `call_integration_tool`, with the `integration_tool` kind of `search` and `describe` (`mcp:invoke` plus `credential-proxy:call-own` or `credential-proxy:call`, on a bearer credential the credential proxy accepts) — are declared only to a caller whose grants make them usable, so `tools/list` differs by role. Together they let an MCP client discover and call platform API operations, launch agent runs and follow them, and call third-party APIs through the caller's own connections (and those shared into the space, for a caller holding `credential-proxy:call`), with the caller's own credentials. `call_integration_tool` is the only MCP path to the credential proxy: `/api/credential-proxy/proxy` is not an operation `invoke_operation` serves. The endpoint is its own OAuth protected resource, `<APP_URL>/api/mcp/o/{org}/s/{space}` (RFC 8707, RFC 9728). It accepts a token bound to that URI or to the organization's resource `<APP_URL>/api/mcp/o/{org}`. A token bound to the space reaches neither another space nor the organization's endpoint. Whatever credential reaches it (a space-bound or organization-bound token, a session), the endpoint confines the request to `{space}` and caps it like a space API key: no organization-level permission (member management, organization settings) is in its reach, another space cannot be named (a 403), and neither the user's other spaces nor their other organizations are listed. Requires the `mcp:read` permission (and `mcp:invoke` to call operations). A refused tool call (missing, unknown or invalid argument, unknown operation or space, missing grant) is a `tools/call` result with `isError: true` whose text is `{ code, error, … }`; an operation the route answered with an HTTP error is returned as `{ status, body }` with `isError: true`, except a 403 the caller's permissions explain, which is a `not_granted` refusal. Only an unknown tool name is a JSON-RPC `-32602`.
          */
         post: operations["mcpStreamableHttpPostInSpace"];
         delete?: never;
@@ -8932,64 +8932,6 @@ export interface components {
                 source: "admin_pin" | "org_default_enforced" | "run_override" | "schedule_override" | "member_pin" | "org_default" | "fallback_auto" | null;
             }[] | null;
         };
-        RunAndWaitPending: {
-            /** @description The run id. */
-            id: string | null;
-            /** @description The run's agent (`@scope/name`). */
-            packageId: string | null;
-            /** @enum {string|null} */
-            status: "pending" | "running" | "success" | "failed" | "timeout" | "cancelled" | null;
-            /** @description The launch's `warnings` (see LaunchWarnings); `[]` when none. */
-            warnings: components["schemas"]["ConnectionResolutionWarning"][];
-            /** @description The space the run was launched in. Present on an org-wide MCP connection only, where each call names its space. */
-            space?: {
-                id: string;
-                name: string;
-            };
-            /** @constant */
-            done: false;
-        };
-        /** @description The `run_and_wait` MCP tool's result. `done` is its only discriminant: `true` once the run reached a terminal status, `false` when the wait ended first — the run is still going, and the payload carries no outcome. The run is still going: never call `run_and_wait` again for it — read its outcome with `getRun` on its `id`. */
-        RunAndWaitResult: components["schemas"]["RunAndWaitPending"] | components["schemas"]["RunAndWaitTerminal"];
-        RunAndWaitTerminal: {
-            /** @description The run id. */
-            id: string | null;
-            /** @description The run's agent (`@scope/name`). */
-            packageId: string | null;
-            /** @enum {string|null} */
-            status: "pending" | "running" | "success" | "failed" | "timeout" | "cancelled" | null;
-            /** @description The launch's `warnings` (see LaunchWarnings); `[]` when none. */
-            warnings: components["schemas"]["ConnectionResolutionWarning"][];
-            /** @description The space the run was launched in. Present on an org-wide MCP connection only, where each call names its space. */
-            space?: {
-                id: string;
-                name: string;
-            };
-            /** @constant */
-            done: true;
-            /** @description The run's output payload. Absent when `truncated` replaces it. */
-            result?: unknown;
-            /** @description The run's own failure; never a wait outcome. */
-            error?: string;
-            /** @description Files the run published; absent when it published none. */
-            files?: {
-                id: string;
-                /** @description `appfile://` URI. */
-                uri: string;
-                name: string;
-                mime: string;
-                size: number;
-            }[];
-            /**
-             * @description `result` was over 32768 bytes of JSON: `result_head` holds its prefix, `getRun` the whole of it.
-             * @constant
-             */
-            truncated?: true;
-            result_size_bytes?: number;
-            result_head?: string;
-            /** @description How to read a truncated result. */
-            message?: string;
-        };
         /** @description A launch warning about the run rather than an integration, on `field: skills.<id>`: `skill_scripts_need_sandbox`, a skill of the agent ships scripts and no declared integration gives the run a workspace to execute them in (declare `@appstrate/sandbox`). The run starts; the skill's scripts are unavailable to it. */
         RunLaunchWarning: components["schemas"]["ResolutionFieldError"] & {
             code?: "skill_scripts_need_sandbox";
@@ -9484,6 +9426,64 @@ export interface components {
             rehomed_packages: number;
             /** @description Packages this space homed that no other space had placed: deleted */
             deleted_packages: number;
+        };
+        StartRunPending: {
+            /** @description The run id. */
+            id: string | null;
+            /** @description The run's agent (`@scope/name`). */
+            packageId: string | null;
+            /** @enum {string|null} */
+            status: "pending" | "running" | "success" | "failed" | "timeout" | "cancelled" | null;
+            /** @description The launch's `warnings` (see LaunchWarnings); `[]` when none. */
+            warnings: components["schemas"]["ConnectionResolutionWarning"][];
+            /** @description The space the run was launched in. Present on an org-wide MCP connection only, where each call names its space. */
+            space?: {
+                id: string;
+                name: string;
+            };
+            /** @constant */
+            done: false;
+        };
+        /** @description The `start_run` MCP tool's result. `done` is its only discriminant: `true` once the run reached a terminal status, `false` when the wait ended first — the run is still going, and the payload carries no outcome. The run is still going: never call `start_run` again for it — read its outcome with `getRun` on its `id`. */
+        StartRunResult: components["schemas"]["StartRunPending"] | components["schemas"]["StartRunTerminal"];
+        StartRunTerminal: {
+            /** @description The run id. */
+            id: string | null;
+            /** @description The run's agent (`@scope/name`). */
+            packageId: string | null;
+            /** @enum {string|null} */
+            status: "pending" | "running" | "success" | "failed" | "timeout" | "cancelled" | null;
+            /** @description The launch's `warnings` (see LaunchWarnings); `[]` when none. */
+            warnings: components["schemas"]["ConnectionResolutionWarning"][];
+            /** @description The space the run was launched in. Present on an org-wide MCP connection only, where each call names its space. */
+            space?: {
+                id: string;
+                name: string;
+            };
+            /** @constant */
+            done: true;
+            /** @description The run's output payload. Absent when `truncated` replaces it. */
+            result?: unknown;
+            /** @description The run's own failure; never a wait outcome. */
+            error?: string;
+            /** @description Files the run published; absent when it published none. */
+            files?: {
+                id: string;
+                /** @description `appfile://` URI. */
+                uri: string;
+                name: string;
+                mime: string;
+                size: number;
+            }[];
+            /**
+             * @description `result` was over 32768 bytes of JSON: `result_head` holds its prefix, `getRun` the whole of it.
+             * @constant
+             */
+            truncated?: true;
+            result_size_bytes?: number;
+            result_head?: string;
+            /** @description How to read a truncated result. */
+            message?: string;
         };
         TestResult: {
             ok: boolean;
@@ -20258,7 +20258,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         result?: {
-                            /** @description A `tools/call` result's structured payload, matching the tool's `outputSchema` when it declares one. For `run_and_wait` this includes RunAndWaitResult on success and structured route or tool refusals on error. */
+                            /** @description A `tools/call` result's structured payload, matching the tool's `outputSchema` when it declares one. For `start_run` this includes StartRunResult on success and structured route or tool refusals on error. */
                             structuredContent?: Record<string, never>;
                         } & {
                             [key: string]: unknown;
@@ -20426,7 +20426,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         result?: {
-                            /** @description A `tools/call` result's structured payload, matching the tool's `outputSchema` when it declares one. For `run_and_wait` this includes RunAndWaitResult on success and structured route or tool refusals on error. */
+                            /** @description A `tools/call` result's structured payload, matching the tool's `outputSchema` when it declares one. For `start_run` this includes StartRunResult on success and structured route or tool refusals on error. */
                             structuredContent?: Record<string, never>;
                         } & {
                             [key: string]: unknown;

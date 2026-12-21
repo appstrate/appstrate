@@ -88,7 +88,7 @@ function ownTarget(toolName: string, input: unknown): { Icon: LucideIcon; target
   switch (toolName) {
     case "invoke_operation":
       return { Icon: ZapIcon, target: stringField(input, "operation_id") };
-    case "run_and_wait": {
+    case "start_run": {
       const scope = stringField(input, "scope");
       const name = stringField(input, "name");
       return { Icon: PlayIcon, target: scope && name ? `${scope}/${name}` : undefined };

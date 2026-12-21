@@ -12,7 +12,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { runProducedFilesPath } from "@appstrate/core/run-and-wait-client";
+import { runProducedFilesPath } from "@appstrate/core/start-run-client";
 import { canReadRuns } from "@appstrate/core/permissions";
 import { followSseStream } from "@appstrate/ui/sse-reconnect";
 import { useChatTransport } from "./runtime-context.ts";
@@ -69,7 +69,7 @@ export function runReadAccess(has: (permission: string) => boolean): RunReadAcce
 /**
  * @param runId       the launched run id (`run_…`), or undefined to stay idle.
  * @param initialStatus status already known from the launch result (e.g.
- *                      `run_and_wait` returns a terminal run) — seeds the line's status
+ *                      `start_run` returns a terminal run) — seeds the line's status
  *                      and skips the SSE tail when already terminal
  *                      (`shouldOpenLiveTail`).
  * @param spaceId      the space the run ran in (the space of the conversation's call

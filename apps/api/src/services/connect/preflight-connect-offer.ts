@@ -10,7 +10,7 @@
  * remedy itself: a `connect_url` on the very error item, so a surface that
  * renders connect cards has nothing left to call. Who may ask for one, and why
  * that is a narrow set, is documented once — on `RUN_CONNECT_OFFERS_HEADER`
- * (`@appstrate/core/run-and-wait-client`).
+ * (`@appstrate/core/start-run-client`).
  *
  * Minting is pure: `buildConnectUrl` signs claims and returns a URL, and the
  * only store write is `consumeJti` at redemption. So there is no reuse cache

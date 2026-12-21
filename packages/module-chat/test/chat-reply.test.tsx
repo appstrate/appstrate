@@ -64,7 +64,7 @@ const search = (id: string) => toolCallPart(id, "search", { query: "x" }, { look
 const answered = (id: string, response: unknown = { results: [] }) =>
   toolEntry(`e_r_${id}`, [toolResponsePart(id, response, { duration_ms: 5 })]);
 const runCall = (id: string, args: Record<string, unknown> = { scope: "@acme", name: "digest" }) =>
-  toolCallPart(id, "run_and_wait", args);
+  toolCallPart(id, "start_run", args);
 
 const globals = globalThis as { document?: unknown; CSS?: unknown };
 afterEach(() => {

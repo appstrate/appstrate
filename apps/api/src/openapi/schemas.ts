@@ -17,9 +17,9 @@ import { NEEDS_RECONNECTION_RECORD_PROPERTIES } from "./needs-reconnection-recor
 import { extensibleEnum } from "./extensible-enum.ts";
 import { manifestSchemas } from "./manifest-schemas.ts";
 import {
-  RUN_AND_WAIT_RESUME_INSTRUCTION,
+  START_RUN_RESUME_INSTRUCTION,
   RUN_RESULT_INLINE_MAX_BYTES,
-} from "@appstrate/core/run-and-wait-client";
+} from "@appstrate/core/start-run-client";
 import {
   SPACE_ROLE_ID_REGEX,
   SPACE_ROLE_PRESETS,
@@ -344,9 +344,9 @@ export const AGENT_INPUT_SETTINGS_PROPERTIES = {
   },
 };
 
-/** What every `run_and_wait` result carries, whether the run ended or the wait did. */
-const RUN_AND_WAIT_REQUIRED = ["id", "packageId", "status", "done", "warnings"];
-const RUN_AND_WAIT_COMMON_PROPERTIES = {
+/** What every `start_run` result carries, whether the run ended or the wait did. */
+const START_RUN_REQUIRED = ["id", "packageId", "status", "done", "warnings"];
+const START_RUN_COMMON_PROPERTIES = {
   id: { type: ["string", "null"], description: "The run id." },
   packageId: { type: ["string", "null"], description: "The run's agent (`@scope/name`)." },
   status: { type: ["string", "null"], enum: [...runStatusValues, null] },
@@ -826,26 +826,26 @@ export const schemas = {
       },
     ],
   },
-  // The `structuredContent` of the MCP `run_and_wait` tool, and its declared `outputSchema`.
-  RunAndWaitResult: {
+  // The `structuredContent` of the MCP `start_run` tool, and its declared `outputSchema`.
+  StartRunResult: {
     type: "object",
-    description: `The \`run_and_wait\` MCP tool's result. \`done\` is its only discriminant: \`true\` once the run reached a terminal status, \`false\` when the wait ended first — the run is still going, and the payload carries no outcome. ${RUN_AND_WAIT_RESUME_INSTRUCTION}`,
+    description: `The \`start_run\` MCP tool's result. \`done\` is its only discriminant: \`true\` once the run reached a terminal status, \`false\` when the wait ended first — the run is still going, and the payload carries no outcome. ${START_RUN_RESUME_INSTRUCTION}`,
     oneOf: [
-      { $ref: "#/components/schemas/RunAndWaitPending" },
-      { $ref: "#/components/schemas/RunAndWaitTerminal" },
+      { $ref: "#/components/schemas/StartRunPending" },
+      { $ref: "#/components/schemas/StartRunTerminal" },
     ],
   },
-  RunAndWaitPending: {
+  StartRunPending: {
     type: "object",
-    required: RUN_AND_WAIT_REQUIRED,
-    properties: { ...RUN_AND_WAIT_COMMON_PROPERTIES, done: { type: "boolean", const: false } },
+    required: START_RUN_REQUIRED,
+    properties: { ...START_RUN_COMMON_PROPERTIES, done: { type: "boolean", const: false } },
     additionalProperties: false,
   },
-  RunAndWaitTerminal: {
+  StartRunTerminal: {
     type: "object",
-    required: RUN_AND_WAIT_REQUIRED,
+    required: START_RUN_REQUIRED,
     properties: {
-      ...RUN_AND_WAIT_COMMON_PROPERTIES,
+      ...START_RUN_COMMON_PROPERTIES,
       done: { type: "boolean", const: true },
       result: {
         description: "The run's output payload. Absent when `truncated` replaces it.",

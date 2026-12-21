@@ -2,7 +2,7 @@
 
 /**
  * `prompts/list` and `prompts/get`: one launch prompt per agent the caller can
- * run, in every space of the connection where it may (`run_and_wait`'s own
+ * run, in every space of the connection where it may (`start_run`'s own
  * surface). A prompt is user-controlled — clients expose it as a slash command
  * and the model cannot invoke it — so typing the command is what authorizes
  * the metered run.

@@ -30,7 +30,7 @@ await registerTestPlatformApp();
 
 /**
  * Everything the full tool surface takes: the transport gate, invoke, launch
- * AND read-back (`run_and_wait`), and the `GET /api/files` operation
+ * AND read-back (`start_run`), and the `GET /api/files` operation
  * (`list_files`). A test that is not about the declaration gate uses this so it
  * asserts on the tool it means to, not on whether it is declared.
  */
@@ -226,7 +226,7 @@ describe("buildMcpTools declarations", () => {
   it("shows a read-only caller neither invoke, run nor files", () => {
     const declared = names(["mcp:read"]);
     expect(declared).not.toContain("invoke_operation");
-    expect(declared).not.toContain("run_and_wait");
+    expect(declared).not.toContain("start_run");
     expect(declared).not.toContain("list_files");
     expect(declared).not.toContain("validate_package_file");
     expect(declared).not.toContain("get_runtime_capabilities");
@@ -235,20 +235,18 @@ describe("buildMcpTools declarations", () => {
     expect(declared).toContain("describe");
   });
 
-  it("withholds run_and_wait until the caller can launch AND read the run back", () => {
+  it("withholds start_run until the caller can launch AND read the run back", () => {
     // Both halves, on the same builder: `agents:run` without a run-read
     // permission would bill a provisioned run whose poll takes a 403.
-    expect(names(["mcp:read", "mcp:invoke"])).not.toContain("run_and_wait");
-    expect(names(["mcp:read", "mcp:invoke", "agents:run"])).not.toContain("run_and_wait");
-    expect(names(["mcp:read", "agents:run", "runs:read-all"])).not.toContain("run_and_wait");
+    expect(names(["mcp:read", "mcp:invoke"])).not.toContain("start_run");
+    expect(names(["mcp:read", "mcp:invoke", "agents:run"])).not.toContain("start_run");
+    expect(names(["mcp:read", "agents:run", "runs:read-all"])).not.toContain("start_run");
     // Authoring without `agents:run` does not narrow the descriptor either —
     // there is nothing to launch with, so the tool is withheld outright.
     expect(names(["mcp:read", "mcp:invoke", "runs:read", "agents:write"])).not.toContain(
-      "run_and_wait",
+      "start_run",
     );
-    expect(names(["mcp:read", "mcp:invoke", "agents:run", "runs:read-all"])).toContain(
-      "run_and_wait",
-    );
+    expect(names(["mcp:read", "mcp:invoke", "agents:run", "runs:read-all"])).toContain("start_run");
   });
 
   it("declares list_files exactly when `GET /api/files` grants", () => {
@@ -285,7 +283,7 @@ describe("buildMcpTools declarations", () => {
         "import_package_file",
         "invoke_operation",
         "list_files",
-        "run_and_wait",
+        "start_run",
         "validate_package_file",
       ],
       kinds: ["agent", "inline"],
@@ -305,7 +303,7 @@ describe("buildMcpTools declarations", () => {
     {
       who: "a launcher that may not author",
       permissions: ["mcp:read", "mcp:invoke", "agents:run", "runs:read"],
-      extra: ["invoke_operation", "run_and_wait"],
+      extra: ["invoke_operation", "start_run"],
       kinds: ["agent"],
     },
     {
@@ -321,7 +319,7 @@ describe("buildMcpTools declarations", () => {
     it(`declares exactly what the routes grant ${who}`, () => {
       const { byName } = makeTools(permissions);
       expect([...byName.keys()].sort()).toEqual([...ALWAYS, ...extra].sort());
-      const properties = byName.get("run_and_wait")?.descriptor.inputSchema.properties as
+      const properties = byName.get("start_run")?.descriptor.inputSchema.properties as
         Record<string, { enum?: string[] }> | undefined;
       expect(properties?.kind?.enum ?? null).toEqual(kinds);
     });
@@ -1402,7 +1400,7 @@ describe("undeclared tool arguments", () => {
       (t) => t.descriptor.inputSchema.additionalProperties === false,
     );
     expect(closed.map((t) => t.descriptor.name).sort()).toEqual([...byName.keys()].sort());
-    expect(byName.has("run_and_wait")).toBe(true);
+    expect(byName.has("start_run")).toBe(true);
     for (const tool of closed) {
       const res = await tool.handler({ stray_key: 1 }, noExtra);
       expect(res.isError).toBe(true);

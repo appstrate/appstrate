@@ -66,7 +66,7 @@ curl "https://your-instance/api/runs/run_0194...?wait=55" \
   -H "Authorization: Bearer apst_your_key"
 ```
 
-`wait` accepts `true` or a number of seconds, capped at 55. The call returns when the run reaches a terminal status or the wait elapses, so a non-terminal `status` means "ask again". Each identity can hold 10 concurrent waits. To watch live progress, use the [realtime](/features/realtime) streams. The `run_and_wait` tool of the [MCP server](/using-appstrate/mcp-clients) launches and waits in one call.
+`wait` accepts `true` or a number of seconds, capped at 55. The call returns when the run reaches a terminal status or the wait elapses, so a non-terminal `status` means "ask again". Each identity can hold 10 concurrent waits. To watch live progress, use the [realtime](/features/realtime) streams. The `start_run` tool of the [MCP server](/using-appstrate/mcp-clients) launches and waits in one call.
 
 ### Rerunning
 

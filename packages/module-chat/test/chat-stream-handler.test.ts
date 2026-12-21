@@ -1024,7 +1024,7 @@ describe("handleChatStream", () => {
     const INLINE_MARKER = 'kind:"inline"';
     const REDUCED_MARKER = "Do not create or modify an agent in this turn";
     /** The tool a turn is taught only when it may launch AND read the run back. */
-    const RUN_MARKER = "run_and_wait";
+    const RUN_MARKER = "start_run";
     /** The one authoring rule that needs no run — taught on `agents:write` ∧ invoke. */
     const SKILLS_MARKER = "Skills are not run on their own";
     /** A skill the context block lists only to a turn that reads skills (`readsSkills`). */
@@ -1085,7 +1085,7 @@ describe("handleChatStream", () => {
 
     it("teaches no run to a launcher that could not read the run back", async () => {
       // `agents:run` alone launches a container the turn can never poll — the same conjunction
-      // `run_and_wait` is declared on, so the tool is absent.
+      // `start_run` is declared on, so the tool is absent.
       const { system } = await turn(new Set(["mcp:read", "mcp:invoke", "agents:run"]));
       expect(system).not.toContain(RUN_MARKER);
       expect(system).not.toContain(INLINE_MARKER);
@@ -1139,7 +1139,7 @@ describe("handleChatStream", () => {
 
     it("keeps the run-history rule for a turn that reads runs but cannot launch", async () => {
       // Reading runs is its own conjunction (`mcp:invoke` ∧ run-read), independent of
-      // `agents:run`: `listRuns` stays, `run_and_wait` does not.
+      // `agents:run`: `listRuns` stays, `start_run` does not.
       const { system } = await turn(new Set(["mcp:read", "mcp:invoke", "runs:read"]));
       expect(system).toContain("listRuns");
       expect(system).toContain("Never quote run metrics");

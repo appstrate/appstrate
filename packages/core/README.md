@@ -54,7 +54,7 @@ import type { AppstrateModule } from "@appstrate/core/module";
 | `./sidecar-types`                          | Sidecar protocol types.           |
 | `./chat-contract` · `./chat-turn-metadata` | Chat surface contract.            |
 | `./token-usage` · `./token-budget`         | Token accounting and budgeting.   |
-| `./run-and-wait-client`                    | Client for the run-and-wait flow. |
+| `./start-run-client`                       | Client for the start-run flow.    |
 
 **Infrastructure**
 

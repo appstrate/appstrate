@@ -14,8 +14,8 @@
  *   - `invoke_operation`    — execute one operation
  *
  * A root tool exists only when it does what `invoke_operation` cannot: relay a
- * third-party tool result (`call_integration_tool`), launch and wait
- * (`run_and_wait`), read bytes (`read`), import a package archive. Discovery is
+ * third-party tool result (`call_integration_tool`), launch a run and follow it
+ * (`start_run`), read bytes (`read`), import a package archive. Discovery is
  * one tool for every kind, description one tool for every kind.
  *
  * `invoke_operation` dispatches **in-process** through the platform's own
@@ -48,15 +48,15 @@ import {
   type Tool,
 } from "@appstrate/mcp-transport";
 import {
-  enrichTerminalRunAndWaitStep,
-  launchRunAndWait,
-  waitForRunAndWaitCompletion,
+  enrichTerminalStartRunStep,
+  launchStartRun,
+  waitForStartRunCompletion,
   INLINE_MANIFEST_RULE,
-  RUN_AND_WAIT_MAX_MS,
-  RUN_AND_WAIT_RESUME_INSTRUCTION,
-  type RunAndWaitFile,
-  type RunAndWaitLaunch,
-} from "@appstrate/core/run-and-wait-client";
+  START_RUN_MAX_MS,
+  START_RUN_RESUME_INSTRUCTION,
+  type StartRunFile,
+  type StartRunLaunch,
+} from "@appstrate/core/start-run-client";
 import type { ResolutionFieldError } from "@appstrate/core/api-errors";
 import type { PublicTranscriptEntry, TranscriptStepLevel } from "@appstrate/core/transcript";
 import { FILE_NAME_META_KEY, parseFileUri, fileUri } from "@appstrate/core/file-uri";
@@ -86,7 +86,7 @@ import type { Actor } from "@appstrate/connect";
 import {
   getCatalog,
   collectReferencedSchemas,
-  getRunAndWaitOutputSchema,
+  getStartRunOutputSchema,
   operationGranted,
   operationIdGranted,
   type CatalogOperation,
@@ -200,7 +200,7 @@ export type McpToolName =
   | "search"
   | "describe"
   | "invoke_operation"
-  | "run_and_wait"
+  | "start_run"
   | "list_files"
   | "read"
   | "validate_package_file"
@@ -240,7 +240,7 @@ export interface McpToolEvent {
   path?: string;
   status?: number;
   outcome?: McpInvokeOutcome;
-  /** `run_and_wait`: the run's status when its wait ended (`pending`/`running` when the wait ran out first). */
+  /** `start_run`: the run's status when its wait ended (`pending`/`running` when the wait ran out first). */
   runStatus?: string;
 }
 
@@ -274,7 +274,7 @@ export interface McpToolContext {
   /**
    * Deliver the transcript entries of a run the caller may read, from its first, until the
    * returned function is called (`followRunTranscript` in `services/realtime-access.ts`). Feeds
-   * `run_and_wait`'s progress messages.
+   * `start_run`'s progress messages.
    */
   followRunTranscript: (
     runId: string,
@@ -362,7 +362,7 @@ const MAX_RESPONSE_CHARS = 100_000;
 // while sharing one contract.
 
 /** A published run file → the MCP `resource_link` content block (spec 2025-06-18). */
-function fileResourceLink(doc: RunAndWaitFile): {
+function fileResourceLink(doc: StartRunFile): {
   type: "resource_link";
   uri: string;
   name: string;
@@ -376,7 +376,7 @@ function fileResourceLink(doc: RunAndWaitFile): {
     name: doc.name,
     mimeType: doc.mime,
     size: doc.size,
-    description: `File published by this run — read it with read or pass its URI to a follow-up run_and_wait input file field.`,
+    description: `File published by this run — read it with read or pass its URI to a follow-up start_run input file field.`,
   };
 }
 
@@ -550,7 +550,7 @@ const KINDS: Record<
   },
   agent: {
     section: "agents",
-    use: { tool: "run_and_wait", act: "runs" },
+    use: { tool: "start_run", act: "runs" },
     declared: (g) => g("listAgents"),
     search: searchAgentKind,
   },
@@ -1773,7 +1773,7 @@ function buildInvokeTool(ctx: McpToolContext): AppstrateToolDefinition {
   return { descriptor, handler };
 }
 
-// --- run_and_wait ----------------------------------------------------------
+// --- start_run ----------------------------------------------------------
 
 function throwIfAborted(signal: AbortSignal | undefined): void {
   if (!signal?.aborted) return;
@@ -1781,15 +1781,15 @@ function throwIfAborted(signal: AbortSignal | undefined): void {
 }
 
 /** Well under the SDK client's request timeout, which each progress notification resets. */
-export const RUN_AND_WAIT_PROGRESS_INTERVAL_MS = DEFAULT_REQUEST_TIMEOUT_MSEC / 4;
+export const START_RUN_PROGRESS_INTERVAL_MS = DEFAULT_REQUEST_TIMEOUT_MSEC / 4;
 /**
  * Wait budget, in seconds and launch included, of a call without `wait`: 10 s under the
  * 60 s per-call timeout that is the shortest one MCP clients commonly apply, whether or
  * not they send a progress token.
  */
-export const RUN_AND_WAIT_DEFAULT_WAIT_SECONDS = 50;
-/** Ceiling of the `wait` argument, in seconds: the fallback wait ceiling of `run_and_wait`. */
-export const RUN_AND_WAIT_MAX_WAIT_SECONDS = RUN_AND_WAIT_MAX_MS / 1000;
+export const START_RUN_DEFAULT_WAIT_SECONDS = 50;
+/** Ceiling of the `wait` argument, in seconds: the fallback wait ceiling of `start_run`. */
+export const START_RUN_MAX_WAIT_SECONDS = START_RUN_MAX_MS / 1000;
 
 export const WARNING_CODES_PHRASE = CONNECTION_RESOLUTION_WARNING_CODES.map((c) => `\`${c}\``).join(
   ", ",
@@ -1802,12 +1802,12 @@ const RUN_LAUNCH_WARNING_PHRASE =
   "scripts cannot run";
 
 /** The resume instruction for a caller with time to wait (not the chat). */
-export const RUN_AND_WAIT_LONG_POLL_RESUME = `${RUN_AND_WAIT_RESUME_INSTRUCTION} \`query: { wait: true }\` holds that read until the run ends.`;
+export const START_RUN_LONG_POLL_RESUME = `${START_RUN_RESUME_INSTRUCTION} \`query: { wait: true }\` holds that read until the run ends.`;
 
 /** At most one log notification per period; a line arriving within it waits, replaced by any newer one. */
-export const RUN_AND_WAIT_LOG_PROGRESS_INTERVAL_MS = 1_000;
+export const START_RUN_LOG_PROGRESS_INTERVAL_MS = 1_000;
 /** Longest log message a progress notification carries, in code points. */
-export const RUN_AND_WAIT_LOG_MESSAGE_MAX_CHARS = 200;
+export const START_RUN_LOG_MESSAGE_MAX_CHARS = 200;
 
 /** What an entry says on one line, with its level: the agent's text, a step's message. */
 function entryLine(
@@ -1834,16 +1834,16 @@ function logProgressMessage(runId: string, entry: PublicTranscriptEntry): string
   // Counted and cut in code points, so a character outside the BMP is never split.
   const chars = [...line];
   const message =
-    chars.length > RUN_AND_WAIT_LOG_MESSAGE_MAX_CHARS
-      ? `${chars.slice(0, RUN_AND_WAIT_LOG_MESSAGE_MAX_CHARS - 1).join("")}…`
+    chars.length > START_RUN_LOG_MESSAGE_MAX_CHARS
+      ? `${chars.slice(0, START_RUN_LOG_MESSAGE_MAX_CHARS - 1).join("")}…`
       : line;
   return `Run ${runId} [${said.level}] ${message}`;
 }
 
 /**
- * Progress of a streamed `run_and_wait` (the caller sent a `progressToken`): a
- * heartbeat every {@link RUN_AND_WAIT_PROGRESS_INTERVAL_MS} plus the run's
- * latest log line, throttled to {@link RUN_AND_WAIT_LOG_PROGRESS_INTERVAL_MS}.
+ * Progress of a streamed `start_run` (the caller sent a `progressToken`): a
+ * heartbeat every {@link START_RUN_PROGRESS_INTERVAL_MS} plus the run's
+ * latest log line, throttled to {@link START_RUN_LOG_PROGRESS_INTERVAL_MS}.
  * Both share one strictly increasing `progress` counter. `null` without a token.
  *
  * The returned stop takes whether the wait completed: a completed wait first
@@ -1867,7 +1867,7 @@ function startRunProgress(
         params: { progressToken, progress: ++progress, message },
       },
       (err) =>
-        logger.debug("mcp: run_and_wait progress notification failed", {
+        logger.debug("mcp: start_run progress notification failed", {
           runId,
           error: err instanceof Error ? err.message : String(err),
         }),
@@ -1876,7 +1876,7 @@ function startRunProgress(
   const timer = setInterval(() => {
     const elapsedS = Math.round((performance.now() - startedAt) / 1000);
     beat(`Waiting for run ${runId} (${elapsedS}s elapsed)`);
-  }, RUN_AND_WAIT_PROGRESS_INTERVAL_MS);
+  }, START_RUN_PROGRESS_INTERVAL_MS);
 
   let cooldown: ReturnType<typeof setTimeout> | undefined;
   let waiting: string | null = null;
@@ -1888,7 +1888,7 @@ function startRunProgress(
       const next = waiting;
       waiting = null;
       sendLog(next);
-    }, RUN_AND_WAIT_LOG_PROGRESS_INTERVAL_MS);
+    }, START_RUN_LOG_PROGRESS_INTERVAL_MS);
   };
   const stopLogs = ctx.followRunTranscript(runId, (entry) => {
     const message = logProgressMessage(runId, entry);
@@ -1906,12 +1906,12 @@ function startRunProgress(
 }
 
 /**
- * `run_and_wait` arguments that exist only for `kind:"inline"`. Declared only
+ * `start_run` arguments that exist only for `kind:"inline"`. Declared only
  * to a caller whose surface `composes`; another caller sending one gets the
  * undeclared-argument refusal (`refuseUndeclaredArguments`), and the route's
  * 403 still owns the rule behind it.
  */
-const INLINE_ONLY_RUN_AND_WAIT_PROPERTIES: Record<string, object> = {
+const INLINE_ONLY_START_RUN_PROPERTIES: Record<string, object> = {
   manifest: {
     type: "object",
     description:
@@ -1984,19 +1984,25 @@ const INLINE_ONLY_RUN_AND_WAIT_PROPERTIES: Record<string, object> = {
   },
 };
 
-function buildRunAndWaitTool(ctx: McpToolContext, inline: boolean): AppstrateToolDefinition {
+function buildStartRunTool(ctx: McpToolContext, inline: boolean): AppstrateToolDefinition {
   // The route is the gate; this only decides what the model is told.
   // Inline-only descriptor spans are absent, not contradicted, for a caller
   // who cannot launch one.
   const descriptor: Tool = {
-    name: "run_and_wait",
+    name: "start_run",
     description:
-      "Launch a run and wait for its final status in one call: starts " +
+      "Launch a run: starts " +
       (inline
         ? 'an agent run (`kind:"agent"`, by `scope`/`name`) or an inline run (`kind:"inline"`, ' +
           "by `manifest`+`prompt`)"
         : 'a run of an existing agent (`kind:"agent"`, by `scope`/`name`)') +
-      ", exposes the created run to chat for live progress, then returns " +
+      ", exposes the created run to chat for live progress, then waits for it within this " +
+      "call" +
+      (ctx.chatCaller === undefined
+        ? ` (${START_RUN_DEFAULT_WAIT_SECONDS} s unless \`wait\` says otherwise; \`wait: 0\` ` +
+          "returns right after the launch, for long or parallel work)"
+        : "") +
+      " and returns " +
       "`{ id, packageId, status, done:true, result?, error?, warnings, files?" +
       (ctx.orgSpaces ? ", space" : "") +
       " }` when the run reaches a terminal status; `error` is the run's own failure" +
@@ -2007,7 +2013,7 @@ function buildRunAndWaitTool(ctx: McpToolContext, inline: boolean): AppstrateToo
       "`integration_unbound` alone: a pin or override bound none): " +
       `${SERVED_WITHOUT_CONNECTION_DISTINCTION}; and ` +
       `${RUN_LAUNCH_WARNING_PHRASE}. If its wait ends first, it ` +
-      `returns \`done:false\` with the run \`id\`. ${RUN_AND_WAIT_RESUME_INSTRUCTION} ` +
+      `returns \`done:false\` with the run \`id\`. ${START_RUN_RESUME_INSTRUCTION} ` +
       "After `done:true`, do NOT call `getRun` to wait; the run is over. " +
       "File deliverables: every file the run publishes, with its `publish_file` tool or, with a " +
       "workspace, by writing it under `outputs/`, is returned here as a `resource_link`" +
@@ -2028,7 +2034,7 @@ function buildRunAndWaitTool(ctx: McpToolContext, inline: boolean): AppstrateToo
           "Prefer an existing agent over an inline manifest when one matches the intent."
         : ""),
     annotations: {
-      title: "Run and wait",
+      title: "Start run",
       readOnlyHint: false,
       destructiveHint: true,
       idempotentHint: false,
@@ -2065,14 +2071,14 @@ function buildRunAndWaitTool(ctx: McpToolContext, inline: boolean): AppstrateToo
             "into the run's workspace.",
           additionalProperties: true,
         },
-        ...(inline ? INLINE_ONLY_RUN_AND_WAIT_PROPERTIES : {}),
+        ...(inline ? INLINE_ONLY_START_RUN_PROPERTIES : {}),
         wait: {
           type: "integer",
           minimum: 0,
           description:
             "Seconds this call waits for the run to end, launch included: " +
-            `${RUN_AND_WAIT_DEFAULT_WAIT_SECONDS} when omitted, at most ` +
-            `${RUN_AND_WAIT_MAX_WAIT_SECONDS} (a larger value is clamped to it); \`0\` returns ` +
+            `${START_RUN_DEFAULT_WAIT_SECONDS} when omitted, at most ` +
+            `${START_RUN_MAX_WAIT_SECONDS} (a larger value is clamped to it); \`0\` returns ` +
             "right after the launch. Set it only when you know your client keeps a tool call " +
             "open longer than the default. When the wait ends first, the call returns " +
             "`done:false` and the run goes on.",
@@ -2113,7 +2119,7 @@ function buildRunAndWaitTool(ctx: McpToolContext, inline: boolean): AppstrateToo
       required: ["kind"],
       additionalProperties: false,
     },
-    outputSchema: getRunAndWaitOutputSchema(),
+    outputSchema: getStartRunOutputSchema(),
   };
 
   const handler = async (
@@ -2123,10 +2129,10 @@ function buildRunAndWaitTool(ctx: McpToolContext, inline: boolean): AppstrateToo
     const start = performance.now();
     const signal = extra.signal;
     throwIfAborted(signal);
-    // `launchRunAndWait` validates `kind`; only the inline grant is decided here.
+    // `launchStartRun` validates `kind`; only the inline grant is decided here.
     if (args.kind === "inline" && !inline) {
       emit(ctx, {
-        tool: "run_and_wait",
+        tool: "start_run",
         durationMs: performance.now() - start,
         outcome: "rejected",
       });
@@ -2142,13 +2148,13 @@ function buildRunAndWaitTool(ctx: McpToolContext, inline: boolean): AppstrateToo
     const { wait, ...launchArgs } = args;
     const waitSeconds =
       wait === undefined
-        ? RUN_AND_WAIT_DEFAULT_WAIT_SECONDS
+        ? START_RUN_DEFAULT_WAIT_SECONDS
         : typeof wait === "number" && Number.isInteger(wait) && wait >= 0
-          ? Math.min(wait, RUN_AND_WAIT_MAX_WAIT_SECONDS)
+          ? Math.min(wait, START_RUN_MAX_WAIT_SECONDS)
           : null;
     if (waitSeconds === null) {
       emit(ctx, {
-        tool: "run_and_wait",
+        tool: "start_run",
         durationMs: performance.now() - start,
         outcome: "rejected",
       });
@@ -2161,7 +2167,7 @@ function buildRunAndWaitTool(ctx: McpToolContext, inline: boolean): AppstrateToo
 
     // Trusted in-process dispatch: forward the caller's auth + the self-dispatch
     // marker (same as invoke_operation), and route the launch and poll fetches
-    // back through the platform app. `launchRunAndWait` (shared with the chat
+    // back through the platform app. `launchStartRun` (shared with the chat
     // paths) owns the launch body construction + validation for both kinds.
     const forwarded = dispatchHeaders(ctx.authHeaders);
     const dispatchFetch = ((input, init) => {
@@ -2170,7 +2176,7 @@ function buildRunAndWaitTool(ctx: McpToolContext, inline: boolean): AppstrateToo
       return ctx.dispatch(request);
     }) as typeof fetch;
 
-    const launched = await launchRunAndWait(launchArgs, {
+    const launched = await launchStartRun(launchArgs, {
       origin: ctx.origin,
       headers: forwarded,
       fetch: dispatchFetch,
@@ -2196,7 +2202,7 @@ function buildRunAndWaitTool(ctx: McpToolContext, inline: boolean): AppstrateToo
       // never touched the route.
       const launchStatus = launched.step.payload.status;
       emit(ctx, {
-        tool: "run_and_wait",
+        tool: "start_run",
         durationMs: performance.now() - start,
         ...(typeof launchStatus === "number"
           ? { method: "POST", status: launchStatus, outcome: "invoked" as const }
@@ -2217,7 +2223,7 @@ function buildRunAndWaitTool(ctx: McpToolContext, inline: boolean): AppstrateToo
     const launch = withoutWarningOffers(launched.launch);
     const runId = launch.runId;
     emit(ctx, {
-      tool: "run_and_wait",
+      tool: "start_run",
       durationMs: performance.now() - start,
       operationId: args.kind === "agent" ? "runAgent" : "runInline",
       status: launched.launchStatus,
@@ -2231,7 +2237,7 @@ function buildRunAndWaitTool(ctx: McpToolContext, inline: boolean): AppstrateToo
       fetch: dispatchFetch,
       signal,
     };
-    const waited = await waitForRunAndWaitCompletion(launch, {
+    const waited = await waitForStartRunCompletion(launch, {
       ...waitOpts,
       maxMs: waitSeconds * 1000,
     }).then(
@@ -2249,7 +2255,7 @@ function buildRunAndWaitTool(ctx: McpToolContext, inline: boolean): AppstrateToo
     // wait may have ended on `pending`/`running`), not the polling GET's 200.
     const waitedStatus = waited.payload.status;
     emit(ctx, {
-      tool: "run_and_wait",
+      tool: "start_run",
       durationMs: performance.now() - start,
       outcome: "invoked",
       ...(typeof waitedStatus === "number"
@@ -2257,13 +2263,13 @@ function buildRunAndWaitTool(ctx: McpToolContext, inline: boolean): AppstrateToo
         : { runStatus: String(waitedStatus) }),
     });
 
-    const { step: final, files } = await enrichTerminalRunAndWaitStep(waited, waitOpts);
+    const { step: final, files } = await enrichTerminalStartRunStep(waited, waitOpts);
     const result = jsonResult({ ...final.payload, ...space }, final.isError);
     // Each published file is also an MCP `resource_link` block (spec 2025-06-18), read with
     // `resources/read` or chained by URI; a run still going gets its next step as text.
     const blocks =
       final.payload.done === false
-        ? [{ type: "text" as const, text: RUN_AND_WAIT_LONG_POLL_RESUME }]
+        ? [{ type: "text" as const, text: START_RUN_LONG_POLL_RESUME }]
         : files.map(fileResourceLink);
     return blocks.length > 0 ? { ...result, content: [...result.content, ...blocks] } : result;
   };
@@ -2271,7 +2277,7 @@ function buildRunAndWaitTool(ctx: McpToolContext, inline: boolean): AppstrateToo
   return { descriptor, handler };
 }
 
-function withoutWarningOffers(launch: RunAndWaitLaunch): RunAndWaitLaunch {
+function withoutWarningOffers(launch: StartRunLaunch): StartRunLaunch {
   const strip = (record: Record<string, unknown>) =>
     Array.isArray(record.warnings)
       ? { ...record, warnings: withoutConnectOffers(record.warnings as ResolutionFieldError[]) }
@@ -2329,7 +2335,7 @@ function buildListFilesTool(ctx: McpToolContext): AppstrateToolDefinition {
       "List the files visible to you — files you attached to this conversation " +
       "(`user_upload`) and deliverables agents published from runs (`agent_output`). Filter by " +
       "`runId`, `chat_session_id`, or `purpose`. Each row carries an `appfile://` URI you can " +
-      "pass verbatim into a run_and_wait input file field (to feed a file to another agent) " +
+      "pass verbatim into a start_run input file field (to feed a file to another agent) " +
       "or read with read. Returns `{ files: [...], hasMore }`.",
     annotations: {
       title: "List files",
@@ -2872,9 +2878,9 @@ function buildGetMeTool(ctx: McpToolContext, surface: McpSurface): AppstrateTool
 export interface McpSurface {
   /** `invoke_operation`; the transport already required `mcp:read`. */
   invokes: boolean;
-  /** `run_and_wait`: launch AND read back — a run nobody can poll still bills. */
+  /** `start_run`: launch AND read back — a run nobody can poll still bills. */
   runs: boolean;
-  /** `run_and_wait` with `kind:"inline"`. */
+  /** `start_run` with `kind:"inline"`. */
   composes: boolean;
   /** Creating an agent through `invoke_operation`. */
   authors: boolean;
@@ -2991,7 +2997,7 @@ export function buildMcpTools(ctx: McpToolContext, surface: McpSurface): Appstra
     buildSearchTool(ctx, surface, integrations),
     buildDescribeTool(ctx, surface, integrations),
     ...(surface.invokes ? [buildInvokeTool(ctx)] : []),
-    ...(surface.runs ? [buildRunAndWaitTool(ctx, surface.composes)] : []),
+    ...(surface.runs ? [buildStartRunTool(ctx, surface.composes)] : []),
     ...(surface.listsFiles ? [buildListFilesTool(ctx)] : []),
     buildReadTool(ctx),
     ...buildPackageFileTools(ctx, surface),

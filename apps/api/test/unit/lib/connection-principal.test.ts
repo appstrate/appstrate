@@ -5,7 +5,7 @@ import type { Context } from "hono";
 import type { AppEnv } from "../../../src/types/index.ts";
 import { connectionPrincipal, writesDelegated } from "../../../src/lib/connection-principal.ts";
 import { connectOfferPolicyFromRequest } from "../../../src/lib/connect-offer-policy.ts";
-import { RUN_CONNECT_OFFERS_HEADER } from "@appstrate/core/run-and-wait-client";
+import { RUN_CONNECT_OFFERS_HEADER } from "@appstrate/core/start-run-client";
 import { connectionCaller } from "../../../src/routes/integrations.ts";
 
 /** A context exposing only the variables the connection doors read. */

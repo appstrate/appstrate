@@ -2,7 +2,7 @@
 
 /**
  * One subscriber of a transcript stream (`GET /api/realtime/transcript`, and the MCP
- * `run_and_wait` progress through `followRunTranscript`): the stored entries of one owner after the
+ * `start_run` progress through `followRunTranscript`): the stored entries of one owner after the
  * position the client holds, then the message in progress, then what comes. The caller has decided
  * the subscriber may read the owner; this only orders the frames, and leaves out the messages of a
  * run its reader may not be given (`TranscriptWithheld`).

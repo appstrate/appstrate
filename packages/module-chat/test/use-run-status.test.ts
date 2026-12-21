@@ -3,7 +3,7 @@
 import { describe, expect, it } from "bun:test";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { runProducedFilesPath } from "@appstrate/core/run-and-wait-client";
+import { runProducedFilesPath } from "@appstrate/core/start-run-client";
 import { ChatTransportProvider, type ChatTransport } from "../src/ui/runtime-context.ts";
 import { useRunStatus, type RunReadAccess } from "../src/ui/use-run-status.ts";
 import { container, installDomShim } from "./dom-shim.ts";

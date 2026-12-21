@@ -109,7 +109,7 @@ entered. Organization operations and `get_runtime_capabilities` need no destinat
 - **The tool's own grant is re-checked in the space entered.** The declared
   tools are the union of the spaces (§6), so `invoke_operation` called in a
   space whose role lacks `mcp:invoke` is refused there, naming the spaces that
-  grant it. Same for `run_and_wait` (and `kind:"inline"` as its own act,
+  grant it. Same for `start_run` (and `kind:"inline"` as its own act,
   `composes`), `list_files` and `import_package_file`.
 - **In pinned mode** `space_id` is not declared at all, so passing one is an
   `unknown_argument` refusal.

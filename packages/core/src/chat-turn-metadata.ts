@@ -30,7 +30,7 @@ export const CHAT_FINAL_STEP_SYSTEM_PROMPT =
  * is the step budget. The one ceiling every child budget derives from, so a
  * child call can never be
  * granted more time than the turn hosting it (the Pi engine used to own this
- * constant privately while `RUN_AND_WAIT_MAX_MS` let a run wait 3× longer than
+ * constant privately while `START_RUN_MAX_MS` let a run wait 3× longer than
  * the whole turn).
  */
 export const CHAT_TURN_DEADLINE_MS = 10 * 60_000;
@@ -146,7 +146,7 @@ export function formatTurnBudgetNote(input: { remainingMs: number; stepsUsed: nu
   return (
     `[turn budget] ${formatBudgetDuration(input.remainingMs)} left in this turn, ` +
     `step ${input.stepsUsed}/${CHAT_MAX_STEPS}. ` +
-    `A run_and_wait launch needs at least ${launchThreshold} left or it is refused; ` +
+    `A start_run launch needs at least ${launchThreshold} left or it is refused; ` +
     `anything not written into your reply before the turn ends is lost.`
   );
 }

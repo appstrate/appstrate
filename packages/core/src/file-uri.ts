@@ -75,7 +75,7 @@ export const AGENT_OUTPUT_FILE_PURPOSE = "agent_output";
  *   run's own input an output.
  *
  * Lives in core because three independent readers — the web shell's run page, the chat module's run
- * card, and the server-side `run_and_wait` payload — must answer this question
+ * card, and the server-side `start_run` payload — must answer this question
  * identically, and a package may not import from `apps/web`. Values are read
  * as `unknown` so a raw JSON row can be tested without being narrowed first.
  */
