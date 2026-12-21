@@ -28,11 +28,6 @@ Telemetry is a **two-step, layered opt-in**:
 Both steps are required. With the module loaded but no OTel env, everything
 stays a no-op; without the module, the env vars are inert.
 
-> **Migration note.** Deployments that enabled telemetry before the module
-> split (env vars alone used to be sufficient) MUST add
-> `@appstrate/module-observability` to `MODULES` — otherwise telemetry
-> silently stays off.
-
 | Variable                      | Default         | Notes                                                            |
 | ----------------------------- | --------------- | ---------------------------------------------------------------- |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | —               | Base OTLP/HTTP endpoint; signal path (`/v1/traces`) appended.    |
@@ -212,9 +207,7 @@ when a response was received, and `error.type` is present on **failure only** �
 the status code as a string for 4xx/5xx upstream replies, or the semconv
 fallback `_OTHER` when the call failed before producing any response (transport
 error). Success points carry no `error.type`, so clean latency and error rate
-both derive from the one histogram. (Earlier revisions used non-semconv
-`outcome`/`status_code` labels — renamed; update any dashboards built against
-them.)
+both derive from the one histogram.
 
 ## Service-level indicators (SLIs)
 

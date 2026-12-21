@@ -31,7 +31,10 @@ We recommend always running the latest release. Security patches for the previou
 version published and ~190 tags behind it, "previous major" names nothing, so
 until a `2.0.0` exists the supported window is the last 12 releases or 6 months,
 whichever reaches further back. An upgrade from outside that window is not
-supported: re-install rather than upgrade in place.
+supported: re-install rather than upgrade in place. Inside it, an upgrade starts
+from `1.0.0-beta.75` or later with that release's data scripts run (the upgrade
+floor): an older instance stops at `1.0.0-beta.74`, then at `1.0.0-beta.75`, before
+going further. See `docs/site/self-hosting/upgrading.mdx`.
 
 ## Response Timeline
 
@@ -94,7 +97,7 @@ This document describes Appstrate's defense-in-depth approach, the threat model 
 - [Layer 3 — URL Authorization](#layer-3--url-authorization)
 - [Layer 4 — Container Hardening](#layer-4--container-hardening)
 - [Layer 5 — Platform Authentication](#layer-5--platform-authentication)
-- [Layer 6 — Data Isolation (Application-Level Security)](#layer-6--data-isolation-application-level-security)
+- [Layer 6 — Data Isolation (Two-Tier Scoping)](#layer-6--data-isolation-two-tier-scoping)
 - [Layer 7 — Input Validation](#layer-7--input-validation)
 - [Layer 8 — Operational Safety](#layer-8--operational-safety)
 - [Industry Standards Compliance](#industry-standards-compliance)
@@ -208,7 +211,7 @@ Credentials are **never** passed to the model — not in its context, not in the
 
 The model calls typed tools the run loop exposes (`apps/api/src/services/run-loop/tool-sources/`). There is no shell-level path to a credential.
 
-The outbound-call tool is **namespaced per integration**: an integration with namespace `gmail` exposes `gmail__api_call` (and `gmail__api_upload` when its auth declares `upload_protocols` and the run has a workspace). There is no global call tool — the namespace is what binds a call to one integration's credentials and one authorization allowlist. (The pre-AFPS `provider_call` tool was removed; two prompt tests assert the name never reappears in an agent prompt.) Alongside them the run exposes the tools the agent selects from its integrations as `{ns}__{tool}`: a remote server's through the credential proxy, a local one's through the sidecar's `/mcp`; those of `@appstrate/platform` (`appstrate_platform__run_history`, …), when the agent declares it, are served by the platform's run MCP server.
+The outbound-call tool is **namespaced per integration**: an integration with namespace `gmail` exposes `gmail__api_call` (and `gmail__api_upload` when its auth declares `upload_protocols` and the run has a workspace). There is no global call tool — the namespace is what binds a call to one integration's credentials and one authorization allowlist. Alongside them the run exposes the tools the agent selects from its integrations as `{ns}__{tool}`: a remote server's through the credential proxy, a local one's through the sidecar's `/mcp`; those of `@appstrate/platform` (`appstrate_platform__run_history`, …), when the agent declares it, are served by the platform's run MCP server.
 
 ```ts
 // What the agent actually calls (not curl, not bash)
@@ -243,8 +246,8 @@ An `api_call` is checked against the run's access rule (`run-integration-access.
 The platform enforces additional controls, on an `api_call` and on the credential fetch a sidecar makes for a local runner (`/internal/integration-credentials/{scope}/{name}`):
 
 - **Run must be active** — tokens for completed/failed runs are rejected (`internal.ts`)
-- **Integration must be declared and installed** — `assertAgentDeclaresIntegration` rejects any integration absent from the running agent's `dependencies.integrations`, and a second check rejects one that is not active in the run's space. An agent cannot reach credentials it did not declare.
-- **Access is logged** — every credential fetch is recorded with run ID, integration package ID, and the resolved auth/delivery-plan counts
+- **Integration must be declared and active** — `assertRunDeclaresIntegration` (`apps/api/src/services/run-integration-access.ts`) rejects an integration absent from the `dependencies.integrations` of the definition the run executes, or not active in the run's space. The credential fetch also refuses any source that is not local (`assertRunLocalIntegration`, `internal.ts`) and any connection the run did not bind (`requireRunBoundConnection`).
+- **Access is logged** — every credential fetch is logged with the run, integration and connection ids and the resolved auth and delivery-plan counts
 - **Connection health is a heuristic, not a control** — the consecutive-401 count that flags an unrefreshable connection `needs_reconnection` (`INTEGRATION_REFRESH_MAX_FAILURES`) moves with whatever an allowed caller sends: a member whose run binds a shared connection (through the credential proxy, or through the sidecar for a local runner) can provoke 401s on an allowlisted endpoint until the owner must reconnect, and a 2xx from an allowlisted endpoint that ignores auth resets the count. The count is consecutive as reported: a run ends only the streaks it knows of, so rejections counted by other runs or by the platform proxy are not ended by this run's successes
 - **A personal model connection is held by its owner; a personal key goes only to its configuration's endpoint** — the run loop's token door (`resolveRunOAuthToken`, `services/model-providers/token-resolver.ts`) gives a subscription's token only to a run pinned to that credential: a personal one only to a run whose payer owns it (every other run, API-key runs included, gets 403), an organization one to any run of the organization pinned to it. The token stays in the platform process and never enters a sandbox. A personal API key goes only to the endpoint of the model configuration it joins, which an administrator fixed (`model_configs.base_url`, changeable only while the configuration has no connection): a member never chooses where their own secret is sent. Ownership, creation and reconnection: `docs/architecture/RBAC_PERMISSIONS_SPEC.md` §3.7. Whom a credential serves: `docs/architecture/MODEL_ALIASES.md`, "Who pays". What an organization subscription means for the vendor's terms: `docs/architecture/SUBSCRIPTION_COMPLIANCE.md` §1.5.
 
@@ -262,8 +265,8 @@ A caller outside the platform — a remote runner executing a run (`appstrate ru
 - **The connection listing carries no credential value.** The answer of `GET /api/credential-proxy/connections` reaches a model's context over MCP: an `authorized_uris` entry templated on a credential field is returned as the manifest declares it, and the caller names the field as a placeholder the proxy fills in server-side.
 - **Every call that may have sent a credential, and every MCP operation reaching an unauthenticated server outside a run or in the server sync, is journaled** (`connection_calls`): who acted, with which connection and key, for which run, the method, host and outcome. An MCP operation (a remote server's listing, a typed tool's call, the server sync) is one row however many exchanges it took, and never none once one of them may have sent the credential, a refused handshake included. The connection's owner reads the calls made with it, and a holder of `integrations:configure` those made in their space, connectionless ones included. The journal is a record, not a control: it is written best-effort and covers this proxy and that direct path only.
 - **A space admin can close it outside a run.** With `spaces.credential_proxy_open = false` (`PATCH /api/spaces/{id}`, `space-settings:write`), every door that reaches a connection's credential outside a run (and the tool listing and call of an unauthenticated integration's server) — `GET /api/credential-proxy/connections`, `GET /api/credential-proxy/tools`, `POST /api/credential-proxy/tools/call`, `/api/credential-proxy/proxy` without `X-Run-Id`, and the authenticated `POST /api/integrations/{packageId}/discover` (the sync of an unauthenticated server is not closed) — answers `403 credential_proxy_closed`, whatever the caller's role, organization owners included. The rule is one function every door calls (`reachOutsideRun`, `services/credential-proxy/access.ts`), and the MCP module reads the same function (`reachOutsideRunIfPermitted`) to tell a space that closes the proxy from a role that lacks it, rather than the space's column. Runs are unaffected, and a member allowed to launch an inline run can still have an agent make the call inside it. A personal space keeps the proxy open.
-- **Over MCP the proxy is one declared tool and one discovery kind, not an operation**: `call_integration_tool` and the `integration_tool` kind of `search`/`describe` are offered only to a bearer caller holding `mcp:invoke` and `credential-proxy:call-own` or `credential-proxy:call`, in a space that leaves the proxy open. `/api/credential-proxy/proxy`, `GET /api/credential-proxy/tools` and `POST /api/credential-proxy/tools/call` are kept out of the operation catalog (`isExcludedPath`, `apps/api/src/modules/mcp/catalog.ts`), so `invoke_operation` cannot reach them; the tool and the kind re-enter those routes in-process, under their guard, rate limit, access rule and journal.
-- **Third-party text reaches the model, contained.** A remote MCP server's tool names, descriptions and input schemas, and every upstream answer `call_integration_tool` relays, are written by a third party and shown to the model. Descriptors are sanitised and bounded before they are listed (`sanitiseToolDescriptor`, `@appstrate/mcp-transport`): hidden Unicode is stripped, the description is cut at 2048 bytes, and the input and output schemas share an 8192-byte budget that an oversized descriptor meets by degrading, never by being dropped (the output schema goes first, then the input schema's documentation keywords, then the input schema itself, which becomes `{ type: "object" }` with a note in the description that the server validates the arguments), so the size reaching the model stays bounded and the tool stays callable; each step taken is reported (`schema_reduced` on the credential-proxy listing, a `tool_descriptor_reduced` warning in a run). A tool name over 128 characters is dropped and at most 500 tools are read per server; a server's JSON-RPC error message is cut at 512 characters and returned as `mcp_error.message`, labelled the server's own text, and every server-authored string the platform logs (an error message, a transport warning) is cut to the same bound. A relayed result keeps no reserved `_meta` key, on the result or on any of its content blocks — a key whose prefix (the part before its first `/`, compared in any case) is the platform's own (`dev.appstrate`, the run-event channel included) or MCP's (`modelcontextprotocol` or `mcp` as its first or second label: `mcp/`, `io.modelcontextprotocol/`, `dev.mcp/`, `api.modelcontextprotocol.org/`) — so a server cannot forge a marker the platform or the protocol would read as its own (`stripReservedResultMeta`; inside a run the sidecar strips the run-event channel, `stripForgedRuntimeEvents`). The dashboard chat's loopback bearer is offered `call_integration_tool` and the `integration_tool` kind of `search` and `describe` (`proxyAcceptsCredential`, `modules/mcp/router.ts`), so an upstream link is stopped from becoming a connect card in the chat itself (`offerScopeOf`, `packages/module-chat/src/connect-offer.ts`): a relayed result is marked and passed on with no card, `call_integration_tool` offers only the platform's own refusals and never an upstream `body` or `headers`, and `search` and `describe` redact the links of anything a server or a member wrote and offer none. Of the upstream's descriptor, only its display name is relayed: `title`, else `annotations.title`, both sanitised by `sanitiseToolDescriptor` (hidden Unicode and control characters stripped, cut at 512 bytes), as the credential-proxy listing's `title` and the title of a `call_integration_tool` result's presentation (`_meta["dev.appstrate/presentation"]`). Its behaviour hints are not: `call_integration_tool` stays annotated destructive and open-world. None of this makes the text trustworthy: what the model does with it is bounded by the caller's permissions, not by the text.
+- **Over MCP the proxy is one declared tool and one discovery kind, not an operation**: `call_integration_tool` and the `integration_tool` kind of `search`/`describe` are offered only to a bearer caller holding `mcp:invoke` and `credential-proxy:call-own` or `credential-proxy:call`, in a space that leaves the proxy open. `/api/credential-proxy/proxy`, `GET /api/credential-proxy/tools` and `POST /api/credential-proxy/tools/call` are kept out of the operation catalog (`isExcludedOperation`, `apps/api/src/modules/mcp/catalog.ts`), so `invoke_operation` cannot reach them; the tool and the kind re-enter those routes in-process, under their guard, rate limit, access rule and journal.
+- **Third-party text reaches the model, contained.** A remote MCP server's tool names, descriptions and input schemas, and every upstream answer `call_integration_tool` relays, are written by a third party and shown to the model. Descriptors are sanitised and bounded before they are listed (`sanitiseToolDescriptor`, `@appstrate/mcp-transport`): hidden Unicode is stripped, the description is cut at 2048 bytes, and the input and output schemas share an 8192-byte budget that an oversized descriptor meets by degrading, never by being dropped (the output schema goes first, then the input schema's documentation keywords, then the input schema itself, which becomes `{ type: "object" }` with a note in the description that the server validates the arguments), so the size reaching the model stays bounded and the tool stays callable; each step taken is reported (`schema_reduced` on the credential-proxy listing, a `tool_descriptor_reduced` warning in a run). A tool name over 128 characters is dropped and at most 500 tools are read per server; a server's JSON-RPC error message is cut at 512 characters and returned as `mcp_error.message`, labelled the server's own text, and every server-authored string the platform logs (an error message, a transport warning) is cut to the same bound. A relayed result keeps no reserved `_meta` key, on the result or on any of its content blocks — a key whose prefix (the part before its first `/`, compared in any case) is the platform's own (`dev.appstrate`) or MCP's (`modelcontextprotocol` or `mcp` as its first or second label: `mcp/`, `io.modelcontextprotocol/`, `dev.mcp/`, `api.modelcontextprotocol.org/`) — so a server cannot forge a marker the platform or the protocol would read as its own (`stripReservedResultMeta`, `packages/mcp-transport/src/sanitize.ts`). The dashboard chat's loopback bearer is offered `call_integration_tool` and the `integration_tool` kind of `search` and `describe` (`proxyAcceptsCredential`, `modules/mcp/router.ts`), so an upstream link is stopped from becoming a connect card in the chat itself (`offerScopeOf`, `packages/module-chat/src/connect-offer.ts`): a relayed result is marked and passed on with no card, `call_integration_tool` offers only the platform's own refusals and never an upstream `body` or `headers`, and `search` and `describe` redact the links of anything a server or a member wrote and offer none. Of the upstream's descriptor, only its display name is relayed: `title`, else `annotations.title`, both sanitised by `sanitiseToolDescriptor` (hidden Unicode and control characters stripped, cut at 512 bytes), as the credential-proxy listing's `title` and the title of a `call_integration_tool` result's presentation (`_meta["dev.appstrate/presentation"]`). Its behaviour hints are not: `call_integration_tool` stays annotated destructive and open-world. None of this makes the text trustworthy: what the model does with it is bounded by the caller's permissions, not by the text.
 
 The rule in full (selection order, refusals, the journal's two read doors and its limits): `docs/architecture/INTEGRATIONS_RUNTIME.md`, "AFPS Integrations — platform credential proxy (`/api/credential-proxy/*`)".
 
@@ -279,21 +282,21 @@ v1:<kid>:<base64(iv ‖ authTag ‖ ciphertext)>
 - `CONNECTION_ENCRYPTION_KEY_ID` — kid embedded into newly-encrypted blobs (default `k1`, `/^[A-Za-z0-9_-]{1,32}$/`). Stable across deploys; only flip when promoting a freshly-rotated key.
 - `CONNECTION_ENCRYPTION_KEYS` — JSON map `{ kid: base64-32B-key }` of retired keys held for **decrypt-only** during a rotation window.
 
-**Rotation playbook**: add the new key to `CONNECTION_ENCRYPTION_KEYS` under a fresh kid → flip `CONNECTION_ENCRYPTION_KEY_ID` and replace `CONNECTION_ENCRYPTION_KEY` with the new value → restart → wait for backfill (re-encrypt on read or batch sweep) → drop the retired kid from `CONNECTION_ENCRYPTION_KEYS`. The legacy v0 raw-base64 envelope has been retired entirely.
+**Rotation playbook**: add the new key to `CONNECTION_ENCRYPTION_KEYS` under a fresh kid → flip `CONNECTION_ENCRYPTION_KEY_ID` and replace `CONNECTION_ENCRYPTION_KEY` with the new value → restart → re-encrypt the rows still under the old kid with `bun scripts/rekey-encrypted-columns.ts --apply` → drop the retired kid from `CONNECTION_ENCRYPTION_KEYS`.
 
-The same versioning approach guards the sink secrets that authenticate remote runners (`runs.sink_secret_encrypted`).
+The same envelope guards the sink secrets that authenticate remote runners (`runs.sink_secret_encrypted`).
 
 ### Why not pass credentials as environment variables?
 
-Environment variables are the most common credential delivery mechanism in containerized systems. Appstrate intentionally does **not** use them because:
+Appstrate never puts a credential in the environment where the model's commands run:
 
 1. **Prompt injection can read env vars** — `env`, `printenv`, `/proc/self/environ` are trivially accessible to any agent with shell access
 2. **LLM context contains env vars** — many agent frameworks log or include environment context in the LLM conversation
 3. **Credentials persist in container metadata** — `docker inspect` reveals all env vars even after the container exits
 
-Brokering keeps a credential in the platform's memory for the duration of a call, and in a sandbox only inside the runner of its own local integration.
+The one environment that may hold a credential is that of a local integration's own runner, when its manifest declares env delivery. Brokering keeps a credential in the platform's memory for the duration of a call, and in a sandbox only inside the runner of its own local integration.
 
-**Standard:** This architecture follows the **sidecar proxy pattern** as defined by Microsoft Azure Architecture Patterns and operationalized by the CNCF ecosystem (Envoy, Istio, SPIFFE/SPIRE). The credential injection model mirrors Envoy's Secret Discovery Service (SDS) — credentials are delivered to the proxy infrastructure, never to the application. OWASP's Kubernetes Top 10 (K08:2022) explicitly documents this pattern: _"a sidecar container authenticates with the secrets manager, retrieves the secret"_ without exposing it to the application container.
+**Standard:** This architecture follows the **sidecar proxy pattern** as defined by Microsoft Azure Architecture Patterns and operationalized by the CNCF ecosystem (Envoy, Istio, SPIFFE/SPIRE). The credential injection model mirrors Envoy's Secret Discovery Service (SDS) — the credential is delivered to the proxy, not to the caller. OWASP's Kubernetes Top 10 (K08:2022) explicitly documents this pattern: _"a sidecar container authenticates with the secrets manager, retrieves the secret"_ without exposing it to the application container.
 
 ---
 
@@ -305,12 +308,10 @@ Every outbound request made with a connection's credential is validated against 
 
 ### How it works
 
-Each integration auth declares `authorized_uris` — either explicitly in the agent manifest or derived from the integration manifest's defaults:
+Each auth of an integration manifest declares `authorized_uris`:
 
 ```json
 {
-  "id": "gmail",
-  "provider": "gmail",
   "authorized_uris": ["https://gmail.googleapis.com/*", "https://www.googleapis.com/upload/*"]
 }
 ```
@@ -361,7 +362,7 @@ Docker resource constraints prevent resource exhaustion attacks:
 
 | Container                           | Memory       | CPU          | Processes |
 | ----------------------------------- | ------------ | ------------ | --------- |
-| Sidecar                             | 256 MB       | 0.5 vCPU     | —         |
+| Sidecar                             | 256 MB       | 0.5 vCPU     | 256       |
 | Sized runner (`@appstrate/sandbox`) | the run size | the run size | 256       |
 | Other runners                       | 256 MB       | —            | 128       |
 
@@ -393,23 +394,11 @@ Labels: {
 
 ## Layer 5 — Platform Authentication
 
-### User authentication (Cookie Sessions)
+### User authentication
 
-All API endpoints under `/api/*` and `/auth/*` require a valid Better Auth session cookie:
+Every request outside the public paths is authenticated by one pipeline (`applyAuthPipeline`, `apps/api/src/lib/auth-pipeline.ts`), in this order: the strategies the modules contribute (OIDC tokens), a bearer API key, then the Better Auth session cookie, verified server-side. A header honoured under one method only is refused under the others.
 
-```typescript
-// index.ts — global middleware
-app.use("*", async (c, next) => {
-  const session = await auth.api.getSession({ headers: c.req.raw.headers });
-  if (!session?.user) {
-    return c.json({ error: "UNAUTHORIZED", message: "Invalid or missing session" }, 401);
-  }
-  c.set("user", { id: session.user.id, email: session.user.email });
-  return next();
-});
-```
-
-Sessions are managed by Better Auth (email/password + optional Google social login, cookie-based sessions). Account linking uses trusted providers (Google) with verified emails to prevent pre-account takeover. Email verification is opt-in (requires SMTP configuration). The session cookie is set on login/signup and verified server-side on every request via `auth.api.getSession()`.
+Users sign in with email and password, or with Google, GitHub or Microsoft when the operator configures them. No social provider is trusted for account linking: a link requires the provider to assert that the email is verified (`packages/db/src/auth.ts`). Email verification is opt-in (requires SMTP configuration).
 
 Changing or resetting a password ends the account's other sessions and invalidates its stored password-reset links, magic links, in-progress social-account links and unredeemed model-provider pairing tokens (`packages/db/src/credential-change.ts`); with the OIDC module, also its OAuth refresh and access tokens (`offline_access` included), CLI sessions and device codes (`apps/api/src/modules/oidc/services/credential-change.ts`). A change keeps the session that made it; a reset (`/api/auth/reset-password` or the hosted `/api/oauth/reset-password` page) ends every session. Deliberately not ended:
 
@@ -423,17 +412,7 @@ Changing or resetting a password ends the account's other sessions and invalidat
 
 ### Organization context verification
 
-Every authenticated request must include an `X-Org-Id` header. The middleware verifies the user is a member of the specified organization via Drizzle:
-
-```typescript
-// org-context.ts
-const membership = await db
-  .select({ role: organizationMembers.role })
-  .from(organizationMembers)
-  .where(and(eq(organizationMembers.orgId, orgId), eq(organizationMembers.userId, user.id)))
-  .limit(1);
-if (!membership[0]) return c.json({ error: "FORBIDDEN" }, 403);
-```
+An organization-scoped route resolves its organization from the credential when it pins one, else from the `X-Org-Id` header, and refuses a disagreement (`requireOrgContext`, `apps/api/src/middleware/org-context.ts`). The caller must be a member of that organization, else `403`.
 
 ### Run tokens (sandbox-to-platform)
 
@@ -488,8 +467,8 @@ router.post("/path", requirePermission("agents", "write"), handler);
 **Two levels, one Set.** Every permission string belongs to exactly one level
 (`docs/architecture/RBAC_PERMISSIONS_SPEC.md` §3.4): an ORG role
 (`owner`/`admin`/`member`/`guest`) grants org-level strings; a SPACE role — one
-of the four presets (`admin`/`builder`/`operator`/`viewer`) or one of the org's
-own bundles — grants space-level ones. The pipeline therefore writes three
+of the five presets (`admin`/`builder`/`operator`/`runner`/`viewer`) or one of the
+org's own bundles — grants space-level ones. The pipeline therefore writes three
 context keys instead of one:
 
 | Key              | Written by                                  | Value                                                                                                 |
@@ -546,18 +525,7 @@ Four properties matter for the threat model:
 
 ### Orphaned run recovery
 
-On platform startup, any runs left in `pending` or `running` state from a previous crash are listed and finalized through `synthesiseFinalize` → `finalizeRun`, with the error a stopping process sets on the runs it still hosts (`PLATFORM_STOPPED_RUN_ERROR`, `services/run-loop/platform-stop.ts`). Routing through the canonical terminal-state pipeline (rather than a direct `UPDATE`) ensures the `onRunStatusChange` event fires for every orphan, so billing and observability modules see the exact same lifecycle whether a run terminated cleanly, was cancelled, timed out, or was killed by a server crash. This also prevents stale run tokens from remaining valid:
-
-```typescript
-// boot.ts — startup
-const orphanIds = await listOrphanRunIds();
-for (const runId of orphanIds) {
-  await synthesiseFinalize(runId, {
-    status: "failed",
-    error: { message: PLATFORM_STOPPED_RUN_ERROR },
-  });
-}
-```
+On platform startup, any run left in `pending` or `running` that no live instance heartbeats is finalized through `synthesiseFinalize` → `finalizeRun`, with the error a stopping process sets on the runs it still hosts (`PLATFORM_STOPPED_RUN_ERROR`, `services/run-loop/platform-stop.ts`). Routing through the canonical terminal-state pipeline (rather than a direct `UPDATE`) ensures the `onRunStatusChange` event fires for every orphan, so billing and observability modules see the exact same lifecycle whether a run terminated cleanly, was cancelled, timed out, or was killed by a server crash. A run token stops working with its run, so none left by a crash stays valid (`finalizeOrphanedRuns`, `apps/api/src/lib/boot.ts`).
 
 **Standard:** This multi-layer authentication model implements the access control architecture described in **NIST SP 800-207** (Zero Trust Architecture): per-request verification, no implicit trust, and session-scoped credentials with automatic expiration.
 
@@ -571,15 +539,14 @@ Data access uses a **two-tier isolation model**: all resources are scoped by `or
 
 Belonging to the org is not enough to enter one of its spaces: the same middleware then resolves the caller's role in that space from the `space_members` row (or from the org role, or from an `open` space's default) and refuses when there is none — 403 `not_a_space_member`, or 404 for a `private` space, which must not confirm its own existence to a non-member. So the second tier filters rows by `spaceId` **and** gates entry to the space, and a `guest` reaches exactly the spaces someone put them in.
 
-| Table                | Scoping                       | SELECT                             | INSERT                                    | UPDATE                  | DELETE                  |
-| -------------------- | ----------------------------- | ---------------------------------- | ----------------------------------------- | ----------------------- | ----------------------- |
-| `runs`               | Org + Space                   | Space members                      | Own user + space member                   | —                       | —                       |
-| `transcript_entries` | Org + its run or conversation | Readers of its run or conversation | The run's loop or the conversation's turn | —                       | —                       |
-| `space_packages`     | Space                         | Space members                      | Space admins                              | Space admins            | Space admins            |
-| `packages`           | Org                           | Org members                        | Org admins                                | Org admins              | Org admins              |
-| `package_schedules`  | Org + Space                   | Space members                      | Own user + space member                   | Own user + space member | Own user + space member |
-| `webhooks`           | Org + Space                   | Space admins                       | Space admins                              | Space admins            | Space admins            |
-| `api_keys`           | Org + Space                   | Space admins                       | Space admins                              | —                       | Space admins            |
+| Table                                               | Scoping                       |
+| --------------------------------------------------- | ----------------------------- |
+| `runs`, `package_schedules`, `webhooks`, `api_keys` | Org + Space                   |
+| `transcript_entries`                                | Org + its run or conversation |
+| `space_packages`                                    | Space                         |
+| `packages`                                          | Org                           |
+
+Who may read or write each is a permission, not a table rule: `docs/architecture/RBAC_PERMISSIONS_SPEC.md` §3.
 
 Credential connections carry the same model with a per-actor owner on top, so they get their own row:
 
@@ -595,25 +562,7 @@ Five things that row cannot say in a cell:
 - **A schedule written for another member binds by name only what is shared.** A schedule fires as its actor (`actor.userId` / `actor.endUserId`), so its connections resolve with the ACTOR's reach, while the caller writing it may be another member. When the actor is another platform member, every write — armed or not (`assertScheduleOverridesReachable`, `services/schedule-connections.ts`) — lets the caller bind only what both reach: each connection id in `connection_overrides` must be a connection of that integration shared in the space, else `409 missing_integration_connection` with an `override_connection_unavailable` item — the same answer for a private row, another space's row or an unknown id, so the refusal cannot be used to probe for a colleague's private connections — and the write is never refused `must_choose_connection`: whether the actor holds one connection or several, the choice stays theirs (a fire binds their one connection, and disables the schedule over several, `connection_choice_invalid`). A set is exempt only when the write changes neither the actor nor that set, and an item about a connection of such a set that is not shared names no label or account, only the id the set already holds; changing the actor resets the picks. Such a write answers `warnings: null` whatever the fires will lack — the value a write that judged nothing answers, so it does not tell a withheld result from an empty one — because a writer who cannot act on the actor's connections has no business learning from the write what the actor holds of an integration; its errors keep the filtering above. Each fired run records every non-required integration the actor could not bind, with its warning code (`not_connected`, `must_choose_connection`, `auth_key_mismatch`, `integration_not_active`, or `integration_unbound` and the `source` layer that chose none) in `integrations_unbound`. That code does say whether the actor holds none, several, or only off-auth connections. It reaches the run's actor (the fire is attributed to it), holders of `runs:read-all` in the space (the `admin` and `builder` presets, and any custom role or API key granted it), every `run.started` webhook subscribed for that space or its organization (`integrationsUnbound`), and the `onRunStatusChange` handler of every loaded module; it never reaches the schedule write. The first fire does reach whoever reads the schedule and its runs, the writer included: over several own connections and no pin it records a failed run and disables the schedule (`disabled_reason: connection_choice_invalid`), which says the actor holds several, while one connection binds and none is `not_connected`. This limits what the WRITER names, not what the fire reaches: a fire resolves the actor's whole cascade, so a layer the writer did not name — the actor's own member pin, or their single own connection as the fallback — still binds a private connection of the actor (under an admin pin or an enforced default the fallback adds nothing, and the member pin counts only as an addition when the admin pin opens them). That reach is why governing such a schedule is restricted. A schedule running as another member lends that member's whole reach to every fire, so it is governed by org owners/admins on their own credential (`mayGovernScheduleActor`, `routes/schedules.ts`, `isUserPrincipal`): any other caller — an API key or a third-party OAuth client included, whatever its scopes and its creator's role, so a prompt-injected agent holding `schedules:write` cannot lend itself a colleague's connections — `schedules:write` / `schedules:delete` notwithstanding, gets `403` on `actor` for naming such an actor, before the membership lookup (`assertMayGovern`), and `403` for any write to a schedule already running as one — a `PATCH` of any field, enabling and disabling included, or a `DELETE` — before the body is read (`assertMayGovern`); the member it runs as still writes it, and scheduling as oneself or as an end-user needs only `schedules:write`. A `PATCH` is a compare-and-set on the row's `updated_at`, which every schedule writer bumps (`updateSchedule`, `services/scheduler.ts`), so two concurrent writes cannot combine into a schedule neither was judged for: the second answers `409 schedule_modified_concurrently`. A fire replays nothing the row no longer holds: the queue job carries only the schedule id, and the fire reads the row, skipping (and unscheduling) a deleted or disabled one (`triggerScheduledRun`). An end-user actor is an identity the organization's application manages, so the caller may see and name the end-user's own connections. An actor who could never fire the schedule — not a member of the organization, unable to run agents in the space, or an end-user absent from it — is refused when the schedule is created, or updated while it is (or stays) enabled, with `400` on `actor` (`assertScheduleActorValid`, `services/scheduler.ts`), the check every fire repeats, so no connection is ever resolved on behalf of an identity that has no business in the space.
 - **A connection label reveals nothing about another member's rows.** Labels are unique per owner — `(org, scope, integration, owner)`, unique index `idx_integration_conn_owner_label` — so a rename refused with `409 connection_label_taken`, or a label minted with a ` (n)` suffix (`firstFreeLabel`, `services/integration-connections.ts`), only ever reflects the caller's own connections. Two owners' rows may carry the same label; when one bound set holds both, the resolver suffixes the later ones ` (n)` in set order (`bindSet`, `services/integration-connection-resolver.ts`), so the run snapshot and the sidecar name them alike.
 
-Space-context middleware resolves the space from the `X-Space-Id` header (session auth) or from the API key's own `spaceId`:
-
-```typescript
-// space-context.ts — verify the space belongs to the org
-assertSpaceId(spaceId); // `spc_` + canonical UUID, or 400
-const [space] = await db
-  .select({ id: spaces.id, orgId: spaces.orgId, isDefault: spaces.isDefault })
-  .from(spaces)
-  .where(and(eq(spaces.id, spaceId), eq(spaces.orgId, orgId)))
-  .limit(1);
-if (!space) throw notFound(`Space '${spaceId}' not found in this organization`);
-c.set("spaceId", spaceId);
-
-// Every space-scoped query filters by both orgId and spaceId
-const rows = await db
-  .select()
-  .from(runs)
-  .where(and(eq(runs.packageId, packageId), eq(runs.orgId, orgId), eq(runs.spaceId, spaceId)));
-```
+The space-context middleware resolves the space from the `X-Space-Id` header (session auth) or from the credential's own space, refuses a malformed id with a `400`, and looks it up within the organization (`apps/api/src/middleware/space-context.ts`, `apps/api/src/lib/space-lookup.ts`). Every space-scoped query then filters by both `orgId` and `spaceId`.
 
 A pinned space (API key, OIDC JWT) wins over the header: when both are present and disagree the request is a **403**, so a bearer token scoped to space A cannot reach space B in the same org by sending `X-Space-Id: B`.
 
@@ -625,19 +574,19 @@ A pinned space (API key, OIDC JWT) wins over the header: when both are present a
 
 **Files:** `apps/api/src/services/schema.ts`, `apps/api/src/services/bundle-import.ts`
 
-All external inputs are validated using Zod schemas before processing:
+Request bodies and queries are validated with Zod, values described by a manifest's JSON Schema with AJV:
 
-| Input                | Validation                                               | Location                            |
-| -------------------- | -------------------------------------------------------- | ----------------------------------- |
-| Agent manifests      | Zod schema with slug regex, typed enums, required fields | `schema.ts:validateManifest()`      |
-| Agent input settings | AJV against manifest input schema                        | `schema.ts:validateAgainstSchema()` |
-| Run input            | AJV against manifest input schema                        | `schema.ts:validateInput()`         |
-| File uploads         | Extension allowlist, size limit, count limit             | `schema.ts:validateFileInputs()`    |
-| Agent output         | Schema-typed `output` tool + AJV validation at ingestion | `schema.ts:validateOutput()`        |
-| Package imports      | Size limit, manifest validation, content validation      | `bundle-import.ts`                  |
-| Agent IDs            | Slug regex at DB level and Zod level                     | `schema.ts`, `0000_init.sql`        |
+| Input                | Validation                                                                       | Location                                            |
+| -------------------- | -------------------------------------------------------------------------------- | --------------------------------------------------- |
+| Package manifests    | Zod schema with slug regex, typed enums, required fields                         | `@appstrate/core/validation` (`validateManifest()`) |
+| Agent input settings | AJV against manifest input schema                                                | `schema.ts:validateAgainstSchema()`                 |
+| Run input            | AJV against manifest input schema                                                | `schema.ts:validateInput()`                         |
+| Input files          | Per-file and per-run size limits, content sniffed against the declared MIME type | `uploads.ts`, `input-parser.ts`                     |
+| Agent output         | Schema-typed `output` tool + AJV validation at ingestion                         | `schema.ts:validateOutput()`                        |
+| Package imports      | Size limit, manifest validation, content validation                              | `bundle-import.ts`                                  |
+| Package ids          | Slug regex in Zod and in a database CHECK                                        | `packages_id_format`                                |
 
-**Output validation:** When an agent defines `output.schema`, the runner injects the `output` tool (`buildOutputExtension`, `packages/runner-pi/src/harness-tools.ts`) with the schema as its input schema — the model sees the exact JSON Schema in the tool definition and the tool call is AJV-validated in-container. At ingestion, the platform re-validates the result against the schema (`run-event-ingestion.ts`); on mismatch — or when the agent never called `output` despite required fields — the run is marked **failed**. This dual-layer approach (tool-level + platform-level) prevents malformed output from being persisted as a successful run.
+**Output validation:** When an agent defines `output.schema`, the runner injects the `output` tool (`buildOutputExtension`, `packages/runner-pi/src/harness-tools.ts`) with the schema as its input schema — the model sees the exact JSON Schema in the tool definition and the tool call is AJV-validated by the runner. When the run ends, the platform re-validates the result against the schema (`run-event-ingestion.ts`); on mismatch — or when the agent never called `output` despite required fields — the run is marked **failed**. This dual-layer approach (tool-level + platform-level) prevents malformed output from being persisted as a successful run.
 
 **Package signatures and catalog manifests:** a version export (`GET /api/agents/{scope}/{name}/bundle`) writes the version's catalog manifest (the jsonb row) over the archive's `manifest.json`, and drops the archive's `signature.sig` when the two differ (`withCatalogManifest`, `bundle-assembly.ts`), since the signature covers the archive's bytes: such a bundle is refused on import under `AFPS_SIGNATURE_POLICY=required`. `GET /api/packages/{scope}/{name}/{version}/download` serves the archive as published, which its integrity hash covers.
 
@@ -649,7 +598,7 @@ All external inputs are validated using Zod schemas before processing:
 
 ### Rate limiting
 
-Token bucket rate limiting prevents abuse. The authenticated limiter (`rateLimit`, `apps/api/src/middleware/rate-limit.ts`) keys on `method:path:identity`, where the identity is the API key id when one authenticated the request and the user id otherwise — so a budget is per route AND per credential, and rotating between an API key and a session does not merge the two. Public routes use `rateLimitByIp` instead.
+The authenticated limiter (`rateLimit`, `apps/api/src/middleware/rate-limit.ts`) keys on `method:route pattern:identity`, where the identity is the API key id when one authenticated the request and the user id otherwise — so a budget is per route AND per credential, and rotating between an API key and a session does not merge the two. Public routes use `rateLimitByIp` instead.
 
 Representative limits, all read from the route registrations:
 
@@ -708,7 +657,7 @@ await synthesiseFinalize(runId, {
 
 ### Structured logging
 
-All backend operations use structured JSON logging (`lib/logger.ts`). Credential access events are logged with run ID, provider ID, and agent ID — **never with credential values**.
+All backend operations use structured JSON logging (`lib/logger.ts`). Credential access events are logged with ids and counts, **never with credential values**.
 
 ### Response size limits
 
@@ -727,10 +676,10 @@ A refused `api_call` names the declared `authorized_uris` entries, never a rende
 | Recommendation             | Appstrate Implementation                            |
 | -------------------------- | --------------------------------------------------- |
 | Run containers as non-root | `USER runner` / `USER nobody` in Dockerfiles        |
-| Set resource limits        | Memory and CPU limits on all containers             |
+| Set resource limits        | Memory and process limits on all sandbox containers |
 | Segment container networks | Per-run internal network, runner egress via sidecar |
 | Use immutable containers   | Ephemeral containers destroyed after each run       |
-| Minimize container images  | `bun:1-slim` base, production-only dependencies     |
+| Minimize container images  | Alpine bases, production-only dependencies          |
 
 ### NIST SP 800-207 — Zero Trust Architecture
 
@@ -739,7 +688,7 @@ A refused `api_call` names the declared `authorized_uris` entries, never a rende
 | All data sources and computing services are resources | Each service connection is a discrete, authenticated resource |
 | All communication is secured regardless of location   | Run tokens validated per-request, even on internal APIs       |
 | Access is granted on a per-session basis              | Run tokens expire when run completes                          |
-| Access is determined by dynamic policy                | Service allowlists checked at runtime via `authorizedUris`    |
+| Access is determined by dynamic policy                | `authorized_uris` checked at runtime, on every redirect hop   |
 | Enterprise monitors and measures integrity            | Structured logging of all credential access events            |
 
 ### NIST SP 800-207A — Zero Trust for Cloud-Native Applications
@@ -777,9 +726,9 @@ A refused `api_call` names the declared `authorized_uris` entries, never a rende
 | Risk                                         | Mitigation                                                                                                                     |
 | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | **LLM01 — Prompt Injection**                 | Credentials never in agent context. Even under full prompt injection, the agent cannot exfiltrate secrets it does not possess. |
-| **LLM02 — Sensitive Information Disclosure** | No credentials in environment variables, no credentials in error messages, response truncation.                                |
+| **LLM02 — Sensitive Information Disclosure** | No credential in the environment of the model's commands or in error messages, response truncation.                            |
 | **LLM05 — Improper Output Handling**         | Native LLM schema enforcement via tool parameter injection + AJV post-validation against output schema.                        |
-| **LLM06 — Excessive Agency**                 | URL authorization limits API surface. Service allowlisting limits credential scope. Agent cannot request undeclared services.  |
+| **LLM06 — Excessive Agency**                 | URL authorization limits API surface. An agent cannot reach an integration it does not declare.                                |
 
 ### OWASP API Security Top 10 (2023)
 
@@ -788,7 +737,7 @@ A refused `api_call` names the declared `authorized_uris` entries, never a rende
 | **API1 — BOLA**                                | Run tokens scoped to single run. Org-scoped queries enforce data isolation.     |
 | **API2 — Broken Authentication**               | Multi-layer auth: cookie sessions + org membership + admin guards + run tokens. |
 | **API5 — Broken Function Level Authorization** | Admin guards on privileged operations. Org-scoped queries at application level. |
-| **API8 — Security Misconfiguration**           | `authorizedUris` URL restriction. Input validation on all external boundaries.  |
+| **API8 — Security Misconfiguration**           | `authorized_uris` URL restriction. Input validation on all external boundaries. |
 
 ---
 

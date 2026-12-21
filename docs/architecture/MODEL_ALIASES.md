@@ -123,6 +123,12 @@ model has no connection of its own.
    resolves its connection at each call, so it moves on at once; a run pinned to a personal
    connection ends when that connection is suspended.
 
+Three choices hold this together. A configuration belongs to the organization, never to a
+space. There is no organization switch forbidding personal connections: a `members`
+configuration exists only when a holder of `models:write` creates one. A configuration
+cannot move from `organization` to `members` while it holds organization connections or an
+alias (409, `updateModelConfig`).
+
 When no candidate is live: a dead organization candidate makes the model unavailable
 (`needs_reconnection: true`); otherwise the model resolves with no connection and
 `requireBoundModel` refuses the call (`409 model_credential_required`, its message
@@ -250,18 +256,14 @@ provider's "max_tokens too large" prose); the detail remains in server logs.
 
 ## Constraints
 
-- **Body-`model` protocols only, and BACKING and CLIENT are separate sets.**
-  An alias's backing shape is its credential's provider shape, and provider
-  registration refuses `pi-messages` on any provider, so every backing is in
-  `AliasBackingApiShape` (`isAliasBackingShape`). It admits exactly `anthropic-messages`,
-  `openai-completions`, `openai-responses`, `openai-codex-responses`,
-  `mistral-conversations` (every `ModelApiShape` but the client dialect) — every vendor protocol the platform maps, each carrying the
-  model id in the body. Of these, `openai-codex-responses` never backs an alias
-  in practice: it is an OAuth-subscription shape (see the next constraint) and
-  the platform LLM proxy does not serve it, so the real backing set is four.
-  `pi-messages` is
-  **not** a backing shape: it is the CLIENT dialect, matched by the separate
-  `isAliasClientShape` / `ALIAS_CLIENT_API_SHAPE`.
+- **Body-`model` protocols only.** An alias's backing shape is its
+  credential's provider shape, a `ModelApiShape`: `anthropic-messages`,
+  `openai-completions`, `openai-responses`, `openai-codex-responses` or
+  `mistral-conversations`, every vendor protocol the platform maps, each
+  carrying the model id in the body. Of these, `openai-codex-responses` never
+  backs an alias in practice: it is an OAuth-subscription shape (see the next
+  constraint) and the platform LLM proxy does not serve it, so the real backing
+  set is four. The caller of an alias speaks its backing's protocol.
 - **API-key credentials only.** A subscription run's loop calls the provider
   itself with the token and nothing rewrites its body, so an alias on an oauth-subscription credential is **rejected**
   at creation and at update (`oauth_provider` violation — the `POST` and `PUT`
@@ -327,10 +329,7 @@ contract between the platform and its sandbox images (`SIDECAR_IMAGE`,
 
 ## Threat A — what alias masking actually buys
 
-This section used to say **"Closed."** That was false, and the falsehood was the
-dangerous part: a reader planning a feature on top of aliases would have taken
-"the org cannot learn the vendor" as a property they could rely on. It is not
-one. What follows is the honest boundary.
+"The org cannot learn the vendor" is not a property anyone may rely on. What follows is the honest boundary.
 
 ### Status: the platform does not disclose the backing. It cannot conceal it.
 
@@ -536,7 +535,8 @@ becomes a refusal test).
 
 **Option 2 — serve one closed client dialect on the gateway.** Mount a single
 alias route speaking `pi-messages` — pi-ai's own vendor-neutral protocol, a
-closed event union — and refuse aliases on the four vendor-shaped routes.
+closed event union, not a `ModelApiShape` — and refuse aliases on the four
+vendor-shaped routes.
 Files: `apps/api/src/routes/llm-proxy.ts` (mount), a new gateway-side
 `pi-messages` backend that terminates the call and re-originates it against
 the backing, plus the same three files as Option 1.

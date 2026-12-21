@@ -112,7 +112,9 @@ The same value is returned as `needs_reconnection_cause` on the connection or cr
 ### Payload modes
 
 - `full` includes `result`. If the run object would exceed 256 KiB of serialized JSON, `result` is dropped and `resultTruncated: true` is added.
-- `summary` removes `result` and `input` from the run object. Run events do not carry `input`, so in practice only `result` goes. Read it from the API.
+- `summary` removes `result` from the run object. Read it from the API.
+
+Run events never carry the run's `input`.
 
 ## Verifying signatures
 
@@ -126,13 +128,15 @@ webhook-attempt: 1
 content-type: application/json
 ```
 
-`webhook-timestamp` is the signing time in Unix seconds, and `webhook-attempt` starts at 1. The signature is `v1,` followed by the base64 HMAC-SHA256 of `webhook-id + "." + webhook-timestamp + "." + raw body`. The HMAC key is the secret without its `whsec_` prefix, **decoded as base64url**, not standard base64. Verify against the raw request body, before any JSON parsing.
+`webhook-timestamp` is the signing time in Unix seconds, and `webhook-attempt` starts at 1. The signature is `v1,` followed by the base64 HMAC-SHA256 of `webhook-id + "." + webhook-timestamp + "." + raw body`. The HMAC key is the secret without its `whsec_` prefix, decoded as standard base64. Verify against the raw request body, before any JSON parsing.
+
+This is the Standard Webhooks format, so any [Standard Webhooks library](https://github.com/standard-webhooks/standard-webhooks) verifies a delivery with the secret as returned. If a library refuses a secret because it contains `-` or `_` (the URL-safe alphabet), [rotate it](#rotating-the-secret): a new secret uses the standard one (Preview). The function below reads both.
 
 ```ts
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 export function verify(secret: string, headers: Headers, rawBody: string): boolean {
-  const key = Buffer.from(secret.replace(/^whsec_/, ""), "base64url");
+  const key = Buffer.from(secret.replace(/^whsec_/, ""), "base64");
   const content = `${headers.get("webhook-id")}.${headers.get("webhook-timestamp")}.${rawBody}`;
   const expected = createHmac("sha256", key).update(content).digest("base64");
   // During a rotation the header carries several space-separated signatures.
