@@ -13,6 +13,7 @@ import {
   type CallToolResult,
 } from "@appstrate/mcp-transport";
 import { OPERATION_INDEX_HEADING } from "@appstrate/core/chat-contract";
+import { TOOL_PRESENTATION_META_KEY } from "@appstrate/core/mcp-presentation";
 import { INLINE_MANIFEST_RULE } from "@appstrate/core/run-and-wait-client";
 import type { PublicTranscriptEntry, TranscriptStepLevel } from "@appstrate/core/transcript";
 import {
@@ -584,13 +585,21 @@ describe("run_and_wait", () => {
       expect(description).not.toContain("wait: true");
     });
 
+    /**
+     * `send` receives the tool's own progress. The announcement of how the call is shown, sent
+     * first to every caller with a token (`presentation.test.ts`), is left out.
+     */
     function extraWith(
       progressToken: string | number | undefined,
       send: (n: SentNotification) => Promise<void>,
     ): AppstrateRequestExtra {
       return {
         ...(progressToken === undefined ? {} : { _meta: { progressToken } }),
-        sendNotification: send,
+        sendNotification: async (n: SentNotification) => {
+          const meta = (n.params as { _meta?: Record<string, unknown> } | undefined)?._meta;
+          if (meta && TOOL_PRESENTATION_META_KEY in meta) return;
+          await send(n);
+        },
       } as AppstrateRequestExtra;
     }
 
