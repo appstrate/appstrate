@@ -41,6 +41,7 @@ import { spacesResetBody, type OverridesReset, type SettingLevel } from "../lib/
 import type { AdminPinBody } from "../lib/admin-pin-payload";
 import type { StoredDefault } from "../lib/connection-set";
 import type { ToolAdmission } from "../lib/integration-tool-policy";
+import { writeToolDecision, type ToolBatchDecision } from "../lib/tool-batch-decision";
 
 // Spec-pinned: the generated response shape verbatim (a rename/removal of any non-`manifest`
 // field breaks compilation), narrowing only the freeform AFPS `manifest` to IntegrationManifestView.
@@ -426,6 +427,37 @@ export function useOrgToolPolicyActions(packageId: string) {
       isPending("approve", name) ||
       (Object.keys(byName) as (keyof typeof byName)[]).some((action) => isPending(action, name)),
   };
+}
+
+/**
+ * One decision on many tools: blocks, approvals, then the rule. Resolves with the tools the server
+ * refused to approve, for the caller to name; any other failure is toasted by the mutation cache.
+ */
+export function useDecideTools(packageId: string) {
+  const qc = useQueryClient();
+  const params = { path: splitPackageRef(packageId) };
+  return useMutation({
+    mutationFn: (decision: ToolBatchDecision) =>
+      writeToolDecision(decision, {
+        block: (tools) =>
+          client.POST("/api/org-integrations/{scope}/{name}/tool-policy/blocks", {
+            params,
+            body: { tools },
+          }),
+        approve: (tools) =>
+          client.POST("/api/org-integrations/{scope}/{name}/tool-policy/approvals", {
+            params,
+            body: { tools },
+          }),
+        setRule: (tool_admission) =>
+          client.PUT("/api/org-integrations/{scope}/{name}/tool-policy/admission", {
+            params,
+            body: { tool_admission },
+          }),
+      }),
+    // A failure midway leaves the earlier requests applied.
+    onSettled: () => settleToolPolicyWrite(qc),
+  });
 }
 
 /**
