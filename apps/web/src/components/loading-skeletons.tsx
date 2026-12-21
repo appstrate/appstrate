@@ -879,6 +879,39 @@ export function ToolsTabSkeleton() {
 }
 
 /**
+ * `ToolBatchList`'s shape: a group's header, then its tools (a box, a name, a description). Blocks
+ * alone: the screen around it says in words what is awaited.
+ */
+export function ToolBatchListSkeleton() {
+  return (
+    <div
+      className="overflow-hidden rounded-lg border"
+      data-testid="tool-batch-list-skeleton"
+      aria-hidden
+    >
+      <div className="bg-muted/40 flex h-10 items-center gap-2 px-3">
+        <Skeleton className="size-4 rounded" />
+        <Skeleton className="h-3.5 w-36" />
+        <Skeleton className="ml-auto h-3 w-28" />
+        <Skeleton className="mx-2 size-4 rounded" />
+      </div>
+      <div className="divide-y border-t">
+        {Array.from({ length: 4 }, (_, i) => (
+          <div key={i} className="flex items-start gap-2 px-3 py-4">
+            <Skeleton className="size-4 rounded" />
+            <div className="flex min-w-0 flex-1 flex-col gap-2">
+              <Skeleton className="h-3.5 w-40 max-w-full" />
+              <Skeleton className={cn("h-3", LINE_WIDTHS[i % 5])} />
+            </div>
+            <Skeleton className="mx-2 size-4 rounded" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/**
  * A settings page that is a table (`DataTable` on the panel's integrated surface: no frame, the
  * head ruled above and below), with what leads it: a hint paragraph and the list's toolbar. With
  * `groups`, the page is that many titled tables (`SettingsGroup`) under the hint.

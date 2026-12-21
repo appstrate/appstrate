@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The « Outils » tab's table: each row carries ONE status and ONE control, the « Autorisé » switch,
+ * The « Outils » tab's table: each row carries ONE status and ONE control, the « Disponible » switch,
  * or « Examiner » for a tool waiting for a decision. « Examiner » is the row's only way to the
  * review: the row itself is not a link, so each tool names one control per deed.
  */
@@ -56,8 +56,8 @@ function ScopesCell({
   );
 }
 
-/** The row's one control: « Examiner » for a tool waiting, else the « Autorisé » switch. */
-function AuthorizedCell({
+/** The row's one control: « Examiner » for a tool waiting, else the « Disponible » switch. */
+function AvailableCell({
   row,
   decideReason,
   busy,
@@ -68,7 +68,7 @@ function AuthorizedCell({
   /** Why the reader cannot decide; absent when they can. */
   decideReason?: string;
   busy: boolean;
-  onReview: (name: string) => void;
+  onReview: (row: ToolTableRow) => void;
   onToggle: (row: ToolTableRow, checked: boolean) => void;
 }) {
   const { t } = useTranslation("agents");
@@ -81,7 +81,7 @@ function AuthorizedCell({
           variant="outline"
           size="sm"
           disabled={!!decideReason}
-          onClick={() => onReview(row.name)}
+          onClick={() => onReview(row)}
           aria-label={t("integrationTools.review.openTool", { name: row.name })}
           data-testid={`tool-review-open-${row.name}`}
         >
@@ -92,8 +92,8 @@ function AuthorizedCell({
           checked={row.block === null}
           disabled={!!decideReason || busy}
           onCheckedChange={(checked) => onToggle(row, checked)}
-          aria-label={t("integrationTools.authorizeTool", { name: row.name })}
-          data-testid={`tool-authorized-${row.name}`}
+          aria-label={t("integrationTools.availableTool", { name: row.name })}
+          data-testid={`tool-available-${row.name}`}
         />
       )}
     </DisabledReasonTooltip>
@@ -120,7 +120,7 @@ export function ToolTable({
   nameOf: (userId: string) => string | null;
   decideReason?: string;
   isBusy: (name: string) => boolean;
-  onReview: (name: string) => void;
+  onReview: (row: ToolTableRow) => void;
   onToggle: (row: ToolTableRow, checked: boolean) => void;
   /** Opens a tool's scopes, for the draft's writer. */
   onEditScopes?: (name: string) => void;
@@ -181,12 +181,12 @@ export function ToolTable({
       },
     },
     {
-      id: "authorized",
-      header: t("integrationTools.columns.authorized"),
+      id: "available",
+      header: t("integrationTools.columns.available"),
       width: 120,
       control: true,
       cell: (row) => (
-        <AuthorizedCell
+        <AvailableCell
           row={row}
           decideReason={decideReason}
           busy={isBusy(row.name)}

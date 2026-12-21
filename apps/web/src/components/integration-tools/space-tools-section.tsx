@@ -15,8 +15,7 @@ import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/al
 import { Button } from "@appstrate/ui/components/button";
 import { useSpaceToolBlocks } from "../../hooks/use-integrations";
 import { useToolSpaceBlocks } from "../../hooks/use-org-integrations";
-import { useOrgDetail } from "../../hooks/use-org";
-import { memberLabel } from "../../lib/members";
+import { useMemberName } from "../../hooks/use-actor-name";
 import { toolStatusLabel } from "../../lib/tool-status";
 import { useSheetPath } from "../../hooks/use-scope";
 import { useSheetOpens } from "../../hooks/use-sheet-opens";
@@ -122,11 +121,7 @@ export function SpacesToolsSection({
 }) {
   const { t } = useTranslation("agents");
   const spaceBlocks = useToolSpaceBlocks(packageId).data;
-  const members = useOrgDetail().data?.members;
-  const nameOf = (userId: string) => {
-    const member = members?.find((candidate) => candidate.userId === userId);
-    return member ? memberLabel(member) : null;
-  };
+  const nameOf = useMemberName();
   const blocksOf = new Map(spaceBlocks?.map((tool) => [tool.tool_name, tool.spaces]));
   const tools = catalog.map((tool) => ({
     ...tool,

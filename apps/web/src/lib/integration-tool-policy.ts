@@ -15,6 +15,17 @@ export type ToolPolicy =
 /** The organization's rule for the tools nobody decided on yet. */
 export type ToolAdmission = ToolPolicy["tool_admission"];
 
+/**
+ * Whether the reader decides on a package's tools for the whole organization:
+ * `org-integrations:configure`, or a writer of the package's home.
+ */
+export function decidesTools(
+  can: (permission: string) => boolean,
+  pkg: { home_writable?: boolean } | undefined,
+): boolean {
+  return can("org-integrations:configure") || pkg?.home_writable === true;
+}
+
 /** Each rule's title and consequence, spelled out so the locale audit sees every key. */
 export const TOOL_ADMISSION_KEYS: Record<ToolAdmission, { title: string; description: string }> = {
   review: {
@@ -103,6 +114,11 @@ export function reviewItems(
         approved: approvedOf(name),
       }));
   });
+}
+
+/** A review's identity: the tool at the definition it waits with (one tool may list several). */
+export function reviewKey(item: Pick<ReviewItem, "name" | "fingerprint">): string {
+  return `${item.name}\0${item.fingerprint ?? ""}`;
 }
 
 /** A tool an agent can call: no verdict (a catalog without one) or `available`. */
