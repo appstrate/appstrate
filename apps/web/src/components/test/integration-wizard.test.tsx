@@ -2,25 +2,29 @@
 
 /**
  * The guided addition from an MCP server URL: the creation hand-off offers it first for an
- * integration only, the review lists what this space already reaches at that address, and the
- * tools step is one choice (review each tool, or trust the server) and the version it publishes.
+ * integration only, the review lists what this space already reaches at that address, the publish
+ * step names the version it publishes, the tools step decides on the server's tools in one go, and
+ * the end says what agents can really call.
  */
 
 import { describe, expect, it } from "bun:test";
 import type { ReactElement } from "react";
-import { installFakeStorage } from "../../test/fake-storage.ts";
+import { installThemeEnv } from "../../test/theme-env.ts";
 import type { DiscoveryResult } from "../../lib/integration-wizard.ts";
+import type { TestIdProps } from "../../test/testid-walker.tsx";
+import type { BatchTool } from "../../lib/tool-batch-decision.ts";
 
-installFakeStorage({
-  __APP_CONFIG__: { features: {}, trustedOrigins: [] },
-  location: { origin: "https://app.example.test" },
-});
+installThemeEnv({ location: { origin: "https://app.example.test" } });
 
 const { CreationHandoffChoices } = await import("../creation-handoff-modal.tsx");
 const { ReviewStep } = await import("../integration-wizard/review-step.tsx");
-const { ToolsChoice, ToolsStep } = await import("../integration-wizard/tools-step.tsx");
+const { PublishForm, PublishStep } = await import("../integration-wizard/publish-step.tsx");
+const { ReadyStep } = await import("../integration-wizard/ready-step.tsx");
+const { ToolsStep } = await import("../integration-wizard/tools-step.tsx");
 const { render: renderAt } = await import("../../test/render.tsx");
 const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
+const { findElement } = await import("../../test/testid-walker.tsx");
+const { ApiError } = await import("../../api/errors.ts");
 const i18nModule = await import("../../i18n.ts");
 const settingsFr = (await import("../../locales/fr/settings.json")).default;
 const agentsFr = (await import("../../locales/fr/agents.json")).default;
@@ -324,12 +328,12 @@ describe("the review", () => {
   });
 });
 
-describe("the tools step", () => {
+describe("the publish step", () => {
   const choice = (
     over: { otherDraftChanges?: boolean; pending?: boolean; draftMoved?: boolean } = {},
   ) =>
     render(
-      <ToolsChoice
+      <PublishForm
         proposal={null}
         includeDocs
         onIncludeDocsChange={noop}
@@ -365,7 +369,7 @@ describe("the tools step", () => {
 
   it("offers the server's instructions as INTEGRATION.md, with the truncation warning", () => {
     const html = render(
-      <ToolsChoice
+      <PublishForm
         proposal={{
           instructions: "# Acme\nCall search first.",
           warnings: [{ code: "instructions_truncated", message: "cut" }],
@@ -381,21 +385,21 @@ describe("the tools step", () => {
         detailPath="/o/acme/s/spc_a/integrations/@org/acme"
       />,
     );
-    expect(html).toContain(agentsFr["integrationWizard.tools.docs"]);
-    expect(html).toContain(agentsFr["integrationWizard.tools.docsPreview"]);
+    expect(html).toContain(agentsFr["integrationWizard.publish.docs"]);
+    expect(html).toContain(agentsFr["integrationWizard.publish.docsPreview"]);
     expect(html).toContain(agentsFr["integrationEditor.discover.warning.instructions_truncated"]);
-    expect(choice()).not.toContain(agentsFr["integrationWizard.tools.docs"]);
+    expect(choice()).not.toContain(agentsFr["integrationWizard.publish.docs"]);
   });
 });
 
-describe("the tools step, resumed", () => {
+describe("the publish step, resumed", () => {
   const source = {
     kind: "remote",
     remote: { url: "https://mcp.acme.test/mcp", transport: "streamable-http" },
   };
   const step = (draft: Record<string, unknown>, hasUnarchivedChanges: boolean) =>
     render(
-      <ToolsStep
+      <PublishStep
         packageId="@org/acme"
         draft={
           {
@@ -404,10 +408,11 @@ describe("the tools step, resumed", () => {
             home_writable: true,
             has_unarchived_changes: hasUnarchivedChanges,
             etag: '"3"',
-          } as unknown as Parameters<typeof ToolsStep>[0]["draft"]
+          } as unknown as Parameters<typeof PublishStep>[0]["draft"]
         }
         version="1.1.0"
         published
+        onPublished={noop}
       />,
     );
   const draft = { name: "@org/acme", version: "1.1.0", display_name: "Acme", source };
@@ -421,18 +426,19 @@ describe("the tools step, resumed", () => {
 
   it("asks a caller who cannot write the home for nothing", () => {
     const html = render(
-      <ToolsStep
+      <PublishStep
         packageId="@org/acme"
         draft={
           { id: "@org/acme", manifest: draft, home_writable: false } as unknown as Parameters<
-            typeof ToolsStep
+            typeof PublishStep
           >[0]["draft"]
         }
         version="1.1.0"
         published
+        onPublished={noop}
       />,
     );
-    expect(html).toContain(agentsFr["integrationWizard.tools.notWritable"]);
+    expect(html).toContain(agentsFr["integrationWizard.publish.notWritable"]);
     expect(html).not.toContain("integration-wizard-publish");
   });
 
@@ -442,7 +448,7 @@ describe("the tools step, resumed", () => {
       role: { preset_role: "operator", name: "operator" },
     };
     const html = renderInSpace(
-      <ToolsStep
+      <PublishStep
         packageId="@org/acme"
         draft={
           {
@@ -450,10 +456,11 @@ describe("the tools step, resumed", () => {
             manifest: draft,
             home_writable: false,
             home_space_id: "spc_a",
-          } as unknown as Parameters<typeof ToolsStep>[0]["draft"]
+          } as unknown as Parameters<typeof PublishStep>[0]["draft"]
         }
         version="1.1.0"
         published
+        onPublished={noop}
       />,
       { spanning: false, queryClient: memberSpaceClient([home]) },
     );
@@ -461,7 +468,240 @@ describe("the tools step, resumed", () => {
       "Votre rôle (Opérateur) ne permet pas de publier cette intégration. Demandez à un administrateur de l'espace.",
     );
     expect(html).toContain('href="/o/acme/me/access?spaceRights=spc_a"');
-    expect(html).not.toContain(agentsFr["integrationWizard.tools.notWritable"]);
+    expect(html).not.toContain(agentsFr["integrationWizard.publish.notWritable"]);
+  });
+});
+
+describe("the tools step", () => {
+  type Props = Parameters<typeof ToolsStep>[0];
+  const batchTool = (name: string): BatchTool => ({
+    name,
+    description: null,
+    readOnly: false,
+    approved: null,
+    permissions: undefined,
+    items: [{ name, fingerprint: `fp-${name}`, definition: { name }, approved: null }],
+  });
+  const SNAPSHOT: NonNullable<Props["snapshot"]> = {
+    summary: null,
+    connectionLabel: null,
+    refreshBlock: null,
+    readWithoutConnection: false,
+    refreshWithoutConnection: false,
+  };
+  const idle: Props["decision"] = {
+    isPending: false,
+    data: undefined,
+    variables: undefined,
+    mutate: noop,
+  };
+  const propsOf = (phase: Props["phase"], over: Partial<Props>): Props => ({
+    phase,
+    batch: { tools: [], undecidable: [] },
+    policyError: null,
+    futureAllowed: false,
+    scoped: false,
+    snapshot: SNAPSHOT,
+    read: { isPending: false, error: null, run: noop },
+    decision: idle,
+    onLater: noop,
+    ...over,
+  });
+  const step = (phase: Props["phase"], over: Partial<Props> = {}) =>
+    render(<ToolsStep {...propsOf(phase, over)} />);
+  const two = { tools: [batchTool("search"), batchTool("delete")], undecidable: [] };
+  const later = agentsFr["integrationWizard.tools.later"];
+  const tag = (html: string, testId: string) =>
+    new RegExp(`<[a-z]+ [^>]*data-testid="${testId}"[^>]*>`).exec(html)?.[0] ?? "";
+
+  it("offers every waiting tool ticked, for every space, or to decide later", () => {
+    const html = step("waiting", { batch: two });
+    expect(tag(html, "tool-batch-tick-search")).toContain('aria-checked="true"');
+    expect(html).toContain("tous les espaces de l’organisation");
+    expect(html).toContain("Autoriser les 2 outils");
+    expect(tag(html, "integration-wizard-allow")).not.toMatch(/ (data-)?disabled=/);
+    expect(html).toContain(later);
+    // Nothing unticked: nothing is announced as blocked.
+    expect(html).not.toContain("integration-wizard-consequence");
+  });
+
+  it("asks for the tools to come only where the organization still reviews them", () => {
+    const future = agentsFr["integrationWizard.tools.future"];
+    const freezes = agentsFr["integrationTools.review.scope"];
+    const html = step("waiting", { batch: two });
+    expect(tag(html, "integration-wizard-consequence")).toBe("");
+    expect(html).toContain(future);
+    expect(html).toContain(freezes);
+    const auto = step("waiting", { batch: two, futureAllowed: true });
+    expect(auto).not.toContain(future);
+    expect(auto).not.toContain(freezes);
+  });
+
+  it("holds the list's place while the server is read, and says so", () => {
+    const html = step("reading");
+    expect(html).toContain(agentsFr["integrationWizard.tools.reading"]);
+    expect(html).toContain("tool-batch-list-skeleton");
+    expect(html).not.toContain("integration-wizard-allow");
+    expect(html).toContain(later);
+  });
+
+  it("offers to read a server never read, and to read it again with the reason it failed", () => {
+    const never = step("unread");
+    expect(never).toContain(agentsFr["integrationWizard.tools.unread"]);
+    expect(never).toContain(agentsFr["integrationWizard.tools.read"]);
+    const failed = step("unread", {
+      read: {
+        isPending: false,
+        error: new ApiError("boom", "Le serveur a refusé", 502),
+        run: noop,
+      },
+    });
+    expect(failed).toContain(agentsFr["integrationWizard.tools.readFailed"]);
+    expect(failed).toContain(agentsFr["integrationTools.snapshot.refresh"]);
+    expect(failed).toContain("Le serveur a refusé");
+    expect(failed).toContain(later);
+  });
+
+  it("says why the server cannot be read, without holding the reader back", () => {
+    const html = step("unread", { snapshot: { ...SNAPSHOT, refreshBlock: "no_permission" } });
+    expect(html).toContain(agentsFr["serverRead.blocked.no_permission"]);
+    expect(html).toContain(later);
+  });
+
+  it("keeps the refusals once nothing else waits, and says the rule was not changed", () => {
+    const refused = [{ name: "search", code: "tool_hidden" as const }];
+    const decided = (rule?: "auto") =>
+      step("refused", {
+        decision: {
+          ...idle,
+          data: { refused },
+          variables: { approve: [], block: [], ...(rule ? { rule } : {}) },
+        },
+      });
+    const html = decided("auto");
+    expect(html).toContain("tool-batch-refused-tool_hidden");
+    expect(html).toContain(agentsFr["integrationWizard.tools.ruleUnchanged"]);
+    expect(html).toContain(agentsFr["integrationWizard.tools.continue"]);
+    expect(html).not.toContain(later);
+    expect(decided()).not.toContain(agentsFr["integrationWizard.tools.ruleUnchanged"]);
+  });
+
+  it("says a policy that could not be loaded, and lets the reader go on", () => {
+    const html = step("unavailable", { policyError: new ApiError("boom", "Panne", 500) });
+    expect(html).toContain("Panne");
+    expect(html).toContain(later);
+  });
+
+  /** The props of the step's element carrying `prop`. */
+  type Controls = (prop: string) => TestIdProps;
+  /** The step after `acts`, one per pass: an edit made while it renders re-renders it. */
+  const used = (over: Partial<Props>, ...acts: ((control: Controls) => void)[]) => {
+    const props = propsOf("waiting", { batch: two, ...over });
+    function Probe() {
+      const tree = ToolsStep(props);
+      acts.shift()?.(
+        (prop) => findElement<TestIdProps>(tree, (element) => prop in element.props)!.props,
+      );
+      return tree;
+    }
+    return render(<Probe />);
+  };
+  const untick =
+    (...names: string[]) =>
+    (control: Controls) =>
+      (control("unticked").onChange as (names: Set<string>) => void)(new Set(names));
+  const allowFuture = (control: Controls) =>
+    (control("checked").onCheckedChange as (on: boolean) => void)(true);
+  const click = (control: Controls) => (control("pending").onClick as () => void)();
+
+  it("says what the unticked tools become before the click", () => {
+    const html = used({}, untick("delete"));
+    expect(html).toContain("1 outil décoché sera bloqué pour toute l’organisation.");
+    expect(html).toContain(agentsFr["integrationWizard.tools.submit_one"]);
+    const none = used({}, untick("search", "delete"));
+    expect(none).toContain(agentsFr["integrationWizard.tools.nonePicked"]);
+    expect(none).not.toContain("décochés seront bloqués");
+    expect(tag(none, "integration-wizard-allow")).toMatch(/ (data-)?disabled=/);
+  });
+
+  it("no longer says a changed tool comes back for review once the future ones are allowed", () => {
+    expect(used({}, allowFuture)).not.toContain(agentsFr["integrationTools.review.scope"]);
+  });
+
+  it("sends the ticked tools as shown, the others to block, and no rule unless asked", () => {
+    const sent: unknown[] = [];
+    const mutate = ((decision: unknown) => sent.push(decision)) as Props["decision"]["mutate"];
+    used({ decision: { ...idle, mutate } }, untick("delete"), click);
+    used({ decision: { ...idle, mutate } }, allowFuture, click);
+    const search = { name: "search", fingerprint: "fp-search" };
+    expect(sent).toEqual([
+      { approve: [search], block: ["delete"] },
+      { approve: [search, { name: "delete", fingerprint: "fp-delete" }], block: [], rule: "auto" },
+    ]);
+  });
+});
+
+describe("the ready step", () => {
+  type Tools = Parameters<typeof ReadyStep>[0]["tools"];
+  const TOOLS = "/o/acme/packages/@org/acme#tools";
+  const ready = (tools: Tools) =>
+    renderInSpace(
+      <ReadyStep
+        packageId="@org/acme"
+        detail={
+          {
+            display_name: "Acme",
+            manifest: { version: "1.0.0" },
+            proxy_connection: { status: "ready", imposed: false },
+          } as unknown as Parameters<typeof ReadyStep>[0]["detail"]
+        }
+        tools={tools}
+        detailPath="/o/acme/s/spc_a/integrations/@org/acme"
+        toolsPath={TOOLS}
+      />,
+      { spanning: false, queryClient: memberSpaceClient([testSpace("spc_a", ["agents:write"])]) },
+    );
+  const said = (html: string) =>
+    />(.*)<\/div>/s
+      .exec(
+        html.split('data-testid="integration-wizard-ready-tools"')[1]!.split("</div>")[0] +
+          "</div>",
+      )![1]!
+      .replace(/<[^>]*>/g, "\n")
+      .trim();
+  const before = (html: string, first: string, second: string) =>
+    html.indexOf(first) >= 0 && html.indexOf(first) < html.indexOf(second);
+  const [TOOLS_LINK, AGENT_LINK] = [
+    "integration-wizard-open-tools",
+    "integration-wizard-use-in-agent",
+  ];
+
+  it("says how many tools are allowed and blocked, and offers an agent first", () => {
+    const html = ready({ kind: "decided", allowed: 5, blocked: 1, waiting: 0 });
+    expect(said(html)).toBe("Pour toute l’organisation : 5 outils autorisés, 1 outil bloqué.");
+    expect(before(html, AGENT_LINK, TOOLS_LINK)).toBe(true);
+    expect(html).toContain(`href="${TOOLS}"`);
+  });
+
+  it("says the tools still waiting and puts them before the agent, which has nothing to call", () => {
+    const html = ready({ kind: "decided", allowed: 0, blocked: 0, waiting: 3 });
+    expect(said(html)).toBe(
+      "3 outils attendent votre décision : aucun agent ne peut les appeler d’ici là.",
+    );
+    expect(before(html, TOOLS_LINK, AGENT_LINK)).toBe(true);
+    const partial = ready({ kind: "decided", allowed: 1, blocked: 0, waiting: 3 });
+    expect(said(partial)).toContain("1 outil autorisé");
+    expect(said(partial)).toContain("3 outils attendent");
+    expect(before(partial, AGENT_LINK, TOOLS_LINK)).toBe(true);
+  });
+
+  it("says a server not read, and claims nothing where nothing is known", () => {
+    const unread = ready({ kind: "unread" });
+    expect(said(unread)).toBe(agentsFr["integrationWizard.ready.tools.unread"]);
+    expect(before(unread, TOOLS_LINK, AGENT_LINK)).toBe(true);
+    const unknown = ready({ kind: "unknown" });
+    expect(said(unknown)).toBe(agentsFr["integrationWizard.ready.tools.unknown"]);
+    expect(before(unknown, AGENT_LINK, TOOLS_LINK)).toBe(true);
   });
 });
 

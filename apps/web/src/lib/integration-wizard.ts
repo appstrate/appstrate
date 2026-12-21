@@ -13,6 +13,7 @@ import {
   manifestConnectionOptional,
   mergeServerIdentity,
 } from "./integration-server-sync";
+import type { ToolAdmission, ToolPolicy } from "./integration-tool-policy";
 
 export type DiscoveryResult =
   paths["/api/integrations/discover"]["post"]["responses"][200]["content"]["application/json"];
@@ -189,16 +190,17 @@ export function wizardAuthKind(auth: unknown): WizardAuthKind {
   return token_endpoint_auth_method === "none" ? "oauthAuto" : "oauthAdmin";
 }
 
-export type IntegrationWizardStep = "notRemote" | "inactive" | "connect" | "tools" | "ready";
+export type IntegrationWizardStep =
+  "notRemote" | "inactive" | "connect" | "publish" | "loading" | "tools" | "ready";
 
 export type ProxyConnectionStatus =
   paths["/api/integrations/{packageId}"]["get"]["responses"][200]["content"]["application/json"]["proxy_connection"]["status"];
 
 /**
- * `must_choose` gets its choice at the tools step; `not_required` (AFPS §7.2) and `optional` have
+ * `must_choose` gets its choice where a call is made (the server read, an agent); `not_required` (AFPS §7.2) and `optional` have
  * nothing to connect first. A never-published integration (`not_published`) hides the
  * connection's own verdict, which the proxy cannot judge before the first publish, so the step
- * reads whether an account exists, or « Continuer sans compte »; the tools step then publishes.
+ * reads whether an account exists, or « Continuer sans compte »; the publish step follows.
  */
 function connectionProceeds(
   status: ProxyConnectionStatus,
@@ -275,15 +277,98 @@ interface IntegrationWizardFacts {
   connected: boolean;
   /** « Continuer sans compte », offered by {@link offersWithoutAccount}. */
   withoutAccount: boolean;
+  /** Where the tools stand once a version is published ({@link wizardToolsPhase}). */
+  tools: WizardToolsPhase;
 }
 
-/** Ready once a version is published: the tools step is the publish. */
+/** Published, the tools say whether a decision is still asked for. */
 export function integrationWizardStep(facts: IntegrationWizardFacts): IntegrationWizardStep {
   if (!facts.remote) return "notRemote";
   if (!facts.active) return "inactive";
   if (!connectionProceeds(facts.connection, facts.connected, facts.withoutAccount))
     return "connect";
-  return facts.published ? "ready" : "tools";
+  if (!facts.published) return "publish";
+  if (facts.tools === "loading") return "loading";
+  return facts.tools === "settled" ? "ready" : "tools";
+}
+
+/**
+ * Where the published integration's tools stand for this reader:
+ *   - `loading`: not known yet whether there is anything to decide;
+ *   - `settled`: nothing to decide here;
+ *   - the others are what the tools step shows: the server being read, never read, the policy that
+ *     failed to load, the tools waiting, or only the refusals of the last decision.
+ */
+export type WizardToolsPhase =
+  "loading" | "settled" | "reading" | "unread" | "unavailable" | "waiting" | "refused";
+
+export interface WizardToolsFacts {
+  /** The reader decides for the organization. */
+  decides: boolean;
+  /** The server can be listed and its catalog is not open: a tool is allowed by a decision. */
+  governed: boolean;
+  /** The integration's detail still predates the publication. */
+  settling: boolean;
+  /** This session's read of the server. */
+  read: "idle" | "pending" | "failed";
+  /** A listing of the server is stored. */
+  listed: boolean;
+  /** `waiting`: the tools a decision can approve. */
+  policy: "loading" | "failed" | { rule: ToolAdmission; waiting: number };
+  /** The decision is being written, the refresh of the policy included. */
+  deciding: boolean;
+  /** The last decision left tools the server refused to approve. */
+  refused: boolean;
+  /** « Décider plus tard ». */
+  later: boolean;
+}
+
+export function wizardToolsPhase(facts: WizardToolsFacts): WizardToolsPhase {
+  const { read, policy } = facts;
+  if (!facts.decides || !facts.governed || facts.later)
+    return facts.settling ? "loading" : "settled";
+  if (facts.deciding) return "waiting";
+  if (read === "pending") return "reading";
+  if (policy === "failed") return "unavailable";
+  // Once this session read the server the step is on screen: it keeps its place.
+  if (policy === "loading" || facts.settling) return read === "idle" ? "loading" : "reading";
+  if (policy.waiting > 0) return "waiting";
+  if (facts.refused) return "refused";
+  // Under `auto` a listing would leave nothing to decide.
+  return facts.listed || policy.rule === "auto" ? "settled" : "unread";
+}
+
+/** What « Intégration prête » says of the tools. */
+export type WizardToolsOutcome =
+  | { kind: "unknown" | "open" | "unread" | "none" }
+  | { kind: "decided"; allowed: number; blocked: number; waiting: number };
+
+export function wizardToolsOutcome(facts: {
+  /** The organization's policy; absent for a reader who does not decide, or not loaded. */
+  policy: Pick<ToolPolicy, "tools"> | undefined;
+  /** The catalog is open (`allow_undeclared_tools`): every tool is callable. */
+  open: boolean;
+  /** Whether the server was listed; `null` for a server that cannot be. */
+  listed: boolean | null;
+}): WizardToolsOutcome {
+  if (facts.open) return { kind: "open" };
+  if (!facts.policy) return { kind: "unknown" };
+  const count = (status: ToolPolicy["tools"][number]["organization_status"]) =>
+    facts.policy!.tools.filter((tool) => tool.organization_status === status).length;
+  const counts = {
+    allowed: count("available"),
+    blocked: count("blocked"),
+    waiting: count("pending"),
+  };
+  if (counts.allowed + counts.blocked + counts.waiting > 0) return { kind: "decided", ...counts };
+  if (facts.listed === null) return { kind: "unknown" };
+  return { kind: facts.listed ? "none" : "unread" };
+}
+
+/** Known for sure: an agent given the integration would have nothing to call. */
+export function noToolCallable(outcome: WizardToolsOutcome): boolean {
+  if (outcome.kind === "decided") return outcome.allowed === 0;
+  return outcome.kind === "unread" || outcome.kind === "none";
 }
 
 export function isRemoteSource(manifest: Record<string, unknown>): boolean {
@@ -308,7 +393,7 @@ export function wizardResumePath(wizardAddress: string, packageId: string): stri
 }
 
 /** The draft's own version until a publish, then the next minor — never below the draft's. */
-export function toolsPublishVersion(facts: {
+export function wizardPublishVersion(facts: {
   published: boolean;
   publishedVersion: unknown;
   draftVersion: unknown;
@@ -326,7 +411,7 @@ export function toolsPublishVersion(facts: {
   return draft && compareVersionsDesc(draft, next) < 0 ? draft : next;
 }
 
-/** The wizard publishes once its tools choice is made; the manual way creates as every dialog does. */
+/** The wizard publishes at its own step; the manual way creates as every dialog does. */
 export function wizardCreateBody(manifest: Record<string, unknown>, way: "guided" | "manual") {
   return way === "guided" ? { manifest, publish: false as const } : { manifest };
 }
@@ -352,7 +437,7 @@ export function docsChoice(state: {
  * tool the server lists follows the organization's admission rule, while declaring one would trust
  * it by name for good.
  */
-export function toolsPublishBody(
+export function wizardPublishBody(
   draft: Record<string, unknown>,
   choice: {
     version: string;

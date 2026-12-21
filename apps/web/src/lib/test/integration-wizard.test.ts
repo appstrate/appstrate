@@ -13,8 +13,8 @@ import {
   wizardReview,
   needsWizardFinish,
   docsChoice,
-  toolsPublishBody,
-  toolsPublishVersion,
+  wizardPublishBody,
+  wizardPublishVersion,
   wizardAuthKind,
   wizardCreateBody,
   wizardResumePath,
@@ -24,6 +24,10 @@ import {
   toggleRequiredScope,
   withRequiredScopes,
   wizardScopeChoices,
+  noToolCallable,
+  wizardToolsOutcome,
+  wizardToolsPhase,
+  type WizardToolsFacts,
 } from "../integration-wizard.ts";
 import { findInvalidScopeTokens, integrationManifestSchema } from "@appstrate/core/integration";
 import { findInvalidConnectionRequirement } from "@appstrate/core/integration";
@@ -271,11 +275,12 @@ describe("integrationWizardStep — optional connection", () => {
     connection: "not_published" as const,
     connected: false,
     withoutAccount: false,
+    tools: "settled" as const,
   };
 
   it("lets a never-published draft move on once the user continues without an account", () => {
     expect(integrationWizardStep(draft)).toBe("connect");
-    expect(integrationWizardStep({ ...draft, withoutAccount: true })).toBe("tools");
+    expect(integrationWizardStep({ ...draft, withoutAccount: true })).toBe("publish");
   });
 
   it("is ready once published with no account: the wizard reopened does not ask to connect", () => {
@@ -319,15 +324,16 @@ describe("integrationWizardStep", () => {
       connection: "ready" as const,
       connected: true,
       withoutAccount: false,
+      tools: "settled" as const,
     };
     expect(integrationWizardStep({ ...facts, remote: false })).toBe("notRemote");
     expect(integrationWizardStep({ ...facts, connection: "none" })).toBe("connect");
     expect(integrationWizardStep(facts)).toBe("ready");
-    // Declared tools play no part: ready is a published version.
-    expect(integrationWizardStep({ ...facts, published: false })).toBe("tools");
+    // Whatever the tools: nothing is decided before a version is published.
+    expect(integrationWizardStep({ ...facts, published: false })).toBe("publish");
   });
 
-  it("goes from connecting to the tools on a draft never published", () => {
+  it("goes from connecting to the publication on a draft never published", () => {
     const draft = {
       remote: true,
       active: true,
@@ -335,9 +341,10 @@ describe("integrationWizardStep", () => {
       connection: "none" as const,
       connected: true,
       withoutAccount: false,
+      tools: "settled" as const,
     };
     expect(integrationWizardStep(draft)).toBe("connect");
-    expect(integrationWizardStep({ ...draft, connection: "ready" })).toBe("tools");
+    expect(integrationWizardStep({ ...draft, connection: "ready" })).toBe("publish");
   });
 
   it("is not ready while no usable connection exists", () => {
@@ -348,6 +355,7 @@ describe("integrationWizardStep", () => {
       connection: "none" as const,
       connected: true,
       withoutAccount: false,
+      tools: "settled" as const,
     };
     expect(integrationWizardStep(facts)).toBe("connect");
   });
@@ -361,11 +369,12 @@ describe("integrationWizardStep — never published", () => {
     connection: "not_published" as const,
     connected: false,
     withoutAccount: false,
+    tools: "settled" as const,
   };
 
   it("reads whether an account exists, since the verdict hides it", () => {
     expect(integrationWizardStep(facts)).toBe("connect");
-    expect(integrationWizardStep({ ...facts, connected: true })).toBe("tools");
+    expect(integrationWizardStep({ ...facts, connected: true })).toBe("publish");
   });
 
   it("offers to connect, with no blocker", () => {
@@ -384,9 +393,10 @@ describe("integrationWizardStep — governed connection", () => {
     connection: "ready" as const,
     connected: true,
     withoutAccount: false,
+    tools: "settled" as const,
   };
 
-  it("proceeds on the proxy's verdict alone: ready, or a choice the tools step asks for", () => {
+  it("proceeds on the proxy's verdict alone: ready, or a choice left to each call", () => {
     expect(integrationWizardStep(facts)).toBe("ready");
     expect(integrationWizardStep({ ...facts, connection: "must_choose" })).toBe("ready");
   });
@@ -406,6 +416,139 @@ describe("integrationWizardStep — governed connection", () => {
     ] as const) {
       expect(integrationWizardStep({ ...facts, connection })).toBe("connect");
     }
+  });
+});
+
+describe("integrationWizardStep — the tools", () => {
+  const facts = {
+    remote: true,
+    active: true,
+    published: true,
+    connection: "ready" as const,
+    connected: true,
+    withoutAccount: false,
+  };
+
+  it("holds the published integration at the tools while something is asked of the reader", () => {
+    for (const tools of ["reading", "unread", "unavailable", "waiting", "refused"] as const) {
+      expect(integrationWizardStep({ ...facts, tools })).toBe("tools");
+      expect(integrationWizardStep({ ...facts, tools, published: false })).toBe("publish");
+      expect(integrationWizardStep({ ...facts, tools, connection: "none" })).toBe("connect");
+    }
+  });
+
+  it("is not ready while it does not know yet", () => {
+    expect(integrationWizardStep({ ...facts, tools: "loading" })).toBe("loading");
+  });
+});
+
+describe("wizardToolsPhase", () => {
+  const waiting: WizardToolsFacts = {
+    decides: true,
+    governed: true,
+    settling: false,
+    read: "idle",
+    listed: true,
+    policy: { rule: "review", waiting: 2 },
+    deciding: false,
+    refused: false,
+    later: false,
+  };
+  const phase = (over: Partial<WizardToolsFacts> = {}) => wizardToolsPhase({ ...waiting, ...over });
+  const nothing = { rule: "review", waiting: 0 } as const;
+
+  it("asks while tools wait, a reload included", () => {
+    expect(phase()).toBe("waiting");
+  });
+
+  it("asks nothing of a reader who does not decide, of an open or unlistable catalog, nor later", () => {
+    const policy = "loading" as const;
+    expect(phase({ decides: false, policy })).toBe("settled");
+    expect(phase({ governed: false, policy })).toBe("settled");
+    expect(phase({ later: true })).toBe("settled");
+    expect(phase({ later: true, read: "pending" })).toBe("settled");
+  });
+
+  it("is settled once every tool is decided", () => {
+    expect(phase({ policy: nothing })).toBe("settled");
+  });
+
+  it("knows nothing before the policy, or before the detail of a version just published", () => {
+    expect(phase({ policy: "loading" })).toBe("loading");
+    expect(phase({ settling: true })).toBe("loading");
+    expect(phase({ settling: true, decides: false })).toBe("loading");
+  });
+
+  it("reads until the tools are there, whatever is loading behind", () => {
+    expect(phase({ read: "pending", policy: "loading", settling: true })).toBe("reading");
+    expect(phase({ read: "pending", policy: nothing, listed: false })).toBe("reading");
+    // The read failed first: the step keeps its place until the policy says what is left.
+    expect(phase({ read: "failed", policy: "loading" })).toBe("reading");
+  });
+
+  it("offers to read a server never listed, unless its tools are allowed as they come", () => {
+    expect(phase({ listed: false, policy: nothing })).toBe("unread");
+    expect(phase({ listed: false, policy: nothing, read: "failed" })).toBe("unread");
+    expect(phase({ listed: false, policy: { rule: "auto", waiting: 0 } })).toBe("settled");
+    // Another space's listing already brought tools to decide on.
+    expect(phase({ listed: false })).toBe("waiting");
+  });
+
+  it("says a policy that cannot be loaded", () => {
+    expect(phase({ policy: "failed" })).toBe("unavailable");
+  });
+
+  it("keeps the step while a decision is written, then on its refusals", () => {
+    expect(phase({ deciding: true, policy: nothing })).toBe("waiting");
+    expect(phase({ refused: true, policy: nothing })).toBe("refused");
+    expect(phase({ refused: true })).toBe("waiting");
+    expect(phase({ refused: true, policy: nothing, later: true })).toBe("settled");
+  });
+});
+
+describe("wizardToolsOutcome", () => {
+  const policy = (...statuses: ("available" | "missing" | "pending" | "blocked")[]) => ({
+    tools: statuses.map((organization_status, index) => ({
+      name: `t${index}`,
+      // The space's verdict is not the organization's: never the one counted.
+      status: "missing" as const,
+      organization_status,
+      origin: "listed" as const,
+      modified: false,
+      approval: null,
+      block: null,
+    })),
+  });
+  const outcome = (over: Partial<Parameters<typeof wizardToolsOutcome>[0]> = {}) =>
+    wizardToolsOutcome({ policy: policy(), open: false, listed: true, ...over });
+
+  it("counts the organization's decisions, a tool no longer listed left out", () => {
+    const counted = outcome({
+      policy: policy("available", "available", "blocked", "pending", "missing"),
+    });
+    expect(counted).toEqual({ kind: "decided", allowed: 2, blocked: 1, waiting: 1 });
+    expect(noToolCallable(counted)).toBe(false);
+    expect(noToolCallable(outcome({ policy: policy("blocked", "pending") }))).toBe(true);
+  });
+
+  it("tells a server never read from one listing nothing: neither has a tool to call", () => {
+    expect(outcome({ listed: false })).toEqual({ kind: "unread" });
+    expect(outcome()).toEqual({ kind: "none" });
+    expect(noToolCallable(outcome({ listed: false }))).toBe(true);
+    expect(noToolCallable(outcome())).toBe(true);
+  });
+
+  it("claims nothing it does not know, and never that an agent has nothing to call", () => {
+    for (const unknown of [
+      outcome({ policy: undefined, listed: false }),
+      outcome({ listed: null }),
+    ]) {
+      expect(unknown).toEqual({ kind: "unknown" });
+      expect(noToolCallable(unknown)).toBe(false);
+    }
+    const open = outcome({ open: true, policy: undefined, listed: false });
+    expect(open).toEqual({ kind: "open" });
+    expect(noToolCallable(open)).toBe(false);
   });
 });
 
@@ -465,6 +608,7 @@ describe("integrationWizardStep — activation", () => {
       connection: "ready" as const,
       connected: true,
       withoutAccount: false,
+      tools: "settled" as const,
     };
     expect(integrationWizardStep(ready)).toBe("inactive");
     expect(integrationWizardStep({ ...ready, connection: "none" })).toBe("inactive");
@@ -488,59 +632,63 @@ describe("isRemoteSource", () => {
   });
 });
 
-describe("toolsPublishVersion", () => {
+describe("wizardPublishVersion", () => {
   it("publishes the draft's own version first", () => {
     expect(
-      toolsPublishVersion({ published: false, publishedVersion: undefined, draftVersion: "1.0.0" }),
+      wizardPublishVersion({
+        published: false,
+        publishedVersion: undefined,
+        draftVersion: "1.0.0",
+      }),
     ).toBe("1.0.0");
     expect(
-      toolsPublishVersion({ published: false, publishedVersion: undefined, draftVersion: 3 }),
+      wizardPublishVersion({ published: false, publishedVersion: undefined, draftVersion: 3 }),
     ).toBeNull();
   });
 
   it("bumps the minor of the published version afterwards", () => {
     const base = { published: true, draftVersion: "1.0.0" };
-    expect(toolsPublishVersion({ ...base, publishedVersion: "1.0.0" })).toBe("1.1.0");
-    expect(toolsPublishVersion({ ...base, publishedVersion: "2.3.4" })).toBe("2.4.0");
-    expect(toolsPublishVersion({ ...base, publishedVersion: undefined })).toBeNull();
+    expect(wizardPublishVersion({ ...base, publishedVersion: "1.0.0" })).toBe("1.1.0");
+    expect(wizardPublishVersion({ ...base, publishedVersion: "2.3.4" })).toBe("2.4.0");
+    expect(wizardPublishVersion({ ...base, publishedVersion: undefined })).toBeNull();
   });
 });
 
-describe("toolsPublishVersion — never lower", () => {
+describe("wizardPublishVersion — never lower", () => {
   it("keeps a draft version already past the next minor, and labels that one", () => {
     const facts = { published: true, publishedVersion: "1.0.0" };
-    expect(toolsPublishVersion({ ...facts, draftVersion: "2.0.0" })).toBe("2.0.0");
-    expect(toolsPublishVersion({ ...facts, draftVersion: "1.1.0" })).toBe("1.1.0");
-    expect(toolsPublishVersion({ ...facts, draftVersion: "1.0.5" })).toBe("1.1.0");
+    expect(wizardPublishVersion({ ...facts, draftVersion: "2.0.0" })).toBe("2.0.0");
+    expect(wizardPublishVersion({ ...facts, draftVersion: "1.1.0" })).toBe("1.1.0");
+    expect(wizardPublishVersion({ ...facts, draftVersion: "1.0.5" })).toBe("1.1.0");
     // A draft version that is not semver never wins.
-    expect(toolsPublishVersion({ ...facts, draftVersion: "next" })).toBe("1.1.0");
+    expect(wizardPublishVersion({ ...facts, draftVersion: "next" })).toBe("1.1.0");
   });
 });
 
-describe("toolsPublishBody", () => {
+describe("wizardPublishBody", () => {
   const draft = { name: "@org/acme", version: "1.0.0", tools_policy: { kept: {} } };
 
   it("declares nothing: no tool, no default selection, no wildcard", () => {
-    const { manifest } = toolsPublishBody(draft, { version: "1.0.0" });
+    const { manifest } = wizardPublishBody(draft, { version: "1.0.0" });
     expect(manifest).toEqual(draft);
     expect(manifest).not.toHaveProperty("allow_undeclared_tools");
     expect(manifest).not.toHaveProperty("default_tools");
   });
 
   it("writes no file unless the server's instructions are kept", () => {
-    expect(toolsPublishBody(draft, { version: "1.1.0" })).not.toHaveProperty("operations");
-    const body = toolsPublishBody(draft, {
+    expect(wizardPublishBody(draft, { version: "1.1.0" })).not.toHaveProperty("operations");
+    const body = wizardPublishBody(draft, {
       version: "1.0.0",
       instructions: "# Acme",
     });
     expect(body.operations).toEqual([{ op: "write", path: "INTEGRATION.md", text: "# Acme" }]);
-    expect(toolsPublishBody(draft, { version: "1.0.0", removeDocs: true }).operations).toEqual([
+    expect(wizardPublishBody(draft, { version: "1.0.0", removeDocs: true }).operations).toEqual([
       { op: "delete", path: "INTEGRATION.md" },
     ]);
   });
 
   it("fills only the identity the draft left empty, and never tools", () => {
-    const { manifest } = toolsPublishBody(
+    const { manifest } = wizardPublishBody(
       { ...draft, display_name: "Mine", description: "" },
       {
         version: "1.0.0",
