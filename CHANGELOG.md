@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-### Added
+### Agents and runs
 
 - A run the platform hosts launches child runs with the new `start_run` tool of `@appstrate/platform` 1.1.0, and cancels them with `cancel_run` (#2742). Both are selected per agent like any tool of the integration, outside its default selection, and blockable per space; they are never served over a remote run's MCP endpoint. A child runs as its parent's actor (with the rights of the API key its parent was launched with, if any), in its parent's space, paid by its parent's payer, and ends at least 10 seconds before its parent's deadline. An inline child holds only what its parent holds (integrations at the same versions, tools, skills, connections, model and run size) and needs `agents:run` alone: one whose manifest names no dependency holds all of it but `start_run` and `cancel_run`, one that names any holds those only, and neither is given an `output` schema it does not declare. A tree holds at most 10 living descendants of its root, and its launches are limited per minute at the inline-run rate (`run_tree_rate_limited`). A run records its tree's root as `root_run_id` beside its parent, `origin_run_id`; a run launched through the MCP server keeps an origin and no root.
 - A run is told of each child run it launched with `wait: false` when that child ends (#2742), in a message carrying what `start_run` returns for an ended run: its status, its result or error, and the files it published. While the parent works the message is delivered at its next turn boundary; once it has settled, the child's end wakes it with a new turn, ends close together arriving in one message. Each message says how many of the run's descendants are still running, and is recorded in the run's transcript as a `child_run_ended` step. A run is not told of a child it cancelled itself: `cancel_run` returned that end.
@@ -16,8 +16,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Every run reads its skills' and its integrations' documents by URI with `read_resource`, whether or not it has a sandbox (#2742). A run with a workspace still has its skills at `.pi/skills/`, where their scripts run; the integration documents are no longer copied there.
 - A run's prompt says how the run ends: with a turn that calls no tool, after `output` when the agent declares a schema, and that a run waits for the runs it launched by ending its turn (#2742). `read_resource`, given a URI nobody serves, says what it reads and how the run's other files are read.
 - `publish_file` publishes a text file from `content` and `name` (UTF-8, at most 1 MiB, the media type from the name), so a run with no sandbox can publish a deliverable (#2742). A run with a workspace may name a workspace `path` instead. The task message states the run's launch instant in UTC.
+- A tool result of a local integration over about 8,000 tokens reached the model as a link nothing could read, and so did any result over about 256 tokens once the sandbox had served about 100,000. The platform now sizes and keeps these results as it does those of any other tool, and the model reads them as a file of its workspace or with `read_resource`.
+- A resource that a local MCP server links to in a tool result is read with that result (2 MiB for the whole); a resource that was not read is named with the reason.
+- The platform matches a local integration's tools on the name its server lists, as it does for a remote one: a name holding a hidden character no longer escapes a block or an approval recorded under it.
 
-### Changed
+### Upgrade and client changes
 
 - A transcript step's `type` takes a new value, `child_run_ended` (`data`: `message`, the text the run was given; `runs`, each ended child's `id`, `packageId`, `name` (its agent's display name) and `status`; `living`, how many of the run's descendants still ran), on `GET /api/runs/{id}/transcript` and the transcript stream (#2742). A client that switches over step types should read an unknown one as a generic step.
 - **BREAKING**: saving or importing an integration refuses the SSE transport (`source.remote.transport: "sse"`), and an unknown key or a wrong type in `connect._meta["dev.appstrate/connect"]`. An integration already stored with the SSE transport stays readable; a run that requires it is refused with `409 integration_transport_unsupported`, and one that does not starts without it, with a launch warning of the same code. Set `streamable-http` and the server's Streamable HTTP URL.
@@ -42,12 +45,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `appstrate run --report` tells the agent that an integration using the SSE transport has an invalid server address, instead of "no connection is bound".
 - **BREAKING**: `POST /api/orgs/{orgId}/chat` no longer reads the `X-Model-Id` header. Name the model in the body, `modelId`; a turn that sends only the header runs on the organization's default model.
 - In a conversation's transcript, a run that finished after its turn, when no turn can start for it, is announced by the `run_notice` of a `turn_end` step (run, space, agent, status, files) instead of an assistant message in French, and the `deadline` step of a turn cut short no longer carries a `message`. Announcements already stored are unchanged.
-
-### Fixed
-
-- A tool result of a local integration over about 8,000 tokens reached the model as a link nothing could read, and so did any result over about 256 tokens once the sandbox had served about 100,000. The platform now sizes and keeps these results as it does those of any other tool, and the model reads them as a file of its workspace or with `read_resource`.
-- A resource that a local MCP server links to in a tool result is read with that result (2 MiB for the whole); a resource that was not read is named with the reason.
-- The platform matches a local integration's tools on the name its server lists, as it does for a remote one: a name holding a hidden character no longer escapes a block or an approval recorded under it.
 
 ### MCP clients
 

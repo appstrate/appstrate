@@ -273,7 +273,7 @@ The split is drawn on intent, because that is the only place it buys anything:
 - The **sweep** publishes whatever happens to be in a directory — including a `.env` an unrelated tool dropped there, which the agent never meant as a deliverable. Filtering is the difference between a mistake and a durable, org-visible file.
 - The explicit **tool** is a per-call decision with an explicit path. Refusing hidden paths there removes **no capability** from a prompt-injected agent: `cp .env outputs/notes.txt` — or publishing that copy explicitly — surfaces the identical bytes under a non-hidden name. It would only cost a legitimate publish of a dotfile, and it is the kind of control that reads as a boundary while enforcing nothing.
 
-**Threat model, stated plainly.** Every run with a workspace has `publish_file`, so an agent can surface text it holds, and with a workspace any workspace file it can read, as org-visible `agent_output` files — that is the tool's purpose, and prompt injection can aim it. What bounds the exposure is not the path shape:
+**Threat model, stated plainly.** Every platform run has `publish_file`, so an agent can surface text it holds, and with a workspace any workspace file it can read, as org-visible `agent_output` files — that is the tool's purpose, and prompt injection can aim it. What bounds the exposure is not the path shape:
 
 - the file is attached to the run, so it inherits the run's container ACL (see "ACL") — never wider than who can already read the run;
 - reads are gated by `files:read` and the capability matrix; preview goes through a short-lived signed token on a cookie-less route (see "Preview security").
