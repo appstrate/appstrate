@@ -102,8 +102,13 @@ export interface TranscriptDriverOptions {
   stopRequested?: () => boolean;
   /** What a call of `toolName` with `args` is known to be when made; stamped on its `tool_call` part. */
   toolCallStamp?: (toolName: string, args: unknown) => ToolCallStamp | undefined;
-  /** What a tool response records of Pi's `result`. Default: the result itself. */
-  toolResponse?: (toolName: string, result: unknown, isError: boolean) => ToolResponseRecord;
+  /** What the response to call `toolCallId` records of Pi's `result`. Default: the result itself. */
+  toolResponse?: (
+    toolName: string,
+    result: unknown,
+    isError: boolean,
+    toolCallId: string,
+  ) => ToolResponseRecord;
   /** Byte budget of one call's arguments and of its response. Default `boundContent`'s. */
   toolResultByteLimit?: number;
   /**
@@ -423,9 +428,12 @@ export function createTranscriptDriver(
     if (event.toolCallId) {
       const startedAt = toolStarts.get(event.toolCallId);
       toolStarts.delete(event.toolCallId);
-      const kept = options.toolResponse?.(event.toolName ?? "", event.result, isError) ?? {
-        response: event.result,
-      };
+      const kept = options.toolResponse?.(
+        event.toolName ?? "",
+        event.result,
+        isError,
+        event.toolCallId,
+      ) ?? { response: event.result };
       void emitEntry({
         kind: "message",
         role: "tool",

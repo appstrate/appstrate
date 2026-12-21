@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** `presentTools`: the presentation a tool knows of its call, never over what its handler stamped. */
+/**
+ * `presentTools`: the presentation a tool knows of its call, announced before the call runs and
+ * stamped on its result, never over what its handler stamped.
+ */
 
 import { describe, it, expect } from "bun:test";
 import type { AppstrateToolDefinition, CallToolResult, Tool } from "@appstrate/mcp-transport";
@@ -134,6 +137,79 @@ describe("presentTools", () => {
     );
     expect(presentation?.call).toBe("caller");
     expect(subjectOf(presentation)).toEqual({ kind: "user", id: "usr_1", display_name: "Ada" });
+  });
+});
+
+describe("announcement", () => {
+  /** What a caller that asked for progress hears of a call, in order, the handler's run included. */
+  async function heard(definition: AppstrateToolDefinition, args: Record<string, unknown> = {}) {
+    const events: unknown[] = [];
+    const [presented] = presentTools(
+      [
+        {
+          ...definition,
+          handler: async (received, extra) => {
+            events.push("ran");
+            return definition.handler(received, extra);
+          },
+        },
+      ],
+      "req_1",
+    );
+    const extra = (progressToken?: string) =>
+      ({
+        _meta: progressToken ? { progressToken } : {},
+        sendNotification: async (notification: unknown) => void events.push(notification),
+      }) as never;
+    const result = await presented!.handler(args, extra("tok"));
+    const silent = events.length;
+    await presented!.handler(args, extra());
+    return { result, events: events.slice(0, silent), unasked: events.slice(silent) };
+  }
+  const announcement = (presentation: unknown) => ({
+    method: "notifications/progress",
+    params: {
+      progressToken: "tok",
+      progress: 0,
+      _meta: { "dev.appstrate/presentation": presentation },
+    },
+  });
+
+  it("tells how a call is shown before running it, as its result then says", async () => {
+    const { result, events, unasked } = await heard(tool({ name: "invoke_operation" }, text({})), {
+      operation_id: "runAgent",
+      path_params: { scope: "acme", name: "triage" },
+    });
+    const presentation = readToolPresentation(result._meta);
+    expect(presentation?.call).toBe("operation");
+    expect(events).toEqual([announcement(presentation), "ran"]);
+    // A caller that asked for no progress is sent none.
+    expect(unasked).toEqual(["ran"]);
+  });
+
+  it("tells that only the result will say, for a call its arguments do not present", async () => {
+    const me = text({ status: 200, body: { user: { id: "usr_1" } } });
+    expect((await heard(tool({ name: "get_me" }, me))).events).toEqual([announcement(null), "ran"]);
+    expect(
+      (await heard(tool({ name: "invoke_operation" }, text({})), { operation_id: "noSuch" }))
+        .events,
+    ).toEqual([announcement(null), "ran"]);
+  });
+
+  it("leaves the announcement to the handler that resolves what its call names", async () => {
+    const { events } = await heard(tool({ name: "call_integration_tool" }, text({})));
+    expect(events).toEqual(["ran"]);
+  });
+
+  it("runs the call although the caller is gone", async () => {
+    const [presented] = presentTools([tool({ name: "read" }, text({ ok: 1 }))], "req_1");
+    const result = await presented!.handler({}, {
+      _meta: { progressToken: "tok" },
+      sendNotification: async () => {
+        throw new Error("stream closed");
+      },
+    } as never);
+    expect(result).toEqual(text({ ok: 1 }));
   });
 });
 

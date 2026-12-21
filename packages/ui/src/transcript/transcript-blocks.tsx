@@ -12,7 +12,7 @@ import { cn } from "../cn.ts";
 import { ActivityGroup, type ActivityGroupProps } from "./activity-group.tsx";
 import { LogBlock, MessageBlock } from "./message-block.tsx";
 import { NestedRunBlock, type NestedRunBlockProps } from "./nested-run.tsx";
-import { ReasoningBlock } from "./reasoning-block.tsx";
+import { ReasoningBlock, ReasoningText } from "./reasoning-block.tsx";
 import { runCallOf } from "./run-call.ts";
 import { StepRow, StepsGroup } from "./step-row.tsx";
 import type { AgentGlyph } from "./subject-glyph.tsx";
@@ -171,12 +171,18 @@ export function blockRenderer(
               return node ? [<React.Fragment key={item.id}>{node}</React.Fragment>] : [];
             })
           : [];
+        // Without a call, the activity's line reads as its reasoning's label: the text alone.
+        const alone = block.items.every((item) => item.kind === "reasoning");
         return (
           <ActivityGroup
             block={block}
             open={opened.has(block.id)}
             onOpenChange={(next) => onOpenChange(block.id, next)}
-            renderItem={(item) => renderItem(item)}
+            renderItem={(item) =>
+              alone && item.kind === "reasoning"
+                ? line(item, <ReasoningText item={item} className="pb-2" />)
+                : renderItem(item)
+            }
             running={blockRunning}
             {...slots?.activity?.(block, blockRunning)}
             breakout={breakouts.length > 0 ? breakouts : null}

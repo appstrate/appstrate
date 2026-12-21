@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { createServer } from "node:http";
-import { legacyMcpHandler } from "@appstrate/mcp-transport/testing";
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { addressesOf } from "../../helpers/addresses.ts";
 import { pickModel, withLocalChatModel } from "../../helpers/chat-model.ts";
 import { readTranscript } from "../../helpers/chat-transcript.ts";
+import { remoteToolStep, withRemoteIntegration } from "../../helpers/remote-integration.ts";
 
 for (const [scenario, title] of [
   ["success", "reads a remote tool image for the current turn and reloads only its receipt"],
@@ -28,147 +27,95 @@ for (const [scenario, title] of [
     const receipt = "bytes, read for this turn]";
     let refusals = 0;
     let reads = 0;
-    const mcp = legacyMcpHandler({
-      tools: [
-        {
-          descriptor: { name: "read_media_file", inputSchema: { type: "object" } },
-          handler: async () => {
-            reads++;
-            return {
-              isError: scenario === "diagnostic",
-              content: [
-                ...(scenario === "diagnostic"
-                  ? [{ type: "text" as const, text: "Remote preview failed" }]
-                  : []),
-                { type: "image", mimeType: "image/png", data },
-                {
-                  type: "image",
-                  mimeType: "image/png",
-                  data: privateImage,
-                  annotations: { audience: ["user"] },
-                },
-              ],
-            };
-          },
-        },
-      ],
-    });
-    const server = createServer(async (req, res) => {
-      const chunks: Buffer[] = [];
-      for await (const chunk of req) chunks.push(chunk);
-      const response = await mcp(
-        new Request("http://localhost/mcp", {
-          method: req.method,
-          headers: Object.entries(req.headers).flatMap(([key, value]): [string, string][] =>
-            value === undefined ? [] : [[key, String(value)]],
-          ),
-          ...(chunks.length ? { body: Buffer.concat(chunks) } : {}),
-        }),
-      );
-      res
-        .writeHead(response.status, Object.fromEntries(response.headers))
-        .end(await response.text());
-    });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    try {
-      const addr = server.address();
-      if (!addr || typeof addr === "string") throw new Error("Missing MCP port");
-      const { orgSlug, defaultSpaceId, orgId } = browserCtx.org;
-      const integration = `@${orgSlug}/photo`;
-      const created = await apiClient.post("/packages/integrations", {
-        manifest: {
-          schema_version: "0.3",
-          type: "integration",
-          name: integration,
-          version: "1.0.0",
-          display_name: "Photo",
-          description: "Returns a test PNG",
-          source: {
-            kind: "remote",
-            remote: { url: `http://127.0.0.1:${addr.port}/mcp`, transport: "streamable-http" },
-          },
-          tools_policy: { read_media_file: {} },
-          default_tools: ["read_media_file"],
-        },
-      });
-      expect(created.ok(), await created.text()).toBe(true);
-      const modelId = "local-relay-vision";
-      const answer =
-        scenario === "corrupt"
-          ? "Image illisible, réponse sans elle."
-          : "Image du connecteur reçue.";
-      const followup = "Le reçu est disponible.";
-      const reply: Parameters<typeof withLocalChatModel>[1]["reply"] = (body) => {
-        const messages = JSON.stringify(body.messages);
-        if (messages.includes(privateImage)) return "User-only image reached the provider";
-        if (messages.includes("Relis le reçu")) {
-          return messages.includes(receipt) &&
-            !messages.includes(data) &&
-            !messages.includes("data:image/")
-            ? followup
-            : "Unexpected replay";
-        }
-        const results = body.messages.filter((m) => m.role === "tool");
-        if (!results.length)
-          return {
-            name: "search",
-            arguments: {
-              kinds: ["integration_tool"],
-              integration,
-              space_id: defaultSpaceId,
-            },
-          };
-        if (results.length === 1) {
-          const tool = JSON.stringify(results[0]?.content).match(
-            /[a-z0-9_]+__read_media_file/,
-          )?.[0];
-          if (!tool) return "Missing remote tool";
-          return {
-            name: "call_integration_tool",
-            arguments: { tool, space_id: defaultSpaceId, arguments: {} },
-          };
-        }
-        const imageUrls = body.messages.flatMap((message) =>
-          Array.isArray(message.content)
-            ? message.content.flatMap((part) =>
-                part?.type === "image_url" ? [part.image_url?.url] : [],
-              )
-            : [],
-        );
-        // The replay of the refused request: the image gives way to its pointer.
-        if (
-          scenario === "corrupt" &&
-          refusals === 1 &&
-          !imageUrls.length &&
+    const { orgSlug, defaultSpaceId, orgId } = browserCtx.org;
+    const integration = `@${orgSlug}/photo`;
+    const modelId = "local-relay-vision";
+    const answer =
+      scenario === "corrupt" ? "Image illisible, réponse sans elle." : "Image du connecteur reçue.";
+    const followup = "Le reçu est disponible.";
+    const reply: Parameters<typeof withLocalChatModel>[1]["reply"] = (body) => {
+      const messages = JSON.stringify(body.messages);
+      if (messages.includes(privateImage)) return "User-only image reached the provider";
+      if (messages.includes("Relis le reçu")) {
+        return messages.includes(receipt) &&
           !messages.includes(data) &&
-          messages.includes(withheld)
-        ) {
-          return answer;
-        }
-        if (imageUrls.length !== 1 || imageUrls[0] !== `data:image/png;base64,${data}`) {
-          return "Missing typed image input";
-        }
-        if (
-          scenario === "diagnostic" &&
-          !JSON.stringify(results).includes("Remote preview failed")
-        ) {
-          return "Missing diagnostic text";
-        }
-        if (scenario === "corrupt") {
-          refusals++;
-          return Response.json(
-            {
-              error: { type: "invalid_request_error", code: "invalid_image", message: rawRefusal },
-            },
-            { status: 400 },
-          );
-        }
+          !messages.includes("data:image/")
+          ? followup
+          : "Unexpected replay";
+      }
+      const results = body.messages.filter((m) => m.role === "tool");
+      const step = remoteToolStep(results, {
+        integration,
+        tool: "read_media_file",
+        spaceId: defaultSpaceId,
+      });
+      if (step !== undefined) return step;
+      const imageUrls = body.messages.flatMap((message) =>
+        Array.isArray(message.content)
+          ? message.content.flatMap((part) =>
+              part?.type === "image_url" ? [part.image_url?.url] : [],
+            )
+          : [],
+      );
+      // The replay of the refused request: the image gives way to its pointer.
+      if (
+        scenario === "corrupt" &&
+        refusals === 1 &&
+        !imageUrls.length &&
+        !messages.includes(data) &&
+        messages.includes(withheld)
+      ) {
         return answer;
-      };
-      await withLocalChatModel(
-        apiClient,
-        { modelId, input: ["text", "image"], reply },
-        async () => {
+      }
+      if (imageUrls.length !== 1 || imageUrls[0] !== `data:image/png;base64,${data}`) {
+        return "Missing typed image input";
+      }
+      if (scenario === "diagnostic" && !JSON.stringify(results).includes("Remote preview failed")) {
+        return "Missing diagnostic text";
+      }
+      if (scenario === "corrupt") {
+        refusals++;
+        return Response.json(
+          {
+            error: { type: "invalid_request_error", code: "invalid_image", message: rawRefusal },
+          },
+          { status: 400 },
+        );
+      }
+      return answer;
+    };
+    await withRemoteIntegration(
+      apiClient,
+      {
+        name: integration,
+        display_name: "Photo",
+        description: "Returns a test PNG",
+        tools: [
+          {
+            descriptor: { name: "read_media_file", inputSchema: { type: "object" } },
+            handler: async () => {
+              reads++;
+              return {
+                isError: scenario === "diagnostic",
+                content: [
+                  ...(scenario === "diagnostic"
+                    ? [{ type: "text" as const, text: "Remote preview failed" }]
+                    : []),
+                  { type: "image", mimeType: "image/png", data },
+                  {
+                    type: "image",
+                    mimeType: "image/png",
+                    data: privateImage,
+                    annotations: { audience: ["user"] },
+                  },
+                ],
+              };
+            },
+          },
+        ],
+      },
+      () =>
+        withLocalChatModel(apiClient, { modelId, input: ["text", "image"], reply }, async () => {
           const errors: string[] = [];
           page.on("pageerror", (e) => errors.push(e.message));
           await page.goto(addressesOf(browserCtx.org).chat(defaultSpaceId));
@@ -214,10 +161,7 @@ for (const [scenario, title] of [
             path: testInfo.outputPath("relayed-image-chat.png"),
             animations: "disabled",
           });
-        },
-      );
-    } finally {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    }
+        }),
+    );
   });
 }

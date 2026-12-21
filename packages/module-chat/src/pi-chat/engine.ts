@@ -63,6 +63,7 @@ import { createFileRefusal } from "./file-refusal.ts";
 import { createEntryAppender } from "./entry-appender.ts";
 import { createTurnPdfInput } from "./native-pdf.ts";
 import { chatToolResponse } from "./tool-response.ts";
+import { presentedCalls } from "./call-presentation.ts";
 import {
   buildConversationHistory,
   piChatSessionId,
@@ -461,6 +462,7 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
     };
 
     const lookupTools = mcpTools?.lookupTools;
+    const callPresentations = mcpTools?.callPresentations;
     driver = createTranscriptDriver(typedSession, {
       // A proxied turn requests the platform's model entry by its id: the entries name the model.
       model: input.modelName,
@@ -474,6 +476,7 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
       onEntry: async (entry, source) => {
         if (closed) return;
         let body: TranscriptEntryBody | Promise<TranscriptEntryBody> = entry;
+        let key: string | undefined;
         if (entry.kind === "step" && entry.type === "error") {
           // The provider's own words stay in the server log: the reader gets the verdict.
           const { message: _message, ...verdict } = entry.data;
@@ -500,16 +503,14 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
           const text = entry.parts.flatMap((part) => (part.type === "text" ? [part.content] : []));
           if (text.length) answerText = text.join("\n\n");
         }
-        const key =
-          entry.kind === "message" && entry.role === "assistant"
-            ? sink.live?.endMessage()
-            : undefined;
-        // The stored message carries the key its pieces streamed under: it replaces them.
-        const stored = append(
-          key && entry.kind === "message" && entry.role === "assistant"
-            ? { ...entry, message: key }
-            : body,
-        );
+        if (entry.kind === "message" && entry.role === "assistant") {
+          // The stored message carries the key its pieces streamed under: it replaces them.
+          key = sink.live?.endMessage();
+          const keyed = key ? { ...entry, message: key } : entry;
+          // A promise until the platform says how its calls are shown: the message keeps its place.
+          body = callPresentations ? presentedCalls(keyed, callPresentations) : keyed;
+        }
+        const stored = append(body);
         if (source) positions.set(source, stored);
         try {
           await stored;
@@ -526,7 +527,10 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
       },
       stopRequested: () => turnAbort.signal.aborted,
       toolCallStamp: (toolName) => (lookupTools?.has(toolName) ? { lookup: true } : undefined),
-      toolResponse: chatToolResponse,
+      toolResponse: (toolName, result, isError, toolCallId) => {
+        callPresentations?.ended(toolCallId);
+        return chatToolResponse(toolName, result, isError);
+      },
       requests,
       ...(modelBinding.metering.kind === "inline" ? { cost: modelBinding.metering.cost } : {}),
     });
@@ -577,6 +581,8 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
   // Closing: what the driver recorded is settled first, then the turn's own closing steps.
   let finishReason: ChatTurnFinishReason;
   try {
+    // A call the loop left unended is announced by nobody: its message is stored as it stands.
+    mcpTools?.callPresentations.close();
     await driver?.settle();
     closed = true;
     // The session is never reused: a cache warm it would send later is a call no record covers.

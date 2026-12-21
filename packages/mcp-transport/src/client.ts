@@ -108,6 +108,9 @@ export interface McpHttpClientOptions extends AppstrateMcpClientOptions {
   signal?: AbortSignal;
 }
 
+/** A progress notification as a call receives it: its `_meta` is handed on with the rest. */
+export type ReceivedProgress = Progress & { _meta?: Record<string, unknown> };
+
 /** The surface every consumer reads, whichever SDK line and protocol era is underneath. */
 export interface AppstrateMcpClient {
   getServerCapabilities(): ServerCapabilities | undefined;
@@ -139,7 +142,7 @@ export interface AppstrateMcpClient {
       signal?: AbortSignal;
       timeoutMs?: number;
       /** Requests progress; `timeoutMs` then restarts on each notification. */
-      onProgress?: (progress: Progress) => void;
+      onProgress?: (progress: ReceivedProgress) => void;
     },
   ): Promise<CallToolResult>;
   readResource(
@@ -414,7 +417,7 @@ const BUSY_4XX = new Set([408, 429]);
 interface SessionRequestOptions {
   signal?: AbortSignal;
   timeout?: number;
-  onprogress?: (progress: Progress) => void;
+  onprogress?: (progress: ReceivedProgress) => void;
   resetTimeoutOnProgress?: boolean;
 }
 

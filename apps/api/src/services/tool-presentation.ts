@@ -9,7 +9,11 @@
 import lucide from "@iconify-json/lucide/icons.json";
 import { parseIcon } from "@appstrate/core/appearance";
 import { escapeHtml } from "@appstrate/core/html";
-import type { PresentationIcon, PresentationSubject } from "@appstrate/core/mcp-presentation";
+import type {
+  PresentationIcon,
+  PresentationSubject,
+  ToolPresentation,
+} from "@appstrate/core/mcp-presentation";
 
 /** An integration as a presentation names and draws it. */
 export interface IntegrationIdentity {
@@ -52,6 +56,29 @@ export function integrationSubject(
     ...(icons ? { icons } : {}),
     // Only a token a surface draws from its own bundle; an image URL travels as `icons`.
     ...(parsed && parsed.kind !== "url" ? { icon } : {}),
+  };
+}
+
+/** A call of a remote server's tool: its `title` there, else its `name` there. */
+export function remoteToolCall(
+  subject: PresentationSubject,
+  name: string,
+  title: string | undefined,
+): ToolPresentation {
+  return { call: "remote_tool", title: title || name, subject };
+}
+
+/** An `api_call`: its `method` when it reads as one, upper-cased, and how many `requests` it holds. */
+export function proxiedRequest(
+  subject: PresentationSubject,
+  method: unknown,
+  requests?: number,
+): ToolPresentation {
+  return {
+    call: "proxied_request",
+    ...(typeof method === "string" && method ? { method: method.toUpperCase() } : {}),
+    ...(requests ? { requests } : {}),
+    subject,
   };
 }
 

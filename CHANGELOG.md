@@ -29,6 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **BREAKING**: the `run_and_wait` tool is renamed `start_run`, with the same arguments, defaults and result; a client calling `run_and_wait` gets `Unknown tool` and must re-list. Its description says what the tool does: it launches a run, then waits for it within the call (50 s unless `wait` says otherwise), or returns right after the launch with `wait: 0`. `@appstrate/core/run-and-wait-client` is renamed `@appstrate/core/start-run-client` with it (see the `@appstrate/core` changelog). The OpenAPI components of the tool's result, `RunAndWaitResult`, `RunAndWaitPending` and `RunAndWaitTerminal`, are renamed `StartRunResult`, `StartRunPending` and `StartRunTerminal`.
 - **BREAKING**: `describe` of an `operation` returns what a call is built from: its parameters and request body, with the component schemas they reference. Each response is now its status and description only; the response bodies, their headers and the schemas they reference, most of a definition, come back with the new `include_responses: true` argument. An `include_responses` that is not a boolean, or sent with another `kind`, is refused (`invalid_argument`).
 - `describe` of an operation that takes a manifest (the nine above) names the manifest's fields.
+- A tool call that carries a `progressToken` is told how it is shown before it runs: one `notifications/progress` (`progress: 0`) carrying `_meta["dev.appstrate/presentation"]`, the presentation its result will carry, or `null` when nothing is known before the call runs. The dashboard chat reads it: a call of an operation or of an integration's tool is named and drawn (« Agents · Lecture », an integration's name and its tool's title) as soon as it is made, where it showed the tool's raw name until the call had finished. See [Showing a call](docs/guides/connecting-mcp-clients.md#showing-a-call).
 
 ### Operators
 
@@ -39,6 +40,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Dashboard
 
 - A run's page lists the runs it launched, with their agent and status, each linking to its page, updated live (#2742). The run's Journal shows each end of a child run as a step, « Runs enfants terminés ».
+- In a transcript (the chat and a run's Journal), an activity made of reasoning alone, with no tool call, opens on its text in one click: the line under it that repeated its label, with a second disclosure, is gone.
 
 ## [1.0.0-beta.77] - 2026-12-21
 

@@ -1266,6 +1266,44 @@ describe("call_integration_tool — an api_call's presentation", () => {
   });
 });
 
+describe("call_integration_tool — the announcement of its presentation", () => {
+  const listening = () => {
+    const heard: unknown[] = [];
+    const extra = {
+      ...noExtra,
+      _meta: { progressToken: "tok" },
+      sendNotification: async (notification: { params?: { _meta?: unknown } }) =>
+        void heard.push(readToolPresentation(notification.params?._meta)),
+    } as unknown as AppstrateRequestExtra;
+    return { heard, extra };
+  };
+
+  it("tells the caller how the call is shown before the request leaves", async () => {
+    const { heard, extra } = listening();
+    let heardAtRequest: unknown[] | undefined;
+    const { result } = await apiCall(
+      { requests: [get({ method: "DELETE" })] },
+      () => {
+        heardAtRequest = [...heard];
+        return relayedJson({ ok: true });
+      },
+      extra,
+    );
+    const presentation = readToolPresentation(result._meta);
+    expect(presentation).toMatchObject({ call: "proxied_request", method: "DELETE" });
+    expect(heardAtRequest).toEqual([presentation]);
+    expect(heard).toHaveLength(1);
+  });
+
+  it("announces nothing for a call it refuses before sending", async () => {
+    const { heard, extra } = listening();
+    const { result, calls } = await apiCall({ requests: [get({ bogus: 1 })] }, undefined, extra);
+    expect(result.isError).toBe(true);
+    expect(calls).toHaveLength(0);
+    expect(heard).toEqual([]);
+  });
+});
+
 describe("search — the subject icon of an integration", () => {
   const subjectsFor = async (icon: string) => {
     const dispatch: Dispatch = async () => {
