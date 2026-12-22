@@ -70,6 +70,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - In a run the platform executes, the agent sees the HTTP status of every `api_call` response again: the result starts with a line `[api_call status=<code>]`, where an empty 204, 404 or 3xx read as a tool that returned nothing. The body follows as before. A redirect off `authorized_uris`, returned unfollowed since #2154, now gives its `Location` too (`location` in a `responseMode.toFile` descriptor), so the agent can fetch a signed URL such as GitHub Actions logs. A call that fills in a credential `{{field}}` is still refused that redirect.
 - A run that calls `output` in the same message as other tools lets those finish before it ends. They were cut off, so a report written to `outputs/` beside `output` was missing from a run marked successful.
 - An `api_call` takes a JSON object as its `body` again, sent as `application/json` unless the call sets the header. Runs executed by the platform refused it since 1.0.0-beta.77, asking for base64 instead; `appstrate run` now takes it too.
+- An agent is told that a child run has the `output` tool only when its manifest declares an `output` schema: it could ask for a call the child had no tool for.
 
 ### Operators
 
