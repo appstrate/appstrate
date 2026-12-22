@@ -130,6 +130,13 @@ describe("a run the reply launched, as read", () => {
     expect(drawn()).not.toContain("@acme/digest");
   });
 
+  it("announces its end once its row says so, the launch having answered `pending`", async () => {
+    const drawn = mount(reply, api({ run_1: { ...lead, status: "success" } }, [], []));
+    await untilSaid(drawn, "Lead");
+    // On its line, then in its status region.
+    expect(drawn()).toMatch(/transcript\.run\.ended.*transcript\.run\.ended/);
+  });
+
   it("open, says of the runs inside it what its tree does", async () => {
     setActivityAutoOpenEnabled(true);
     const drawn = mount(reply, api({ run_1: lead }, calls, [child]));

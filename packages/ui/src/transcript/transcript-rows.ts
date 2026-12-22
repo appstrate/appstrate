@@ -296,9 +296,13 @@ export function transcriptItems(
                 live: false,
               });
               return;
-            case "tool_call":
-              items.push(toolItem(part, entry.id, entry.message ?? entry.id, false));
+            case "tool_call": {
+              const item = toolItem(part, entry.id, entry.message ?? entry.id, false);
+              // An error cut its message short: the call was never made, nothing will answer it.
+              const cut = entry.finish_reason === "error" && !item.response;
+              items.push(cut ? { ...item, state: "interrupted" } : item);
               return;
+            }
           }
         });
         break;

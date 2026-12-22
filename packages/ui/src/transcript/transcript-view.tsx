@@ -19,7 +19,7 @@ export interface TranscriptViewProps {
   /** What the reader opened or closed, by block or item id; the rest follows {@link openBlocks}. */
   open: Readonly<Record<string, boolean>>;
   onOpenChange: (id: string, open: boolean) => void;
-  /** The transcript still grows: its last activity stays open, a call unanswered runs. */
+  /** The transcript still grows: it is on one of its blocks ({@link BlockRendering.running}). */
   running: boolean;
   /** The entry the reader looks at (a link, its detail): its block opens, its line is marked. */
   focusEntryId?: string | null | undefined;
