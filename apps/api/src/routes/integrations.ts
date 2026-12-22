@@ -1389,15 +1389,16 @@ export function createIntegrationsRouter() {
         scopesUnrequested: unrequested,
       });
     } catch (err) {
-      logger.error("Integration OAuth callback persistence failed", {
+      const code = err instanceof ApiError ? err.code : undefined;
+      // A refusal over the account itself says why: the person can sign in with another one.
+      const accountRefusal =
+        code === "identity_mismatch" || code === "identity_claims_missing" ? code : null;
+      logger[accountRefusal ? "warn" : "error"]("Integration OAuth callback persistence failed", {
         err: String(err),
       });
-      // A refusal over the account itself says why: the person can sign in with another one.
-      const code = err instanceof ApiError ? err.code : undefined;
-      const sentence =
-        code === "identity_mismatch" || code === "identity_claims_missing"
-          ? say(`apiError.${code}`)
-          : say("connectPopup.saveFailed");
+      const sentence = say(
+        accountRefusal ? `apiError.${accountRefusal}` : "connectPopup.saveFailed",
+      );
       return c.html(popupHtmlError(language, sentence, { state, packageId: result.packageId }));
     }
     return c.html(
