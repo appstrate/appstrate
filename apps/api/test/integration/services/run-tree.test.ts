@@ -16,6 +16,7 @@ import {
   auditEvents,
   fileLinks,
   files,
+  integrationConnections,
   packages,
   runs,
   spacePackages,
@@ -24,6 +25,7 @@ import {
 import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
 import type { TerminalRunStatus } from "@appstrate/core/run-status";
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
+import type { ApiAccess } from "@appstrate/core/api-access";
 import { transcriptStep } from "@appstrate/afps-runtime/events";
 import { RUN_RESULT_INLINE_MAX_BYTES } from "@appstrate/core/start-run-client";
 import { fileUri } from "@appstrate/core/file-uri";
@@ -35,11 +37,13 @@ import {
   seedApiKey,
   seedEndUser,
   seedOrgModelProviderKey,
+  seedPackage,
   seedPublishedVersion,
   seedRun,
   seedSpace,
 } from "../../helpers/seed.ts";
 import { useFakeSandboxBackend } from "../../helpers/fake-sandbox.ts";
+import { apiIntegrationManifest, httpHeaderDelivery } from "../../helpers/integration-manifests.ts";
 import {
   createOrgModel,
   inlineAgentManifest,
@@ -57,6 +61,8 @@ import {
   holdRunTreeScope,
   hostedRunTreeScope,
   listOrphanedTreeRuns,
+  specApiAccess,
+  specTools,
   type HostedRunTreeScope,
 } from "../../../src/services/run-tree.ts";
 import { watchRunTree, type RunTreeWatch } from "../../../src/services/run-tree-watch.ts";
@@ -69,6 +75,11 @@ import {
   startChildRun,
 } from "../../../src/services/run-tree-tools.ts";
 import { _setRunLimitsForTesting, initRunLimits } from "../../../src/services/run-limits.ts";
+import { readRunApiAccess } from "../../../src/services/run-integration-access.ts";
+import {
+  inProcessRunTransport,
+  setInProcessRunTransport,
+} from "../../../src/services/run-launcher/run-transport.ts";
 import { createRunGate, createRunSeat } from "../../../src/services/run-loop/run-gate.ts";
 import { synthesiseFinalize } from "../../../src/services/run-event-ingestion.ts";
 import { appendTranscriptEntry } from "../../../src/services/state/transcript.ts";
@@ -161,6 +172,8 @@ describe("run trees", () => {
         payerUserId: null,
         skills: new Set(),
         tools: new Map(),
+        apiAccess: new Map(),
+        configuration: {},
         seat,
         children,
         ...scope,
@@ -1465,5 +1478,186 @@ describe("run trees", () => {
       .where(and(eq(runs.orgId, ctx.orgId), eq(runs.originRunId, parent.id)));
     for (const { id } of living)
       expect(TERMINAL_RUN_STATUSES.has((await rowOf(id)).status)).toBe(true);
+  });
+});
+
+describe("an inline child's `api_call` limit", () => {
+  const CRM = "@acme/crm";
+  const FILES = "https://api.acme.test/files/**";
+  let ctx: TestContext;
+  let connectionId: string;
+  let release: (() => void) | undefined;
+  let transport: ReturnType<typeof setInProcessRunTransport>;
+  /** At each model request of the child: the limit its loop holds, the methods it is offered. */
+  let started: Array<{ access: unknown; methods: unknown }>;
+  let parentId: string;
+
+  type ModelTool = {
+    name: string;
+    parameters: { properties: { method: { enum: string[] } } };
+  };
+
+  beforeEach(async () => {
+    await truncateAll();
+    ctx = await createTestContext({ orgSlug: "runtreeapi" });
+    await seedDefaultOrgModel(ctx);
+    const manifest = apiIntegrationManifest({
+      name: CRM,
+      apiCall: { authKey: "primary" },
+      auths: {
+        primary: {
+          type: "oauth2",
+          authorizationEndpoint: "https://idp.acme.test/authorize",
+          tokenEndpoint: "https://idp.acme.test/token",
+          scopeCatalog: ["read", "write"].map((value) => ({ value, label: value })),
+          authorizedUris: ["https://api.acme.test/**"],
+          delivery: httpHeaderDelivery({ name: "Authorization", field: "access_token" }),
+        },
+      },
+    });
+    const { orgId, defaultSpaceId: spaceId } = ctx;
+    await seedPackage({
+      id: CRM,
+      orgId,
+      homeSpaceId: spaceId,
+      type: "integration",
+      source: "local",
+      draftManifest: manifest,
+    });
+    await seedPublishedVersion(CRM, "1.0.0", {
+      manifest: manifest as unknown as Record<string, unknown>,
+    });
+    await activatePackage({ orgId, spaceId }, CRM);
+    connectionId = await seedIntegrationConnection(ctx, CRM);
+
+    started = [];
+    transport = setInProcessRunTransport({
+      provider: inProcessRunTransport().provider,
+      platform: (async (request: Request) => {
+        const body = await request.text();
+        const [child] = await db.select().from(runs).where(eq(runs.originRunId, parentId));
+        const declared = (JSON.parse(body) as { tools: ModelTool[] }).tools;
+        const schema = declared.find(({ name }) => name.endsWith("api_call"))?.parameters;
+        started.push({
+          access: hostedRunTreeScope(child!.id).apiAccess.get(CRM),
+          methods: schema?.properties.method.enum,
+        });
+        return Response.json({ error: { message: "no model here" } }, { status: 400 });
+      }) as unknown as typeof fetch,
+    });
+  });
+
+  afterEach(async () => {
+    release?.();
+    release = undefined;
+    await db.update(runs).set({ status: "success" }).where(eq(runs.id, parentId));
+    await waitForRunPipelineSettled();
+    setInProcessRunTransport(transport);
+  });
+
+  /** Launches an inline child of a parent whose `api_call` is limited to `apiAccess`. */
+  async function launchUnderReader(
+    manifest: Record<string, unknown>,
+    apiAccess: ApiAccess = { methods: ["GET"] },
+    configuration: Record<string, unknown> = {},
+  ) {
+    const agentId = `@${ctx.org.slug}/reader`;
+    await seedAgent({ id: agentId, orgId: ctx.orgId, createdBy: ctx.user.id });
+    const parent = await seedRun({
+      packageId: agentId,
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      userId: ctx.user.id,
+      status: "running",
+      resolvedIntegrationVersions: { [CRM]: { version: "1.0.0", source: "version" } },
+      resolvedConnections: {
+        [CRM]: [{ connectionId, source: "run_override", label: "CRM", accountId: "a" }],
+      },
+    });
+    parentId = parent.id;
+    const apiCall = { toolName: "api_call", apiAccess };
+    const specs = [
+      { integrationId: CRM, toolAllowlist: ["api_call"], apiCalls: [apiCall] },
+    ] as unknown as IntegrationSpawnSpec[];
+    release = holdRunTreeScope(parentId, {
+      deadlineAt: Date.now() + 600_000,
+      payerUserId: null,
+      skills: new Set(),
+      tools: specTools(specs),
+      apiAccess: specApiAccess(specs),
+      configuration,
+      seat: { whileWaiting: (work) => work() },
+      // `launchChildRun` reads no child: only the `start_run` tool does.
+      children: {} as HostedRunTreeScope["children"],
+    });
+    return launchChildRun(
+      { runId: parentId, orgId: ctx.orgId, toolCallId: "call_1" },
+      { kind: "inline", manifest, prompt: "Lis le CRM." },
+      new AbortController().signal,
+    );
+  }
+
+  const naming = (limit?: Record<string, unknown>) => ({
+    ...inlineAgentManifest([CRM]),
+    integrations_configuration: {
+      [CRM]: { tools: ["api_call"], ...(limit ? { _meta: { "dev.appstrate/api": limit } } : {}) },
+    },
+  });
+
+  it.each([
+    ["names its dependencies", () => naming(), { methods: ["GET"] }],
+    ["inherits them", () => inlineAgentManifest(), { methods: ["GET"] }],
+    ["sets `uris` alone", () => naming({ uris: [FILES] }), { methods: ["GET"], uris: [FILES] }],
+  ])(
+    "is its parent's where its manifest leaves it open: one that %s",
+    async (_, manifest, access) => {
+      const { runId } = await launchUnderReader(manifest());
+      await waitUntil("the child's first model request", async () => started.length > 0);
+      expect(started[0]).toEqual({ access, methods: ["GET"] });
+      const [child] = await db.select().from(runs).where(eq(runs.id, runId));
+      expect(await readRunApiAccess(CRM, child!, runId)).toEqual(access as never);
+    },
+  );
+
+  it.each<[string, () => Record<string, unknown>, ApiAccess]>([
+    ["past its parent's", () => naming({ methods: ["GET", "POST"] }), { methods: ["GET"] }],
+    ["when its parent's cannot be read", () => naming(), { methods: [], uris: [] }],
+  ])("is refused %s, before any row", async (_, manifest, parentAccess) => {
+    await expect(launchUnderReader(manifest(), parentAccess)).rejects.toMatchObject({
+      status: 403,
+      code: "run_tree_api_access_not_held",
+    });
+    expect(await db.select().from(runs).where(eq(runs.originRunId, parentId))).toEqual([]);
+  });
+
+  describe("on its parent's connection, broader ones refused", () => {
+    const asking = (...scopes: string[]) => ({ [CRM]: { tools: ["api_call"], scopes } });
+    const launch = (manifest: Record<string, unknown>) =>
+      launchUnderReader(manifest, undefined, asking("read", "write"));
+
+    beforeEach(async () => {
+      await db
+        .update(integrationConnections)
+        .set({ scopesGranted: ["read", "write"] })
+        .where(eq(integrationConnections.id, connectionId));
+      await db
+        .update(spacePackages)
+        .set({ refuseBroaderConnections: true })
+        .where(eq(spacePackages.packageId, CRM));
+    });
+
+    it("launches a child inheriting its parent's scopes", async () => {
+      const { runId } = await launch(inlineAgentManifest());
+      const [child] = await db.select().from(runs).where(eq(runs.id, runId));
+      expect(child!.resolvedConnections?.[CRM]?.[0]?.connectionId).toBe(connectionId);
+    });
+
+    it("refuses one asking fewer, naming the `scopes` to ask", async () => {
+      const manifest = { ...naming(), integrations_configuration: asking("read") };
+      await expect(launch(manifest)).rejects.toMatchObject({
+        code: "missing_integration_connection",
+        message: expect.stringContaining(`\`integrations_configuration["${CRM}"].scopes\``),
+      });
+    });
   });
 });

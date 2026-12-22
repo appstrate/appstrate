@@ -201,6 +201,7 @@ const NOT_SURFACED = new Set([
   // Refusals of `start_run` and `cancel_run`: the tool answers them to the run's model
   // (`run-tools-mcp.ts`), and no route throws them.
   "run_tree_actor_missing",
+  "run_tree_api_access_not_held",
   "run_tree_cap_reached",
   "run_tree_connection_not_held",
   "run_tree_deadline_passed",

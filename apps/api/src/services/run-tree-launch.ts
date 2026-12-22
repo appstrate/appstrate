@@ -12,10 +12,11 @@ import { prefixedId } from "@appstrate/db/ids";
 import { fileLinks, files, runs } from "@appstrate/db/schema";
 import { ACTIVE_RUN_STATUSES } from "@appstrate/db/run-status";
 import type { InlineRunBody } from "@appstrate/core/platform-types";
-import type { ConnectionOverrides } from "@appstrate/core/integration";
+import { apiAccessValue } from "@appstrate/core/api-access";
+import { API_META_KEY, type ConnectionOverrides } from "@appstrate/core/integration";
 import type { StartRunRequest } from "@appstrate/core/start-run-client";
 import { asJSONSchemaObject } from "@appstrate/core/form";
-import { isPlainObject } from "@appstrate/core/safe-json";
+import { asRecord, isPlainObject } from "@appstrate/core/safe-json";
 import { ApiError, conflict, forbidden, invalidRequest, parseBody } from "../lib/errors.ts";
 import { actorFromIds, type Actor } from "../lib/actor.ts";
 import { resolveSpaceRole, spacePermissions } from "../lib/space-role.ts";
@@ -274,6 +275,33 @@ function imposedConnections(
   return { ...imposed, ...requested };
 }
 
+/**
+ * An inline child's manifest under its parent's `api_call` limits: each of `methods` and `uris` it
+ * leaves open takes its parent's. One it sets stays as written, for `childScopeRefusal` to judge.
+ */
+function imposeApiAccess(
+  manifest: Record<string, unknown>,
+  { apiAccess }: RunTreeScope,
+): Record<string, unknown> {
+  const own = manifest.integrations_configuration ?? {};
+  if (!isPlainObject(own)) return manifest;
+  const declared = dependencyIds(manifest, "integrations");
+  const configuration = { ...own };
+  for (const [id, held] of apiAccess) {
+    const config = own[id] ?? {};
+    const set = apiAccessValue(config) ?? {};
+    // No manifest can state a limit that cannot be read: the child is refused on its scope.
+    const unreadable = held.methods?.length === 0;
+    if (unreadable || !declared.includes(id) || !isPlainObject(config) || !isPlainObject(set)) {
+      continue;
+    }
+    const limit = { ...held, ...set };
+    if (Object.keys(limit).length === 0) continue;
+    configuration[id] = { ...config, _meta: { ...asRecord(config._meta), [API_META_KEY]: limit } };
+  }
+  return { ...manifest, integrations_configuration: configuration };
+}
+
 async function launchNamedChild(
   launch: LaunchContext,
   request: Extract<ChildRunRequest, { kind: "agent" }>,
@@ -382,6 +410,7 @@ async function launchInlineChild(
   const parentScope: RunTreeScope = {
     integrationVersions: parent.resolvedIntegrationVersions ?? {},
     tools: parent.hosted.tools,
+    apiAccess: parent.hosted.apiAccess,
     skills: parent.hosted.skills,
     connections: parent.resolvedConnections,
   };
@@ -390,7 +419,7 @@ async function launchInlineChild(
   );
   const completed = inheritDependencies(
     request.manifest,
-    parentScope,
+    { ...parentScope, configuration: parent.hosted.configuration },
     new Set(drafts.map(([id]) => id)),
   );
   // What the child inherits of its parent's working copies, it runs as its parent does.
@@ -400,7 +429,7 @@ async function launchInlineChild(
       : [...dependencyIds(completed, "integrations"), ...dependencyIds(completed, "skills")];
   const dependencyOverrides = Object.fromEntries(drafts.filter(([id]) => inherited.includes(id)));
   const body: InlineRunBody = {
-    manifest: completed,
+    manifest: imposeApiAccess(completed, parentScope),
     prompt: request.prompt,
     ...(request.input ? { input: request.input } : {}),
     connection_overrides: imposedConnections(completed, parentScope, connectionOverrides),

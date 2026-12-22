@@ -9,6 +9,7 @@ import {
   bundleSkills,
   childDeadline,
   childScopeRefusal,
+  specApiAccess,
   specTools,
   type RunTreeLaunch,
 } from "./run-tree.ts";
@@ -659,6 +660,7 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
       childScopeRefusal(parentScope, {
         integrationVersions: resolvedIntegrationVersions,
         tools: specTools(plan.integrations ?? []),
+        apiAccess: specApiAccess(plan.integrations ?? []),
         skills: bundleSkills(plan.bundle),
         connections: resolvedConnections,
       });
