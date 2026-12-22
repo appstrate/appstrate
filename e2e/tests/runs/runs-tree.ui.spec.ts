@@ -174,8 +174,8 @@ test("a launched run's line keeps its name and what it did in view, on a phone a
 }) => {
   const spaceId = browserCtx.org.defaultSpaceId;
   const { runs } = await stubRunTree(page, spaceId);
-  const long =
-    "Rapport comparatif des fournisseurs, de leurs tarifs et de leurs délais de livraison";
+  // Whole on a wide column's own line in any system font, too long for it beside its figures.
+  const long = "Rapport comparatif des fournisseurs, de leurs tarifs et délais";
   runs.find(({ id }) => id === "rapport")!.agent_name = long;
   const children = ["rapport", "recherche"];
   await mockRunTranscript(page, "veille", [
