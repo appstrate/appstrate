@@ -250,7 +250,7 @@ ${runs(`Files a run publishes render as downloadable chips in this chat. Content
       : ` A \`${SPACE_DETAILS_HEADING}\` section, when present, shows what the spaces it names hold, as read at the start of this turn: a list there is whole and sorted by id, an order that ranks nothing, so pick from it on the request alone. For any other space, or once a connection or an activation changed one during the turn, \`get_me\` returns ${new Intl.ListFormat("en").format(getMeReturns)} for the space it names.`
   } How to act on it:
 - Use the current date to resolve relative dates.
-${idVerbatimBullet}${skills(`- The skills under \`${SKILLS_HEADING}\` are guides for YOU — procedures you follow yourself, not packages you run. One shown in full, inside a \`<skill>\` tag, is already loaded: follow it. When the name or the description of a listed one clearly matches the request, LOAD IT BEFORE acting or answering, even when you could do without it, since it holds how this organization wants it done: call \`read_resource\` with its URI, rebuilt as that section says, then follow the SKILL.md it returns. Load ONE at a time, and none when none clearly matches. Never load a skill whose whole content already appears in this conversation. To read a file a skill references, call \`read_resource\` with the skill's URI, replacing \`SKILL.md\` with the file's path.
+${idVerbatimBullet}${skills(`- The skills under \`${SKILLS_HEADING}\` are guides for YOU — procedures you follow yourself, not packages you run. One shown in full, inside a \`<skill>\` tag, is already loaded: follow it. When the name or the description of a listed one clearly matches the request, LOAD IT BEFORE acting or answering, even when you could do without it, since it holds how this organization wants it done: call \`read_resource\` with its URI, rebuilt as that section says, then follow the SKILL.md it returns. Load ONE at a time, and none when none clearly matches. Never load a skill whose whole content already appears in this conversation, unless the user says it changed. To read a file a skill references, call \`read_resource\` with the skill's URI, replacing \`SKILL.md\` with the file's path.
 `)}${skills(
     author(
       `- Skills are not run on their own. When you build or compose an agent and one of the listed skills fits the task, declare it under \`dependencies.skills\` keyed by its id, with the version shown (or \`"*"\` if none). A declared skill is loaded whole at the start of every run: mark one needed only in some cases in \`skills_configuration\` (\`{"<id>": {"on_demand": true}}\`).
@@ -292,13 +292,9 @@ interface CatalogueSkill {
   modelInvocable: boolean;
 }
 
-/** The ceiling of {@link skillsListingBudget}, in characters. */
 const SKILLS_LISTING_MAX_CHARS = 40_000;
 
-/**
- * What the listed skills may take of the context block, in characters: 2 % of the model's window
- * at 4 characters per token, up to {@link SKILLS_LISTING_MAX_CHARS}.
- */
+/** What the listed skills may take, in characters: 2 % of the window at 4 characters per token. */
 function skillsListingBudget(contextWindow: number): number {
   return Math.min(Math.floor((contextWindow * 4 * 2) / 100), SKILLS_LISTING_MAX_CHARS);
 }
@@ -330,7 +326,7 @@ function listedSkillLines(
     const prefix = `${SKILL_URI_PREFIX}${address.spaceId}/`;
     return [
       {
-        heading: `### ${flattenName(spaceNames.get(address.spaceId) ?? address.spaceId)} — \`${prefix}\``,
+        heading: `### ${JSON.stringify(flattenName(spaceNames.get(address.spaceId) ?? address.spaceId))} — \`${prefix}\``,
         line:
           `- \`${skill.uri.slice(prefix.length, -`/${address.path}`.length)}\`` +
           (skill.version ? ` (v${skill.version})` : ""),
@@ -366,10 +362,7 @@ function listedSkillLines(
   return cut(low);
 }
 
-/**
- * The whole `SKILL.md`, front matter included, tagged with its id, URI and version. Member-written:
- * it cannot close its own tag.
- */
+/** The whole `SKILL.md`, front matter included. Member-written: it neither closes nor opens a tag. */
 export function skillBlock(
   skill: Omit<SkillContent, "served"> & { served: Pick<SkillContent["served"], "definition"> },
 ): string {
@@ -380,7 +373,7 @@ export function skillBlock(
       : skill.version
         ? ` version="${skill.version}"`
         : "";
-  return `<skill id="${skill.packageId}" uri="${skill.uri}"${served}>\n${skill.content.trim().replace(/<(?=\/skill)/gi, "&lt;")}\n</skill>`;
+  return `<skill id="${skill.packageId}" uri="${skill.uri}"${served}>\n${skill.content.trim().replace(/<(?=\/?skill\b)/gi, "&lt;")}\n</skill>`;
 }
 
 /** A rendered block, the skills it injected and each pin's verdict. */
@@ -392,7 +385,6 @@ interface RenderedContext {
 
 /** `## Skills`, or "": the skills section `formatCallerContext` appends after the identity lines. */
 function formatSkillsSection(opts: {
-  /** The characters the listed skills may take. */
   listingBudget: number;
   spaces: readonly ContextSpace[];
   selection: ChatSkillSelection;
@@ -770,14 +762,9 @@ function servedAs(entry: ListedSkillEntry, draft: boolean): SkillContent["served
 }
 
 /**
- * Read what the caller-context system-prompt block shows, and return its rendering, which waits
- * only for the window of the turn's model (`contextWindow`, in tokens). The block holds the
- * identity, the space the conversation was opened in (and whether it is limited to it), when there
- * is one, the turn's spaces with what the turn may do in each, and the turn's permissions — all
- * from the already-authenticated request context. Then, read over the caller's own connection: the
- * skills of the turn's spaces, one per package (the first in reach order), each bound in the claim
- * to the space its URI names; and what `detailSpaces` hold (integrations, agents), with `get_me`
- * in each.
+ * Read what the caller-context block shows, the skills and `detailSpaces` over the caller's own
+ * connection, and return its rendering, which waits only for the window of the turn's model. A
+ * skill is listed once, for the first space in reach order, and bound in the claim to that space.
  */
 export async function readCallerContext(
   c: Context<ChatEnv>,

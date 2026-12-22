@@ -162,7 +162,9 @@ describe("full persona invariants", () => {
       "When the name or the description of a listed one clearly matches the request, LOAD IT BEFORE acting or answering, even when you could do without it, since it holds how this organization wants it done: call `read_resource` with its URI, rebuilt as that section says",
     );
     expect(FULL).toContain("Load ONE at a time");
-    expect(FULL).toContain("Never load a skill whose whole content already appears");
+    expect(FULL).toContain(
+      "Never load a skill whose whole content already appears in this conversation, unless the user says it changed.",
+    );
     expect(FULL).toContain(
       "call `read_resource` with the skill's URI, replacing `SKILL.md` with the file's path",
     );

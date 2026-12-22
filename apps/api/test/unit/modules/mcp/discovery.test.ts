@@ -10,6 +10,7 @@
 import { describe, expect, it } from "bun:test";
 import { SKILL_DEFINITION_META_KEY, type SkillEntry } from "@appstrate/core/skill-uri";
 import { deriveMcpSurface, type Dispatch } from "../../../../src/modules/mcp/tools.ts";
+import { ApiError } from "../../../../src/lib/errors.ts";
 import { registerTestPlatformApp } from "../../../helpers/platform-app.ts";
 import { noExtra, parseResult, toolsFor } from "./helpers.ts";
 
@@ -53,6 +54,7 @@ function makeTools(
     agentActive = true,
     published = [TONE, ELSEWHERE],
     drafts = [],
+    failing = [],
   }: {
     agentsStatus?: number;
     /** Org-wide: spaces whose agents route refuses. */
@@ -67,6 +69,8 @@ function makeTools(
     /** The skills the reader lists: the published ones, and the drafts. */
     published?: SkillEntry[];
     drafts?: SkillEntry[];
+    /** The lists the reader refuses. */
+    failing?: ("published" | "draft")[];
   } = {},
 ) {
   const requests: string[] = [];
@@ -138,10 +142,19 @@ function makeTools(
     actor: { type: "user", id: "user_1" },
     scope: { orgId: "org_1", spaceId: SPACE },
     skills: {
-      list: async (definition, spaceIds) =>
-        (definition === "draft" ? drafts : published).filter(
+      list: async (definition, spaceIds) => {
+        if (failing.includes(definition)) {
+          throw new ApiError({
+            status: 503,
+            code: "skill_archive_unavailable",
+            title: "Unavailable",
+            detail: `No ${definition} archive.`,
+          });
+        }
+        return (definition === "draft" ? drafts : published).filter(
           (entry) => !spaceIds || spaceIds.some((id) => entry.uri.startsWith(`skill://${id}/`)),
-        ),
+        );
+      },
       entry: async (uri) => [...published, ...drafts].find((entry) => entry.uri === uri) ?? null,
       read: async () => {
         throw new Error("not read here");
@@ -224,6 +237,23 @@ describe("search over agents and skills", () => {
     expect(await call("describe", { kind: "skill", id: freed.uri })).toMatchObject({
       id: freed.uri,
       frontmatter: { "disable-model-invocation": true },
+    });
+  });
+
+  it("answers a drafts search with the list that could be read, and refuses when none could", async () => {
+    const draft = { ...TONE, uri: TONE.uri.replace("/tone/", "/tone@draft/") };
+    const onDrafts = { ...noExtra, _meta: { [SKILL_DEFINITION_META_KEY]: "draft" } };
+    const search = (failing: ("published" | "draft")[]) =>
+      makeTools(READER, { published: [TONE], drafts: [draft], failing }).call(
+        "search",
+        { kinds: ["skill"] },
+        onDrafts,
+      );
+    expect(await search(["draft"])).toMatchObject({ skills: { items: [{ id: TONE.uri }] } });
+    expect(await search(["published"])).toMatchObject({ skills: { items: [{ id: draft.uri }] } });
+    expect(await search(["published", "draft"])).toMatchObject({
+      status: 503,
+      body: { code: "skill_archive_unavailable", detail: "No published archive." },
     });
   });
 

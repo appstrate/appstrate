@@ -126,6 +126,8 @@ export interface PiChatInput {
   system: string;
   /** The packages whose `SKILL.md` `system` shows. */
   systemSkills: ReadonlySet<string>;
+  /** Whether the turn may load a skill. */
+  readsSkills: boolean;
   generation: ModelGenerationSettings;
   /** The platform MCP server the turn's tools come from. */
   platformMcp: {
@@ -364,11 +366,13 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
         found.tokensAfter,
         baseTokens + summaryTokens + sizing.compaction.keepRecentTokens,
       );
-      const skills = summarizedSkills(transcript, found, {
-        shown: input.systemSkills,
-        room: compactAt - carried,
-        estimateTokens,
-      });
+      const skills = input.readsSkills
+        ? summarizedSkills(transcript, found, {
+            shown: input.systemSkills,
+            room: compactAt - carried,
+            estimateTokens,
+          })
+        : undefined;
       return {
         checkpoint: { ...found, summaryTokens: summaryTokens + (skills?.tokens ?? 0) },
         skills,

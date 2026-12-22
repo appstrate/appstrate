@@ -532,6 +532,7 @@ async function runTurn(
     windDownGraceMs?: number;
     /** The packages whose `SKILL.md` the system prompt shows. */
     systemSkills?: string[];
+    readsSkills?: boolean;
     /** Wraps the sink the turn stores into: a store that fails, a live channel to watch. */
     sink?: (base: PiChatInput["sink"]) => PiChatInput["sink"];
     /** The name its messages record (default `live-model`), and whether the preset is an alias. */
@@ -607,6 +608,7 @@ async function runTurn(
       ...(turn.windDownGraceMs !== undefined ? { windDownGraceMs: turn.windDownGraceMs } : {}),
       system: "You are a helpful assistant.",
       systemSkills: new Set(turn.systemSkills),
+      readsSkills: turn.readsSkills ?? true,
       generation: turn.generation ?? {},
       platformMcp: {
         url: `${ORIGIN}/api/mcp/o/org_live?renders_cards=true`,
@@ -647,7 +649,9 @@ const givenBack = (body: string): string[] =>
     .flatMap(({ content }) =>
       typeof content === "string" ? [content] : content.map((block) => block.text ?? ""),
     )
-    .filter((text) => text.startsWith("You loaded these skills earlier in this conversation"));
+    .filter(
+      (text) => text.startsWith("You loaded these skills") || text.startsWith("Loaded earlier"),
+    );
 const toolResponses = (entries: TranscriptEntryBody[]) =>
   entries.flatMap((entry) =>
     entry.kind === "message" && entry.role === "tool" ? entry.parts : [],
@@ -2697,7 +2701,7 @@ describe("runPiChat against a stub provider", () => {
     /** One turn after `before`, and the entries the next one starts from. */
     const turnAfter = async (
       before: TranscriptEntry[],
-      options: Omit<NonNullable<Parameters<typeof runTurn>[3]>, "history" | "model">,
+      options: Omit<NonNullable<Parameters<typeof runTurn>[3]>, "history">,
     ) => {
       capture.bodies.length = 0;
       const turn = await runTurn(() => "skills", undefined, undefined, {
@@ -2713,14 +2717,12 @@ describe("runPiChat against a stub provider", () => {
       };
     };
     /** A conversation whose first turn read the skill. */
-    const afterRead = async () => {
+    const afterRead = async (text = SKILL_MD) => {
       mcpSurface = {
         tools: [{ name: "read", inputSchema: { type: "object", properties: { uri: {} } } }],
       };
       mcpAnswer = () => ({
-        content: [
-          { type: "resource", resource: { uri: URI, mimeType: "text/markdown", text: SKILL_MD } },
-        ],
+        content: [{ type: "resource", resource: { uri: URI, mimeType: "text/markdown", text } }],
       });
       providerScript = (step) => (step === 1 ? reads(step) : undefined);
       const { after, bodies } = await turnAfter([], { text: "Write a poem" });
@@ -2765,6 +2767,23 @@ describe("runPiChat against a stub provider", () => {
       // Shown by the system prompt, it is not repeated.
       const pinned = await turnAfter(reread.after, { text: "Pin", systemSkills: ["@acme/tone"] });
       expect(givenBack(pinned.bodies[0]!)).toEqual([]);
+
+      // Nor given back to a turn that reads no skill: it could not load one again.
+      const unread = await turnAfter(reread.after, { text: "Off", readsSkills: false });
+      expect(unread.bodies[0]).toContain("Goal: poems");
+      expect(givenBack(unread.bodies[0]!)).toEqual([]);
+    }, 60_000);
+
+    it("names a large one by its URI where a small window has no room for it", async () => {
+      const history = await afterRead(SKILL_MD + " Rhyme.".repeat(4_000));
+      summarizesMidTurn();
+      mcpAnswer = () => ({ content: [{ type: "text", text: "A file." }] });
+      // Summarized at 27,904 tokens: some 7,000 are left beside the 20,000 Pi keeps.
+      const model = { ...MODEL, contextWindow: 32_000 };
+      const { bodies } = await turnAfter(history, { text: LONG, model });
+      expect(bodies).toHaveLength(3);
+      expect(bodies[2]).not.toContain("Always answer in rhyme.");
+      expect(givenBack(bodies[2]!)).toEqual([expect.stringContaining(`\`${URI}\``)]);
     }, 60_000);
 
     it("gives them back once after a second summary, which never read them", async () => {

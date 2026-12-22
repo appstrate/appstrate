@@ -42,13 +42,17 @@ export function requestedDefinition(
 
 export const INVALID_DEFINITION = `\`${SKILL_DEFINITION_META_KEY}\` must be "published" or "draft"`;
 
-/** Why no read answers at `uri`, and what to do next: models rebuild these URIs, sometimes wrong. */
-export function noSkillAt(uri: string): string {
-  const next =
-    'Take a skill\'s URI from `search` with `kinds: ["skill"]`, and those of its files from `describe` of that URI.';
+/**
+ * Why no read answers at `uri`, and what to do next where the `skill` kind is declared
+ * (`searchable`): models rebuild these URIs, sometimes wrong.
+ */
+export function noSkillAt(uri: string, searchable: boolean): string {
+  const next = searchable
+    ? ' Take a skill\'s URI from `search` with `kinds: ["skill"]`, and those of its files from `describe` of that URI.'
+    : "";
   return parseSkillUri(uri)
-    ? `No skill file readable at ${uri}. ${next}`
-    : `Not a skill URI: ${uri}. The form is \`skill://<space id>/<scope>/<package>/<name>/SKILL.md\`, the scope without its \`@\`, a draft's package as \`<package>@draft\`. ${next}`;
+    ? `No skill file readable at ${uri}.${next}`
+    : `Not a skill URI: ${uri}. The form is \`skill://<space id>/<scope>/<package>/<name>/SKILL.md\`, the scope without its \`@\`, a draft's package as \`<package>@draft\`.${next}`;
 }
 
 export interface SkillServer extends ServedSkills {
@@ -78,7 +82,7 @@ async function explained<T>(read: () => Promise<T>): Promise<T> {
   }
 }
 
-export function buildSkillServer(ctx: ServedSkillsContext): SkillServer {
+export function buildSkillServer(ctx: ServedSkillsContext, searchable: boolean): SkillServer {
   const served = buildServedSkills(ctx);
 
   const provider: AppstrateSkillProvider = {
@@ -90,7 +94,9 @@ export function buildSkillServer(ctx: ServedSkillsContext): SkillServer {
     get: async (uri) => {
       const found = await explained(() => served.entry(uri));
       if (!found) {
-        throw new ProtocolError(ProtocolErrorCode.InvalidParams, noSkillAt(uri), { uri });
+        throw new ProtocolError(ProtocolErrorCode.InvalidParams, noSkillAt(uri, searchable), {
+          uri,
+        });
       }
       return found;
     },
@@ -99,7 +105,7 @@ export function buildSkillServer(ctx: ServedSkillsContext): SkillServer {
   const read = async (uri: string): Promise<ReadResourceResult> => {
     const bytes = await explained(() => served.file(uri));
     if (!bytes) {
-      throw new ResourceNotFoundError(uri, noSkillAt(uri));
+      throw new ResourceNotFoundError(uri, noSkillAt(uri, searchable));
     }
     const text = exactText(bytes);
     const mimeType = uri.endsWith(".md") ? "text/markdown" : "text/plain";

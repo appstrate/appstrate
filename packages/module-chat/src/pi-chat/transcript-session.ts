@@ -62,7 +62,6 @@ export interface SummaryCheckpoint {
   stepIndex: number;
   text: string;
   tokensBefore: number;
-  /** Pi's estimate of the context right after it. */
   tokensAfter: number;
 }
 

@@ -741,6 +741,7 @@ ${contextBlock}`;
           }),
         system,
         systemSkills: new Set(Object.keys(injectedSkills.skills)),
+        readsSkills: capabilities.readsSkills,
         generation: generationSettings,
         platformMcp: {
           url: mcpUrl,

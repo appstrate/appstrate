@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The skills the model loaded in the part of a conversation a summary replaced, given back in one
- * message right after the summary. They are read off the stored entries alone, up to the summary's
- * own step, so the running turn and every later one send the same bytes while it stands. Pi's
- * `context` event adds the message to each request and to no session: the next summary never reads
- * it, and the skills it held are found again on the entries.
+ * The skills the model loaded in the part of a conversation a summary replaced, given back right
+ * after it. Read off the stored entries up to the summary's own step, so every request sends the
+ * same bytes while it stands. Pi's `context` event adds them to each request and to no session:
+ * the next summary never reads them.
  */
 
 import type { TranscriptEntry } from "@appstrate/core/transcript";
@@ -18,14 +17,13 @@ const MAX_TOKENS_PER_SKILL = 5_000;
 const MAX_TOKENS = 25_000;
 
 const GIVEN_LEAD =
-  "You loaded these skills earlier in this conversation, and they still apply: follow each whenever it applies. One loaded again further down replaces its text here.";
+  "You loaded these skills earlier in this conversation. They are shown as they were when you loaded them, and still apply: follow each whenever it applies. One loaded again further down replaces its text here.";
 
 const leftOut = (uris: readonly string[]) =>
   `Loaded earlier in this conversation and left out for room: load one again when it applies, at ${uris
     .map((uri) => `\`${uri}\``)
     .join(", ")}.`;
 
-/** What {@link summarizedSkills} gives back, as one user message's text, and its tokens. */
 export interface SummarizedSkills {
   text: string;
   tokens: number;
@@ -97,9 +95,8 @@ function givenBlock(
 
 /**
  * The skills whose load `checkpoint` summarized away, most recently read first, except those its
- * kept history still holds and those the system prompt shows (`shown`). `room` is the tokens the
- * context has left before the next summary: they take at most half of it, so a summary always frees
- * room for the conversation to go on. One that does not fit is named with its URI.
+ * kept history holds or the system prompt shows (`shown`). They take at most half of `room`, the
+ * tokens left before the next summary: a summary always frees room for the conversation to go on.
  */
 export function summarizedSkills(
   entries: readonly TranscriptEntry[],
@@ -117,28 +114,31 @@ export function summarizedSkills(
   const tokensOf = (text: string) =>
     estimateTokens({ role: "user", content: [{ type: "text", text }], timestamp: 0 });
   const kept = skillReads(entries.slice(checkpoint.startIndex, checkpoint.stepIndex));
-  let left = Math.min(MAX_TOKENS, Math.floor(room / 2));
-  const blocks: string[] = [];
-  const named: string[] = [];
+  const budget = Math.min(MAX_TOKENS, Math.floor(room / 2));
+  let given: SummarizedSkills | undefined;
+  let blocks: string[] = [];
+  let named: string[] = [];
+  /** Takes the message these make when it fits the budget. */
+  const take = (nextBlocks: string[], nextNamed: string[]) => {
+    const text = [
+      ...(nextBlocks.length ? [GIVEN_LEAD, ...nextBlocks] : []),
+      ...(nextNamed.length ? [leftOut(nextNamed)] : []),
+    ].join("\n\n");
+    const tokens = tokensOf(text);
+    if (tokens > budget) return false;
+    given = { text, tokens };
+    blocks = nextBlocks;
+    named = nextNamed;
+    return true;
+  };
   for (const [packageId, read] of [
     ...skillReads(entries.slice(0, checkpoint.startIndex)),
   ].reverse()) {
     if (kept.has(packageId) || shown.has(packageId)) continue;
-    const block = givenBlock(read, tokensOf);
-    const tokens = tokensOf(block);
-    if (tokens > left) {
-      named.push(read.uri);
-      continue;
-    }
-    left -= tokens;
-    blocks.push(block);
+    if (take([...blocks, givenBlock(read, tokensOf)], named)) continue;
+    if (!take(blocks, [...named, read.uri])) break;
   }
-  if (blocks.length === 0 && named.length === 0) return undefined;
-  const text = [
-    ...(blocks.length ? [GIVEN_LEAD, ...blocks] : []),
-    ...(named.length ? [leftOut(named)] : []),
-  ].join("\n\n");
-  return { text, tokens: tokensOf(text) };
+  return given;
 }
 
 /** Adds what `current` resolves to right after the summary of every request that carries one. */

@@ -801,13 +801,13 @@ function renderSkills(
 }
 
 /**
- * A `SKILL.md` as authored, tagged like the chat's (`packages/module-chat/src/prompt.ts`). Only a
- * closing tag of its own is escaped, so that the text cannot end its block; escaping it all would
- * corrupt the code it shows.
+ * A `SKILL.md` as authored, tagged like the chat's (`packages/module-chat/src/prompt.ts`). Only
+ * `<skill>` tags are escaped, so that the text can neither end its block nor open one; escaping it
+ * all would corrupt the code it shows.
  */
 function skillBlock({ packageId, version, content }: BundleSkill, access: SkillAccess): string {
   const location = escapeXml(access.locate(packageId));
-  const body = content.trim().replace(/<(?=\/skill\b)/gi, "&lt;");
+  const body = content.trim().replace(/<(?=\/?skill\b)/gi, "&lt;");
   return `<skill id="${escapeXml(packageId)}" ${access.attribute}="${location}" version="${escapeXml(version)}">\n${body}\n</skill>\n`;
 }
 

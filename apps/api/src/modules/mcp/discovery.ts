@@ -16,6 +16,7 @@ import { encodePackageIdPath, parseScopedName } from "@appstrate/core/naming";
 import { parseSkillUri } from "@appstrate/core/skill-address";
 import { isModelInvocable } from "@appstrate/core/skill-uri";
 import { ApiError } from "../../lib/errors.ts";
+import { logger } from "../../lib/logger.ts";
 import type { DispatchContext } from "./api-call-batch.ts";
 import type { SkillDefinitionSelector } from "../../services/skill-read.ts";
 import { noSkillAt, type SkillServer } from "./skills.ts";
@@ -220,8 +221,9 @@ export interface SkillHit {
 
 /**
  * The skills of one space the model may pick, as `skills/list` lists them, each package once: its
- * published version, or with `draft`, its draft where the caller may read one. The refusal of a
- * space whose served skills cannot be read (an archive unavailable) instead of a failure of the call.
+ * published version, or with `draft`, its draft where the caller may read one. Of the two lists a
+ * drafts search reads, one that fails is left out, as from the chat's catalogue; the refusal of the
+ * space when none can be read (an archive unavailable).
  */
 export async function listSkills(
   reader: McpSkillReader,
@@ -229,19 +231,22 @@ export async function listSkills(
   definition: SkillDefinitionSelector,
   requestId: string,
 ): Promise<{ skills: SkillHit[] } | { refused: RouteRefusal }> {
-  let entries: Awaited<ReturnType<McpSkillReader["list"]>>;
-  try {
-    const [published, drafts] = await Promise.all([
-      reader.list("published", [spaceId]),
-      definition === "draft" ? reader.list("draft", [spaceId]) : [],
-    ]);
-    entries = [...published, ...drafts];
-  } catch (err) {
-    if (err instanceof ApiError) {
-      return { refused: { status: err.status, body: err.toProblemDetail(requestId) } };
-    }
-    throw err;
+  const definitions = definition === "draft" ? (["published", "draft"] as const) : [definition];
+  const lists = await Promise.allSettled(definitions.map((each) => reader.list(each, [spaceId])));
+  const failures = lists.flatMap((list) => (list.status === "rejected" ? [list.reason] : []));
+  if (failures.length === lists.length) {
+    const [err] = failures;
+    if (!(err instanceof ApiError)) throw err;
+    return { refused: { status: err.status, body: err.toProblemDetail(requestId) } };
   }
+  for (const err of failures) {
+    logger.warn("skill list failed — its skills left out of the search", {
+      requestId,
+      spaceId,
+      err: String(err),
+    });
+  }
+  const entries = lists.flatMap((list) => (list.status === "fulfilled" ? list.value : []));
   // A draft, listed after, takes the place of its package's published version.
   const byPackage = new Map<string, SkillHit | null>();
   for (const entry of entries) {
@@ -290,7 +295,7 @@ export async function describeSkill(
     return {
       refusal: {
         code: "not_found",
-        error: noSkillAt(uri),
+        error: noSkillAt(uri, true),
         arguments: ["id"],
       },
     };

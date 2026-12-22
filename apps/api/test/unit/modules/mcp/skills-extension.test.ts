@@ -37,17 +37,20 @@ type Fixture = Omit<ServedSkillsContext, "listActiveSkills"> & {
 };
 
 function buildSkillServer(ctx: Fixture) {
-  return createServer({
-    ...ctx,
-    listActiveSkills: async (definition, spaceIds) =>
-      (await ctx.listActiveSkills(definition))
-        .filter(({ spaceId }) => !spaceIds || spaceIds.includes(spaceId))
-        .map(({ spaceId, packageId }) => ({
-          spaceId,
-          packageId,
-          read: () => ctx.readSkill(spaceId, packageId, definition),
-        })),
-  });
+  return createServer(
+    {
+      ...ctx,
+      listActiveSkills: async (definition, spaceIds) =>
+        (await ctx.listActiveSkills(definition))
+          .filter(({ spaceId }) => !spaceIds || spaceIds.includes(spaceId))
+          .map(({ spaceId, packageId }) => ({
+            spaceId,
+            packageId,
+            read: () => ctx.readSkill(spaceId, packageId, definition),
+          })),
+    },
+    true,
+  );
 }
 
 describe("serveSkill", () => {

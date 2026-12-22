@@ -105,6 +105,9 @@ describe("the skills of a turn", () => {
     expect(input.system).toContain(
       `<skill id="${PIN}" uri="${uri}" version="1.0.0">\nAlways answer in haiku.\n</skill>`,
     );
+    // Shown already, so a summary does not give it back; and this turn gives back no other.
+    expect(input.systemSkills).toEqual(new Set([PIN]));
+    expect(input.readsSkills).toBe(false);
     // Its author's turn: `search` is to answer with drafts, as the listing would.
     expect(input.platformMcp.skillDrafts).toBe(true);
     // Discovery off lists no skill: the listed entry is injected, never a catalogue line.
@@ -221,6 +224,7 @@ describe("the skills of a turn", () => {
     expect(res.status).toBe(202);
     await drainTurns();
     expect(calls[0]!.system).toContain("Stored pin.");
+    expect(calls[0]!.readsSkills).toBe(true);
     expect(calls[0]!.system).not.toContain("Body pin.");
     expect(await sessionSkills(sessionId)).toMatchObject({
       pinnedSkills: ["@acme/a"],
@@ -299,6 +303,8 @@ describe("the skills of a turn", () => {
     expect(system).toContain("`@acme/gone` named in this conversation is not available here");
     const claim = (await tokenInjectedSkills(calls[0]!)) as { skills: Record<string, unknown> };
     expect(Object.keys(claim.skills).sort()).toEqual(["@acme/earlier", "@acme/now", "@acme/pin"]);
+    // `@acme/gone` is not shown.
+    expect(calls[0]!.systemSkills).toEqual(new Set(["@acme/pin", "@acme/now", "@acme/earlier"]));
     // `skill_status` holds the pins' verdicts alone.
     expect((await sessionSkills(sessionId))?.skillStatus).toEqual({
       "@acme/pin": { status: "injected", chars: 4 },

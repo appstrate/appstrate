@@ -387,10 +387,7 @@ type BuildPlatformMcpToolsOptions = {
    * launch client, never declared on the tool, so the model cannot set it.
    */
   inlineRunModel?: InlineRunModel;
-  /**
-   * The turn works on drafts (`turnUsesDrafts`): `search` is asked for each skill's draft, as the
-   * turn's catalogue lists it. Sent in the request's `_meta`, which the model neither sets nor reads.
-   */
+  /** `search` finds each skill by its draft, as the turn's catalogue lists it (`turnUsesDrafts`). */
   skillDrafts?: boolean;
   fileDelivery: FileDelivery;
   pdfInput?: TurnPdfInput;

@@ -230,7 +230,10 @@ describe("a pinned skill injected in a turn without discovery, read back through
       spaceId: owner.defaultSpaceId,
     });
 
-    expect((await readResource(unclaimed, uri)).error).toBeDefined();
+    // A turn that may not search skills is not sent to `search` for one.
+    const refused = JSON.stringify((await readResource(unclaimed, uri)).error);
+    expect(refused).toContain(`No skill file readable at ${uri}`);
+    expect(refused).not.toContain("`search`");
     const read = await readResource(bearer, uri);
     expect(read.text).toContain("Published body.");
     expect(block.text).toContain(`version="1.3.0">\n${read.text!.trim()}\n</skill>`);

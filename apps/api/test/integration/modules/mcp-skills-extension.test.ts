@@ -302,14 +302,16 @@ describe("the read tool on skill://", () => {
     expect(refusalCode(unreadable)).toBe("not_found");
     const malformed = await read(pinned, { uri: "skill://nope" });
     expect(refusalCode(malformed)).toBe("not_found");
-    // Each refusal says where to take a URI from; a malformed one names the form as well.
+    const gone = await read(pinned, { uri: toneUri().replaceAll("tone", "gone") });
+    expect(refusalCode(gone)).toBe("not_found");
+    // A refusal says where to take a URI from to a caller who may search skills; a malformed one
+    // names the form as well.
     const form = "`skill://<space id>/<scope>/<package>/<name>/SKILL.md`";
     const from = '`search` with `kinds: [\\"skill\\"]`';
     expect(JSON.stringify(unreadable.content)).not.toContain(form);
     expect(JSON.stringify(malformed.content)).toContain(form);
-    for (const refused of [unreadable, malformed]) {
-      expect(JSON.parse(JSON.stringify(refused.content))[0].text).toContain(from);
-    }
+    for (const refused of [gone, malformed]) expect(refused.content[0]!.text).toContain(from);
+    expect(unreadable.content[0]!.text).not.toContain("`search`");
     for (const method of ["resources/read", "skills/get"]) {
       const { error } = await call(ownerHeaders(), method, { uri: "skill://nope" });
       expect(error?.message).toContain(form);
