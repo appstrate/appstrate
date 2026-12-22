@@ -11,6 +11,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, Navigate, useLocation, useParams } from "react-router";
 import { TriangleAlert } from "lucide-react";
+import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
 import type { AgentDetail, OrgPackageItemDetail } from "@appstrate/shared-types";
 import type { PackageType } from "@appstrate/core/validation";
@@ -260,10 +261,17 @@ function PackageSheetBody({
           activeUrl={sheet(packageId)}
         />
 
+        {/* Said here, not on the Studio pages: the sheet's menu is where a package is duplicated.
+            An agent's header already marks a system agent. */}
+        {system && type !== "agent" && (
+          <Alert variant="info" className="mb-4">
+            <AlertDescription>{t("ownership.readOnly")}</AlertDescription>
+          </Alert>
+        )}
+
         {/* Nothing published and the working copy is not this reader's: says it runs nowhere yet. */}
         <PackageOwnershipNotice
           type={type}
-          isOwned={!system}
           forkedFrom={base.forked_from ?? null}
           draftReadOnly={base.definition === "draft" && !homeWritable}
         />

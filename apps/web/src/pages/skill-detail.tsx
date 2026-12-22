@@ -23,7 +23,6 @@ import { PackageDetailSkeleton } from "../components/loading-skeletons";
 import { DetailTabs, DetailTabPanel, type DetailTab } from "../components/detail-tabs";
 import { PackageDetailBar } from "../components/package-detail/package-detail-bar";
 import { AvailabilityBadge } from "../components/package-detail/availability-card";
-import { isOwnedSource } from "../components/package-detail/owned-source";
 import { PackageOwnershipNotice } from "../components/package-detail/package-ownership";
 import { PackageOffHereAlert } from "../components/package-detail/package-off-here-alert";
 import { SkillActions } from "../components/skill-detail/skill-actions";
@@ -96,7 +95,6 @@ function SkillDetailBody({ packageId }: { packageId: string }) {
       {/* Nothing published and the working copy is not this reader's. */}
       <PackageOwnershipNotice
         type="skill"
-        isOwned={isOwnedSource(detail.source)}
         forkedFrom={detail.forked_from}
         draftReadOnly={detail.definition === "draft" && !detail.home_writable}
       />

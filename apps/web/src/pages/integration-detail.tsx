@@ -49,7 +49,6 @@ import { PackageDetailBar } from "../components/package-detail/package-detail-ba
 import { ErrorState } from "../components/page-states";
 import { ListTabSkeleton, PackageDetailSkeleton } from "../components/loading-skeletons";
 import { SetupGuideSteps } from "../components/package-detail/setup-guide-steps";
-import { isOwnedSource } from "../components/package-detail/owned-source";
 import { PackageOwnershipNotice } from "../components/package-detail/package-ownership";
 import { UnplacedPackagePage } from "../components/package-detail/unplaced-package-page";
 import { DefinitionCard } from "../components/package-detail/definition-card";
@@ -393,7 +392,7 @@ export function IntegrationDetailPage() {
   const defaultInForce = useSpaceIntegrationDefault(!spanning && packageId ? packageId : undefined);
 
   // This space's view gates the page; the package detail brings `source` and follows in place
-  // (badges, read-only alert, actions menu).
+  // (badges, ownership notice, actions menu).
   if (isQueryInFlight(detailQuery)) return <PackageDetailSkeleton type="integration" />;
   if (error || !detail) {
     // Unread: the package detail has not said yet whether this space holds it.
@@ -444,9 +443,6 @@ export function IntegrationDetailPage() {
       ? [{ spaceId: workingSpaceId, detail }]
       : [];
   const m = detail.manifest;
-  // Only the package detail knows the source.
-  const source = pkg?.source;
-  const isOwned = isOwnedSource(source);
 
   const tabs: DetailTab<(typeof INTEGRATION_TABS)[number]>[] = [
     { value: "overview", label: t("agents:detail.tabOverview"), icon: LayoutGrid },
@@ -465,7 +461,8 @@ export function IntegrationDetailPage() {
         detail={{
           id: packageId,
           displayName: detail.display_name,
-          source: source ?? "",
+          // Only the package detail knows the source.
+          source: pkg?.source ?? "",
           type: "integration",
           icon: detail.icon,
           homeOwner,
@@ -494,10 +491,8 @@ export function IntegrationDetailPage() {
 
       <PackageOwnershipNotice
         type="integration"
-        isOwned={isOwned}
         forkedFrom={pkg?.forked_from ?? null}
         draftReadOnly={pkg?.definition === "draft" && !homeWritable}
-        pending={pkgLoading}
       />
 
       {needsWizardFinish({
