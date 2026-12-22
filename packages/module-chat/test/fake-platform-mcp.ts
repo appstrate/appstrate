@@ -24,6 +24,8 @@ export interface FakeSkill {
   name?: string;
   /** The frontmatter `description`; the id when omitted. */
   description?: string;
+  /** Other front matter fields, as authored. */
+  frontmatter?: Record<string, unknown>;
   /** The published version; `"1.0.0"` when omitted, `null` for none. A draft has none. */
   version?: string | null;
   /** The listed size of its `SKILL.md`; the length of `text` when omitted. */
@@ -70,6 +72,7 @@ function entryOf(skill: FakeSkill, draft: boolean): SkillEntry {
     frontmatter: {
       name: skill.name ?? packageName(skill.id),
       description: skill.description ?? skill.id,
+      ...skill.frontmatter,
       ...(version ? { metadata: { version } } : {}),
     },
     resources: [{ uri, digest: sha256(skill.listedText ?? text), size: skill.size ?? text.length }],

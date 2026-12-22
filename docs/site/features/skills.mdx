@@ -122,10 +122,14 @@ At launch, each range resolves to a published version. To test an unpublished sk
 
 The [chat](/using-appstrate/chat) assistant also uses the skills of the space. Each conversation has two skill settings:
 
-- **Pinned skills** are injected in full on every turn, within a shared budget of 64,000 characters. Tick them in the composer's skills panel. A skill the assistant loads is not pinned: its text stays in the history.
-- **Automatic discovery** (on by default): the assistant sees the other skills of the spaces the conversation can act in, one line each, and loads the one that fits. Turned off, it cannot list, load or write any other skill; the pinned and named ones still apply.
+- **Pinned skills** are injected in full on every turn, within a shared budget of 64,000 characters. Tick them in the composer's skills panel. A skill the assistant loads is not pinned, but it stays with the assistant for the rest of the conversation (see below).
+- **Automatic discovery** (on by default): the assistant sees the other skills of the spaces the conversation can act in, one line each, and loads the one that fits. Every skill is always named; when there are many, only the descriptions are shortened. Turned off, it cannot list, load or write any other skill; the pinned and named ones still apply.
 
 Type `/` and pick a skill to name it in your message. It is injected in full while that message is in the history, after the pinned skills and within the same budget, without pinning it. The `/` menu also lists the agents you can launch. See [Chat](/using-appstrate/chat#commands).
+
+When a conversation grows long, its older part is replaced by a summary. The assistant keeps the instructions of the skills it loaded before that, the most recent first: up to about 5,000 tokens per skill and 25,000 in all, less when the model has a small context window. It loads the others again when it needs them.
+
+To keep the assistant from picking a skill by itself, add `disable-model-invocation: true` to the frontmatter of its `SKILL.md`. It no longer appears among the skills the assistant sees, nor in its searches or those of any other [MCP client](/using-appstrate/mcp-clients). You can still pin it or name it with `/`, and an agent that declares it still uses it.
 
 ## Who can see and use a skill
 

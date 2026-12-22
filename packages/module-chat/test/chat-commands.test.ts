@@ -218,6 +218,19 @@ describe("GET /api/orgs/:orgId/chat/commands", () => {
     expect(seen.spaceIds).toEqual([["spc_b"]]);
   });
 
+  it("offers a skill flagged `disable-model-invocation`: the flag keeps the model from it, not the user", async () => {
+    const flagged = {
+      ...skill("spc_a", "tone"),
+      frontmatter: { "disable-model-invocation": true },
+    };
+    const app = appFor(
+      [withPerms(spaceA, "skills:read")],
+      mcp(newSeen(), { skills: [flagged], prompts: [] }),
+    );
+    const body = chatCommandsSchema.parse(await (await get(app)).json());
+    expect(body.skills.map((skill) => skill.id)).toEqual(["@acme/tone"]);
+  });
+
   it("refuses a space the caller cannot act in, or does not reach, with a 400 naming it", async () => {
     const seen = newSeen();
     const app = appFor([spaceA, viewer], mcp(seen));

@@ -8,7 +8,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import type { SkillEntry } from "@appstrate/core/skill-uri";
+import { SKILL_DEFINITION_META_KEY, type SkillEntry } from "@appstrate/core/skill-uri";
 import { deriveMcpSurface, type Dispatch } from "../../../../src/modules/mcp/tools.ts";
 import { registerTestPlatformApp } from "../../../helpers/platform-app.ts";
 import { noExtra, parseResult, toolsFor } from "./helpers.ts";
@@ -51,6 +51,8 @@ function makeTools(
     readOnlySpaces = [],
     emptySpaces = [],
     agentActive = true,
+    published = [TONE, ELSEWHERE],
+    drafts = [],
   }: {
     agentsStatus?: number;
     /** Org-wide: spaces whose agents route refuses. */
@@ -62,6 +64,9 @@ function makeTools(
     emptySpaces?: string[];
     /** The `active` the agent detail answers. */
     agentActive?: boolean;
+    /** The skills the reader lists: the published ones, and the drafts. */
+    published?: SkillEntry[];
+    drafts?: SkillEntry[];
   } = {},
 ) {
   const requests: string[] = [];
@@ -133,11 +138,11 @@ function makeTools(
     actor: { type: "user", id: "user_1" },
     scope: { orgId: "org_1", spaceId: SPACE },
     skills: {
-      list: async (_definition, spaceIds) =>
-        [TONE, ELSEWHERE].filter(
+      list: async (definition, spaceIds) =>
+        (definition === "draft" ? drafts : published).filter(
           (entry) => !spaceIds || spaceIds.some((id) => entry.uri.startsWith(`skill://${id}/`)),
         ),
-      entry: async (uri) => [TONE, ELSEWHERE].find((entry) => entry.uri === uri) ?? null,
+      entry: async (uri) => [...published, ...drafts].find((entry) => entry.uri === uri) ?? null,
       read: async () => {
         throw new Error("not read here");
       },
@@ -149,8 +154,8 @@ function makeTools(
     followRunTranscript: () => () => {},
   });
   const byName = new Map(tools.map((t) => [t.descriptor.name, t]));
-  const call = async (name: string, args: Record<string, unknown>) =>
-    parseResult(await byName.get(name)!.handler(args, noExtra));
+  const call = async (name: string, args: Record<string, unknown>, extra = noExtra) =>
+    parseResult(await byName.get(name)!.handler(args, extra));
   return { byName, call, requests };
 }
 
@@ -188,6 +193,37 @@ describe("search over agents and skills", () => {
           description: "Sets the tone of a reply.",
         },
       ],
+    });
+  });
+
+  it("leaves out a skill flagged `disable-model-invocation`, judged on the definition searched, and still describes it", async () => {
+    const flagged = (entry: SkillEntry): SkillEntry => ({
+      ...entry,
+      frontmatter: { ...entry.frontmatter, "disable-model-invocation": true },
+    });
+    const draftOf = (entry: SkillEntry): SkillEntry => ({
+      ...entry,
+      uri: entry.uri.replace(/^(skill:\/\/[^/]+\/[^/]+\/[^/]+)/, "$1@draft"),
+    });
+    const newly = skillEntry("acme", "newly", "Flagged in its draft only.");
+    const freed = skillEntry("acme", "freed", "Flagged in its published version only.");
+    const { call } = makeTools(READER, {
+      published: [TONE, newly, flagged(freed)],
+      drafts: [flagged(draftOf(newly)), draftOf(freed)],
+    });
+    const search = async (extra?: typeof noExtra) => {
+      const { skills } = (await call("search", { kinds: ["skill"] }, extra)) as {
+        skills: { total: number; items: { id: string }[] };
+      };
+      expect(skills.total).toBe(skills.items.length);
+      return skills.items.map((item) => item.id).sort();
+    };
+    expect(await search()).toEqual([newly.uri, TONE.uri]);
+    const onDrafts = { ...noExtra, _meta: { [SKILL_DEFINITION_META_KEY]: "draft" } };
+    expect(await search(onDrafts)).toEqual([draftOf(freed).uri, TONE.uri]);
+    expect(await call("describe", { kind: "skill", id: freed.uri })).toMatchObject({
+      id: freed.uri,
+      frontmatter: { "disable-model-invocation": true },
     });
   });
 
@@ -300,7 +336,16 @@ describe("describe of an agent or a skill", () => {
     });
     expect(
       await call("describe", { kind: "skill", id: "skill://spc_1/acme/gone/gone/SKILL.md" }),
-    ).toMatchObject({ code: "not_found", arguments: ["id"] });
+    ).toMatchObject({
+      code: "not_found",
+      arguments: ["id"],
+      error: expect.stringContaining('`search` with `kinds: ["skill"]`'),
+    });
+    // Not even the form of one: the form is named.
+    expect(await call("describe", { kind: "skill", id: "skill://acme/tone" })).toMatchObject({
+      code: "not_found",
+      error: expect.stringContaining("`skill://<space id>/<scope>/<package>/<name>/SKILL.md`"),
+    });
   });
 
   it("names what is missing", async () => {

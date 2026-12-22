@@ -135,11 +135,12 @@ export interface AppstrateMcpClient {
   /**
    * The output is validated against the tool's definition from this session's last listing; a
    * modern call made before any listing is validated and mirrored only through the SDK's own
-   * recovery.
+   * recovery. `meta` is sent as the request's `_meta`.
    */
   callTool(
     args: { name: string; arguments?: Record<string, unknown> },
     options?: {
+      meta?: Record<string, unknown>;
       signal?: AbortSignal;
       timeoutMs?: number;
       /** Requests progress; `timeoutMs` then restarts on each notification. */
@@ -618,7 +619,7 @@ export function wrapClient(
     throw new Error(`tools/list did not end within ${MAX_TOOL_PAGES} pages`);
   };
   const callTool = async (
-    args: { name: string; arguments?: Record<string, unknown> },
+    args: { name: string; arguments?: Record<string, unknown>; _meta?: Record<string, unknown> },
     options: SessionRequestOptions,
   ): Promise<CallToolResult> => {
     const send = (definition: AppstrateTool | undefined) =>
@@ -706,8 +707,9 @@ export function wrapClient(
       live();
       return listToolsPage(options?.cursor, signalOption(options?.signal));
     },
-    async callTool(args, options) {
+    async callTool({ name, arguments: input }, options) {
       live();
+      const args = { name, arguments: input, ...(options?.meta ? { _meta: options.meta } : {}) };
       const timeout = options?.timeoutMs ?? defaultTimeoutMs;
       const timeoutOption = timeout ? { timeout } : {};
       if (!options?.onProgress) {

@@ -52,7 +52,7 @@ export const MODEL_PRESET_ID = "model_chat_handler_test";
 export const TEST_REQUEST_ID = "req_chat_handler_test";
 
 /** One scripted openai-completions model row, in the list envelope `/api/models` returns. */
-export function modelsResponse(apiShape = "openai-completions"): Response {
+export function modelsResponse(apiShape = "openai-completions", contextWindow?: number): Response {
   return Response.json({
     object: "list",
     hasMore: false,
@@ -61,6 +61,7 @@ export function modelsResponse(apiShape = "openai-completions"): Response {
         id: MODEL_PRESET_ID,
         modelId: "gpt-4o-mini",
         apiShape,
+        ...(contextWindow ? { contextWindow } : {}),
         enabled: true,
         is_default: true,
         generation: {

@@ -339,6 +339,34 @@ describe("wrapClient — progress", () => {
     }
   });
 
+  it("sends `meta` as the request's `_meta`, beside the progress token", async () => {
+    const seen: Array<Record<string, unknown> | undefined> = [];
+    const pair = await createInProcessPair([
+      {
+        descriptor: { name: "seen", inputSchema: { type: "object" } },
+        handler: async (args, extra) => {
+          seen.push(extra._meta);
+          return { content: [{ type: "text", text: JSON.stringify(args) }] };
+        },
+      },
+    ]);
+    const wrapped = wrapClient(pair.client, { close: () => Promise.resolve() }, TIMEOUT_MS);
+    try {
+      const call = { name: "seen", arguments: { a: 1 } };
+      const res = await wrapped.callTool(call, {
+        meta: { "dev.example/key": "v" },
+        onProgress: () => {},
+      });
+      expect(res.content).toEqual([{ type: "text", text: '{"a":1}' }]);
+      expect(seen[0]).toMatchObject({ "dev.example/key": "v" });
+      expect(seen[0]?.progressToken).toBeDefined();
+      await wrapped.callTool(call);
+      expect(seen[1]?.["dev.example/key"]).toBeUndefined();
+    } finally {
+      await pair.close();
+    }
+  });
+
   it("without onProgress: sends no token and keeps the timeout a hard cap", async () => {
     const seen: { token?: unknown } = {};
     const pair = await createInProcessPair([reportingTool(seen)]);

@@ -21,6 +21,7 @@ import type { TranscriptEntry, TranscriptEntryBody } from "@appstrate/core/trans
 
 import { ACTIVE_SPACES_META_KEY, OPERATION_SPACES_META_KEY } from "@appstrate/core/mcp-spaces";
 import { TOOL_PRESENTATION_META_KEY } from "@appstrate/core/mcp-presentation";
+import { SKILL_DEFINITION_META_KEY } from "@appstrate/core/skill-uri";
 import { platformMcpUrl } from "../src/platform-mcp.ts";
 import { buildPlatformMcpTools, type TurnSpaces } from "../src/pi-chat/mcp-tools.ts";
 import { openTurnLargeResults } from "../src/pi-chat/large-results.ts";
@@ -65,6 +66,8 @@ const PLATFORM_REFUSAL = { code: "not_found", error: "File not found" };
 
 interface RegisteredTool {
   name: string;
+  description?: string;
+  parameters?: unknown;
   execute: (
     toolCallId: string,
     params: unknown,
@@ -250,6 +253,7 @@ async function tools(
   transport: ReturnType<typeof transcript>,
   failingTouch?: string,
   scope: Partial<Pick<TurnSpaces, "originSpaceId" | "spaces">> = {},
+  skillDrafts?: boolean,
 ) {
   const built = await buildPlatformMcpTools({
     largeResults: openTurnLargeResults({ orgId: "org_test", userId: "user_test" }),
@@ -260,6 +264,7 @@ async function tools(
     signal: new AbortController().signal,
     turnBudget: { deadlineAt: Date.now() + 10 * 60_000, stepCount: () => 0, turn: TURN },
     fetch: transport.fetch,
+    ...(skillDrafts !== undefined ? { skillDrafts } : {}),
   });
   const registered: RegisteredTool[] = [];
   const pi = {
@@ -321,6 +326,55 @@ describe("a forwarded tool", () => {
     } finally {
       await built.close();
     }
+  });
+
+  /** What the request of each call of the turn names as the definition of the skills. */
+  const definitions = async (skillDrafts: boolean, args: Record<string, unknown> = {}) => {
+    const transport = transcript();
+    const { built, tool } = await tools(transport, undefined, {}, skillDrafts);
+    try {
+      const result = await tool("search").execute("call_1", { query: "tone", ...args });
+      await tool("invoke_operation").execute("call_2", {
+        operation_id: "listSkills",
+        space_id: "spc_alpha",
+      });
+      await tool("read").execute("call_3", {
+        uri: "skill://spc_alpha/acme/tone/tone/SKILL.md",
+        space_id: "spc_alpha",
+      });
+      return {
+        result,
+        search: tool("search"),
+        sent: (transport.toolCalls as Array<{ name: string; _meta?: Record<string, unknown> }>).map(
+          ({ name, _meta }) => [name, _meta?.[SKILL_DEFINITION_META_KEY]],
+        ),
+      };
+    } finally {
+      await built.close();
+    }
+  };
+
+  it("asks `search`, and no other tool, for the drafts of a turn that works on them", async () => {
+    const drafts = await definitions(true);
+    expect(drafts.sent).toEqual([
+      ["search", "draft"],
+      ["invoke_operation", undefined],
+      ["read", undefined],
+    ]);
+    // Nothing the model reads names it.
+    const { name, description, parameters } = drafts.search;
+    expect(JSON.stringify([name, description, parameters, drafts.result])).not.toContain(
+      SKILL_DEFINITION_META_KEY,
+    );
+  });
+
+  it("asks for no draft on any other turn, whatever the model passes", async () => {
+    const forged = { _meta: { [SKILL_DEFINITION_META_KEY]: "draft" } };
+    expect((await definitions(false, forged)).sent).toEqual([
+      ["search", undefined],
+      ["invoke_operation", undefined],
+      ["read", undefined],
+    ]);
   });
 
   const remote = (meta: Record<string, unknown>, isError = false) => ({
