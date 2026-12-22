@@ -64,6 +64,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Dashboard
 
 - In a transcript (the chat and a run's Journal), an activity made of reasoning alone, with no tool call, opens on its text in one click: the line under it that repeated its label, with a second disclosure, is gone.
+- A call's detail (the chat and a run's Journal) shows every text block of the result. The HTTP status line of an `api_call` was hidden when the response body was JSON.
 - Stopping a chat turn works whichever replica receives the request. With several replicas, a stop that reached another one than the turn's did nothing.
 - The announcement of a run that finished after its turn is worded in the reader's language.
 - A package's version history no longer has a status column and filter: every version listed is published.
