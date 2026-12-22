@@ -3,8 +3,7 @@
 
 /**
  * The child runs a loop launched (`start_run`). One is open from before its launch until the model
- * is told of its end: steered in while the loop works, by a wake-up turn once it settled. The run
- * does not end while one is open.
+ * is told of its end; the run does not end while one is.
  */
 
 import { transcriptStep } from "@appstrate/afps-runtime/events";
@@ -29,7 +28,7 @@ export interface OpenRun {
 export interface ChildRunPort {
   onEnd(listener: () => void): () => void;
   ends(): ChildRunEnd[];
-  /** The model received these ends: their runs are open no more. */
+  /** The model received these ends: their runs are closed. */
   told(ends: readonly ChildRunEnd[]): void;
   /** The children launching, running, or ended and not told, and every deeper descendant alive. */
   open(): Promise<OpenRun[]>;
@@ -45,7 +44,6 @@ export interface NoticeSession {
   subscribe(listener: (event: unknown) => void): unknown;
 }
 
-/** `open`: the runs left once `ends` are told. */
 export function childRunNoticeText(
   ends: readonly ChildRunEnd[],
   open: number,
@@ -57,8 +55,8 @@ export function childRunNoticeText(
       : `${ends.length} child runs you launched with \`start_run\` ended. Their results, as \`start_run\` returns them, `;
   const tail =
     open === 0
-      ? "No run you launched is still running. Finish the task now: deliver the result with your " +
-        "tools (call `output` if you have it). This run ends when you end your turn without " +
+      ? "No run you launched is still running. Finish the task now: deliver the result as your " +
+        "instructions say (call `output` if you have it). This run ends when you end your turn without " +
         "launching another run."
       : `${open} other run${open === 1 ? "" : "s"} launched from this run ${open === 1 ? "is" : "are"} ` +
         "still running, or ended with a result you have not received yet. With nothing else to do, " +
@@ -127,7 +125,6 @@ export interface ChildRunNotices {
     prompt: (text: string) => Promise<unknown>;
     signal: AbortSignal | undefined;
     stop: () => boolean;
-    /** The time left, in words. */
     time?: () => string | undefined;
   }): Promise<void>;
   dispose(): void;
@@ -176,7 +173,6 @@ export function createChildRunNotices({ port, session, emitStep }: NoticeOptions
     });
   });
 
-  /** The loop settled before Pi delivered these. */
   const reclaim = async (): Promise<void> => {
     if (session.getSteeringMessages().some((text) => steered.has(text))) {
       const { steering } = session.clearQueue();

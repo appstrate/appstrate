@@ -7,9 +7,8 @@
  * Two modes. `refuse`: a full gate answers `null` at once, for a caller that turns it into a
  * refusal its client backs off from. `queue`: a full gate makes the caller wait, first come first
  * served, until a slot frees or the caller's signal aborts. A released slot passes straight to the
- * oldest waiter, so a caller arriving later never overtakes the queue — except a `priority` one,
- * which waits ahead of every other kind (first come first served among themselves): a caller
- * taking back a slot it gave up while it waited on work the queue itself needed to run.
+ * oldest waiter, so a caller arriving later never overtakes the queue, except a `priority` one:
+ * a caller taking back a slot it gave up so that the queue could run the work it waited for.
  *
  * `highWaterMark` (the most slots the gate ever held at once) is the sizing signal: a gate that
  * never passed 2 and one pinned at its cap look identical from the cap alone. Both it and the

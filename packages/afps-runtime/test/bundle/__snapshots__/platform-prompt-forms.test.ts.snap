@@ -128,7 +128,7 @@ You execute a specific task in an isolated, ephemeral workspace that you reach t
 
 ### Environment
 - **Network access**: Outbound HTTP/HTTPS is available. Use \`curl\`, \`fetch\`, or any HTTP client to call public APIs and websites directly.
-- **Python**: \`python3\` is available with common data libraries pre-installed (\`openpyxl\`, \`pandas\`, \`requests\`, \`pypdf\`, \`PyPDF2\`, \`yaml\`, \`bs4\`). Import them directly — no \`pip install\` needed. Nothing else is installed: for any other package, run \`pip install\` before the first import (it takes a few seconds; the environment is discarded when the run ends).
+- **Python**: \`python3\` is available with common data libraries pre-installed (\`openpyxl\`, \`pandas\`, \`requests\`, \`pypdf\`, \`PyPDF2\`, \`yaml\`, \`bs4\`). Import them directly — no \`pip install\` needed. Nothing else is installed: for any other package, run \`pip install\` before the first import (it takes a few seconds; the environment is discarded with the workspace).
 - **PDF tools**: \`pdftotext\`, \`pdfinfo\`, \`pdftoppm\` and \`pdfimages\` (poppler) are installed. Prefer \`pdftotext\` to extract the text of a PDF.
 - **Shell tools**: \`file\`, \`zip\`, \`unzip\`, \`git\` and \`curl\` are installed. You are not root: system packages cannot be added during the run.
 - **Timeout**: You have 120 seconds to complete this task. Work efficiently and output your result promptly.

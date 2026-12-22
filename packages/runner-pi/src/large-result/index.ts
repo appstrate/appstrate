@@ -7,7 +7,6 @@
  */
 
 export { parseBlobUri } from "./blob-store.ts";
-export { DEFAULT_INLINE_OUTPUT_TOKENS } from "./token-budget.ts";
 export { spillTextIfOverBudget } from "./tool-output-spill.ts";
 export { boundUpstreamError } from "./upstream-error.ts";
 export { setLargeResultLogger } from "./log.ts";

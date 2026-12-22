@@ -2,12 +2,12 @@
 
 import { describe, expect, it } from "bun:test";
 import {
-  DEFAULT_INLINE_OUTPUT_TOKENS,
   createLargeResultStore,
   parseBlobUri,
   spillTextIfOverBudget,
   type LargeResultOwner,
 } from "../../src/large-result/index.ts";
+import { INLINE_CAP_TOKENS } from "../../src/large-result/token-budget.ts";
 
 const run: LargeResultOwner = { orgId: "org_a", spaceId: "spc_a", kind: "run", id: "run_1" };
 const bytes = (n: number) => new Uint8Array(n);
@@ -19,7 +19,7 @@ describe("createLargeResultStore", () => {
     const small = "short answer";
     expect(spillTextIfOverBudget(small, scope, { mimeType: "text/plain" })).toBeNull();
 
-    const large = "z".repeat(DEFAULT_INLINE_OUTPUT_TOKENS * 4);
+    const large = "z".repeat(INLINE_CAP_TOKENS * 4);
     const link = spillTextIfOverBudget(large, scope, {
       mimeType: "application/json",
       source: "@acme/api",
@@ -119,7 +119,7 @@ describe("createLargeResultStore", () => {
 
   it("cuts the text to the inline cap when the store refuses the spill", () => {
     const store = createLargeResultStore({ maxBytesPerOwner: 100, maxTotalBytes: 100 });
-    const large = "q".repeat(DEFAULT_INLINE_OUTPUT_TOKENS * 4);
+    const large = "q".repeat(INLINE_CAP_TOKENS * 4);
     const replacement = spillTextIfOverBudget(large, store.open(run), { mimeType: "text/plain" });
     expect(replacement?.type).toBe("text");
     expect((replacement as { text: string }).text).toContain("spill unavailable: blob store full");

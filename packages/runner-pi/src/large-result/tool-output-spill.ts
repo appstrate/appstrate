@@ -3,16 +3,19 @@
 
 /**
  * The one inline-vs-spill decision for text tool output, shared by every
- * tool result of a loop (`largeResultFinisher`), whichever source answered it.
- * All of one loop's draw on the same {@link TokenBudget} and {@link BlobStore},
- * so a call of one source tightens the inline threshold of the others.
+ * tool result of a loop, whichever source answered it.
  */
 
 import { getErrorMessage } from "@appstrate/core/errors";
 import type { CallToolResult } from "@appstrate/mcp-transport";
 import type { BlobStore } from "./blob-store.ts";
 import { logger } from "./log.ts";
-import type { TokenBudget } from "./token-budget.ts";
+import {
+  estimateTokens,
+  INLINE_CAP_CHARS,
+  INLINE_CAP_TOKENS,
+  type TokenBudget,
+} from "./token-budget.ts";
 
 /** Run-scoped deps of the spill decision. */
 export interface ToolOutputBudgetDeps {
@@ -49,19 +52,18 @@ export function spillTextIfOverBudget(
   meta: { mimeType: string; source?: string },
 ): ResourceLinkBlock | TextContent | null {
   const { tokenBudget, blobStore } = deps;
-  const estimatedTokens = tokenBudget.estimate(text);
-  // Atomic decide + record: an interleaved concurrent call cannot observe a stale `consumed`.
-  const decision = tokenBudget.tryReserve(estimatedTokens);
+  const estimatedTokens = estimateTokens(text);
+  const inline = tokenBudget.tryReserve(estimatedTokens);
   logger.debug("token-budget decision", {
-    decision: decision.decision,
-    reason: decision.reason,
+    decision: inline ? "inline" : "spill",
     estimatedTokens,
-    consumedTokens: decision.consumedTokens,
+    consumedTokens: tokenBudget.consumedTokens(),
+    ceilingTokens: tokenBudget.ceilingTokens,
   });
-  if (decision.decision === "inline") return null;
-  // A spent run budget must not turn "Clicked" into a pointer longer than itself.
-  if (estimatedTokens <= Math.min(ALWAYS_INLINE_TOKENS, tokenBudget.inlineCapTokens)) {
-    if (estimatedTokens > 0) tokenBudget.record(estimatedTokens);
+  if (inline) return null;
+  // A spent budget must not turn "Clicked" into a pointer longer than itself.
+  if (estimatedTokens <= ALWAYS_INLINE_TOKENS) {
+    tokenBudget.record(estimatedTokens);
     return null;
   }
 
@@ -72,7 +74,8 @@ export function spillTextIfOverBudget(
       ...(meta.source !== undefined ? { source: meta.source } : {}),
     });
   } catch (err) {
-    const cut = fitToInlineCap(text, tokenBudget, "spill unavailable: blob store full");
+    const cut = cutToInlineCap(text, "spill unavailable: blob store full");
+    tokenBudget.record(estimateTokens(cut));
     logger.warn("token-budget: blob store full, cut to inline cap", {
       source: meta.source,
       estimatedTokens,
@@ -95,37 +98,16 @@ export function spillTextIfOverBudget(
   };
 }
 
-/**
- * `text` when it fits the inline cap, else its head and tail around a
- * marker naming how much was cut and why, the whole sized to the cap.
- * Records the tokens of what it returns: that is what reaches the model.
- */
-export function fitToInlineCap(text: string, tokenBudget: TokenBudget, reason: string): string {
-  const delivered = cutToInlineCap(text, tokenBudget, reason);
-  const deliveredTokens = tokenBudget.estimate(delivered);
-  if (deliveredTokens > 0) tokenBudget.record(deliveredTokens);
-  return delivered;
-}
-
-function cutToInlineCap(text: string, tokenBudget: TokenBudget, reason: string): string {
-  const cap = tokenBudget.inlineCapTokens;
-  const estimated = tokenBudget.estimate(text);
-  if (estimated <= cap) return text;
+/** `text` when it fits the inline cap, else its head and tail around a marker, sized to the cap. */
+export function cutToInlineCap(text: string, reason: string): string {
+  if (estimateTokens(text) <= INLINE_CAP_TOKENS) return text;
   const marker = (removed: number) =>
     `\n\n[… output cut: ${removed} characters removed (${reason}) …]\n\n`;
   // Sized with the widest count it can carry, so the real marker is never larger.
-  const endsBudget = cap - tokenBudget.estimate(marker(text.length));
-  // A cap below the marker's own cost delivers the marker alone: it overshoots by at most itself.
-  if (endsBudget <= 0) return marker(text.length).trim();
-  let half = Math.floor((text.length * endsBudget) / estimated / 2);
-  for (;;) {
-    const head = text.slice(0, headBoundary(text, half));
-    const tail = text.slice(tailBoundary(text, text.length - half));
-    const cut = `${head}${marker(text.length - head.length - tail.length)}${tail}`;
-    // The share-of-characters sizing is exact for the default estimator; a custom one may need a shrink.
-    if (tokenBudget.estimate(cut) <= cap || half === 0) return cut;
-    half = Math.floor(half * 0.9);
-  }
+  const half = Math.floor((INLINE_CAP_CHARS - marker(text.length).length) / 2);
+  const head = text.slice(0, headBoundary(text, half));
+  const tail = text.slice(tailBoundary(text, text.length - half));
+  return `${head}${marker(text.length - head.length - tail.length)}${tail}`;
 }
 
 /** Never ends the head on the high half of a surrogate pair. */
@@ -218,7 +200,8 @@ function truncateErrorResult(
   joined: string,
   tokenBudget: TokenBudget,
 ): CallToolResult {
-  const delivered = fitToInlineCap(joined, tokenBudget, "error output over the inline cap");
+  const delivered = cutToInlineCap(joined, "error output over the inline cap");
+  tokenBudget.record(estimateTokens(delivered));
   return delivered === joined
     ? result
     : replaceTextBlocks(result, { type: "text", text: delivered });

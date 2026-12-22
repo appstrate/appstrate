@@ -164,14 +164,10 @@ export function filePublishedStep(file: PublishedFile): TranscriptStepEntry {
   });
 }
 
-/** Largest `content` `publish_file` takes, counted in UTF-8 bytes: binary content needs code. */
+/** Largest `content` `publish_file` takes, in UTF-8 bytes. */
 export const PUBLISH_FILE_CONTENT_MAX_BYTES = 1024 * 1024;
 
-/**
- * Stores a file of the run on the platform and returns its durable metadata. Injected into
- * {@link buildPublishFileExtension} by the host. `signal` is the tool call's: once it aborts,
- * the upload stops reading and storing.
- */
+/** Stores a file of the run on the platform. Once `signal` aborts, it stops reading and storing. */
 export interface FileUploader {
   /** Text the model wrote, stored under `name`, which gives its media type. */
   content(text: string, name: string, signal?: AbortSignal): Promise<PublishedFile>;
@@ -186,11 +182,8 @@ const NAME_DESCRIPTION =
   "`analyse-concurrents-restaurants-lyon.md`).";
 
 /**
- * Build the `publish_file` Pi extension around an injected {@link FileUploader}: the call
- * stores the file, then records its `file_published` step. The source is `content` + `name`,
- * or, when the uploader reads a workspace, a workspace `path`: exactly one of the two, which
- * the declared schema cannot state to every provider, so the call checks it. A refused or
- * failed upload (cap, quota, HTTP) refuses the call with a message the agent can react to.
+ * The `publish_file` tool. Its source is `content` + `name` or a workspace `path`, exactly one:
+ * no schema states that to every provider, so the call checks it.
  */
 export function buildPublishFileExtension(uploader: FileUploader, emit: Emit): ExtensionFactory {
   const readsWorkspace = uploader.path !== undefined;

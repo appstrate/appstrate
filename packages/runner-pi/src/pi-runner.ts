@@ -883,8 +883,6 @@ export class PiRunner {
       });
       try {
         await prompt(task);
-        // Runs it launched may live: it waits for them, woken by each end, before anything ends
-        // the run. A run that failed or delivered its `output` waits no more.
         if (notices) {
           await abortRace.race(
             notices.settle({

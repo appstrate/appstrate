@@ -61,7 +61,7 @@ export interface ResourceSpillOptions {
    * directory of this machine it stands for.
    */
   workspace: string | WorkspacePort;
-  /** Prefix of `resources/`: the run's placement root (`placeRunFiles`); empty when omitted. */
+  /** Prefix of `resources/`: the run's placement root (`placeRunFiles`). */
   root?: string;
   /** Tool call id — namespaces the spilled filename to avoid cross-call collisions. */
   toolCallId: string;
@@ -70,9 +70,8 @@ export interface ResourceSpillOptions {
   /** Run id stamped on the emitted event. */
   runId: string;
   /**
-   * Reads the bytes behind a `resource_link` block (URI only): each link it
-   * resolves is spilled to a file just like an embedded resource, so the agent
-   * can grep / head / tail / read-with-offset it. A link it rejects stays a link.
+   * Reads the bytes behind a `resource_link` block, spilled like an embedded
+   * resource. A link it rejects stays a link.
    */
   readResource: (uri: string) => Promise<{
     contents: Array<{ uri: string; mimeType?: string; text?: string; blob?: string }>;
@@ -351,9 +350,8 @@ function decodeUriComponentSafe(s: string): string {
 /**
  * Append a mime-derived extension when the basename has none, so the agent's
  * `jq` / `grep` / editor tooling recognises the file type. Blob URIs like
- * `appstrate://tool-output/{runId}/{ulid}` have an extensionless ULID
- * tail, so without this an `application/json` response would land as a bare
- * `<ulid>` file.
+ * `appstrate://tool-output/{ownerId}/{uuid}` have no extension, so without
+ * this an `application/json` response would land as a bare `<uuid>` file.
  */
 function ensureExtension(name: string, mimeType?: string): string {
   if (/\.[A-Za-z0-9]{1,8}$/.test(name)) return name;

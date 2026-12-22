@@ -47,32 +47,21 @@ type ResourceRenderer = (
   signal?: AbortSignal,
 ) => Promise<ToolExecuteResult>;
 
-/**
- * What the tool reads, in three modes: `resolve` alone (text, by range and by pattern), `render`
- * alone (a whole read, no range), or both: `resolve` first, and `render` for a URI it does not
- * serve, which is read whole (a range or a pattern on it is refused).
- */
-export type ReadResourceToolOptions =
+export type ReadResourceToolOptions = {
+  /** What this loop's sources serve, and only that: the model reads no other URI. */
+  description: string;
+  uriDescription?: string;
+  resolve: ResourceResolver;
+} & (
   | {
-      /** What the loop's resolver serves, and only that: the model reads no other URI. */
-      description: string;
-      uriDescription?: string;
-      /** Text sources, served by range and by pattern. */
-      resolve: ResourceResolver;
-      /** Whether the loop has a workspace, whose files its other tools read: told on an unknown URI. */
+      /** Told on an unknown URI. */
       hasWorkspace: boolean;
     }
   | {
-      description: string;
-      uriDescription: string;
+      /** Reads whole a URI `resolve` does not serve: a range or a pattern on it is refused. */
       render: ResourceRenderer;
     }
-  | {
-      description: string;
-      uriDescription: string;
-      resolve: ResourceResolver;
-      render: ResourceRenderer;
-    };
+);
 
 const notServed = (uri: string, hasWorkspace: boolean): string =>
   `Resource not found: ${uri}. ${READ_RESOURCE_TOOL} reads only a URI you were given, copied ` +
@@ -82,7 +71,6 @@ const notServed = (uri: string, hasWorkspace: boolean): string =>
     : "You have no workspace: there is no file here to read another way.");
 
 export function readResourceToolFactory(options: ReadResourceToolOptions): ExtensionFactory {
-  const chunked = "resolve" in options;
   return (pi: ExtensionAPI) => {
     pi.registerTool({
       name: READ_RESOURCE_TOOL,
@@ -95,7 +83,7 @@ export function readResourceToolFactory(options: ReadResourceToolOptions): Exten
             type: "string",
             description: options.uriDescription ?? "The resource URI, verbatim as it was given.",
           },
-          ...(chunked && CHUNK_REQUEST_PROPERTIES),
+          ...CHUNK_REQUEST_PROPERTIES,
         },
         required: ["uri"],
         additionalProperties: false,
@@ -106,7 +94,6 @@ export function readResourceToolFactory(options: ReadResourceToolOptions): Exten
         if (typeof uri !== "string" || uri === "") {
           throw new Error("`uri` must be a non-empty string");
         }
-        if (!("resolve" in options)) return options.render(uri, toolCallId, signal);
         const request = parseChunkRequest(args);
         const source = await options.resolve(uri, signal);
         if (!source) {
@@ -142,7 +129,6 @@ export type LargeResultFinish = (
 /** The workspace a loop reaches through a port, as {@link largeResultFinisher} writes to it. */
 interface FinisherWorkspace {
   port: WorkspacePort;
-  /** Prefix of `resources/`: the run's placement root (`placeRunFiles`). */
   root?: string;
   runId: string;
 }

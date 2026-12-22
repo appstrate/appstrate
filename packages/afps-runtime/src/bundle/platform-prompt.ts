@@ -170,9 +170,8 @@ export interface PlatformPromptOptions {
   resourceReadTool?: string;
 
   /**
-   * The loop runs in a host process, where no runner announces the skills: the prompt lists them.
-   * Its workspace is a sandbox it reaches through its tools, or it has none. Absent: the run
-   * executes on the user's machine (`appstrate run`), and the prompt says so.
+   * The loop runs in a host process: its workspace is a sandbox it reaches through its tools, or
+   * it has none. Absent: the run executes on the user's machine (`appstrate run`).
    */
   hosted?: {
     workspace: HostedWorkspace;
@@ -225,8 +224,11 @@ export interface PlatformPrompt {
 function renderEnding(
   opts: Pick<PlatformPromptOptions, "outputSchema" | "launchedByRun" | "launchesRuns">,
 ): string {
+  const ends = opts.launchesRuns
+    ? "**A turn without a tool call ends the run once no run you launched is still running.**"
+    : "**A turn without a tool call ends the run.**";
   const last = opts.outputSchema
-    ? `Before that, ${opts.launchesRuns ? "once no run you launched is still running, " : ""}` +
+    ? (opts.launchesRuns ? "Once none is left, and before you end your turn, " : "Before that, ") +
       'deliver the result with `output`, as "Output Format" below says.'
     : opts.launchedByRun
       ? "Once the work is done, end your turn with your result as text and no tool call: this run " +
@@ -240,7 +242,35 @@ function renderEnding(
       "then brings you that run's result, and this run ends with your turn once none is left. " +
       "Never call a tool to wait, or to say that you are waiting or finished."
     : "Never call a tool to say that you are finished.";
-  return `**A turn without a tool call ends the run.** ${last} ${waiting}`;
+  return `${ends} ${last} ${waiting}`;
+}
+
+/** Who reads what the agent writes: the user its tool calls, a launching run the last message. */
+function renderAudience(
+  opts: Pick<PlatformPromptOptions, "outputSchema" | "launchedByRun">,
+): string[] {
+  if (opts.launchedByRun && !opts.outputSchema) {
+    return [
+      "**Your last message, and only that one, goes to the run that launched this one.** The user " +
+        "does not see anything you write as plain text — outside a tool call. The platform may " +
+        "retain it as a debug execution trace for run operators, but what you write before your " +
+        "last message is delivered to no one.\n",
+      "Every result, finding, question, or error that run needs MUST be in your last message. " +
+        "What the user must receive from this run itself, such as a file, goes through a tool that " +
+        "conveys it.\n",
+    ];
+  }
+  return [
+    "Anything you write as plain text — outside a tool call — is **never delivered to the user**. " +
+      "The platform may retain it as a debug execution trace for run operators, but it is not a result or user-facing message. " +
+      "The user does not see your prose, your reasoning, or any chat-style reply.\n",
+    "**The only way to communicate with the user is by calling a tool.** " +
+      "Every result, status update, intermediate finding, question, or error you want the user " +
+      "to receive MUST go through a tool that conveys it. If you would normally end a turn by " +
+      'writing a summary or "here are your results", call the appropriate tool instead. ' +
+      "If no available tool can carry a given piece of information, that information cannot reach " +
+      "the user — do not assume a final text message will be read.\n",
+  ];
 }
 
 export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPrompt {
@@ -293,31 +323,11 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
   };
 
   // --- Communication contract ---
-  // The platform parses ONLY the typed events your tools emit. Plain
-  // assistant text (prose, reasoning, chat-style replies) is never delivered
-  // to the user as a result — it is retained only as a debug execution trace.
-  // Weaker models
-  // default to "here are your results: …" free text, which silently
-  // reaches no one. State the invariant explicitly so every result,
-  // status update, question, or error is routed through a tool call.
-  // Kept tool-agnostic (no opt-in tool names) per the section
-  // contract — which tool to use is taught by each tool's MCP descriptor
-  // `description` (surfaced via `tools/list`), not the prompt.
+  // Weaker models default to "here are your results: …" free text, which no user reads: the
+  // section says who reads what. It names no tool that may be absent: each tool's description
+  // (`tools/list`) teaches its use.
   sections.push("### Communication");
-  sections.push(
-    "Anything you write as plain text — outside a tool call — is **never delivered to the user**. " +
-      "The platform may retain it as a debug execution trace for run operators, but it is not a result or user-facing message. " +
-      "The user does not see your prose, your reasoning, or any chat-style reply.\n",
-  );
-  sections.push(
-    "**The only way to communicate with the user is by calling a tool.** " +
-      "Every result, status update, intermediate finding, question, or error you want the user " +
-      "to receive MUST go through a tool that conveys it. If you would normally end a turn by " +
-      'writing a summary or "here are your results", call the appropriate tool instead. ' +
-      "If no available tool can carry a given piece of information, that information cannot reach " +
-      "the user — do not assume a final text message will be read.\n",
-  );
-  sections.push(`${renderEnding(opts)}\n`);
+  sections.push(...renderAudience(opts), `${renderEnding(opts)}\n`);
   // Batching. Measured on a reference run: 1.24 tool calls per turn,
   // 84 of 108 turns carrying exactly one, median turn latency 5.3s / p90
   // 24.1s — serialised independent calls, not model thinking, dominate the
@@ -338,11 +348,9 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
   // set, and the Communication contract above already states the only
   // platform invariant the model can't infer from `tools/list`. Skills are
   // not listed either: Pi announces them itself (`<available_skills>`, from
-  // each SKILL.md frontmatter), and a second list could only disagree. A
-  // hosted loop has no skills directory for Pi to read: it is the one
-  // case the prompt lists them.
+  // each SKILL.md frontmatter), and a second list could only disagree. Pi has
+  // no skills directory to read in a hosted loop: the prompt lists them there.
 
-  // --- Skills ---
   if (opts.hosted && opts.hosted.skills.length > 0) {
     renderSkills(sections, opts.hosted, readTool(), opts.sharedWorkspaceRoot);
   }
@@ -390,7 +398,6 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
     );
   }
 
-  // The run's own instant, in the task: in the system prompt it would void its cache on every run.
   if (opts.launchedAt) {
     taskSections.push("## Launch\n");
     taskSections.push(
@@ -654,7 +661,7 @@ function renderRemoteSandboxEnvironment(sections: string[], opts: PlatformPrompt
         (closed
           ? "Nothing else is installed, and nothing else can be."
           : "Nothing else is installed: for any other package, run `pip install` before the first import " +
-            "(it takes a few seconds; the environment is discarded when the run ends)."),
+            "(it takes a few seconds; the environment is discarded with the workspace)."),
     );
     sections.push(
       "- **PDF tools**: `pdftotext`, `pdfinfo`, `pdftoppm` and `pdfimages` (poppler) are installed. " +

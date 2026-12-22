@@ -111,20 +111,6 @@ describe("platform prompt without a sandbox", () => {
     expect(prompt).toContain("You have 120 seconds to complete this task.");
   });
 
-  it("publishes what the agent writes with `publish_file`", () => {
-    expect(prompt).toContain("## Deliverables");
-    expect(prompt).toContain("with the `publish_file` tool, passing its content.");
-  });
-
-  it("lists the skills and the integration doc by URI, read with the named tool", () => {
-    expect(prompt).toContain("<available_skills>");
-    expect(prompt).toContain("<name>report-style</name>");
-    expect(prompt).toContain("<description>How reports are written.</description>");
-    expect(prompt).toContain("<location>skill://@acme/report-style/SKILL.md</location>");
-    expect(prompt).toContain("<location>integration://@acme/docs/INTEGRATION.md</location>");
-    expect(prompt).toContain("with the `read_resource` tool");
-  });
-
   it("lists input files by their URI, and a binary one as not readable", () => {
     expect(prompt).toContain("read one with the `read_resource` tool, by its URI");
     expect(prompt).toContain("→ `appstrate://run-input/brief.txt`");

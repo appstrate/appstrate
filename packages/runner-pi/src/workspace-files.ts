@@ -4,9 +4,7 @@
 /**
  * The run's files in its workspace, whatever holds the workspace:
  *
- * - in: the bundle's skills (`.pi/skills/<id>/…`) and the run's input files
- *   (`files/<name>`), placed by {@link placeRunFiles} through a
- *   {@link WorkspacePort};
+ * - in: the bundle's skills and the run's input files ({@link placeRunFiles});
  * - out: the files under `outputs/`, published at the end of the run by
  *   {@link sweepOutputs} (one rule, two sources: a directory of this machine,
  *   a port for a sandbox), and the `publish_file`
@@ -35,7 +33,7 @@ const INPUT_FILES_DIR = "files";
  * Where the input file named `workspaceName` lands, workspace-relative, or
  * `null` for a name that is not one plain path segment: the platform
  * sanitises names to one segment, and a malformed manifest never writes
- * outside `files/`. `root` is the run's placement root ({@link placeRunFiles}).
+ * outside `files/`.
  */
 export function inputFilePath(workspaceName: string, root = ""): string | null {
   if (
@@ -192,7 +190,6 @@ type PortFileUploader = (
   signal?: AbortSignal,
 ) => Promise<PublishedFile>;
 
-/** What was published out of a workspace, as an uploader records it. */
 export interface PublishedIdentities {
   /** Server identities `${sha256}:${sanitizedName}`. */
   keys: Set<string>;
@@ -207,10 +204,7 @@ export interface SweepOutputsDeps {
   publishedKeys: Set<string>;
   /** Source identity → last published sha256, shared with the uploader. */
   publishedSourceHashes: Map<string, string>;
-  /**
-   * The same two records of the runs sharing the workspace: what one of them published is not
-   * published again, and does not count toward `maxFiles`.
-   */
+  /** What the runs sharing the workspace published: not published again, not in `maxFiles`. */
   sharers?: PublishedIdentities;
   /** Per-file ceiling; files above it are skipped with a warning (the server also caps). */
   maxFileBytes: number;

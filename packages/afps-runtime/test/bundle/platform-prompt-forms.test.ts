@@ -96,43 +96,77 @@ function render(
   );
 }
 
-const PUBLISH_RULE =
-  "Publish each file you write yourself for the user (a report, a summary, a data file) " +
-  "with the `publish_file` tool, passing its content.";
-
 describe("platform prompt forms", () => {
-  it("says how the run ends: its last message, `output` first, or its result to the run above", () => {
+  describe("the communication contract", () => {
     const outputSchema = { type: "object", properties: { n: { type: "number" } } };
-    const ends = "**A turn without a tool call ends the run.**";
-    const sentence = "everything the user needs went through a tool";
-    const output = "Before that, deliver the result with `output`";
-    const outputLast =
-      "Before that, once no run you launched is still running, deliver the result with `output`";
-    const result = "your last message is the result that run receives";
-    const waiting =
-      "end your turn with one short sentence and no tool call: that does not end this run, it is how you wait";
-    for (const [machine, said] of [
-      [{}, [sentence]],
-      [{ outputSchema }, [output]],
-      [{ launchedByRun: true }, [result]],
-      [{ launchedByRun: true, outputSchema }, [output]],
-      [{ launchesRuns: true }, [sentence, waiting]],
-      [{ launchesRuns: true, outputSchema }, [outputLast, waiting]],
-      [{ launchesRuns: true, launchedByRun: true }, [result, waiting]],
-    ] as const) {
-      const { systemPrompt } = render("none", machine);
-      expect(systemPrompt).toContain(ends);
-      expect(systemPrompt.match(/Never call a tool to [^.]*\./g)).toEqual([
-        "launchesRuns" in machine
-          ? "Never call a tool to wait, or to say that you are waiting or finished."
-          : "Never call a tool to say that you are finished.",
-      ]);
-      expect(
-        [sentence, output, outputLast, result, waiting].filter((text) =>
-          systemPrompt.includes(text),
-        ),
-      ).toEqual([...said]);
-    }
+    /** The section's paragraphs, before the one on batching: who reads what, then how the run ends. */
+    const communication = (machine: Parameters<typeof render>[1]) => {
+      const paragraphs = render("none", machine).systemPrompt.split("### Communication\n")[1]!;
+      const [read, must, ending] = paragraphs.split("\n\n");
+      return { contract: `${read}\n\n${must}`, ending };
+    };
+
+    it("tells a run launched by another one, with no output schema, that its last message is read", () => {
+      const { contract } = communication({ launchedByRun: true });
+      expect(contract).toBe(
+        "**Your last message, and only that one, goes to the run that launched this one.** The user " +
+          "does not see anything you write as plain text — outside a tool call. The platform may " +
+          "retain it as a debug execution trace for run operators, but what you write before your " +
+          "last message is delivered to no one.\n\n" +
+          "Every result, finding, question, or error that run needs MUST be in your last message. " +
+          "What the user must receive from this run itself, such as a file, goes through a tool that " +
+          "conveys it.",
+      );
+      expect(communication({ launchedByRun: true, launchesRuns: true }).contract).toBe(contract);
+    });
+
+    it("tells every other run that only its tools reach the user", () => {
+      const { contract } = communication({});
+      expect(contract).toContain("The only way to communicate with the user is by calling a tool.");
+      for (const machine of [
+        { outputSchema },
+        { launchesRuns: true },
+        { launchesRuns: true, outputSchema },
+        { launchedByRun: true, outputSchema },
+        { launchedByRun: true, launchesRuns: true, outputSchema },
+      ]) {
+        expect(communication(machine).contract).toBe(contract);
+      }
+    });
+
+    it("says how the run ends", () => {
+      const ends = "**A turn without a tool call ends the run.** ";
+      const endsOnceAlone =
+        "**A turn without a tool call ends the run once no run you launched is still running.** ";
+      const sentence =
+        "Once the work is done and everything the user needs went through a tool, end your turn " +
+        "with one short sentence and no tool call. ";
+      const result =
+        "Once the work is done, end your turn with your result as text and no tool call: this run " +
+        "was launched by another run, and your last message is the result that run receives. Put " +
+        "in it everything that run needs. ";
+      const finished = "Never call a tool to say that you are finished.";
+      const waiting =
+        "With nothing else to do while a run you launched is still running, end your turn with one " +
+        "short sentence and no tool call: that does not end this run, it is how you wait. A message " +
+        "then brings you that run's result, and this run ends with your turn once none is left. " +
+        "Never call a tool to wait, or to say that you are waiting or finished.";
+      const output = 'deliver the result with `output`, as "Output Format" below says. ';
+      for (const [machine, ending] of [
+        [{}, ends + sentence + finished],
+        [{ launchedByRun: true }, ends + result + finished],
+        [{ outputSchema }, `${ends}Before that, ${output}${finished}`],
+        [{ launchedByRun: true, outputSchema }, `${ends}Before that, ${output}${finished}`],
+        [{ launchesRuns: true }, endsOnceAlone + sentence + waiting],
+        [{ launchesRuns: true, launchedByRun: true }, endsOnceAlone + result + waiting],
+        [
+          { launchesRuns: true, outputSchema },
+          `${endsOnceAlone}Once none is left, and before you end your turn, ${output}${waiting}`,
+        ],
+      ] as const) {
+        expect(communication(machine).ending).toBe(ending);
+      }
+    });
   });
 
   it("the loop on the user's machine", () => {
@@ -145,19 +179,6 @@ describe("platform prompt forms", () => {
 
   it("the loop outside a sandbox's workspace", () => {
     expect(render("sandbox")).toMatchSnapshot();
-  });
-
-  it("every form reads integration docs by URI", () => {
-    for (const form of [undefined, "none", "sandbox"] as const) {
-      const { systemPrompt } = render(form);
-      expect(systemPrompt).toContain(
-        "<location>integration://@acme/docs/INTEGRATION.md</location>",
-      );
-      expect(systemPrompt).toContain(
-        "read it with the `read_resource` tool before your first call",
-      );
-      expect(systemPrompt).not.toContain(".pi/integrations");
-    }
   });
 
   it("the sandbox form reads skills by URI and runs their scripts from the workspace", () => {
@@ -199,37 +220,8 @@ describe("platform prompt forms", () => {
     }
   });
 
-  it("the form without a sandbox reads skills by URI and has no copy of them", () => {
-    const { systemPrompt } = render("none");
-    expect(systemPrompt).toContain("<location>skill://@acme/report-style/SKILL.md</location>");
-    expect(systemPrompt).not.toContain(".pi/skills");
-  });
-
   it("the loop in its own workspace lists no skill: the runner announces them", () => {
     expect(render().systemPrompt).not.toContain("<available_skills>");
-  });
-
-  describe("the deliverables rule", () => {
-    it("is one publishing rule, with `./outputs/` only where the run has a workspace", () => {
-      for (const form of [undefined, "none", "sandbox"] as const) {
-        const { systemPrompt } = render(form);
-        expect(systemPrompt).toContain("## Deliverables");
-        expect(systemPrompt).toContain(PUBLISH_RULE);
-        if (form === "none") expect(systemPrompt).not.toContain("outputs/");
-        else {
-          expect(systemPrompt).toContain(
-            "A file produced by code (a conversion, a chart, an archive), or one you build over " +
-              "several passes, goes under `./outputs/`",
-          );
-        }
-      }
-    });
-
-    it("is stated once: the disk bullet says nothing of deliverables", () => {
-      const { systemPrompt } = render("sandbox");
-      expect(systemPrompt).not.toContain("write user deliverables");
-      expect(systemPrompt.split("`./outputs/`").length).toBe(2);
-    });
   });
 
   describe("the launch instant", () => {

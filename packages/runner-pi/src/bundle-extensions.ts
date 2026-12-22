@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * prepareBundleForPi — takes a {@link Bundle} and materialises its skill
- * members on disk (`.pi/skills/`), but for {@link NOT_MATERIALISED}. An
- * integration's documents are read by URI, never from the workspace.
+ * prepareBundleForPi — materialises the skill members of a {@link Bundle} on disk (`.pi/skills/`).
  *
  * Tools are not registered here: the harness tools `output` and
  * `publish_file` are registered by `PiRunner`, the platform tools (`log`, `note`, …) are served
@@ -23,7 +21,6 @@ import type { Bundle, BundlePackage, PackageIdentity } from "@appstrate/afps-run
 import { PI_SKILLS_DIR, parsePackageIdentity } from "@appstrate/afps-runtime/bundle";
 
 export interface PrepareBundleOptions {
-  /** Agent workspace directory: each skill is written under `.pi/skills/<packageId>/` in it. */
   workspaceDir: string;
 }
 
@@ -32,10 +29,7 @@ export function piSkillsDir(workspaceDir: string): string {
   return path.join(workspaceDir, PI_SKILLS_DIR);
 }
 
-/**
- * Workspace-relative directory a skill member is materialised into, or `null`
- * for any other member or an identity that does not parse.
- */
+/** `null` for a member that is no skill, or whose identity does not parse. */
 function memberDir(identity: PackageIdentity, pkg: BundlePackage): string | null {
   if ((pkg.manifest as { type?: unknown }).type !== "skill") return null;
   const parsed = parsePackageIdentity(identity);
@@ -49,10 +43,6 @@ export interface BundleWorkspaceMember {
   files: Array<{ path: string; bytes: Uint8Array }>;
 }
 
-/**
- * One answer for every way a workspace is written: {@link prepareBundleForPi} on this machine,
- * `placeRunFiles` through a port.
- */
 export function bundleWorkspaceMembers(bundle: Bundle): BundleWorkspaceMember[] {
   const members: BundleWorkspaceMember[] = [];
   for (const [identity, pkg] of bundle.packages) {
