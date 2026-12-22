@@ -202,11 +202,13 @@ describe("a run tree, both loops in this process", () => {
         return { name: "cancel_run", arguments: { run_id: child!.id } };
       },
       child: async ({ signal }) => {
-        await gateReaches("active", 1);
+        // The watch's timer: five minutes, less what the child took to call its model. The parent
+        // arms it once it waits, after giving its slot back.
+        const silence = [290_000, 299_999] as const;
+        await waitUntil("the watch's timer", () => timers.armed(...silence));
         const { now } = Date;
         clock = spyOn(Date, "now").mockImplementation(() => now.call(Date) + 302_000);
-        // The watch's timer: five minutes, less what the child took to call its model.
-        timers.fire(290_000, 299_999);
+        timers.fire(...silence);
         return hang(signal);
       },
     });
