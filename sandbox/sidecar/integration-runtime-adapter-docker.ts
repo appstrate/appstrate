@@ -802,12 +802,12 @@ function createDockerIntegrationRuntimeAdapter(): IntegrationRuntimeAdapter {
     },
 
     async spawn(options: SpawnIntegrationOptions): Promise<SpawnedIntegration> {
-      const { runId, spec, bundleRoot, egress, workspaceHandle, onStderrLine, resources } = options;
+      const { runId, spec, bundleRoot, egress, workspace, onStderrLine, resources } = options;
       if (!runNetwork || !peers) {
         throw new Error("docker integration adapter: spawn() called before prepare()");
       }
       const plan = planContainer(spec, bundleRoot);
-      if (spec.workspaceMount && workspaceHandle?.kind === "volume") {
+      if (spec.workspaceMount && workspace?.kind === "docker-archive") {
         refuseWorkspaceOverlap(
           spec,
           { path: spec.workspaceMount.mount, kind: "declared" },
@@ -844,16 +844,14 @@ function createDockerIntegrationRuntimeAdapter(): IntegrationRuntimeAdapter {
 
       // Per-run shared workspace mount. Wired ONLY when the spec's
       // integration opted in via _meta.workspace AND the
-      // sandbox backend carried a workspace handle of the right
-      // shape (volume for docker). A volume mismatch (spec says yes,
-      // handle says no / wrong-kind) is logged as a warning and the
-      // runner spawns without workspace access rather than aborting
-      // the run.
+      // run has a workspace on this engine. An opt-in without one is
+      // logged as an error and the runner spawns without workspace
+      // access rather than aborting the run.
       const volumeFlags: string[] = [];
       if (spec.workspaceMount) {
-        if (workspaceHandle?.kind === "volume") {
+        if (workspace?.kind === "docker-archive") {
           const roSuffix = spec.workspaceMount.access === "ro" ? ":ro" : "";
-          volumeFlags.push("-v", `${workspaceHandle.name}:${spec.workspaceMount.mount}${roSuffix}`);
+          volumeFlags.push("-v", `${workspace.volume}:${spec.workspaceMount.mount}${roSuffix}`);
           envFlags.push("-e", `${WORKSPACE_ENV_VAR}=${spec.workspaceMount.mount}`);
           // The runner that is the run's machine works in the workspace.
           if (spec.sized) volumeFlags.push("--workdir", spec.workspaceMount.mount);
@@ -868,10 +866,10 @@ function createDockerIntegrationRuntimeAdapter(): IntegrationRuntimeAdapter {
           // misconfig. Surface loudly so operators see it on the
           // first run, not the tenth.
           logger.error(
-            "spec declares workspaceMount but the sandbox backend carried no volume handle; runner spawned WITHOUT workspace — opt-in local server tools will fail",
+            "spec declares workspaceMount but the run has no workspace volume; runner spawned WITHOUT workspace — opt-in local server tools will fail",
             {
               integrationId: spec.integrationId,
-              haveHandle: workspaceHandle?.kind ?? "none",
+              workspace: workspace?.kind ?? "none",
               declaredMount: spec.workspaceMount.mount,
               declaredAccess: spec.workspaceMount.access,
             },

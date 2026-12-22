@@ -2,7 +2,9 @@
 
 import { eq, or, isNull, ne } from "drizzle-orm";
 import { packages } from "@appstrate/db/schema";
+import { parseScopedName } from "@appstrate/core/naming";
 import { asRecord } from "@appstrate/core/safe-json";
+import type { LoadedPackage } from "../types/index.ts";
 
 /** Drizzle filter: packages owned by org OR system packages (orgId: null). */
 export function orgOrSystemFilter(orgId: string) {
@@ -35,4 +37,27 @@ export function getPackageDisplayName(pkg: { id: string; draftManifest: unknown 
 export function getPackageIcon(pkg: { draftManifest: unknown }): string | null {
   const m = asRecord(pkg.draftManifest);
   return typeof m.icon === "string" ? m.icon : null;
+}
+
+/**
+ * Extract the denormalized @scope and display-name snapshot for a loaded
+ * package. Stored on `runs.agent_scope` / `runs.agent_name` so the global
+ * /runs view survives rename, delete, and inline-run compaction (after
+ * which the manifest is NULLed).
+ */
+export function extractRunAgentDenorm(pkg: LoadedPackage): {
+  scope: string | null;
+  name: string | null;
+} {
+  const parsed = parseScopedName(pkg.id);
+  const manifestName =
+    typeof pkg.manifest.display_name === "string"
+      ? pkg.manifest.display_name
+      : typeof pkg.manifest.name === "string"
+        ? pkg.manifest.name
+        : null;
+  return {
+    scope: parsed?.scope ?? null,
+    name: manifestName,
+  };
 }

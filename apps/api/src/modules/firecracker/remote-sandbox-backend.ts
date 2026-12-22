@@ -13,11 +13,13 @@
  * send only the sidecar's per-run token.
  */
 
-import type {
-  SandboxBackend,
-  SandboxCleanupReport,
-  SandboxHandle,
-  SandboxStartSpec,
+import {
+  SANDBOX_ID_RE,
+  assertSandboxStartSpec,
+  type SandboxBackend,
+  type SandboxCleanupReport,
+  type SandboxHandle,
+  type SandboxStartSpec,
 } from "@appstrate/core/platform-types";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { releaseVersion } from "@appstrate/core/image-ref";
@@ -29,7 +31,6 @@ import type { RelayFetch } from "./runner/relay.ts";
 import {
   RUNNER_ROUTES,
   RUNNER_PROTOCOL_VERSION,
-  SANDBOX_ID_RE,
   errorResponseSchema,
   healthResponseSchema,
   listSandboxesResponseSchema,
@@ -338,9 +339,7 @@ export class RemoteFirecrackerSandboxBackend implements SandboxBackend {
         "firecracker sandbox backend is not initialized — refusing to start a sandbox",
       );
     }
-    if (!SANDBOX_ID_RE.test(spec.id)) {
-      throw new Error(`Invalid sandbox id: ${spec.id}`);
-    }
+    assertSandboxStartSpec(spec);
     if (this.live.has(spec.id)) {
       throw new Error(`a sandbox already exists for ${spec.id}`);
     }

@@ -171,7 +171,7 @@ async function spawnWith(
     spec: s,
     bundleRoot: "/tmp/bundle-does-not-need-to-exist",
     egress: null,
-    workspaceHandle: null,
+    workspace: null,
     onStderrLine: () => {},
   });
   expect(calls.some((c) => c.args[0] === "create")).toBe(true);
@@ -261,7 +261,7 @@ describe("docker adapter spawn — credential env delivery", () => {
           spec: spec({ spawnEnv: { GCP_KEY: "line1\nPROXY_URL" } }),
           bundleRoot: "/tmp/bundle-does-not-need-to-exist",
           egress: null,
-          workspaceHandle: null,
+          workspace: null,
           onStderrLine: () => {},
         }),
       ).rejects.toThrow(/GCP_KEY/);
@@ -507,7 +507,7 @@ describe("docker adapter — runner peer attribution (#1458)", () => {
           spec: spec(),
           bundleRoot: "/tmp/bundle-does-not-need-to-exist",
           egress: null,
-          workspaceHandle: null,
+          workspace: null,
           onStderrLine: () => {},
         });
         const create = calls.find((c) => c.args[0] === "create")!;
@@ -553,7 +553,7 @@ describe("docker adapter — per-run network is mandatory (#1819)", () => {
           spec: spec(),
           bundleRoot: "/tmp/bundle-does-not-need-to-exist",
           egress: null,
-          workspaceHandle: null,
+          workspace: null,
           onStderrLine: () => {},
         }),
       ).rejects.toThrow(/before prepare/);
@@ -572,7 +572,7 @@ describe("docker adapter — per-run network is mandatory (#1819)", () => {
         spec: spec(),
         bundleRoot: "/tmp/bundle-does-not-need-to-exist",
         egress: null,
-        workspaceHandle: null,
+        workspace: null,
         onStderrLine: () => {},
       });
       const create = calls.find((c) => c.args[0] === "create")!;
@@ -583,8 +583,13 @@ describe("docker adapter — per-run network is mandatory (#1819)", () => {
 });
 
 describe("DockerRuntimeAdapter.spawn — run size and working directory", () => {
-  const workspace = { mount: "/workspace", access: "rw" } as const;
-  const handle = { kind: "volume", name: "appstrate-ws-run-1" } as const;
+  const workspaceMount = { mount: "/workspace", access: "rw" } as const;
+  const workspace = {
+    kind: "docker-archive",
+    container: "holder-1",
+    volume: "appstrate-ws-run-1",
+    root: "/workspace",
+  } as const;
 
   async function createArgs(
     s: IntegrationSpawnSpec,
@@ -599,7 +604,7 @@ describe("DockerRuntimeAdapter.spawn — run size and working directory", () => 
           spec: s,
           bundleRoot: "/tmp/bundle-does-not-need-to-exist",
           egress: null,
-          workspaceHandle: handle,
+          workspace,
           onStderrLine: () => {},
           ...(resources ? { resources } : {}),
         });
@@ -614,7 +619,7 @@ describe("DockerRuntimeAdapter.spawn — run size and working directory", () => 
     args.includes(name) ? args[args.indexOf(name) + 1] : undefined;
 
   it("gives the sized runner the run size and the workspace as working directory", async () => {
-    const args = await createArgs(spec({ workspaceMount: workspace, sized: true }), {
+    const args = await createArgs(spec({ workspaceMount, sized: true }), {
       memoryBytes: 2147483648,
       nanoCpus: 1_500_000_000,
     });
@@ -627,7 +632,7 @@ describe("DockerRuntimeAdapter.spawn — run size and working directory", () => 
 
   it("bounds the sized runner's CPUs by the engine's own CPU count", async () => {
     const args = await createArgs(
-      spec({ workspaceMount: workspace, sized: true }),
+      spec({ workspaceMount, sized: true }),
       { memoryBytes: 2147483648, nanoCpus: 6_000_000_000 },
       "4\n",
     );
@@ -635,7 +640,7 @@ describe("DockerRuntimeAdapter.spawn — run size and working directory", () => 
   });
 
   it("keeps every other runner at the default limits, in its bundle directory", async () => {
-    const args = await createArgs(spec({ workspaceMount: workspace }));
+    const args = await createArgs(spec({ workspaceMount }));
     expect(flag(args, "--memory")).toBe("256m");
     expect(args).not.toContain("--cpus");
     expect(args).not.toContain("--workdir");
@@ -666,7 +671,12 @@ describe("DockerRuntimeAdapter.spawn — run size and working directory", () => 
 });
 
 describe("docker create — the runner's confinement", () => {
-  const handle = { kind: "volume", name: "appstrate-ws-run-1" } as const;
+  const workspace = {
+    kind: "docker-archive",
+    container: "holder-1",
+    volume: "appstrate-ws-run-1",
+    root: "/workspace",
+  } as const;
   const size = { memoryBytes: 1073741824, nanoCpus: 2_000_000_000 };
   const proxied = {
     proxyUrl: "http://sidecar:39001",
@@ -686,7 +696,7 @@ describe("docker create — the runner's confinement", () => {
           spec: s,
           bundleRoot: "/tmp/bundle-does-not-need-to-exist",
           egress: options.egress ?? null,
-          workspaceHandle: handle,
+          workspace,
           onStderrLine: () => {},
           ...(options.resources ? { resources: options.resources } : {}),
         });
@@ -848,7 +858,7 @@ describe("docker create — the runner's confinement", () => {
             spec: spec({ workspaceMount: { mount, access: "rw" }, fileMounts: { ...files } }),
             bundleRoot: "/tmp/bundle-does-not-need-to-exist",
             egress: null,
-            workspaceHandle: handle,
+            workspace,
             onStderrLine: () => {},
           }),
         ).rejects.toThrow(`workspace mount "${mount}" overlaps`);

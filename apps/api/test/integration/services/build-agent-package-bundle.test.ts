@@ -27,7 +27,7 @@ import { db, truncateAll } from "../../helpers/db.ts";
 import { seedPackage, seedPackageVersion } from "../../helpers/seed.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { uploadPackageFiles } from "../../../src/services/package-items/storage.ts";
-import { buildAgentPackage } from "../../../src/services/package-storage.ts";
+import { buildAgentPackage } from "../../../src/services/bundle-assembly.ts";
 import type { AgentManifest, LoadedPackage } from "../../../src/types/index.ts";
 import { readBundleFromBuffer, BundleError } from "@appstrate/afps-runtime/bundle";
 import { computeIntegrity } from "@appstrate/core/integrity";

@@ -11,7 +11,7 @@ import {
   governingIntegrationManifest,
   readPublishedIntegrationManifests,
 } from "./integration-service.ts";
-import { resolveSpaceDefaults } from "./oauth-clients.ts";
+import { resolveSpaceDefaults } from "./oauth-client-defaults.ts";
 import { listPackagePlacements } from "./space-packages.ts";
 import {
   listSystemIntegrationClientsFor,

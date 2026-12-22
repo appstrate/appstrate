@@ -96,7 +96,7 @@ describe("process adapter — privilege-drop gate", () => {
       spec: localSpec(),
       bundleRoot,
       egress: null,
-      workspaceHandle: null,
+      workspace: null,
       onStderrLine: () => {},
     });
 
@@ -134,7 +134,7 @@ describe("process adapter — privilege-drop gate", () => {
         spec: localSpec(),
         bundleRoot,
         egress: null,
-        workspaceHandle: null,
+        workspace: null,
         onStderrLine: () => {},
       });
       await expect(spawn).rejects.toThrow(/setuid/);
@@ -160,7 +160,7 @@ describe("process adapter — privilege-drop gate", () => {
           spec: localSpec(),
           bundleRoot,
           egress: null,
-          workspaceHandle: null,
+          workspace: null,
           onStderrLine: () => {},
         }),
       ).rejects.toThrow(/refusing to spawn/);
@@ -191,7 +191,7 @@ describe("process adapter — privilege-drop gate", () => {
             spec: localSpec(),
             bundleRoot,
             egress: null,
-            workspaceHandle: null,
+            workspace: null,
             onStderrLine: () => {},
           })
           .then(
@@ -228,7 +228,7 @@ describe("process adapter — privilege-drop gate", () => {
         spec: { ...localSpec(), spawnEnv: { MARKER: "handed-over" } },
         bundleRoot,
         egress: null,
-        workspaceHandle: null,
+        workspace: null,
         onStderrLine: () => {},
       });
       // SubprocessTransport defers the actual spawn to `.start()` (normally
@@ -277,7 +277,7 @@ describe("process adapter — privilege-drop gate", () => {
         } as IntegrationSpawnSpec,
         bundleRoot,
         egress: null,
-        workspaceHandle: null,
+        workspace: null,
         onStderrLine: () => {},
       });
       await spawned.transport.start();
@@ -324,7 +324,7 @@ describe("process adapter — privilege-drop gate", () => {
         spec: localSpec(),
         bundleRoot,
         egress,
-        workspaceHandle: null,
+        workspace: null,
         onStderrLine: () => {},
       });
     // `mkdtemp` makes the root 0700, like `extractBundle`'s.

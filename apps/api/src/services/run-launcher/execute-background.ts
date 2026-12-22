@@ -12,10 +12,11 @@ import { runAgentInProcess, type InProcessRunDeps, type InProcessRunResult } fro
 import { localSpecs } from "./prompt-builder.ts";
 import { trackRun, untrackRun } from "../run-tracker.ts";
 import { emitEvent } from "../../lib/modules/module-loader.ts";
-import { isInlineShadowPackageId } from "../inline-run.ts";
+import { isInlineShadowPackageId } from "../inline-shadow-package.ts";
 import { synthesiseFinalize } from "../run-event-ingestion.ts";
 import { runWithSpan } from "@appstrate/core/telemetry";
 import type { SharedSandbox } from "../run-loop/shared-sandbox.ts";
+import type { HostedRunTreeScope } from "../run-tree.ts";
 
 // --- Background run (decoupled from client) ---
 
@@ -29,6 +30,7 @@ export interface ExecuteAgentInBackgroundInput {
   /** `runs.integrations_unbound`, forwarded on the `started` event; omitted when not recorded. */
   integrationsUnbound?: RunIntegrationUnbound[];
   payerUserId: string | null;
+  launchChild: HostedRunTreeScope["launchChild"];
   /** What a child launched `shared` is offered: its sandbox, or, needing none, its children's. */
   sharedSandbox?: SharedSandbox;
   deadlineAt?: number;
@@ -129,6 +131,7 @@ async function executeAgentInBackgroundImpl(input: ExecuteAgentInBackgroundInput
         signal,
         start,
         payerUserId: input.payerUserId,
+        launchChild: input.launchChild,
         ...(input.deadlineAt !== undefined ? { deadlineAt: input.deadlineAt } : {}),
         ...(input.sharedSandbox ? { sharedSandbox: input.sharedSandbox } : {}),
         ...(input.launchSteps ? { launchSteps: input.launchSteps } : {}),

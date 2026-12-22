@@ -16,21 +16,17 @@ import type { ProxyCredentialsPayload } from "./proxy-primitives.ts";
 export { type HttpDeliveryPlan } from "@appstrate/afps-runtime/resolvers";
 import type { HttpDeliveryPlan } from "@appstrate/afps-runtime/resolvers";
 
-/** Per-auth resolved credentials (a single entry in the multi-auth payload). */
+/**
+ * One auth of the multi-auth payload: the upstreams it covers. Its secret is only in the
+ * {@link HttpDeliveryPlan} of the same key, never a stored credential field.
+ */
 export interface ResolvedAuthCredentials {
   /** Auth key as declared in `auths.{key}` of the manifest. */
   authKey: string;
   /** Auth type (`oauth2`, `api_key`, `basic`, `custom`). */
   authType: string;
-  /**
-   * Credential fields, keyed by their canonical **storage** name (snake_case)
-   * — the same convention manifest `delivery`/`{{var}}` refs must use.
-   */
-  fields: Readonly<Record<string, string>>;
   /** URL allowlist from the manifest (AFPS `authorized_uris` glob format). */
   authorizedUris: readonly string[];
-  /** Expiry of a session a login tool just captured, as ISO-8601. Never on the wire. */
-  expiresAt?: string;
 }
 
 /** Multi-auth payload consumed by the sidecar MITM planner. */
@@ -54,13 +50,13 @@ export function toCredentialStringMap(raw: Record<string, unknown>): Record<stri
  * Wire payload returned by both `/internal/integration-credentials/{scope}/{name}`
  * endpoints (GET read-current + POST refresh). Single source of truth shared by
  * the platform resolver (producer) and the sidecar `MitmCredentialSource`
- * (consumer) — the `auths[]` entries feed the MITM planner; `deliveryPlans` and
- * `expiresAtEpochMs` are sibling maps the sidecar needs but the planner doesn't.
+ * (consumer): the `auths[]` entries say which auth covers a URL, `deliveryPlans` what to inject.
+ * It carries no stored field, no refresh token and no expiry: the platform owns the credential,
+ * and the sidecar asks it again when an upstream rejects what it injected.
  */
 export interface IntegrationCredentialsWire {
   auths: ReadonlyArray<ResolvedAuthCredentials>;
   deliveryPlans: Readonly<Record<string, HttpDeliveryPlan>>;
-  expiresAtEpochMs: Readonly<Record<string, number | null>>;
   /**
    * Consecutive upstream rejections counted against this non-OAuth2 connection; absent when none.
    * The sidecar reports the next successful call, which ends the streak.

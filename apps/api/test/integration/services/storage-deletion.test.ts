@@ -16,7 +16,7 @@
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, isNull } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import {
   spaces,
@@ -161,6 +161,31 @@ describe("storage-deletion outbox", () => {
       .where(eq(storageDeletionJobs.id, job.id));
     expect(done!.completedAt).not.toBeNull();
     expect(done!.lastError).toBeNull();
+  });
+
+  it("worker: told to stop, ends after the delete in progress and leaves the rest pending", async () => {
+    await db.transaction((tx) =>
+      enqueueStorageDeletion(
+        tx,
+        ["a.txt", "b.txt"].map((storageKey) => ({
+          bucket: "files",
+          storageKey,
+          reason: "file_deleted",
+        })),
+      ),
+    );
+    const stop = new AbortController();
+    const res = await processStorageDeletionJobs({
+      deleteFile: async () => stop.abort(),
+      stop: stop.signal,
+    });
+    expect(res).toEqual({ claimed: 2, completed: 1, reclaimed: 0, failed: 0 });
+    const left = await db
+      .select()
+      .from(storageDeletionJobs)
+      .where(isNull(storageDeletionJobs.completedAt));
+    expect(left).toHaveLength(1);
+    expect(left[0]!.lastError).toBeNull();
   });
 
   it("worker: mixed batch — success completes, failure increments attempts + backoff + lastError", async () => {

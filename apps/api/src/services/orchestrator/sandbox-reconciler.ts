@@ -30,6 +30,7 @@ import { getErrorMessage } from "@appstrate/core/errors";
 import type { SandboxBackend } from "@appstrate/core/platform-types";
 import { logger } from "../../lib/logger.ts";
 import { bounded } from "../../lib/bounded.ts";
+import type { PeriodicJob } from "../../lib/periodic-job.ts";
 import { stopSandboxBounded } from "../run-loop/sandbox-session.ts";
 
 /**
@@ -56,20 +57,17 @@ const RECONCILE_CONCURRENCY = 4;
 /** Bound on the backend's listing, so a hung backend never holds the passes that follow. */
 const RECONCILE_LIST_TIMEOUT_MS = 15_000;
 
-/** How long the shutdown waits for a pass in flight before going on. */
-const RECONCILER_STOP_WAIT_MS = 5_000;
-
 /**
  * One pass: stops the sandboxes of `backend` whose run is terminal since
  * before `now - SANDBOX_RECONCILE_GRACE_MS`. Returns how many it asked to
  * stop. Never throws: a failure is logged and the next pass lists again, so a
- * stop that failed is retried then. No stop starts once `proceed` answers false.
+ * stop that failed is retried then. No sandbox stop starts once `stop` is aborted.
  */
 export async function reconcileSandboxes(
   backend: SandboxBackend,
-  options: { now?: number; proceed?: () => boolean; listTimeoutMs?: number } = {},
+  options: { now?: number; stop?: AbortSignal; listTimeoutMs?: number } = {},
 ): Promise<number> {
-  const { now = Date.now(), proceed = () => true } = options;
+  const { now = Date.now(), stop } = options;
   const listTimeoutMs = options.listTimeoutMs ?? RECONCILE_LIST_TIMEOUT_MS;
   let ids: readonly string[];
   try {
@@ -111,7 +109,7 @@ export async function reconcileSandboxes(
 
   let asked = 0;
   await mapWithConcurrency(finished, RECONCILE_CONCURRENCY, async (run) => {
-    if (!proceed()) return;
+    if (stop?.aborted) return;
     asked++;
     logger.warn("Stopping the sandbox of a finished run", {
       runId: run.id,
@@ -123,47 +121,13 @@ export async function reconcileSandboxes(
   return asked;
 }
 
-let timer: ReturnType<typeof setTimeout> | null = null;
-let stopped = true;
-let inFlight: Promise<unknown> | null = null;
-
-/**
- * Runs a pass now, then one {@link SANDBOX_RECONCILE_INTERVAL_MS} after each
- * pass ends (passes never overlap). The timer does not keep the process alive.
- * Does nothing on an instance with no sandbox backend (`null`).
- */
-export function startSandboxReconciler(backend: SandboxBackend | null): void {
-  if (!backend) return;
-  stopped = false;
-  const tick = (): void => {
-    inFlight = reconcileSandboxes(backend, { proceed: () => !stopped })
-      .catch((err: unknown) => {
-        logger.warn("A sandbox reconciler pass failed", { error: getErrorMessage(err) });
-      })
-      .finally(() => {
-        inFlight = null;
-        if (stopped) return;
-        timer = setTimeout(tick, SANDBOX_RECONCILE_INTERVAL_MS);
-        timer.unref();
-      });
+/** `null` on an instance with no sandbox backend. */
+export function sandboxReconcilerJob(backend: SandboxBackend | null): PeriodicJob | null {
+  if (!backend) return null;
+  return {
+    name: "sandbox-reconciler",
+    everyMs: SANDBOX_RECONCILE_INTERVAL_MS,
+    runAtStart: true,
+    run: (stop) => reconcileSandboxes(backend, { stop }),
   };
-  logger.info("sandbox reconciler started", {
-    intervalMs: SANDBOX_RECONCILE_INTERVAL_MS,
-    graceMs: SANDBOX_RECONCILE_GRACE_MS,
-  });
-  tick();
-}
-
-/**
- * Stops the passes: no new pass and no new stop starts, and a pass in flight
- * is waited for, at most {@link RECONCILER_STOP_WAIT_MS}, so it does not call
- * a backend that is being shut down. Safe to call when it never started.
- */
-export async function stopSandboxReconciler(): Promise<void> {
-  stopped = true;
-  if (timer) {
-    clearTimeout(timer);
-    timer = null;
-  }
-  if (inFlight) await bounded(inFlight, RECONCILER_STOP_WAIT_MS);
 }

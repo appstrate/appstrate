@@ -26,8 +26,8 @@ import * as storage from "@appstrate/db/storage";
 import { computeIntegrity } from "@appstrate/core/integrity";
 import type { SystemPackageEntry } from "@appstrate/core/system-packages";
 import { readBundleFromBuffer, type Bundle } from "@appstrate/afps-runtime/bundle";
-import { buildAgentPackage } from "../../../src/services/package-storage.ts";
-import { freezeRunSpawnDependencies } from "../../../src/services/run-pipeline.ts";
+import { buildAgentPackage } from "../../../src/services/bundle-assembly.ts";
+import { freezeRunSpawnDependencies } from "../../../src/services/run-integration-versions.ts";
 import {
   fetchIntegrationManifest,
   type IntegrationManifestCache,

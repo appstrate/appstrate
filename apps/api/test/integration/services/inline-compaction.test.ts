@@ -15,7 +15,7 @@ import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedRun, seedPackage } from "../../helpers/seed.ts";
 import { compactInlineRuns } from "../../../src/services/inline-compaction.ts";
-import { insertShadowPackage } from "../../../src/services/inline-run.ts";
+import { insertShadowPackage } from "../../../src/services/inline-shadow-package.ts";
 import type { AgentManifest } from "../../../src/types/index.ts";
 
 const manifest = {

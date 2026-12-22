@@ -473,7 +473,8 @@ describe("control forwarder", () => {
       [`${key}/sandboxes/run_a/../../v1/health`, "404"],
       [`${key}/sandboxes/run_a//health`, "400"],
       [`${key}/sandboxes/run_a/a%2F..%2F..%2Fx`, "400"],
-      [`${key}/sandboxes/run_a/%2e%2e/x`, "400"],
+      // Resolved to the sandbox `x`, which does not run.
+      [`${key}/sandboxes/run_a/%2e%2e/x`, "404"],
       [`${key}/sandboxes/run_a/a%5Cb`, "400"],
       [`${key}/sandboxes/run_a/a%00b`, "400"],
       [`${key}/sandboxes/..%2Frun_a/health`, "400"],

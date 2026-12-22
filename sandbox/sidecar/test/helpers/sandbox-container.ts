@@ -139,7 +139,6 @@ export async function startSandboxContainers(options: {
     INTEGRATION_RUNTIME_ADAPTER: "docker",
     RUNNER_IMAGE_PI: options.images.runner,
     INTEGRATIONS_TO_SPAWN_JSON: JSON.stringify([spec, ...(options.extraSpecs ?? [])]),
-    WORKSPACE_HANDLE_JSON: JSON.stringify({ kind: "volume", name: names.volume }),
     SIDECAR_RUNNER_RESOURCES_JSON: JSON.stringify(options.resources),
     SIDECAR_NAMESPACES: "given",
     ...(options.maxLifetimeSeconds !== undefined

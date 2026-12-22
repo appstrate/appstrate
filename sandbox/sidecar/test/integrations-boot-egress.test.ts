@@ -19,7 +19,7 @@ import type { SubprocessTransport } from "@appstrate/mcp-transport";
 import { inProcessTransport } from "@appstrate/mcp-transport/testing";
 import type { CallReporter } from "../call-reporter.ts";
 import { zipArtifact } from "@appstrate/core/zip";
-import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
+import type { IntegrationSpawnSpec, SidecarWorkspace } from "@appstrate/core/sidecar-types";
 import { forCallingRun } from "../calling-run.ts";
 import { bootIntegrations } from "../integrations-boot.ts";
 import {
@@ -104,7 +104,6 @@ const fetchFn = (async (input: string | URL | Request) => {
           {
             auth_key: "main",
             auth_type: "api_key",
-            fields: { token: "t" },
             authorized_uris: EGRESS.authorizedUris,
           },
         ],
@@ -116,7 +115,6 @@ const fetchFn = (async (input: string | URL | Request) => {
             allow_server_override: false,
           },
         },
-        expires_at_epoch_ms: { main: null },
       }),
       { status: 200 },
     );
@@ -144,6 +142,7 @@ async function boot(
   s: IntegrationSpawnSpec,
   resolved: string[],
   callReporter: CallReporter = noCallReporter,
+  workspace?: SidecarWorkspace,
 ) {
   const previous = process.env.INTEGRATION_RUNTIME_ADAPTER;
   process.env.INTEGRATION_RUNTIME_ADAPTER = ADAPTER_ID;
@@ -154,6 +153,7 @@ async function boot(
         platformApiUrl: "http://platform.local",
         runToken: "run-token",
         callReporter,
+        ...(workspace ? { workspace } : {}),
         fetchFn,
         resolveHostFn: async (host: string) => {
           resolved.push(host);
@@ -200,6 +200,21 @@ function connectWithPort(
 async function connectVia(proxyUrl: string, target: string): Promise<string> {
   return (await connectWithPort(proxyUrl, target)).status;
 }
+
+describe("bootIntegrations — the run's workspace", () => {
+  it("hands the runtime adapter the sidecar's own workspace, or null for a run without one", async () => {
+    const workspace: SidecarWorkspace = {
+      kind: "docker-archive",
+      container: "holder-1",
+      volume: "appstrate-ws-run-1",
+      root: "/workspace",
+    };
+    const mounted = spec({ workspaceMount: { mount: "/workspace", access: "rw" } });
+    await (await boot(mounted, [], noCallReporter, workspace)).shutdown();
+    await (await boot(mounted, [])).shutdown();
+    expect(spawnedWith.map((options) => options.workspace)).toEqual([workspace, null]);
+  });
+});
 
 describe("bootIntegrations — runner egress wiring (#1458)", () => {
   it("fronts a spec with `egress` and no delivery.http with a policed CONNECT listener", async () => {

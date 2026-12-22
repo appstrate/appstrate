@@ -49,7 +49,7 @@ import {
   resolveRunIntegrationVersions,
   type IntegrationManifestCache,
 } from "./integration-service.ts";
-import { buildShadowLoadedPackage, generateShadowPackageId } from "./inline-run.ts";
+import { buildShadowLoadedPackage, generateShadowPackageId } from "./inline-shadow-package.ts";
 import { getInlineRunLimits } from "./run-limits.ts";
 import { validateAgentReadiness, collectAgentReadiness } from "./agent-readiness.ts";
 import { skillScriptWarnings } from "./skill-scripts-warning.ts";

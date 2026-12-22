@@ -74,7 +74,7 @@ import { validateOutput } from "./schema.ts";
 import { asJSONSchemaObject } from "@appstrate/core/form";
 import { readDeclaredOutputSchema } from "@appstrate/afps-shared/output-schema";
 import { emitEvent } from "../lib/modules/module-loader.ts";
-import { isInlineShadowPackageId } from "./inline-run.ts";
+import { isInlineShadowPackageId } from "./inline-shadow-package.ts";
 import type { RunStatusChangeParams } from "@appstrate/core/module";
 import { gone } from "@appstrate/core/api-errors";
 import { clearRunMetricBroadcastState } from "./run-metric-broadcaster.ts";

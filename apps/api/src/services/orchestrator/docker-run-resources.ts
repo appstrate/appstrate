@@ -7,7 +7,6 @@
 
 import { getEnv } from "@appstrate/env";
 import { pickOperatorSidecarEnv } from "@appstrate/runner-pi";
-import type { WorkspaceHandle } from "@appstrate/core/platform-types";
 import {
   RUNNER_USER,
   SIDECAR_WORKSPACE_PIN_PATH,
@@ -236,12 +235,8 @@ interface RunSidecarInput {
   /** The run network the sidecar joins under {@link SIDECAR_RUN_NETWORK_ALIAS}. */
   runNetworkId: string;
   spec: SidecarLaunchSpec;
-  /** Volume handle runners that opt in mount; absent when the run has no workspace. */
-  workspace?: WorkspaceHandle;
   /** Platform-decided variables layered over the base sidecar env. */
   extraEnv?: Readonly<Record<string, string>>;
-  /** Workspace volume mounted read-only at {@link SIDECAR_WORKSPACE_PIN_PATH}. */
-  pinnedWorkspaceVolume?: string;
   /** Socket overrides from {@link sidecarSocketOverrides}. */
   socketOverrides: ReturnType<typeof sidecarSocketOverrides>;
 }
@@ -275,7 +270,6 @@ export async function createRunSidecar(input: RunSidecarInput): Promise<RunSidec
     // platform's orphan reaper match them back to the parent run.
     runId: input.runId,
     platformApiUrl,
-    ...(input.workspace !== undefined ? { workspace: input.workspace } : {}),
   });
   // The sidecar selects its integration runtime purely from this var (no
   // auto-detection): a Docker sandbox spawns its integrations as containers.
@@ -300,9 +294,10 @@ export async function createRunSidecar(input: RunSidecarInput): Promise<RunSidec
   const publish = platformNetwork === null;
   const binds = [
     ...("binds" in input.socketOverrides ? input.socketOverrides.binds : []),
-    // `nocopy`: nothing of the sidecar image is copied into the volume.
-    ...(input.pinnedWorkspaceVolume !== undefined
-      ? [`${input.pinnedWorkspaceVolume}:${SIDECAR_WORKSPACE_PIN_PATH}:ro,nocopy`]
+    // The sidecar runs for exactly the sandbox's life, so its read-only mount keeps the workspace
+    // volume mounted whether or not a runner is. `nocopy`: nothing of its image goes into it.
+    ...(input.spec.workspace?.kind === "docker-archive"
+      ? [`${input.spec.workspace.volume}:${SIDECAR_WORKSPACE_PIN_PATH}:ro,nocopy`]
       : []),
   ];
   const containerId = await docker.createContainer(input.runId, sidecarEnv, {

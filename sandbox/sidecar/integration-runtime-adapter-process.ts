@@ -471,7 +471,7 @@ export function createProcessIntegrationRuntimeAdapter({
 
     async spawn(options: SpawnIntegrationOptions): Promise<SpawnedIntegration> {
       refuseAfterShutdown();
-      const { spec, bundleRoot, egress, workspaceHandle, onStderrLine } = options;
+      const { spec, bundleRoot, egress, workspace, onStderrLine } = options;
       // First, before any credential material is rendered: a runner we are
       // going to refuse must not have `delivery.files` secrets written to
       // disk on its behalf.
@@ -533,9 +533,9 @@ export function createProcessIntegrationRuntimeAdapter({
       // hard enforcement should run in docker mode where the bind
       // mount's `:ro` flag denies writes at the syscall layer.
       const workspaceDir =
-        spec.workspaceMount && workspaceHandle?.kind === "directory" ? workspaceHandle.path : null;
+        spec.workspaceMount && workspace?.kind === "local" ? workspace.root : null;
       if (workspaceDir !== null) {
-        // The runner sees the workspace at the handle's path, whatever the manifest declared: no
+        // The runner sees the workspace at its own path, whatever the manifest declared: no
         // file written for it may land there, nor may the workspace hold its code or its CA.
         refuseWorkspaceOverlap(spec, { path: workspaceDir, kind: "handed" }, [
           bundleRoot,
@@ -550,10 +550,10 @@ export function createProcessIntegrationRuntimeAdapter({
         // operators need to see this on the first run, not buried
         // in a debug log.
         logger.error(
-          "spec declares workspaceMount but the sandbox backend carried no directory handle; runner spawned WITHOUT workspace — opt-in local server tools will fail",
+          "spec declares workspaceMount but the run has no workspace directory; runner spawned WITHOUT workspace — opt-in local server tools will fail",
           {
             integrationId: spec.integrationId,
-            haveHandle: workspaceHandle?.kind ?? "none",
+            workspace: workspace?.kind ?? "none",
             declaredMount: spec.workspaceMount.mount,
             declaredAccess: spec.workspaceMount.access,
           },

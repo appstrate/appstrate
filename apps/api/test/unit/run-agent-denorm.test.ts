@@ -7,7 +7,7 @@
  */
 
 import { describe, it, expect } from "bun:test";
-import { extractRunAgentDenorm } from "../../src/services/run-pipeline.ts";
+import { extractRunAgentDenorm } from "../../src/lib/package-helpers.ts";
 import type { LoadedPackage } from "../../src/types/index.ts";
 
 function pkg(id: string, manifest: Record<string, unknown>): LoadedPackage {

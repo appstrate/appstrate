@@ -306,10 +306,9 @@ The runner→platform ingestion routes (`/api/runs/{id}/events*`) carry this voc
 | --------------------------------------------------------- | ----------------------------------------------------------------- |
 | `ScheduleJobData` (`scheduleId`)                          | `apps/api/src/services/scheduler.ts`                              |
 | `DeliveryJobData`                                         | `apps/api/src/modules/webhooks/service.ts`                        |
-| `CompactionJobData` (`retentionDays`)                     | `apps/api/src/services/inline-compaction.ts`                      |
 | `LlmUsageRetryJob` (`entry: LlmUsageEntry`, `onConflict`) | `apps/api/src/services/llm-usage-retry.ts`, `llm-usage-ledger.ts` |
 
-The credential refresh scan, the pairing cleanup, the personal-space sweeper and the call journal retention queues carry an empty payload.
+The queues of the periodic jobs (`apps/api/src/lib/periodic-job.ts`) carry an empty payload.
 
 #### Carve-out 4l — Logger fields (pino convention)
 
@@ -399,7 +398,7 @@ Reason: SIEM queries (Datadog, Splunk) need stable field names.
 
 **Files**: `packages/core/src/sidecar-types.ts` (`SidecarConfig`, `SidecarLaunchSpec`, `IntegrationSpawnSpec`), `apps/api/src/services/orchestrator/sidecar-env.ts`
 
-**Rule**: the configuration the platform serializes into a sidecar's environment is camelCase (`INTEGRATIONS_TO_SPAWN_JSON` and `CONNECT_LOGIN_JSON`: `IntegrationSpawnSpec`, `integrationId`, `namespace`, …; `WORKSPACE_HANDLE_JSON`).
+**Rule**: the configuration the platform serializes into a sidecar's environment is camelCase (`INTEGRATIONS_TO_SPAWN_JSON` and `CONNECT_LOGIN_JSON`: `IntegrationSpawnSpec`, `integrationId`, `namespace`, …; `SIDECAR_WORKSPACE_JSON`).
 
 **Why**: written and read by the platform and the `SIDECAR_IMAGE` of one release, never by a third party. The HTTP endpoints the sidecar calls back (`/internal/*`) are wire and follow Zone 1: `/internal/integration-credentials/*`.
 
@@ -583,7 +582,7 @@ Authority: `afps-spec/packages/schema/src/schemas.ts`; Appstrate extensions are 
 
 **MCP vocabulary on the wire** (third-party names carried as the MCP spec writes them, scoped by path in `apps/api/test/unit/openapi-casing-carve-out.test.ts`): `structuredContent` in the `result` of a `tools/call` answered by `POST /api/mcp/o/{org}[/s/{space}]` (MCP 2025-06-18), and `mimeType` of an icon in a tool call's `presentation` inside a `TranscriptEntry` (`Icon.mimeType`).
 
-**Internal sidecar↔platform wire fields** (snake_case, AFPS): the `/internal/integration-credentials/{scope}/{name}` GET + refresh endpoints emit all keys snake_case — `auth_key`, `auth_type`, `authorized_uris`, `delivery_plans`, `expires_at_epoch_ms`, `rejection_streak`, `credential_revision` (also a query parameter of the refresh endpoint and a record field of `POST /internal/integration-calls`), and per-plan `header_name`, `header_prefix`, `allow_server_override`. The TS-internal source-of-truth type `IntegrationCredentialsWire` (in `@appstrate/connect/integration-credentials`) stays camelCase per the Zone 3 convention; field-name translation happens at the JSON boundary via `serializeIntegrationCredentialsWire` (platform-side) and `normalizeIntegrationCredentialsWire` (sidecar-side). There is no carve-out for these endpoints.
+**Internal sidecar↔platform wire fields** (snake_case, AFPS): the `/internal/integration-credentials/{scope}/{name}` GET + refresh endpoints emit all keys snake_case — `auth_key`, `auth_type`, `authorized_uris`, `delivery_plans`, `rejection_streak`, `credential_revision` (also a query parameter of the refresh endpoint and a record field of `POST /internal/integration-calls`), and per-plan `header_name`, `header_prefix`, `allow_server_override`. The TS-internal source-of-truth type `IntegrationCredentialsWire` (in `@appstrate/connect/integration-credentials`) stays camelCase per the Zone 3 convention; field-name translation happens at the JSON boundary via `serializeIntegrationCredentialsWire` (platform-side) and `normalizeIntegrationCredentialsWire` (sidecar-side). There is no carve-out for these endpoints.
 
 **Billing wire** (`@appstrate/module-billing`): `usage_percent`, `credits_used`, `credit_quota`, `period_end`, `cancel_at_period_end`, `plan_id`, `return_url`
 

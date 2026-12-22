@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Reading a space row by id. Free of Hono and of the pipeline: the role preview
- * (`lib/view-as.ts`) needs these lookups before any middleware has run, and
- * keeping them in `middleware/space-context.ts` made `lib` and `middleware`
- * import each other.
+ * Reading a space row by id, and what an actor holds there. Free of Hono and of
+ * the pipeline: the role preview (`lib/view-as.ts`) needs these lookups before
+ * any middleware has run, and keeping them in `middleware/space-context.ts` made
+ * `lib` and `middleware` import each other.
  */
 
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import {
+  endUsers,
   organizationMembers,
   organizations,
   spaceMembers,
@@ -17,6 +18,7 @@ import {
   spaces,
 } from "@appstrate/db/schema";
 import type { OrgRole } from "@appstrate/core/permissions";
+import type { Actor } from "./actor.ts";
 import { assertSpaceId } from "./ids.ts";
 import {
   customRoleOn,
@@ -26,6 +28,8 @@ import {
   PERSONAL_SPACE_DEFAULT_COLUMNS,
   personalSpaceDefaultOn,
   psr,
+  resolveSpaceRole,
+  spacePermissions,
   type PersonalSpaceDefaultColumns,
   type SpaceMemberRow,
 } from "./space-role.ts";
@@ -134,4 +138,38 @@ export async function loadSpaceAccessForIds(
     orgRole: row.orgRole,
     personalDefault: row,
   }));
+}
+
+/**
+ * Of `spaceIds`, those where `actor` may run agents now, with no request behind the question: a
+ * member of the organization holding `agents:run` there, or an end-user of the space.
+ */
+export async function actorRunSpaces(
+  actor: Actor,
+  orgId: string,
+  spaceIds: readonly string[],
+): Promise<Set<string>> {
+  if (spaceIds.length === 0) return new Set();
+  if (actor.type === "user") {
+    // The actor is the caller in its own personal space too (RBAC spec §3.6).
+    const snapshots = await loadSpaceAccessForIds(spaceIds, orgId, actor.id);
+    return new Set(
+      snapshots.flatMap(({ orgRole, space, member, personalDefault }) => {
+        if (!orgRole) return [];
+        const role = resolveSpaceRole(orgRole, space, member, actor.id, personalDefault);
+        return spacePermissions(role).has("agents:run") ? [space.id] : [];
+      }),
+    );
+  }
+  const rows = await db
+    .select({ spaceId: endUsers.spaceId })
+    .from(endUsers)
+    .where(
+      and(
+        eq(endUsers.orgId, orgId),
+        eq(endUsers.id, actor.id),
+        inArray(endUsers.spaceId, [...spaceIds]),
+      ),
+    );
+  return new Set(rows.map(({ spaceId }) => spaceId));
 }

@@ -5,8 +5,8 @@
  *
  * The process adapter sets `APPSTRATE_WORKSPACE` on the spawned
  * subprocess's env when both the spec opts in (`workspaceMount`) AND
- * the sandbox backend supplies a directory handle. Mismatches
- * are surfaced as a warning, not a hard failure — the integration
+ * the run has a workspace directory. An opt-in without one is
+ * logged as an error, not a hard failure — the integration
  * still spawns, just without workspace access. Exactly when it sets the
  * variable, it passes `--workspace` to the exec wrapper, whose `workspace`
  * group is what opens the directory to the runner's uid in the guest.
@@ -93,7 +93,7 @@ describe("process adapter — workspace env propagation", () => {
     await writeFile(join(bundleRoot, "server.ts"), "process.exit(0);\n");
   });
 
-  it("sets APPSTRATE_WORKSPACE when spec.workspaceMount + directory handle are both present", async () => {
+  it("sets APPSTRATE_WORKSPACE when the spec opts in and the run has a workspace directory", async () => {
     const adapter = createHermeticProcessAdapter();
     await adapter.prepare("run-1");
 
@@ -115,7 +115,7 @@ describe("process adapter — workspace env propagation", () => {
       }),
       bundleRoot,
       egress: null,
-      workspaceHandle: { kind: "directory", path: workspacePath },
+      workspace: { kind: "local", root: workspacePath },
       onStderrLine: () => {},
     });
     // SubprocessTransport defers spawn until `.start()` (which the
@@ -158,7 +158,7 @@ describe("process adapter — workspace env propagation", () => {
       }),
       bundleRoot,
       egress: null,
-      workspaceHandle: null,
+      workspace: null,
       onStderrLine: () => {},
     });
     await spawned.transport.start();
@@ -173,7 +173,7 @@ describe("process adapter — workspace env propagation", () => {
     await rm(workspacePath, { recursive: true, force: true });
   });
 
-  // The runner sees the workspace at the handle's path: a credential file there would be the
+  // The runner sees the workspace at its own path: a credential file there would be the
   // model's to read, and the bundle there the model's to rewrite.
   it("refuses a runner whose credential file or code would land in the workspace, writing nothing", async () => {
     const adapter = createHermeticProcessAdapter();
@@ -189,7 +189,7 @@ describe("process adapter — workspace env propagation", () => {
         }),
         bundleRoot,
         egress: null,
-        workspaceHandle: { kind: "directory", path: workspacePath },
+        workspace: { kind: "local", root: workspacePath },
         onStderrLine: () => {},
       }),
     ).rejects.toThrow(`workspace mount "${workspacePath}" overlaps "${keyPath}"`);
@@ -202,7 +202,7 @@ describe("process adapter — workspace env propagation", () => {
         spec: baseSpec({ workspaceMount: { mount: "/workspace", access: "rw" } }),
         bundleRoot: nestedBundle,
         egress: null,
-        workspaceHandle: { kind: "directory", path: workspacePath },
+        workspace: { kind: "local", root: workspacePath },
         onStderrLine: () => {},
       }),
     ).rejects.toThrow(`overlaps "${nestedBundle}"`);
@@ -224,7 +224,7 @@ describe("process adapter — workspace env propagation", () => {
       spec: baseSpec(),
       bundleRoot,
       egress: null,
-      workspaceHandle: null,
+      workspace: null,
       onStderrLine: () => {},
     });
     await spawned.transport.start();
@@ -235,7 +235,7 @@ describe("process adapter — workspace env propagation", () => {
     await rm(workspacePath, { recursive: true, force: true });
   });
 
-  it("omits APPSTRATE_WORKSPACE when spec opts in but the sandbox backend's handle is null", async () => {
+  it("omits APPSTRATE_WORKSPACE when spec opts in but the run has no workspace", async () => {
     const adapter = createHermeticProcessAdapter();
     await adapter.prepare("run-2");
 
@@ -252,7 +252,7 @@ describe("process adapter — workspace env propagation", () => {
       }),
       bundleRoot,
       egress: null,
-      workspaceHandle: null, // The sandbox backend carried no handle.
+      workspace: null,
       onStderrLine: () => {},
     });
     await spawned.transport.start();
@@ -281,7 +281,7 @@ describe("process adapter — workspace env propagation", () => {
       spec: baseSpec(), // no workspaceMount
       bundleRoot,
       egress: null,
-      workspaceHandle: { kind: "directory", path: workspacePath },
+      workspace: { kind: "local", root: workspacePath },
       onStderrLine: () => {},
     });
     await spawned.transport.start();

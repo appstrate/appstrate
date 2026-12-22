@@ -35,7 +35,7 @@ const DELIVERY_HTTP = {
 } as const;
 
 function emptyWire(): IntegrationCredentialsWire {
-  return { auths: [], deliveryPlans: {}, expiresAtEpochMs: {} };
+  return { auths: [], deliveryPlans: {} };
 }
 
 function makeSource(connectionId = "conn-a") {

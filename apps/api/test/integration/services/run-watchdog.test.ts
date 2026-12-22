@@ -144,6 +144,8 @@ describe("run watchdog — unified stall detection", () => {
     const children = async () =>
       db.select().from(runs).where(eq(runs.originRunId, parent)).orderBy(runs.sinkClosedAt);
 
+    // Told to stop, a sweep ends no run.
+    expect(await runWatchdogTick(tick, AbortSignal.abort())).toBe(0);
     expect(await runWatchdogTick(tick)).toBe(1);
     const swept = (await children()).filter((row) => row.status === "cancelled");
     expect(swept).toHaveLength(2);

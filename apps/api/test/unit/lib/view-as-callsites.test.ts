@@ -79,7 +79,10 @@ describe("persona-sensitive call sites", () => {
       control: "apps/api/src/lib/view-as.ts",
       allowlist: [
         ["apps/api/src/lib/space-role.ts", "defines `loadSpaceMember` and `membershipOn`"],
-        ["apps/api/src/lib/space-lookup.ts", "defines `loadSpaceAccess`"],
+        [
+          "apps/api/src/lib/space-lookup.ts",
+          "defines `loadSpaceAccess`, and `actorRunSpaces`: the live grants of the actor a schedule or a run was saved with, whatever persona its caller previews",
+        ],
         [
           "apps/api/src/lib/view-as.ts",
           "`callerSpaceAccess` / `callerSpaceAccessById`, the persona-aware accessors",
@@ -91,10 +94,6 @@ describe("persona-sensitive call sites", () => {
         [
           "apps/api/src/services/run-tree-launch.ts",
           "a run keeps no role preview: its child is judged on the live role of the run's actor, or of the creator of its API key under the key's scopes",
-        ],
-        [
-          "apps/api/src/services/scheduler.ts",
-          "background fires revalidate the saved actor's live grants; no request persona survives into a schedule",
         ],
         [
           "apps/api/src/services/space-members.ts",

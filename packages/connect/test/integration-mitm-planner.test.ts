@@ -24,7 +24,6 @@ function auth(
   return {
     authKey,
     authType: "oauth2",
-    fields: Object.freeze({ access_token: `${authKey}-tok` }),
     authorizedUris: Object.freeze([`https://api.${authKey}.com/*`]),
     ...overrides,
   };

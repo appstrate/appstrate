@@ -43,6 +43,7 @@ import { getEnv } from "@appstrate/env";
 import type { Actor } from "@appstrate/connect";
 import { prefixedId } from "@appstrate/db/ids";
 import { logger } from "../lib/logger.ts";
+import type { PeriodicJob } from "../lib/periodic-job.ts";
 import {
   invalidRequest,
   notFound,
@@ -799,8 +800,9 @@ export async function writeProxyUploadContent(
  * touches the row, so it is invisible to any lock). Selection and deletion are
  * in the SAME transaction under `FOR UPDATE SKIP LOCKED`, so two sweeps (or a
  * sweep and a first-consume rollback) never act on the same stale snapshot.
+ * Once `stop` is aborted, the batch in progress is the last.
  */
-export async function cleanupExpiredUploads(): Promise<number> {
+export async function cleanupExpiredUploads(stop?: AbortSignal): Promise<number> {
   let totalRemoved = 0;
   // Drain in batches — a long-running instance may accumulate more than the
   // per-query cap between sweeps.
@@ -837,45 +839,17 @@ export async function cleanupExpiredUploads(): Promise<number> {
 
     if (removed === 0) break;
     totalRemoved += removed;
-    if (removed < 500) break;
+    if (removed < 500 || stop?.aborted) break;
   }
   return totalRemoved;
 }
 
-// ---------------------------------------------------------------------------
-// Periodic GC timer
-// ---------------------------------------------------------------------------
-
-/** How often the background sweep runs. Aligned with the 15-min expiry window. */
-const UPLOAD_GC_INTERVAL_MS = 15 * 60 * 1000;
-
-let gcTimer: ReturnType<typeof setInterval> | null = null;
-
-/**
- * Start a background sweep that drains expired unconsumed uploads on a fixed
- * interval. Safe to call multiple times — a no-op after the first.
- */
-export function startUploadGc(): void {
-  if (gcTimer) return;
-  gcTimer = setInterval(() => {
-    cleanupExpiredUploads()
-      .then((count) => {
-        if (count > 0) logger.info("Removed expired unconsumed uploads", { count });
-      })
-      .catch((err) => {
-        logger.warn("Periodic upload GC failed", {
-          error: getErrorMessage(err),
-        });
-      });
-  }, UPLOAD_GC_INTERVAL_MS);
-  // Don't hold the event loop open for this timer alone.
-  gcTimer.unref?.();
-}
-
-/** Stop the background sweep. Called from the shutdown handler. */
-export function stopUploadGc(): void {
-  if (gcTimer) {
-    clearInterval(gcTimer);
-    gcTimer = null;
-  }
-}
+export const uploadGcJob: PeriodicJob = {
+  name: "upload-gc",
+  everyMs: 15 * 60 * 1000, // Aligned with the 15-min expiry window.
+  runAtStart: true,
+  run: async (stop) => {
+    const count = await cleanupExpiredUploads(stop);
+    if (count > 0) logger.info("Removed expired unconsumed uploads", { count });
+  },
+};

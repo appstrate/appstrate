@@ -44,7 +44,7 @@ import {
 } from "../../../src/services/package-items/storage.ts";
 import { indexEtag, mutatePackageDraftFiles } from "../../../src/services/package-files.ts";
 import { uploadPackageZip, buildMinimalZip } from "../../../src/services/package-storage.ts";
-import { insertShadowPackage } from "../../../src/services/inline-run.ts";
+import { insertShadowPackage } from "../../../src/services/inline-shadow-package.ts";
 import { isPackageActiveHere } from "../../../src/services/space-packages.ts";
 import type { AgentManifest } from "../../../src/types/index.ts";
 

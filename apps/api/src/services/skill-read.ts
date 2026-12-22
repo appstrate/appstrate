@@ -27,7 +27,8 @@ import {
   type PackageFileSnapshot,
 } from "./package-files.ts";
 import { withPackageDraftLock } from "./package-locks.ts";
-import { assertPackageContentRead, isPackageReadableInSpace } from "../lib/package-access.ts";
+import { isPackageReadableInSpace } from "./package-placement.ts";
+import { assertPackageContentRead } from "../lib/package-access.ts";
 import { VERSION_SELECTOR_DRAFT } from "./agent-version-resolver.ts";
 
 import type { ServedSkillPlacement } from "./space-packages.ts";

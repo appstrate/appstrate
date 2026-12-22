@@ -360,7 +360,7 @@ describe("resolveLiveIntegrationCredentials", () => {
       .delete(integrationOauthClients)
       .where(eq(integrationOauthClients.integrationId, INTEGRATION_ID));
     const oauth = await resolveLiveIntegrationCredentials(INTEGRATION_ID, resolverContext(oauthId));
-    expect(oauth.auths[0]!.fields.access_token).toBe("old-access");
+    expect(oauth.deliveryPlans.primary?.value).toBe("old-access");
     expect(await refreshFailureCount(oauthId)).toBe(0);
     expect(await needsReconnection(oauthId)).toBe(false);
 
@@ -370,7 +370,13 @@ describe("resolveLiveIntegrationCredentials", () => {
       .set({
         draftManifest: localIntegrationManifest({
           name: INTEGRATION_ID,
-          auths: { primary: { type: "api_key", credentialFields: ["api_key"] } },
+          auths: {
+            primary: {
+              type: "api_key",
+              credentialFields: ["access_token"],
+              delivery: httpHeaderDelivery({ name: "Authorization", field: "access_token" }),
+            },
+          },
         }) as unknown as Record<string, unknown>,
       })
       .where(eq(packages.id, INTEGRATION_ID));
@@ -387,7 +393,7 @@ describe("resolveLiveIntegrationCredentials", () => {
       INTEGRATION_ID,
       resolverContext(apiKeyId),
     );
-    expect(apiKey.auths[0]!.fields.access_token).toBe("old-access");
+    expect(apiKey.deliveryPlans.primary?.value).toBe("old-access");
     expect(await refreshFailureCount(apiKeyId)).toBe(0);
     expect(await needsReconnection(apiKeyId)).toBe(false);
   });
@@ -542,9 +548,8 @@ describe("resolveLiveIntegrationCredentials", () => {
         const { result, status } = await forced();
         expect(status).toBeUndefined();
         expect(await needsReconnection(connId)).toBe(false);
-        const primary = result!.auths.find((a) => a.authKey === "primary");
         // Genuinely rotated — NOT the seeded "old-access" → forbids silent no-op.
-        expect(primary?.fields.access_token).toBe("rotated");
+        expect(result!.deliveryPlans.primary?.value).toBe("rotated");
       }
     });
   }
@@ -818,7 +823,7 @@ describe("resolveLiveIntegrationCredentials", () => {
         resolverContext(connId),
         { kind: "rejected", revision: held },
       );
-      expect(current.auths[0]!.fields.api_key).toBe("key-b");
+      expect(current.deliveryPlans.primary?.value).toBe("key-b");
       expect(current.credentialRevision).not.toBe(held);
       expect((await storedCredential(connId)).count).toBe(1);
     });
@@ -893,8 +898,7 @@ describe("resolveLiveIntegrationCredentials", () => {
       REJECTED,
     );
 
-    const primary = result.auths.find((a) => a.authKey === "primary");
-    expect(primary?.fields.access_token).toBe("rotated");
+    expect(result.deliveryPlans.primary?.value).toBe("rotated");
     expect(await needsReconnection(connId)).toBe(false);
   });
 
@@ -987,8 +991,7 @@ describe("resolveLiveIntegrationCredentials", () => {
         INTEGRATION_ID,
         resolverContext(connId),
       );
-      const primary = result.auths.find((a) => a.authKey === "primary");
-      expect(primary?.fields.access_token).toBe("old-access"); // cached, un-rotated
+      expect(result.deliveryPlans.primary?.value).toBe("old-access"); // cached, un-rotated
       expect(await needsReconnection(connId)).toBe(false);
     } finally {
       failing.stop();
@@ -1007,7 +1010,7 @@ describe("resolveLiveIntegrationCredentials", () => {
       resolverContext(connId),
       REJECTED,
     );
-    expect(out.auths.find((a) => a.authKey === "primary")?.fields.access_token).toBe("new-access");
+    expect(out.deliveryPlans.primary?.value).toBe("new-access");
     const [row] = await db
       .select({
         scopesGranted: integrationConnections.scopesGranted,

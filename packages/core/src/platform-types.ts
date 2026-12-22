@@ -39,17 +39,20 @@ export interface WorkloadResources {
 }
 
 /**
- * How a sandbox's sidecar mounts the run's workspace under a runner it starts.
- * The shape is the backend's own; sidecar code branches on `kind`, never on a
- * backend id:
- *
- *   - Docker: `{ kind: "volume", name }`, the named volume of the sandbox.
- *   - Firecracker: `{ kind: "directory", path: "/workspace" }`, a path inside
- *     the guest, where the sidecar and its runners run.
+ * A sandbox id names containers, a network, a volume and host directories, and
+ * is a label value and a URL path segment: run ids (`run_<uuid>`) and connect
+ * ids (`connect_<hex>`) fit, nothing that could reach outside those names does.
  */
-export type WorkspaceHandle =
-  | { readonly kind: "volume"; readonly name: string }
-  | { readonly kind: "directory"; readonly path: string };
+export const SANDBOX_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
+/** Throws unless `id` is a sandbox id ({@link SANDBOX_ID_RE}). */
+export function assertSandboxId(id: string): void {
+  if (!SANDBOX_ID_RE.test(id)) {
+    throw new Error(
+      `Invalid sandbox id ${JSON.stringify(id)}: expected 1-64 characters of [A-Za-z0-9_-], starting with a letter or digit.`,
+    );
+  }
+}
 
 // ---------------------------------------------------------------------------
 // SandboxBackend — structural contract
@@ -62,7 +65,8 @@ export type WorkspaceHandle =
  */
 export interface SandboxStartSpec {
   /**
-   * The sandbox's identifier: the run id, or the connect id of a connect run.
+   * The sandbox's identifier ({@link SANDBOX_ID_RE}): the run id, or the
+   * connect id of a connect run.
    * Backends name and label every resource of the sandbox after it, and
    * {@link SandboxBackend.stopSandbox} finds them again by it.
    */
@@ -87,6 +91,32 @@ export interface SandboxStartSpec {
    * enforcement ignore it.
    */
   readonly maxLifetimeSeconds: number;
+}
+
+/**
+ * What every backend checks before it touches its engine: the id, and a run size
+ * and a lifetime that are positive whole numbers.
+ */
+export function assertSandboxStartSpec(
+  spec: Pick<SandboxStartSpec, "id" | "resources" | "maxLifetimeSeconds">,
+): void {
+  assertSandboxId(spec.id);
+  if (spec.resources !== null) {
+    for (const name of ["memoryBytes", "nanoCpus"] as const) {
+      if (!isPositiveSafeInteger(spec.resources[name])) {
+        throw new Error(`Invalid sandbox resources: ${name} must be a positive safe integer.`);
+      }
+    }
+  }
+  if (!isPositiveSafeInteger(spec.maxLifetimeSeconds)) {
+    throw new Error(
+      "Invalid sandbox lifetime: maxLifetimeSeconds must be a positive safe integer.",
+    );
+  }
+}
+
+function isPositiveSafeInteger(value: number): boolean {
+  return Number.isSafeInteger(value) && value > 0;
 }
 
 /** A started sandbox. */

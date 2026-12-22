@@ -21,6 +21,8 @@ import { db, truncateAll } from "../../../../../test/helpers/db.ts";
 import { createTestContext } from "../../../../../test/helpers/auth.ts";
 import { seedSpace } from "../../../../../test/helpers/seed.ts";
 import { getMcpOrgResourceUri, getMcpSpaceResourceUri } from "../../../../lib/audiences.ts";
+import { logger } from "../../../../lib/logger.ts";
+import { stopPeriodicJobs } from "../../../../lib/periodic-job.ts";
 import { ensureMcpResourceMintable } from "../../oauth-resources.ts";
 import mcpModule from "../../index.ts";
 
@@ -65,6 +67,21 @@ describe("per-org MCP audience rows", () => {
 
     await mcpModule.events!.onOrgDelete!(ctx.orgId);
     expect(await identifiers([uri])).toEqual([]);
+  });
+
+  it("registers the periodic reconcile with the process's jobs, once", async () => {
+    await stopPeriodicJobs(0);
+    const info = spyOn(logger, "info").mockImplementation(() => {});
+    try {
+      const init = mcpModule.init as () => Promise<void>;
+      await init();
+      await init();
+      expect(info.mock.calls).toEqual([
+        ["Periodic job started", { job: "mcp-audience-reseed", everyMs: 60_000 }],
+      ]);
+    } finally {
+      info.mockRestore();
+    }
   });
 
   it("reconciles both directions against the organizations roster", async () => {

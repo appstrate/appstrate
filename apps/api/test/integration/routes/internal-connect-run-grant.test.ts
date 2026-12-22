@@ -575,9 +575,12 @@ describe("/internal/* — connect-run grant authorization", () => {
         { headers: { Authorization: `Bearer ${runToken}` } },
       );
       expect(res.status).toBe(200);
-      const body = (await res.json()) as { auths: { fields: Record<string, string> }[] };
+      const body = (await res.json()) as {
+        auths: unknown[];
+        delivery_plans: Record<string, { value: string }>;
+      };
       expect(body.auths).toHaveLength(1);
-      expect(body.auths[0]!.fields.api_key).toBe("live-secret-value");
+      expect(body.delivery_plans.primary?.value).toBe("live-secret-value");
     });
 
     it("POST /refresh is refused for a connect token — there is nothing to refresh", async () => {

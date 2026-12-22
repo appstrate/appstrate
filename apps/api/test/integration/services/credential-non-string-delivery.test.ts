@@ -107,12 +107,6 @@ describe("non-string credentials reach the delivery plan (#1897)", () => {
       connectionId: id,
       connectionSource: "member_pin",
     });
-    expect(wire.auths[0]!.fields).toEqual({
-      api_key: "k",
-      port: "5432",
-      tls: "false",
-      hosts: '["db1","db2"]',
-    });
     expect(wire.deliveryPlans.primary?.value).toBe('k;5432;false;["db1","db2"]');
   });
 

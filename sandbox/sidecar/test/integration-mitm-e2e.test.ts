@@ -90,7 +90,6 @@ describe("MITM listener — subprocess end-to-end", () => {
             {
               authKey: "vendor",
               authType: "oauth2",
-              fields: Object.freeze({ access_token: "fresh-token" }),
               authorizedUris: Object.freeze(["https://api.e2e.local/**"]),
             },
           ],

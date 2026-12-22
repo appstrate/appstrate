@@ -14,7 +14,7 @@ import {
 } from "./state/package-persistence.ts";
 import { getPackageSettingsInForce } from "./package-settings.ts";
 import type { Actor } from "../lib/actor.ts";
-import { buildAgentPackage } from "./package-storage.ts";
+import { buildAgentPackage } from "./bundle-assembly.ts";
 import { getLatestVersionInfo } from "./package-versions.ts";
 import { clampToBackingLevel, requireBoundModel, type ModelCascade } from "./org-models.ts";
 import {

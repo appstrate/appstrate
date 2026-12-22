@@ -23,10 +23,10 @@ import {
   updateSchedule,
   deleteSchedule,
   assertScheduleActorValid,
-  scheduleActorRunSpaces,
 } from "../services/scheduler.ts";
 import { computeNextRun, isValidCron } from "../lib/cron.ts";
 import { activeSpacesForAgentVersion } from "../lib/launch-spaces.ts";
+import { actorRunSpaces } from "../lib/space-lookup.ts";
 import { requireActiveAgent, requireAgent } from "../middleware/guards.ts";
 import { requirePermission } from "../middleware/require-permission.ts";
 import {
@@ -76,8 +76,8 @@ import { requireRunsRead, runVisibilityFilter } from "../lib/run-visibility.ts";
 import { callerSpaceGrant, hasFullAccess, type SpaceGrant } from "../lib/permissions.ts";
 import { auditDiff, recordAuditFromContext } from "../services/audit.ts";
 import { respondScopedRunList } from "./runs.ts";
-import { listResponse } from "@appstrate/core/list-query";
-import { packageIdFilter, parseStrictQuery } from "../lib/list-query.ts";
+import { listResponse, parseStrictQuery } from "@appstrate/core/list-query";
+import { packageIdFilter } from "../lib/list-query.ts";
 import { inputValuesSchema } from "../lib/jsonb-schemas.ts";
 import { SCOPED_PACKAGE_ROUTE } from "./scoped-package-route.ts";
 
@@ -424,7 +424,7 @@ async function inactiveScheduleAlternatives(c: Context<AppEnv>) {
     body.version_override,
     body.dependency_overrides,
   );
-  const runnable = await scheduleActorRunSpaces(
+  const runnable = await actorRunSpaces(
     actor,
     c.get("orgId"),
     candidates.map(({ id }) => id),

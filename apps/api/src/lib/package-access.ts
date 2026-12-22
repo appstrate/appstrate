@@ -17,7 +17,7 @@ import {
   packagePlacementsInSpaces,
   type PlacementAuthority,
 } from "../services/space-packages.ts";
-import { activeHereSql, placedSql } from "../services/package-activation.ts";
+import { activeHereSql } from "../services/package-activation.ts";
 import type { BlockLifts } from "../services/package-settings.ts";
 import { parsePackageIdentity, type Bundle } from "@appstrate/afps-runtime/bundle";
 import {
@@ -52,7 +52,11 @@ import {
   unnameableSpace,
   type ReachableSpace,
 } from "./reachable-spaces.ts";
-import { placedSpaceIds, placedSpaceIdsByPackage } from "../services/package-placement.ts";
+import {
+  isPackageReadableInSpace,
+  placedSpaceIds,
+  placedSpaceIdsByPackage,
+} from "../services/package-placement.ts";
 
 /**
  * The read guard of the agent routes `agents:run` also opens in the request's space: the list
@@ -181,19 +185,6 @@ export function placementGrantsRead(
   return false;
 }
 
-/** Placement only. The caller checks the org boundary and the required permission. */
-export async function isPackageReadableInSpace(
-  spaceId: string,
-  packageId: string,
-): Promise<boolean> {
-  const [row] = await db
-    .select({ id: packages.id })
-    .from(packages)
-    .where(and(eq(packages.id, packageId), notEphemeralFilter(), placedSql(spaceId)))
-    .limit(1);
-  return !!row;
-}
-
 /** What a door asks where the package is placed: to know it exists, or to read its content. */
 type PackageReachLevel = "sight" | "read";
 
@@ -270,9 +261,9 @@ export type AgentExecutionBlock = "not_placed" | "not_active";
 /**
  * The execution predicate: may this package run in this space? Placed here
  * ({@link isPackageReadableInSpace}) AND active here (`isPackageActiveHere`).
- * Shared by `requireActiveAgent`, the remote-run resolver and the scheduler
- * tick. A verdict, not a throw: each caller words its own refusal. The org
- * boundary is `isPackageActiveHere`'s.
+ * Shared by `requireActiveAgent`, the remote-run resolver, the launch of a
+ * child run and the scheduler tick. A verdict, not a throw: each caller words
+ * its own refusal. The org boundary is `isPackageActiveHere`'s.
  */
 export async function agentExecutionBlock(
   scope: SpaceScope,

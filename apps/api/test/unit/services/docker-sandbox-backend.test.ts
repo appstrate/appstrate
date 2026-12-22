@@ -478,7 +478,6 @@ describe("DockerSandboxBackend.startSandbox — the sandbox's parts", () => {
     const env = envOf(sidecar);
     expect(env.RUN_ID).toBe(handle.id);
     expect(env.RUNNER_IMAGE_PI).toBe(getEnv().RUNNER_IMAGE_PI);
-    expect(env.WORKSPACE_HANDLE_JSON).toBeUndefined();
     expect(env.SIDECAR_WORKSPACE_JSON).toBeUndefined();
     expect(sidecar.body.HostConfig.Binds).toBeUndefined();
     expect(sidecar.body.Image).toBe(getEnv().SIDECAR_IMAGE);
@@ -518,7 +517,6 @@ describe("DockerSandboxBackend.startSandbox — the sandbox's parts", () => {
       volume,
       root: "/workspace",
     });
-    expect(JSON.parse(env.WORKSPACE_HANDLE_JSON!)).toEqual({ kind: "volume", name: volume });
     // The sidecar reaches the archive API through the engine socket; its own
     // mount of the volume is read-only and only keeps the volume mounted.
     expect(sidecar.body.HostConfig.Binds).toEqual([

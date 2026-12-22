@@ -61,6 +61,7 @@ import { resolveRunRecipients } from "./state/run-reads.ts";
 import { isPlainObject } from "@appstrate/core/safe-json";
 import { getErrorMessage } from "@appstrate/core/errors";
 import type { RunSinkContext } from "../types/run-sink.ts";
+import { START_RUN_WARNINGS_PHRASE } from "../lib/launch-warnings-text.ts";
 import { cancelDescendantRun, startChildRun } from "./run-tree-tools.ts";
 
 /** Server identity returned by `initialize`. */
@@ -185,15 +186,7 @@ const LOG_MESSAGE_MAX = 2000;
 const NOTIFY_TITLE_MAX = 100;
 const NOTIFY_MESSAGE_MAX = 500;
 
-/**
- * The run tools, built on first use: their specs read bindings of `state/runs.ts` and its
- * neighbours, which an import cycle through the run launcher may not have initialised yet when
- * this module loads.
- */
-const runTools = (): RunTool[] => (builtRunTools ??= defineRunTools());
-let builtRunTools: RunTool[] | undefined;
-
-const defineRunTools = (): RunTool[] => [
+const RUN_TOOLS: RunTool[] = [
   defineTool({
     name: "log",
     title: "Log progress",
@@ -435,7 +428,8 @@ const defineRunTools = (): RunTool[] => [
       "launched: launch one that needs another's result after that result has come, and give it that " +
       "result or its files.\n\n" +
       "Several calls in one turn run side by side. A call waits for its child to end and returns its " +
-      "result (its `output`, or else its last message) and the files it published. With " +
+      "result (its `output`, or else its last message) and the files it published. " +
+      `${START_RUN_WARNINGS_PHRASE}. Say so with the child's result. With ` +
       "`wait: false` it returns once the child is launched: end your turn with one short sentence " +
       "and no tool call, and a message brings you that result when the child ends. Launch a failed " +
       "child again only with what made it fail changed; otherwise go on without it and say that it " +
@@ -509,11 +503,9 @@ const defineRunTools = (): RunTool[] => [
   }),
 ];
 
-let runToolDescriptions: Map<string, string | undefined> | undefined;
-const runToolDescription = (name: string): string | undefined =>
-  (runToolDescriptions ??= new Map(
-    runTools().map(({ descriptor }) => [descriptor.name, descriptor.description]),
-  )).get(name);
+const RUN_TOOL_DESCRIPTIONS = new Map(
+  RUN_TOOLS.map(({ descriptor }) => [descriptor.name, descriptor.description]),
+);
 
 /**
  * An integration resource with each tool of the runtime-bound integration described: its server
@@ -527,7 +519,7 @@ export function withRunToolDescriptions<
     ...detail,
     tool_catalog: detail.tool_catalog.map((entry) => ({
       ...entry,
-      description: runToolDescription(entry.name) ?? entry.description,
+      description: RUN_TOOL_DESCRIPTIONS.get(entry.name) ?? entry.description,
     })),
   };
 }
@@ -546,9 +538,7 @@ export function buildRunTools(
     actorScope,
     scopeFor: (scope) => (scope === "shared" ? { type: "shared" } : actorScope),
   };
-  return runTools()
-    .filter((tool) => opts.hosted || !tool.hostedOnly)
-    .map((tool) => tool.bind(ctx));
+  return RUN_TOOLS.filter((tool) => opts.hosted || !tool.hostedOnly).map((tool) => tool.bind(ctx));
 }
 
 /**

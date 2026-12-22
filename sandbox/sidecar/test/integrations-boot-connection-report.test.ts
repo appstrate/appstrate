@@ -35,7 +35,6 @@ const CREDENTIALS_WIRE = {
     {
       auth_key: "primary",
       auth_type: "api_key",
-      fields: { token: "primary-token" },
       authorized_uris: ["https://www.googleapis.com/**"],
     },
   ],
@@ -47,7 +46,6 @@ const CREDENTIALS_WIRE = {
       allow_server_override: false,
     },
   },
-  expires_at_epoch_ms: { primary: null },
 };
 
 function spec(connection: IntegrationSpawnSpec["connection"]): IntegrationSpawnSpec {
