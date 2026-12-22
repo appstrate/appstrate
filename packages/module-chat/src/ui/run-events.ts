@@ -25,6 +25,7 @@ import { fileUri, isFileProducedByRun, parseFileUri } from "@appstrate/core/file
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import { unwrapMcpResult } from "@appstrate/core/mcp-result";
+import type { RunFacts } from "@appstrate/ui/transcript/nested-run-host";
 
 /**
  * The message a terminal run's line shows under it, its outcome's label on the line: the run's own error
@@ -47,7 +48,10 @@ export function runOutcomeText(
   return runFailureMessage(status, error) ?? t(`common:status.${status}`);
 }
 
-/** What a run's line reads of the run: from the host's `run_update` frames, and from the resource. */
+/**
+ * What a run's line reads of the run: from the host's `run_update` frames, and from the resource,
+ * which alone carries the counts (`undefined`: not said; `null`: none, or not recorded).
+ */
 export interface RunUpdate {
   id: string;
   status: RunStatus;
@@ -55,9 +59,14 @@ export interface RunUpdate {
   error?: string | null | undefined;
   startedAt?: string | null | undefined;
   duration?: number | null | undefined;
+  /** The root of its tree, on a frame; `null` on a root. */
+  rootRunId?: string | null | undefined;
+  toolCalls?: number | null | undefined;
+  /** The runs below it, at every depth; `active`: not over. */
+  subRuns?: { total: number; active: number; failed: number } | null | undefined;
 }
 
-/** {@link RunUpdate} from `GET /api/runs/:id`, its snake_case timestamp mapped onto the frame's. */
+/** {@link RunUpdate} from `GET /api/runs/:id`, its snake_case fields mapped onto the frame's casing. */
 const runResourceSchema = z
   .object({
     id: z.string(),
@@ -66,12 +75,39 @@ const runResourceSchema = z
     error: z.string().nullable().optional(),
     started_at: z.string().nullable().optional(),
     duration: z.number().nullable().optional(),
+    tool_call_count: z.number().nullable().optional(),
+    sub_runs: z
+      .object({ total: z.number(), active: z.number(), failed: z.number() })
+      .nullable()
+      .optional(),
   })
-  .transform(({ started_at, ...rest }): RunUpdate => ({ ...rest, startedAt: started_at }));
+  .transform(({ started_at, tool_call_count, sub_runs, ...rest }): RunUpdate => ({
+    ...rest,
+    startedAt: started_at,
+    toolCalls: tool_call_count,
+    subRuns: sub_runs,
+  }));
 
 /** The lifecycle subset of a `GET /api/runs/:id` body; throws when it is not a run. */
 export function parseRunResource(body: unknown): RunUpdate {
   return runResourceSchema.parse(body);
+}
+
+const runPageSchema = z.object({ data: z.array(runResourceSchema), hasMore: z.boolean() });
+
+/** The same subset of each run of a `GET /api/runs` page; throws when it is not one. */
+export function parseRunPage(body: unknown): z.infer<typeof runPageSchema> {
+  return runPageSchema.parse(body);
+}
+
+/** What the shared renderer says of a run, off what is read of it. */
+export function runFactsOf({ status, duration, toolCalls, subRuns }: RunUpdate): RunFacts {
+  return {
+    status,
+    duration: duration ?? null,
+    toolCalls: toolCalls ?? null,
+    subRuns: subRuns ?? null,
+  };
 }
 
 /** Read the scoping context out of the chat host's forwarded headers (case-tolerant). */

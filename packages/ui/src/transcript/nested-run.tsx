@@ -2,17 +2,18 @@
 
 /**
  * A run a tool call names, drawn as that run wherever the call is (a chat reply, a run's Journal,
- * a run nested in either): folded, a header and what the run is at (« en cours · 12 étapes », its
- * outcome); opened, what the run did, live, on the rail an activity lays its steps on: its
- * reasoning, its activities, its system steps, its answer, drawn by the same renderer as the
- * transcript holding it ({@link TranscriptBlocks}), in that transcript's flow (it scrolls with it,
- * nothing of its own), and any run inside it the same way. Its system instructions and its
- * user-role messages (its prompt, its instruction) are its page's, never drawn here. A long run stays light: its activities are
- * folded, and a folded panel is unmounted. For a reader who follows the work
- * (`activity-auto-open.ts`) it reads open while it is known to run (the host reports it running,
- * or the transcript around it still runs) and folded once settled; otherwise folded throughout.
- * The reader's toggle holds either way. Its transcript is read from its first opening on, never before. A run already
- * open higher up is not opened again: its line says so and links to its page.
+ * a run nested in either): folded, a header and what its row says of it ({@link runSummary}), a
+ * failure below it included; opened, what the run did, live, on the rail an activity lays its
+ * steps on: its reasoning, its activities, its system steps, its answer, drawn by the same renderer
+ * as the transcript holding it ({@link TranscriptBlocks}), in that transcript's flow (it scrolls
+ * with it, nothing of its own), and any run inside it the same way. Its system instructions and its
+ * user-role messages (its prompt, its instruction) are its page's, never drawn here. A long run
+ * stays light: its activities are folded, and a folded panel is unmounted. For a reader who follows
+ * the work (`activity-auto-open.ts`) it reads open while it is known to run (the host reports it
+ * running, or the transcript around it still runs) and folded once settled; otherwise folded
+ * throughout. The reader's toggle holds either way. Its transcript is read from its first opening
+ * on, never before. A run already open higher up is not opened again: its line says so and links to
+ * its page.
  */
 
 import * as React from "react";
@@ -30,7 +31,13 @@ import {
 } from "./activity-line.tsx";
 import { useActivityAutoOpenEnabled } from "./activity-auto-open.ts";
 import { CallLine, CallName } from "./call-step.tsx";
-import { isTerminalRunStatus, runCallLabel, runSummary, type RunCall } from "./run-call.ts";
+import {
+  isTerminalRunStatus,
+  runCallLabel,
+  runCallStatus,
+  runSummary,
+  type RunCall,
+} from "./run-call.ts";
 import { NestedRunHostContext, OpenRunsContext } from "./nested-run-host.ts";
 import { useNestedRunReading } from "./nested-run-reading.ts";
 import { usePublishedFiles } from "./published-files.ts";
@@ -50,8 +57,6 @@ export function OpenRunScope({ runId, children }: { runId: string; children: Rea
 export interface NestedRunSlot {
   /** Its name (the agent's title). Default: what the call's arguments name. */
   title?: React.ReactNode;
-  /** Its live status, when the host follows it. Default: how the page's host says it ended, the response's, or the call running. */
-  status?: string | undefined;
   /** The reader may not read the run: nothing will report on it, and nothing opens. */
   unreadable?: boolean;
   /** Replaces the header's lead (the chat's status region while the turn waits on the run). */
@@ -60,6 +65,8 @@ export interface NestedRunSlot {
   trailing?: React.ReactNode;
   /** Under the header, outside the fold (the run's files, a notice). */
   under?: React.ReactNode;
+  /** Around what the run did, once open (what the host knows of the runs inside it). */
+  around?: ((content: React.ReactNode) => React.ReactNode) | undefined;
   /** Props of the block's root (the chat's reveal anchor). */
   root?: React.HTMLAttributes<HTMLDivElement> & Record<`data-${string}`, string | undefined>;
   /** Called each time the run's transcript, once read, announces a file not seen yet. */
@@ -115,7 +122,8 @@ export function NestedRunBlock({
   breakout,
   agentGlyph,
 }: NestedRunBlockProps) {
-  const { t } = useTranscriptText();
+  const text = useTranscriptText();
+  const { t } = text;
   const host = React.useContext(NestedRunHostContext);
   const ancestors = React.useContext(OpenRunsContext);
   const { runId, launchFailed } = call;
@@ -125,29 +133,26 @@ export function NestedRunBlock({
   const looping = runId !== null && ancestors.includes(runId);
   const [innerOpen, setInnerOpen] = React.useState<Record<string, boolean>>({});
 
-  const status =
-    slot?.status ??
-    (runId ? host?.endedRuns?.get(runId) : undefined) ??
-    call.status ??
-    (item.state === "running" ? "running" : undefined);
+  const facts = runId ? host?.runs?.get(runId) : undefined;
+  const status = runCallStatus(item, call, facts);
   const terminal = isTerminalRunStatus(status);
   const launching = runId === null && !launchFailed;
   const unreadable = slot?.unreadable === true;
-  // What says a run goes: the host follows it, the call is still running, or the transcript around
+  // What says a run goes: the host reports it, the call is still running, or the transcript around
   // it runs and the call was not cut short. A launch's stored `pending` says nothing by itself.
   const goes =
     !terminal &&
     !launchFailed &&
     !unreadable &&
-    (slot?.status !== undefined ||
+    (facts !== undefined ||
       item.state === "running" ||
       (aroundRunning && item.state !== "interrupted"));
   // A run in flight is open for a reader who follows the work, like the activity a transcript is
   // on. A launch's stored `pending` says nothing of a run launched by a settled transcript: only a
   // reported status opens that one, so a reloaded history does not flash open.
   const autoOpen = useActivityAutoOpenEnabled();
-  const shown = open ?? (autoOpen && goes && (slot?.status !== undefined || aroundRunning));
-  // Read from its first opening on, so a folded run keeps counting its steps.
+  const shown = open ?? (autoOpen && goes && (facts !== undefined || aroundRunning));
+  // Read from its first opening on: folded again, it is not read anew when reopened.
   const [opened, setOpened] = React.useState(shown);
   if (shown && !opened) setOpened(true);
   const { reading, ended, inFlight } = useNestedRunReading({
@@ -169,14 +174,19 @@ export function NestedRunBlock({
     ? t("run.launchFailed")
     : unreadable
       ? t("run.noAccess")
-      : runSummary(t, {
+      : runSummary(text, {
           status,
           launching,
           running: inFlight,
-          waiting: slot?.status === "pending",
+          waiting: facts?.status === "pending",
           ended,
-          ...(read ? { steps: items.length } : {}),
+          facts,
+          heldTools:
+            shown && reading.status === "ready"
+              ? items.filter((held) => held.kind === "tool").length
+              : undefined,
         });
+  const failedBelow = facts?.subRuns?.failed ?? 0;
   const failure =
     launchFailed || status === "failed" || status === "timeout"
       ? { label: launchFailed ? t("run.launchFailed") : t(`common:status.${status}`) }
@@ -189,7 +199,15 @@ export function NestedRunBlock({
   const name = (
     <>
       <CallName label={title} running={inFlight} />
-      <span className="text-muted-foreground shrink-0 truncate text-xs">{summary}</span>
+      {/* A narrow line shortens the name and the summary, never the failure below. */}
+      <span className="text-muted-foreground min-w-0 truncate text-xs first-letter:uppercase">
+        {summary}
+      </span>
+      {failedBelow > 0 ? (
+        <span className="text-destructive shrink-0 text-xs">
+          ({t("transcript.run.failures", { count: failedBelow })})
+        </span>
+      ) : null}
     </>
   );
   const lead = slot?.lead === undefined ? <BotIcon aria-hidden /> : slot.lead;
@@ -210,6 +228,24 @@ export function NestedRunBlock({
           : items.length === 0
             ? t("transcript.run.empty")
             : null;
+
+  const content = (
+    <>
+      <TranscriptBlocks
+        blocks={blocks}
+        open={innerOpen}
+        onOpenChange={(id, next) => setInnerOpen((prev) => ({ ...prev, [id]: next }))}
+        running={inFlight}
+        agentGlyph={agentGlyph}
+      />
+      {readFailed ? (
+        <ActivityLine lead={null} className="text-destructive">
+          <ActivityLabel>{t("transcript.run.partial")}</ActivityLabel>
+          <RetryReadButton onRetry={reading.retry} />
+        </ActivityLine>
+      ) : null}
+    </>
+  );
 
   return (
     <div
@@ -240,19 +276,7 @@ export function NestedRunBlock({
               ) : (
                 <OpenRunScope runId={runId}>
                   <NestedRunHostContext value={innerHost}>
-                    <TranscriptBlocks
-                      blocks={blocks}
-                      open={innerOpen}
-                      onOpenChange={(id, next) => setInnerOpen((prev) => ({ ...prev, [id]: next }))}
-                      running={inFlight}
-                      agentGlyph={agentGlyph}
-                    />
-                    {readFailed ? (
-                      <ActivityLine lead={null} className="text-destructive">
-                        <ActivityLabel>{t("transcript.run.partial")}</ActivityLabel>
-                        <RetryReadButton onRetry={reading.retry} />
-                      </ActivityLine>
-                    ) : null}
+                    {slot?.around ? slot.around(content) : content}
                   </NestedRunHostContext>
                 </OpenRunScope>
               )}

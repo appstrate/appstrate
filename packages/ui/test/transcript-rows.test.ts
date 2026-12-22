@@ -220,7 +220,7 @@ describe("transcriptBlocks", () => {
     expect(blocks.map((block) => block.kind)).toEqual([
       "message",
       "activity",
-      "tool",
+      "runs",
       "activity",
       "steps",
       "step",

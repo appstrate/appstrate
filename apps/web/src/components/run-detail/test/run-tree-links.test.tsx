@@ -293,6 +293,34 @@ describe("a child's line in the Journal", () => {
     expect(queryClient.getQueryCache().getAll().length).toBe(queries);
   });
 
+  it("says how long the child took, its tools and its sub-agents, a failure among them", () => {
+    const queryClient = answered([
+      child({
+        status: "success",
+        duration: 72_000,
+        tool_call_count: 14,
+        sub_runs: {
+          total: 3,
+          active: 0,
+          failed: 1,
+          cost: null,
+          cost_pricing_status: null,
+          tool_call_count: null,
+        },
+      }),
+    ]);
+    const text = journal(queryClient)
+      .replace(/<[^>]*>/g, " ")
+      .replace(/\s+/g, " ");
+    expect(text).toContain("terminé · 1 min 12 s · 14 outils · 3 sous-agents (1 échec)");
+    const { fields } = (
+      listOf(queryClient).queryKey[2] as { params: { query: { fields: string } } }
+    ).params.query;
+    expect(fields.split(",")).toEqual(
+      expect.arrayContaining(["status", "duration", "tool_call_count", "sub_runs"]),
+    );
+  });
+
   it("asks for nothing when the run launched none", () => {
     const queryClient = memberSpaceClient(SPACES);
     journal(queryClient, []);

@@ -17,13 +17,17 @@
 import * as React from "react";
 import { MessagePrimitive, useAuiState } from "@assistant-ui/react";
 import { InfoIcon } from "lucide-react";
-import { NestedRunHostContext, type NestedRunHost } from "@appstrate/ui/transcript/nested-run-host";
+import {
+  NestedRunHostContext,
+  type NestedRunHost,
+  type RunFacts,
+} from "@appstrate/ui/transcript/nested-run-host";
 import type { RunTranscriptPageReader } from "@appstrate/ui/transcript/run-transcript";
 import type { TranscriptSlots } from "@appstrate/ui/transcript/transcript-blocks";
 import { TranscriptBlocks } from "@appstrate/ui/transcript/transcript-view";
 import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
 import { ToolCallLine, type ToolCallLineProps } from "@appstrate/ui/transcript/tool-call-line";
-import { isRunCall } from "@appstrate/ui/transcript/run-call";
+import { runCallOf } from "@appstrate/ui/transcript/run-call";
 import {
   activityStep,
   transcriptBlocks,
@@ -45,6 +49,7 @@ import { CallBreakout } from "./call-breakouts.tsx";
 import { callSpaceOf } from "./chat-call.ts";
 import { CallSpace } from "./call-space.tsx";
 import { ChatRunBlock } from "./chat-run.tsx";
+import { useRunFacts } from "./use-run-status.ts";
 import { RunNoticeBlock } from "./run-notice.tsx";
 import { knownAgentGlyph } from "./known-agent-glyph.ts";
 import { LoadingLine, ThinkingStatus, TurnClock } from "./thinking-status.tsx";
@@ -61,10 +66,11 @@ function transportPageReader(transport: ChatTransport): RunTranscriptPageReader 
 }
 
 /**
- * Where the runs a reply names are read, and their pages; `null` without an org. A conversation
- * read across spaces has no space of its own: each run is read in the space its call names.
+ * Where the runs a reply names are read, their pages, and what is known of them (`runs`); `null`
+ * without an org. A conversation read across spaces has no space of its own: each run is read in
+ * the space its call names.
  */
-function useNestedRunHost(): NestedRunHost | null {
+function useNestedRunHost(runs: ReadonlyMap<string, RunFacts>): NestedRunHost | null {
   const transport = useChatTransport();
   const { runHref } = useChatHost();
   return React.useMemo(() => {
@@ -76,10 +82,11 @@ function useNestedRunHost(): NestedRunHost | null {
       spaceId: spaceId ?? null,
       viewAs: viewAs ?? null,
       readPage: transportPageReader(transport),
+      runs,
       runHref: ({ runId, spaceId: runSpace, packageId }) =>
         packageId ? runHref(packageId, runId, runSpace) : undefined,
     };
-  }, [transport, runHref]);
+  }, [transport, runHref, runs]);
 }
 
 /** A call's line: its name opens it in the context panel; a search's count and its space follow. */
@@ -121,7 +128,7 @@ function callIdsOf(block: TranscriptBlock): string[] {
 function holdsTurnStatus(block: TranscriptBlock | undefined): boolean {
   if (!block) return false;
   if (block.kind === "activity") return true;
-  return block.kind === "tool" && isRunCall(block) && block.state === "running";
+  return block.kind === "runs" && block.items.some((item) => item.state === "running");
 }
 
 export function ChatReply() {
@@ -180,12 +187,16 @@ export function ChatReply() {
               runningTrailing: <TurnClock />,
             }
           : { lead: null },
-      run: (props, isTail) => <ChatRunBlock props={props} waitedOn={running && isTail} />,
+      run: (props, waitedOn) => <ChatRunBlock props={props} waitedOn={waitedOn} />,
     }),
     [contentIndex, running, t],
   );
   const text = React.useMemo(() => ({ t, locale: lang }), [t, lang]);
-  const host = useNestedRunHost();
+  const calls = React.useMemo(
+    () => items.flatMap((item) => (item.kind === "tool" ? (runCallOf(item) ?? []) : [])),
+    [items],
+  );
+  const host = useNestedRunHost(useRunFacts(calls));
   const cancelled = useAuiState((s) => turnEndOf(s.message)?.finishReason === "cancelled");
   const stepLimit = useAuiState((s) => turnEndOf(s.message)?.toolStepBudgetReached === true);
 

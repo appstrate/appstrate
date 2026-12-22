@@ -2,8 +2,7 @@
 
 import { useMemo } from "react";
 import type { EnrichedRun } from "@appstrate/shared-types";
-import type { TerminalRunStatus } from "@appstrate/core/run-status";
-import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
+import type { RunFacts } from "@appstrate/ui/transcript/nested-run-host";
 import { $api } from "../api/client";
 import { useCurrentOrgId } from "./use-scope";
 
@@ -18,6 +17,9 @@ const CHILD_RUN_FIELDS = [
   "runNumber",
   "agent_name",
   "package_ephemeral",
+  "duration",
+  "tool_call_count",
+  "sub_runs",
 ] as const satisfies readonly (keyof EnrichedRun)[];
 
 export type ChildRun = Pick<EnrichedRun, (typeof CHILD_RUN_FIELDS)[number]>;
@@ -50,17 +52,25 @@ export function useRunChildren(runId: string, launched: number | null) {
   );
 }
 
-/** How each run `runId` launched ended, by id, off the same read ({@link useRunChildren}). */
-export function useEndedChildren(
+/** What the Journal's line of each run `runId` launched says, by id, off the same read ({@link useRunChildren}). */
+export function useRunChildrenFacts(
   runId: string,
   launched: number,
-): ReadonlyMap<string, TerminalRunStatus> {
+): ReadonlyMap<string, RunFacts> {
   const { data } = useRunChildren(runId, launched);
-  return useMemo(() => {
-    const ended = new Map<string, TerminalRunStatus>();
-    for (const { id, status } of data?.children ?? []) {
-      if (isTerminalRunStatus(status)) ended.set(id, status);
-    }
-    return ended;
-  }, [data]);
+  return useMemo(
+    () =>
+      new Map(
+        (data?.children ?? []).map((run) => [
+          run.id,
+          {
+            status: run.status,
+            duration: run.duration,
+            toolCalls: run.tool_call_count,
+            subRuns: run.sub_runs,
+          },
+        ]),
+      ),
+    [data],
+  );
 }

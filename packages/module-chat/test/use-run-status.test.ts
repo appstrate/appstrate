@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, jest } from "bun:test";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -11,7 +11,12 @@ import {
   type ChatTransport,
   type RunFollower,
 } from "../src/ui/runtime-context.ts";
-import { useRunStatus, type RunReadAccess } from "../src/ui/use-run-status.ts";
+import {
+  useRunFacts,
+  useRunsBelow,
+  useRunStatus,
+  type RunReadAccess,
+} from "../src/ui/use-run-status.ts";
 import { container, installDomShim } from "./dom-shim.ts";
 
 installDomShim();
@@ -375,5 +380,159 @@ describe("useRunStatus", () => {
     expect(calls).toEqual([]);
     expect(probe.read().runDenied).toBe(true);
     probe.unmount();
+  });
+});
+
+describe("what a run's line says of it, kept up to date", () => {
+  const ROW = `/api/runs/${RUN}`;
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+  const reads = (calls: string[], path = ROW) => calls.filter((call) => call === path).length;
+  /** Runs `ms` of the clock, letting what lands on the way land. */
+  const wait = async (ms: number) => {
+    for (const step of [ms, 1, 1, 1]) {
+      await act(async () => {
+        jest.advanceTimersByTime(step);
+        for (let tick = 0; tick < 20; tick += 1) await Promise.resolve();
+      });
+    }
+  };
+  /** A run's line and the reply holding it: both read one cache entry. */
+  function mountLine(transport: ChatTransport) {
+    let facts: ReturnType<typeof useRunFacts> | undefined;
+    const launch = { runId: RUN, status: "pending", launchFailed: false };
+    function Line() {
+      facts = useRunFacts([launch]);
+      useRunStatus(RUN, "pending", undefined, undefined, ALL);
+      // The same run in the context panel.
+      useRunStatus(RUN, "pending", undefined, undefined, { runs: true, files: false });
+      return null;
+    }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const root = createRoot(container());
+    act(() =>
+      root.render(
+        createElement(
+          QueryClientProvider,
+          { client },
+          createElement(ChatTransportProvider, { value: transport }, createElement(Line)),
+        ),
+      ),
+    );
+    return { facts: () => facts!.get(RUN), unmount: () => act(() => root.unmount()) };
+  }
+
+  it("reads the row again once the run ended: the frame does not carry its counts", async () => {
+    let row: object = { id: RUN, status: "running", tool_call_count: 2, sub_runs: null };
+    const { transport, calls, stream } = fakeTransport({ [ROW]: () => row });
+    const line = mountLine(transport);
+    await wait(1);
+    expect(reads(calls)).toBe(1);
+    expect(line.facts()).toMatchObject({ status: "running", toolCalls: 2 });
+    row = { id: RUN, status: "success", duration: 72_000, tool_call_count: 14, sub_runs: null };
+    stream.update({ id: RUN, status: "success", duration: 72_000 });
+    await wait(1);
+    expect(reads(calls)).toBe(2);
+    expect(line.facts()).toEqual({
+      status: "success",
+      duration: 72_000,
+      toolCalls: 14,
+      subRuns: null,
+    });
+    expect(stream.followers.size).toBe(0);
+    line.unmount();
+  });
+
+  it("reads the row once for a burst of its sub-runs' frames, never for another tree's", async () => {
+    let total = 0;
+    const { transport, calls, stream } = fakeTransport({
+      [ROW]: () => ({
+        id: RUN,
+        status: "running",
+        sub_runs: total ? { total, active: total, failed: 0 } : null,
+      }),
+    });
+    const line = mountLine(transport);
+    await wait(1);
+    stream.update({ id: "run_x", status: "running", rootRunId: "run_other" });
+    stream.update({ id: "run_y", status: "running", rootRunId: null });
+    await wait(2500);
+    expect(reads(calls)).toBe(1);
+    total = 3;
+    for (const id of ["run_a", "run_b", "run_c"]) {
+      stream.update({ id, status: "pending", rootRunId: RUN });
+      await wait(100);
+    }
+    expect(reads(calls)).toBe(1);
+    await wait(2000);
+    expect(reads(calls)).toBe(2);
+    expect(line.facts()?.subRuns).toMatchObject({ total: 3, failed: 0 });
+    line.unmount();
+  });
+
+  it("follows a run that ended until those below it are over too", async () => {
+    let sub = { total: 1, active: 1, failed: 0 };
+    const { transport, stream } = fakeTransport({
+      [ROW]: () => ({ id: RUN, status: "success", sub_runs: sub }),
+    });
+    const line = mountLine(transport);
+    await wait(1);
+    expect(stream.followers.size).toBeGreaterThan(0);
+    sub = { total: 1, active: 0, failed: 1 };
+    stream.update({ id: "run_a", status: "failed", rootRunId: RUN });
+    await wait(2100);
+    expect(line.facts()?.subRuns).toMatchObject({ total: 1, failed: 1 });
+    expect(stream.followers.size).toBe(0);
+    line.unmount();
+  });
+
+  it("reads the runs below an open run in one read of its tree, page after page, refreshed with it", async () => {
+    const fields = "fields=id%2Cstatus%2Cduration%2Ctool_call_count%2Csub_runs";
+    const first = `/api/runs?root_run_id=${RUN}&limit=100&${fields}`;
+    const next = `${first}&startingAfter=run_a`;
+    let status = "running";
+    const { transport, calls, stream } = fakeTransport({
+      [ROW]: () => ({ id: RUN, status: "running", sub_runs: { total: 2, active: 1, failed: 0 } }),
+      [first]: () => ({ data: [{ id: "run_a", status, tool_call_count: 4 }], hasMore: true }),
+      [next]: () => ({ data: [{ id: "run_b", status: "success", duration: 9 }], hasMore: false }),
+    });
+    let below: ReturnType<typeof useRunsBelow> | undefined;
+    function Probe({ open }: { open: boolean }) {
+      const { hasSubRuns } = useRunStatus(RUN, "pending", undefined, undefined, ALL);
+      below = useRunsBelow(RUN, undefined, open && hasSubRuns);
+      return null;
+    }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const root = createRoot(container());
+    const render = (open: boolean) =>
+      act(() =>
+        root.render(
+          createElement(
+            QueryClientProvider,
+            { client },
+            createElement(
+              ChatTransportProvider,
+              { value: transport },
+              createElement(Probe, { open }),
+            ),
+          ),
+        ),
+      );
+    render(false);
+    await wait(1);
+    // Folded: nothing beyond its own row.
+    expect(calls).toEqual([ROW]);
+    render(true);
+    await wait(1);
+    expect(calls).toEqual([ROW, first, next]);
+    expect(below?.get("run_a")).toMatchObject({ status: "running", toolCalls: 4 });
+    expect(below?.get("run_b")).toMatchObject({ status: "success", duration: 9 });
+    status = "failed";
+    stream.update({ id: "run_a", status: "failed", rootRunId: RUN });
+    stream.update({ id: "run_a", status: "failed", rootRunId: RUN });
+    await wait(2100);
+    expect(reads(calls, first)).toBe(2);
+    expect(below?.get("run_a")?.status).toBe("failed");
+    act(() => root.unmount());
   });
 });

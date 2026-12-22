@@ -10,6 +10,7 @@ import {
   parseRunResource,
   producedFilesFromFileList,
   resolveAttachmentContent,
+  runFactsOf,
   runFailureMessage,
   runOutcomeText,
 } from "../src/ui/run-events.ts";
@@ -48,6 +49,9 @@ describe("run-events helpers", () => {
       duration: 42_000,
       agent_scope: "@inline",
       cost: 0,
+      tool_call_count: 14,
+      root_run_id: null,
+      sub_runs: { total: 3, active: 1, failed: 1, cost: 0.2, tool_call_count: 40 },
     });
     expect(run).toEqual({
       id: "run_1",
@@ -55,9 +59,19 @@ describe("run-events helpers", () => {
       packageId: "@inline/run",
       startedAt: "2026-06-30T00:00:00Z",
       duration: 42_000,
+      toolCalls: 14,
+      subRuns: { total: 3, active: 1, failed: 1 },
     });
     // A failed run's own message is kept: the line settles on it.
     expect(parseRunResource({ id: "run_2", status: "failed", error: "boom" }).error).toBe("boom");
+    // What was not recorded stays unknown, never zero.
+    const bare = { id: "run_3", status: "success", tool_call_count: null, sub_runs: null };
+    expect(runFactsOf(parseRunResource(bare))).toEqual({
+      status: "success",
+      duration: null,
+      toolCalls: null,
+      subRuns: null,
+    });
     // Malformed body (no status): a failed read, which leaves what is held as it is.
     expect(() => parseRunResource({ id: "run_1" })).toThrow();
     expect(() => parseRunResource(null)).toThrow();

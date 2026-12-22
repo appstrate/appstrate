@@ -2,8 +2,9 @@
 
 /**
  * A run the conversation launched, as the thread draws it: the shared nested run
- * (`NestedRunBlock`, its transcript unfolding under it), with what the chat says of it. Its live
- * status (`useRunStatus`), the agent's name and glyph, the run page's link,
+ * (`NestedRunBlock`, its transcript unfolding under it), with what the chat says of it. It follows
+ * the run (`useRunStatus`), whose row the reply hands to the renderer (`useRunFacts`), and says
+ * what is known of the runs below it once open; the agent's name and glyph, the run page's link,
  * the files it produced under it, re-read each time its transcript announces one (a file opens
  * only when the reader clicks it), the spark while the turn waits on it, the context panel's
  * reveal anchor. A live run the reader may not read says so rather than running forever.
@@ -15,10 +16,15 @@ import {
   RunPageLink,
   type NestedRunBlockProps,
 } from "@appstrate/ui/transcript/nested-run";
-import { isTerminalRunStatus, runCallLabel } from "@appstrate/ui/transcript/run-call";
+import {
+  isTerminalRunStatus,
+  runCallLabel,
+  runStatusLabel,
+} from "@appstrate/ui/transcript/run-call";
+import { NestedRunHostContext } from "@appstrate/ui/transcript/nested-run-host";
 import { useCanIn, useChatHost } from "./runtime-context.ts";
 import { REVEAL_RING_CLASS, useRevealAnchor } from "./reveal-tool-call.ts";
-import { runReadAccess, useRunStatus } from "./use-run-status.ts";
+import { runReadAccess, useRunsBelow, useRunStatus } from "./use-run-status.ts";
 import { extractRunFiles, mergeRunFiles, type ChatRunFile } from "./run-events.ts";
 import { FileAttachment } from "./file-attachment.tsx";
 import { AgentGlyph } from "./agent-glyph.tsx";
@@ -41,12 +47,31 @@ function FileChips({ files, spaceId }: { files: ChatRunFile[]; spaceId?: string 
   );
 }
 
+/** Around what an open run did: what is known of the runs below it, whatever their depth. */
+function RunsBelow({
+  runId,
+  spaceId,
+  any,
+  children,
+}: {
+  runId: string;
+  spaceId: string | undefined;
+  /** Its row counts some: without any, nothing is read. */
+  any: boolean;
+  children: React.ReactNode;
+}) {
+  const host = React.useContext(NestedRunHostContext);
+  const runs = useRunsBelow(runId, spaceId, any);
+  const value = React.useMemo(() => host && { ...host, runs }, [host, runs]);
+  return <NestedRunHostContext value={value}>{children}</NestedRunHostContext>;
+}
+
 export function ChatRunBlock({
   props,
   waitedOn,
 }: {
   props: NestedRunBlockProps;
-  /** The running turn's last block: while its call runs, the turn waits on it. */
+  /** The running turn waits on its call: the turn's status region is its line's. */
   waitedOn: boolean;
 }) {
   const { item, call } = props;
@@ -76,14 +101,13 @@ export function ChatRunBlock({
   const title = agent?.title ?? label ?? t("run.fallbackLabel");
   // Without a run read nothing will ever report on a live run: say so, and link nowhere.
   const denied = !!runId && live.runDenied && !terminal;
-  const holdsStatus = waitedOn && item.state === "running";
   const href =
     runId && live.packageId && !live.runDenied
       ? runHref(live.packageId, runId, spaceId)
       : undefined;
   const anchor = useRevealAnchor(item.callId, runId);
   const announcement = terminal
-    ? t(`common:status.${status}`)
+    ? runStatusLabel(t, status)
     : call.launchFailed
       ? t("run.launchFailed")
       : denied
@@ -95,9 +119,8 @@ export function ChatRunBlock({
       {...props}
       slot={{
         title,
-        status,
         unreadable: denied,
-        lead: holdsStatus ? (
+        lead: waitedOn ? (
           <ThinkingStatus label={title} />
         ) : (
           <AgentGlyph agent={agent} label={title} />
@@ -117,6 +140,13 @@ export function ChatRunBlock({
             ) : null}
           </>
         ),
+        around: runId
+          ? (content) => (
+              <RunsBelow runId={runId} spaceId={spaceId} any={live.hasSubRuns}>
+                {content}
+              </RunsBelow>
+            )
+          : undefined,
         root: { ...anchor, className: `rounded-sm ${REVEAL_RING_CLASS}` },
         onFilesPublished: live.refreshFiles,
       }}

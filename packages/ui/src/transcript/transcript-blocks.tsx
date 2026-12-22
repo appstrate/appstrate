@@ -14,6 +14,7 @@ import { LogBlock, MessageBlock } from "./message-block.tsx";
 import { NestedRunBlock, type NestedRunBlockProps } from "./nested-run.tsx";
 import { ReasoningBlock, ReasoningText } from "./reasoning-block.tsx";
 import { runCallOf } from "./run-call.ts";
+import { RunsTogether } from "./runs-together.tsx";
 import { StepRow, StepsGroup } from "./step-row.tsx";
 import type { AgentGlyph } from "./subject-glyph.tsx";
 import { SystemInstructionsBlock } from "./system-instructions-block.tsx";
@@ -48,9 +49,10 @@ export interface TranscriptSlots {
   ) => Pick<ActivityGroupProps, "lead" | "runningTrailing"> | undefined;
   /**
    * A call naming a run, given the props of the default block to pass on with what the host says
-   * of the run (its live status, its link, its files); `tail`: the transcript's last block.
+   * of the run (its title, its link, its files); `waitedOn`: the call the transcript waits on, one
+   * at most, the first still running of its last block.
    */
-  run?: (props: NestedRunBlockProps, tail: boolean) => React.ReactNode;
+  run?: (props: NestedRunBlockProps, waitedOn: boolean) => React.ReactNode;
 }
 
 export interface BlockRendering {
@@ -111,7 +113,7 @@ export function blockRenderer(
     return slots?.toolLine ? slots.toolLine(props) : <ToolCallLine {...props} />;
   };
 
-  const renderItem = (item: TranscriptItem, isTail = false): React.ReactNode => {
+  const renderItem = (item: TranscriptItem, waitedOn = false): React.ReactNode => {
     switch (item.kind) {
       case "message":
         if (item.role === "system") {
@@ -153,7 +155,7 @@ export function blockRenderer(
           breakout: slots?.breakout?.(item),
           agentGlyph,
         };
-        return line(item, slots?.run ? slots.run(props, isTail) : <NestedRunBlock {...props} />);
+        return line(item, slots?.run ? slots.run(props, waitedOn) : <NestedRunBlock {...props} />);
       }
       case "step":
         return line(item, isAgentLog(item) ? <LogBlock item={item} /> : <StepRow item={item} />);
@@ -199,8 +201,21 @@ export function blockRenderer(
             renderItem={(item) => renderItem(item)}
           />
         );
+      case "runs": {
+        const waited =
+          running && block === tail
+            ? block.items.find((item) => item.state === "running")
+            : undefined;
+        return (
+          <RunsTogether block={block}>
+            {block.items.map((item) => (
+              <React.Fragment key={item.id}>{renderItem(item, item === waited)}</React.Fragment>
+            ))}
+          </RunsTogether>
+        );
+      }
       default:
-        return renderItem(block, block === tail);
+        return renderItem(block);
     }
   };
 }
