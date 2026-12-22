@@ -20,13 +20,12 @@
  *
  * The `hostedWorkspace` a host passes picks the form of the prompt: no sandbox, a
  * sandbox reached through tools, or, when absent, the user's own machine
- * (`appstrate run`). The bundle-derived sections are the same in every form.
+ * (`appstrate run`). The bundle-derived sections hold the same in every form.
  */
 
 import type { Bundle } from "./types.ts";
 import type { ExecutionContext } from "../types/execution-context.ts";
 import type {
-  HostedWorkspace,
   PlatformPromptIntegration,
   PlatformPromptOptions,
   PlatformPromptSchema,
@@ -102,18 +101,13 @@ export function integrationsFromBundle(bundle: Bundle): PlatformPromptIntegratio
 }
 
 export type BuildPlatformPromptInputsOverrides = Partial<
-  Omit<PlatformPromptOptions, "context" | "integrations" | "hosted">
+  Omit<PlatformPromptOptions, "context" | "integrations" | "skills">
 > & {
   /**
    * Ids of the integrations this run actually starts. The catalog lists
    * the bundle's integrations whose id is in this set; absent, it lists none.
    */
   availableIntegrationIds?: Iterable<string>;
-  /**
-   * The loop is hosted outside any workspace of its own, with this workspace
-   * ({@link PlatformPromptOptions.hosted}): the prompt lists the bundle's skills.
-   */
-  hostedWorkspace?: HostedWorkspace;
 };
 
 /**
@@ -138,7 +132,7 @@ export function buildPlatformPromptInputs(
   const root = bundle.packages.get(bundle.root);
   const rootManifest = root?.manifest as Record<string, unknown> | undefined;
 
-  const { availableIntegrationIds, hostedWorkspace, ...promptOverrides } = overrides;
+  const { availableIntegrationIds, ...promptOverrides } = overrides;
   const available = new Set(availableIntegrationIds ?? []);
 
   const inputSchema = asPromptSchema(readInputSchema(rootManifest));
@@ -150,9 +144,7 @@ export function buildPlatformPromptInputs(
     // The runner's own budget: a manifest's `timeout` binds only a host that enforces it.
     ...(context.timeoutSeconds !== undefined ? { timeoutSeconds: context.timeoutSeconds } : {}),
     integrations: integrationsFromBundle(bundle).filter((integ) => available.has(integ.id)),
-    ...(hostedWorkspace
-      ? { hosted: { workspace: hostedWorkspace, skills: skillsFromBundle(bundle) } }
-      : {}),
+    skills: skillsFromBundle(bundle),
     ...(inputSchema ? { inputSchema } : {}),
     ...(outputSchema ? { outputSchema } : {}),
   };

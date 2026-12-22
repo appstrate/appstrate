@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Appstrate
 
-import { deriveResponseReserveTokens } from "@appstrate/core/token-budget";
-
-/** Anthropic's ratio for offline estimates of English text. */
-const CHARS_PER_TOKEN = 3.5;
+import { CHARS_PER_TOKEN, deriveResponseReserveTokens } from "@appstrate/core/token-budget";
 
 /** The most tokens one result takes inline, whatever the loop has left. */
 export const INLINE_CAP_TOKENS = 8_000;
@@ -15,10 +12,6 @@ export const INLINE_CAP_CHARS = INLINE_CAP_TOKENS * CHARS_PER_TOKEN;
  * the inline cap, would otherwise fill the window before the turn ends and Pi can compact.
  */
 export const LOOP_BUDGET_TOKENS = 100_000;
-
-export function estimateTokens(text: string): number {
-  return Math.ceil(text.length / CHARS_PER_TOKEN);
-}
 
 /** The tokens of one loop's tool results, all tools together. A spilled result counts for none. */
 export class TokenBudget {

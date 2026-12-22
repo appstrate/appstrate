@@ -742,8 +742,10 @@ surface that picks a model uses this component.
   whose rows hold a control that needs the width: an agent's and a schedule's Connexions are an
   `ItemList` (`package-detail/agent-integrations-block.tsx`: one block per integration, with name,
   id and access on the left, status and the admin's « … » on the right, and the connections cell
-  under them at full width), so a phone keeps every part without scrolling. A matrix (packages by
-  workspace) is the one raw shadcn `Table`.
+  under them at full width), so a phone keeps every part without scrolling. Three tables stay
+  raw shadcn `Table`s: the permission matrix (`components/permission-matrix.tsx`), an agent's schema
+  fields, reordered by drag (`components/agent-editor/schema-field-list.tsx`), and a run's turns
+  (`components/run-detail/run-turns-detail.tsx`).
 - `DataTable` (`components/data-table.tsx`, the shadcn `Table`) under a `ListToolbar`
   (`components/list-toolbar.tsx`: search, filters behind one button, column menu;
   `ListFooter` for the count). A column's `width` is a number of pixels: fixed,

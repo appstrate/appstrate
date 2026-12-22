@@ -46048,7 +46048,7 @@
           },
           "code": {
             "type": "string",
-            "description": "On a connection-resolution item (`field: integrations.<id>`) one of `not_connected`, `needs_reconnection`, `pinned_connection_unavailable`, `override_connection_unavailable`, `override_outranked`, `connection_set_too_large`, `must_choose_connection`, `insufficient_scopes`, `excess_scopes`, `auth_key_mismatch`, `auth_serves_no_selected_tool`, `auth_key_serves_no_selected_tool`, `auth_key_on_unauthenticated_integration`, `required_integration_unbound`, `integration_not_active`, `integration_transport_unsupported` — the extras below are keyed on it — or one of `integration_not_found`, `integration_wrong_type`, `integration_invalid_manifest` (the declared integration's manifest could not be loaded; no extras), or, on `POST /api/runs/remote` only, `remote_binds_one_connection` (the cascade binds several connections to an integration, and a remote runner addresses one per integration; no extras). On a launch response's `warnings[]` item, one of `not_connected`, `must_choose_connection`, `auth_key_mismatch`, `integration_not_active`, `integration_transport_unsupported`, `integration_unbound`, `integration_served_without_connection`, `skill_scripts_need_sandbox` (see ConnectionResolutionWarning and RunLaunchWarning). On a refused launch override key (`field: connection_overrides.<id>` or `dependency_overrides.<id>`), one of `undeclared_connection_override`, `undeclared_dependency_override`. On any other validation item, the validator's own code."
+            "description": "On a connection-resolution item (`field: integrations.<id>`) one of `not_connected`, `needs_reconnection`, `pinned_connection_unavailable`, `override_connection_unavailable`, `override_outranked`, `connection_set_too_large`, `must_choose_connection`, `insufficient_scopes`, `excess_scopes`, `auth_key_mismatch`, `auth_serves_no_selected_tool`, `auth_key_serves_no_selected_tool`, `auth_key_on_unauthenticated_integration`, `required_integration_unbound`, `integration_not_active`, `integration_transport_unsupported` — the extras below are keyed on it — or one of `integration_not_found`, `integration_wrong_type`, `integration_invalid_manifest` (the declared integration's manifest could not be loaded; no extras), or, on `POST /api/runs/remote` only, `remote_binds_one_connection` (the cascade binds several connections to an integration, and a remote runner addresses one per integration; no extras). On a launch response's `warnings[]` item, one of `not_connected`, `must_choose_connection`, `auth_key_mismatch`, `integration_not_active`, `integration_transport_unsupported`, `integration_unbound`, `integration_served_without_connection`, `skill_scripts_need_sandbox`, `skills_fill_context` (see ConnectionResolutionWarning and RunLaunchWarning). On a refused launch override key (`field: connection_overrides.<id>` or `dependency_overrides.<id>`), one of `undeclared_connection_override`, `undeclared_dependency_override`. On any other validation item, the validator's own code."
           },
           "message": {
             "type": "string"
@@ -46465,7 +46465,7 @@
         ]
       },
       "RunLaunchWarning": {
-        "description": "A launch warning about the run rather than an integration, on `field: skills.<id>`: `skill_scripts_need_sandbox`, a skill of the agent ships scripts and no declared integration gives the run a workspace to execute them in (declare `@appstrate/sandbox`). The run starts; the skill's scripts are unavailable to it.",
+        "description": "A launch warning about the run rather than an integration; the run starts. `skill_scripts_need_sandbox` on `field: skills.<id>`: a skill of the agent ships scripts and no declared integration gives the run a workspace to execute them in (declare `@appstrate/sandbox`), so they are unavailable to it. `skills_fill_context` on `field: skills`: the skills loaded in the system prompt take more than a quarter of the model's context window; `message` gives both figures (set `on_demand: true` in the manifest's `skills_configuration` for those needed only in some cases).",
         "allOf": [
           {
             "$ref": "#/components/schemas/ResolutionFieldError"
@@ -46475,7 +46475,7 @@
             "properties": {
               "code": {
                 "type": "string",
-                "x-extensible-enum": ["skill_scripts_need_sandbox"]
+                "x-extensible-enum": ["skill_scripts_need_sandbox", "skills_fill_context"]
               }
             }
           }
@@ -46487,7 +46487,7 @@
         "properties": {
           "warnings": {
             "type": "array",
-            "description": "Declared, non-required integrations the run starts without, the skills whose scripts it cannot execute (`skill_scripts_need_sandbox`), and the integrations it serves without a credential (`integration_served_without_connection`, required or not; a run registered with `POST /api/runs/remote` serves none without a credential: it answers `not_connected`, a 409 when required). Always present. A `required` integration in any other of these states is a 409 instead.",
+            "description": "Declared, non-required integrations the run starts without, the skills whose scripts it cannot execute (`skill_scripts_need_sandbox`), skills that take a large share of the model's context window (`skills_fill_context`), and the integrations it serves without a credential (`integration_served_without_connection`, required or not; a run registered with `POST /api/runs/remote` serves none without a credential: it answers `not_connected`, a 409 when required). Always present. A `required` integration in any other of these states is a 409 instead.",
             "items": {
               "oneOf": [
                 {
@@ -50707,7 +50707,7 @@
         }
       },
       "AgentManifest": {
-        "description": "Agent manifest (AFPS agent, `type: \"agent\"`). Appstrate's extensions live under `_meta` keys of the `dev.appstrate/` namespace (`_meta[\"dev.appstrate/*\"]`, AFPS §10). `version` is a semver version (`1.2.0`, not `1.2`). Each value under `dependencies.skills` and `dependencies.integrations` is a semver range (`^1.2.0`, `1.2.0`, `*`), never a dist-tag such as `latest`. `dependencies` holds versions only: the tools, scopes, `auth_key` and `required` of an integration go in `integrations_configuration`, whose every key must also be a key of `dependencies.integrations`.",
+        "description": "Agent manifest (AFPS agent, `type: \"agent\"`). Appstrate's extensions live under `_meta` keys of the `dev.appstrate/` namespace (`_meta[\"dev.appstrate/*\"]`, AFPS §10). `version` is a semver version (`1.2.0`, not `1.2`). Each value under `dependencies.skills` and `dependencies.integrations` is a semver range (`^1.2.0`, `1.2.0`, `*`), never a dist-tag such as `latest`. `dependencies` holds versions only: the tools, scopes, `auth_key` and `required` of an integration go in `integrations_configuration`, whose every key must also be a key of `dependencies.integrations`. The `SKILL.md` of a skill under `dependencies.skills` is in the agent's system prompt from the start of the run; with `on_demand: true` in `skills_configuration`, whose every key must also be a key of `dependencies.skills`, the agent is given its name and description, and reads it when it needs it.",
         "type": "object",
         "properties": {
           "name": {
@@ -50948,6 +50948,23 @@
                 "required": {
                   "type": "boolean",
                   "description": "Whether an execution of the agent needs a credential for this integration to start (default false). See AFPS §4.4."
+                }
+              },
+              "additionalProperties": {}
+            }
+          },
+          "skills_configuration": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "pattern": "^@[a-z0-9]([a-z0-9-]*[a-z0-9])?\\/[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+            },
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "on_demand": {
+                  "type": "boolean",
+                  "description": "Whether the model reads the skill's SKILL.md when it needs it, instead of having it in context from the start of an execution (default false). See AFPS §4.5."
                 }
               },
               "additionalProperties": {}

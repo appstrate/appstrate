@@ -36,7 +36,7 @@ import { chatSessionSpaces } from "@appstrate/db/schema";
 import { readSpaceDetails, formatSpaceDetails } from "../src/space-details.ts";
 import { withCallerClient } from "../src/platform-mcp.ts";
 import { platformMcpUrl } from "../src/platform-mcp.ts";
-import { buildCallerContextBlock } from "../src/prompt.ts";
+import { readCallerContext } from "../src/prompt.ts";
 import { turnCapabilities } from "../src/capabilities.ts";
 import { turnPermissions } from "../src/turn-permissions.ts";
 import { mintMcpLoopbackToken } from "@appstrate/runner-pi/loopback-token";
@@ -78,7 +78,7 @@ async function discoveryOffTurn(
   const permissions = turnPermissions(granted, { skillDiscovery: false });
   /** What each connect of the chat's client negotiated with the real endpoint. */
   const protocols: unknown[] = [];
-  const block = await buildCallerContextBlock(
+  const render = await readCallerContext(
     { get: (key: string) => ({ orgRole })[key as "orgRole"] } as never,
     {
       restricted: false,
@@ -121,6 +121,7 @@ async function discoveryOffTurn(
       },
     },
   );
+  const block = render(200_000);
   const token = mintMcpLoopbackToken({
     userId: user.id,
     email: user.email,
@@ -229,7 +230,10 @@ describe("a pinned skill injected in a turn without discovery, read back through
       spaceId: owner.defaultSpaceId,
     });
 
-    expect((await readResource(unclaimed, uri)).error).toBeDefined();
+    // A turn that may not search skills is not sent to `search` for one.
+    const refused = JSON.stringify((await readResource(unclaimed, uri)).error);
+    expect(refused).toContain(`No skill file readable at ${uri}`);
+    expect(refused).not.toContain("`search`");
     const read = await readResource(bearer, uri);
     expect(read.text).toContain("Published body.");
     expect(block.text).toContain(`version="1.3.0">\n${read.text!.trim()}\n</skill>`);
@@ -374,7 +378,8 @@ describe("`read_resource` in a discovery turn, over the turn's own bearer", () =
         () => undefined,
         (e: unknown) => e,
       );
-      expect(String(refused)).toContain("Resource not found");
+      expect(String(refused)).toContain(`No skill file readable at ${draftUri}`);
+      expect(String(refused)).toContain('`search` with `kinds: ["skill"]`');
     } finally {
       await reading.turn.close();
     }

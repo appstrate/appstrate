@@ -14,9 +14,12 @@
 import { mapWithConcurrency } from "@appstrate/core/map-with-concurrency";
 import { encodePackageIdPath, parseScopedName } from "@appstrate/core/naming";
 import { parseSkillUri } from "@appstrate/core/skill-address";
+import { isModelInvocable } from "@appstrate/core/skill-uri";
 import { ApiError } from "../../lib/errors.ts";
+import { logger } from "../../lib/logger.ts";
 import type { DispatchContext } from "./api-call-batch.ts";
-import type { SkillServer } from "./skills.ts";
+import type { SkillDefinitionSelector } from "../../services/skill-read.ts";
+import { noSkillAt, type SkillServer } from "./skills.ts";
 import { spaceMismatchRefusal } from "./spaces.ts";
 import { asRecord, dispatchHeaders, type Refusal, type RouteRefusal } from "./tool-results.ts";
 import { readAgentPromptIntegration, type AgentPromptIntegration } from "@appstrate/mcp-transport";
@@ -217,37 +220,53 @@ export interface SkillHit {
 }
 
 /**
- * The published skills of one space, as `skills/list` lists them; the refusal of a space whose
- * served skills cannot be read (an archive unavailable) instead of a failure of the call.
+ * The skills of one space the model may pick, as `skills/list` lists them, each package once: its
+ * published version, or with `draft`, its draft where the caller may read one. Of the two lists a
+ * drafts search reads, one that fails is left out, as from the chat's catalogue; the refusal of the
+ * space when none can be read (an archive unavailable).
  */
 export async function listSkills(
   reader: McpSkillReader,
   spaceId: string,
+  definition: SkillDefinitionSelector,
   requestId: string,
 ): Promise<{ skills: SkillHit[] } | { refused: RouteRefusal }> {
-  let entries: Awaited<ReturnType<McpSkillReader["list"]>>;
-  try {
-    entries = await reader.list("published", [spaceId]);
-  } catch (err) {
-    if (err instanceof ApiError) {
-      return { refused: { status: err.status, body: err.toProblemDetail(requestId) } };
-    }
-    throw err;
+  const definitions = definition === "draft" ? (["published", "draft"] as const) : [definition];
+  const lists = await Promise.allSettled(definitions.map((each) => reader.list(each, [spaceId])));
+  const failures = lists.flatMap((list) => (list.status === "rejected" ? [list.reason] : []));
+  if (failures.length === lists.length) {
+    const [err] = failures;
+    if (!(err instanceof ApiError)) throw err;
+    return { refused: { status: err.status, body: err.toProblemDetail(requestId) } };
   }
-  const skills = entries.flatMap((entry): SkillHit[] => {
+  for (const err of failures) {
+    logger.warn("skill list failed — its skills left out of the search", {
+      requestId,
+      spaceId,
+      err: String(err),
+    });
+  }
+  const entries = lists.flatMap((list) => (list.status === "fulfilled" ? list.value : []));
+  // A draft, listed after, takes the place of its package's published version.
+  const byPackage = new Map<string, SkillHit | null>();
+  for (const entry of entries) {
     const address = parseSkillUri(entry.uri);
-    if (!address) return [];
-    return [
-      {
-        id: entry.uri,
-        packageId: address.packageId,
-        name: entry.frontmatter.name,
-        description: entry.frontmatter.description,
-        granted_in: [address.spaceId],
-      },
-    ];
-  });
-  return { skills };
+    if (!address) continue;
+    byPackage.set(
+      address.packageId,
+      // A search is the model picking by itself, and its results carry no front matter to judge.
+      isModelInvocable(entry.frontmatter)
+        ? {
+            id: entry.uri,
+            packageId: address.packageId,
+            name: entry.frontmatter.name,
+            description: entry.frontmatter.description,
+            granted_in: [address.spaceId],
+          }
+        : null,
+    );
+  }
+  return { skills: [...byPackage.values()].filter((hit) => hit !== null) };
 }
 
 /** The refusal of a skill URI in another space than the one the call entered, or `undefined`. */
@@ -276,7 +295,7 @@ export async function describeSkill(
     return {
       refusal: {
         code: "not_found",
-        error: `No skill readable at ${uri}. Take a skill's id from search.`,
+        error: noSkillAt(uri, true),
         arguments: ["id"],
       },
     };

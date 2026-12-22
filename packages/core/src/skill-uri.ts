@@ -55,3 +55,11 @@ export interface SkillEntry {
   /** Appstrate fields: a draft's entry carries {@link SKILL_LOCK_VERSION_META_KEY}. */
   _meta?: { [SKILL_LOCK_VERSION_META_KEY]?: number };
 }
+
+/**
+ * Whether the model may pick a skill by itself: not one whose front matter says
+ * `disable-model-invocation: true`, which only a person or an agent's declaration loads.
+ */
+export function isModelInvocable(frontmatter: Readonly<Record<string, unknown>>): boolean {
+  return frontmatter["disable-model-invocation"] !== true;
+}

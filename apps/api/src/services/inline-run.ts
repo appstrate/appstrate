@@ -22,7 +22,7 @@ import type { RunSize } from "@appstrate/db/schema";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import { fileUri, extractFileIdsFromText, isFileUri, parseFileUri } from "@appstrate/core/file-uri";
 import { asJSONSchemaObject, type JSONSchemaObject } from "@appstrate/core/form";
-import { invalidRequest, validationFailed } from "../lib/errors.ts";
+import { invalidRequest, validationFailed, type ResolutionFieldError } from "../lib/errors.ts";
 import { assertRunCapacityReady } from "./orchestrator/agent-runtime-readiness.ts";
 
 /**
@@ -291,7 +291,7 @@ export async function triggerInlineRun(params: {
   runTree?: RunTreeLaunch;
   /** W3C `traceparent` of the spawning request — the parent of the run's execution span. */
   traceparent?: string;
-}): Promise<{ runId: string; packageId: string }> {
+}): Promise<{ runId: string; packageId: string; warnings: ResolutionFieldError[] }> {
   // Before the shadow package below: nothing may be written while run capacity is starting.
   assertRunCapacityReady();
   const {
@@ -337,8 +337,9 @@ export async function triggerInlineRun(params: {
   const shadowAgent = buildShadowLoadedPackage(shadowId, manifest, prompt);
 
   // ----- Fire the pipeline. -----
+  let warnings: ResolutionFieldError[];
   try {
-    await prepareAndExecuteRun({
+    warnings = await prepareAndExecuteRun({
       runId,
       agent: shadowAgent,
       orgId,
@@ -375,5 +376,5 @@ export async function triggerInlineRun(params: {
     throw err;
   }
 
-  return { runId, packageId: shadowId };
+  return { runId, packageId: shadowId, warnings: [...preflight.warnings, ...warnings] };
 }

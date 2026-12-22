@@ -17,24 +17,11 @@
 
 import * as path from "node:path";
 import * as fs from "node:fs/promises";
-import type { Bundle, BundlePackage, PackageIdentity } from "@appstrate/afps-runtime/bundle";
-import { PI_SKILLS_DIR, parsePackageIdentity } from "@appstrate/afps-runtime/bundle";
+import type { Bundle } from "@appstrate/afps-runtime/bundle";
+import { PI_SKILLS_DIR, bundleSkillMembers } from "@appstrate/afps-runtime/bundle";
 
 export interface PrepareBundleOptions {
   workspaceDir: string;
-}
-
-/** Where a workspace's skills live: `{workspaceDir}/.pi/skills/<packageId>/`. */
-export function piSkillsDir(workspaceDir: string): string {
-  return path.join(workspaceDir, PI_SKILLS_DIR);
-}
-
-/** `null` for a member that is no skill, or whose identity does not parse. */
-function memberDir(identity: PackageIdentity, pkg: BundlePackage): string | null {
-  if ((pkg.manifest as { type?: unknown }).type !== "skill") return null;
-  const parsed = parsePackageIdentity(identity);
-  if (!parsed) return null;
-  return `${PI_SKILLS_DIR}/${parsed.packageId}`;
 }
 
 /** A bundle member as the workspace holds it: its directory and its files, workspace-relative. */
@@ -44,20 +31,16 @@ export interface BundleWorkspaceMember {
 }
 
 export function bundleWorkspaceMembers(bundle: Bundle): BundleWorkspaceMember[] {
-  const members: BundleWorkspaceMember[] = [];
-  for (const [identity, pkg] of bundle.packages) {
-    if (identity === bundle.root) continue;
-    const dir = memberDir(identity, pkg);
-    if (!dir) continue;
+  return bundleSkillMembers(bundle).map(({ packageId, pkg }) => {
+    const dir = `${PI_SKILLS_DIR}/${packageId}`;
     const files: BundleWorkspaceMember["files"] = [];
     for (const [relative, bytes] of pkg.files) {
       if (NOT_MATERIALISED.has(relative)) continue;
       if (!relative || relative.endsWith("/")) continue;
       files.push({ path: `${dir}/${relative}`, bytes });
     }
-    members.push({ dir, files });
-  }
-  return members;
+    return { dir, files };
+  });
 }
 
 /**

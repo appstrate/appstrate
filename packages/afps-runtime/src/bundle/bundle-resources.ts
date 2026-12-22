@@ -12,7 +12,10 @@
  * run was launched with, never a newer published or draft version.
  */
 
+import semver from "semver";
 import { decodeSkillMarkdown, parseSkillFrontmatter } from "@appstrate/afps-shared/companion-files";
+import { parseManifestSkills, type ManifestSkillEntry } from "@appstrate/core/dependencies";
+import { isModelInvocable } from "@appstrate/core/skill-uri";
 import type { Bundle, BundlePackage } from "./types.ts";
 import { parsePackageIdentity } from "./types.ts";
 import { readIntegrationRefs } from "../resolvers/integration-api-call.ts";
@@ -31,11 +34,21 @@ const NOT_SERVED: ReadonlySet<string> = new Set(["RECORD", "manifest.json"]);
 
 /** A skill as the agent is told about it. */
 export interface BundleSkill {
+  packageId: string;
+  version: string;
   /** The `name` of its `SKILL.md` frontmatter, else its package id. */
   name: string;
   description: string;
-  /** The URI its `SKILL.md` is read at. */
-  location: string;
+  /** Its whole `SKILL.md`, frontmatter included. */
+  content: string;
+}
+
+/** The skills of a bundle, by how a run gives them to its agent. */
+export interface BundleSkills {
+  /** Whole in the system prompt: declared by the root and not `on_demand`, in declaration order. */
+  loaded: BundleSkill[];
+  /** By name and description: `on_demand`, or a dependency of another skill, in bundle order. */
+  announced: BundleSkill[];
 }
 
 /** The text of a bundle document. */
@@ -49,7 +62,7 @@ function encodePath(path: string): string {
 }
 
 /** URI of `path` inside the skill member `packageId` (`@scope/name`). */
-function bundleSkillFileUri(packageId: string, path: string): string {
+export function bundleSkillFileUri(packageId: string, path: string): string {
   return `${SKILL_URI_PREFIX}${packageId}/${encodePath(path)}`;
 }
 
@@ -58,37 +71,72 @@ export function integrationDocUri(integrationId: string): string {
   return `${INTEGRATION_URI_PREFIX}${integrationId}/${INTEGRATION_DOC}`;
 }
 
-function skillMembers(bundle: Bundle): Array<{ packageId: string; pkg: BundlePackage }> {
-  const out: Array<{ packageId: string; pkg: BundlePackage }> = [];
+interface BundleSkillMember {
+  packageId: string;
+  version: string;
+  pkg: BundlePackage;
+}
+
+/**
+ * The skill members of a bundle, one per package id. Its tree may hold several versions of a skill:
+ * the agent gets the highest the root's range takes, or the highest when the root declares none.
+ */
+export function bundleSkillMembers(bundle: Bundle): BundleSkillMember[] {
+  const ranges = new Map(declaredSkills(bundle).map(({ id, version }) => [id, version]));
+  const byId = new Map<string, Map<string, BundlePackage>>();
   for (const [identity, pkg] of bundle.packages) {
     if (identity === bundle.root) continue;
     if ((pkg.manifest as { type?: unknown }).type !== "skill") continue;
     const parsed = parsePackageIdentity(identity);
-    if (parsed) out.push({ packageId: parsed.packageId, pkg });
+    if (!parsed) continue;
+    const versions = byId.get(parsed.packageId) ?? new Map<string, BundlePackage>();
+    byId.set(parsed.packageId, versions.set(parsed.version, pkg));
   }
-  return out;
+  return [...byId].map(([packageId, versions]) => {
+    const highestFirst = [...versions.keys()].sort(semver.rcompare);
+    const range = ranges.get(packageId);
+    // An override may have replaced the declared version by one its range does not take.
+    const version =
+      (range === undefined ? null : semver.maxSatisfying(highestFirst, range)) ?? highestFirst[0]!;
+    return { packageId, version, pkg: versions.get(version)! };
+  });
 }
 
-/** Every skill member that ships a `SKILL.md`, in bundle order, located by its URI. */
-export function skillsFromBundle(bundle: Bundle): BundleSkill[] {
-  return skillMembers(bundle).flatMap(({ packageId, pkg }) => {
+function declaredSkills(bundle: Bundle): ManifestSkillEntry[] {
+  return parseManifestSkills(
+    (bundle.packages.get(bundle.root)?.manifest ?? {}) as Record<string, unknown>,
+  );
+}
+
+/**
+ * Every skill member that ships a `SKILL.md`, sorted by {@link BundleSkills}. One reached only
+ * through another skill is left out when its frontmatter says `disable-model-invocation: true`;
+ * the root's own declaration outranks that flag.
+ */
+export function skillsFromBundle(bundle: Bundle): BundleSkills {
+  const declared = declaredSkills(bundle);
+  const onDemand = new Map(declared.map((entry) => [entry.id, entry.on_demand === true]));
+  const loaded = new Map<string, BundleSkill>();
+  const announced: BundleSkill[] = [];
+  for (const { packageId, version, pkg } of bundleSkillMembers(bundle)) {
     const bytes = pkg.files.get(SKILL_DOC);
-    if (!bytes) return [];
-    const frontmatter = parseSkillFrontmatter(decodeSkillMarkdown(bytes));
-    return [
-      {
-        name: frontmatter.name || packageId,
-        description: frontmatter.description,
-        location: bundleSkillFileUri(packageId, SKILL_DOC),
-      },
-    ];
-  });
+    if (!bytes) continue;
+    const content = decodeSkillMarkdown(bytes);
+    const { name, description, fields } = parseSkillFrontmatter(content);
+    const skill = { packageId, version, name: name || packageId, description, content };
+    if (onDemand.get(packageId) === false) {
+      loaded.set(packageId, skill);
+    } else if (onDemand.has(packageId) || isModelInvocable(fields)) {
+      announced.push(skill);
+    }
+  }
+  return { loaded: declared.flatMap(({ id }) => loaded.get(id) ?? []), announced };
 }
 
 /** Which documents {@link readBundleResource} serves for `bundle`: skill files, integration docs. */
 export function bundleResourceKinds(bundle: Bundle): { skills: boolean; integrations: boolean } {
   return {
-    skills: skillMembers(bundle).length > 0,
+    skills: bundleSkillMembers(bundle).length > 0,
     integrations: readIntegrationRefs(bundle).some(
       (ref) => resolvePackageRef(bundle, ref)?.files.has(INTEGRATION_DOC) === true,
     ),
@@ -106,7 +154,7 @@ function decode(bytes: Uint8Array, path: string): BundleResourceText {
 /** The bundle document behind `uri`, or `null` when the bundle serves no such URI. */
 export function readBundleResource(bundle: Bundle, uri: string): BundleResourceText | null {
   if (uri.startsWith(SKILL_URI_PREFIX)) {
-    for (const { packageId, pkg } of skillMembers(bundle)) {
+    for (const { packageId, pkg } of bundleSkillMembers(bundle)) {
       const prefix = `${SKILL_URI_PREFIX}${packageId}/`;
       if (!uri.startsWith(prefix)) continue;
       let path: string;

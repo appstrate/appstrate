@@ -2585,9 +2585,13 @@ export type ConnectionResolutionWarningCode = (typeof CONNECTION_RESOLUTION_WARN
  * The launch warning codes about the run itself rather than an integration's connections, in the
  * same `warnings[]`. `skill_scripts_need_sandbox` (`field: skills.<id>`): a skill of the agent
  * ships scripts and no declared integration gives the run a workspace ({@link providesWorkspace})
- * to execute them in.
+ * to execute them in. `skills_fill_context` (`field: skills`): the skills loaded whole in the
+ * system prompt take more than a quarter of the model's context window.
  */
-export const RUN_LAUNCH_WARNING_CODES = ["skill_scripts_need_sandbox"] as const;
+export const RUN_LAUNCH_WARNING_CODES = [
+  "skill_scripts_need_sandbox",
+  "skills_fill_context",
+] as const;
 
 export type RunLaunchWarningCode = (typeof RUN_LAUNCH_WARNING_CODES)[number];
 

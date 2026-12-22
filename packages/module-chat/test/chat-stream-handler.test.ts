@@ -1033,6 +1033,7 @@ describe("handleChatStream", () => {
     const SKILLS_MARKER = "Skills are not run on their own";
     /** A skill the context block lists only to a turn that reads skills (`readsSkills`). */
     const SKILL_ID = "@acme/research";
+    const SKILL_LINE = "- `acme/research/research` (v1.2.0)";
 
     // A builder as the platform grants it: running needs the MCP pair (`mcp:read`, the transport
     // floor, ∧ `mcp:invoke` — no tool call reaches a route without them) plus launch plus run-read.
@@ -1130,15 +1131,15 @@ describe("handleChatStream", () => {
         withSkill,
       );
       expect(system).not.toContain(SKILLS_MARKER);
-      expect(system).toContain(SKILL_ID);
-      expect(system).toContain("call `read_resource` with that URI verbatim");
+      expect(system).toContain(SKILL_LINE);
+      expect(system).toContain("call `read_resource` with its URI, rebuilt as that section says");
       // Control: the same set plus `mcp:invoke` IS taught authoring.
       const { system: invoking } = await turn(
         new Set(["mcp:read", "mcp:invoke", "agents:write", "skills:read"]),
         withSkill,
       );
       expect(invoking).toContain(SKILLS_MARKER);
-      expect(invoking).toContain(SKILL_ID);
+      expect(invoking).toContain(SKILL_LINE);
     });
 
     it("keeps the run-history rule for a turn that reads runs but cannot launch", async () => {

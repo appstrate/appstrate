@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from "bun:test";
+import { estimateTokens } from "@appstrate/core/token-budget";
 import {
   INLINE_CAP_TOKENS,
   LOOP_BUDGET_TOKENS,
   TokenBudget,
-  estimateTokens,
 } from "../../src/large-result/token-budget.ts";
 
 /** Reserves results of `tokens` each until one is refused, and answers how many fitted. */
@@ -14,16 +14,6 @@ function fill(budget: TokenBudget, tokens: number): number {
   while (budget.tryReserve(tokens)) count++;
   return count;
 }
-
-describe("estimateTokens", () => {
-  it("counts 3.5 UTF-16 code units a token, rounded up", () => {
-    expect(estimateTokens("")).toBe(0);
-    expect(estimateTokens("a")).toBe(1);
-    expect(estimateTokens("abcd")).toBe(2);
-    expect(estimateTokens("x".repeat(350))).toBe(100);
-    expect(estimateTokens("😀😀😀😀")).toBe(3);
-  });
-});
 
 describe("TokenBudget", () => {
   it("reserves a result up to the inline cap, and records nothing for one over it", () => {

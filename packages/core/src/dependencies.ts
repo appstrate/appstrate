@@ -215,7 +215,7 @@ export function extractDependencies(manifest: Record<string, unknown>): DepEntry
 }
 
 // ─────────────────────────────────────────────
-// Integration entries (deps version + integrations_configuration)
+// Configured dependencies (deps version + <kind>_configuration)
 // ─────────────────────────────────────────────
 
 /**
@@ -279,6 +279,83 @@ function pickString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
+/** The dependency maps that a top-level `<kind>_configuration` map refines, by the same ids. */
+type ConfiguredDependencyKind = "skills" | "integrations";
+
+/** Each declared dependency of one kind, with its range and its stored configuration. */
+function readConfiguredDependencies(
+  manifest: Record<string, unknown>,
+  kind: ConfiguredDependencyKind,
+): { id: string; version: string; config: Record<string, unknown> }[] {
+  const configMap = asRecord(manifest[`${kind}_configuration`]);
+  return Object.entries(asRecord(asRecord(manifest.dependencies)[kind])).flatMap(([id, version]) =>
+    typeof version === "string"
+      ? [{ id, version: version || "*", config: asRecord(configMap[id]) }]
+      : [],
+  );
+}
+
+/**
+ * Replace the dependencies of one kind: ranges in `dependencies.<kind>`, options in
+ * `<kind>_configuration`. `configure` edits a copy of the stored configuration, so the keys it does
+ * not model (`_meta`, extensions) are kept; an empty or undeclared configuration is dropped. No entry
+ * writes no key, so a manifest without `dependencies` stays as it was.
+ */
+function writeConfiguredDependencies<E extends { id: string; version: string }>(
+  manifest: Record<string, unknown>,
+  kind: ConfiguredDependencyKind,
+  entries: readonly E[],
+  configure: (config: Record<string, unknown>, entry: E) => void,
+): void {
+  const configKey = `${kind}_configuration`;
+  const previous = asRecord(manifest[configKey]);
+  const versionMap: Record<string, string> = {};
+  const configMap: Record<string, Record<string, unknown>> = {};
+
+  for (const entry of entries) {
+    if (!entry.id) continue;
+    versionMap[entry.id] = entry.version || "*";
+    const config = { ...asRecord(previous[entry.id]) };
+    configure(config, entry);
+    if (Object.keys(config).length > 0) configMap[entry.id] = config;
+  }
+
+  // Replaced, never edited in place: the caller may share the nested object with another manifest.
+  const { [kind]: _replaced, ...others } = asRecord(manifest.dependencies);
+  if (Object.keys(versionMap).length > 0) manifest.dependencies = { ...others, [kind]: versionMap };
+  else if (manifest.dependencies) manifest.dependencies = others;
+  if (Object.keys(configMap).length > 0) manifest[configKey] = configMap;
+  else delete manifest[configKey];
+}
+
+/** A skill declared on an agent manifest: its range and how a run loads it. */
+export interface ManifestSkillEntry {
+  id: string;
+  version: string;
+  /** Announced at start and read when needed, instead of loaded whole in the system prompt. */
+  on_demand?: boolean;
+}
+
+/** The skills an agent manifest declares: `dependencies.skills` and `skills_configuration`. */
+export function parseManifestSkills(manifest: Record<string, unknown>): ManifestSkillEntry[] {
+  return readConfiguredDependencies(manifest, "skills").map(({ id, version, config }) => ({
+    id,
+    version,
+    on_demand: typeof config.on_demand === "boolean" ? config.on_demand : undefined,
+  }));
+}
+
+/** Write skill entries back to a manifest; the stored keys an entry does not model are kept. */
+export function writeManifestSkills(
+  manifest: Record<string, unknown>,
+  entries: readonly ManifestSkillEntry[],
+): void {
+  writeConfiguredDependencies(manifest, "skills", entries, (config, entry) => {
+    if (entry.on_demand === true) config.on_demand = true;
+    else delete config.on_demand;
+  });
+}
+
 /**
  * Resolve an agent manifest's per-integration configuration.
  *
@@ -294,30 +371,15 @@ function pickString(value: unknown): string | undefined {
 export function parseManifestIntegrations(
   manifest: Record<string, unknown>,
 ): ManifestIntegrationEntry[] {
-  const deps = (manifest.dependencies ?? {}) as { integrations?: Record<string, unknown> };
-  const versionMap = deps.integrations ?? {};
-  const configMap = (manifest.integrations_configuration ?? {}) as Record<string, unknown>;
-
-  const out: ManifestIntegrationEntry[] = [];
-  for (const [id, rawVersion] of Object.entries(versionMap)) {
-    if (typeof rawVersion !== "string") continue;
-
-    const config =
-      configMap[id] && typeof configMap[id] === "object"
-        ? (configMap[id] as Record<string, unknown>)
-        : undefined;
-
-    out.push({
-      id,
-      version: rawVersion || "*",
-      tools: toToolsField(config?.tools),
-      scopes: toStringArray(config?.scopes),
-      auth_key: pickString(config?.auth_key),
-      required: typeof config?.required === "boolean" ? config.required : undefined,
-      api_access: readApiAccess(config),
-    });
-  }
-  return out;
+  return readConfiguredDependencies(manifest, "integrations").map(({ id, version, config }) => ({
+    id,
+    version,
+    tools: toToolsField(config.tools),
+    scopes: toStringArray(config.scopes),
+    auth_key: pickString(config.auth_key),
+    required: typeof config.required === "boolean" ? config.required : undefined,
+    api_access: readApiAccess(config),
+  }));
 }
 
 /**
@@ -354,17 +416,7 @@ export function writeManifestIntegrations(
   manifest: Record<string, unknown>,
   entries: readonly ManifestIntegrationEntry[],
 ): void {
-  if (!manifest.dependencies) manifest.dependencies = {};
-  const deps = manifest.dependencies as Record<string, unknown>;
-  const previous = asRecord(manifest.integrations_configuration);
-  const integrationMap: Record<string, string> = {};
-  const configMap: Record<string, Record<string, unknown>> = {};
-
-  for (const e of entries) {
-    if (!e.id) continue;
-    integrationMap[e.id] = e.version || "*";
-
-    const config: Record<string, unknown> = { ...asRecord(previous[e.id]) };
+  writeConfiguredDependencies(manifest, "integrations", entries, (config, e) => {
     const known: Record<keyof IntegrationConfiguration, unknown> = {
       tools:
         e.tools === undefined
@@ -385,20 +437,7 @@ export function writeManifestIntegrations(
     else meta[API_META_KEY] = e.api_access;
     if (Object.keys(meta).length > 0) config._meta = meta;
     else delete config._meta;
-    if (Object.keys(config).length > 0) configMap[e.id] = config;
-  }
-
-  if (Object.keys(integrationMap).length > 0) {
-    deps.integrations = integrationMap;
-  } else {
-    delete deps.integrations;
-  }
-
-  if (Object.keys(configMap).length > 0) {
-    manifest.integrations_configuration = configMap;
-  } else {
-    delete manifest.integrations_configuration;
-  }
+  });
 }
 
 function asRecord(value: unknown): Record<string, unknown> {

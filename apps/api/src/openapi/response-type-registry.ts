@@ -281,7 +281,7 @@ export const EXEMPT_SCHEMAS: Record<string, string> = {
   ConnectionResolutionWarning:
     "ResolutionFieldError narrowed to the warning codes; canonical type in @appstrate/core/api-errors, no shared-type",
   RunLaunchWarning:
-    "ResolutionFieldError narrowed to RUN_LAUNCH_WARNING_CODES (@appstrate/core/integration) on `field: skills.<id>`; a `warnings[]` item, no shared-type",
+    "ResolutionFieldError narrowed to RUN_LAUNCH_WARNING_CODES (@appstrate/core/integration) on `field: skills` or `skills.<id>`; a `warnings[]` item, no shared-type",
   MissingIntegrationConnectionProblem:
     "ProblemDetail narrowed to `missing_integration_connection`; RFC 9457 envelope, never read through a shared-type",
   AgentNotActiveInSpaceProblem:

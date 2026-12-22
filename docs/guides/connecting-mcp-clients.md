@@ -289,6 +289,12 @@ settings).
   it returns the drafts you may read instead, at their `@draft` URIs, each
   entry carrying `_meta["dev.appstrate/lock_version"]`: the package
   `lock_version` its files were read at.
+- **The `search` tool** takes the same request `_meta`: with `"draft"`, it finds
+  a skill by its draft where you may read one, by its published version
+  otherwise. It leaves out a skill whose frontmatter says
+  `disable-model-invocation: true`: a client's model does not pick that skill by
+  itself. `skills/list` still returns it, with its frontmatter, and `skills/get`
+  and `resources/read` answer at its URI.
 - **Entry.** `uri` names the skill's `SKILL.md`; `frontmatter` is that file's
   YAML frontmatter, verbatim; `resources` lists every file of the skill with its
   `uri`, `digest` (`sha256:<hex>` of the bytes `resources/read` returns) and

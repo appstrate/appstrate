@@ -177,6 +177,8 @@ async function turn(
       },
     },
     system: "You are a helpful assistant.",
+    systemSkills: new Set(),
+    readsSkills: true,
     generation: {},
     platformMcp: { ...PLATFORM_MCP, headers: {}, organization: inertTurnSpaces() },
     abortSignal: new AbortController().signal,

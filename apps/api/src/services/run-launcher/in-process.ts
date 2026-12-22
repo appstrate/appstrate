@@ -16,6 +16,7 @@
  */
 
 import {
+  agentSkills,
   bundleSkills,
   holdRunTreeScope,
   holdsTool,
@@ -583,6 +584,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       deadlineAt: launchedAt + plan.timeout * 1000,
       payerUserId: input.payerUserId,
       skills: bundleSkills(plan.bundle),
+      agentSkills: agentSkills(plan.bundle),
       tools,
       apiAccess: specApiAccess(specs),
       configuration: asRecord(rootManifest(plan).integrations_configuration),

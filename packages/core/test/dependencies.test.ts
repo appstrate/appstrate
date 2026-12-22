@@ -7,7 +7,9 @@ import {
   dropRetiredDependencyKeys,
   findRetiredDependencyKeys,
   parseManifestIntegrations,
+  parseManifestSkills,
   writeManifestIntegrations,
+  writeManifestSkills,
 } from "../src/dependencies.ts";
 import type { DepEntry } from "../src/dependencies.ts";
 
@@ -606,6 +608,85 @@ describe("writeManifestIntegrations", () => {
     expect(config["@acme/github-mcp"]!.tools).toBe("*");
     const parsed = parseManifestIntegrations(m);
     expect(parsed[0]!.tools).toBe("*");
+  });
+});
+
+describe("parseManifestSkills / writeManifestSkills", () => {
+  it("reads the range and `on_demand` of the declared skills only", () => {
+    expect(
+      parseManifestSkills({
+        dependencies: { skills: { "@acme/a": "^1.0.0", "@acme/b": "", "@acme/c": "~2.0.0" } },
+        skills_configuration: {
+          "@acme/a": { on_demand: true },
+          "@acme/c": { on_demand: "yes" },
+          "@acme/undeclared": { on_demand: true },
+        },
+      }),
+    ).toEqual([
+      { id: "@acme/a", version: "^1.0.0", on_demand: true },
+      { id: "@acme/b", version: "*" },
+      { id: "@acme/c", version: "~2.0.0" },
+    ]);
+    expect(parseManifestSkills({})).toEqual([]);
+  });
+
+  it("writes `on_demand` only when true, beside the stored keys, and leaves integrations alone", () => {
+    const integrations = {
+      dependencies: { integrations: { "@acme/gmail": "^1.0.0" } },
+      integrations_configuration: { "@acme/gmail": { tools: ["send"] } },
+    };
+    const m: Record<string, unknown> = {
+      ...structuredClone(integrations),
+      skills_configuration: {
+        "@acme/a": { _meta: { "dev.vendor/x": 1 }, x_vendor: "kept" },
+        "@acme/b": { on_demand: true, x_vendor: "kept" },
+      },
+    };
+    writeManifestSkills(m, [
+      { id: "@acme/a", version: "^1.0.0", on_demand: true },
+      { id: "@acme/b", version: "^1.0.0", on_demand: false },
+    ]);
+    expect(m).toEqual({
+      dependencies: {
+        ...integrations.dependencies,
+        skills: { "@acme/a": "^1.0.0", "@acme/b": "^1.0.0" },
+      },
+      integrations_configuration: integrations.integrations_configuration,
+      skills_configuration: {
+        "@acme/a": { on_demand: true, _meta: { "dev.vendor/x": 1 }, x_vendor: "kept" },
+        "@acme/b": { x_vendor: "kept" },
+      },
+    });
+  });
+
+  it("drops an emptied configuration and one for a skill no longer declared", () => {
+    const m: Record<string, unknown> = {
+      dependencies: { skills: { "@acme/kept": "^1.0.0", "@acme/gone": "^1.0.0" } },
+      skills_configuration: {
+        "@acme/kept": { on_demand: true },
+        "@acme/gone": { _meta: { "dev.vendor/x": 1 } },
+      },
+    };
+    writeManifestSkills(m, [{ id: "@acme/kept", version: "^1.0.0" }]);
+    expect(m).toEqual({ dependencies: { skills: { "@acme/kept": "^1.0.0" } } });
+  });
+
+  it("leaves the manifest a shallow copy came from unchanged when the last skill goes", () => {
+    const stored = () => ({
+      dependencies: { skills: { "@acme/a": "^1.0.0" }, integrations: { "@acme/gmail": "^1.0.0" } },
+      skills_configuration: { "@acme/a": { on_demand: true } },
+    });
+    const original = stored();
+    const copy: Record<string, unknown> = { ...original };
+    writeManifestSkills(copy, []);
+    expect(copy).toEqual({ dependencies: { integrations: { "@acme/gmail": "^1.0.0" } } });
+    expect(original).toEqual(stored());
+  });
+
+  it("creates no `dependencies` for an empty list", () => {
+    const m: Record<string, unknown> = { name: "@acme/agent" };
+    writeManifestSkills(m, []);
+    expect(m).toEqual({ name: "@acme/agent" });
   });
 });
 

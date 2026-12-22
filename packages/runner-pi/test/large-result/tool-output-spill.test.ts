@@ -5,10 +5,10 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import { estimateTokens } from "@appstrate/core/token-budget";
 import { ProtocolError } from "@appstrate/mcp-transport";
 import { BlobStore } from "../../src/large-result/blob-store.ts";
 import {
-  estimateTokens,
   INLINE_CAP_CHARS,
   INLINE_CAP_TOKENS,
   LOOP_BUDGET_TOKENS,

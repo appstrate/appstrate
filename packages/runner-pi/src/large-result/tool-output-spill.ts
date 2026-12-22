@@ -7,15 +7,11 @@
  */
 
 import { getErrorMessage } from "@appstrate/core/errors";
+import { estimateTokens } from "@appstrate/core/token-budget";
 import type { CallToolResult } from "@appstrate/mcp-transport";
 import type { BlobStore } from "./blob-store.ts";
 import { logger } from "./log.ts";
-import {
-  estimateTokens,
-  INLINE_CAP_CHARS,
-  INLINE_CAP_TOKENS,
-  type TokenBudget,
-} from "./token-budget.ts";
+import { INLINE_CAP_CHARS, INLINE_CAP_TOKENS, type TokenBudget } from "./token-budget.ts";
 
 /** Run-scoped deps of the spill decision. */
 export interface ToolOutputBudgetDeps {

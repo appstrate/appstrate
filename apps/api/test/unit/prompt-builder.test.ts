@@ -50,16 +50,13 @@ function makeTestBundle(opts: {
     ...(opts.timeout !== undefined ? { timeout: opts.timeout } : {}),
     ...(opts.schemas?.input ? { input: { schema: opts.schemas.input } } : {}),
     ...(opts.schemas?.output ? { output: { schema: opts.schemas.output } } : {}),
-    ...(opts.integrations?.length || opts.memberlessIntegrations?.length
-      ? {
-          dependencies: {
-            integrations: Object.fromEntries([
-              ...(opts.integrations ?? []).map((i) => [i.id, "1.0.0"]),
-              ...(opts.memberlessIntegrations ?? []).map((id) => [id, "1.0.0"]),
-            ]),
-          },
-        }
-      : {}),
+    dependencies: {
+      integrations: Object.fromEntries([
+        ...(opts.integrations ?? []).map((i) => [i.id, "1.0.0"]),
+        ...(opts.memberlessIntegrations ?? []).map((id) => [id, "1.0.0"]),
+      ]),
+      skills: Object.fromEntries((opts.skills ?? []).map((s) => [s.id, "1.0.0"])),
+    },
   };
   const rootFiles = new Map<string, Uint8Array>();
   rootFiles.set("manifest.json", new TextEncoder().encode(JSON.stringify(rootManifest)));
@@ -537,8 +534,8 @@ describe("buildEnrichedPrompt — the form a plan gets", () => {
     expect(prompt).not.toContain(NO_SANDBOX_SENTENCE);
     expect(prompt).toContain("## Deliverables");
     expect(prompt).toContain("- **Workspace**: your file and terminal tools act on");
-    expect(prompt).toContain("<location>skill://@org/style/SKILL.md</location>");
-    expect(prompt).toContain("read its `<location>` with the `read_resource` tool before acting.");
+    expect(prompt).toContain('<skill id="@org/style" uri="skill://@org/style/SKILL.md"');
+    expect(prompt).toContain("Read a skill's other files with the `read_resource` tool");
     expect(prompt).toContain("→ `./files/data.csv`");
     expect(prompt).toContain("→ `./files/scan.pdf`");
     expect(prompt).not.toContain("appstrate://run-input/");
@@ -550,9 +547,8 @@ describe("buildEnrichedPrompt — the form a plan gets", () => {
 describe("buildEnrichedPrompt — dependency doc companions", () => {
   // AFPS dependencies carry a doc companion at their archive root:
   // skill→SKILL.md, integration→INTEGRATION.md.
-  // None of their content is rendered into the platform prompt: an
-  // integration is listed with the location of its INTEGRATION.md, and a
-  // skill's SKILL.md is loaded only when the skill is activated.
+  // An integration is listed with the location of its INTEGRATION.md; a
+  // declared skill's SKILL.md is in the prompt whole.
   it("lists spawned integrations with a location iff they ship INTEGRATION.md, never its content", () => {
     const prompt = buildEnrichedPrompt(
       baseContext({
@@ -601,7 +597,7 @@ describe("buildEnrichedPrompt — dependency doc companions", () => {
     expect(prompt).not.toContain("<available_integrations>");
   });
 
-  it("never renders skill SKILL.md body content in the prompt", () => {
+  it("renders the whole SKILL.md of a declared skill in the system prompt", () => {
     const ctx = baseContext({
       availableSkills: [
         { id: "@org/research", name: "Research", description: "Deep research capability" },
@@ -610,9 +606,9 @@ describe("buildEnrichedPrompt — dependency doc companions", () => {
         { id: "@org/research", content: "## Research procedure\n\nStep 1: gather sources." },
       ],
     });
-    const prompt = buildEnrichedPrompt(ctx);
-    expect(prompt).not.toContain("## Research procedure");
-    expect(prompt).not.toContain("Step 1: gather sources.");
+    expect(buildEnrichedPrompt(ctx)).toContain(
+      "## Research procedure\n\nStep 1: gather sources.\n</skill>",
+    );
   });
 });
 
@@ -895,9 +891,9 @@ describe("buildEnrichedPrompt — files", () => {
   });
 });
 
-// ─── Tools and skills ───────────────────────────────────────
+// ─── Tools ──────────────────────────────────────────────────
 
-describe("buildEnrichedPrompt — tools and skills", () => {
+describe("buildEnrichedPrompt — tools", () => {
   it("never renders a Tools section — tools are advertised via MCP tools/list", () => {
     // An in-prompt list would contradict the live tool set. The agent
     // discovers every tool — bundle, integration (`@appstrate/platform`
@@ -911,18 +907,6 @@ describe("buildEnrichedPrompt — tools and skills", () => {
     expect(prompt).not.toContain("### Tools");
     expect(prompt).not.toContain("Web Scraper");
     expect(prompt).not.toContain("run_history");
-  });
-
-  it("leaves the skills catalog to the runner (Pi announces them from SKILL.md)", () => {
-    const ctx = baseContext({
-      availableSkills: [
-        { id: "@org/research", name: "Research", description: "Deep research capability" },
-      ],
-    });
-
-    const prompt = buildEnrichedPrompt(ctx);
-    expect(prompt).not.toContain("### Skills");
-    expect(prompt).not.toContain("Deep research capability");
   });
 });
 

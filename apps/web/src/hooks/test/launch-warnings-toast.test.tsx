@@ -113,6 +113,29 @@ describe("launch warnings, wired", () => {
     expect(warned.mock.calls[0]![0]).toBe("Ce run s'exécute sans l'intégration @acme/gmail");
   });
 
+  it("toasts each warning about the skills on its own", async () => {
+    stubs.push(
+      spyOn(client, "POST").mockResolvedValue({
+        data: {
+          id: "run_1",
+          warnings: [
+            { field: "skills.@acme/pdf", code: "skill_scripts_need_sandbox", message: "x" },
+            { field: "skills", code: "skills_fill_context", message: "x" },
+          ],
+        },
+      }),
+    );
+    const launcher = capture(() => useRunLauncher(AGENT), cachedClient());
+    launcher.launch({}, "spc_a");
+    await Bun.sleep(0);
+    await Bun.sleep(0);
+    await Bun.sleep(0);
+    expect(warned.mock.calls.map(([message]: unknown[]) => message)).toEqual([
+      "Le skill @acme/pdf ne peut pas exécuter ses scripts",
+      "Les skills chargés au démarrage prennent plus d'un quart du contexte du modèle",
+    ]);
+  });
+
   it("a launch with nothing missing toasts nothing", async () => {
     stubs.push(spyOn(client, "POST").mockResolvedValue({ data: { id: "run_1", warnings: [] } }));
     const launcher = capture(() => useRunLauncher(AGENT), cachedClient());

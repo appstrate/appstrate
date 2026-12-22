@@ -441,7 +441,11 @@ async function launchInlineChild(
   );
   const completed = inheritDependencies(
     request.manifest,
-    { ...parentScope, configuration: parent.hosted.configuration },
+    {
+      ...parentScope,
+      configuration: parent.hosted.configuration,
+      agentSkills: parent.hosted.agentSkills,
+    },
     new Set(drafts.map(([id]) => id)),
   );
   // What the child inherits of its parent's working copies, it runs as its parent does.

@@ -41,7 +41,6 @@ import {
   OUTPUT_TOOL_NAME,
   type FileUploader,
 } from "./harness-tools.ts";
-import { piSkillsDir } from "./bundle-extensions.ts";
 import type { WorkspacePort } from "./workspace-port.ts";
 import { createPiSession } from "./pi-session.ts";
 import { presentationOf } from "./tool-integration.ts";
@@ -302,7 +301,7 @@ export interface PiRunnerOptions {
   onDelta?: (delta: TranscriptDelta) => void;
   /**
    * The loop runs in a host process, not in a workspace of its own: no Pi built-in tool (read,
-   * bash, edit, write, grep, find, ls), no skills directory, and credentials held in memory for
+   * bash, edit, write, grep, find, ls), and credentials held in memory for
    * this session only, so nothing touches the host's file system on the model's behalf.
    * {@link cwd}, {@link agentDir} and {@link authStoragePath} are then unused: the session works
    * in {@link HOSTED_SESSION_CWD}, which Pi names in the system prompt, instead of the host's.
@@ -311,7 +310,7 @@ export interface PiRunnerOptions {
   /**
    * The loop runs in a host process and its workspace is somewhere else (a sandbox), reached
    * through {@link WorkspacePort}: the session is set up as with {@link noWorkspace} (no Pi
-   * built-in tool, no search tool, no skills directory, credentials in memory, the caller's
+   * built-in tool, no search tool, credentials in memory, the caller's
    * prompt alone), and its file and terminal tools are the sandbox integration's ordinary tools.
    * The run's files are placed through the port (`placeRunFiles`), and {@link fileUploader}
    * reads through it. `readToolName` is the tool that reads a workspace file (the sandbox's
@@ -325,7 +324,7 @@ export interface PiRunnerOptions {
  * Working directory and agent home of a session that runs in a host process with no workspace
  * (an in-process run, a chat turn). Pi prints the working directory in the system prompt, so it is
  * a fixed neutral path, never the host's own (an API process's path names its machine and user).
- * Nothing is written there: such a session has no file tool, no skills directory and keeps its
+ * Nothing is written there: such a session has no file tool and keeps its
  * credentials and session in memory.
  */
 export const HOSTED_SESSION_CWD = "/tmp";
@@ -736,7 +735,6 @@ export class PiRunner {
       ...(apiKey ? { apiKey } : {}),
       extensionFactories: [...(this.opts.extensionFactories ?? []), ...harnessExtensions],
       ...(this.opts.temperature !== undefined ? { temperature: this.opts.temperature } : {}),
-      skillPaths: hosted ? [] : [piSkillsDir(cwd)],
       sessionManager: sdk.SessionManager.inMemory(),
       compaction: budget.compaction,
       transport: this.opts.transport ?? "auto",
@@ -1186,7 +1184,7 @@ const COMPACTION_POLL_INTERVAL_MS = 100;
  * Pi appends a `<cwd>` section naming the session's working directory to every prompt, whatever
  * the caller's own prompt says; a session with no workspace has none to name. Replacing the whole
  * prompt of each turn (`before_agent_start`) is Pi's one way to leave it out: the caller's prompt
- * is then what the model reads, as no built-in tool, skill or context file adds a section to it.
+ * is then what the model reads, as no built-in tool or context file adds a section to it.
  */
 function workspacelessPrompt(systemPrompt: string): ExtensionFactory {
   return (pi) => {

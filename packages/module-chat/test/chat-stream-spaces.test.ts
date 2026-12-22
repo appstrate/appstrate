@@ -803,8 +803,10 @@ describe("a turn across the acting set", () => {
         await drainTurns();
         const system = calls[0]!.system;
         expect(system).toContain(
-          `- \`${ONLY_B}\` (v1.0.0) \`${uriIn(spaceB, ONLY_B)}\` — "${ONLY_B} in ${spaceB}"\n` +
-            `- \`${TONE}\` (v1.0.0) \`${uriIn(ctx.defaultSpaceId, TONE)}\``,
+          ` — \`skill://${spaceB}/\`\n- \`acme/only-b/only-b\` (v1.0.0) — "${ONLY_B} in ${spaceB}"\n`,
+        );
+        expect(system).toContain(
+          ` — \`skill://${ctx.defaultSpaceId}/\`\n- \`acme/tone/tone\` (v1.0.0) — `,
         );
         expect(system).not.toContain("<skill id=");
       });
@@ -830,8 +832,8 @@ describe("a turn across the acting set", () => {
         const system = calls[0]!.system;
         expect(read).toEqual([uriIn(spaceB, ONLY_B)]);
         expect(system).toContain(`<skill id="${ONLY_B}"`);
-        expect(system).toContain(`- \`${TONE}\``);
-        expect(system).not.toContain(`- \`${ONLY_B}\``);
+        expect(system).toContain("- `acme/tone/tone`");
+        expect(system).not.toContain("- `acme/only-b/only-b`");
         expect(await tokenPermissions(calls[0]!)).toContain("skills:read");
       });
 
@@ -853,8 +855,8 @@ describe("a turn across the acting set", () => {
         );
         expect(res.status).toBe(202);
         await drainTurns();
-        expect(calls[0]!.system).toContain(`\`${TONE}\``);
-        expect(calls[0]!.system).not.toContain(ONLY_B);
+        expect(calls[0]!.system).toContain("- `acme/tone/tone`");
+        expect(calls[0]!.system).not.toContain("acme/only-b");
 
         const pinned = await turn(
           mintSessionId(),
@@ -910,8 +912,8 @@ describe("a turn across the acting set", () => {
         );
         expect(res.status).toBe(202);
         await drainTurns();
-        expect(calls[0]!.system).toContain(`\`${ONLY_B}\``);
-        expect(calls[0]!.system).not.toContain(TONE);
+        expect(calls[0]!.system).toContain("- `acme/only-b/only-b`");
+        expect(calls[0]!.system).not.toContain("acme/tone");
       });
     });
 

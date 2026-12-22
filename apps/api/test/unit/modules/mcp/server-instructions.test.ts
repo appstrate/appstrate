@@ -186,12 +186,13 @@ describe("MCP server instructions — connect bullet", () => {
     expect(external).not.toMatch(/giving the caller the warning's `connect_url`/);
   });
 
-  it("names the run's own warning, a skill whose scripts no workspace can run", () => {
+  it("names the warnings about the run itself, each with its remedy", () => {
     for (const rendersCards of [false, true]) {
       const bullet = connectBullet(rendersCards);
       for (const code of RUN_LAUNCH_WARNING_CODES) expect(bullet).toContain(`\`${code}\``);
       expect(bullet).toMatch(/on `field: skills.<id>`/);
       expect(bullet).toMatch(/declaring `@appstrate\/sandbox` gives it one/);
+      expect(bullet).toMatch(/`skills_fill_context` on `field: skills`.*`on_demand: true`/);
     }
   });
 

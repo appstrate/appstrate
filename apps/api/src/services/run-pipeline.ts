@@ -30,6 +30,7 @@ import {
 import type { DroppedIntegration, UnavailableSelectedTool } from "./integration-spawn-resolver.ts";
 import { toBundleApiError } from "./run-launcher/bundle-error-mapping.ts";
 import { createRun, recordRunUnavailableTools } from "./state/runs.ts";
+import { warningStep } from "./state/transcript.ts";
 import { synthesiseFinalize } from "./run-event-ingestion.ts";
 import { materializeRunUploads, type PendingUploadMaterialization } from "./files.ts";
 import { requireBoundModel, resolveModelCascade } from "./org-models.ts";
@@ -68,7 +69,7 @@ import type { ConnectOfferPolicy } from "../lib/connect-offer-policy.ts";
 import type { LaunchSpacesLookup } from "../lib/launch-spaces.ts";
 import type { FileReference } from "./run-launcher/types.ts";
 import { preflightGateApiError, runPreflightGates } from "./run-preflight-gates.ts";
-import { skillScriptWarnings } from "./skill-scripts-warning.ts";
+import { bundledSkillsFillContextWarnings, skillScriptWarnings } from "./skill-launch-warnings.ts";
 import type { RunSize } from "@appstrate/db/schema";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { runWithSpan } from "@appstrate/core/telemetry";
@@ -308,8 +309,12 @@ export async function resolveRunPreflight(params: {
  * rate limit, concurrency, beforeUsage hook rejection) so the HTTP error handler
  * can surface RFC 9457 problem details directly. Background callers (scheduler)
  * catch `ApiError` to translate into their own failure semantics.
+ *
+ * Returns the launch warnings only the built run can tell, beside its preflight's.
  */
-export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<void> {
+export async function prepareAndExecuteRun(
+  params: RunPipelineParams,
+): Promise<ResolutionFieldError[]> {
   // Before anything is written: refused until the boot's run-capacity phase is
   // done (see `assertRunCapacityReady`).
   assertRunCapacityReady();
@@ -701,13 +706,18 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
 
   // Degradation markers — one `warning` step per integration the agent declared but the run
   // starts without (`warn`; `info` when a layer chose none), per stored generation setting the
-  // model refuses, and for a model pin that no longer loads. Without them a degraded run is
-  // indistinguishable from a healthy one. The loop stores them right after the message that
-  // launches the run, so its transcript opens on that message.
+  // model refuses, for a model pin that no longer loads, and for loaded skills that fill the
+  // context. Without them a degraded run is indistinguishable from a healthy one. The loop stores
+  // them right after the message that launches the run, so its transcript opens on that message.
+  const skillsWarnings = bundledSkillsFillContextWarnings(
+    plan.bundle,
+    plan.llmConfig.contextWindow,
+  );
   const launchSteps = [
     ...droppedIntegrationSteps(droppedIntegrations, integrationsUnbound),
     ...droppedGenerationSettingSteps(modelLabel, droppedGenerationSettings),
     ...modelFallbackSteps(modelLabel, unavailablePinnedModelId),
+    ...skillsWarnings.map(({ code, message }) => warningStep(code, message)),
   ];
   await recordRunUnavailableTools(orgId, runId, unavailableTools);
 
@@ -731,4 +741,5 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
       error: getErrorMessage(err),
     });
   });
+  return skillsWarnings;
 }

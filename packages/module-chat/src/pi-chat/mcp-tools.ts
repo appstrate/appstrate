@@ -44,6 +44,7 @@ import {
   type ToolPresentation,
 } from "@appstrate/core/mcp-presentation";
 import { parseSkillUri, SKILL_URI_PREFIX } from "@appstrate/core/skill-address";
+import { SKILL_DEFINITION_META_KEY } from "@appstrate/core/skill-uri";
 import { RESULT_NOTE_META_KEY } from "@appstrate/core/chat-contract";
 import { unwrapMcpResult } from "@appstrate/core/mcp-result";
 import {
@@ -94,6 +95,7 @@ import {
 } from "@appstrate/ui/transcript/tool-result";
 
 const START_RUN_TOOL = "start_run";
+const SEARCH_TOOL = "search";
 
 /** Pi `AgentToolResult`-shaped payload (text content + structured details). */
 interface PiToolResult {
@@ -385,6 +387,8 @@ type BuildPlatformMcpToolsOptions = {
    * launch client, never declared on the tool, so the model cannot set it.
    */
   inlineRunModel?: InlineRunModel;
+  /** `search` finds each skill by its draft, as the turn's catalogue lists it (`turnUsesDrafts`). */
+  skillDrafts?: boolean;
   fileDelivery: FileDelivery;
   pdfInput?: TurnPdfInput;
   /**
@@ -660,6 +664,7 @@ function platformToolSource(
   turnSignal: AbortSignal,
   turn: ChatTurnRef,
   callPresentations: CallPresentations,
+  skillDrafts: boolean,
 ): { source: ToolSource; received: (args: object) => CallToolResult | undefined } {
   const upstream = new Map(tools.map((tool) => [stripMcpToolPrefix(tool.name), tool]));
   const announced = [...upstream].map(([name, tool]) => ({
@@ -682,6 +687,9 @@ function platformToolSource(
             { name: upstream.get(name)!.name, arguments: args },
             {
               signal: callSignal,
+              ...(skillDrafts && name === SEARCH_TOOL
+                ? { meta: { [SKILL_DEFINITION_META_KEY]: "draft" } }
+                : {}),
               // Asking for progress is what has the platform announce the call's presentation.
               ...(toolCallId !== undefined
                 ? { onProgress: (progress) => callPresentations.heard(toolCallId, progress) }
@@ -717,6 +725,7 @@ function platformToolFactories(
     opts.signal,
     opts.turnBudget.turn,
     callPresentations,
+    opts.skillDrafts === true,
   );
   const schemas = new Map(source.announced.map((d) => [d.descriptor.name, d.descriptor]));
   const { factories } = toolSourceFactories<PiToolResult>([source], {

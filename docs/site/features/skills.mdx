@@ -1,6 +1,6 @@
 ---
 title: Skills
-description: Reusable instructions, in the Agent Skills format, that agents and the chat assistant load on demand.
+description: Reusable instructions, in the Agent Skills format, for agents and the chat assistant.
 ---
 
 A skill is a portable unit of instruction. It follows the [Agent Skills](https://agentskills.io/specification) format: a folder with a `SKILL.md` file (YAML frontmatter, then Markdown), plus any supporting files. A skill written for Claude Code or another Agent Skills host works in Appstrate unchanged. Appstrate adds the package layer: versions, a registry, integrity hashes, sharing between spaces.
@@ -98,21 +98,43 @@ Skills are attached in the agent manifest and nowhere else. Excerpt of the agent
   "type": "agent",
   "name": "@acme/support-triage",
   "dependencies": {
-    "skills": { "@acme/ticket-tone": "^1.0.0" }
+    "skills": { "@acme/ticket-tone": "^1.0.0", "@acme/yearly-report": "^1.0.0" }
+  },
+  "skills_configuration": {
+    "@acme/yearly-report": { "on_demand": true }
   }
 }
 ```
 
-At launch, each range resolves to a published version. The model reads its files with `read_resource` (Preview), and they are also placed in the run's workspace when it has one. The prompt announces the available skills to the model with the `description` of each `SKILL.md`. To test an unpublished skill without republishing the agent, launch with `dependency_overrides: { "@acme/ticket-tone": "draft" }`, which needs write access to that skill. See [Runs](/features/runs).
+<Callout type="info" title="Preview">
+  Loading the declared skills at launch, and `skills_configuration`, are not yet in the latest
+  release, where every skill is announced by its `description`.
+</Callout>
+
+How the agent gets each skill:
+
+- A declared skill is part of the agent's instructions: its whole `SKILL.md` is in the system prompt from the start of the run.
+- A declared skill with `on_demand: true` in `skills_configuration` is announced by its `description`, and the agent reads it when a task calls for it. Use it for a skill needed only in some cases.
+- A skill another skill depends on is announced the same way, unless its frontmatter says `disable-model-invocation: true`.
+
+The agent reads a skill's other files when it needs them, and they are also placed in the run's workspace when it has one.
+
+When the loaded skills take more than a quarter of the context window of the model configured in Appstrate, the launch response carries a `skills_fill_context` item in `warnings`, with both figures, and so does the transcript of a run the platform executes. The run starts and nothing is cut.
+
+At launch, each range resolves to a published version. To test an unpublished skill without republishing the agent, launch with `dependency_overrides: { "@acme/ticket-tone": "draft" }`, which needs write access to that skill. See [Runs](/features/runs).
 
 ## Skills in the chat assistant
 
 The [chat](/using-appstrate/chat) assistant also uses the skills of the space. Each conversation has two skill settings:
 
-- **Pinned skills** are injected in full on every turn, within a shared budget of 64,000 characters. Tick them in the composer's skills panel. A skill the assistant loads is not pinned: its text stays in the history.
-- **Automatic discovery** (on by default): the assistant sees the other skills of the spaces the conversation can act in, one line each, and loads the one that fits. Turned off, it cannot list, load or write any other skill; the pinned and named ones still apply.
+- **Pinned skills** are injected in full on every turn, within a shared budget of 64,000 characters. Tick them in the composer's skills panel. A skill the assistant loads is not pinned, but it stays with the assistant for the rest of the conversation (see below).
+- **Automatic discovery** (on by default): the assistant sees the other skills of the spaces the conversation can act in, one line each, and loads the one that fits. Every skill is always named; when there are many, only the descriptions are shortened (Preview). Turned off, it cannot list, load or write any other skill; the pinned and named ones still apply.
 
 Type `/` and pick a skill to name it in your message. It is injected in full while that message is in the history, after the pinned skills and within the same budget, without pinning it. The `/` menu also lists the agents you can launch. See [Chat](/using-appstrate/chat#commands).
+
+When a conversation grows long, its older part is replaced by a summary. The assistant keeps the instructions of the skills it loaded before that, the most recent first: up to about 5,000 tokens per skill and 25,000 in all, less when the model has a small context window. It loads the others again when it needs them (Preview).
+
+To keep the assistant from picking a skill by itself, add `disable-model-invocation: true` to the frontmatter of its `SKILL.md` (Preview). It no longer appears among the skills the assistant sees, nor in its searches or those of any other [MCP client](/using-appstrate/mcp-clients). You can still pin it or name it with `/`, and an agent that declares it still uses it.
 
 ## Who can see and use a skill
 

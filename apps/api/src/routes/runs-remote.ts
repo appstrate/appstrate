@@ -36,6 +36,8 @@ import {
   requireInlineComposeForInlineSource,
 } from "../middleware/guards.ts";
 import { requirePermission } from "../middleware/require-permission.ts";
+import { requestPayerUserId } from "../services/model-providers/credential-chain.ts";
+import { declaredSkillsFillContextWarnings } from "../services/skill-launch-warnings.ts";
 import { requireRunnerProtocol } from "../lib/runner-protocol.ts";
 import {
   invalidRequest,
@@ -287,6 +289,8 @@ export function createRunsRemoteRouter() {
       // track the inline-vs-registry split over time.
       let attributionPath: "registry" | "inline_shadow";
       let warnings: ResolutionFieldError[];
+      // The models a runner told of none starts on: the settings in force, else the default.
+      let inheritedModelIds: readonly string[] = [];
       // Both preflights seed the versions used for this launch.
       let manifestCache: IntegrationManifestCache;
       let launchOverrides: LaunchOverrides | null;
@@ -347,10 +351,12 @@ export function createRunsRemoteRouter() {
         // resolves through the same four layers as a platform run: author
         // defaults < editor defaults < caller input, with locked fields
         // refused (400 `locked_input_field`). There is no schedule layer here.
-        const { values: storedValues, locked: lockedFields } = await getPackageSettingsInForce(
-          { orgId, spaceId },
-          agentForRun.id,
-        );
+        const {
+          values: storedValues,
+          locked: lockedFields,
+          modelIds,
+        } = await getPackageSettingsInForce({ orgId, spaceId }, agentForRun.id);
+        inheritedModelIds = modelIds;
         const inputSchema = agentForRun.manifest.input?.schema;
         effectiveInput = resolveEffectiveInput({
           ...(inputSchema ? { schema: asJSONSchemaObject(inputSchema) } : {}),
@@ -522,13 +528,22 @@ export function createRunsRemoteRouter() {
         },
       });
 
+      const skillWarnings = await declaredSkillsFillContextWarnings({
+        agentManifest: agentForRun.manifest as unknown as Record<string, unknown>,
+        orgId,
+        dependencyOverrides,
+        packageId: agentForRun.id,
+        modelIds: inheritedModelIds,
+        payerUserId: requestPayerUserId(c),
+      });
+
       // Operation envelope (one-time sink credentials are not part of the
       // run resource). The run id field is `id`.
       c.status(201);
       return c.json({
         id: result.runId,
         ...result.sinkCredentials,
-        warnings,
+        warnings: [...warnings, ...skillWarnings],
       });
     },
   );

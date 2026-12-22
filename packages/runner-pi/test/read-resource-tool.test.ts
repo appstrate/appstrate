@@ -10,7 +10,8 @@ import {
   type ReadResourceToolOptions,
 } from "../src/read-resource-tool.ts";
 import { createLargeResultStore, type LargeResultOwner } from "../src/large-result/index.ts";
-import { estimateTokens, INLINE_CAP_TOKENS } from "../src/large-result/token-budget.ts";
+import { estimateTokens } from "@appstrate/core/token-budget";
+import { INLINE_CAP_TOKENS } from "../src/large-result/token-budget.ts";
 import { memoryWorkspace } from "./memory-workspace.ts";
 
 interface Registered {

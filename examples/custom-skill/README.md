@@ -32,7 +32,7 @@ custom-skill/
 
 2. **`skill.ts`** is a companion file: it is shipped with the skill and placed beside `SKILL.md`, where the agent can read it. The platform does not load it as a Pi extension, so it adds no tool: a run's tools come from its integrations.
 
-3. When an agent runs, the platform lists the available skills in the agent's prompt with each `description`, and the agent reads a skill's `SKILL.md` when the task calls for it.
+3. When an agent that declares the skill runs, its `SKILL.md` is in the agent's system prompt. With `on_demand: true` in the agent's `skills_configuration`, the prompt gives its `description` only, and the agent reads the `SKILL.md` when the task calls for it.
 
 ## Packaging
 

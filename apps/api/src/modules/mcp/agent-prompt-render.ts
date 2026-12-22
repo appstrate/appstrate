@@ -10,11 +10,11 @@
  */
 
 import { isValidSkillName, SKILL_NAME_MAX_LENGTH } from "@appstrate/afps-shared/companion-files";
-import { RUN_LAUNCH_WARNING_CODES } from "@appstrate/core/integration";
 import { parseScopedName, toSlug } from "@appstrate/core/naming";
 import { isFileField, type JSONSchemaObject, type SchemaWrapper } from "@appstrate/core/form";
 import { partitionInputFields, type AgentInputSettings } from "@appstrate/core/input-resolution";
 import {
+  RUN_LAUNCH_WARNING_PHRASE,
   SERVED_WITHOUT_CONNECTION_DISTINCTION,
   WARNING_CODES_PHRASE,
 } from "../../lib/launch-warnings-text.ts";
@@ -173,9 +173,8 @@ export function renderAgentPrompt(view: AgentLaunchView, request?: string): stri
         `${code("integration_transport_unsupported")} one needs its manifest corrected; an ` +
         `${code("integration_unbound")} one was bound to none on purpose (its \`source\` says ` +
         "by whom).",
-      `- \`warnings\` items (${RUN_LAUNCH_WARNING_CODES.map(code).join(", ")}): the run started, but ` +
-        "the skill its `field` names cannot run its scripts without a workspace. Say so with the " +
-        "result; do not retry.",
+      `- \`warnings\` items about the run itself: ${RUN_LAUNCH_WARNING_PHRASE}. The run started ` +
+        "all the same: say so with the result; do not retry.",
       "- A `400`, or a `404` other than `agent_not_found`, `agent_not_active_in_space` or " +
         "`no_published_version`: fix `input` with the user, then retry.",
       `- ${code("agent_not_active_in_space")}, or a \`409\` whose \`errors\` hold ` +

@@ -4,7 +4,7 @@
 /**
  * Integrity computation for the Bundle contract.
  *
- * Two encoding conventions coexist, matching the spec §4.5:
+ * Two encoding conventions coexist:
  *
  *   - Inside a `RECORD` file, per-file hashes use
  *     `sha256=<base64-no-padding>` (PEP 427 style).
@@ -52,7 +52,7 @@ export function recordFileHash(data: Uint8Array): string {
 /**
  * Build a canonical RECORD body from an iterable of entries.
  *
- * Format per spec §4.5:
+ * Format:
  *  - one line per file: `<path>,<hash>,<size>`
  *  - sorted lexicographically by path
  *  - LF line endings, single trailing newline
@@ -144,7 +144,7 @@ export function recordIntegrity(recordBody: string): string {
 /**
  * SRI hash over the canonical serialization of the packages map.
  * Matches `bundle.json.integrity`. The `metadata` field is intentionally
- * excluded (see spec §4.5).
+ * excluded.
  */
 export function bundleIntegrity(
   packages: Map<PackageIdentity, { path: string; integrity: string }>,

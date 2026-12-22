@@ -11,8 +11,8 @@
  * `skills/list` holds the published entries; with the request `_meta`
  * `dev.appstrate/definition: "draft"`, it holds the drafts instead, at their
  * `@draft` URIs: the list `GET /api/packages/skills/served?definition=draft`
- * serves. A changed injected draft is refused with its own error, never as a
- * not-found.
+ * serves. The `search` tool takes the same `_meta` (`discovery.ts`). A changed
+ * injected draft is refused with its own error, never as a not-found.
  */
 
 import {
@@ -23,6 +23,7 @@ import {
   type ReadResourceResult,
 } from "@appstrate/mcp-transport";
 import { SKILL_DEFINITION_META_KEY } from "@appstrate/core/skill-uri";
+import { parseSkillUri } from "@appstrate/core/skill-address";
 import type { SkillDefinitionSelector } from "../../services/skill-read.ts";
 import {
   buildServedSkills,
@@ -31,16 +32,27 @@ import {
   type ServedSkillsContext,
 } from "../../services/served-skills.ts";
 
-/** The definition a `skills/list` request names in its `_meta`; `published` when absent. */
-function listedDefinition(meta: Record<string, unknown> | undefined): SkillDefinitionSelector {
+/** The definition a request names in its `_meta`: `published` when absent, `null` for any other value. */
+export function requestedDefinition(
+  meta: Record<string, unknown> | undefined,
+): SkillDefinitionSelector | null {
   const definition = meta?.[SKILL_DEFINITION_META_KEY] ?? "published";
-  if (definition !== "published" && definition !== "draft") {
-    throw new ProtocolError(
-      ProtocolErrorCode.InvalidParams,
-      `\`${SKILL_DEFINITION_META_KEY}\` must be "published" or "draft"`,
-    );
-  }
-  return definition;
+  return definition === "published" || definition === "draft" ? definition : null;
+}
+
+export const INVALID_DEFINITION = `\`${SKILL_DEFINITION_META_KEY}\` must be "published" or "draft"`;
+
+/**
+ * Why no read answers at `uri`, and what to do next where the `skill` kind is declared
+ * (`searchable`): models rebuild these URIs, sometimes wrong.
+ */
+export function noSkillAt(uri: string, searchable: boolean): string {
+  const next = searchable
+    ? ' Take a skill\'s URI from `search` with `kinds: ["skill"]`, and those of its files from `describe` of that URI.'
+    : "";
+  return parseSkillUri(uri)
+    ? `No skill file readable at ${uri}.${next}`
+    : `Not a skill URI: ${uri}. The form is \`skill://<space id>/<scope>/<package>/<name>/SKILL.md\`, the scope without its \`@\`, a draft's package as \`<package>@draft\`.${next}`;
 }
 
 export interface SkillServer extends ServedSkills {
@@ -70,15 +82,19 @@ async function explained<T>(read: () => Promise<T>): Promise<T> {
   }
 }
 
-export function buildSkillServer(ctx: ServedSkillsContext): SkillServer {
+export function buildSkillServer(ctx: ServedSkillsContext, searchable: boolean): SkillServer {
   const served = buildServedSkills(ctx);
 
   const provider: AppstrateSkillProvider = {
-    list: (extra) => served.list(listedDefinition(extra._meta)),
+    list: async (extra) => {
+      const definition = requestedDefinition(extra._meta);
+      if (!definition) throw new ProtocolError(ProtocolErrorCode.InvalidParams, INVALID_DEFINITION);
+      return served.list(definition);
+    },
     get: async (uri) => {
       const found = await explained(() => served.entry(uri));
       if (!found) {
-        throw new ProtocolError(ProtocolErrorCode.InvalidParams, `No skill readable at ${uri}`, {
+        throw new ProtocolError(ProtocolErrorCode.InvalidParams, noSkillAt(uri, searchable), {
           uri,
         });
       }
@@ -89,7 +105,7 @@ export function buildSkillServer(ctx: ServedSkillsContext): SkillServer {
   const read = async (uri: string): Promise<ReadResourceResult> => {
     const bytes = await explained(() => served.file(uri));
     if (!bytes) {
-      throw new ResourceNotFoundError(uri, "Resource not found");
+      throw new ResourceNotFoundError(uri, noSkillAt(uri, searchable));
     }
     const text = exactText(bytes);
     const mimeType = uri.endsWith(".md") ? "text/markdown" : "text/plain";

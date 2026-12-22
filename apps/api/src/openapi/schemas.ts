@@ -797,7 +797,7 @@ export const schemas = {
   },
   RunLaunchWarning: {
     description:
-      "A launch warning about the run rather than an integration, on `field: skills.<id>`: `skill_scripts_need_sandbox`, a skill of the agent ships scripts and no declared integration gives the run a workspace to execute them in (declare `@appstrate/sandbox`). The run starts; the skill's scripts are unavailable to it.",
+      "A launch warning about the run rather than an integration; the run starts. `skill_scripts_need_sandbox` on `field: skills.<id>`: a skill of the agent ships scripts and no declared integration gives the run a workspace to execute them in (declare `@appstrate/sandbox`), so they are unavailable to it. `skills_fill_context` on `field: skills`: the skills loaded in the system prompt take more than a quarter of the model's context window; `message` gives both figures (set `on_demand: true` in the manifest's `skills_configuration` for those needed only in some cases).",
     allOf: [
       { $ref: "#/components/schemas/ResolutionFieldError" },
       {
@@ -816,7 +816,7 @@ export const schemas = {
       warnings: {
         type: "array",
         description:
-          "Declared, non-required integrations the run starts without, the skills whose scripts it cannot execute (`skill_scripts_need_sandbox`), and the integrations it serves without a credential (`integration_served_without_connection`, required or not; a run registered with `POST /api/runs/remote` serves none without a credential: it answers `not_connected`, a 409 when required). Always present. A `required` integration in any other of these states is a 409 instead.",
+          "Declared, non-required integrations the run starts without, the skills whose scripts it cannot execute (`skill_scripts_need_sandbox`), skills that take a large share of the model's context window (`skills_fill_context`), and the integrations it serves without a credential (`integration_served_without_connection`, required or not; a run registered with `POST /api/runs/remote` serves none without a credential: it answers `not_connected`, a 409 when required). Always present. A `required` integration in any other of these states is a 409 instead.",
         items: {
           oneOf: [
             { $ref: "#/components/schemas/ConnectionResolutionWarning" },

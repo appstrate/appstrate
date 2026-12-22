@@ -43,9 +43,15 @@ import { seedPackage, seedRun, seedRunLog } from "../../apps/api/test/helpers/se
  * module graph needs the DOM lib, which the scripts' program (`scripts/tsconfig.json`) leaves out.
  */
 interface ChatReplay {
-  resolveSummaryCheckpoint(
-    entries: readonly TranscriptEntry[],
-  ): { startIndex: number; text: string; tokensBefore: number } | undefined;
+  resolveSummaryCheckpoint(entries: readonly TranscriptEntry[]):
+    | {
+        startIndex: number;
+        stepIndex: number;
+        text: string;
+        tokensBefore: number;
+        tokensAfter: number;
+      }
+    | undefined;
   buildConversationHistory(
     entries: readonly TranscriptEntry[],
     model: { api: string; provider: string; model: string },
@@ -734,7 +740,13 @@ describe("0074 — conversations converted, run logs kept", () => {
     // The chat's replay reads the converted history: the summary, then the launch on.
     const bodies = entries.map(({ turnId: _turn, ...entry }) => entry as TranscriptEntry);
     const checkpoint = resolveSummaryCheckpoint(bodies);
-    expect(checkpoint).toEqual({ startIndex: 10, text: "Résumé", tokensBefore: 5000 });
+    expect(checkpoint).toEqual({
+      startIndex: 10,
+      stepIndex: 12,
+      text: "Résumé",
+      tokensBefore: 5000,
+      tokensAfter: 0,
+    });
     const options = {
       estimateTokens: () => 10,
       baseTokens: 0,

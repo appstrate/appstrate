@@ -16,10 +16,10 @@
  * via integration MCP tools (`{ns}__api_call`); the prompt only lists
  * each integration and the URI of its INTEGRATION.md.
  *
- * The run's skills and integration docs are read by URI with `read_resource`, whatever its
- * sandbox. A run whose sandbox gives it a workspace has its input files there and is told the
- * facts of that sandbox's machine, each from its source ({@link sandboxMachine}); a run without
- * one reads its input files by URI and is told no machine.
+ * The files of the run's skills and its integration docs are read by URI with `read_resource`,
+ * whatever its sandbox. A run whose sandbox gives it a workspace has its input files there and is
+ * told the facts of that sandbox's machine, each from its source ({@link sandboxMachine}); a run
+ * without one reads its input files by URI and is told no machine.
  *
  * Run history and archive memories are NOT rendered in the prompt: an agent
  * that declares `@appstrate/platform` reads them through its `run_history`

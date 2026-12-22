@@ -3,12 +3,17 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
-import { cn } from "@appstrate/ui/cn";
 import { ActivateIntegrationButton } from "../activate-integration-button";
 import { PackageVersionSelect } from "../package-version-select";
 import { matchesSearch } from "../../lib/strings";
 import { useLocalListParams } from "../../lib/list-params";
-import { usePackageList, type PackageType } from "../../hooks/use-packages";
+import {
+  usePackageList,
+  useSkillWeights,
+  type PackageType,
+  type SkillWeight,
+} from "../../hooks/use-packages";
+import { formatCompactTokens } from "@appstrate/ui/context-window";
 import type { ImportedPackage } from "../../hooks/use-mutations";
 import { ImportModal } from "../import-modal";
 import { Checkbox } from "@appstrate/ui/components/checkbox";
@@ -25,9 +30,10 @@ import {
 } from "lucide-react";
 import { ListToolbar } from "../list-toolbar";
 import { Badge } from "@appstrate/ui/components/badge";
-import { ErrorState, EmptyState, EmptyStateAction, NoMatchState } from "../page-states";
+import { EmptyState, EmptyStateAction, NoMatchState } from "../page-states";
 import type { ResourceEntry } from "./types";
 import { caretRange, isPlatformEntry } from "./utils";
+import { useSkillLoadingColumns } from "./skill-loading-columns";
 import { IntegrationToolPicker } from "./integration-tool-picker";
 import { useIntegrationDetail } from "../../hooks/use-integrations";
 import {
@@ -41,14 +47,10 @@ import { TableRowActions } from "../table-row-actions";
 import { FormModal } from "../form-modal";
 import { Modal } from "../modal";
 import { PageActionsMenu } from "../page-actions-menu";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@appstrate/ui/components/table";
+import { DataTable, type DataColumn } from "../data-table";
+import { rowActionsColumn } from "../row-actions-column";
+import { CellEmpty, CellPlaceholder, CellText } from "../table-cells";
+import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { rowSpace } from "../../lib/across-spaces";
 import { useCurrentSpaceId } from "../../hooks/use-scope";
 import { useSpaceLink } from "../../hooks/use-current-space";
@@ -58,8 +60,10 @@ import { useSpansSpaces } from "../../hooks/use-spans-spaces";
 import { useSpacesFor } from "../../hooks/use-space-action";
 import { packagePermission } from "@appstrate/core/permissions";
 import { selectsPlatformLog } from "@appstrate/core/integration";
-import { TextSkeleton } from "../loading-skeletons";
 import { usePackagePagePath } from "../../hooks/use-sheet-opens";
+
+/** The version select's box, which the loading rows hold. */
+const VERSION_SELECT = "h-8 w-[100px] text-xs";
 
 type CatalogItem = NonNullable<ReturnType<typeof usePackageList>["data"]>[number];
 
@@ -67,10 +71,10 @@ type CatalogItem = NonNullable<ReturnType<typeof usePackageList>["data"]>[number
  * An agent's skills or integrations: ONLY what the agent uses, in a table, and
  * the list's one "Actions" menu to add or import.
  *
- * The rows are the dependencies — stock shadcn `Table` — each with its version
- * and, for an integration, the tools it allows summed up in one line; changing
- * those opens a modal, from the row's "…" menu. Adding opens the catalogue in a
- * modal too.
+ * The rows are the dependencies, in a `DataTable`, each with its version
+ * and, for a skill, when a run loads it and its weight; for an integration, the
+ * tools it allows summed up in one line; changing those opens a modal, from the
+ * row's "…" menu. Adding opens the catalogue in a modal too.
  */
 export function ResourceSection({
   type,
@@ -138,6 +142,21 @@ export function ResourceSection({
       : readSpace(toolsItem)
     : undefined;
 
+  // A declared range is read only where the catalogue lists the skill.
+  const skillWeights = useSkillWeights(
+    isIntegration
+      ? []
+      : selectedEntries.flatMap(({ id, version = "*" }) => {
+          const item = byId.get(id);
+          return item ? [{ id, version, spaceId: readSpace(item) }] : [];
+        }),
+  );
+  const weightOf = (id: string) => skillWeights.get(id) ?? (isLoading ? "loading" : "unknown");
+  const skillLoadingColumns = useSkillLoadingColumns({
+    weightOf,
+    onChange: (next) => replaceEntry(next.id, next),
+  });
+
   const updateVersion = (id: string, version: string) =>
     onChange((prev) => prev.map((e) => (e.id === id ? { ...e, version } : e)));
 
@@ -176,12 +195,153 @@ export function ResourceSection({
           ? t("editor.toolsNone")
           : entry.tools.join(", ");
 
+  // Unlisted because it is inactive or absent here, not because the catalogue is unreadable.
+  const isFlagged = (entry: ResourceEntry) => canReadCatalog && missing.has(entry.id);
+  const platformLacksLog = selectedEntries.some(
+    (entry) => isPlatformEntry(entry) && !isFlagged(entry) && !selectsPlatformLog([entry]),
+  );
+
+  const toolsColumn: DataColumn<ResourceEntry> = {
+    id: "tools",
+    header: t("editor.resourceTools"),
+    width: 168,
+    elastic: true,
+    cell: (entry) => {
+      if (missing.has(entry.id)) return <CellEmpty />;
+      const summary = toolsSummary(entry);
+      return (
+        <div className="min-w-0">
+          <CellText title={summary}>{summary}</CellText>
+          {entry.api_access && (
+            // Its own line: a long tool list is cut off.
+            <CellText>{t(API_ACCESS_LABEL_KEYS[apiAccessLevel(entry.api_access)])}</CellText>
+          )}
+        </div>
+      );
+    },
+  };
+
+  const columns: DataColumn<ResourceEntry>[] = [
+    {
+      id: "name",
+      header: t("list.column.name"),
+      width: 160,
+      narrowWidth: 130,
+      elastic: true,
+      placeholder: <CellPlaceholder twoLines />,
+      cell: (entry) => {
+        const item = byId.get(entry.id);
+        const name = item?.name || entry.id;
+        return (
+          <div className="flex min-w-0 flex-1 flex-col">
+            <span className="flex min-w-0 items-center gap-1.5">
+              <CellText strong title={name}>
+                {name}
+              </CellText>
+              {item?.source === "system" && (
+                <ShieldCheck className="text-muted-foreground size-3.5 shrink-0" />
+              )}
+            </span>
+            {isFlagged(entry) ? (
+              <span className="text-destructive inline-flex items-center gap-1 text-xs">
+                <AlertTriangle className="size-3.5 shrink-0" />
+                {t(
+                  isIntegration
+                    ? spanning
+                      ? "editor.integrationInactiveAcross"
+                      : "editor.integrationInactive"
+                    : spanning
+                      ? "editor.dependencyMissingAcross"
+                      : "editor.dependencyMissing",
+                )}
+              </span>
+            ) : (
+              item?.description && <CellText title={item.description}>{item.description}</CellText>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      id: "version",
+      header: t("run.infoVersion"),
+      width: 124,
+      control: true,
+      placeholder: <Skeleton className={VERSION_SELECT} />,
+      cell: (entry) => {
+        if (isFlagged(entry)) {
+          // It switches it on in the working space, which a page spanning spaces does not name.
+          return isIntegration && !spanning && <ActivateIntegrationButton packageId={entry.id} />;
+        }
+        if (missing.has(entry.id)) return <CellText mono>{entry.version ?? "*"}</CellText>;
+        return (
+          <PackageVersionSelect
+            type={type}
+            packageId={entry.id}
+            spaceId={readSpace(byId.get(entry.id))}
+            value={entry.version ?? "*"}
+            onChange={(v) => updateVersion(entry.id, v)}
+            toOption={(version) => ({
+              value: caretRange(version),
+              label: caretRange(version),
+            })}
+            className={VERSION_SELECT}
+            aria-label={t("editor.resourceVersion", { name: entry.id })}
+          />
+        );
+      },
+    },
+    ...(isIntegration ? [toolsColumn] : skillLoadingColumns),
+    rowActionsColumn<ResourceEntry>((entry) => {
+      const name = byId.get(entry.id)?.name || entry.id;
+      const page = packagePage(type, entry.id);
+      return (
+        <TableRowActions
+          menuLabel={t("editor.rowActions", { name })}
+          actions={[
+            {
+              id: "tools",
+              label: t("editor.toolsEdit"),
+              icon: Wrench,
+              onSelect: () => setToolsId(entry.id),
+              hidden: !isIntegration || missing.has(entry.id),
+            },
+            {
+              id: "remove",
+              label: t("common:btn.remove"),
+              icon: Trash2,
+              onSelect: () => remove(entry.id),
+              destructive: true,
+              hidden: isPlatformEntry(entry),
+            },
+          ]}
+        >
+          {page && (
+            <DropdownMenuLinkItem
+              render={
+                <Link
+                  to={linkInSpace(page, readSpace(byId.get(entry.id)))}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                />
+              }
+            >
+              <ArrowUpRight />
+              {t("editor.resourceOpen", { name })}
+            </DropdownMenuLinkItem>
+          )}
+        </TableRowActions>
+      );
+    }),
+  ];
+
   return (
     <section aria-label={title} className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <h3 className="text-sm font-semibold">{title}</h3>
           <Badge variant="secondary">{selectedEntries.length}</Badge>
+          {!isIntegration && <SkillsAtStartTotal entries={selectedEntries} weightOf={weightOf} />}
         </div>
         <PageActionsMenu
           actions={[
@@ -202,168 +362,37 @@ export function ResourceSection({
         />
       </div>
 
-      {error ? (
-        <ErrorState error={error} compact />
-      ) : isLoading ? (
-        <TextSkeleton className="py-2" />
-      ) : selectedEntries.length === 0 ? (
-        <EmptyState
-          message={canReadCatalog ? emptyLabel : catalogUnreadable}
-          icon={SearchX}
-          compact
-        >
-          {canReadCatalog && (
-            <EmptyStateAction
-              action={{ label: t("common:btn.add"), onSelect: () => setPicking(true) }}
-            />
-          )}
-        </EmptyState>
-      ) : (
-        <div className="border-border overflow-hidden rounded-lg border">
-          {!canReadCatalog && (
-            <p className="text-muted-foreground border-border border-b px-4 py-3 text-xs">
-              {catalogUnreadable}
-            </p>
-          )}
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>{t("list.column.name")}</TableHead>
-                <TableHead className="w-32">{t("run.infoVersion")}</TableHead>
-                {isIntegration && <TableHead>{t("editor.resourceTools")}</TableHead>}
-                <TableHead className="w-12" />
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {selectedEntries.map((entry) => {
-                const item = byId.get(entry.id);
-                const isMissing = missing.has(entry.id);
-                // Unlisted because the catalog is unreadable, not because it is inactive here.
-                const flagged = isMissing && canReadCatalog;
-                const name = item?.name || entry.id;
-                const page = packagePage(type, entry.id);
-                return (
-                  <TableRow key={entry.id} className={cn(flagged && "bg-destructive/5")}>
-                    <TableCell>
-                      <div className="flex min-w-0 flex-col">
-                        <span className="flex items-center gap-1.5 truncate text-sm font-medium">
-                          {name}
-                          {item?.source === "system" && (
-                            <ShieldCheck className="text-muted-foreground size-3.5 shrink-0" />
-                          )}
-                        </span>
-                        {flagged ? (
-                          <span className="text-destructive inline-flex items-center gap-1 text-xs">
-                            <AlertTriangle className="size-3.5 shrink-0" />
-                            {t(
-                              isIntegration
-                                ? spanning
-                                  ? "editor.integrationInactiveAcross"
-                                  : "editor.integrationInactive"
-                                : spanning
-                                  ? "editor.dependencyMissingAcross"
-                                  : "editor.dependencyMissing",
-                            )}
-                          </span>
-                        ) : isPlatformEntry(entry) && !selectsPlatformLog([entry]) ? (
-                          <span
-                            className="text-warning inline-flex items-center gap-1 text-xs"
-                            data-testid="platform-no-log"
-                          >
-                            <AlertTriangle className="size-3.5 shrink-0" />
-                            {t("editor.platformNoLog")}
-                          </span>
-                        ) : (
-                          item?.description && (
-                            <span className="text-muted-foreground max-w-[24rem] truncate text-xs">
-                              {item.description}
-                            </span>
-                          )
-                        )}
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      {/* It switches it on in the working space, which a page spanning spaces does not name. */}
-                      {isIntegration && !spanning && flagged && (
-                        <ActivateIntegrationButton packageId={entry.id} />
-                      )}
-                      {isMissing ? (
-                        !flagged && (
-                          <span className="text-muted-foreground font-mono text-xs">
-                            {entry.version ?? "*"}
-                          </span>
-                        )
-                      ) : (
-                        <PackageVersionSelect
-                          type={type}
-                          packageId={entry.id}
-                          spaceId={readSpace(item)}
-                          value={entry.version ?? "*"}
-                          onChange={(v) => updateVersion(entry.id, v)}
-                          toOption={(version) => ({
-                            value: caretRange(version),
-                            label: caretRange(version),
-                          })}
-                          className="h-8 w-[100px] text-xs"
-                          aria-label={t("editor.resourceVersion", { name: entry.id })}
-                        />
-                      )}
-                    </TableCell>
-                    {isIntegration && (
-                      <TableCell className="text-muted-foreground max-w-[20rem] truncate text-sm">
-                        {isMissing ? "—" : toolsSummary(entry)}
-                        {!isMissing && entry.api_access && (
-                          // Its own line: a long tool list is cut off.
-                          <span className="block truncate text-xs">
-                            {t(API_ACCESS_LABEL_KEYS[apiAccessLevel(entry.api_access)])}
-                          </span>
-                        )}
-                      </TableCell>
-                    )}
-                    <TableCell className="text-right">
-                      <TableRowActions
-                        menuLabel={t("editor.rowActions", { name })}
-                        actions={[
-                          {
-                            id: "tools",
-                            label: t("editor.toolsEdit"),
-                            icon: Wrench,
-                            onSelect: () => setToolsId(entry.id),
-                            hidden: !isIntegration || isMissing,
-                          },
-                          {
-                            id: "remove",
-                            label: t("common:btn.remove"),
-                            icon: Trash2,
-                            onSelect: () => remove(entry.id),
-                            destructive: true,
-                            hidden: isPlatformEntry(entry),
-                          },
-                        ]}
-                      >
-                        {page && (
-                          <DropdownMenuLinkItem
-                            render={
-                              <Link
-                                to={linkInSpace(page, readSpace(item))}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                              />
-                            }
-                          >
-                            <ArrowUpRight />
-                            {t("editor.resourceOpen", { name })}
-                          </DropdownMenuLinkItem>
-                        )}
-                      </TableRowActions>
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        </div>
+      {!canReadCatalog && !error && selectedEntries.length > 0 && (
+        <p className="text-muted-foreground text-xs">{catalogUnreadable}</p>
       )}
+      {platformLacksLog && !isLoading && !error && (
+        <p className="text-warning flex items-start gap-1.5 text-xs" data-testid="platform-no-log">
+          <AlertTriangle className="mt-px size-3.5 shrink-0" />
+          {t("editor.platformNoLog")}
+        </p>
+      )}
+      <DataTable
+        tableId={isIntegration ? "agent-integrations" : "agent-skills"}
+        label={title}
+        columns={columns}
+        rows={selectedEntries}
+        rowKey={(entry) => entry.id}
+        isLoading={isLoading}
+        failure={error}
+        empty={
+          <EmptyState
+            message={canReadCatalog ? emptyLabel : catalogUnreadable}
+            icon={SearchX}
+            compact
+          >
+            {canReadCatalog && (
+              <EmptyStateAction
+                action={{ label: t("common:btn.add"), onSelect: () => setPicking(true) }}
+              />
+            )}
+          </EmptyState>
+        }
+      />
 
       {importSpaces && (
         <ImportModal
@@ -398,6 +427,35 @@ export function ResourceSection({
         />
       )}
     </section>
+  );
+}
+
+/** What the skills loaded at start take together; nothing when there is none. */
+function SkillsAtStartTotal({
+  entries,
+  weightOf,
+}: {
+  entries: readonly ResourceEntry[];
+  weightOf: (id: string) => SkillWeight;
+}) {
+  const { t, i18n } = useTranslation("agents");
+  const weights = entries.filter((entry) => !entry.on_demand).map((entry) => weightOf(entry.id));
+  if (weights.length === 0) return null;
+  if (weights.includes("loading")) return <Skeleton className="h-4 w-40" />;
+  const known = weights.filter((weight) => typeof weight === "number");
+  const tokens = formatCompactTokens(
+    known.reduce((sum, weight) => sum + weight, 0),
+    i18n.language,
+  );
+  const unknown = weights.length - known.length;
+  return (
+    <span className="text-muted-foreground text-xs">
+      {known.length === 0
+        ? t("editor.skillsAtStartUnknown")
+        : unknown === 0
+          ? t("editor.skillsAtStart", { tokens })
+          : t("editor.skillsAtStartPartial", { tokens, count: unknown })}
+    </span>
   );
 }
 

@@ -16,7 +16,12 @@ import {
   type SchemaWrapper,
 } from "@appstrate/core/form";
 import { AFPS_SCHEMA_URLS, AFPS_SCHEMA_VERSION } from "@appstrate/core/validation";
-import { parseManifestIntegrations, writeManifestIntegrations } from "@appstrate/core/dependencies";
+import {
+  parseManifestIntegrations,
+  parseManifestSkills,
+  writeManifestIntegrations,
+  writeManifestSkills,
+} from "@appstrate/core/dependencies";
 import { PLATFORM_INTEGRATION_ID, PLATFORM_INTEGRATION_RANGE } from "@appstrate/core/integration";
 
 // ─── Version ranges ─────────────────────────────────────────
@@ -173,23 +178,16 @@ function selectsNoTool(entry: ResourceEntry): boolean {
   return Array.isArray(entry.tools) && entry.tools.length === 0;
 }
 
-function getDeps(m: Record<string, unknown>): Record<string, unknown> {
-  return (m.dependencies ?? {}) as Record<string, unknown>;
-}
-
 export function getResourceEntries(
   m: Record<string, unknown>,
   type: "skills" | "integrations",
 ): ResourceEntry[] {
-  // Integrations: version from `dependencies.integrations` (§4.1), selection from
-  // `integrations_configuration` (§4.4); entries pass through whole, so no key is lost on save.
+  // Entries pass through whole, so no key is lost on save.
   if (type === "integrations") {
     const entries = parseManifestIntegrations(m);
     return entries.some(isPlatformEntry) ? entries : [UNSELECTED_PLATFORM_ENTRY, ...entries];
   }
-  const deps = getDeps(m);
-  const record = (deps[type] ?? {}) as Record<string, string>;
-  return Object.entries(record).map(([id, version]) => ({ id, version }));
+  return parseManifestSkills(m);
 }
 
 export function setResourceEntries(
@@ -197,26 +195,14 @@ export function setResourceEntries(
   type: "skills" | "integrations",
   entries: ResourceEntry[],
 ): void {
+  const declared = entries.map((e) => ({ ...e, version: e.version ?? "*" }));
   if (type === "integrations") {
     writeManifestIntegrations(
       m,
-      entries
-        .filter((e) => !(isPlatformEntry(e) && selectsNoTool(e)))
-        .map((e) => ({ ...e, version: e.version ?? "*" })),
+      declared.filter((e) => !(isPlatformEntry(e) && selectsNoTool(e))),
     );
-    return;
-  }
-  const record: Record<string, string> = {};
-  for (const e of entries) {
-    if (e.id) record[e.id] = e.version ?? "*";
-  }
-  if (Object.keys(record).length > 0) {
-    if (!m.dependencies) m.dependencies = {};
-    (m.dependencies as Record<string, unknown>)[type] = record;
-  } else if (m.dependencies) {
-    // An empty group writes nothing: a manifest that declares no
-    // `dependencies` stays that way, so the editor does not read as dirty.
-    delete (m.dependencies as Record<string, unknown>)[type];
+  } else {
+    writeManifestSkills(m, declared);
   }
 }
 

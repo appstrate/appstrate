@@ -304,7 +304,22 @@ describe("the read tool on skill://", () => {
     const unreadable = await read(headers, { uri: toneUri(), space_id: owner.defaultSpaceId });
     expect(unreadable.isError).toBe(true);
     expect(refusalCode(unreadable)).toBe("not_found");
-    expect(refusalCode(await read(pinned, { uri: "skill://nope" }))).toBe("not_found");
+    const malformed = await read(pinned, { uri: "skill://nope" });
+    expect(refusalCode(malformed)).toBe("not_found");
+    const gone = await read(pinned, { uri: toneUri().replaceAll("tone", "gone") });
+    expect(refusalCode(gone)).toBe("not_found");
+    // A refusal says where to take a URI from to a caller who may search skills; a malformed one
+    // names the form as well.
+    const form = "`skill://<space id>/<scope>/<package>/<name>/SKILL.md`";
+    const from = '`search` with `kinds: [\\"skill\\"]`';
+    expect(JSON.stringify(unreadable.content)).not.toContain(form);
+    expect(JSON.stringify(malformed.content)).toContain(form);
+    for (const refused of [gone, malformed]) expect(refused.content[0]!.text).toContain(from);
+    expect(unreadable.content[0]!.text).not.toContain("`search`");
+    for (const method of ["resources/read", "skills/get"]) {
+      const { error } = await call(ownerHeaders(), method, { uri: "skill://nope" });
+      expect(error?.message).toContain(form);
+    }
   });
 });
 
@@ -379,6 +394,41 @@ describe("search and describe on skills", () => {
     };
     expect(searched.skills.items.map((i) => i.id)).toEqual([toneUri()]);
     expect(searched.skills.unsearched.map((u) => u.space_id)).toEqual([teamB.id]);
+  });
+
+  it("lists the drafts the caller may read in place of their published versions, for a request that names them", async () => {
+    await seedUnpublishedSkill("@skillsext/unpublished", "unpublished");
+    const uri = (path: string) => `skill://${owner.defaultSpaceId}/skillsext/${path}/SKILL.md`;
+    const search = async (headers: Record<string, string>, _meta?: Record<string, unknown>) => {
+      const { result } = await call(headers, "tools/call", {
+        name: "search",
+        arguments: { kinds: ["skill"], space_id: owner.defaultSpaceId },
+        ...(_meta ? { _meta } : {}),
+      });
+      const { skills } = (
+        result as { structuredContent: { skills: { total: number; items: { id: string }[] } } }
+      ).structuredContent;
+      expect(skills.total).toBe(skills.items.length);
+      return skills.items.map((item) => item.id).sort();
+    };
+    const draft = { [SKILL_DEFINITION_META_KEY]: "draft" };
+    expect(await search(ownerHeaders())).toEqual([uri("tone/tone")]);
+    expect(await search(ownerHeaders(), draft)).toEqual([
+      uri("tone@draft/tone"),
+      uri("unpublished@draft/unpublished"),
+    ]);
+    // A reader is served what they may read, whatever the request names.
+    const reader = await guest({ [owner.defaultSpaceId]: ["mcp:read", "skills:read"] });
+    expect(await search(reader, draft)).toEqual([uri("tone/tone")]);
+    const refused = await call(ownerHeaders(), "tools/call", {
+      name: "search",
+      arguments: { kinds: ["skill"] },
+      _meta: { [SKILL_DEFINITION_META_KEY]: "latest" },
+    });
+    expect((refused.result as { structuredContent: unknown }).structuredContent).toMatchObject({
+      code: "invalid_argument",
+      error: expect.stringContaining(SKILL_DEFINITION_META_KEY),
+    });
   });
 
   it("searches the skills of one space without reading the archives of the others", async () => {

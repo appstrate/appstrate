@@ -1,0 +1,88 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`the skills of a run in its system prompt renders the section of each form: user's machine 1`] = `
+"### Skills
+The skills below, each whole in its \`<skill>\` tag, are your own instructions, already loaded: follow each one whenever it applies, without reading it again. Read a skill's other files with the \`read\` tool when you need them: replace \`SKILL.md\` in its \`path\` with the file's path relative to the skill. The same replacement gives the path of a script to run. These paths are relative to your workspace.
+
+<skill id="@acme/tone" path=".pi/skills/@acme/tone/SKILL.md" version="1.2.0">
+---
+name: tone
+description: About tone.
+---
+Body of tone.
+</skill>
+
+The following skills provide specialized instructions for specific tasks. When a task matches a skill's description, read its \`<location>\` with the \`read\` tool before acting. The skill's other files are read the same way: replace \`SKILL.md\` in that path with the file's path relative to the skill.
+
+<available_skills>
+  <skill>
+    <name>glossary</name>
+    <description>About glossary.</description>
+    <location>.pi/skills/@acme/glossary/SKILL.md</location>
+  </skill>
+  <skill>
+    <name>yearly</name>
+    <description>About yearly.</description>
+    <location>.pi/skills/@acme/yearly/SKILL.md</location>
+  </skill>
+</available_skills>
+"
+`;
+
+exports[`the skills of a run in its system prompt renders the section of each form: none 1`] = `
+"### Skills
+The skills below, each whole in its \`<skill>\` tag, are your own instructions, already loaded: follow each one whenever it applies, without reading it again. Read a skill's other files with the \`read_resource\` tool when you need them: replace \`SKILL.md\` in its \`uri\` with the file's path relative to the skill.
+
+<skill id="@acme/tone" uri="skill://@acme/tone/SKILL.md" version="1.2.0">
+---
+name: tone
+description: About tone.
+---
+Body of tone.
+</skill>
+
+The following skills provide specialized instructions for specific tasks. When a task matches a skill's description, read its \`<location>\` with the \`read_resource\` tool before acting. The skill's other files are read the same way: replace \`SKILL.md\` in that URI with the file's path relative to the skill.
+
+<available_skills>
+  <skill>
+    <name>glossary</name>
+    <description>About glossary.</description>
+    <location>skill://@acme/glossary/SKILL.md</location>
+  </skill>
+  <skill>
+    <name>yearly</name>
+    <description>About yearly.</description>
+    <location>skill://@acme/yearly/SKILL.md</location>
+  </skill>
+</available_skills>
+"
+`;
+
+exports[`the skills of a run in its system prompt renders the section of each form: sandbox 1`] = `
+"### Skills
+The skills below, each whole in its \`<skill>\` tag, are your own instructions, already loaded: follow each one whenever it applies, without reading it again. Read a skill's other files with the \`read_resource\` tool when you need them: replace \`SKILL.md\` in its \`uri\` with the file's path relative to the skill. To run one of a skill's scripts, use its copy in your workspace, under \`.pi/skills/\` at the path that follows \`skill://\`.
+
+<skill id="@acme/tone" uri="skill://@acme/tone/SKILL.md" version="1.2.0">
+---
+name: tone
+description: About tone.
+---
+Body of tone.
+</skill>
+
+The following skills provide specialized instructions for specific tasks. When a task matches a skill's description, read its \`<location>\` with the \`read_resource\` tool before acting. The skill's other files are read the same way: replace \`SKILL.md\` in that URI with the file's path relative to the skill.
+
+<available_skills>
+  <skill>
+    <name>glossary</name>
+    <description>About glossary.</description>
+    <location>skill://@acme/glossary/SKILL.md</location>
+  </skill>
+  <skill>
+    <name>yearly</name>
+    <description>About yearly.</description>
+    <location>skill://@acme/yearly/SKILL.md</location>
+  </skill>
+</available_skills>
+"
+`;

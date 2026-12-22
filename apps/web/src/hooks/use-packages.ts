@@ -1,18 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useCallback } from "react";
-import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import {
+  useQueries,
+  useQuery,
+  useMutation,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { stripScope } from "@appstrate/core/naming";
 import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import { asJSONSchemaObject } from "@appstrate/core/form";
+import { estimateTokens } from "@appstrate/core/token-budget";
 import { $api, client, type components } from "../api/client";
 import { downloadOrToast } from "../lib/blob-download";
 import { splitPackageRef } from "../lib/package-paths";
 import { scopeHeader } from "../lib/scoping-headers";
-import { generatedKeyPackage, keepPreviousWithin } from "../lib/query-state";
+import { generatedKeyPackage, isQueryInFlight, keepPreviousWithin } from "../lib/query-state";
 import { useListScope, useOrgScope } from "./use-org-scope";
 import { usePermissions } from "./use-permissions";
 import { invalidateClientConnections, invalidateIntegrationQueries } from "./use-integrations";
@@ -451,6 +458,40 @@ export function usePackageVersions(
       select: (e): VersionListItem[] => e.data,
       enabled: readsSomewhere && scope.enabled && !!packageId,
     },
+  );
+}
+
+/** The estimated tokens of a skill's `SKILL.md`. */
+export type SkillWeight = number | "loading" | "unknown";
+
+/** The weight of each skill by id, at the version its range takes, read in `spaceId` (the working space when absent). */
+export function useSkillWeights(
+  skills: readonly { id: string; version: string; spaceId?: string }[],
+): Map<string, SkillWeight> {
+  const orgId = useCurrentOrgId();
+  const workingSpaceId = useCurrentSpaceId();
+  const results = useQueries({
+    queries: skills.map(({ id, version, spaceId = workingSpaceId }) =>
+      $api.queryOptions(
+        "get",
+        "/api/packages/skills/{scope}/{name}/versions/{version}",
+        {
+          params: {
+            header: scopeHeader({ orgId, spaceId }),
+            path: { ...splitPackageRef(id), version },
+          },
+        },
+        { enabled: !!orgId && !!spaceId },
+      ),
+    ),
+  });
+  return new Map(
+    skills.map(({ id }, i): [string, SkillWeight] => {
+      const query = results[i]!;
+      if (isQueryInFlight(query)) return [id, "loading"];
+      const content = query.data?.content;
+      return [id, typeof content === "string" ? estimateTokens(content) : "unknown"];
+    }),
   );
 }
 

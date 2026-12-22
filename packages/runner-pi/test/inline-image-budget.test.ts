@@ -130,7 +130,6 @@ describe("inlineImageBudgetExtension", () => {
         agentDir: join(root, "agent"),
         systemPrompt: "Platform prompt",
         extensionFactories: [],
-        skillPaths: [],
       });
       const withContext = loader
         .getExtensions()

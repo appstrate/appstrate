@@ -5,6 +5,7 @@
 import {
   CONNECTION_RESOLUTION_WARNING_CODES,
   RUN_LAUNCH_WARNING_CODES,
+  type RunLaunchWarningCode,
 } from "@appstrate/core/integration";
 
 const codeList = (codes: readonly string[]): string => codes.map((c) => `\`${c}\``).join(", ");
@@ -17,10 +18,22 @@ export const SERVED_WITHOUT_CONNECTION_DISTINCTION =
   "an account (its tools that need one may have failed); every other code means the run " +
   "started without it";
 
+const RUN_LAUNCH_WARNING_MEANINGS: Record<RunLaunchWarningCode, string> = {
+  skill_scripts_need_sandbox:
+    "no integration it declares gives it a workspace, so the scripts of the skill `field` names " +
+    "cannot run",
+  skills_fill_context:
+    "the skills loaded in its system prompt take more than a quarter of its model's context window",
+};
+
+/** The launch warnings about the run itself rather than an integration, each with its meaning. */
+export const RUN_LAUNCH_WARNING_PHRASE = RUN_LAUNCH_WARNING_CODES.map(
+  (c) => `\`${c}\`, ${RUN_LAUNCH_WARNING_MEANINGS[c]}`,
+).join("; ");
+
 /** The `warnings` of a `start_run` result, in both tools' descriptions. */
 export const START_RUN_WARNINGS_PHRASE =
   "`warnings` (`[]` when none) names declared integrations, each with the code that state raises " +
   `as an error on a required integration (${WARNING_CODES_PHRASE}; \`integration_unbound\` alone: ` +
-  `a pin or override bound none): ${SERVED_WITHOUT_CONNECTION_DISTINCTION}; and ` +
-  `${codeList(RUN_LAUNCH_WARNING_CODES)} (\`field\` \`skills.<id>\`): the run started, but no ` +
-  "integration it declares gives it a workspace, so that skill's scripts cannot run";
+  `a pin or override bound none): ${SERVED_WITHOUT_CONNECTION_DISTINCTION}; and what the run ` +
+  `started with all the same: ${RUN_LAUNCH_WARNING_PHRASE}`;

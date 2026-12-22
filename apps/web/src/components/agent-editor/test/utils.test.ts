@@ -101,6 +101,19 @@ describe("getResourceEntries / setResourceEntries", () => {
     expect(m).toEqual({ name: "@org/agent" });
   });
 
+  it("keeps a skill's configuration through a round trip", () => {
+    const stored = () => ({
+      dependencies: { skills: { "@org/a": "^1.0.0", "@org/b": "2.0.0" } },
+      skills_configuration: {
+        "@org/a": { on_demand: true, _meta: { "dev.vendor/x": 1 }, x_vendor: "kept" },
+        "@org/b": { x_vendor: "kept" },
+      },
+    });
+    const m: Record<string, unknown> = stored();
+    setResourceEntries(m, "skills", getResourceEntries(m, "skills"));
+    expect(m).toEqual(stored());
+  });
+
   // Niveau 2 — version + tool/scope selection both live on the canonical
   // `dependencies.integrations.<id>` object form (§4.1).
   describe("integrations (deps + integrations_configuration, §4.1/§4.4)", () => {

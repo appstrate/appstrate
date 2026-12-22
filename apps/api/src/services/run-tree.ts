@@ -29,7 +29,7 @@ import { getErrorMessage } from "@appstrate/core/errors";
 import { TOOLS_WILDCARD } from "@appstrate/core/dependencies";
 import { asRecord, isPlainObject } from "@appstrate/core/safe-json";
 import type { LaunchOrigin } from "@appstrate/core/module";
-import type { Bundle } from "@appstrate/afps-runtime/bundle";
+import { bundleSkillMembers, skillsFromBundle, type Bundle } from "@appstrate/afps-runtime/bundle";
 import { ApiError, conflict } from "../lib/errors.ts";
 import { logger } from "../lib/logger.ts";
 import type { ResolvedIntegrationVersionMap } from "./integration-service.ts";
@@ -52,7 +52,10 @@ export interface HostedRunTreeScope {
   deadlineAt: number;
   /** Its launch's payer, its children's too; the row names one only when their connection serves. */
   payerUserId: string | null;
+  /** Every skill identity of its bundle: a skill may be there at several versions. */
   skills: ReadonlySet<string>;
+  /** By package id, the version its agent uses, and whether it is whole in its system prompt. */
+  agentSkills: ReadonlyMap<string, { version: string; loaded: boolean }>;
   tools: ToolHoldings;
   apiAccess: ApiAccessHoldings;
   /** Its manifest's `integrations_configuration`. */
@@ -96,6 +99,16 @@ export function bundleSkills(bundle: Bundle): Set<string> {
     if (identity !== bundle.root && pkg.manifest.type === "skill") skills.add(identity);
   }
   return skills;
+}
+
+export function agentSkills(bundle: Bundle): HostedRunTreeScope["agentSkills"] {
+  const loaded = new Set(skillsFromBundle(bundle).loaded.map((skill) => skill.packageId));
+  return new Map(
+    bundleSkillMembers(bundle).map(({ packageId, version }) => [
+      packageId,
+      { version, loaded: loaded.has(packageId) },
+    ]),
+  );
 }
 
 /**
@@ -184,17 +197,20 @@ const SELECTED_ONLY: ReadonlySet<string> = new Set(["start_run", "cancel_run"]);
  * their tools, its skills), except `start_run` and `cancel_run`; one that names any holds those
  * only. It takes the rest of its parent's `integrations_configuration` with them (`scopes`, not
  * `required`: what the parent cannot run without, its child may), where a field its own sets wins:
- * such a child selects `start_run` there. `drafts`: the parent's dependencies resolved to their
+ * such a child selects `start_run` there. A skill its parent does not load whole is `on_demand` in
+ * the child, unless its own `skills_configuration` says otherwise. `drafts`: the parent's dependencies resolved to their
  * working copy.
  */
 export function inheritDependencies(
   manifest: Record<string, unknown>,
-  parent: Pick<RunTreeScope, "integrationVersions" | "tools" | "skills"> &
-    Pick<HostedRunTreeScope, "configuration">,
+  parent: Pick<RunTreeScope, "integrationVersions" | "tools"> &
+    Pick<HostedRunTreeScope, "configuration" | "agentSkills">,
   drafts: ReadonlySet<string>,
 ): Record<string, unknown> {
   const own = manifest.integrations_configuration ?? {};
-  if (!namesNoDependency(manifest.dependencies) || !isPlainObject(own)) return manifest;
+  const ownSkills = manifest.skills_configuration ?? {};
+  if (!namesNoDependency(manifest.dependencies) || !isPlainObject(own) || !isPlainObject(ownSkills))
+    return manifest;
 
   const integrations: Record<string, string> = {};
   const configuration: Record<string, unknown> = { ...own };
@@ -211,15 +227,17 @@ export function inheritDependencies(
     configuration[id] = isPlainObject(selected) ? { ...inherited, tools, ...selected } : selected;
   }
   const skills = Object.fromEntries(
-    [...parent.skills].map((identity) => {
-      const id = packageIdOf(identity);
-      return [id, drafts.has(id) ? "*" : identity.slice(id.length + 1)];
-    }),
+    [...parent.agentSkills].map(([id, { version }]) => [id, drafts.has(id) ? "*" : version]),
   );
+  const onDemand = [...parent.agentSkills].filter(([, { loaded }]) => !loaded);
   return {
     ...manifest,
     dependencies: { integrations, skills },
     integrations_configuration: configuration,
+    skills_configuration: {
+      ...Object.fromEntries(onDemand.map(([id]) => [id, { on_demand: true }])),
+      ...ownSkills,
+    },
   };
 }
 

@@ -12,7 +12,6 @@ interface IsolatedResourceLoaderOptions extends Pick<
   agentDir: string;
   systemPrompt: string;
   extensionFactories: ExtensionFactory[];
-  skillPaths: string[];
 }
 
 const NO_PACKAGE_RESOURCES = {
@@ -24,7 +23,8 @@ const NO_PACKAGE_RESOURCES = {
 
 /**
  * A Pi resource loader that sees only what its caller passes: the system
- * prompt, the inline extension factories and the listed skill paths.
+ * prompt and the inline extension factories. It loads no skill: the platform
+ * prompt gives a run its skills, and a second list could only disagree.
  *
  * Pi's package manager scans the user-scope directories before it consults
  * `noSkills` and its sibling flags, so the flags alone do not stop the scan:
@@ -47,7 +47,6 @@ export async function createIsolatedResourceLoader({
   agentDir,
   systemPrompt,
   extensionFactories,
-  skillPaths,
 }: IsolatedResourceLoaderOptions): Promise<
   InstanceType<PiCodingAgentSdk["DefaultResourceLoader"]>
 > {
@@ -60,7 +59,6 @@ export async function createIsolatedResourceLoader({
       imageDecodeGuardExtension,
       inlineImageBudgetExtension,
     ],
-    additionalSkillPaths: skillPaths,
     noExtensions: true,
     noSkills: true,
     noPromptTemplates: true,

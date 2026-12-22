@@ -153,6 +153,8 @@ import {
   type AgentHit,
   type McpSkillReader,
 } from "./discovery.ts";
+import { INVALID_DEFINITION, requestedDefinition } from "./skills.ts";
+import type { SkillDefinitionSelector } from "../../services/skill-read.ts";
 import { buildPackageFileTools } from "./package-file-tools.ts";
 import { presentTools, withPresentation } from "./presentation.ts";
 import { MAX_PRESENTED_ITEMS, type PresentationSubject } from "@appstrate/core/mcp-presentation";
@@ -499,6 +501,8 @@ interface SearchCall {
   live: boolean;
   start: number;
   signal: AbortSignal | undefined;
+  /** The skill definition the request's `_meta` names, as `skills/list` reads it. */
+  definition: SkillDefinitionSelector;
 }
 
 /**
@@ -720,6 +724,8 @@ function buildSearchTool(
     if (invalid) return refusalResult(invalid);
     const requested = requestedKinds(args, kinds);
     if ("code" in requested) return refusalResult(requested);
+    const definition = requestedDefinition(extra._meta);
+    if (!definition) return refusalResult({ code: "invalid_argument", error: INVALID_DEFINITION });
     const call = {
       ctx,
       integrations,
@@ -735,6 +741,7 @@ function buildSearchTool(
       integration: asString(args.integration),
       start,
       signal: extra.signal,
+      definition,
     };
     const outcomes = await Promise.all(
       requested.kinds.map(async (kind) => {
@@ -889,14 +896,14 @@ async function searchAgentKind({ ctx, spaces, tokens, limit, signal }: SearchCal
   };
 }
 
-async function searchSkillKind({ ctx, spaces, tokens, limit }: SearchCall) {
+async function searchSkillKind({ ctx, spaces, tokens, limit, definition }: SearchCall) {
   // A skill kind is searched where `listSkills` is granted; elsewhere the space is refused.
   const targets = spaces ?? [{ id: ctx.scope.spaceId, permissions: ctx.permissions }];
   const readable = targets.filter((space) =>
     operationIdGranted("listSkills", space.permissions, ctx.ceiling),
   );
   const { answered, refused: unreadable } = await readSpaces(readable, (space) =>
-    listSkills(ctx.skills, space.id, ctx.requestId),
+    listSkills(ctx.skills, space.id, definition, ctx.requestId),
   );
   const refused = [
     ...targets
@@ -2514,10 +2521,9 @@ async function readSkillResource(ctx: McpToolContext, uri: string): Promise<Read
     return await ctx.skills.read(uri);
   } catch (err) {
     if (!(err instanceof ProtocolError)) throw err;
-    const notFound = err instanceof ResourceNotFoundError;
     throw new ToolRefusal({
-      code: notFound ? "not_found" : "invalid_argument",
-      error: notFound ? `Skill file not found: ${uri}` : err.message,
+      code: err instanceof ResourceNotFoundError ? "not_found" : "invalid_argument",
+      error: err.message,
       arguments: ["uri"],
     });
   }
