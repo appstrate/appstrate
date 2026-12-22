@@ -14,11 +14,7 @@ import { markRelayedResult } from "@appstrate/mcp-transport";
 import type { ExtensionAPI } from "@appstrate/runner-pi";
 import { createLargeResultStore } from "@appstrate/runner-pi/large-result";
 import { buildPlatformMcpTools } from "../src/pi-chat/mcp-tools.ts";
-import {
-  expiredLinkMessage,
-  openTurnLargeResults,
-  type TurnLargeResults,
-} from "../src/pi-chat/large-results.ts";
+import { openTurnLargeResults, type TurnLargeResults } from "../src/pi-chat/large-results.ts";
 import { REDACTED_CONNECT_LINK } from "../src/connect-offer.ts";
 import {
   extractErrorMessage,
@@ -64,6 +60,8 @@ const CONNECT_ARGS = {
   operation_id: "initiateIntegrationConnect",
   path_params: { packageId: "@acme/crm" },
 };
+
+const expired = (uri: string) => `${uri} is not available`;
 
 const text = (result: ToolResult) => result.content.map((block) => block.text ?? "").join("\n");
 
@@ -151,9 +149,29 @@ describe("a chat turn's large tool results", () => {
     try {
       await expect(
         tools.tool("read_resource").execute("call_2", { uri: first.uri }),
-      ).rejects.toThrow(expiredLinkMessage(first.uri));
+      ).rejects.toThrow(expired(first.uri));
     } finally {
       next.release();
+      await tools.close();
+    }
+  });
+
+  it.each([
+    ["stored in a conversation under another id form", "turn_0/01HZX0Q3ABCDEFGHJKMNPQRSTV"],
+    ["the model miscopied", "turn_0/3f2b"],
+  ])("answers the expiry message for a link %s, without asking the platform", async (_l, path) => {
+    const uri = `appstrate://tool-output/${path}`;
+    const largeResults = openTurnLargeResults(ALICE, { store: newStore() });
+    const tools = await turnTools(largeResults, () => ({ content: [] }));
+    try {
+      await expect(
+        tools.tool("read_resource").execute("call_1", { uri, offset: 0 }),
+      ).rejects.toThrow(expired(uri));
+      await expect(tools.tool("read_resource").execute("call_2", { uri })).rejects.toThrow(
+        expired(uri),
+      );
+    } finally {
+      largeResults.release();
       await tools.close();
     }
   });
@@ -169,7 +187,7 @@ describe("a chat turn's large tool results", () => {
     try {
       await expect(
         tools.tool("read_resource").execute("call_2", { uri: held.uri, pattern: "NEEDLE-7" }),
-      ).rejects.toThrow(expiredLinkMessage(held.uri));
+      ).rejects.toThrow(expired(held.uri));
       // The link is still the turn's own.
       expect(held.largeResults.resolve(held.uri)).not.toBeNull();
     } finally {

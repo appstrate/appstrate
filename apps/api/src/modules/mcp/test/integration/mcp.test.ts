@@ -356,7 +356,7 @@ describe("mcp tool round-trip", () => {
   });
 
   it("lists the available tools with annotations after initialize", async () => {
-    // Every tool this list names has a grant of its own now: `run_and_wait`
+    // Every tool this list names has a grant of its own now: `start_run`
     // needs launch + run-read, `list_files` needs `GET /api/files`. Scoping the
     // key to `mcp:*` alone would drop both and this would assert on the
     // declaration gate instead of on the advertised surface.
@@ -392,11 +392,11 @@ describe("mcp tool round-trip", () => {
       "invoke_operation",
       "list_files",
       "read",
-      "run_and_wait",
       "search",
+      "start_run",
     ]);
-    const runAndWait = tools.find((t) => t.name === "run_and_wait")!;
-    expect((runAndWait.annotations as Record<string, unknown>).destructiveHint).toBe(true);
+    const startRun = tools.find((t) => t.name === "start_run")!;
+    expect((startRun.annotations as Record<string, unknown>).destructiveHint).toBe(true);
     const getMe = tools.find((t) => t.name === "get_me")!;
     expect((getMe.annotations as Record<string, unknown>).readOnlyHint).toBe(true);
     const invoke = tools.find((t) => t.name === "invoke_operation")!;
@@ -432,7 +432,7 @@ describe("mcp tool round-trip", () => {
     };
 
     const viewer = await listFor("viewer");
-    expect(viewer).not.toContain("run_and_wait");
+    expect(viewer).not.toContain("start_run");
     expect(viewer).not.toContain("invoke_operation");
     // A viewer DOES hold `files:read` and `mcp:read`: this is a narrowing of
     // the surface, not an empty list — without that control the case above
@@ -444,7 +444,7 @@ describe("mcp tool round-trip", () => {
       expect(viewer).not.toContain(tool);
 
     const builder = await listFor("builder");
-    expect(builder).toContain("run_and_wait");
+    expect(builder).toContain("start_run");
     expect(builder).toContain("invoke_operation");
     for (const tool of ["validate_package_file", "import_package_file", "get_runtime_capabilities"])
       expect(builder).toContain(tool);
@@ -755,7 +755,7 @@ describe("mcp tool round-trip", () => {
       { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} },
     );
     const names = (envelope.result?.tools as Array<{ name: string }>).map((tool) => tool.name);
-    expect(names).toContain("run_and_wait");
+    expect(names).toContain("start_run");
     expect(names).toContain("invoke_operation");
     // The control: the bundle names no `files:read`, so the file tool is gone
     // while the two above stay — a narrowing, not an empty list.
@@ -1054,7 +1054,7 @@ describe("mcp tools/list for an OIDC end-user", () => {
     const names = await toolNames(
       await endUserHeaders("openid mcp:read mcp:invoke agents:run runs:read"),
     );
-    expect(names).toContain("run_and_wait");
+    expect(names).toContain("start_run");
     expect(names).toContain("invoke_operation");
     // Importing a package is closed to an end-user on both counts: no package
     // write permission is in the end-user scope allowlist, and the tool refuses
@@ -1062,9 +1062,9 @@ describe("mcp tools/list for an OIDC end-user", () => {
     expect(names).not.toContain("import_package_file");
   });
 
-  it("drops run_and_wait when the same token cannot read back what it would launch", async () => {
+  it("drops start_run when the same token cannot read back what it would launch", async () => {
     const names = await toolNames(await endUserHeaders("openid mcp:read mcp:invoke agents:run"));
-    expect(names).not.toContain("run_and_wait");
+    expect(names).not.toContain("start_run");
     // The control: only the run pair went, so this is the `runs:read` half and
     // not a token that stopped resolving.
     expect(names).toContain("invoke_operation");

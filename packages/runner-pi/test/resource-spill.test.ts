@@ -80,6 +80,20 @@ describe("spillResourcesToWorkspace", () => {
     expect(written).toBe(fileText);
   });
 
+  it("writes under the run's placement root when it has one, and points there", async () => {
+    const out = await spillResourcesToWorkspace(
+      {
+        content: [
+          { type: "resource", resource: { uri: "https://example.com/a.txt", text: "kept" } },
+        ],
+      },
+      { ...readDefaults, workspace, toolCallId: "tc", root: ".runs/run_a/" },
+    );
+    expect((out.content[0] as { text: string }).text).toContain(".runs/run_a/resources/tc-a.txt");
+    const written = path.join(workspace, ".runs", "run_a", "resources", "tc-a.txt");
+    expect(await fs.readFile(written, "utf-8")).toBe("kept");
+  });
+
   it("decodes a binary blob resource that the inline renderer would drop", async () => {
     const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff]); // PNG-ish header
     const blob = Buffer.from(bytes).toString("base64");

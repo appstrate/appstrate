@@ -39,12 +39,13 @@ import { ArrowRight, LayoutGrid, FileText, ScrollText } from "lucide-react";
 import { DetailTabs, DetailTabPanel, type DetailTab } from "../components/detail-tabs";
 import { RunStatusBadge } from "../components/status-badge";
 import { RunProvenanceBadges } from "../components/run-provenance-badges";
+import { RunParentLink } from "../components/run-detail/run-parent-link";
 import {
   transcriptCounts,
   transcriptItems,
   type TranscriptFilter,
 } from "@appstrate/ui/transcript/rows";
-import { runTurnRows, transcriptOutput } from "../lib/run-transcript-facts";
+import { launchedRunCount, runTurnRows, transcriptOutput } from "../lib/run-transcript-facts";
 import { JOURNAL_FILTER_PARAM, parseJournalFilter } from "../lib/run-journal";
 import { isQueryInFlight } from "../lib/query-state";
 import { findModelFallback } from "../lib/run-model-fallback";
@@ -136,13 +137,14 @@ function RunDetailBody() {
   const launcher = useRunLauncher(packageId);
   const cancelRun = useCancelRun();
   const [rerunRequested, setRerunRequested] = useState(false);
-  const { structuredOutput, turnRows, journalCounts } = useMemo(
+  const { structuredOutput, turnRows, journalCounts, launchedRuns } = useMemo(
     () => ({
       structuredOutput: transcriptOutput(transcript.entries),
       turnRows: runTurnRows(transcript.entries),
       journalCounts: transcriptCounts(
         transcriptItems(transcript.entries, [], { running: isRunning }),
       ),
+      launchedRuns: launchedRunCount(transcript.entries),
     }),
     [transcript.entries, isRunning],
   );
@@ -270,6 +272,7 @@ function RunDetailBody() {
             {/* No unread dot here: this page is the reading. */}
             <RunStatusBadge status={enrichedRun.status} />
             <RunProvenanceBadges run={enrichedRun} />
+            <RunParentLink run={enrichedRun} />
           </>
         }
         actions={
@@ -330,6 +333,7 @@ function RunDetailBody() {
             run={enrichedRun}
             turns={turnRows}
             journalCounts={journalCounts}
+            launchedRuns={transcript.status === "error" ? null : launchedRuns}
             structuredOutput={finalOutput}
             memoryChangeCount={runMemoryCount}
             journalLoading={transcriptLoading}

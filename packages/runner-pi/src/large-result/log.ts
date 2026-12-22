@@ -3,8 +3,7 @@
 
 /**
  * The process logger the large-result module writes its spill decisions to.
- * Injected rather than imported: the sidecar compiles to a pino-free binary
- * with a logger of its own, the platform logs through pino.
+ * Injected rather than imported: the host of the loops owns the logger.
  */
 
 type LogFn = (msg: string, data?: Record<string, unknown>) => void;

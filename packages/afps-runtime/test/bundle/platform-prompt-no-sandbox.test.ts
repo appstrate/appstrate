@@ -68,7 +68,7 @@ const uploads = [
 ];
 
 /** The run's whole model input: the system prompt, then the task. */
-function render(noSandboxReadTool?: string): string {
+function render(hostedWorkspace?: "none"): string {
   const { systemPrompt, task } = renderPlatformPrompt(
     buildPlatformPromptInputs(
       bundle,
@@ -80,9 +80,10 @@ function render(noSandboxReadTool?: string): string {
         workspaceTmpfsSizeMb: 512,
         agentResources: { memoryMb: 1024, cpu: 1, semantics: "limits" },
         deliverables: true,
+        resourceReadTool: "read_resource",
         uploads,
         availableIntegrationIds: ["@acme/docs"],
-        ...(noSandboxReadTool ? { noSandboxReadTool } : {}),
+        ...(hostedWorkspace ? { hostedWorkspace } : {}),
       },
     ),
   );
@@ -90,9 +91,9 @@ function render(noSandboxReadTool?: string): string {
 }
 
 describe("platform prompt without a sandbox", () => {
-  const prompt = render("read_resource");
+  const prompt = render("none");
 
-  it("says nothing of a container, workspace, disk, compute, shell or deliverables", () => {
+  it("says nothing of a container, workspace, disk, compute, shell or `./outputs/`", () => {
     for (const absent of [
       "container",
       "Workspace",
@@ -100,8 +101,7 @@ describe("platform prompt without a sandbox", () => {
       "Compute",
       "Python",
       "curl",
-      "./outputs/",
-      "Deliverables",
+      "outputs/",
       "filesystem",
       "working directory",
       ".pi/",
@@ -109,15 +109,6 @@ describe("platform prompt without a sandbox", () => {
       expect(prompt).not.toContain(absent);
     }
     expect(prompt).toContain("You have 120 seconds to complete this task.");
-  });
-
-  it("lists the skills and the integration doc by URI, read with the named tool", () => {
-    expect(prompt).toContain("<available_skills>");
-    expect(prompt).toContain("<name>report-style</name>");
-    expect(prompt).toContain("<description>How reports are written.</description>");
-    expect(prompt).toContain("<location>skill://@acme/report-style/SKILL.md</location>");
-    expect(prompt).toContain("<location>integration://@acme/docs/INTEGRATION.md</location>");
-    expect(prompt).toContain("with the `read_resource` tool");
   });
 
   it("lists input files by their URI, and a binary one as not readable", () => {
@@ -136,12 +127,12 @@ describe("platform prompt without a sandbox", () => {
 describe("platform prompt on the user's machine", () => {
   const prompt = render();
 
-  it("lists no skills and points at workspace paths", () => {
+  it("lists no skills and reads integration docs by URI", () => {
     expect(prompt).toContain("directly on the user's machine, with the user's rights");
     expect(prompt).toContain("## Deliverables");
     expect(prompt).not.toContain("<available_skills>");
-    expect(prompt).toContain("<location>.pi/integrations/@acme/docs/INTEGRATION.md</location>");
-    expect(prompt).not.toContain("read_resource");
+    expect(prompt).toContain("<location>integration://@acme/docs/INTEGRATION.md</location>");
+    expect(prompt).not.toContain(".pi/");
   });
 });
 

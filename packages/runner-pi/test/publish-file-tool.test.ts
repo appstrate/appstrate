@@ -6,8 +6,10 @@ import { offeredTools } from "./helpers.ts";
 
 describe("PiRunner — publish_file tool", () => {
   it("offers `publish_file` when the host supplies an uploader", async () => {
-    const uploader: FileUploader = async () => {
-      throw new Error("not called");
+    const uploader: FileUploader = {
+      content: async () => {
+        throw new Error("not called");
+      },
     };
     expect(await offeredTools({ fileUploader: uploader })).toContain("publish_file");
   });

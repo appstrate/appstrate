@@ -3,11 +3,10 @@
 /**
  * A local integration's tools for a run whose loop runs in this process: served by its runner in
  * the run's sandbox, reached through the sandbox sidecar's MCP surface, under the namespace the
- * platform allocated and handed to the sidecar. The tools announced come from the integration's
- * stored listing when there is one, else from the definitions its manifest declares; its real
- * definitions are the sidecar's report (`GET /integrations`), kept only under the spec's namespace
- * and within the exposure the platform applies to a stored listing: the sandbox is not trusted to
- * apply it.
+ * platform allocated. The tools announced come from the integration's stored listing when there is
+ * one, else from the definitions its manifest declares; its real definitions are the sidecar's
+ * report (`GET /integrations`), which names every tool of the runner: the run's selection is
+ * applied here ({@link exposeReportedTools}), since several runs may share one sandbox.
  *
  * A call is sent once: a stream cut midway is the call's error, never a retry. Cancelling a call
  * closes its stream, and the sidecar cancels the runner's call.
@@ -16,13 +15,10 @@
 import type { Tool } from "@appstrate/mcp-transport";
 import type { IntegrationSpawnSpec, SidecarIntegrationReport } from "@appstrate/core/sidecar-types";
 import { SIDECAR_LONG_POLL_MAX_MS } from "@appstrate/core/sidecar-types";
-import {
-  CONNECTION_PARAM,
-  isMcpProtocolError,
-  readToolIntegration,
-} from "@appstrate/mcp-transport";
+import { CONNECTION_PARAM, isMcpProtocolError } from "@appstrate/mcp-transport";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { untilAborted, type ToolSource, type ToolSourceDefinition } from "@appstrate/runner-pi";
+import { boundUpstreamError } from "@appstrate/runner-pi/large-result";
 import type { ToolSnapshot } from "../../integration-tool-snapshot-reads.ts";
 import { logger } from "../../../lib/logger.ts";
 import { recordRunObservedTools } from "../../run-observed-tools.ts";
@@ -32,7 +28,13 @@ import {
   type SandboxSession,
 } from "../sandbox-session.ts";
 import { connectionOf } from "./api-source.ts";
-import { exposeSpecTools, specToolExclusion, upstreamTool, type UpstreamTool } from "./exposure.ts";
+import {
+  exposeReportedTools,
+  exposeSpecTools,
+  noToolExposedError,
+  upstreamTool,
+  type UpstreamTool,
+} from "./exposure.ts";
 
 /**
  * Least time between two asks of the sidecar's report: one that answers `starting` at once,
@@ -43,40 +45,6 @@ const READY_POLL_MIN_MS = 250;
 /** Most refused names one log line carries. */
 const REFUSED_NAMES_LOGGED = 20;
 
-/**
- * The tools of `reported` the platform announces for `spec`: named under its namespace, stamped
- * with its integration, exposed by its selection, hidden tools, space blocks and approved
- * definitions ({@link specToolExclusion}, the rule a stored listing goes through), each name
- * once. A sandbox reporting another integration's or a platform tool's name cannot take it over.
- */
-function admittedTools(
-  spec: IntegrationSpawnSpec,
-  reported: NonNullable<SidecarIntegrationReport["tools"]>,
-): { admitted: typeof reported; refused: string[] } {
-  const prefix = `${spec.namespace}__`;
-  const admitted: typeof reported = [];
-  const refused: string[] = [];
-  const names = new Set<string>();
-  for (const entry of reported) {
-    const descriptor = entry.descriptor as unknown as Tool;
-    const { name } = descriptor;
-    const stamp = readToolIntegration(descriptor);
-    const upstream: Tool = { ...descriptor, name: stamp?.tool ?? "" };
-    if (
-      !name.startsWith(prefix) ||
-      names.has(name) ||
-      stamp?.id !== spec.integrationId ||
-      specToolExclusion(spec, { tool: upstream, fingerprint: entry.fingerprint }) !== null
-    ) {
-      refused.push(name);
-      continue;
-    }
-    names.add(name);
-    admitted.push(entry);
-  }
-  return { admitted, refused };
-}
-
 export interface LocalToolSource extends ToolSource {
   /**
    * The definitions announced before the sandbox starts: the stored listing's, else those the
@@ -86,7 +54,7 @@ export interface LocalToolSource extends ToolSource {
 }
 
 export function localToolSource(input: {
-  /** The spec under the namespace the platform allocated, as the sidecar was given it. */
+  /** The spec under the namespace the platform allocated. */
   spec: IntegrationSpawnSpec;
   run: { id: string; orgId: string; runOrigin: string };
   required: boolean;
@@ -105,7 +73,10 @@ export function localToolSource(input: {
 }): LocalToolSource {
   const { spec } = input;
   const integrationId = spec.integrationId;
-  const label = spec.connection?.label ?? null;
+  /** Its connection's label in the sandbox, once opened. */
+  let label: string | null = null;
+  /** Exposed name → the sidecar's. */
+  let servedNames: ReadonlyMap<string, string> = new Map();
 
   /** Whether the sidecar's descriptors carry the connection selector (several connections). */
   let selects = false;
@@ -133,6 +104,8 @@ export function localToolSource(input: {
     // The sandbox's start is not interruptible: a run stopped during it stops waiting here.
     const session = await untilAborted(input.session, input.signal);
     if (input.required) void session.lost.then((error) => input.onLost(error));
+    const runner = session.runnerOf(spec);
+    label = runner.connectionLabel;
     const deadline = Date.now() + input.readinessDeadlineMs;
     // Each poll, its request and its answer alike, ends at the deadline: a sidecar answering
     // late, or never, does not hold the source's readiness past its bound.
@@ -153,7 +126,7 @@ export function localToolSource(input: {
           throw err;
         });
       entry = report.integrations.find(
-        (i) => i.namespace === spec.namespace && (i.connection_label ?? null) === label,
+        (i) => i.namespace === runner.namespace && (i.connection_label ?? null) === label,
       );
       if (!entry) {
         throw new Error(`The sandbox does not run integration '${integrationId}'`);
@@ -172,24 +145,31 @@ export function localToolSource(input: {
       const early = asked + READY_POLL_MIN_MS - Date.now();
       if (early > 0) await Bun.sleep(Math.min(early, deadline - Date.now()));
     }
+    const exposure = exposeReportedTools(spec, runner.namespace, entry);
     await recordRunObservedTools({
       run: input.run,
       integrationId,
       connectionId: spec.connection?.id ?? null,
-      unavailable: entry.unavailable_tools ?? [],
+      unavailable: exposure.unavailable,
     });
-    const { admitted, refused } = admittedTools(spec, entry.tools ?? []);
+    const { refused } = exposure;
     if (refused.length > 0) {
-      logger.warn("A run's sandbox reported tools outside its integration's exposure", {
+      logger.warn("A run's sandbox reported tools that are not its integration's", {
         runId: input.run.id,
         integrationId,
         refused: refused.slice(0, REFUSED_NAMES_LOGGED),
         refusedCount: refused.length,
       });
     }
-    return admitted.map((t): ToolSourceDefinition => ({
-      descriptor: withoutSelector(t.descriptor as unknown as Tool, label),
-      fingerprint: t.fingerprint,
+    // Each selected tool being unavailable is a degraded run, recorded above; nothing selected
+    // nor listed at all is a misconfigured one.
+    if (exposure.definitions.length === 0 && exposure.unavailable.length === 0) {
+      throw noToolExposedError(spec);
+    }
+    servedNames = exposure.servedNames;
+    return exposure.definitions.map((definition) => ({
+      ...definition,
+      descriptor: withoutSelector(definition.descriptor, label),
     }));
   })();
   // Observed by the host; this keeps an unobserved failure from being reported as unhandled.
@@ -207,7 +187,7 @@ export function localToolSource(input: {
       ? spec.declaredTools.map((tool) => upstreamTool(tool as Tool))
       : null;
   const announcedBeforeStart = announcedTools
-    ? exposeSpecTools(spec, announcedTools, { trusted: false }).definitions
+    ? exposeSpecTools(spec, announcedTools, { from: "server" }).definitions
     : null;
 
   return {
@@ -218,10 +198,9 @@ export function localToolSource(input: {
     announcedBeforeStart,
     ready,
     call: async (name, args, signal) => {
-      const served = await ready;
-      if (!served.some((d) => d.descriptor.name === name)) {
-        throw new Error(`Tool '${name}' is not served`);
-      }
+      await ready;
+      const servedName = servedNames.get(name);
+      if (servedName === undefined) throw new Error(`Tool '${name}' is not served`);
       const session = await untilAborted(input.session, input.signal);
       const lost = session.lostError();
       if (lost) throw lost;
@@ -230,7 +209,7 @@ export function localToolSource(input: {
         return await session.callTool(
           // The sidecar's host routes an integration bound to several connections by its selector.
           {
-            name,
+            name: servedName,
             arguments: label !== null && selects ? { ...args, [CONNECTION_PARAM]: label } : args,
           },
           callSignal,
@@ -239,9 +218,8 @@ export function localToolSource(input: {
         // A server-authored failure, an abort and an answer the platform refused are the call's
         // own outcome; anything else is the sandbox not answering, said as such (the call is
         // never sent again).
-        if (callSignal.aborted || isMcpProtocolError(err) || err instanceof SandboxAnswerError) {
-          throw err;
-        }
+        if (callSignal.aborted || err instanceof SandboxAnswerError) throw err;
+        if (isMcpProtocolError(err)) throw boundUpstreamError(err);
         throw (
           session.lostError() ??
           new Error(

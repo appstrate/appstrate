@@ -30,7 +30,7 @@ import {
   CHAT_TURN_DEADLINE_MS,
 } from "@appstrate/core/chat-turn-metadata";
 import type { ChatUsageRecord } from "@appstrate/core/chat-contract";
-import type { InlineRunModel } from "@appstrate/core/run-and-wait-client";
+import type { InlineRunModel } from "@appstrate/core/start-run-client";
 import type { ConversationLiveHost } from "@appstrate/core/module";
 import {
   TRANSCRIPT_PART_BYTE_LIMIT,
@@ -77,10 +77,16 @@ import { openTurnLargeResults } from "./large-results.ts";
 
 type UserEntry = Extract<TranscriptEntry, { kind: "message"; role: "user" }>;
 
+/** What a turn answers: a person's message, or the `reprompt` step telling it the ended runs. */
+export type TurnPrompt = UserEntry | Extract<TranscriptEntry, { kind: "step" }>;
+
 /** Where a turn's entries go: stored in order, the message in progress streamed. */
 export interface ChatTurnSink {
-  /** Store one entry of the turn after every one handed before it; resolves with its position. */
-  append(entry: TranscriptEntryBody): Promise<number>;
+  /**
+   * Store one entry of the turn after every one handed before it; resolves with its position.
+   * `endedRunId`: the run whose end the entry tells, the response of a call that returned it ended.
+   */
+  append(entry: TranscriptEntryBody, endedRunId?: string): Promise<number>;
   live?: ConversationLiveHost;
 }
 
@@ -106,10 +112,8 @@ export interface PiChatInput {
   aliased?: boolean;
   /** The chat request's `Request-Id`. */
   requestId?: string;
-  /** The conversation's stored entries before the turn's user entry. */
   history: readonly TranscriptEntry[];
-  /** The turn's user entry, stored: the prompt. */
-  prompt: UserEntry;
+  prompt: TurnPrompt;
   sink: ChatTurnSink;
   /** Read an explicitly attached file under this turn's file permissions and byte cap. */
   readAttachment?: ReadAttachment;
@@ -217,7 +221,7 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
   const fileRefusal = createFileRefusal(model.api);
 
   // The entries are stored one after the other, in the order the turn hands them.
-  const append = createEntryAppender((entry) => sink.append(entry));
+  const append = createEntryAppender((entry, endedRunId) => sink.append(entry, endedRunId));
   const recordStep = (
     type: Extract<TranscriptEntryBody, { kind: "step" }>["type"],
     level: Extract<TranscriptEntryBody, { kind: "step" }>["level"],
@@ -335,7 +339,7 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
       ...input.history
         .slice(checkpoint?.startIndex ?? 0)
         .filter((entry): entry is UserEntry => entry.kind === "message" && entry.role === "user"),
-      prompt,
+      ...(prompt.kind === "message" ? [prompt] : []),
     ];
     const images =
       delivery.image && read
@@ -347,7 +351,9 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
             ),
           )
         : new Map();
-    const pdfReceipts = await abortRace.race(readPromptPdfs(prompt.parts, pdfInput, read, signal));
+    const pdfReceipts = await abortRace.race(
+      readPromptPdfs(prompt.kind === "message" ? prompt.parts : [], pdfInput, read, signal),
+    );
     const baseTokens = estimateTokens({
       role: "user",
       content: [{ type: "text", text: system }],
@@ -366,11 +372,10 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
       // An alias's earlier messages are read as the unknown model they are (see `BuildHistoryOptions`).
       ...(input.aliased ? {} : { running: { presetId: input.presetId, model: input.modelName } }),
     });
-    const promptText = userModelText(prompt, {
-      fileDelivery: delivery,
-      sent: images,
-      pdfReceipts,
-    }).join("\n\n");
+    const promptText =
+      prompt.kind === "message"
+        ? userModelText(prompt, { fileDelivery: delivery, sent: images, pdfReceipts }).join("\n\n")
+        : String(prompt.data.text);
     const promptImages = [...(images.get(prompt.id)?.values() ?? [])];
     const reconstruction = reconstructPiSession(
       SessionManager,
@@ -466,6 +471,7 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
 
     const lookupTools = mcpTools?.lookupTools;
     const callPresentations = mcpTools?.callPresentations;
+    const endedRuns = new Map<string, string>();
     driver = createTranscriptDriver(typedSession, {
       // A proxied turn requests the platform's model entry by its id: the entries name the model.
       model: input.modelName,
@@ -513,7 +519,9 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
           // A promise until the platform says how its calls are shown: the message keeps its place.
           body = callPresentations ? presentedCalls(keyed, callPresentations) : keyed;
         }
-        const stored = append(body);
+        const callId =
+          entry.kind === "message" && entry.role === "tool" ? entry.parts[0]?.id : undefined;
+        const stored = append(body, callId && endedRuns.get(callId));
         if (source) positions.set(source, stored);
         try {
           await stored;
@@ -532,7 +540,11 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
       toolCallStamp: (toolName) => (lookupTools?.has(toolName) ? { lookup: true } : undefined),
       toolResponse: (toolName, result, isError, toolCallId) => {
         callPresentations?.ended(toolCallId);
-        return chatToolResponse(toolName, result, isError);
+        const { endedRunId, ...record } = chatToolResponse(toolName, result, isError);
+        // Some models reuse a call's id: each response replaces what the previous one told.
+        if (endedRunId) endedRuns.set(toolCallId, endedRunId);
+        else endedRuns.delete(toolCallId);
+        return record;
       },
       requests,
       ...(modelBinding.metering.kind === "inline" ? { cost: modelBinding.metering.cost } : {}),

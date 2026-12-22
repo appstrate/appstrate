@@ -166,8 +166,8 @@ export async function describeAgent(
   ctx: DispatchContext,
   id: string,
   /**
-   * How a launch is named: `null` when the caller is not offered `run_and_wait`, else the space
-   * it names org-wide (`run_and_wait` requires `space_id` there).
+   * How a launch is named: `null` when the caller is not offered `start_run`, else the space
+   * it names org-wide (`start_run` requires `space_id` there).
    */
   launch: { spaceId?: string } | null,
 ): Promise<{ agent: Record<string, unknown> } | { refused: RouteRefusal } | { refusal: Refusal }> {
@@ -196,7 +196,7 @@ export async function describeAgent(
   // An agent not active in the space cannot be launched there.
   if (launch && body.active !== false)
     agent.run_with = {
-      tool: "run_and_wait",
+      tool: "start_run",
       arguments: {
         kind: "agent",
         scope: `@${scoped.scope}`,

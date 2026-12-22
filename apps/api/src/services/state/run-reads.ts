@@ -42,9 +42,9 @@ function recipientFilter(actor: Actor): SQL {
  * `run.ephemeral` is `packages.ephemeral` (chat, playground, direct inline
  * call); a null join (shadow package already gone) is not ephemeral.
  * `run.launchedByChat` is `runs.origin_chat_session_id`: a conversation
- * launched the run. The recipients are the same either way: what such a run
- * skips is the automatic fan-out (`recordRunFinished`), not a message its
- * agent chose to send.
+ * launched the run. `run.childOfRun` is `runs.root_run_id`: its parent run did.
+ * The recipients are the same either way: what such a run skips is the
+ * automatic fan-out (`recordRunFinished`), not a message its agent chose to send.
  *
  * Bounded race: a member removed between this read and the insert gets a row
  * they can no longer see (org context refuses a non-member), reaped with the
@@ -62,6 +62,7 @@ export async function resolveRunRecipients(
     status: RunStatus;
     ephemeral: boolean;
     launchedByChat: boolean;
+    childOfRun: boolean;
   };
   recipients: Actor[];
 } | null> {
@@ -74,6 +75,7 @@ export async function resolveRunRecipients(
       status: runs.status,
       packageEphemeral: packages.ephemeral,
       originChatSessionId: runs.originChatSessionId,
+      rootRunId: runs.rootRunId,
     })
     .from(runs)
     .leftJoin(packages, eq(packages.id, runs.packageId))
@@ -93,6 +95,7 @@ export async function resolveRunRecipients(
     status: row.status,
     ephemeral: row.packageEphemeral === true,
     launchedByChat: row.originChatSessionId !== null,
+    childOfRun: row.rootRunId !== null,
   };
   if (row.userId) return { run, recipients: [{ type: "user", id: row.userId }] };
   if (row.endUserId) return { run, recipients: [{ type: "end_user", id: row.endUserId }] };
@@ -120,7 +123,10 @@ export async function resolveRunRecipients(
  * caller, so it is neither unread nor announced. Neither does a run a
  * conversation launched, whatever its agent: the conversation shows its
  * result, live in the turn that waits for it or as the notice the chat posts
- * when it finishes with no turn generating, and is itself unread then.
+ * when it finishes with no turn generating, and is itself unread then. Nor
+ * does a child of a run tree: its end is told to its parent, and the end of the
+ * tree's root is what the person is told. A run launched through the MCP server
+ * from a run has no root: it is recorded.
  *
  * Best-effort: it runs in a transaction of its own (a savepoint inside the
  * caller's), and a failure is logged, never thrown — it costs a missing unread
@@ -141,7 +147,7 @@ export async function recordRunFinished(
 async function writeRunFinished(scope: SpaceScope, runId: string, executor: Tx): Promise<void> {
   const target = await resolveRunRecipients(scope, runId, executor);
   if (!target || target.recipients.length === 0) return;
-  if (target.run.ephemeral || target.run.launchedByChat) return;
+  if (target.run.ephemeral || target.run.launchedByChat || target.run.childOfRun) return;
   await executor
     .insert(runReads)
     .values(

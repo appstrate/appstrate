@@ -3,7 +3,7 @@
 /**
  * Who may follow which realtime frames. One rule for every in-API consumer of
  * the fan-out in `services/realtime.ts`: the SSE routes (`routes/realtime.ts`)
- * and the MCP `run_and_wait` progress (`modules/mcp/tools.ts`) both ask the
+ * and the MCP `start_run` progress (`modules/mcp/tools.ts`) both ask the
  * functions below, so a caller receives over either transport exactly what it
  * may read over HTTP.
  */

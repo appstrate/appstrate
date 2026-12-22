@@ -278,7 +278,7 @@ export interface FileCapabilities {
 }
 
 /** A file resolved for a caller, with its derived access capabilities. */
-interface ResolvedFile {
+export interface ResolvedFile {
   row: FileRow;
   capabilities: FileCapabilities;
 }
@@ -463,6 +463,9 @@ export function retentionExpiry(retentionDays: number | undefined, now = new Dat
   return new Date(now.getTime() + retentionDays * 24 * 60 * 60 * 1000);
 }
 
+/** How much of a file's start {@link createHashingCounter} keeps: what `file-type` samples. */
+const HEAD_BYTES = 4100;
+
 /** Mid-stream byte ceiling for {@link createHashingCounter}. */
 interface HashingCounterCaps {
   perFileCap: number;
@@ -470,8 +473,8 @@ interface HashingCounterCaps {
 
 /**
  * A pass-through TransformStream that counts bytes and computes their SHA-256
- * as they flow, without buffering. Pipe the source through `.stream` into the
- * destination sink; read `{bytes, sha256}` from `.result()` once the stream has
+ * as they flow, keeping only its {@link HEAD_BYTES} first. Pipe the source through `.stream` into
+ * the destination sink; read `{bytes, sha256, head}` from `.result()` once the stream has
  * fully drained (memoized — the digest is finalized on first read, so call it
  * only after the pipe resolves). Exported so the streaming-hash contract is
  * unit-testable in isolation.
@@ -488,11 +491,12 @@ interface HashingCounterCaps {
  */
 export function createHashingCounter(caps?: HashingCounterCaps): {
   stream: TransformStream<Uint8Array, Uint8Array>;
-  result: () => { bytes: number; sha256: string };
+  result: () => { bytes: number; sha256: string; head: Uint8Array };
 } {
   const hasher = new Bun.CryptoHasher("sha256");
   let bytes = 0;
   let digest: string | null = null;
+  let head: Uint8Array = new Uint8Array();
   const stream = new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
       bytes += chunk.byteLength;
@@ -501,6 +505,9 @@ export function createHashingCounter(caps?: HashingCounterCaps): {
         return;
       }
       hasher.update(chunk);
+      if (head.byteLength < HEAD_BYTES) {
+        head = Buffer.concat([head, chunk.subarray(0, HEAD_BYTES - head.byteLength)]);
+      }
       controller.enqueue(chunk);
     },
   });
@@ -508,7 +515,7 @@ export function createHashingCounter(caps?: HashingCounterCaps): {
     stream,
     result: () => {
       digest ??= hasher.digest("hex");
-      return { bytes, sha256: digest };
+      return { bytes, sha256: digest, head };
     },
   };
 }
@@ -1049,8 +1056,8 @@ export async function createFileFromStream(
     throw err;
   }
 
-  const { bytes: byteCount, sha256 } = digester.result();
-  const storedMime = resolveAgentOutputMime(input.mime, sniffedMime);
+  const { bytes: byteCount, sha256, head } = digester.result();
+  const storedMime = resolveAgentOutputMime(input.mime, sniffedMime, head);
 
   // Dedup fast path: an identical (run, sha256, name) agent_output already
   // exists — the sweep re-published a file the tool already stored, or a retried

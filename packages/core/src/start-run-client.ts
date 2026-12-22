@@ -2,7 +2,7 @@
 
 import { isFileProducedByRun } from "./file-uri.ts";
 import { asRecordOrNull } from "./safe-json.ts";
-import { encodePackageIdPath, toSlug } from "./naming.ts";
+import { encodePackageIdPath, parseScopedName, toSlug } from "./naming.ts";
 import { terminalRunStatusValues } from "./run-status.ts";
 import { PLATFORM_INTEGRATION_ID, PLATFORM_INTEGRATION_RANGE } from "./integration.ts";
 import { AFPS_SCHEMA_URLS, AFPS_SCHEMA_VERSION } from "./validation.ts";
@@ -12,44 +12,34 @@ import type { ModelGenerationSettings } from "./model-generation.ts";
  * Fallback wait ceiling for a caller that has no deadline of its own.
  *
  * A caller that DOES have one (a chat turn, whose ceiling is
- * `CHAT_TURN_DEADLINE_MS` = 10 min) must pass `maxMs` derived from it — this
- * default is three times longer than such a turn, so relying on it means waiting
- * for a result the caller will not be alive to read. See
+ * `CHAT_TURN_DEADLINE_MS` = 10 min) must pass `maxMs` derived from it. See
  * `module-chat/src/run-budget.ts`.
  */
-export const RUN_AND_WAIT_MAX_MS = 30 * 60_000;
-export const RUN_AND_WAIT_BACKOFF_MS = 500;
+export const START_RUN_MAX_MS = 30 * 60_000;
+export const START_RUN_BACKOFF_MS = 500;
 
 /**
  * What a `done:false` result asks of its reader (`error` only ever reports the run's own
- * failure). No long-poll advice: the chat reads this with only its closing-reply margin left.
+ * failure). Not of the chat, whose conversation the run's end resumes.
  */
-export const RUN_AND_WAIT_RESUME_INSTRUCTION =
-  "The run is still going: never call `run_and_wait` again for it — read its outcome " +
+export const START_RUN_RESUME_INSTRUCTION =
+  "The run is still going: never call `start_run` again for it — read its outcome " +
   "with `getRun` on its `id`.";
 
 /**
- * Inline ceiling for a run's structured `result` inside a tool result (≈8k
- * tokens of JSON). Above it the payload is TRUNCATED to a head that points back
- * at the run ({@link truncateRunAndWaitPayload}).
- *
- * Sized as a CONTEXT SAFETY NET, not as the fan-in mechanism (that is the
- * prompt's fan-out/fan-in rule). The 32 KB figure is the same order as the
- * tool-result caps production agent harnesses apply, and it is deliberately NOT
- * aggressive: a 4 KB threshold — the first proposal — would have forced a read
- * round-trip on results the chat must read to answer at all, making the common
- * single-run case strictly worse. The audited incident's results were 9–11.6 KB,
- * i.e. comfortably under this bar: it would not have fired there, and it is not
- * claimed to be that fix. What it does earn is a bound on an otherwise unbounded
- * surface — nothing else caps how much of `runs.result` reaches a chat context.
- *
- * The pointer is the RUN, not a copy of it. An earlier revision spilled the full
- * payload into a dedicated `agent_output` file so the truncated result could
- * carry an `appfile://` URI. That duplicated bytes already durable in
- * `runs.result` and already readable through `getRun`, and locating the copy BY
- * NAME opened an impersonation hole (an agent publishing a decoy under the same
- * name) that then needed its own publish-boundary refusal to close. Pointing at
- * the run removes the copy, the reserved name, the refusal, and the hole.
+ * The same for the chat, which each such result repeats: "end your turn" alone makes models call a
+ * tool instead, so it says what to write.
+ */
+export const START_RUN_CHAT_RESUME =
+  "The run goes on without you: when it ends, a new turn of this conversation brings you its " +
+  "result. Launch a run that needs that result in that later turn, not now. With nothing else to " +
+  "do, end your turn with one short sentence telling the user what is under way, and no tool " +
+  "call: that is how you wait. Neither a second launch nor `getRun` makes the result come sooner.";
+
+/**
+ * Inline ceiling for a run's `result`, and for its `error`, inside a tool result (≈8k tokens):
+ * nothing else bounds them in a model's context. Not lower, because reading a cut result whole
+ * costs a round-trip.
  */
 export const RUN_RESULT_INLINE_MAX_BYTES = 32 * 1024;
 
@@ -57,15 +47,15 @@ const TEXT_ENCODER = new TextEncoder();
 /** Non-fatal: a head cut mid-codepoint yields U+FFFD rather than throwing. */
 const TEXT_DECODER = new TextDecoder();
 
-export const RUN_AND_WAIT_TERMINAL_STATUSES = new Set<string>(terminalRunStatusValues);
+export const START_RUN_TERMINAL_STATUSES = new Set<string>(terminalRunStatusValues);
 
-export interface RunAndWaitStep {
+export interface StartRunStep {
   payload: Record<string, unknown>;
   isError?: boolean;
 }
 
 /** A published run file, projected for the tool result the model reads. */
-export interface RunAndWaitFile {
+export interface StartRunFile {
   id: string;
   uri: string;
   name: string;
@@ -73,14 +63,14 @@ export interface RunAndWaitFile {
   size: number;
 }
 
-export interface RunAndWaitLaunch {
+export interface StartRunLaunch {
   runId: string;
   launchRecord: Record<string, unknown>;
   preliminary: Record<string, unknown>;
   startedAtMs: number;
 }
 
-export type RunAndWaitHeaders = Headers | Record<string, string> | Array<[string, string]>;
+export type StartRunHeaders = Headers | Record<string, string> | Array<[string, string]>;
 
 /**
  * Request header asking the run-kickoff routes to mint a hosted-connect session
@@ -93,7 +83,7 @@ export type RunAndWaitHeaders = Headers | Record<string, string> | Array<[string
  * A minted `connect_url` is a bearer capability that creates a connection AS
  * the calling actor. Set this header ONLY from a caller that either renders the
  * connect card itself (the chat) or hands the link straight to the human who is
- * that actor — the external MCP `run_and_wait`, `search` / `describe` (integration
+ * that actor — the external MCP `start_run`, `search` / `describe` (integration
  * tools) and `call_integration_tool` tools qualify, because the model driving them already
  * receives a `connect_url` from `initiateIntegrationConnect` on that very same
  * path, so this is not a new exposure class. Never set it from
@@ -111,9 +101,9 @@ export interface InlineRunModel {
   generation?: ModelGenerationSettings;
 }
 
-export interface RunAndWaitClientOptions {
+export interface StartRunClientOptions {
   origin: string;
-  headers: RunAndWaitHeaders;
+  headers: StartRunHeaders;
   fetch: typeof fetch;
   signal?: AbortSignal;
   maxMs?: number;
@@ -127,35 +117,53 @@ export interface RunAndWaitClientOptions {
   /**
    * The model an INLINE launch runs on, and its generation override, written into
    * the `POST /api/runs/inline` body as `modelId` / `generation`. A caller option,
-   * never a tool argument: the model driving `run_and_wait` cannot choose what a
+   * never a tool argument: the model driving `start_run` cannot choose what a
    * run costs. Ignored for `kind: "agent"`, whose model is its author's (or the
    * cascade's) choice. The route judges it like any explicit `modelId`.
    */
   inlineRunModel?: InlineRunModel;
 }
 
-export interface RunAndWaitLaunchResult {
+/** What a `start_run` call launches, its arguments checked and its inline manifest completed. */
+export type StartRunRequest = {
+  input?: Record<string, unknown>;
+  /** The map's values are the launch's to validate. */
+  connectionOverrides?: Record<string, unknown>;
+} & (
+  | { kind: "agent"; packageId: string; version?: string }
+  | {
+      kind: "inline";
+      manifest: Record<string, unknown>;
+      prompt: string;
+      contextFiles?: unknown[];
+    }
+);
+
+interface ShapeStartRunOptions {
+  /**
+   * The launch is a run's child: an INLINE manifest gets neither the default `output` schema nor
+   * `@appstrate/platform` ({@link INLINE_MANIFEST_RULE}). Its parent's launch says what it holds.
+   */
+  childRun?: boolean;
+  /** The arguments the caller's tool declares besides and has taken off: a refusal lists them too. */
+  callerArguments?: readonly string[];
+}
+
+export interface StartRunLaunchResult {
   ok: true;
-  launch: RunAndWaitLaunch;
+  launch: StartRunLaunch;
   /** HTTP status of the launch POST, for the caller's launch-outcome telemetry. */
   launchStatus: number;
 }
 
-export interface RunAndWaitFailureResult {
+export interface StartRunFailureResult {
   ok: false;
-  step: RunAndWaitStep;
+  step: StartRunStep;
 }
 
 /**
- * `asRecordOrNull`, adapted to the `undefined` this file's optional-argument
- * shapes use.
- *
- * The predicate is NOT re-implemented here: `safe-json.ts` is a
- * zero-dependency sibling in this package and already owns it. Nor is it named
- * `asRecord` any more — that name is ALSO exported by `safe-json.ts`, where it
- * returns `{}` for a non-object, i.e. a TRUTHY value. Two same-named helpers in
- * one package with opposite falsiness is a reading hazard on a file whose whole
- * job is deciding what reaches a launch body.
+ * `asRecordOrNull` for this file's optional arguments. Not named `asRecord`: `safe-json.ts` exports
+ * that name for a helper returning `{}`, which is truthy, on a non-object.
  */
 function asRecordOrUndefined(value: unknown): Record<string, unknown> | undefined {
   return asRecordOrNull(value) ?? undefined;
@@ -171,7 +179,7 @@ type MaterializedManifest =
 
 /** What `materializeInlineManifest` does, told to whoever composes an inline run. */
 export const INLINE_MANIFEST_RULE =
-  "For an inline `run_and_wait`, `manifest` is a PARTIAL canonical AFPS manifest: normally set only a " +
+  "For an inline `start_run`, `manifest` is a PARTIAL canonical AFPS manifest: normally set only a " +
   "concise task-specific `display_name` plus the dependencies/configuration the task needs. " +
   "The platform derives `name` and fills the top-level fields you omit with AFPS boilerplate " +
   "and an open object `output` schema; every field you provide replaces its default verbatim, " +
@@ -189,12 +197,16 @@ export const INLINE_MANIFEST_RULE =
   "or another integration with a local source: declare it whenever the task needs one.";
 
 /**
- * Turn the concise manifest accepted by `run_and_wait` into the one canonical
+ * Turn the concise manifest accepted by `start_run` into the one canonical
  * AFPS manifest sent to the inline-run route, as {@link INLINE_MANIFEST_RULE}
  * states. A `dependencies` or `dependencies.integrations` value that is not an
- * object is left as written, for manifest validation to refuse.
+ * object is left as written, for manifest validation to refuse. `childRun` as in
+ * {@link ShapeStartRunOptions}.
  */
-function materializeInlineManifest(manifest: Record<string, unknown>): MaterializedManifest {
+function materializeInlineManifest(
+  manifest: Record<string, unknown>,
+  childRun: boolean,
+): MaterializedManifest {
   const hasOwn = (key: string): boolean => Object.prototype.hasOwnProperty.call(manifest, key);
 
   let derivedName: string | undefined;
@@ -217,13 +229,14 @@ function materializeInlineManifest(manifest: Record<string, unknown>): Materiali
   if (!hasOwn("name")) defaults.name = derivedName;
   if (!hasOwn("type")) defaults.type = "agent";
   if (!hasOwn("version")) defaults.version = "1.0.0";
-  if (!hasOwn("output")) {
+  if (!childRun && !hasOwn("output")) {
     defaults.output = {
       schema: { type: "object", properties: {}, additionalProperties: true },
     };
   }
 
   const materialized: Record<string, unknown> = { ...defaults, ...manifest };
+  if (childRun) return { manifest: materialized };
   const names = (table: Record<string, unknown>): boolean =>
     Object.prototype.hasOwnProperty.call(table, PLATFORM_INTEGRATION_ID);
 
@@ -253,7 +266,7 @@ function materializeInlineManifest(manifest: Record<string, unknown>): Materiali
 }
 
 /**
- * Every top-level argument the `run_and_wait` tool declares.
+ * Every top-level argument the `start_run` tool declares.
  *
  * THE reason this list exists as data: the launch body is built from an
  * ALLOWLIST, and the MCP transport does not validate tool arguments. So an
@@ -264,13 +277,12 @@ function materializeInlineManifest(manifest: Record<string, unknown>): Materiali
  * never had. That failure mode has no other place to be caught.
  *
  * Must match the MCP descriptor's `inputSchema.properties` (apps/api
- * `modules/mcp/tools.ts`), except `wait`: the MCP tool reads it and launches
- * with the other arguments, and the chat, whose wait descends from its turn
- * budget, is not offered it. The MCP module refuses any argument its schema
+ * `modules/mcp/tools.ts`), except `wait`, which each caller takes off first
+ * ({@link takeStartRunWait}). The MCP module refuses any argument its schema
  * does not declare, so a name on only one side is refused on one path, never
  * dropped.
  */
-const RUN_AND_WAIT_ARGUMENT_NAMES: ReadonlySet<string> = new Set([
+const START_RUN_ARGUMENT_NAMES: ReadonlySet<string> = new Set([
   "kind",
   "scope",
   "name",
@@ -291,34 +303,35 @@ const RUN_AND_WAIT_ARGUMENT_NAMES: ReadonlySet<string> = new Set([
  */
 function unknownArgumentsError(
   args: Record<string, unknown>,
+  accepted: readonly string[],
 ): { error: string; arguments: string[] } | undefined {
   const unknown = Object.keys(args).filter(
-    (k) => !RUN_AND_WAIT_ARGUMENT_NAMES.has(k) && args[k] !== undefined,
+    (k) => !START_RUN_ARGUMENT_NAMES.has(k) && args[k] !== undefined,
   );
   if (unknown.length === 0) return undefined;
 
   return {
     error:
       `Unknown argument${unknown.length > 1 ? "s" : ""} ${unknown.map((k) => `\`${k}\``).join(", ")}. ` +
-      `This tool accepts only: ${[...RUN_AND_WAIT_ARGUMENT_NAMES].map((k) => `\`${k}\``).join(", ")}. ` +
+      `This tool accepts only: ${accepted.map((k) => `\`${k}\``).join(", ")}. ` +
       "An unrecognised argument is not applied, so it is refused here rather than ignored.",
     arguments: unknown,
   };
 }
 
 /** Why a launch was refused before dispatch: an argument absent, undeclared, or malformed. */
-export type RunAndWaitArgumentCode = "missing_argument" | "unknown_argument" | "invalid_argument";
+export type StartRunArgumentCode = "missing_argument" | "unknown_argument" | "invalid_argument";
 
 /**
  * A launch refused before dispatch: the code, the prose, the arguments at fault
  * and, when given, what they accept.
  */
 function refuseArguments(
-  code: RunAndWaitArgumentCode,
+  code: StartRunArgumentCode,
   error: string,
   args: readonly string[],
   accepted?: readonly string[],
-): RunAndWaitFailureResult {
+): StartRunFailureResult {
   const payload = { code, error, arguments: args, ...(accepted ? { accepted } : {}) };
   return { ok: false, step: { payload, isError: true } };
 }
@@ -333,7 +346,7 @@ function refuseUnusable(
   args: Record<string, unknown>,
   names: readonly string[],
   error: string,
-): RunAndWaitFailureResult {
+): StartRunFailureResult {
   const absent = names.filter((name) => args[name] === undefined || args[name] === null);
   return absent.length > 0
     ? refuseArguments("missing_argument", error, absent)
@@ -344,7 +357,7 @@ function refuseUnusable(
  * The tool's `input` argument — the run's input values.
  *
  * Refused when present but not a plain object, for the reason
- * {@link RUN_AND_WAIT_ARGUMENT_NAMES} states: both dispatch branches guard the
+ * {@link START_RUN_ARGUMENT_NAMES} states: both dispatch branches guard the
  * assignment with an object test, so a JSON-encoded string or a bare array —
  * the two shapes a model actually produces, and the two the MCP transport
  * cannot reject — were dropped silently. The agent branch made it worse: with
@@ -374,21 +387,10 @@ function inputArgument(args: Record<string, unknown>): {
 }
 
 /**
- * The tool's file argument (fan-in by reference), checked for a shape the
- * launch body can carry.
- *
- * Any undeclared name is refused upstream by {@link unknownArgumentsError} —
- * nothing is read, canonicalized or relayed here.
- *
- * What is left is the wrong-typed value. The MCP transport does not validate
- * tool arguments, so a single URI passed bare, or a JSON-encoded array, used to
- * be dropped on the floor: the launch succeeded, the run started with nothing
- * mounted, and no layer said a file was discarded. It is refused instead — the
- * same treatment {@link connectionOverridesArgument} and {@link inputArgument}
- * give the same mistake, for the same reason.
- *
- * An empty array is not a mistake — it carries nothing to mount and forwards
- * nothing, as before.
+ * The tool's file argument (fan-in by reference), checked for a shape the launch body can carry.
+ * The MCP transport does not validate tool arguments: a wrong-typed value (a single URI passed
+ * bare, a JSON-encoded array) is refused here, or the run would start with nothing mounted and no
+ * layer would say so. An empty array mounts nothing and forwards nothing.
  */
 function contextFilesArgument(args: Record<string, unknown>): {
   uris?: unknown[];
@@ -408,6 +410,22 @@ function contextFilesArgument(args: Record<string, unknown>): {
     };
   }
   return value.length > 0 ? { uris: value } : {};
+}
+
+/** Take `wait` off a call's arguments, which the launch refuses; the caller defaults and caps it. */
+export function takeStartRunWait(
+  rawArgs: unknown,
+): { ok: true; args: Record<string, unknown>; waitSeconds?: number } | StartRunFailureResult {
+  const { wait, ...args } = asRecordOrUndefined(rawArgs) ?? {};
+  if (wait === undefined) return { ok: true, args };
+  if (typeof wait === "number" && Number.isInteger(wait) && wait >= 0) {
+    return { ok: true, args, waitSeconds: wait };
+  }
+  return refuseArguments(
+    "invalid_argument",
+    "`wait` must be a non-negative integer number of seconds.",
+    ["wait"],
+  );
 }
 
 const CONNECTION_OVERRIDES_SHAPE = '`{"@scope/integration": ["<connection_id>", ...]}`';
@@ -461,21 +479,22 @@ function withLaunchWarnings(
   return { ...payload, warnings: Array.isArray(warnings) ? warnings : [] };
 }
 
-export function isRunAndWaitTerminalStatus(status: unknown): boolean {
-  return typeof status === "string" && RUN_AND_WAIT_TERMINAL_STATUSES.has(status);
+export function isStartRunTerminalStatus(status: unknown): boolean {
+  return typeof status === "string" && START_RUN_TERMINAL_STATUSES.has(status);
 }
 
 /**
- * Project a run record onto the documented run_and_wait payload —
+ * Project a run record onto the documented start_run payload —
  * `{ id, packageId, status, done, result?, error? }` (`result`/`error` only once
- * `done`). The full run resource also carries operational fields
+ * `done`). A run that gave no `result` has its last message for one, `{ message }`
+ * (`final_message` of the run resource). The full run resource also carries operational fields
  * (cost, token usage, timestamps) the model has no use for: the
  * chat UI already renders live progress and metrics from the run's SSE stream,
  * and a model that sees a cost or a duration tends to quote it back at the
  * user. A caller that genuinely needs the full resource reads `getRun`.
- * A key added here must be added to the API's closed `RunAndWaitResult` component too (parity test).
+ * A key added here must be added to the API's closed `StartRunResult` component too (parity test).
  */
-export function projectRunAndWaitPayload(
+export function projectStartRunPayload(
   run: Record<string, unknown> | undefined,
   done: boolean,
 ): Record<string, unknown> {
@@ -486,7 +505,9 @@ export function projectRunAndWaitPayload(
     done,
   };
   if (!done) return payload;
+  const message = asString(run?.final_message);
   if (run?.result !== undefined && run.result !== null) payload.result = run.result;
+  else if (message) payload.result = { message };
   const error = asString(run?.error);
   if (error) payload.error = error;
   return payload;
@@ -506,31 +527,30 @@ function serializedResultBytes(value: unknown): Uint8Array | null {
   return typeof json === "string" ? TEXT_ENCODER.encode(json) : null;
 }
 
-/**
- * Truncate an oversized `result` on a terminal run_and_wait payload, replacing
- * it with a usable HEAD that points back at the run holding the whole thing.
- *
- * No copy is made and no pointer can be missing: the full payload is already in
- * `runs.result`, durable before this ever runs, and `getRun` returns it. That is
- * what makes truncation unconditional here — the earlier spill-file design
- * had to fall back to NOT truncating whenever its best-effort write failed,
- * which meant the guard silently stopped guarding exactly when a result was
- * large enough to be a problem.
- *
- * `result` is removed rather than shortened in place: leaving the same key with
- * a shortened value invites the model to treat it as complete. `result_head` is
- * the first {@link RUN_RESULT_INLINE_MAX_BYTES} bytes of the JSON serialization
- * — a prefix, not valid JSON — which in the median case already answers the
- * question, so only a genuinely huge result costs a read round-trip.
- */
-export function truncateRunAndWaitPayload(
-  payload: Record<string, unknown>,
-): Record<string, unknown> {
-  if (payload.result === undefined || payload.result === null) return payload;
-  const bytes = serializedResultBytes(payload.result);
-  if (bytes === null || bytes.length <= RUN_RESULT_INLINE_MAX_BYTES) return payload;
+function cutError(payload: Record<string, unknown>): Record<string, unknown> {
+  if (typeof payload.error !== "string") return payload;
+  const bytes = TEXT_ENCODER.encode(payload.error);
+  if (bytes.length <= RUN_RESULT_INLINE_MAX_BYTES) return payload;
+  const head = TEXT_DECODER.decode(bytes.slice(0, RUN_RESULT_INLINE_MAX_BYTES));
+  return { ...payload, error: `${head}… (cut: ${bytes.length} bytes)` };
+}
 
-  const { result: _full, ...rest } = payload;
+/**
+ * Cut the oversized `result` and `error` of a terminal start_run payload to
+ * {@link RUN_RESULT_INLINE_MAX_BYTES} bytes each; the run row holds both whole. `result` gives way
+ * to `result_head`: under the same key, a shortened value reads as complete. `readRest` names the
+ * tool the payload's reader has to read the rest.
+ */
+export function truncateStartRunPayload(
+  payload: Record<string, unknown>,
+  readRest = "call `getRun` to read it",
+): Record<string, unknown> {
+  const bounded = cutError(payload);
+  if (bounded.result === undefined || bounded.result === null) return bounded;
+  const bytes = serializedResultBytes(bounded.result);
+  if (bytes === null || bytes.length <= RUN_RESULT_INLINE_MAX_BYTES) return bounded;
+
+  const { result: _full, ...rest } = bounded;
   const runId = asString(payload.id);
   return {
     ...rest,
@@ -542,9 +562,9 @@ export function truncateRunAndWaitPayload(
       `${RUN_RESULT_INLINE_MAX_BYTES}-byte inline limit for a tool result. ` +
       `\`result_head\` holds its first ${RUN_RESULT_INLINE_MAX_BYTES} bytes as JSON text ` +
       `(a prefix — not parseable on its own). The complete result is stored on the run` +
-      `${runId ? ` (\`${runId}\`)` : ""}: call \`getRun\` to read it, and only if the ` +
+      `${runId ? ` (\`${runId}\`)` : ""}: ${readRest}, and only if the ` +
       `head does not already answer the question. A deliverable meant for the user ` +
-      `belongs in the run's \`outputs/\` directory, not in this payload.`,
+      `belongs in a file the run publishes, not in this payload.`,
   };
 }
 
@@ -585,18 +605,18 @@ async function readJsonResponse(res: Response): Promise<unknown> {
   }
 }
 
-function jsonHeaders(headers: RunAndWaitHeaders): Headers {
+function jsonHeaders(headers: StartRunHeaders): Headers {
   const next = new Headers(headers);
   next.set("content-type", "application/json");
   return next;
 }
 
 function deadlineError(): Error {
-  return new Error("run_and_wait deadline exceeded");
+  return new Error("start_run deadline exceeded");
 }
 
 function isDeadlineError(err: unknown): boolean {
-  return err instanceof Error && err.message === "run_and_wait deadline exceeded";
+  return err instanceof Error && err.message === "start_run deadline exceeded";
 }
 
 async function fetchWithDeadline(
@@ -627,26 +647,18 @@ function waitQueryForRemainingMs(remainingMs: number): string {
   return String(Math.max(0, Math.floor(remainingMs / 1000)));
 }
 
-export async function launchRunAndWait(
+/** Check a `start_run` call's arguments and shape its launch; nothing is sent. */
+export function shapeStartRun(
   rawArgs: unknown,
-  opts: RunAndWaitClientOptions,
-): Promise<RunAndWaitLaunchResult | RunAndWaitFailureResult> {
-  const startedAtMs = performance.now();
-  const signal = opts.signal;
-  throwIfAborted(signal);
-
+  opts: ShapeStartRunOptions = {},
+): { ok: true; request: StartRunRequest } | StartRunFailureResult {
   const args = asRecordOrUndefined(rawArgs) ?? {};
   const kind = asString(args.kind);
-  // Launch-only: `waitForRunAndWaitCompletion` polls with `opts.headers`, so the
-  // opt-in cannot leak onto a request that has no 409 to enrich.
-  const headers = jsonHeaders(opts.headers);
-  if (opts.connectOffers) headers.set(RUN_CONNECT_OFFERS_HEADER, "1");
 
-  const unknownArgs = unknownArgumentsError(args);
+  const accepted = [...START_RUN_ARGUMENT_NAMES, ...(opts.callerArguments ?? [])];
+  const unknownArgs = unknownArgumentsError(args, accepted);
   if (unknownArgs) {
-    return refuseArguments("unknown_argument", unknownArgs.error, unknownArgs.arguments, [
-      ...RUN_AND_WAIT_ARGUMENT_NAMES,
-    ]);
+    return refuseArguments("unknown_argument", unknownArgs.error, unknownArgs.arguments, accepted);
   }
 
   const inputArg = inputArgument(args);
@@ -664,9 +676,13 @@ export async function launchRunAndWait(
     return refuseArguments("invalid_argument", contextFilesArg.error, ["context_files"]);
   }
 
-  let launchPath: string;
-  let launchBody: Record<string, unknown> | undefined;
   const contextFiles = contextFilesArg.uris;
+  const shared = {
+    ...(inputArg.input ? { input: inputArg.input } : {}),
+    ...(connectionOverrides.overrides
+      ? { connectionOverrides: connectionOverrides.overrides }
+      : {}),
+  };
   if (kind === "agent") {
     // `context_files` works by synthesizing an input field on the manifest,
     // which only an inline run owns. A published agent's `input.schema` is a
@@ -692,26 +708,21 @@ export async function launchRunAndWait(
         "`scope` and `name` are required for kind:'agent'.",
       );
     }
-    const qs = new URLSearchParams();
-    const version = asString(args.version);
-    if (version) qs.set("version", version);
-    // Canonical package-id path encoding (`@`/`/` stay literal) — never
-    // hand-roll encodeURIComponent on the segments (see naming.ts).
-    let encodedId: string;
-    try {
-      encodedId = encodePackageIdPath(`${scope}/${name}`);
-    } catch {
+    const packageId = `${scope}/${name}`;
+    if (!parseScopedName(packageId)) {
       return refuseArguments(
         "invalid_argument",
-        `Invalid agent reference: ${scope}/${name} (expected @scope/name).`,
+        `Invalid agent reference: ${packageId} (expected @scope/name).`,
         ["scope", "name"],
       );
     }
-    launchPath = `/api/agents/${encodedId}/run` + (qs.size > 0 ? `?${qs.toString()}` : "");
-    launchBody = {};
-    if (inputArg.input) launchBody.input = inputArg.input;
-    if (Object.keys(launchBody).length === 0) launchBody = undefined;
-  } else if (kind === "inline") {
+    const version = asString(args.version);
+    return {
+      ok: true,
+      request: { kind, packageId, ...(version ? { version } : {}), ...shared },
+    };
+  }
+  if (kind === "inline") {
     const manifest = asRecordOrUndefined(args.manifest);
     if (!manifest) {
       return refuseUnusable(args, ["manifest"], "`manifest` is required for kind:'inline'.");
@@ -728,40 +739,78 @@ export async function launchRunAndWait(
         ["prompt"],
         nested
           ? "`prompt` was found inside `manifest`. It must be a TOP-LEVEL argument of " +
-              "run_and_wait, alongside `manifest` — move it out of the manifest and retry."
+              "start_run, alongside `manifest` — move it out of the manifest and retry."
           : "`prompt` is required for kind:'inline'. Pass it as a top-level argument " +
               "alongside `manifest` (not inside it).",
       );
     }
-    const materialized = materializeInlineManifest(manifest);
+    const materialized = materializeInlineManifest(manifest, opts.childRun ?? false);
     if (!materialized.manifest) {
       return refuseArguments("invalid_argument", materialized.error, ["manifest"]);
     }
-    launchPath = "/api/runs/inline";
-    launchBody = { manifest: materialized.manifest, prompt };
-    if (inputArg.input) launchBody.input = inputArg.input;
-    // Fan-in by reference: entries forwarded verbatim; the route resolves each
-    // URI through the file ACL and declares the reserved input field itself.
-    // One spelling reaches the wire because `unknownArgumentsError` accepts
-    // only one — nothing is canonicalized here.
-    if (contextFiles) launchBody.context_files = contextFiles;
-    if (opts.inlineRunModel) {
-      launchBody.modelId = opts.inlineRunModel.modelId;
-      if (opts.inlineRunModel.generation) launchBody.generation = opts.inlineRunModel.generation;
-    }
-  } else {
-    return refuseUnusable(args, ["kind"], "`kind` must be 'agent' or 'inline'.");
+    return {
+      ok: true,
+      request: {
+        kind,
+        manifest: materialized.manifest,
+        prompt,
+        ...(contextFiles ? { contextFiles } : {}),
+        ...shared,
+      },
+    };
   }
+  return refuseUnusable(args, ["kind"], "`kind` must be 'agent' or 'inline'.");
+}
 
-  // Both run bodies carry the same field, so one forward covers both kinds.
-  if (connectionOverrides.overrides) {
-    launchBody = { ...launchBody, connection_overrides: connectionOverrides.overrides };
+function launchCall(
+  request: StartRunRequest,
+  inlineRunModel: InlineRunModel | undefined,
+): { path: string; body: Record<string, unknown> } {
+  const { input, connectionOverrides } = request;
+  const shared = {
+    ...(input ? { input } : {}),
+    ...(connectionOverrides ? { connection_overrides: connectionOverrides } : {}),
+  };
+  if (request.kind === "agent") {
+    const { packageId, version } = request;
+    const query = version ? `?${new URLSearchParams({ version })}` : "";
+    return { path: `/api/agents/${encodePackageIdPath(packageId)}/run${query}`, body: shared };
   }
+  const { manifest, prompt, contextFiles } = request;
+  return {
+    path: "/api/runs/inline",
+    body: {
+      manifest,
+      prompt,
+      ...shared,
+      // Forwarded verbatim: the route resolves each URI through the file ACL.
+      ...(contextFiles ? { context_files: contextFiles } : {}),
+      ...(inlineRunModel ? { modelId: inlineRunModel.modelId } : {}),
+      ...(inlineRunModel?.generation ? { generation: inlineRunModel.generation } : {}),
+    },
+  };
+}
 
-  const launchRes = await opts.fetch(apiUrl(opts.origin, launchPath), {
+export async function launchStartRun(
+  rawArgs: unknown,
+  opts: StartRunClientOptions,
+): Promise<StartRunLaunchResult | StartRunFailureResult> {
+  const startedAtMs = performance.now();
+  const signal = opts.signal;
+  throwIfAborted(signal);
+
+  const shaped = shapeStartRun(rawArgs);
+  if (!shaped.ok) return shaped;
+  const { path, body } = launchCall(shaped.request, opts.inlineRunModel);
+  // Launch-only: `waitForStartRunCompletion` polls with `opts.headers`, so the
+  // opt-in cannot leak onto a request that has no 409 to enrich.
+  const headers = jsonHeaders(opts.headers);
+  if (opts.connectOffers) headers.set(RUN_CONNECT_OFFERS_HEADER, "1");
+
+  const launchRes = await opts.fetch(apiUrl(opts.origin, path), {
     method: "POST",
     headers,
-    body: launchBody ? JSON.stringify(launchBody) : undefined,
+    body: Object.keys(body).length > 0 ? JSON.stringify(body) : undefined,
     signal,
   });
   const launched = await readJsonResponse(launchRes);
@@ -808,13 +857,13 @@ export async function launchRunAndWait(
   };
 }
 
-export async function waitForRunAndWaitCompletion(
-  launch: RunAndWaitLaunch,
-  opts: RunAndWaitClientOptions,
-): Promise<RunAndWaitStep> {
+export async function waitForStartRunCompletion(
+  launch: StartRunLaunch,
+  opts: StartRunClientOptions,
+): Promise<StartRunStep> {
   const signal = opts.signal;
-  const maxMs = opts.maxMs ?? RUN_AND_WAIT_MAX_MS;
-  const backoffMs = opts.backoffMs ?? RUN_AND_WAIT_BACKOFF_MS;
+  const maxMs = opts.maxMs ?? START_RUN_MAX_MS;
+  const backoffMs = opts.backoffMs ?? START_RUN_BACKOFF_MS;
   const deadline = launch.startedAtMs + maxMs;
   let lastRun: Record<string, unknown> | undefined;
 
@@ -847,9 +896,9 @@ export async function waitForRunAndWaitCompletion(
 
     const runRecord = asRecordOrUndefined(run);
     lastRun = runRecord;
-    if (isRunAndWaitTerminalStatus(runRecord?.status)) {
+    if (isStartRunTerminalStatus(runRecord?.status)) {
       return {
-        payload: withLaunchWarnings(projectRunAndWaitPayload(runRecord, true), launch.launchRecord),
+        payload: withLaunchWarnings(projectStartRunPayload(runRecord, true), launch.launchRecord),
       };
     }
 
@@ -862,7 +911,7 @@ export async function waitForRunAndWaitCompletion(
   return {
     payload: withLaunchWarnings(
       {
-        ...projectRunAndWaitPayload(lastRun, false),
+        ...projectStartRunPayload(lastRun, false),
         id: launch.runId,
         packageId: asString(lastRun?.packageId) ?? asString(launch.launchRecord.packageId) ?? null,
         status: asString(lastRun?.status) ?? asString(launch.launchRecord.status) ?? null,
@@ -872,17 +921,17 @@ export async function waitForRunAndWaitCompletion(
   };
 }
 
-export async function* runAndWaitSteps(
+export async function* startRunSteps(
   rawArgs: unknown,
-  opts: RunAndWaitClientOptions,
-): AsyncGenerator<RunAndWaitStep> {
-  const launch = await launchRunAndWait(rawArgs, opts);
+  opts: StartRunClientOptions,
+): AsyncGenerator<StartRunStep> {
+  const launch = await launchStartRun(rawArgs, opts);
   if (!launch.ok) {
     yield launch.step;
     return;
   }
   yield { payload: launch.launch.preliminary };
-  yield await waitForRunAndWaitCompletion(launch.launch, opts);
+  yield await waitForStartRunCompletion(launch.launch, opts);
 }
 
 /**
@@ -899,7 +948,7 @@ const RUN_PRODUCED_FILES_PAGE_LIMIT = 100;
  *
  * A builder rather than a literal because two independent callers issue the
  * exact same request and must keep issuing the SAME one: {@link fetchRunFiles}
- * below (the `run_and_wait` tool result the model reads) and the chat module's
+ * below (the `start_run` tool result the model reads) and the chat module's
  * run block (`module-chat/src/ui/use-run-status.ts`), which reads its file
  * chips from this list once the run goes terminal. Two hand-built copies of the query string is how one of them
  * quietly starts reading a different set than the other.
@@ -925,15 +974,15 @@ export function runProducedFilesPath(runId: string): string {
  */
 export async function fetchRunFiles(
   runId: string,
-  opts: RunAndWaitClientOptions,
-): Promise<RunAndWaitFile[]> {
+  opts: StartRunClientOptions,
+): Promise<StartRunFile[]> {
   try {
     const url = apiUrl(opts.origin, runProducedFilesPath(runId));
     const res = await opts.fetch(url, { method: "GET", headers: new Headers(opts.headers) });
     if (!res.ok) return [];
     const data = asRecordOrUndefined(await readJsonResponse(res))?.data;
     if (!Array.isArray(data)) return [];
-    const out: RunAndWaitFile[] = [];
+    const out: StartRunFile[] = [];
     for (const raw of data) {
       const r = asRecordOrUndefined(raw);
       if (!r || !isFileProducedByRun(r, runId)) continue;
@@ -959,23 +1008,23 @@ export async function fetchRunFiles(
  * The ONE enrichment of a terminal (`done:true`) step: an oversized `result` truncated and the
  * run's published `files` added, so the model can chain them into a follow-up run.
  */
-export async function enrichTerminalRunAndWaitStep(
-  step: RunAndWaitStep,
-  opts: RunAndWaitClientOptions,
-): Promise<{ step: RunAndWaitStep; files: RunAndWaitFile[] }> {
+export async function enrichTerminalStartRunStep(
+  step: StartRunStep,
+  opts: StartRunClientOptions,
+): Promise<{ step: StartRunStep; files: StartRunFile[] }> {
   const runId = asString(step.payload.id);
   if (step.payload.done !== true || !runId) return { step, files: [] };
   const files = await fetchRunFiles(runId, opts);
-  const payload = truncateRunAndWaitPayload(step.payload);
+  const payload = truncateStartRunPayload(step.payload);
   return { step: { ...step, payload: files.length > 0 ? { ...payload, files } : payload }, files };
 }
 
-/** {@link runAndWaitSteps} with {@link enrichTerminalRunAndWaitStep} applied. */
-export async function* runAndWaitStepsWithFiles(
+/** {@link startRunSteps} with {@link enrichTerminalStartRunStep} applied. */
+export async function* startRunStepsWithFiles(
   rawArgs: unknown,
-  opts: RunAndWaitClientOptions,
-): AsyncGenerator<RunAndWaitStep> {
-  for await (const step of runAndWaitSteps(rawArgs, opts)) {
-    yield (await enrichTerminalRunAndWaitStep(step, opts)).step;
+  opts: StartRunClientOptions,
+): AsyncGenerator<StartRunStep> {
+  for await (const step of startRunSteps(rawArgs, opts)) {
+    yield (await enrichTerminalStartRunStep(step, opts)).step;
   }
 }

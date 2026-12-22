@@ -200,7 +200,7 @@ describe("transcriptBlocks", () => {
       assistant("2", [
         { type: "reasoning", content: "Plan" },
         { type: "tool_call", id: "a", name: "search", arguments: {}, lookup: true },
-        { type: "tool_call", id: "b", name: "run_and_wait", arguments: {} },
+        { type: "tool_call", id: "b", name: "start_run", arguments: {} },
         { type: "tool_call", id: "c", name: "write", arguments: {} },
       ]),
       response("3", "a"),
@@ -409,6 +409,38 @@ describe("filters, search, counts, text", () => {
       warnings: 1,
       errors: 2,
     });
+  });
+
+  it("says which child runs ended, and how", () => {
+    const ended = step("1", "child_run_ended", "info", {
+      message: "A child run you launched…",
+      runs: [
+        { id: "run_a", packageId: "@acme/summary", status: "success" },
+        { id: "run_b", packageId: null, status: "failed" },
+        { id: "run_c", packageId: "@inline/r-1", name: "Aides 2026", status: "success" },
+      ],
+      living: 0,
+    });
+    expect(stepText(ended as StepItem["step"], t)).toEqual({
+      label:
+        "@acme/summary · run.status.success, run_b · run.status.failed, Aides 2026 · run.status.success",
+    });
+  });
+
+  it("says which runs woke a conversation, a `reprompt` with no such reason staying one", () => {
+    const woken = step("1", "reprompt", "info", {
+      text: "A run you launched ended…",
+      reason: "runs_ended",
+      runs: [{ id: "run_a", packageId: "@acme/summary", status: "success" }],
+    });
+    expect(stepText(woken as StepItem["step"], t)).toEqual({
+      label: "@acme/summary · run.status.success",
+    });
+    const reprompt = step("2", "reprompt", "info", {
+      text: "Final step.",
+      reason: "tool_step_budget",
+    });
+    expect(stepText(reprompt as StepItem["step"], t).label).toBe("transcript.step.reprompt");
   });
 
   it("says a step as the run stored it", () => {

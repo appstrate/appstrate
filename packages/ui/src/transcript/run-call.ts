@@ -2,7 +2,7 @@
 
 /**
  * A tool call that launched a run, read off the call, the platform's record of the launch and the
- * call's response: pure. A call launching a run by its name and arguments (`run_and_wait`,
+ * call's response: pure. A call launching a run by its name and arguments (`start_run`,
  * `invoke_operation` of `runAgent` / `runInline`) is a run from its first chunk; any call the platform recorded launching one
  * (`ToolCallItem.launched`, a `run_launched` step) is one too. A call that only reads a run is an
  * ordinary call. The renderer draws such a call as that run (`nested-run.tsx`).
@@ -20,11 +20,11 @@ const TERMINAL: ReadonlySet<string> = new Set(terminalRunStatusValues);
 /**
  * The call launches a run, known from its name and arguments before any response. Only the
  * platform's own tools, which carry no namespace: an integration's tool is `<ns>__<tool>`, and a
- * third party's `x__run_and_wait` is none of ours (the platform's record of a launch,
+ * third party's `x__start_run` is none of ours (the platform's record of a launch,
  * `ToolCallItem.launched`, covers a launch reached any other way).
  */
 export function isRunLaunchCall(name: string, args: unknown): boolean {
-  if (name === "run_and_wait") return true;
+  if (name === "start_run") return true;
   if (name !== "invoke_operation") return false;
   const operation = asRecordOrNull(args)?.operation_id;
   return typeof operation === "string" && RUN_LAUNCH_OPERATIONS.has(operation);
@@ -32,7 +32,7 @@ export function isRunLaunchCall(name: string, args: unknown): boolean {
 
 /**
  * The run resource a response carries: the invoke envelope's `body`, else the response itself
- * (`run_and_wait`). Only a `run_`-prefixed id names a run.
+ * (`start_run`). Only a `run_`-prefixed id names a run.
  */
 function runResource(response: unknown): Record<string, unknown> | null {
   const unwrapped = asRecordOrNull(unwrapMcpResult(response));
@@ -63,15 +63,17 @@ export interface RunCall {
 
 /**
  * The run `item` launched, or `null` for a call that launched none. The response, once there, is
- * what the call says of its run; before it, the platform's record of the launch names the run.
+ * what the call says of its run; before it, the platform's record of the launch names the run. An
+ * end the transcript told later (`ToolCallItem.runEnded`) outlives a launch's stored `pending`.
  */
 export function runCallOf(item: ToolCallItem): RunCall | null {
   const launch = isRunLaunchCall(item.name, item.arguments);
-  const { response, launched } = item;
+  const { response, launched, runEnded } = item;
   if (!launch && !launched) return null;
-  // A run resource names the run of a launch only: a read returning one is not that run.
-  const resource = launch && response && !response.is_error ? runResource(response.response) : null;
-  const runId = (typeof resource?.id === "string" ? resource.id : null) ?? launched?.runId ?? null;
+  // An error response may carry the run, failed. A response naming another run is not this one's.
+  const named = response ? runResource(response.response) : null;
+  const resource = launched && named?.id !== launched.runId ? null : named;
+  const runId = launched?.runId ?? (typeof resource?.id === "string" ? resource.id : null);
   if (!runId) {
     if (!response) return { runId: null, launchFailed: false };
     return item.state !== "success" ? { runId: null, launchFailed: true } : null;
@@ -80,20 +82,18 @@ export function runCallOf(item: ToolCallItem): RunCall | null {
     // Only the launch's record names the run yet.
     return {
       runId,
+      ...(runEnded ? { status: runEnded } : {}),
       spaceId: launched?.spaceId,
       packageId: launched?.packageId,
       launchFailed: false,
     };
   }
-  const fromResource = resource?.id === runId;
-  const status = fromResource && typeof resource.status === "string" ? resource.status : undefined;
+  const status = runEnded ?? (typeof resource?.status === "string" ? resource.status : undefined);
   const spaceId =
     response.acted_space_ids?.[response.acted_space_ids.length - 1] ??
-    (fromResource && typeof resource.spaceId === "string" ? resource.spaceId : launched?.spaceId);
+    (typeof resource?.spaceId === "string" ? resource.spaceId : launched?.spaceId);
   const packageId =
-    fromResource && typeof resource.packageId === "string"
-      ? resource.packageId
-      : launched?.packageId;
+    typeof resource?.packageId === "string" ? resource.packageId : launched?.packageId;
   return {
     runId,
     ...(status ? { status } : {}),
@@ -143,7 +143,7 @@ function nonEmpty(value: unknown): string | undefined {
 
 /**
  * The run a launch names, from its arguments: the agent's `@scope/name` (`invoke_operation`'s
- * `path_params`, `run_and_wait`'s `scope` / `name`), an inline run's manifest name; `undefined`
+ * `path_params`, `start_run`'s `scope` / `name`), an inline run's manifest name; `undefined`
  * when they name neither.
  */
 export function runCallLabel(args: unknown): string | undefined {

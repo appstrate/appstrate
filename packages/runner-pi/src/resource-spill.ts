@@ -61,6 +61,8 @@ export interface ResourceSpillOptions {
    * directory of this machine it stands for.
    */
   workspace: string | WorkspacePort;
+  /** Prefix of `resources/`: the run's placement root (`placeRunFiles`). */
+  root?: string;
   /** Tool call id — namespaces the spilled filename to avoid cross-call collisions. */
   toolCallId: string;
   /** Telemetry sink — emits `resource.spilled` per materialised file. Omitted: no event. */
@@ -68,11 +70,8 @@ export interface ResourceSpillOptions {
   /** Run id stamped on the emitted event. */
   runId: string;
   /**
-   * Fetcher for `resource_link` blocks (URI-only, bytes live in the sidecar
-   * blob store — e.g. `{ns}__api_call` spilling a response > 32 KB). When
-   * provided, each link is resolved via MCP `resources/read` and spilled to a
-   * file just like an embedded resource, so the agent can grep / head / tail /
-   * read-with-offset it instead of receiving an unreadable `appstrate://` URI.
+   * Reads the bytes behind a `resource_link` block, spilled like an embedded
+   * resource. A link it rejects stays a link.
    */
   readResource: (uri: string) => Promise<{
     contents: Array<{ uri: string; mimeType?: string; text?: string; blob?: string }>;
@@ -235,7 +234,7 @@ async function writeAndPointer(
 
 /**
  * Reserve the workspace-relative path of a spilled file,
- * `resources/<toolCallId>-<base>`. Every block of a call gets its own path:
+ * `<root>resources/<toolCallId>-<base>`. Every block of a call gets its own path:
  * a name already handed out in this call (an image's `image-0.png` against a
  * resource's URI basename, two URIs with the same tail, a post-sniff rename)
  * becomes `<stem>-2.<ext>`, `-3`, … so no spilled file overwrites another.
@@ -243,7 +242,7 @@ async function writeAndPointer(
  * case-insensitive FS (macOS); names are ASCII-sanitised, so lowercasing is enough.
  */
 function spillRel(base: string, ctx: SpillContext): string {
-  const prefix = `${SPILL_DIR}/${sanitizeSegment(ctx.toolCallId)}-`;
+  const prefix = `${ctx.root ?? ""}${SPILL_DIR}/${sanitizeSegment(ctx.toolCallId)}-`;
   const ext = /\.[A-Za-z0-9]{1,8}$/.exec(base)?.[0] ?? "";
   const stem = base.slice(0, base.length - ext.length);
   let rel = `${prefix}${base}`;
@@ -351,9 +350,8 @@ function decodeUriComponentSafe(s: string): string {
 /**
  * Append a mime-derived extension when the basename has none, so the agent's
  * `jq` / `grep` / editor tooling recognises the file type. Blob URIs like
- * `appstrate://tool-output/{runId}/{ulid}` have an extensionless ULID
- * tail, so without this an `application/json` response would land as a bare
- * `<ulid>` file.
+ * `appstrate://tool-output/{ownerId}/{uuid}` have no extension, so without
+ * this an `application/json` response would land as a bare `<uuid>` file.
  */
 function ensureExtension(name: string, mimeType?: string): string {
   if (/\.[A-Za-z0-9]{1,8}$/.test(name)) return name;

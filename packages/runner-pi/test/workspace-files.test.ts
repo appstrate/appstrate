@@ -80,7 +80,7 @@ function recordingPublish(): PublishFileBytes & {
 }
 
 describe("placeRunFiles", () => {
-  it("places the bundle's members where the local materialiser does, and the input files under files/", async () => {
+  it("places the bundle's skills where the local materialiser does, no integration, and the input files under files/", async () => {
     const bundle = runBundle();
     const port = memoryWorkspace();
     await placeRunFiles(port, {
@@ -98,8 +98,7 @@ describe("placeRunFiles", () => {
     }
     expect(port.text(".pi/skills/@acme/writer/SKILL.md")).toContain("name: writer");
     expect(port.text(".pi/skills/@acme/writer/refs/style.md")).toBe("style");
-    expect(port.text(".pi/integrations/@acme/gmail/INTEGRATION.md")).toBe("# Gmail");
-    expect(port.files.has(".pi/integrations/@acme/gmail/server/index.js")).toBe(false);
+    expect([...port.files.keys()].some((p) => p.startsWith(".pi/integrations/"))).toBe(false);
     expect(port.text("files/report.pdf")).toBe("pdf");
   });
 
@@ -118,6 +117,21 @@ describe("placeRunFiles", () => {
     ).rejects.toThrow("Refusing unsafe file name");
     expect(opened).toBe(false);
     expect([...port.files.keys()]).toEqual([]);
+  });
+
+  it("places everything under the run's root when it has one, in the same layout", async () => {
+    const port = memoryWorkspace();
+    await placeRunFiles(port, {
+      bundle: runBundle(),
+      inputs: [{ workspaceName: "report.pdf", open: async () => new TextEncoder().encode("pdf") }],
+      root: ".runs/run_a/",
+    });
+    expect([...port.files.keys()].sort()).toEqual([
+      ".runs/run_a/.pi/skills/@acme/writer/SKILL.md",
+      ".runs/run_a/.pi/skills/@acme/writer/refs/style.md",
+      ".runs/run_a/files/report.pdf",
+    ]);
+    expect(inputFilePath("report.pdf", ".runs/run_a/")).toBe(".runs/run_a/files/report.pdf");
   });
 
   it("names an input file by one plain segment only", () => {
@@ -249,6 +263,46 @@ describe("sweepOutputs through a port", () => {
     expect(result.skipped).toContainEqual({ name: "report.md", reason: "already_published" });
     expect(result.published.map((p) => p.name)).toEqual(["other.md"]);
     expect(publish.received.map((r) => r.name)).toEqual(["Final report.md", "other.md"]);
+  });
+
+  it("does not publish again what a run sharing the workspace published, unless its bytes changed, nor count it", async () => {
+    const port = memoryWorkspace({
+      "outputs/kept.md": "kept",
+      "outputs/edited.md": "v1",
+      "outputs/mine.md": "mine",
+    });
+    const publish = recordingPublish();
+    const sharers = { keys: new Set<string>(), sources: new Map<string, string>() };
+    const sharer = createPortFileUploader({
+      port,
+      publish,
+      publishedKeys: sharers.keys,
+      publishedSourceHashes: sharers.sources,
+      maxFileBytes: 1024,
+    });
+    await sharer("outputs/kept.md", "Renamed.md");
+    await sharer("outputs/edited.md");
+    await port.write("outputs/edited.md", new TextEncoder().encode("v2"));
+
+    const publishedKeys = new Set<string>();
+    const publishedSourceHashes = new Map<string, string>();
+    const result = await sweepOutputs(portOutputsSource(port, { maxFileBytes: 1024 }), {
+      uploader: createPortFileUploader({
+        port,
+        publish,
+        publishedKeys,
+        publishedSourceHashes,
+        maxFileBytes: 1024,
+      }),
+      publishedKeys,
+      publishedSourceHashes,
+      sharers,
+      maxFileBytes: 1024,
+      maxFiles: 2,
+      emit: () => {},
+    });
+    expect(result.published.map((p) => p.name).sort()).toEqual(["edited.md", "mine.md"]);
+    expect(result.skipped).toEqual([{ name: "kept.md", reason: "already_published" }]);
   });
 
   it("publishes a file again once its bytes changed after publish_file", async () => {

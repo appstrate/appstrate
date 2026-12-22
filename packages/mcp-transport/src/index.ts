@@ -55,7 +55,6 @@ export type {
   Progress,
   Prompt,
   ReadResourceResult,
-  Resource,
   Tool,
   ToolAnnotations,
 } from "@modelcontextprotocol/server";

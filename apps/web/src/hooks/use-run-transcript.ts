@@ -111,9 +111,12 @@ export function useCallAction({
 
 /**
  * Where the runs a transcript names are read, a run in `spaceId` (the transcript's own space) by
- * default, and their pages; `null` outside an organization.
+ * default, their pages, and how they ended when known (`endedRuns`); `null` outside an organization.
  */
-export function useNestedRunHost(spaceId: string | null | undefined): NestedRunHost | null {
+export function useNestedRunHost(
+  spaceId: string | null | undefined,
+  endedRuns: NestedRunHost["endedRuns"],
+): NestedRunHost | null {
   const orgId = useCurrentOrgId();
   const viewAs = useViewAsHeader();
   const linkInSpace = useReachableSpaceLink();
@@ -127,11 +130,12 @@ export function useNestedRunHost(spaceId: string | null | undefined): NestedRunH
             viewAs,
             readPage: readRunTranscriptPage,
             onStreamRejected: endPreviewIfRefused,
+            endedRuns,
             runHref: ({ runId, spaceId: runSpace, packageId }) =>
               (packageId && linkInSpace(studio(runRest(packageId, runId)), runSpace)) || undefined,
           }
         : null,
-    [orgId, spaceId, viewAs, linkInSpace, studio],
+    [orgId, spaceId, viewAs, endedRuns, linkInSpace, studio],
   );
 }
 

@@ -1710,9 +1710,8 @@ describe("POST /api/runs/:id/events/finalize — complete result persistence", (
     );
     expect((await postEvent(runId, ev)).status).toBe(200);
 
-    // Mirror `finalizeStalledRun` (run-watchdog.ts): the platform
-    // synthesises a bare failed RunResult with NO usage reconstruction —
-    // finalizeRun itself must fall back to the metric snapshot.
+    // A bare failed RunResult, with NO usage reconstruction: finalizeRun
+    // itself must fall back to the metric snapshot.
     const run = await getRunSinkContext(runId);
     expect(run).not.toBeNull();
     const result: TerminalRunResult = { ...emptyRunResult(), status: "failed" };

@@ -99,10 +99,9 @@ async function relayingSidecar(
   relay: {
     endpoint?: McpHandler;
     era?: "modern" | "legacy";
-    allowedTools?: string[];
   } = {},
 ) {
-  const { endpoint = upstreamEndpoint, era = "modern", allowedTools } = relay;
+  const { endpoint = upstreamEndpoint, era = "modern" } = relay;
   const upstream = await createMcpHttpClient("http://upstream.test/mcp", {
     fetch: handlerFetch(endpoint),
   });
@@ -127,7 +126,6 @@ async function relayingSidecar(
     integrationId: "@test/github",
     namespace: "gh",
     client: upstream,
-    ...(allowedTools ? { allowedTools } : {}),
   });
   const app = createTestApp({
     config: { platformApiUrl: "http://mock:3000", runToken: "tok" },
@@ -295,12 +293,8 @@ describe("sidecar /mcp — a relayed definition the run cannot serve", () => {
   ] as const) {
     const endpoint = listingAlso(upstream, invalid);
 
-    it(`${era} upstream: serves the other tools, and reports each selected invalid one and logs what is wrong`, async () => {
-      const sidecar = await relayingSidecar({
-        endpoint,
-        era,
-        allowedTools: [...UPSTREAM_NAMES, ...invalid.map((tool) => tool.name)],
-      });
+    it(`${era} upstream: serves the other tools, reports each invalid one and logs what is wrong`, async () => {
+      const sidecar = await relayingSidecar({ endpoint, era });
       try {
         expect(sidecar.registration.listed.map((tool) => tool.name)).toEqual(UPSTREAM_NAMES);
         const details: Record<string, RegExp> = {
@@ -319,7 +313,7 @@ describe("sidecar /mcp — a relayed definition the run cannot serve", () => {
           numeric_dialect: /^inputSchema\.\$schema: /,
         };
         const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
-        expect(sidecar.registration.unavailable.toSorted(byName)).toEqual(
+        expect(sidecar.registration.refused.toSorted(byName)).toEqual(
           invalid.toSorted(byName).map(({ name }) => ({ name, reason: "invalid_definition" })),
         );
         expect(sidecar.rejected.toSorted(byName)).toEqual(
@@ -328,28 +322,6 @@ describe("sidecar /mcp — a relayed definition the run cannot serve", () => {
             reason: "invalid_definition",
             detail: expect.stringMatching(details[name]!),
           })),
-        );
-      } finally {
-        await sidecar.close();
-      }
-    });
-
-    it(`${era} upstream: names no invalid tool the agent did not select`, async () => {
-      const sidecar = await relayingSidecar({ endpoint, era, allowedTools: UPSTREAM_NAMES });
-      try {
-        expect(sidecar.registration.unavailable).toEqual([]);
-        expect(sidecar.rejected).toEqual([]);
-      } finally {
-        await sidecar.close();
-      }
-    });
-
-    it(`${era} upstream: under "*", logs each invalid tool as rejected, not as a loss`, async () => {
-      const sidecar = await relayingSidecar({ endpoint, era });
-      try {
-        expect(sidecar.registration.unavailable).toEqual([]);
-        expect(sidecar.rejected.map(({ name, reason }) => [name, reason]).sort()).toEqual(
-          invalid.map(({ name }) => [name, "invalid_definition"]).sort(),
         );
       } finally {
         await sidecar.close();

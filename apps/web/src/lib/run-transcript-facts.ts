@@ -2,7 +2,7 @@
 
 /**
  * What a run's page reads off its transcript besides the Journal: the per-turn usage table, the
- * structured output it recorded. Pure.
+ * structured output it recorded, the runs it launched. Pure.
  */
 
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
@@ -61,4 +61,9 @@ export function transcriptOutput(
     if (output) return output;
   }
   return null;
+}
+
+/** How many runs the run launched: the platform records each launch as it creates the run. */
+export function launchedRunCount(entries: readonly PublicTranscriptEntry[]): number {
+  return entries.filter((entry) => entry.kind === "step" && entry.type === "run_launched").length;
 }

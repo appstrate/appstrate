@@ -22,6 +22,7 @@
  * The HTTP half lives in `routes/runs-events.ts`.
  */
 
+import { cancelLivingChildren } from "./run-tree.ts";
 import { describeModelFailure } from "@appstrate/core/model-error";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
@@ -703,6 +704,8 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
     ...(Object.keys(broadcastExtra).length > 0 ? { extra: broadcastExtra } : {}),
   };
   void emitEvent("onRunStatusChange", broadcastParams);
+  // 7b. The run's end cancels the children it launched with `start_run` (`run-tree.ts`).
+  void cancelLivingChildren(run, status);
 
   // 8. Drop whatever the gap drain in step 1 could not commit. The sink is
   //    closed, so no drain will ever look at this buffer again and its entries
@@ -722,19 +725,10 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
 /**
  * Re-enter {@link finalizeRun} with a terminal `RunResult` synthesised by
  * the platform — the canonical entry point for any code path that needs to
- * close out a run without going through the runner-posted finalize.
- *
- * Three callers funnel through here today:
- *
- *   - `POST /api/runs/:id/cancel` — user-triggered cancellation. A cancel
- *     route writing `status='cancelled'` directly would skip the terminal
- *     ledger barrier + `onRunStatusChange` broadcast: metering subscribers
- *     would observe zero charge for a cancelled run that burned LLM tokens.
- *   - `listOrphanRunIds` + boot loop — runs that were `running` when the
- *     server crashed are finalised here so billing/observability hooks see
- *     the exact same lifecycle as a clean termination.
- *   - `executeAgentInBackground` synthesised termination — a loop that
- *     threw or timed out before it finalized its run.
+ * close out a run without going through the runner-posted finalize. A caller
+ * writing the terminal status itself would skip the terminal ledger barrier
+ * and the `onRunStatusChange` broadcast: metering subscribers would observe
+ * zero charge for a run that burned LLM tokens.
  *
  * Idempotent by design: the CAS on `sink_closed_at IS NULL` inside
  * `finalizeRun` makes this a no-op when the runner has already finalized —
@@ -762,16 +756,14 @@ export async function synthesiseFinalize(
   if (terminal.error) result.error = terminal.error;
   if (terminal.durationMs !== undefined) result.durationMs = terminal.durationMs;
 
-  // The synthesis path carries no `result.usage` from the runner (it
-  // never finalized). Reconstruct the terminal usage
-  // from the `runs.tokenUsage` column the `appstrate.metric` side-channel wrote
-  // during the run so the zero-token liveness heuristic in `finalizeRun` sees
-  // the tokens that were actually consumed — otherwise a synthesised `success`
-  // for a run that DID reach the LLM is wrongly flipped to `failed`. (For
-  // non-success terminals, `finalizeRun` performs the same reconstruction
-  // itself; doing it here too keeps the synthesised RunResult self-consistent.)
-  const lastKnownUsage = await readLastKnownUsage(runId);
-  if (lastKnownUsage) result.usage = lastKnownUsage;
+  // The runner never posted its usage. A synthesised `success` carries the last one the
+  // `appstrate.metric` events recorded, or the zero-token liveness heuristic of `finalizeRun`
+  // flips a run that did reach the model to `failed`. Any other terminal carries none:
+  // `finalizeRun` then keeps the row's own, a metric event it drains meanwhile included.
+  if (terminal.status === "success") {
+    const lastKnownUsage = await readLastKnownUsage(runId);
+    if (lastKnownUsage) result.usage = lastKnownUsage;
+  }
 
   await applyRecoveredOutput(run, result);
 
@@ -781,8 +773,7 @@ export async function synthesiseFinalize(
 /**
  * Attach the structured deliverable the agent already emitted to a terminal
  * `RunResult` the PLATFORM synthesised — every path where the runner never
- * posted its own finalize ({@link synthesiseFinalize}'s callers, plus the
- * stall watchdog, which builds its own `emptyRunResult()`).
+ * posted its own finalize.
  *
  * WHY: the `output` tool's payload is persisted at emit time as an `output`
  * step of the run's transcript, but `runs.result` is written only at finalize, from the RunResult the
@@ -802,9 +793,7 @@ export async function synthesiseFinalize(
  * returned untouched (and costs no DB round-trip). A runner-supplied output
  * is the authoritative statement of what the run produced — including a
  * deliberate re-emission ordering this helper's "last row" cannot see — and
- * recovery never second-guesses it. Both call sites pass an
- * `emptyRunResult()` today; the guard is what keeps that from being a
- * precondition a third caller can silently violate.
+ * recovery never second-guesses it.
  *
  * LAST STEP WINS: `output` has replace-on-emit semantics, so the last `output`
  * step is the payload the agent last meant to deliver — see `readLastOutputStep`.

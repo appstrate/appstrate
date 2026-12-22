@@ -66,7 +66,6 @@ describe.skipIf(!RUN)("binary local integration in the real runner image", () =>
               server: { type: "binary", entry_point: "./bin/server" },
             },
             spawnEnv: {},
-            toolAllowlist: ["system_info"],
           },
         ],
         {

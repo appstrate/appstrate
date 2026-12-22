@@ -1,24 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * C3/D5 — a run that outlives the chat turn that launched it reports back.
- *
- * The audited session's `report.html` (22 846 bytes) was produced two minutes
- * AFTER the turn was killed by its deadline, and nothing in the conversation
- * ever mentioned it. Files are an exclusive container pair (run XOR chat
- * session), so the reconciliation is a NOTICE — a turn of its own, posted
- * through the single-writer persistence path of the conversation.
- *
- * What is asserted here:
- *   - the launching session (`runs.origin_chat_session_id`) is detached when
- *     its conversation is deleted;
- *   - the notice is posted exactly ONCE, even on a replayed terminal event;
- *   - nothing is posted while a turn is live on that session (that turn is the
- *     writer, and it is the one reporting the result), even one that starts
- *     while the notice is being written (external PostgreSQL only); the guard
- *     itself is `notice-single-writer.test.ts`;
- *   - nothing is posted for a run that produced no file, nor for a run that
- *     was never launched from a chat session.
+ * What a conversation is owed of the runs it launched, and the notices that tell it with no turn
+ * to answer them (`run-reconcile.ts`). The turn those ends wake is `run-wake.test.ts`; the write's
+ * guard is `notice-single-writer.test.ts`.
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
@@ -29,16 +14,23 @@ import { truncateAll } from "../../../apps/api/test/helpers/db.ts";
 import { createTestContext, type TestContext } from "../../../apps/api/test/helpers/auth.ts";
 import { seedPackage, seedRun } from "../../../apps/api/test/helpers/seed.ts";
 import { describeRequiresPostgres } from "../../../apps/api/test/helpers/tier.ts";
-import { reconcileChatRun as reconcile } from "../src/run-reconcile.ts";
+import { owedConversations, owedRuns, postOwedNotices } from "../src/run-reconcile.ts";
 import { runNoticeModelText, type RunNotice } from "../src/run-notice.ts";
 import { parseTurnEnd } from "../src/ui/turn-end.ts";
-import { runNoticeTurnId } from "../src/persistence.ts";
+import { runNoticeTurnId, storeTurnEntry } from "../src/persistence.ts";
+import { drainTurns } from "../src/inflight.ts";
+import { runPiChat } from "../src/pi-chat/engine.ts";
+import type { ChatPlatformDeps } from "../src/platform-services.ts";
+import { modelsResponse, useChatHarness, userText } from "./chat-stream-harness.ts";
 import { transcriptService } from "./transcript-service.ts";
+import { modernMcpHandler } from "@appstrate/mcp-transport/testing";
+import { terminalRunStatusValues } from "@appstrate/core/run-status";
+import { readResponse } from "../../../apps/api/src/modules/mcp/tools.ts";
+import { getRunFull } from "../../../apps/api/src/services/state/runs.ts";
 
-const reconcileChatRun = (input: { runId: string; orgId: string }) =>
-  reconcile({ ...input, transcript: transcriptService });
+type RunRow = typeof runs.$inferInsert;
 
-describe("orphaned chat run reconciliation", () => {
+describe("runs owed to a conversation", () => {
   let ctx: TestContext;
   let packageId: string;
 
@@ -57,14 +49,20 @@ describe("orphaned chat run reconciliation", () => {
     return id;
   }
 
-  async function createRun(chatSessionId: string | null) {
+  const post = (sessionId: string, orgId = ctx.orgId) =>
+    postOwedNotices(transcriptService, { orgId, sessionId });
+
+  async function createRun(chatSessionId: string | null, overrides: Partial<RunRow> = {}) {
     const run = await seedRun({
       packageId,
       orgId: ctx.orgId,
       spaceId: ctx.defaultSpaceId,
       userId: ctx.user.id,
       status: "success",
-      ...(chatSessionId ? { originChatSessionId: chatSessionId } : {}),
+      completedAt: new Date(),
+      originChatSessionId: chatSessionId,
+      chatEndOwed: chatSessionId !== null,
+      ...overrides,
     });
     return run.id;
   }
@@ -130,7 +128,7 @@ describe("orphaned chat run reconciliation", () => {
     const runId = await createRun(sessionId);
     const fileId = await publishFile(runId, "report.html");
 
-    await expect(reconcileChatRun({ runId, orgId: ctx.orgId })).resolves.toBe(true);
+    expect(await post(sessionId)).toBe(1);
 
     expect(await notices(sessionId)).toEqual([
       {
@@ -165,48 +163,75 @@ describe("orphaned chat run reconciliation", () => {
     const runId = await createRun(sessionId);
     await publishFile(runId, "report.html");
 
-    await expect(reconcileChatRun({ runId, orgId: ctx.orgId })).resolves.toBe(true);
+    expect(await post(sessionId)).toBe(1);
     const before = await sessionRow(sessionId);
-    await expect(reconcileChatRun({ runId, orgId: ctx.orgId })).resolves.toBe(false);
-    await expect(reconcileChatRun({ runId, orgId: ctx.orgId })).resolves.toBe(false);
+    expect(await post(sessionId)).toBe(0);
+    expect(await post(sessionId)).toBe(0);
 
-    const rows = await notices(sessionId);
-    expect(rows).toHaveLength(1);
+    expect(await notices(sessionId)).toHaveLength(1);
     // …and the replay must not have touched the session either: `chat_sessions` is listed
     // `desc(updatedAt)`, so a replay would lift the conversation to the top with nothing new.
     const after = await sessionRow(sessionId);
     expect(after.updatedAt).toEqual(before.updatedAt);
   });
 
-  it("stays silent when the run produced nothing", async () => {
+  it("tells a run that produced no file", async () => {
     const sessionId = await createSession();
-    const runId = await createRun(sessionId);
+    const runId = await createRun(sessionId, { status: "failed" });
 
-    await expect(reconcileChatRun({ runId, orgId: ctx.orgId })).resolves.toBe(false);
+    expect(await post(sessionId)).toBe(1);
+    expect(await notices(sessionId)).toMatchObject([{ runId, status: "failed", files: [] }]);
+  });
+
+  it("owes nothing of a run still going, or that no conversation launched", async () => {
+    const sessionId = await createSession();
+    await createRun(sessionId, { status: "running", completedAt: null });
+    await createRun(null);
+    expect(await owedRuns({ orgId: ctx.orgId, sessionId })).toEqual([]);
+  });
+
+  it("owes nothing to another organization's query", async () => {
+    const sessionId = await createSession();
+    await createRun(sessionId);
+    expect(await post(sessionId, "00000000-0000-0000-0000-000000000000")).toBe(0);
     expect(await notices(sessionId)).toHaveLength(0);
   });
 
-  it("ignores a run that was never launched from a chat session", async () => {
-    const sessionId = await createSession();
-    const runId = await createRun(null);
-    await publishFile(runId, "report.html");
-
-    await expect(reconcileChatRun({ runId, orgId: ctx.orgId })).resolves.toBe(false);
-    expect(await notices(sessionId)).toHaveLength(0);
+  it("lists the conversation waiting longest first", async () => {
+    const ages = [120_000, 360_000, 240_000];
+    const sessions = await Promise.all(ages.map(createSession));
+    for (const [i, age] of ages.entries()) {
+      await createRun(sessions[i]!, { completedAt: new Date(Date.now() - age) });
+    }
+    // Its newest end does not count.
+    await createRun(sessions[1]!, { completedAt: new Date(Date.now() - 90_000) });
+    const listed = await owedConversations(new Date(Date.now() - 60_000));
+    expect(listed.map((conversation) => sessions.indexOf(conversation.sessionId))).toEqual([
+      1, 2, 0,
+    ]);
   });
 
-  it("ignores a run whose org does not match (cross-tenant id)", async () => {
-    const sessionId = await createSession();
-    const runId = await createRun(sessionId);
-    await publishFile(runId, "report.html");
-
-    await expect(
-      reconcileChatRun({ runId, orgId: "00000000-0000-0000-0000-000000000000" }),
-    ).resolves.toBe(false);
-    expect(await notices(sessionId)).toHaveLength(0);
+  it("lists the idle conversations owed a run that ended a while ago", async () => {
+    const [idle, busy, fresh] = [
+      await createSession(),
+      await createSession(),
+      await createSession(),
+    ];
+    const ago = new Date(Date.now() - 120_000);
+    await createRun(idle, { completedAt: ago });
+    await createRun(idle, { completedAt: ago });
+    await createRun(busy, { completedAt: ago });
+    await createRun(fresh);
+    await db
+      .update(chatSessions)
+      .set({ activeStreamId: "trn_live", updatedAt: new Date() })
+      .where(eq(chatSessions.id, busy));
+    expect(await owedConversations(new Date(Date.now() - 60_000))).toEqual([
+      { orgId: ctx.orgId, sessionId: idle },
+    ]);
   });
 
-  describeRequiresPostgres("persistNotice vs a turn starting in the gap", () => {
+  describeRequiresPostgres("persistNotices vs a turn starting in the gap", () => {
     /**
      * The interleaving itself, driven from a second connection.
      *
@@ -224,7 +249,7 @@ describe("orphaned chat run reconciliation", () => {
       const runId = await createRun(sessionId);
       await publishFile(runId, "report.html");
 
-      let pending: Promise<boolean> | undefined;
+      let pending: Promise<number> | undefined;
       await db.transaction(async (tx) => {
         await tx
           .select({ id: chatSessions.id })
@@ -233,7 +258,7 @@ describe("orphaned chat run reconciliation", () => {
           .limit(1)
           .for("update");
 
-        pending = reconcileChatRun({ runId, orgId: ctx.orgId });
+        pending = post(sessionId);
         // Swallow here so a rejection during the window is not an unhandled
         // rejection; the assertion below still sees it.
         void pending.catch(() => {});
@@ -247,7 +272,30 @@ describe("orphaned chat run reconciliation", () => {
           .where(eq(chatSessions.id, sessionId));
       });
 
-      expect(await pending).toBe(false);
+      expect(await pending).toBe(0);
+      expect(await notices(sessionId)).toHaveLength(0);
+    });
+
+    it("tells nothing a turn is telling meanwhile", async () => {
+      const sessionId = await createSession();
+      const runId = await createRun(sessionId);
+      const storing = Promise.withResolvers<void>();
+      const told = storeTurnEntry(
+        {
+          ...transcriptService,
+          append: async (...args) => {
+            storing.resolve();
+            await Bun.sleep(250);
+            return transcriptService.append(...args);
+          },
+        },
+        { orgId: ctx.orgId, sessionId, turnId: "trn_00000000000000000000000000000001" },
+        { kind: "step", type: "turn_end", level: "info", data: { finish_reason: "stop" } },
+        [runId],
+      );
+      await storing.promise;
+      expect(await post(sessionId)).toBe(0);
+      await told;
       expect(await notices(sessionId)).toHaveLength(0);
     });
 
@@ -257,7 +305,7 @@ describe("orphaned chat run reconciliation", () => {
       const runId = await createRun(sessionId);
       await publishFile(runId, "report.html");
 
-      let pending: Promise<boolean> | undefined;
+      let pending: Promise<number> | undefined;
       await db.transaction(async (tx) => {
         await tx
           .select({ id: chatSessions.id })
@@ -265,14 +313,267 @@ describe("orphaned chat run reconciliation", () => {
           .where(eq(chatSessions.id, sessionId))
           .limit(1)
           .for("update");
-        pending = reconcileChatRun({ runId, orgId: ctx.orgId });
+        pending = post(sessionId);
         void pending.catch(() => {});
         await Bun.sleep(250);
       });
 
-      expect(await pending).toBe(true);
+      expect(await pending).toBe(1);
       expect(await notices(sessionId)).toHaveLength(1);
     });
+  });
+});
+
+/**
+ * Whole turns: the route, the engine and its tools, over a scripted provider and platform. A run
+ * the turn left owed wakes the conversation when that turn ends, so what is asserted is whether a
+ * second turn told it.
+ */
+describe("a run an answer read ended", () => {
+  const SESSION = `chs_${"d".repeat(32)}`;
+  const h = useChatHarness();
+  const spaceName = { space: { id: "spc_x", name: "Team" } };
+
+  const launched = (overrides: Partial<RunRow> = {}) =>
+    seedRun({
+      packageId: null,
+      orgId: h.ctx.orgId,
+      spaceId: h.ctx.defaultSpaceId,
+      userId: h.ctx.user.id,
+      status: "running",
+      originChatSessionId: SESSION,
+      chatEndOwed: true,
+      ...overrides,
+    });
+  const end = (id: string, overrides: Partial<RunRow> = {}) =>
+    db
+      .update(runs)
+      .set({ status: "success", completedAt: new Date(), ...overrides })
+      .where(eq(runs.id, id));
+
+  /** The body `getRun` and `cancelRun` answer. */
+  const resource = async (runId: string) => {
+    const run = await getRunFull(
+      h.ctx.orgId,
+      [{ spaceId: h.ctx.defaultSpaceId, permissions: new Set() }],
+      runId,
+      null,
+      undefined,
+    );
+    expect(run).not.toBeNull();
+    return run!;
+  };
+
+  interface Call {
+    name: "invoke_operation" | "start_run";
+    arguments: Record<string, unknown>;
+  }
+  const invoke = (operation_id: string): Call => ({
+    name: "invoke_operation",
+    arguments: { operation_id, space_id: h.ctx.defaultSpaceId },
+  });
+  const start = (wait?: number): Call => ({
+    name: "start_run",
+    arguments: {
+      kind: "inline",
+      manifest: { display_name: "Demo" },
+      prompt: "Do it.",
+      space_id: h.ctx.defaultSpaceId,
+      ...(wait !== undefined && { wait }),
+    },
+  });
+
+  const sse = (delta: object, finish: string) =>
+    new Response(
+      [
+        { delta, finish_reason: null },
+        { delta: {}, finish_reason: finish },
+      ]
+        .map((choice) => ({
+          id: "c",
+          object: "chat.completion.chunk",
+          choices: [{ index: 0, ...choice }],
+        }))
+        .map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`)
+        .join("") + "data: [DONE]\n\n",
+      { headers: { "content-type": "text/event-stream" } },
+    );
+
+  /**
+   * Sends a message whose turn makes `call` then answers. `operation` is the REST answer behind
+   * `invoke_operation`; `beforeAnswer` runs once the call returned.
+   */
+  async function turn(
+    call: Call,
+    script: {
+      operation?: () => Promise<Response>;
+      beforeAnswer?: () => Promise<unknown>;
+      transcript?: ChatPlatformDeps["transcript"];
+    } = {},
+  ) {
+    const mcp = modernMcpHandler({
+      tools: (["invoke_operation", "start_run"] as const).map((name) => ({
+        descriptor: { name, description: name, inputSchema: { type: "object" as const } },
+        handler: async () => readResponse(await script.operation!(), spaceName),
+      })),
+    });
+    let requests = 0;
+    const dispatch = async (request: Request): Promise<Response> => {
+      const { pathname } = new URL(request.url);
+      if (pathname === "/api/models") return modelsResponse();
+      if (pathname.startsWith("/api/mcp/")) return mcp(request);
+      if (pathname.endsWith("/chat/completions")) {
+        requests += 1;
+        if (requests === 1) {
+          const { name, arguments: args } = call;
+          const fn = { name, arguments: JSON.stringify(args) };
+          return sse(
+            {
+              role: "assistant",
+              tool_calls: [{ index: 0, id: "call_1", type: "function", function: fn }],
+            },
+            "tool_calls",
+          );
+        }
+        if (requests === 2) await script.beforeAnswer?.();
+        return sse({ role: "assistant", content: "C'est fait." }, "stop");
+      }
+      if (pathname === "/api/runs/inline") {
+        const run = await launched({ originToolCallId: "call_1" });
+        return Response.json({ id: run.id, status: "pending" }, { status: 201 });
+      }
+      const id = /^\/api\/runs\/([^/]+)$/.exec(pathname)?.[1];
+      if (id) {
+        await end(id, { result: { output: 42 } });
+        return Response.json(await resource(id));
+      }
+      return Response.json({ object: "list", data: [], hasMore: false });
+    };
+    const res = await h.postChat(SESSION, undefined, runPiChat, {
+      dispatch,
+      permissions: new Set(["mcp:invoke", "agents:run", "agents:write", "runs:read"]),
+      ...(script.transcript && { transcript: script.transcript }),
+    });
+    expect(res.status, await res.clone().text()).toBe(202);
+    while ((await drainTurns(10_000)) > 0);
+    expect(requests).toBeGreaterThanOrEqual(2);
+  }
+
+  /** The runs a second turn told. */
+  const toldAgain = async () =>
+    (await h.entriesOf(SESSION)).flatMap((entry) =>
+      entry.kind === "step" && entry.type === "reprompt"
+        ? (entry.data.runs as { id: string }[]).map((run) => run.id)
+        : [],
+    );
+  const onlyRun = async () => (await db.select({ id: runs.id }).from(runs))[0]!.id;
+
+  beforeEach(() => h.seedTurn(SESSION, [h.ctx.defaultSpaceId], [userText("lance l'agent")]));
+
+  for (const size of [100, 40_000, 150_000]) {
+    it(`is told by getRun, its result ${size} bytes long`, async () => {
+      const { id } = await launched({
+        status: "success",
+        completedAt: new Date(),
+        result: { output: "x".repeat(size) },
+      });
+      await turn(invoke("getRun"), { operation: async () => Response.json(await resource(id)) });
+      expect(await toldAgain()).toEqual([]);
+    });
+
+    it(`is told by cancelRun, its result ${size} bytes long`, async () => {
+      const { id } = await launched({ result: { output: "x".repeat(size) } });
+      await turn(invoke("cancelRun"), {
+        operation: async () => {
+          await end(id, { status: "cancelled" });
+          return Response.json(await resource(id));
+        },
+      });
+      expect(await toldAgain()).toEqual([]);
+    });
+  }
+
+  for (const status of terminalRunStatusValues) {
+    it(`is told by getRun when it ended ${status}`, async () => {
+      const { id } = await launched({ status, completedAt: new Date() });
+      await turn(invoke("getRun"), { operation: async () => Response.json(await resource(id)) });
+      expect(await toldAgain()).toEqual([]);
+    });
+  }
+
+  it("is told by the start_run call that waited for its end", async () => {
+    await turn(start());
+    expect(await toldAgain()).toEqual([]);
+  });
+
+  it("is still to tell when start_run returned before its end", async () => {
+    await turn(start(0), { beforeAnswer: async () => end(await onlyRun()) });
+    expect(await toldAgain()).toEqual([await onlyRun()]);
+  });
+
+  for (const size of [100, 150_000]) {
+    it(`is still to tell when it was read still going, whatever its ${size} bytes of data say`, async () => {
+      const { id } = await launched({
+        checkpoint: { status: "success" },
+        input: { status: "success", text: '"status":"success"'.repeat(size / 20) },
+      });
+      await turn(invoke("getRun"), {
+        operation: async () => Response.json(await resource(id)),
+        beforeAnswer: () => end(id),
+      });
+      expect(await toldAgain()).toEqual([id]);
+    });
+  }
+
+  it("is still to tell when a list named it, or another run's body did", async () => {
+    const { id } = await launched({ status: "success", completedAt: new Date() });
+    const other = await launched({ originRunId: null, originChatSessionId: null });
+    await end(other.id);
+    const body = { ...(await resource(other.id)), origin_run_id: id };
+    await turn(invoke("listRuns"), {
+      operation: async () =>
+        Response.json({ object: "list", data: [await resource(id), body], hasMore: false }),
+    });
+    expect(await toldAgain()).toEqual([id]);
+  });
+
+  it("is still to tell when its cancel was refused", async () => {
+    const { id } = await launched({ status: "cancelled", completedAt: new Date() });
+    await turn(invoke("cancelRun"), {
+      operation: async () =>
+        Response.json({ status: 409, code: "not_cancellable", detail: id }, { status: 409 }),
+    });
+    expect(await toldAgain()).toEqual([id]);
+  });
+
+  it("is still to tell when the answer that read it could not be stored", async () => {
+    const { id } = await launched({ status: "success", completedAt: new Date() });
+    await turn(invoke("getRun"), {
+      operation: async () => Response.json(await resource(id)),
+      transcript: {
+        ...transcriptService,
+        append: async (orgId, owner, entries, tx) => {
+          if (entries.some((entry) => entry.kind === "message" && entry.role === "tool")) {
+            throw new Error("store unavailable");
+          }
+          return transcriptService.append(orgId, owner, entries, tx);
+        },
+      },
+    });
+    expect(await toldAgain()).toEqual([id]);
+  });
+
+  it("stays owed to the conversation that launched it when another reads it", async () => {
+    const owner = `chs_${"e".repeat(32)}`;
+    await h.seedTurn(owner, [h.ctx.defaultSpaceId], [userText("lance l'agent")]);
+    const { id } = await launched({
+      originChatSessionId: owner,
+      status: "success",
+      completedAt: new Date(),
+    });
+    await turn(invoke("getRun"), { operation: async () => Response.json(await resource(id)) });
+    const owed = await owedRuns({ orgId: h.ctx.orgId, sessionId: owner });
+    expect(owed.map((run) => run.id)).toEqual([id]);
   });
 });
 
@@ -295,6 +596,12 @@ describe("runNoticeModelText", () => {
     expect(text).toContain("success");
     expect(fileLine("report.html")).toBe(
       "- `report.html` (22846 bytes) — `appfile://file_report001`",
+    );
+  });
+
+  it("names no file when the run published none", () => {
+    expect(runNoticeModelText({ ...noticeOf("report.html"), files: [] })).toBe(
+      "Run `run_abc` finished (success) after the turn that launched it ended.",
     );
   });
 

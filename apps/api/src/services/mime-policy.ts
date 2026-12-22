@@ -139,14 +139,37 @@ export function shouldEnforceSniffedMime(declared: string): boolean {
  * honest: when the bytes sniff to a concrete type that does not match the
  * declared one, the sniffed type wins (relabel). When the sniffer cannot read
  * the bytes (text-ish / unknown), or the declared type is already compatible,
- * the declared mime is kept. This keeps the downstream preview/kind logic safe
- * without ever failing an agent's publish. Returns the normalized mime to store.
+ * the declared mime is kept, except that the generic `application/octet-stream`
+ * (what a name with an unknown extension gives) becomes `text/plain` when `head`,
+ * the file's first bytes, is text. Never a more specific type: `text/plain` is
+ * inert wherever it is served, HTML bytes included. This keeps the downstream
+ * preview/kind logic safe without ever failing an agent's publish. Returns the
+ * normalized mime to store.
  */
-export function resolveAgentOutputMime(declared: string, sniffed: string | undefined): string {
+export function resolveAgentOutputMime(
+  declared: string,
+  sniffed: string | undefined,
+  head: Uint8Array,
+): string {
   const declaredNorm = normalizeMime(declared);
-  if (!sniffed) return declaredNorm;
+  if (!sniffed) {
+    return declaredNorm === "application/octet-stream" && isTextHead(head)
+      ? "text/plain"
+      : declaredNorm;
+  }
   const sniffedNorm = normalizeMime(sniffed);
   if (sniffedMimeMatchesDeclared(declaredNorm, sniffedNorm)) return declaredNorm;
   // Genuine mismatch with a concrete sniffed type — relabel to the truth.
   return sniffedNorm;
+}
+
+/** Whether a file's first bytes are UTF-8 text, its last character possibly cut. */
+function isTextHead(head: Uint8Array): boolean {
+  if (head.byteLength === 0 || head.includes(0)) return false;
+  try {
+    new TextDecoder("utf-8", { fatal: true }).decode(head, { stream: true });
+    return true;
+  } catch {
+    return false;
+  }
 }

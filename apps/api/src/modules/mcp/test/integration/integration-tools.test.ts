@@ -366,7 +366,7 @@ describe("mcp integration tools", () => {
       expect(runner).not.toContain(INTEGRATION_KIND);
       expect(runner).not.toContain("call_integration_tool");
       // The control: a runner runs agents, which is not what declares the tools.
-      expect(runner).toContain("run_and_wait");
+      expect(runner).toContain("start_run");
     });
 
     it("declares both to a custom role holding `credential-proxy:call-own`", async () => {
@@ -390,7 +390,7 @@ describe("mcp integration tools", () => {
       });
       expect(names).toContain(INTEGRATION_KIND);
       expect(names).toContain("call_integration_tool");
-      expect(names).toContain("run_and_wait");
+      expect(names).toContain("start_run");
     });
 
     it("declares both to a credential holding either proxy permission, neither to one omitting both", async () => {
@@ -400,7 +400,7 @@ describe("mcp integration tools", () => {
       );
       expect(without).not.toContain(INTEGRATION_KIND);
       expect(without).not.toContain("call_integration_tool");
-      expect(without).toContain("run_and_wait");
+      expect(without).toContain("start_run");
 
       // A key scoped `credential-proxy:call` alone, which implies `call-own`.
       for (const permission of ["credential-proxy:call-own", "credential-proxy:call"]) {
@@ -440,7 +440,7 @@ describe("mcp integration tools", () => {
       expect(names).toContain(INTEGRATION_KIND);
       expect(names).toContain("call_integration_tool");
       expect(names).toContain("invoke_operation");
-      expect(names).toContain("run_and_wait");
+      expect(names).toContain("start_run");
     });
 
     it("declares them per space on the organization's endpoint", async () => {

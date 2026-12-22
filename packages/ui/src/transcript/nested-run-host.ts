@@ -3,6 +3,7 @@
 /** What a page drawing nested runs provides them (`nested-run.tsx`): where they are read, and which are open. */
 
 import * as React from "react";
+import type { TerminalRunStatus } from "@appstrate/core/run-status";
 import type { RunTranscriptPageReader } from "./run-transcript.ts";
 
 /** Where nested runs are read, and how a host links to one. */
@@ -17,6 +18,8 @@ export interface NestedRunHost {
   readPage: RunTranscriptPageReader;
   /** Every response a run's stream got that was not a stream (a refused persona ends its preview here). */
   onStreamRejected?: (res: Response) => unknown;
+  /** How runs ended, by id. A run's transcript does not tell the ends it caused itself. */
+  endedRuns?: ReadonlyMap<string, TerminalRunStatus> | undefined;
   /** The run's page; `undefined` when the reader has none to open. */
   runHref?: (run: { runId: string; spaceId: string; packageId?: string }) => string | undefined;
 }

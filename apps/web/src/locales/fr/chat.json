@@ -96,7 +96,7 @@
   "tool.name.import_package_file": "Import de package",
   "tool.name.search": "Recherche",
   "tool.name.describe": "Description",
-  "tool.name.run_and_wait": "Lancement",
+  "tool.name.start_run": "Lancement",
   "tool.tag.Packages": "Packages",
   "tool.tag.Integrations": "Intégrations",
   "tool.tag.Runs": "Runs",

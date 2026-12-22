@@ -103,13 +103,13 @@ function withinPartLimit(response: Record<string, unknown>): Record<string, unkn
  * place of the content when the tool kept a lighter copy, the connect offers dated here, where they
  * are stored, its text cut to the transcript's part limit; a failed call's, its text. The
  * presentation and the spaces a call acted in ride beside it, a failure's included: the card names
- * what the call reached either way.
+ * what the call reached either way. So does the run it returned ended, for the turn alone.
  */
 export function chatToolResponse(
   _toolName: string,
   result: unknown,
   isError: boolean,
-): ToolResponseRecord {
+): ToolResponseRecord & { endedRunId?: string } {
   if (result == null || typeof result !== "object" || Array.isArray(result)) {
     return { response: isError ? errorText(result) : (result ?? null) };
   }
@@ -118,8 +118,9 @@ export function chatToolResponse(
     persistedContent,
     presentation,
     actedSpaceIds,
+    endedRunId,
     ...rest
-  } = result as Record<string, unknown> & { presentation?: ToolPresentation };
+  } = result as Record<string, unknown> & { presentation?: ToolPresentation; endedRunId?: string };
   const recorded = Array.isArray(persistedContent) ? { ...rest, content: persistedContent } : rest;
   if (!isError && "connectOffers" in recorded) {
     recorded.connectOffers = datedConnectOffers(recorded.connectOffers, new Date());
@@ -128,5 +129,6 @@ export function chatToolResponse(
     response: isError ? errorText(recorded) : withinPartLimit(recorded),
     ...(presentation ? { presentation } : {}),
     ...(isStringArray(actedSpaceIds) ? { actedSpaceIds } : {}),
+    ...(endedRunId ? { endedRunId } : {}),
   };
 }

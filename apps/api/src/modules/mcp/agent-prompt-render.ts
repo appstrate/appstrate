@@ -159,7 +159,7 @@ export function renderAgentPrompt(view: AgentLaunchView, request?: string): stri
       "- `fields.locked`: never send.",
     ],
     ...(files ? [[fileStep(space)]] : []),
-    ["Call this server's `run_and_wait` tool with:", "", "```json", call, "```"],
+    ["Call this server's `start_run` tool with:", "", "```json", call, "```"],
     [
       "On its answer:",
       "- `done: false`: the run is still going, with no outcome yet. Wait with " +
@@ -188,7 +188,7 @@ export function renderAgentPrompt(view: AgentLaunchView, request?: string): stri
         "server's instructions describe, or use a space of its `active_in_spaces`; act only once " +
         "the user agrees, never silently.",
       "- Anything else: report it and stop.",
-      "Once a run `id` exists, never call `run_and_wait` again.",
+      "Once a run `id` exists, never call `start_run` again.",
     ],
     ["Report the result and every file the run returned, with its URI."],
   ];

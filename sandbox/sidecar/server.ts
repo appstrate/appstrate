@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { createApp, buildSidecarRuntimeDeps, SIDECAR_IDLE_TIMEOUT_SECONDS } from "./app.ts";
+import { createApp, SIDECAR_IDLE_TIMEOUT_SECONDS } from "./app.ts";
 import { logger } from "./logger.ts";
 import {
   bootIntegrations,
@@ -13,6 +13,7 @@ import type { SidecarConnectResult } from "@appstrate/core/sidecar-types";
 import { scrubSecretMaterial } from "@appstrate/mcp-transport";
 import { parseSidecarEnv } from "./env.ts";
 import { createCallReporter } from "./call-reporter.ts";
+import { callingRunEnded } from "./calling-run.ts";
 import { createConnectResultApp, sealConnectBundle } from "./connect-result.ts";
 import { IntegrationReadiness } from "./integrations-readiness.ts";
 import { workspaceBackendFor } from "./workspace-gateway.ts";
@@ -23,21 +24,6 @@ import {
   createTermination,
   scheduleTimeout,
 } from "./lifetime.ts";
-
-function readPositiveIntFromEnv(name: string): number | undefined {
-  const raw = process.env[name];
-  if (raw === undefined || raw === "") return undefined;
-  const parsed = Number.parseInt(raw, 10);
-  // Soft-fail at boot: if the launcher passes a garbage value we fall back
-  // to the run-budget-only path rather than refusing to start. The
-  // platform always emits stringified positive ints — anything else is a
-  // launcher bug we want surfaced via logs, not a hard sidecar crash.
-  if (!Number.isFinite(parsed) || parsed <= 0) {
-    logger.warn("Sidecar env: ignoring invalid value", { name, raw });
-    return undefined;
-  }
-  return parsed;
-}
 
 const connectLoginJson = process.env.CONNECT_LOGIN_JSON;
 
@@ -62,8 +48,6 @@ const config = {
   platformApiUrl: env.platformApiUrl,
   runToken: env.runToken,
   sidecarAuthToken: env.sidecarAuthToken,
-  modelContextWindow: readPositiveIntFromEnv("MODEL_CONTEXT_WINDOW"),
-  modelMaxTokens: readPositiveIntFromEnv("MODEL_MAX_TOKENS"),
 };
 
 // ─── Connect mode (`runAt: "link"` ephemeral connect-run) ───
@@ -112,13 +96,7 @@ function startConnectMode(resultKey: Buffer): ReturnType<typeof createConnectRes
 /** The run-mode surface: the integrations' boot and the control app. */
 function startRunMode(): ReturnType<typeof createApp> {
   // Integrations boot IN THE BACKGROUND so the control port answers at once: `GET /integrations`
-  // reports each spec as it settles, and `/mcp` lists the tools registered so far. The run's
-  // tool-output budget bounds every runner's results; its blob store also goes to `/mcp`
-  // (`createApp`), so a resource_link a spilled result became resolves through resources/read.
-  const runtimeDeps = buildSidecarRuntimeDeps({
-    config,
-    ...(env.runId && { runId: env.runId }),
-  });
+  // reports each spec as it settles, and `/mcp` lists the tools registered so far.
 
   // The run's call journal: drained by `POST /calls/flush` before the platform finalizes, and on
   // SIGTERM (`docs/architecture/SIDECAR.md`, Call journal).
@@ -154,7 +132,6 @@ function startRunMode(): ReturnType<typeof createApp> {
         ...(env.runnerResources ? { runnerResources: env.runnerResources } : {}),
         ...(env.upstreamProxy ? { upstreamProxy: env.upstreamProxy } : {}),
       },
-      runtimeDeps,
       (adapter) => bootTeardown.adapterPrepared(adapter),
     );
     integrationTools = result.tools;
@@ -177,9 +154,12 @@ function startRunMode(): ReturnType<typeof createApp> {
   const app = createApp({
     config,
     ...(env.runId && { runId: env.runId }),
-    blobStore: runtimeDeps.blobStore,
     mcpToolsProvider: () => integrationTools,
-    flushCallJournal: () => callReporter.drain(),
+    flushCallJournal: (endedRunToken) => {
+      if (endedRunToken === undefined) return callReporter.drain();
+      callingRunEnded(endedRunToken);
+      return callReporter.drainRun(endedRunToken);
+    },
     integrationsReadiness: () => readiness,
     workspaceBackend: workspaceBackendFor(env.workspace),
   });

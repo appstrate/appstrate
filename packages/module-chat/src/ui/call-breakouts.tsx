@@ -103,7 +103,7 @@ function ImportPackageBreakout({ item }: { item: ToolCallItem }) {
 }
 
 /**
- * The connect cards of a `run_and_wait` refused for a missing connection, each a link the user
+ * The connect cards of a `start_run` refused for a missing connection, each a link the user
  * clicks straight through (the model never sees it); a run that started without an optional
  * integration carries the same link on its warning. Withheld while the call runs: a connect then
  * would append a resume turn over it.
@@ -129,7 +129,7 @@ function RunConnectOffers({ item }: { item: ToolCallItem }) {
 const BREAKOUTS: Partial<Record<string, React.ComponentType<{ item: ToolCallItem }>>> = {
   invoke_operation: React.memo(InvokeOperationBreakout),
   import_package_file: React.memo(ImportPackageBreakout),
-  run_and_wait: React.memo(RunConnectOffers),
+  start_run: React.memo(RunConnectOffers),
   read_resource: React.memo(SkillReadBreakout),
   read: React.memo(SkillReadBreakout),
 };

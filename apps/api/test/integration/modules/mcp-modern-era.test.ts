@@ -214,7 +214,7 @@ describe("MCP 2026-07-28 on /api/mcp/o/:org", () => {
     const tools = toolNames((await modern(headers, "tools/list")).envelope.result);
     expect(tools).toContain("search");
     expect(tools).not.toContain("invoke_operation");
-    expect(tools).not.toContain("run_and_wait");
+    expect(tools).not.toContain("start_run");
   });
 
   it("reaches the space a tool call names on the organization's endpoint", async () => {

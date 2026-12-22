@@ -21,7 +21,7 @@ import {
 import {
   OBSERVED_TOOLS_MAX_BYTES,
   OBSERVED_TOOLS_MAX_COUNT,
-  type IntegrationSpawnSpec,
+  type SidecarIntegrationSpec,
   type SidecarIntegrationReport,
   type SidecarIntegrationsReport,
   type UnavailableTool,
@@ -31,12 +31,9 @@ type ReportedTool = NonNullable<SidecarIntegrationReport["tools"]>[number];
 
 /**
  * Keep `entry`'s tools within the report's bounds, in order; each one past them moves to its
- * `unavailable_tools` as `listing_too_large`, under the name its server gave it (`serverName`).
+ * `unavailable_tools` as `listing_too_large`, under the name its server gave it.
  */
-function bound(
-  entry: Pick<SidecarIntegrationReport, "tools" | "unavailable_tools">,
-  serverName: ReadonlyMap<string, string>,
-): void {
+function bound(entry: Pick<SidecarIntegrationReport, "tools" | "unavailable_tools">): void {
   if (!entry.tools) return;
   const encoder = new TextEncoder();
   let bytes = 2; // "[]"
@@ -45,8 +42,7 @@ function bound(
   for (const tool of entry.tools) {
     const size = encoder.encode(JSON.stringify(tool)).byteLength + (kept.length > 0 ? 1 : 0);
     if (kept.length >= OBSERVED_TOOLS_MAX_COUNT || bytes + size > OBSERVED_TOOLS_MAX_BYTES) {
-      const name = tool.descriptor.name;
-      left.push({ name: serverName.get(name) ?? name, reason: "listing_too_large" });
+      left.push({ name: tool.listed_name, reason: "listing_too_large" });
       continue;
     }
     bytes += size;
@@ -59,18 +55,15 @@ function bound(
 
 export class IntegrationReadiness {
   private readonly entries: SidecarIntegrationReport[];
-  /** Per entry, the name each exposed tool has on its server. */
-  private readonly serverNames: Map<string, string>[];
   private waiters: Array<() => void> = [];
 
-  constructor(specs: readonly IntegrationSpawnSpec[]) {
+  constructor(specs: readonly SidecarIntegrationSpec[]) {
     this.entries = specs.map((spec) => ({
       integration_id: spec.integrationId,
       namespace: spec.namespace,
       ...(spec.connection ? { connection_label: spec.connection.label } : {}),
       state: "starting",
     }));
-    this.serverNames = specs.map(() => new Map());
   }
 
   /**
@@ -90,17 +83,14 @@ export class IntegrationReadiness {
     const tools = {
       tools: exposed.map(({ descriptor, originalName }) => ({
         descriptor: descriptor as unknown as ReportedTool["descriptor"],
+        listed_name: originalName,
         fingerprint: toolDefinitionFingerprint(
           byName.get(originalName) ?? { ...descriptor, name: originalName },
         ),
       })),
       ...(unavailable.length > 0 ? { unavailable_tools: [...unavailable] } : {}),
     };
-    const serverNames = this.serverNames[index];
-    if (!serverNames) return;
-    for (const { descriptor, originalName } of exposed)
-      serverNames.set(descriptor.name, originalName);
-    bound(tools, serverNames);
+    bound(tools);
     this.settle(index, { namespace, state: "ready", ...tools });
   }
 
@@ -117,16 +107,23 @@ export class IntegrationReadiness {
 
   /**
    * Replace each ready descriptor with the one the host finally serves (the connection selector
-   * of a namespace several connections share is added once every connection registered).
+   * of a namespace several connections share is added once every connection registered). A tool
+   * declaring that selector itself is not served: `invalid_definition`.
    */
   finalize(tools: readonly AppstrateToolDefinition[]): void {
     const served = new Map(tools.map((tool) => [tool.descriptor.name, tool.descriptor]));
-    for (const [index, entry] of this.entries.entries()) {
-      for (const tool of entry.tools ?? []) {
+    for (const entry of this.entries) {
+      const unserved: UnavailableTool[] = [];
+      entry.tools = entry.tools?.filter((tool) => {
         const descriptor = served.get(tool.descriptor.name);
         if (descriptor) tool.descriptor = descriptor as unknown as ReportedTool["descriptor"];
+        else unserved.push({ name: tool.listed_name, reason: "invalid_definition" });
+        return descriptor !== undefined;
+      });
+      if (unserved.length > 0) {
+        entry.unavailable_tools = [...(entry.unavailable_tools ?? []), ...unserved];
       }
-      bound(entry, this.serverNames[index] ?? new Map());
+      bound(entry);
     }
   }
 

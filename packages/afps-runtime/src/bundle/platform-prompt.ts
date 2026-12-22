@@ -10,7 +10,7 @@
  * External runners happy with the raw template alone (`renderPrompt`)
  * can skip this helper. The sections it builds (System / Environment /
  * Skills / Integrations / Deliverables / Output Format for the system
- * prompt; User Input / Files / Checkpoint / Pinned Slots / Memory for the
+ * prompt; Launch / User Input / Files / Checkpoint / Pinned Slots / Memory for the
  * task) represent one reasonable convention for an AFPS-style agent;
  * platforms and CLIs may compose it as-is or override specific option fields.
  */
@@ -61,10 +61,7 @@ function formatFileSize(bytes: number): string {
 export interface PlatformPromptIntegration {
   id: string;
   description?: string;
-  /**
-   * Where the member's `INTEGRATION.md` is read, when it ships one: a workspace-relative path,
-   * or its URI when the run has no sandbox.
-   */
+  /** The URI the member's `INTEGRATION.md` is read at, when it ships one. */
   location?: string;
 }
 
@@ -120,7 +117,7 @@ export interface PlatformPromptOptions {
    * Surfaces what that image bakes (the `- **Python**`, `- **PDF tools**`
    * and `- **Shell tools**` bullets). Omit elsewhere (`appstrate run`, a
    * runner in another image): the bullets then render nothing rather than
-   * naming tools that may be absent. Read by the {@link sandbox} form alone,
+   * naming tools that may be absent. Read by the form with a sandbox alone,
    * like every fact of a sandbox's machine.
    */
   runsInAgentImage?: boolean;
@@ -164,46 +161,39 @@ export interface PlatformPromptOptions {
   uploads?: ReadonlyArray<PromptViewUpload>;
 
   /**
-   * Opt-in `## Deliverables` section (platform runs only): tells the agent to
-   * write anything it produces for the user under `./outputs/`, which the
-   * platform sweeps and publishes as durable run files at finalize. Off by
-   * default so the `appstrate run` CLI (no publish target) omits it. Rendered
-   * as a platform-managed section BEFORE the raw prompt.
+   * Opt-in `## Deliverables` section (platform runs only): how a file is
+   * published. Off by default so the `appstrate run` CLI (no publish target) omits it.
    */
   deliverables?: boolean;
 
+  /** The tool that reads a document by URI. */
+  resourceReadTool?: string;
+
   /**
-   * The run has no sandbox: no file system, shell or network of its own, only its tools. The
-   * prompt then says nothing of a container, workspace, disk, compute or deliverables, lists
-   * the skills itself (no runner announces them), and has every document (skill, integration
-   * doc, input file) read by URI with `readTool`. Absent along with {@link sandbox}: the run
-   * executes on the user's machine (`appstrate run`), and the prompt says so.
+   * The loop runs in a host process: its workspace is a sandbox it reaches through its tools, or
+   * it has none. Absent: the run executes on the user's machine (`appstrate run`).
    */
-  noSandbox?: {
-    readTool: string;
+  hosted?: {
+    workspace: HostedWorkspace;
     skills: ReadonlyArray<BundleSkill>;
   };
 
-  /**
-   * The run's workspace is a sandbox the loop reaches through its tools, not the
-   * directory it runs in. The prompt then names no container of the loop's own,
-   * lists the skills itself (no runner announces them) at their path in the
-   * workspace, has every file (skill, integration doc, input file) read with
-   * `readTool`, and gives every path relative to the workspace root. Exclusive
-   * with {@link noSandbox}.
-   */
-  sandbox?: {
-    readTool: string;
-    skills: ReadonlyArray<BundleSkill>;
-    /**
-     * `readTool` is no tool of the sandbox: the agent selected none that reads a workspace
-     * file. Skills and integration docs are then read by URI with it, as without a sandbox,
-     * and the input files are listed where they sit in the workspace, with no tool named to
-     * read them. The sandbox and its machine are described all the same.
-     */
-    documentsByUri?: true;
-  };
+  /** In the workspace of the run that launched this one: where its own files are, with a final `/`. */
+  sharedWorkspaceRoot?: string;
+
+  /** When the run was launched: stated in the task, never in the cached system prompt. */
+  launchedAt?: Date;
+
+  /** What launched this run and receives its `output`, or else its last message. */
+  launchedBy?: RunLauncher;
+
+  /** It can launch runs: ending a turn while one of them runs waits for it. */
+  launchesRuns?: boolean;
 }
+
+export type HostedWorkspace = "sandbox" | "none";
+
+export type RunLauncher = "run" | "conversation";
 
 // The context-free-filename vocabulary lives in `@appstrate/core/naming`: three
 // prompts in three packages issue that instruction, and `module-chat` cannot
@@ -230,6 +220,68 @@ export interface PlatformPrompt {
    * left by previous runs), then the agent's template, strictly last.
    */
   task: string;
+}
+
+/** What the prompt calls the launcher that receives a run's last message. */
+const LAUNCHERS: Record<RunLauncher, { by: string; receiver: string }> = {
+  run: { by: "another run", receiver: "the run that launched this one" },
+  conversation: {
+    by: "a conversation",
+    receiver: "the conversation that launched this run, whose assistant answers the user from it",
+  },
+};
+
+/** How a run ends: one that is not told keeps calling tools to say that it is done. */
+function renderEnding(
+  opts: Pick<PlatformPromptOptions, "outputSchema" | "launchedBy" | "launchesRuns">,
+): string {
+  const ends = opts.launchesRuns
+    ? "**A turn without a tool call ends the run once no run you launched is still running.**"
+    : "**A turn without a tool call ends the run.**";
+  const last = opts.outputSchema
+    ? (opts.launchesRuns ? "Once none is left, and before you end your turn, " : "Before that, ") +
+      'deliver the result with `output`, as "Output Format" below says.'
+    : opts.launchedBy
+      ? "Once the work is done, end your turn with your result as text and no tool call: this run " +
+        `was launched by ${LAUNCHERS[opts.launchedBy].by}, and your last message is the result that ` +
+        `${opts.launchedBy} receives. Put in it everything that ${opts.launchedBy} needs.`
+      : "Once the work is done and everything the user needs went through a tool, end your turn " +
+        "with one short sentence and no tool call.";
+  const waiting = opts.launchesRuns
+    ? "With nothing else to do while a run you launched is still running, end your turn with one " +
+      "short sentence and no tool call: that does not end this run, it is how you wait. A message " +
+      "then brings you that run's result, and this run ends with your turn once none is left. " +
+      "Never call a tool to wait, or to say that you are waiting or finished."
+    : "Never call a tool to say that you are finished.";
+  return `${ends} ${last} ${waiting}`;
+}
+
+/** Who reads what the agent writes: the user its tool calls, the run's launcher the last message. */
+function renderAudience(
+  opts: Pick<PlatformPromptOptions, "outputSchema" | "launchedBy">,
+): string[] {
+  if (opts.launchedBy && !opts.outputSchema) {
+    return [
+      `**Your last message, and only that one, goes to ${LAUNCHERS[opts.launchedBy].receiver}.** ` +
+        "The user does not see anything you write as plain text — outside a tool call. The platform may " +
+        "retain it as a debug execution trace for run operators, but what you write before your " +
+        "last message is delivered to no one.\n",
+      `Every result, finding, question, or error that ${opts.launchedBy} needs MUST be in your last message. ` +
+        "What the user must receive from this run itself, such as a file, goes through a tool that " +
+        "conveys it.\n",
+    ];
+  }
+  return [
+    "Anything you write as plain text — outside a tool call — is **never delivered to the user**. " +
+      "The platform may retain it as a debug execution trace for run operators, but it is not a result or user-facing message. " +
+      "The user does not see your prose, your reasoning, or any chat-style reply.\n",
+    "**The only way to communicate with the user is by calling a tool.** " +
+      "Every result, status update, intermediate finding, question, or error you want the user " +
+      "to receive MUST go through a tool that conveys it. If you would normally end a turn by " +
+      'writing a summary or "here are your results", call the appropriate tool instead. ' +
+      "If no available tool can carry a given piece of information, that information cannot reach " +
+      "the user — do not assume a final text message will be read.\n",
+  ];
 }
 
 export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPrompt {
@@ -266,42 +318,27 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
   // --- System identity & environment ---
   sections.push("## System\n");
   sections.push(`You are an AI agent running on the ${platformName} platform.`);
-  if (opts.noSandbox && opts.sandbox) {
-    throw new Error("renderPlatformPrompt: `noSandbox` and `sandbox` are exclusive");
-  }
-  if (opts.noSandbox) {
+  const workspace = opts.hosted?.workspace;
+  if (workspace === "none") {
     renderNoSandboxEnvironment(sections, opts);
-  } else if (opts.sandbox) {
+  } else if (workspace === "sandbox") {
     renderRemoteSandboxEnvironment(sections, opts);
   } else {
     renderLocalEnvironment(sections, opts);
   }
+  const readTool = (): string => {
+    if (!opts.resourceReadTool) {
+      throw new Error("renderPlatformPrompt: a document read by URI needs `resourceReadTool`");
+    }
+    return inlineCode(opts.resourceReadTool);
+  };
 
   // --- Communication contract ---
-  // The platform parses ONLY the typed events your tools emit. Plain
-  // assistant text (prose, reasoning, chat-style replies) is never delivered
-  // to the user as a result — it is retained only as a debug execution trace.
-  // Weaker models
-  // default to "here are your results: …" free text, which silently
-  // reaches no one. State the invariant explicitly so every result,
-  // status update, question, or error is routed through a tool call.
-  // Kept tool-agnostic (no opt-in tool names) per the section
-  // contract — which tool to use is taught by each tool's MCP descriptor
-  // `description` (surfaced via `tools/list`), not the prompt.
+  // Weaker models default to "here are your results: …" free text, which no user reads: the
+  // section says who reads what. It names no tool that may be absent: each tool's description
+  // (`tools/list`) teaches its use.
   sections.push("### Communication");
-  sections.push(
-    "Anything you write as plain text — outside a tool call — is **never delivered to the user**. " +
-      "The platform may retain it as a debug execution trace for run operators, but it is not a result or user-facing message. " +
-      "The user does not see your prose, your reasoning, or any chat-style reply.\n",
-  );
-  sections.push(
-    "**The only way to communicate with the user is by calling a tool.** " +
-      "Every result, status update, intermediate finding, question, or error you want the user " +
-      "to receive MUST go through a tool that conveys it. If you would normally end a turn by " +
-      'writing a summary or "here are your results", call the appropriate tool instead. ' +
-      "If no available tool can carry a given piece of information, that information cannot reach " +
-      "the user — do not assume a final text message will be read.\n",
-  );
+  sections.push(...renderAudience(opts), `${renderEnding(opts)}\n`);
   // Batching. Measured on a reference run: 1.24 tool calls per turn,
   // 84 of 108 turns carrying exactly one, median turn latency 5.3s / p90
   // 24.1s — serialised independent calls, not model thinking, dominate the
@@ -322,60 +359,28 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
   // set, and the Communication contract above already states the only
   // platform invariant the model can't infer from `tools/list`. Skills are
   // not listed either: Pi announces them itself (`<available_skills>`, from
-  // each SKILL.md frontmatter), and a second list could only disagree. A run
-  // without a sandbox has no skills directory for Pi to read: it is the one
-  // case the prompt lists them.
+  // each SKILL.md frontmatter), and a second list could only disagree. Pi has
+  // no skills directory to read in a hosted loop: the prompt lists them there.
+
+  if (opts.hosted && opts.hosted.skills.length > 0) {
+    renderSkills(sections, opts.hosted, readTool(), opts.sharedWorkspaceRoot);
+  }
 
   // --- Integrations ---
   // The runner has no catalog of its own for these, so this one mirrors
   // Pi's skills catalog: tools are advertised via MCP `tools/list` under
   // `{ns}__*`, and `<location>` discloses the integration's
   // `INTEGRATION.md` for the agent to read on demand.
-  // Without a sandbox no runner announces the skills, so the prompt does, in Pi's own shape.
-  // Nor does it when the workspace is a sandbox the loop reaches through its tools.
-  const listedSkills = opts.noSandbox ?? opts.sandbox;
-  // Which tool reads a document is a question apart from whether the run has a sandbox: a
-  // sandbox whose read tool the agent did not select has its documents read by URI too.
-  const byUri = opts.noSandbox ?? (opts.sandbox?.documentsByUri ? opts.sandbox : undefined);
-  if (listedSkills && listedSkills.skills.length > 0) {
-    sections.push("### Skills");
-    sections.push(
-      "The following skills provide specialized instructions for specific tasks. When a task matches a skill's description, " +
-        `read its \`<location>\` with the ${inlineCode(listedSkills.readTool)} tool before acting. ` +
-        (byUri
-          ? "The skill's other files are read the same way: replace `SKILL.md` in that URI with the file's path relative to the skill." +
-            // Where a script the skill ships is run from.
-            (opts.sandbox
-              ? ` They also sit in your workspace, under \`${PI_SKILLS_DIR}/\` at the path that follows \`skill://\`.`
-              : "") +
-            "\n"
-          : "The skill's other files sit beside it, in the same directory of your workspace (paths are relative to the workspace root).\n"),
-    );
-    sections.push("<available_skills>");
-    for (const skill of listedSkills.skills) {
-      sections.push("  <skill>");
-      sections.push(`    <name>${escapeXml(skill.name)}</name>`);
-      if (skill.description) {
-        sections.push(`    <description>${escapeXml(skill.description)}</description>`);
-      }
-      sections.push(`    <location>${escapeXml(skill.location)}</location>`);
-      sections.push("  </skill>");
-    }
-    sections.push("</available_skills>\n");
-  }
-
   if (opts.integrations && opts.integrations.length > 0) {
     sections.push("### Integrations");
     sections.push(
       "The following integrations are available in this run. Their tools are listed with your other tools, prefixed by the integration's namespace.",
     );
-    sections.push(
-      byUri
-        ? `When an integration lists a \`<location>\`, read it with the ${inlineCode(byUri.readTool)} tool before your first call to that integration's tools.\n`
-        : opts.sandbox
-          ? `When an integration lists a \`<location>\`, read that file with the ${inlineCode(opts.sandbox.readTool)} tool before your first call to that integration's tools. The path is relative to the workspace root.\n`
-          : "When an integration lists a `<location>`, read that file with your file-read tool before your first call to that integration's tools. The path is relative to your working directory.\n",
-    );
+    if (opts.integrations.some((integ) => integ.location)) {
+      sections.push(
+        `When an integration lists a \`<location>\`, read it with the ${readTool()} tool before your first call to that integration's tools.\n`,
+      );
+    }
     sections.push("<available_integrations>");
     for (const integ of opts.integrations) {
       sections.push("  <integration>");
@@ -401,6 +406,13 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
     sections.push(
       "\nNever present data or results as coming from these integrations. " +
         "If the task needs them, report them as unavailable in this run.\n",
+    );
+  }
+
+  if (opts.launchedAt) {
+    taskSections.push("## Launch\n");
+    taskSections.push(
+      `This run was launched at ${opts.launchedAt.toISOString().replace(/\.\d{3}Z$/, "Z")} (UTC).\n`,
     );
   }
 
@@ -443,8 +455,8 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
   if (opts.uploads && opts.uploads.length > 0) {
     taskSections.push("## Files\n");
     taskSections.push(
-      opts.noSandbox
-        ? `The following files came with the run; read one with the ${inlineCode(opts.noSandbox.readTool)} tool, by its URI:\n`
+      workspace === "none"
+        ? `The following files came with the run; read one with the ${readTool()} tool, by its URI:\n`
         : "The following files are in your workspace:\n",
     );
     for (const file of opts.uploads) {
@@ -453,13 +465,7 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
         `- **${file.name}** (${file.type || "unknown"}, ${formatFileSize(file.size)}) ${where}`,
       );
     }
-    taskSections.push(
-      opts.noSandbox
-        ? ""
-        : opts.sandbox && !opts.sandbox.documentsByUri
-          ? `\nRead them with the ${inlineCode(opts.sandbox.readTool)} tool (paths are relative to the workspace root).\n`
-          : "\nPaths are relative to the workspace root.\n",
-    );
+    taskSections.push(workspace === "none" ? "" : "\nPaths are relative to the workspace root.\n");
   }
 
   // --- Checkpoint ---
@@ -522,21 +528,25 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
   }
 
   // --- Deliverables (platform-managed, opt-in) ---
-  // One concise line so the agent knows where to place anything it produces
-  // for the user; the platform sweeps `./outputs/` at finalize and publishes
-  // each file as a durable run file. A run without a sandbox has no
-  // `./outputs/` to sweep.
-  if (opts.deliverables && !opts.noSandbox) {
+  // Only a run with a workspace has an `./outputs/` to sweep.
+  if (opts.deliverables) {
     sections.push("## Deliverables\n");
     sections.push(
-      "Write any file you produce for the user (generated documents, exports, data files) " +
-        "under `./outputs/` — everything there is published automatically as a downloadable " +
-        "file when the run ends. Hidden files (dotfiles, and anything under a hidden " +
-        "directory) are ignored by this automatic publish. Give every deliverable a concise, " +
-        "descriptive, task-specific kebab-case filename in the user's language, including enough " +
-        "subject or scope to remain understandable outside this run (for example, " +
-        "`./outputs/analyse-concurrents-restaurants-lyon.md`). Never use context-free names such " +
-        `as ${CONTEXT_FREE_FILENAMES_PHRASE}. If the user ` +
+      "Publish each file you write yourself for the user (a report, a summary, a data file) " +
+        "with the `publish_file` tool, passing its content." +
+        (workspace === "none"
+          ? ""
+          : " A file produced by code (a conversion, a chart, an archive), or one you build over " +
+            "several passes, goes under `./outputs/`: everything there is published automatically " +
+            "as a downloadable file when " +
+            (opts.sharedWorkspaceRoot
+              ? "the run that owns this shared workspace ends, not when yours does"
+              : "the run ends") +
+            ", except hidden files (dotfiles, and anything under a hidden directory).") +
+        " Give every deliverable a concise, descriptive, task-specific kebab-case filename in the " +
+        "user's language, including enough subject or scope to remain understandable outside " +
+        "this run (for example, `analyse-concurrents-restaurants-lyon.md`). Never use " +
+        `context-free names such as ${CONTEXT_FREE_FILENAMES_PHRASE}. If the user ` +
         "expects a written report or summary without specifying a format, use markdown with such " +
         "a descriptive filename.\n",
     );
@@ -640,7 +650,9 @@ function timeoutBullet(seconds: number): string {
  */
 function renderRemoteSandboxEnvironment(sections: string[], opts: PlatformPromptOptions): void {
   sections.push(
-    "You execute a specific task in an isolated, ephemeral workspace that you reach through your tools.\n",
+    opts.sharedWorkspaceRoot
+      ? "You execute a specific task in an ephemeral workspace that you reach through your tools and share with other runs.\n"
+      : "You execute a specific task in an isolated, ephemeral workspace that you reach through your tools.\n",
   );
   sections.push("### Environment");
   const closed = opts.sandboxEgress === "closed";
@@ -660,7 +672,7 @@ function renderRemoteSandboxEnvironment(sections: string[], opts: PlatformPrompt
         (closed
           ? "Nothing else is installed, and nothing else can be."
           : "Nothing else is installed: for any other package, run `pip install` before the first import " +
-            "(it takes a few seconds; the environment is discarded when the run ends)."),
+            "(it takes a few seconds; the environment is discarded with the workspace)."),
     );
     sections.push(
       "- **PDF tools**: `pdftotext`, `pdfinfo`, `pdftoppm` and `pdfimages` (poppler) are installed. " +
@@ -675,8 +687,13 @@ function renderRemoteSandboxEnvironment(sections: string[], opts: PlatformPrompt
   }
   if (opts.timeoutSeconds) sections.push(timeoutBullet(opts.timeoutSeconds));
   sections.push(
-    "- **Workspace**: your file and terminal tools act on the run's workspace; every path is relative to its root. " +
-      "The workspace is destroyed when your run ends: do NOT rely on it for persistence.",
+    opts.sharedWorkspaceRoot
+      ? "- **Workspace**: your file and terminal tools act on the workspace of the run that launched you; every path is relative to its root. " +
+          "That run, and others it launched, may be working in it at the same time and nothing locks a file: write to paths of your own, and change another run's file only when your task says so. " +
+          `The files placed for you are under \`${opts.sharedWorkspaceRoot}\`. ` +
+          "What you write stays there after your run ends: hand your work back by naming its paths in your result."
+      : "- **Workspace**: your file and terminal tools act on the run's workspace; every path is relative to its root. " +
+          "The workspace is destroyed when your run ends: do NOT rely on it for persistence.",
   );
   // Disk bullet. The workspace bullet above invites filesystem
   // use; without the cap next to it, a dependency install can die with ENOSPC
@@ -688,16 +705,15 @@ function renderRemoteSandboxEnvironment(sections: string[], opts: PlatformPrompt
         (closed
           ? "Keep bulky scratch work under `/tmp`, "
           : "Keep dependency installs, clones and other bulky scratch work under `/tmp`, ") +
-        "outside this workspace cap. Write user deliverables under `./outputs/`.",
+        "outside this workspace cap.",
     );
   } else if (opts.workspaceTmpfsSizePercent) {
     sections.push(
       `- **Disk**: the writable root, including the workspace, is a RAM-backed tmpfs capped at ${opts.workspaceTmpfsSizePercent}% of guest RAM. ` +
         "All writes consume guest RAM shared with everything running in the sandbox. " +
         (closed
-          ? "Keep verification artifacts lean; "
-          : "Keep installations, clones, and verification artifacts lean; ") +
-        "write user deliverables under `./outputs/`.",
+          ? "Keep verification artifacts lean."
+          : "Keep installations, clones, and verification artifacts lean."),
     );
   }
   if (opts.agentResources?.semantics === "limits") {
@@ -718,6 +734,35 @@ function renderRemoteSandboxEnvironment(sections: string[], opts: PlatformPrompt
     );
   }
   sections.push("");
+}
+
+function renderSkills(
+  sections: string[],
+  hosted: NonNullable<PlatformPromptOptions["hosted"]>,
+  readTool: string,
+  workspaceRoot = "",
+): void {
+  sections.push("### Skills");
+  sections.push(
+    "The following skills provide specialized instructions for specific tasks. When a task matches a skill's description, " +
+      `read its \`<location>\` with the ${readTool} tool before acting. ` +
+      "The skill's other files are read the same way: replace `SKILL.md` in that URI with the file's path relative to the skill." +
+      (hosted.workspace === "sandbox"
+        ? ` To run one of a skill's scripts, use its copy in your workspace, under \`${workspaceRoot}${PI_SKILLS_DIR}/\` at the path that follows \`skill://\`.`
+        : "") +
+      "\n",
+  );
+  sections.push("<available_skills>");
+  for (const skill of hosted.skills) {
+    sections.push("  <skill>");
+    sections.push(`    <name>${escapeXml(skill.name)}</name>`);
+    if (skill.description) {
+      sections.push(`    <description>${escapeXml(skill.description)}</description>`);
+    }
+    sections.push(`    <location>${escapeXml(skill.location)}</location>`);
+    sections.push("  </skill>");
+  }
+  sections.push("</available_skills>\n");
 }
 
 /**

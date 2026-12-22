@@ -41,7 +41,7 @@ const BUDGET: PiTurnBudget = {
   turn: TURN,
 };
 
-const RUN_AND_WAIT = { scope: "@inline", name: "r" };
+const START_RUN = { scope: "@inline", name: "r" };
 const RUN_AGENT = { operation_id: "runAgent" };
 
 /** The run the thread reads off call `name(args)` answered with `result`, stored as the chat stores it. */
@@ -68,7 +68,7 @@ describe("Pi tool result → chat UI (producer/consumer boundary)", () => {
     expect(isTurnBudgetNoteBlock(result.content[1])).toBe(true);
   });
 
-  it("reads a succeeded run_and_wait result", () => {
+  it("reads a succeeded start_run result", () => {
     const payload = {
       id: "run_11111111-1111-4111-8111-111111111111",
       packageId: "@inline/r-11111111-1111-4111-8111-111111111112",
@@ -78,14 +78,14 @@ describe("Pi tool result → chat UI (producer/consumer boundary)", () => {
     };
     const result = withTurnBudgetNote(toPiToolResult(payload, splitConnectPayload), BUDGET);
 
-    expect(runOf("run_and_wait", RUN_AND_WAIT, result)).toMatchObject({
+    expect(runOf("start_run", START_RUN, result)).toMatchObject({
       runId: payload.id,
       status: "success",
     });
     expect(toolResultFailed(result)).toBe(false);
   });
 
-  it("reads a cancelled run_and_wait result", () => {
+  it("reads a cancelled start_run result", () => {
     const payload = {
       id: "run_22222222-2222-4222-8222-222222222221",
       packageId: "@inline/r-22222222-2222-4222-8222-222222222222",
@@ -95,7 +95,7 @@ describe("Pi tool result → chat UI (producer/consumer boundary)", () => {
     };
     const result = withTurnBudgetNote(toPiToolResult(payload, splitConnectPayload), BUDGET);
 
-    expect(runOf("run_and_wait", RUN_AND_WAIT, result)).toMatchObject({
+    expect(runOf("start_run", START_RUN, result)).toMatchObject({
       runId: payload.id,
       status: "cancelled",
     });

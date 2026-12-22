@@ -18,19 +18,19 @@
  *   - `uploads`: only the platform can enumerate these (DB-backed)
  *   - any other field to override the bundle-derived value verbatim
  *
- * The reading tool a host passes picks the form of the prompt: no sandbox, a
- * sandbox reached through tools, or, with none, the user's own machine
+ * The `hostedWorkspace` a host passes picks the form of the prompt: no sandbox, a
+ * sandbox reached through tools, or, when absent, the user's own machine
  * (`appstrate run`). The bundle-derived sections are the same in every form.
  */
 
 import type { Bundle } from "./types.ts";
 import type { ExecutionContext } from "../types/execution-context.ts";
 import type {
+  HostedWorkspace,
   PlatformPromptIntegration,
   PlatformPromptOptions,
   PlatformPromptSchema,
 } from "./platform-prompt.ts";
-import { PI_INTEGRATIONS_DIR, PI_SKILLS_DIR } from "./workspace-layout.ts";
 import { integrationDocUri, skillsFromBundle } from "./bundle-resources.ts";
 import { readIntegrationRefs } from "../resolvers/integration-api-call.ts";
 import { resolvePackageRef } from "../resolvers/bundle-adapter.ts";
@@ -89,16 +89,12 @@ function asPromptSchema(
  * One catalog entry per integration the ROOT manifest declares, in
  * declaration order: a member pulled in by a skill is not the agent's.
  * The member is found by the rule the `api_call` wiring uses; when the
- * bundle carries it, it adds `description` and the `location` of its
- * `INTEGRATION.md` (`locate`; by default the path the runner materialises it
- * at under {@link PI_INTEGRATIONS_DIR}). A declared integration without a member
+ * bundle carries it, it adds `description` and the URI of its
+ * `INTEGRATION.md` as `location`. A declared integration without a member
  * (skipped as optional) still yields `{ id }`, so a host can list an
  * integration it started even when its doc is not in the bundle.
  */
-export function integrationsFromBundle(
-  bundle: Bundle,
-  locate: (integrationId: string) => string = (id) => `${PI_INTEGRATIONS_DIR}/${id}/INTEGRATION.md`,
-): PlatformPromptIntegration[] {
+export function integrationsFromBundle(bundle: Bundle): PlatformPromptIntegration[] {
   return readIntegrationRefs(bundle).map((ref) => {
     const entry: PlatformPromptIntegration = { id: ref.name };
     const pkg = resolvePackageRef(bundle, ref);
@@ -106,14 +102,14 @@ export function integrationsFromBundle(
     const description = (pkg.manifest as Record<string, unknown>)["description"];
     if (typeof description === "string") entry.description = description;
     if (pkg.files.has("INTEGRATION.md")) {
-      entry.location = locate(ref.name);
+      entry.location = integrationDocUri(ref.name);
     }
     return entry;
   });
 }
 
 export type BuildPlatformPromptInputsOverrides = Partial<
-  Omit<PlatformPromptOptions, "context" | "integrations" | "noSandbox" | "sandbox">
+  Omit<PlatformPromptOptions, "context" | "integrations" | "hosted">
 > & {
   /**
    * Ids of the integrations this run actually starts. The catalog lists
@@ -121,26 +117,10 @@ export type BuildPlatformPromptInputsOverrides = Partial<
    */
   availableIntegrationIds?: Iterable<string>;
   /**
-   * The run has no sandbox, and this tool reads a document by URI: the prompt
-   * takes its no-sandbox form, with the bundle's skills and integration docs
-   * located by their URI (`bundle-resources.ts`).
+   * The loop is hosted outside any workspace of its own, with this workspace
+   * ({@link PlatformPromptOptions.hosted}): the prompt lists the bundle's skills.
    */
-  noSandboxReadTool?: string;
-  /**
-   * The run's workspace is a sandbox the loop reaches through its tools, and
-   * this tool reads one of its files: the prompt takes its sandbox form, with
-   * the bundle's skills and integration docs located by their path in the
-   * workspace, where the run places them. Exclusive with `noSandboxReadTool`.
-   */
-  sandboxReadTool?: string;
-  /**
-   * The run's workspace is a sandbox the loop reaches through its tools, of
-   * which the agent selected none that reads a file, and this tool reads a
-   * document by URI: the prompt takes its sandbox form, with the bundle's
-   * skills and integration docs located by their URI. Exclusive with the two
-   * above.
-   */
-  sandboxUriReadTool?: string;
+  hostedWorkspace?: HostedWorkspace;
 };
 
 /**
@@ -165,20 +145,7 @@ export function buildPlatformPromptInputs(
   const root = bundle.packages.get(bundle.root);
   const rootManifest = root?.manifest as Record<string, unknown> | undefined;
 
-  const {
-    availableIntegrationIds,
-    noSandboxReadTool,
-    sandboxReadTool,
-    sandboxUriReadTool,
-    ...promptOverrides
-  } = overrides;
-  const readTools = [noSandboxReadTool, sandboxReadTool, sandboxUriReadTool];
-  if (readTools.filter((tool) => tool !== undefined).length > 1) {
-    throw new Error(
-      "buildPlatformPromptInputs: `noSandboxReadTool`, `sandboxReadTool` and `sandboxUriReadTool` are exclusive",
-    );
-  }
-  const byUri = noSandboxReadTool !== undefined || sandboxUriReadTool !== undefined;
+  const { availableIntegrationIds, hostedWorkspace, ...promptOverrides } = overrides;
   const available = new Set(availableIntegrationIds ?? []);
 
   const inputSchema = asPromptSchema(readInputSchema(rootManifest));
@@ -190,28 +157,9 @@ export function buildPlatformPromptInputs(
     ...(readTimeoutSeconds(bundle) !== undefined
       ? { timeoutSeconds: readTimeoutSeconds(bundle)! }
       : {}),
-    integrations: integrationsFromBundle(bundle, byUri ? integrationDocUri : undefined).filter(
-      (integ) => available.has(integ.id),
-    ),
-    ...(noSandboxReadTool !== undefined
-      ? { noSandbox: { readTool: noSandboxReadTool, skills: skillsFromBundle(bundle) } }
-      : {}),
-    ...(sandboxReadTool !== undefined
-      ? {
-          sandbox: {
-            readTool: sandboxReadTool,
-            skills: skillsFromBundle(bundle, (id, file) => `${PI_SKILLS_DIR}/${id}/${file}`),
-          },
-        }
-      : {}),
-    ...(sandboxUriReadTool !== undefined
-      ? {
-          sandbox: {
-            readTool: sandboxUriReadTool,
-            skills: skillsFromBundle(bundle),
-            documentsByUri: true as const,
-          },
-        }
+    integrations: integrationsFromBundle(bundle).filter((integ) => available.has(integ.id)),
+    ...(hostedWorkspace
+      ? { hosted: { workspace: hostedWorkspace, skills: skillsFromBundle(bundle) } }
       : {}),
     ...(inputSchema ? { inputSchema } : {}),
     ...(outputSchema ? { outputSchema } : {}),

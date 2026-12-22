@@ -2,8 +2,8 @@
 
 /**
  * Chat persistence has two writers, and a turn owns its conversation for its
- * whole life. The second writer (`persistNotice`, driving the orphaned-run
- * reconciliation) must therefore refuse while `chat_sessions.active_stream_id`
+ * whole life. The second writer (`persistNotices`, telling a conversation its
+ * ended runs) must therefore refuse while `chat_sessions.active_stream_id`
  * is set — and refuse ATOMICALLY: a notice chained onto a turn's user entry would mark unread a
  * session its owner is watching.
  *
@@ -26,7 +26,12 @@ import { db, listenClient, toRows } from "@appstrate/db/client";
 import { chatSessions, transcriptEntries } from "@appstrate/db/schema";
 import { truncateAll } from "../../../apps/api/test/helpers/db.ts";
 import { createTestContext, type TestContext } from "../../../apps/api/test/helpers/auth.ts";
-import { persistNotice, recordAnswer, storeUserEntry } from "../src/persistence.ts";
+import {
+  persistNotices,
+  recordAnswer,
+  storeUserEntry,
+  storeWakePrompt,
+} from "../src/persistence.ts";
 import type { UserEntryBody } from "../src/user-entry.ts";
 import { claimTurn } from "../src/chat-stream.ts";
 import { setActiveStream, STALE_MARKER_MIN_AGE_MS, type TurnScope } from "../src/turn-claim.ts";
@@ -37,15 +42,17 @@ import { NO_SKILL_STATUS, UNLIMITED_SCOPE } from "./turn-claim.ts";
 let ctx: TestContext;
 
 const NOTICE = {
-  runId: "run_1",
   spaceId: "spc_1",
   packageId: "@acme/writer",
   status: "success",
   files: [{ id: "file_report001", name: "report.html", size: 1 }],
 };
 
-const noticeOf = (sessionId: string, turnId: string, orgId = ctx.orgId) =>
-  persistNotice({ transcript: transcriptService, sessionId, orgId, turnId, notice: NOTICE });
+/** Posts the notice of `runId`, whose turn is `run_notice_<runId>`. */
+const noticeOf = async (sessionId: string, runId: string, orgId = ctx.orgId) => {
+  const noticesOf = async () => [{ ...NOTICE, runId }];
+  return (await persistNotices({ transcript: transcriptService, sessionId, orgId, noticesOf })) > 0;
+};
 
 const userEntry = (text: string): UserEntryBody => ({
   kind: "message",
@@ -59,6 +66,7 @@ const storeUser = (sessionId: string, turnId: string, text: string) =>
     sessionId,
     turnId,
     entry: userEntry(text),
+    choices: {},
   });
 
 async function createSession(): Promise<string> {
@@ -75,7 +83,7 @@ async function createSession(): Promise<string> {
 
 /**
  * Record, for every row that lands in `transcript_entries`, exactly what
- * `persistNotice`'s guard would have read at that instant.
+ * `persistNotices`'s guard would have read at that instant.
  *
  * A BEFORE INSERT trigger is the only vantage point that sees the middle of a
  * turn's claim: the two writes are separate autocommit statements, so from
@@ -161,25 +169,27 @@ async function activeStreamId(sessionId: string): Promise<string | null | undefi
   return row?.activeStreamId;
 }
 
-describe("persistNotice single-writer guard", () => {
+describe("persistNotices single-writer guard", () => {
   it("writes into an idle session", async () => {
     // Control: the guard must not be a blanket refusal. Passes before and after.
     const sessionId = await createSession();
-    const posted = await noticeOf(sessionId, "run_notice_idle");
+    const posted = await noticeOf(sessionId, "idle");
     expect(posted).toBe(true);
     expect(await turnIds(sessionId)).toEqual(["run_notice_idle"]);
   });
 
   it("closes the notice's turn, so no reader takes the conversation for open", async () => {
     const sessionId = await createSession();
-    expect(await noticeOf(sessionId, "run_notice_closed")).toBe(true);
-    expect(await noticeOf(sessionId, "run_notice_closed_next")).toBe(true);
+    expect(await noticeOf(sessionId, "closed")).toBe(true);
+    expect(await noticeOf(sessionId, "closed_next")).toBe(true);
     const entries = await transcriptService.list(ctx.orgId, sessionId, { limit: 100 });
     expect(entries.map((e) => (e.kind === "step" ? e.type : e.role))).toEqual([
       "turn_end",
       "turn_end",
     ]);
-    expect(entries[0]).toMatchObject({ data: { finish_reason: "stop", run_notice: NOTICE } });
+    expect(entries[0]).toMatchObject({
+      data: { finish_reason: "stop", run_notice: { ...NOTICE, runId: "closed" } },
+    });
     expect(await turnIds(sessionId)).toEqual(["run_notice_closed", "run_notice_closed_next"]);
   });
 
@@ -197,7 +207,7 @@ describe("persistNotice single-writer guard", () => {
     it("is cleared by the notice that lands over it", async () => {
       const sessionId = await createSession();
       await staleMarker(sessionId);
-      expect(await noticeOf(sessionId, "run_notice_stale")).toBe(true);
+      expect(await noticeOf(sessionId, "stale")).toBe(true);
       expect(await activeStreamId(sessionId)).toBeNull();
     });
 
@@ -217,14 +227,35 @@ describe("persistNotice single-writer guard", () => {
     const sessionId = await createSession();
     await setActiveStream(sessionId, "strm_live", UNLIMITED_SCOPE, NO_SKILL_STATUS);
 
-    const posted = await noticeOf(sessionId, "run_notice_live");
+    const posted = await noticeOf(sessionId, "live");
 
     expect(posted).toBe(false);
     expect(await turnIds(sessionId)).toEqual([]);
   });
 
+  it("stores a woken turn's prompt only while that turn holds the session", async () => {
+    const sessionId = await createSession();
+    const store = (turnId: string) =>
+      storeWakePrompt({
+        transcript: transcriptService,
+        sessionId,
+        orgId: ctx.orgId,
+        turnId,
+        prompt: { kind: "step", type: "reprompt", level: "info", data: { text: "ended" } },
+      });
+    expect(await store("strm_a")).toBeUndefined();
+    await claimTurn(sessionId, "strm_b", UNLIMITED_SCOPE, NO_SKILL_STATUS);
+    expect(await store("strm_a")).toBeUndefined();
+    expect(await turnIds(sessionId)).toEqual([]);
+    const seen = await watchSessionSignals(sessionId);
+    expect(await store("strm_b")).toBeNumber();
+    expect(await turnIds(sessionId)).toEqual(["strm_b"]);
+    // The conversation reads as generating from here: its owner's pages are told.
+    await expectSignals(seen, 1);
+  });
+
   it("a turn claims the session BEFORE its user entry exists", async () => {
-    // The window the guard cannot see. `persistNotice` is atomic against a turn
+    // The window the guard cannot see. `persistNotices` is atomic against a turn
     // that has ALREADY claimed the session; it is powerless against a turn that
     // has stored its user entry and not claimed yet, because at that instant
     // the column truthfully says NULL. Closing that is the turn's job.
@@ -318,7 +349,7 @@ describe("persistNotice single-writer guard", () => {
   });
 
   it("still signals the owner after a write commits", async () => {
-    // `persistNotice` raises the signal after its transaction returns, not from
+    // `persistNotices` raises the signal after its transaction returns, not from
     // inside it (the `pg_notify` rides the pooled `db`, a different connection,
     // so raised inside it would autocommit before the notice row: the SSE fan-out
     // would fire and the client refetch a transcript without the notice). The ordering itself
@@ -330,13 +361,13 @@ describe("persistNotice single-writer guard", () => {
     await storeUser(sessionId, "strm_signal", "bonjour");
     await expectSignals(seen, 1);
 
-    expect(await noticeOf(sessionId, "run_notice_signal")).toBe(true);
+    expect(await noticeOf(sessionId, "signal")).toBe(true);
     await expectSignals(seen, 2);
   });
 
   it("refuses to write into another tenant's session", async () => {
     const sessionId = await createSession();
-    const posted = await noticeOf(sessionId, "run_notice_foreign", crypto.randomUUID());
+    const posted = await noticeOf(sessionId, "foreign", crypto.randomUUID());
     expect(posted).toBe(false);
     expect(await turnIds(sessionId)).toEqual([]);
   });

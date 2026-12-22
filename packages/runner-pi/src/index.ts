@@ -120,6 +120,7 @@ export {
   summarizeArtifacts,
   sweepOutputs,
   UploadError,
+  type PublishedIdentities,
   type PublishFileBytes,
   type RunInputFile,
   type UploadFailureCode,
@@ -134,4 +135,5 @@ export {
 
 export { createConcurrencyGate, type ConcurrencySlot } from "./concurrency-gate.ts";
 
+export type { ChildRunEnd, ChildRunPort, OpenRun } from "./child-runs.ts";
 export { untilAborted } from "./until-aborted.ts";

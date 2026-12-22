@@ -122,7 +122,7 @@ interface ResolveIntegrationsInput {
    * `dependencies.integrations` (§4.1), tool/scope selections from the
    * top-level `integrations_configuration` block (§4.4, niveau 2 scope
    * model). The resolver propagates the per-id `tools[]` to
-   * `IntegrationSpawnSpec.toolAllowlist` for sidecar-side enforcement.
+   * `IntegrationSpawnSpec.toolAllowlist`, enforced where the run's tools are exposed.
    */
   agentManifest: Record<string, unknown>;
   /** The kickoff snapshot (`runs.resolved_connections`), never re-picked here. */
@@ -612,7 +612,7 @@ async function resolveOne(
   // their own, never named to the server.
   const platformTools = syntheticToolNames(manifest);
   const namedSelection = namedToolSelection(manifest, effectiveSelection, policy);
-  // Checked against an approved definition by the sidecar: every exposed tool holding an approval
+  // Checked against an approved definition when exposed: every exposed tool holding an approval
   // (under an open wildcard, every approved one), and every selected undeclared tool of a closed
   // remote catalog (`[]`: none approved).
   const gatedNames = (
@@ -630,7 +630,7 @@ async function resolveOne(
   // Past the bound a spec carries, a gated tool cannot be checked: it is withheld instead.
   const uncheckable = gatedNames.slice(OBSERVED_TOOLS_MAX_COUNT);
   // The tools a spec exposes. A login tool is its auth's, never the agent's.
-  // Blocked by the space, not hidden by the manifest: the sidecar reports them as such.
+  // Blocked by the space, not hidden by the manifest: a run is told so.
   // The `api_call` tools are removed above, never sent.
   const blockedTools = policy.blocks.filter((name) => !platformTools.has(name));
   const blockedSurface = blockedTools.length > 0 ? { blockedTools } : {};

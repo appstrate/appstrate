@@ -27,12 +27,18 @@ import {
   type SinkHeartbeatHandle,
 } from "@appstrate/runner-pi";
 import { parsePiLoopEnv, type PiLoopOptions } from "@appstrate/runner-pi/loop-env";
+import {
+  READ_RESOURCE_TOOL,
+  readResourceToolFactory,
+} from "@appstrate/runner-pi/read-resource-tool";
 import { getErrorMessage } from "@appstrate/core/errors";
 import type { ConnectionOverrides } from "@appstrate/core/integration";
 import {
   readBundleFromBuffer,
   readBundleFromFile,
   buildPlatformPromptInputs,
+  bundleResourceKinds,
+  readBundleResource,
   renderPlatformPrompt,
   type Bundle,
   type PlatformPromptOptions,
@@ -536,7 +542,7 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
       ...renderLocalPrompt(promptInputs),
       cwd: workspaceDir,
       agentDir: path.join(workspaceDir, ".pi-agent"),
-      extensionFactories,
+      extensionFactories: [...extensionFactories, ...integrationDocReader(bundle)],
       // The process start: the boot time shown covers imports and the warm-up above.
       launch: { startedAt: Math.round(performance.timeOrigin), phases: {} },
       authStoragePath: path.join(workspaceDir, ".pi-auth.json"),
@@ -907,9 +913,25 @@ export function cliPromptInputs(
 ): PlatformPromptOptions {
   return buildPlatformPromptInputs(bundle, context, {
     platformName: "Appstrate CLI",
+    resourceReadTool: READ_RESOURCE_TOOL,
     ...(unavailable.length > 0 ? { unavailableIntegrations: unavailable } : {}),
     availableIntegrationIds: wiredIntegrationIds,
   });
+}
+
+/** `read_resource` over the bundle's integration docs (`integration://…`), when it ships one. */
+function integrationDocReader(bundle: Bundle) {
+  if (!bundleResourceKinds(bundle).integrations) return [];
+  return [
+    readResourceToolFactory({
+      description:
+        "Read an integration's documentation by its URI (`integration://…`). Returns a range of " +
+        "characters with the offset to continue from and the total size, or, with `pattern`, the " +
+        "lines that contain a literal text.",
+      resolve: async (uri) => readBundleResource(bundle, uri),
+      hasWorkspace: true,
+    }),
+  ];
 }
 
 async function buildResolverInputs(

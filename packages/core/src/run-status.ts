@@ -17,5 +17,11 @@ export type RunStatus = (typeof runStatusValues)[number];
 export const terminalRunStatusValues = ["success", "failed", "timeout", "cancelled"] as const;
 export type TerminalRunStatus = (typeof terminalRunStatusValues)[number];
 
+/**
+ * The `error` of a run a member cancelled. A run of a tree also ends `cancelled` by the run that
+ * launched it, under another text.
+ */
+export const CANCELLED_BY_USER = "Cancelled by user";
+
 /** Active (non-terminal) run statuses. */
 export const activeRunStatusValues = ["pending", "running"] as const;

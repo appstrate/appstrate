@@ -1,20 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * prepareBundleForPi — takes a {@link Bundle} and materialises its skill and
- * integration members on disk (`.pi/skills/`, `.pi/integrations/`), where the
- * prompt tells the agent to read them.
- *
- * What lands there is each member's content files: `SKILL.md` /
- * `INTEGRATION.md` and the companion files they reference. Not written:
- *   - a member's `manifest.json`: the agent only reads `INTEGRATION.md` / `SKILL.md`,
- *     and an integration manifest carries connection data (remote URL, header
- *     values, auth configuration) the run must not hand the agent. The runtime
- *     reads manifests from the in-memory {@link Bundle}, never from the
- *     workspace;
- *   - an integration's `server/` subtree: server code runs in the sidecar's
- *     runner, which fetches it from the platform, never from the workspace;
- *   - `RECORD`, a packaging artefact.
+ * prepareBundleForPi — materialises the skill members of a {@link Bundle} on disk (`.pi/skills/`).
  *
  * Tools are not registered here: the harness tools `output` and
  * `publish_file` are registered by `PiRunner`, the platform tools (`log`, `note`, …) are served
@@ -31,21 +18,9 @@
 import * as path from "node:path";
 import * as fs from "node:fs/promises";
 import type { Bundle, BundlePackage, PackageIdentity } from "@appstrate/afps-runtime/bundle";
-import {
-  PI_INTEGRATIONS_DIR,
-  PI_SKILLS_DIR,
-  parsePackageIdentity,
-} from "@appstrate/afps-runtime/bundle";
+import { PI_SKILLS_DIR, parsePackageIdentity } from "@appstrate/afps-runtime/bundle";
 
 export interface PrepareBundleOptions {
-  /**
-   * Agent workspace directory. The helper writes:
-   *   - `{workspaceDir}/.pi/skills/<packageId>/**`        (skill members)
-   *   - `{workspaceDir}/.pi/integrations/<packageId>/**`  (integration members)
-   *
-   * Every file of a member except `RECORD`, `manifest.json` and, for an
-   * integration, its `server/` subtree.
-   */
   workspaceDir: string;
 }
 
@@ -54,23 +29,12 @@ export function piSkillsDir(workspaceDir: string): string {
   return path.join(workspaceDir, PI_SKILLS_DIR);
 }
 
-/** Member types written to the workspace, keyed to their workspace-relative dir. */
-const MATERIALISED_DIRS: ReadonlyMap<unknown, string> = new Map([
-  ["skill", PI_SKILLS_DIR],
-  ["integration", PI_INTEGRATIONS_DIR],
-]);
-
-/**
- * Workspace-relative directory a bundle member is materialised into, or
- * `null` when its type is not written to the workspace (agents, unknown
- * types) or its identity does not parse.
- */
+/** `null` for a member that is no skill, or whose identity does not parse. */
 function memberDir(identity: PackageIdentity, pkg: BundlePackage): string | null {
-  const dir = MATERIALISED_DIRS.get((pkg.manifest as { type?: unknown }).type);
-  if (!dir) return null;
+  if ((pkg.manifest as { type?: unknown }).type !== "skill") return null;
   const parsed = parsePackageIdentity(identity);
   if (!parsed) return null;
-  return `${dir}/${parsed.packageId}`;
+  return `${PI_SKILLS_DIR}/${parsed.packageId}`;
 }
 
 /** A bundle member as the workspace holds it: its directory and its files, workspace-relative. */
@@ -79,25 +43,15 @@ export interface BundleWorkspaceMember {
   files: Array<{ path: string; bytes: Uint8Array }>;
 }
 
-/**
- * The skill and integration members of `bundle` as the workspace holds them:
- * every file except {@link NOT_MATERIALISED} and, for an integration, its
- * `server/` subtree, under `.pi/skills/<packageId>/` or
- * `.pi/integrations/<packageId>/`. One answer for every way a workspace is
- * written: {@link prepareBundleForPi} on this machine, `placeRunFiles` through
- * a port.
- */
 export function bundleWorkspaceMembers(bundle: Bundle): BundleWorkspaceMember[] {
   const members: BundleWorkspaceMember[] = [];
   for (const [identity, pkg] of bundle.packages) {
     if (identity === bundle.root) continue;
     const dir = memberDir(identity, pkg);
     if (!dir) continue;
-    const isIntegration = (pkg.manifest as { type?: unknown }).type === "integration";
     const files: BundleWorkspaceMember["files"] = [];
     for (const [relative, bytes] of pkg.files) {
       if (NOT_MATERIALISED.has(relative)) continue;
-      if (isIntegration && relative.startsWith(INTEGRATION_SERVER_DIR)) continue;
       if (!relative || relative.endsWith("/")) continue;
       files.push({ path: `${dir}/${relative}`, bytes });
     }
@@ -129,12 +83,5 @@ export async function prepareBundleForPi(
 // Helpers
 // ---------------------------------------------------------------------------
 
-/**
- * Files of a member that are never written to the workspace: `RECORD` is a
- * packaging artefact, and the manifest holds connection data the agent must
- * not hold (it reads `SKILL.md` / `INTEGRATION.md` instead).
- */
+/** The runtime reads the manifest from the bundle; `RECORD` is a packaging artefact. */
 const NOT_MATERIALISED: ReadonlySet<string> = new Set(["RECORD", "manifest.json"]);
-
-/** A local integration's server payload: run by the sidecar's runner, never read by the agent. */
-const INTEGRATION_SERVER_DIR = "server/";

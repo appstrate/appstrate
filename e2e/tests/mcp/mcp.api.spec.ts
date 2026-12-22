@@ -139,8 +139,8 @@ test.describe("MCP over an API key (full stack)", () => {
       "invoke_operation",
       "list_files",
       "read",
-      "run_and_wait",
       "search",
+      "start_run",
       "validate_package_file",
     ]);
 

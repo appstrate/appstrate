@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * What a conversation is told of a run that finished after the turn that launched it: the
- * `run_notice` of the `turn_end` step closing the notice's own turn. Stored as facts, never as a
- * sentence: the thread words it in the reader's language (`ui/run-notice.tsx`), the next turn's
- * replay in English for the model ({@link runNoticeModelText}).
+ * What a conversation is told, with no turn to answer it, of a run that finished after the turn that
+ * launched it: the `run_notice` of the `turn_end` step closing the notice's own turn. Stored as
+ * facts, never as a sentence: the thread words it in the reader's language (`ui/run-notice.tsx`),
+ * the next turn's replay in English for the model ({@link runNoticeModelText}).
  */
 
 import { z } from "zod";
@@ -19,7 +19,6 @@ export const runNoticeSchema = z.object({
   packageId: z.string().nullable(),
   /** The run's terminal status. */
   status: z.string(),
-  /** What the run published. */
   files: z.array(z.object({ id: z.string().min(1), name: z.string(), size: z.number() })),
 });
 export type RunNotice = z.infer<typeof runNoticeSchema>;
@@ -49,11 +48,10 @@ function quotedName(name: string): string {
 
 /** The notice as the model reads it on the next turn. */
 export function runNoticeModelText(notice: RunNotice): string {
+  const ended = `Run \`${notice.runId}\` finished (${notice.status}) after the turn that launched it ended.`;
+  if (notice.files.length === 0) return ended;
   const lines = notice.files.map(
     (file) => `- ${quotedName(file.name)} (${file.size} bytes) — \`${fileUri(file.id)}\``,
   );
-  return (
-    `Run \`${notice.runId}\` finished (${notice.status}) after the turn that launched it ended. ` +
-    `Files it published:\n\n${lines.join("\n")}`
-  );
+  return `${ended} Files it published:\n\n${lines.join("\n")}`;
 }

@@ -115,7 +115,7 @@ describe("each row's own permission", () => {
       // Every act dispatches through `mcp:invoke`; browsing does not.
       refuses: ROW_IDS.filter((id) => id !== "browseFiles"),
     },
-    // `run_and_wait` also needs a run-read permission, so both fall together.
+    // `start_run` also needs a run-read permission, so both fall together.
     {
       row: "readRuns",
       removes: ["runs:read", "runs:read-all"],
@@ -170,7 +170,7 @@ describe("seeing runs", () => {
 
 describe("running an agent", () => {
   it("is refused to a caller who may launch but not read runs", () => {
-    // `run_and_wait` refuses before launching without `runs:read` or
+    // `start_run` refuses before launching without `runs:read` or
     // `runs:read-all` (it could not poll the run it started). Keyed on
     // `agents:run` alone, the row would promise exactly that refusal.
     const launcher = verdicts(context([...CONVERSES, "agents:run"]));
@@ -276,7 +276,7 @@ describe("activating an integration", () => {
 
 describe("reaching the API at all", () => {
   it("gates every act on `mcp:invoke`, whatever package permission is held", () => {
-    // Every act goes through `invoke_operation` or `run_and_wait`, and both
+    // Every act goes through `invoke_operation` or `start_run`, and both
     // refuse without `mcp:invoke` before dispatching. A caller holding the
     // package permissions but not it gets nothing but browsing — which is
     // not an `invoke_operation` call.
@@ -355,7 +355,7 @@ describe("the spaces granting each row", () => {
   });
 
   it("judges each space alone: grants split across two spaces hold no row", () => {
-    // `run_and_wait` launches and polls in ONE space: launching in one and reading in another
+    // `start_run` launches and polls in ONE space: launching in one and reading in another
     // is no run the assistant can follow.
     const ctx: ChatAccessContext = {
       spaces: [

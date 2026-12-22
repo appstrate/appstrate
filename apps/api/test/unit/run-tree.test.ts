@@ -1,0 +1,376 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The rules of a run tree that need no database (`services/run-tree.ts`): the scope an inline
+ * child may hold against its parent's (each row of `childScopeRefusal`'s table), the child's
+ * deadline, and what a spawn spec gives a run.
+ */
+
+import { describe, expect, it } from "bun:test";
+import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
+import type { ResolvedConnectionMap } from "@appstrate/core/integration";
+import type { ApiAccess } from "@appstrate/core/api-access";
+import {
+  childDeadline,
+  childScopeRefusal,
+  inheritDependencies,
+  secondsLeft,
+  specApiAccess,
+  specTools,
+  type RunTreeScope,
+} from "../../src/services/run-tree.ts";
+
+const GMAIL = "@acme/gmail";
+const SLACK = "@acme/slack";
+
+function connection(connectionId: string): ResolvedConnectionMap[string][number] {
+  return {
+    connectionId,
+    source: "member_pin",
+    label: connectionId,
+    accountId: `acct-${connectionId}`,
+  };
+}
+
+function scope(overrides: Partial<RunTreeScope> = {}): RunTreeScope {
+  return {
+    integrationVersions: { [GMAIL]: { version: "1.2.0", source: "version" } },
+    tools: new Map([[GMAIL, new Set(["search", "send"])]]),
+    apiAccess: new Map(),
+    skills: new Set(["@acme/summarize@1.0.0"]),
+    connections: { [GMAIL]: [connection("conn_a")] },
+    ...overrides,
+  };
+}
+
+function codeOf(parent: RunTreeScope, child: RunTreeScope): string | null {
+  return childScopeRefusal(parent, child)?.code ?? null;
+}
+
+describe("childScopeRefusal", () => {
+  it("names, in each refusal, the key to change", () => {
+    const at = (child: Partial<RunTreeScope>, parent: Partial<RunTreeScope> = {}) =>
+      childScopeRefusal(scope(parent), scope(child))?.message;
+    const versions = (version: string) => ({
+      integrationVersions: { [GMAIL]: { version, source: "version" as const } },
+    });
+    const tools = `\`manifest.integrations_configuration["${GMAIL}"].tools\``;
+    expect(at({}, { integrationVersions: {} })).toContain("`manifest.dependencies.integrations`");
+    expect(at({ skills: new Set(["@acme/x@1.0.0"]) })).toContain("`manifest.dependencies.skills`");
+    expect(at(versions("2.0.0"))).toContain(`\`manifest.dependencies.integrations["${GMAIL}"]\``);
+    expect(at({ skills: new Set(["@acme/summarize@2.0.0"]) })).toContain(
+      '`manifest.dependencies.skills["@acme/summarize"]`',
+    );
+    expect(at({ tools: new Map([[GMAIL, new Set(["delete"])]]) })).toContain(tools);
+    expect(at({ tools: new Map([[GMAIL, "*"]]) })).toContain(tools);
+    expect(at({ connections: { [GMAIL]: [connection("conn_b")] } })).toContain(
+      `\`connection_overrides["${GMAIL}"]\``,
+    );
+  });
+
+  it("passes a child holding exactly what its parent holds, or less", () => {
+    expect(codeOf(scope(), scope())).toBeNull();
+    expect(
+      codeOf(
+        scope(),
+        scope({
+          tools: new Map([[GMAIL, new Set(["search"])]]),
+          skills: new Set(),
+          connections: {},
+        }),
+      ),
+    ).toBeNull();
+  });
+
+  it("refuses an integration the parent does not declare", () => {
+    const child = scope({
+      integrationVersions: {
+        [GMAIL]: { version: "1.2.0", source: "version" },
+        [SLACK]: { version: "1.0.0", source: "version" },
+      },
+    });
+    expect(codeOf(scope(), child)).toBe("run_tree_integration_not_held");
+  });
+
+  it("refuses an integration resolved at another version or source", () => {
+    expect(
+      codeOf(
+        scope(),
+        scope({ integrationVersions: { [GMAIL]: { version: "1.3.0", source: "version" } } }),
+      ),
+    ).toBe("run_tree_version_mismatch");
+    expect(
+      codeOf(
+        scope(),
+        scope({ integrationVersions: { [GMAIL]: { version: null, source: "draft" } } }),
+      ),
+    ).toBe("run_tree_version_mismatch");
+  });
+
+  it("refuses tools of an integration the parent starts without", () => {
+    const parent = scope({ tools: new Map() });
+    expect(codeOf(parent, scope())).toBe("run_tree_tool_not_held");
+  });
+
+  it("refuses every tool of an integration when the parent holds a list", () => {
+    expect(codeOf(scope(), scope({ tools: new Map([[GMAIL, "*"]]) }))).toBe(
+      "run_tree_tool_not_held",
+    );
+  });
+
+  it("refuses a tool the parent does not hold", () => {
+    const child = scope({ tools: new Map([[GMAIL, new Set(["search", "delete"])]]) });
+    const refusal = childScopeRefusal(scope(), child);
+    expect(refusal?.code).toBe("run_tree_tool_not_held");
+    expect(refusal?.message).toContain("'delete'");
+  });
+
+  it("passes any tool list under a parent holding every tool", () => {
+    const parent = scope({ tools: new Map([[GMAIL, "*"]]) });
+    expect(codeOf(parent, scope({ tools: new Map([[GMAIL, "*"]]) }))).toBeNull();
+    expect(codeOf(parent, scope())).toBeNull();
+  });
+
+  describe("an `api_call` limit", () => {
+    const READ = ["GET", "HEAD"] as const;
+    const FILES = "https://api.acme.test/files/**";
+    const refusal = (parent: ApiAccess | null, child: ApiAccess) =>
+      childScopeRefusal(
+        scope({ apiAccess: new Map(parent ? [[GMAIL, parent]] : []) }),
+        scope({ apiAccess: new Map([[GMAIL, child]]) }),
+      );
+
+    it.each<[string, ApiAccess, ApiAccess]>([
+      ["any limit under a parent with none", {}, { methods: ["POST"], uris: [FILES] }],
+      ["no limit under a parent with none", {}, {}],
+      [
+        "the parent's",
+        { methods: [...READ], uris: [FILES] },
+        { methods: [...READ], uris: [FILES] },
+      ],
+      ["a narrower one", { methods: [...READ] }, { methods: ["GET"], uris: [FILES] }],
+    ])("passes %s", (_, parent, child) => {
+      expect(refusal(parent, child)).toBeNull();
+    });
+
+    it.each<[string, ApiAccess | null, ApiAccess, "methods" | "uris"]>([
+      ["no limit", { methods: [...READ] }, {}, "methods"],
+      [
+        "a method the parent lacks",
+        { methods: [...READ] },
+        { methods: ["GET", "POST"] },
+        "methods",
+      ],
+      ["no uris", { methods: [...READ], uris: [FILES] }, { methods: ["GET"] }, "uris"],
+      ["a uri within the parent's", { uris: [FILES] }, { uris: [`${FILES}/a`] }, "uris"],
+      ["any call when the parent's limit is unreadable", { methods: [], uris: [] }, {}, "methods"],
+      ["any call when the parent has none", null, { methods: ["GET"] }, "methods"],
+    ])("refuses %s", (_, parent, child, axis) => {
+      const error = refusal(parent, child);
+      expect(error).toMatchObject({ status: 403, code: "run_tree_api_access_not_held" });
+      expect(error?.message).toContain(`on \`${axis}\``);
+      // Leaving the key out helps only where the parent has a limit to give.
+      expect(error?.message.includes("to take this run's")).toBe(!!parent?.[axis]?.length);
+    });
+
+    it("says what the parent allows and which key to change", () => {
+      const message = refusal({ methods: [...READ] }, { methods: ["POST"] })?.message;
+      expect(message).toContain(`'${GMAIL}'`);
+      expect(message).toContain("allows GET, HEAD only");
+      expect(message).toContain(
+        `\`manifest.integrations_configuration["${GMAIL}"]._meta["dev.appstrate/api"]\``,
+      );
+    });
+  });
+
+  it("refuses a connection the parent is not bound to", () => {
+    const child = scope({ connections: { [GMAIL]: [connection("conn_b")] } });
+    expect(codeOf(scope(), child)).toBe("run_tree_connection_not_held");
+    expect(codeOf(scope({ connections: null }), scope())).toBe("run_tree_connection_not_held");
+  });
+
+  it("refuses a skill at another version, and a skill the parent does not have", () => {
+    expect(codeOf(scope(), scope({ skills: new Set(["@acme/summarize@2.0.0"]) }))).toBe(
+      "run_tree_version_mismatch",
+    );
+    expect(codeOf(scope(), scope({ skills: new Set(["@acme/translate@1.0.0"]) }))).toBe(
+      "run_tree_skill_not_held",
+    );
+  });
+});
+
+describe("inheritDependencies", () => {
+  const PLATFORM = "@appstrate/platform";
+  const inherit = (
+    manifest: Record<string, unknown>,
+    parent: Partial<RunTreeScope> = {},
+    drafts: string[] = [],
+    configuration: Record<string, unknown> = {},
+  ) => inheritDependencies(manifest, { ...scope(parent), configuration }, new Set(drafts));
+
+  it("gives a manifest that names no dependency its parent's, at its parent's versions", () => {
+    const completed = {
+      display_name: "Child",
+      dependencies: {
+        integrations: { [GMAIL]: "1.2.0" },
+        skills: { "@acme/summarize": "1.0.0" },
+      },
+      integrations_configuration: { [GMAIL]: { tools: ["search", "send"] } },
+    };
+    for (const dependencies of [undefined, {}, { integrations: {}, skills: {} }]) {
+      expect(inherit({ display_name: "Child", ...(dependencies ? { dependencies } : {}) })).toEqual(
+        completed,
+      );
+    }
+  });
+
+  it("takes the rest of its parent's configuration but `required`, where its own fields win", () => {
+    const held = { scopes: ["read", "write"], auth_key: "oauth" };
+    const configured = (own?: Record<string, unknown>) =>
+      inherit(own ? { integrations_configuration: { [GMAIL]: own } } : {}, {}, [], {
+        [GMAIL]: { ...held, tools: "*", required: true },
+      }).integrations_configuration;
+    const tools = ["search", "send"];
+    expect(configured()).toEqual({ [GMAIL]: { ...held, tools } });
+    expect(configured({ scopes: ["read"] })).toEqual({
+      [GMAIL]: { ...held, tools, scopes: ["read"] },
+    });
+  });
+
+  it("leaves a manifest that names one, or is malformed, as it is", () => {
+    for (const manifest of [
+      { dependencies: { integrations: { [GMAIL]: "^1.0.0" } } },
+      { dependencies: { skills: { "@acme/summarize": "^1.0.0" } } },
+      { dependencies: { integrations: [] } },
+      { dependencies: "none" },
+      { integrations_configuration: [] },
+    ]) {
+      expect(inherit(manifest)).toBe(manifest);
+    }
+  });
+
+  it("takes every tool as every tool, and a definition with no version as any", () => {
+    const parent = {
+      integrationVersions: {
+        [GMAIL]: { version: null, source: "draft" as const },
+        [SLACK]: { version: null, source: "system" as const },
+      },
+      tools: new Map<string, ReadonlySet<string> | "*">([
+        [GMAIL, "*"],
+        [SLACK, new Set(["post"])],
+      ]),
+    };
+    expect(inherit({}, parent, [GMAIL, "@acme/summarize"])).toEqual({
+      dependencies: {
+        integrations: { [GMAIL]: "*", [SLACK]: "*" },
+        skills: { "@acme/summarize": "*" },
+      },
+      integrations_configuration: { [GMAIL]: { tools: "*" }, [SLACK]: { tools: ["post"] } },
+    });
+  });
+
+  it("leaves out an integration its parent runs without, and `start_run` with `cancel_run`", () => {
+    const parent = (platform: string[]) => ({
+      integrationVersions: {
+        [PLATFORM]: { version: null, source: "system" as const },
+        [SLACK]: { version: "1.0.0", source: "version" as const },
+      },
+      tools: new Map([[PLATFORM, new Set(platform)]]),
+      skills: new Set<string>(),
+    });
+    expect(inherit({}, parent(["start_run", "cancel_run", "log"]))).toEqual({
+      dependencies: { integrations: { [PLATFORM]: "*" }, skills: {} },
+      integrations_configuration: { [PLATFORM]: { tools: ["log"] } },
+    });
+    expect(inherit({}, parent(["start_run"]))).toEqual({
+      dependencies: { integrations: {}, skills: {} },
+      integrations_configuration: {},
+    });
+    const selecting = { integrations_configuration: { [PLATFORM]: { tools: ["start_run"] } } };
+    expect(inherit(selecting, parent(["start_run"]))).toEqual({
+      dependencies: { integrations: { [PLATFORM]: "*" }, skills: {} },
+      ...selecting,
+    });
+  });
+});
+
+describe("a child's deadline", () => {
+  const now = 1_000_000;
+
+  it("falls ten seconds before its parent's, which can still conclude", () => {
+    expect(childDeadline(now + 600_000, now)).toBe(now + 590_000);
+  });
+
+  it("refuses a child when that leaves it less than a second", () => {
+    expect(() => childDeadline(now + 10_900, now)).toThrow(
+      expect.objectContaining({ code: "run_tree_deadline_passed" }),
+    );
+  });
+
+  it("cuts a timeout to the whole seconds left before it, down to none", () => {
+    expect(secondsLeft(60, undefined, now)).toBe(60);
+    expect(secondsLeft(60, now + 600_000, now)).toBe(60);
+    expect(secondsLeft(600, now + 90_500, now)).toBe(90);
+    expect(secondsLeft(600, now + 900, now)).toBe(0);
+    expect(secondsLeft(600, now - 5_000, now)).toBe(0);
+  });
+});
+
+describe("specTools", () => {
+  const spec = (overrides: Partial<IntegrationSpawnSpec>): IntegrationSpawnSpec =>
+    ({ integrationId: GMAIL, ...overrides }) as IntegrationSpawnSpec;
+
+  it("holds the allowlist less what the space blocks or the manifest hides", () => {
+    const tools = specTools([
+      spec({ toolAllowlist: ["search", "send", "delete"], blockedTools: ["delete"] }),
+    ]);
+    expect(tools.get(GMAIL)).toEqual(new Set(["search", "send"]));
+  });
+
+  it("does not hold a tool whose definition was never approved: it is never exposed", () => {
+    const approvedToolFingerprints = { search: ["sha"], send: [] };
+    const tools = specTools([
+      spec({ toolAllowlist: ["search", "send"], approvedToolFingerprints }),
+    ]);
+    expect(tools.get(GMAIL)).toEqual(new Set(["search"]));
+  });
+
+  it("holds the platform's `api_call`, and the `api_upload` of one that uploads", () => {
+    const apiCall = (toolName: string, uploadProtocols?: string[]) => ({
+      toolName,
+      ...(uploadProtocols ? { uploadProtocols } : {}),
+    });
+    const apiCalls = [
+      apiCall("api_call"),
+      apiCall("api_call__files", ["google-resumable"]),
+    ] as unknown as IntegrationSpawnSpec["apiCalls"];
+    expect(specTools([spec({ toolAllowlist: ["search"], apiCalls })]).get(GMAIL)).toEqual(
+      new Set(["search", "api_call", "api_call__files", "api_upload__files"]),
+    );
+  });
+
+  it("holds every tool without an allowlist, whatever another spec of it lists", () => {
+    const tools = specTools([spec({ toolAllowlist: ["search"] }), spec({})]);
+    expect(tools.get(GMAIL)).toBe("*");
+  });
+});
+
+describe("specApiAccess", () => {
+  it("holds the limit of each integration serving `api_call`, `{}` when it has none", () => {
+    const spec = (integrationId: string, apiCalls?: object[]) =>
+      ({ integrationId, apiCalls }) as unknown as IntegrationSpawnSpec;
+    const limited = { toolName: "api_call", apiAccess: { methods: ["GET"] } };
+    expect(
+      specApiAccess([
+        spec(GMAIL, [limited]),
+        spec(SLACK, [{ toolName: "api_call" }]),
+        spec("@acme/notes"),
+      ]),
+    ).toEqual(
+      new Map<string, ApiAccess>([
+        [GMAIL, { methods: ["GET"] }],
+        [SLACK, {}],
+      ]),
+    );
+  });
+});

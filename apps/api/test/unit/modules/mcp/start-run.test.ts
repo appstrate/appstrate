@@ -17,23 +17,24 @@ import {
 } from "@appstrate/mcp-transport";
 import { OPERATION_INDEX_HEADING } from "@appstrate/core/chat-contract";
 import { TOOL_PRESENTATION_META_KEY } from "@appstrate/core/mcp-presentation";
-import { INLINE_MANIFEST_RULE } from "@appstrate/core/run-and-wait-client";
+import { INLINE_MANIFEST_RULE } from "@appstrate/core/start-run-client";
 import type { PublicTranscriptEntry, TranscriptStepLevel } from "@appstrate/core/transcript";
 import {
-  RUN_AND_WAIT_LOG_MESSAGE_MAX_CHARS,
-  RUN_AND_WAIT_LOG_PROGRESS_INTERVAL_MS,
-  RUN_AND_WAIT_LONG_POLL_RESUME,
-  RUN_AND_WAIT_PROGRESS_INTERVAL_MS,
-  RUN_AND_WAIT_DEFAULT_WAIT_SECONDS,
-  RUN_AND_WAIT_MAX_WAIT_SECONDS,
+  START_RUN_LOG_MESSAGE_MAX_CHARS,
+  START_RUN_LOG_PROGRESS_INTERVAL_MS,
+  START_RUN_LONG_POLL_RESUME,
+  START_RUN_PROGRESS_INTERVAL_MS,
+  START_RUN_DEFAULT_WAIT_SECONDS,
+  START_RUN_MAX_WAIT_SECONDS,
   type Dispatch,
   type McpToolContext,
   type McpToolEvent,
 } from "../../../../src/modules/mcp/tools.ts";
 import {
-  RUN_AND_WAIT_RESUME_INSTRUCTION,
+  START_RUN_CHAT_RESUME,
+  START_RUN_RESUME_INSTRUCTION,
   RUN_CONNECT_OFFERS_HEADER,
-} from "@appstrate/core/run-and-wait-client";
+} from "@appstrate/core/start-run-client";
 import {
   CONNECTION_RESOLUTION_WARNING_CODES,
   RUN_LAUNCH_WARNING_CODES,
@@ -41,6 +42,7 @@ import {
 import { AFPS_SCHEMA_URLS, AFPS_SCHEMA_VERSION } from "@appstrate/core/validation";
 import { connectionIdSetJsonSchema } from "../../../../src/openapi/paths/integrations.ts";
 import { registerTestPlatformApp } from "../../../helpers/platform-app.ts";
+import { chatCallerKey } from "../../../../src/modules/mcp/result-bounds.ts";
 import { instructionsFor, toolsFor } from "./helpers.ts";
 
 // Both `buildMcpTools` (what this caller is shown) and the appended operation
@@ -52,7 +54,7 @@ const noExtra = {} as AppstrateRequestExtra;
 /** What composing an inline agent takes: authoring AND launching. */
 const COMPOSER = ["agents:write", "agents:run"];
 /**
- * `run_and_wait` is declared only to a caller who can launch AND read the run
+ * `start_run` is declared only to a caller who can launch AND read the run
  * back, so every permission set here carries a run-read grant — the tool is
  * simply absent otherwise, which `tools.test.ts` pins.
  */
@@ -82,13 +84,15 @@ const defaultInlineManifest = (overrides: Record<string, unknown>) => ({
   ...overrides,
 });
 
-function makeRunAndWait(opts: {
+function makeStartRun(opts: {
   permissions?: string[];
   launch?: () => Response;
   /** Successive poll answers; a function answers (given the poll request) when its promise settles. */
   getRun?: Array<Response | ((req: Request) => Promise<Response>)>;
   /** Rows the stubbed `GET /api/files?runId=…` returns (published docs). */
   files?: Array<Record<string, unknown>>;
+  /** Built for the in-app chat, whose conversation a run's end resumes. */
+  chat?: boolean;
 }): {
   /** The transcript follow the tool opened: push an entry with `emit`; `stops` counts its teardowns. */
   logFollow: { runIds: string[]; emit: (entry: PublicTranscriptEntry) => void; stops: number };
@@ -165,6 +169,7 @@ function makeRunAndWait(opts: {
     ceiling: undefined,
     dispatch,
     actor: { type: "user", id: "user_1" },
+    ...(opts.chat ? { chatCaller: chatCallerKey("chat_1", { type: "user", id: "user_1" }) } : {}),
     scope: { orgId: "org_1", spaceId: "spc_1" },
     skills: {
       list: async () => [],
@@ -187,24 +192,24 @@ function makeRunAndWait(opts: {
     observe: (event) => events.push(event),
   };
   const tools = toolsFor(ctx);
-  const tool = tools.find((t) => t.descriptor.name === "run_and_wait");
-  if (!tool) throw new Error("run_and_wait tool not built");
+  const tool = tools.find((t) => t.descriptor.name === "start_run");
+  if (!tool) throw new Error("start_run tool not built");
   return { tool, calls, events, logFollow };
 }
 
-describe("run_and_wait", () => {
+describe("start_run", () => {
   afterEach(() => {
     jest.useRealTimers();
   });
 
-  it("is registered as the single launch-and-wait tool", () => {
-    const { tool } = makeRunAndWait({});
-    expect(tool.descriptor.name).toBe("run_and_wait");
+  it("is registered as the single run-launch tool", () => {
+    const { tool } = makeStartRun({});
+    expect(tool.descriptor.name).toBe("start_run");
     expect(tool.descriptor.inputSchema.required).toEqual(["kind"]);
   });
 
   it("promises the launch warnings in its result shape", () => {
-    const { tool } = makeRunAndWait({});
+    const { tool } = makeStartRun({});
     expect(tool.descriptor.description).toContain(
       "`{ id, packageId, status, done:true, result?, error?, warnings, files? }`",
     );
@@ -219,7 +224,7 @@ describe("run_and_wait", () => {
   });
 
   it("describes inline defaults and exact manifest overrides", () => {
-    const { tool } = makeRunAndWait({});
+    const { tool } = makeStartRun({});
 
     expect(tool.descriptor.description).toContain("publish_file");
     expect(tool.descriptor.description).toContain("build a `.zip` or `.afps` archive");
@@ -236,6 +241,7 @@ describe("run_and_wait", () => {
     ).manifest!;
     expect(manifestSchema.additionalProperties).toBe(true);
     expect(manifestSchema.description).toContain(INLINE_MANIFEST_RULE);
+    expect(manifestSchema.description).toStartWith("REQUIRED for kind:inline.");
     // A run without the workspace integration has no shell: the rule says what gives it one.
     expect(INLINE_MANIFEST_RULE).toContain("`@appstrate/sandbox`");
     expect(manifestSchema.description).toMatch(/fields you omit/i);
@@ -263,7 +269,7 @@ describe("run_and_wait", () => {
   // "two arrays are equal".
 
   it("refuses an undeclared argument instead of silently dropping it", async () => {
-    const { tool, calls } = makeRunAndWait({});
+    const { tool, calls } = makeStartRun({});
 
     const call = tool.handler(
       { kind: "agent", scope: "@acme", name: "writer", contextFiles: ["appfile://file_1"] },
@@ -285,7 +291,7 @@ describe("run_and_wait", () => {
   });
 
   it("refuses an inline-only argument the caller's descriptor does not declare", async () => {
-    const { tool, calls } = makeRunAndWait({ permissions: [...LAUNCHES, "agents:run"] });
+    const { tool, calls } = makeStartRun({ permissions: [...LAUNCHES, "agents:run"] });
 
     const res = await tool.handler(
       { kind: "agent", scope: "@acme", name: "writer", prompt: "p" },
@@ -298,7 +304,7 @@ describe("run_and_wait", () => {
 
   it("accepts every argument the descriptor declares", async () => {
     const declared = Object.keys(
-      makeRunAndWait({}).tool.descriptor.inputSchema.properties as Record<string, unknown>,
+      makeStartRun({}).tool.descriptor.inputSchema.properties as Record<string, unknown>,
     );
     // Positive control: a name absent from this list is refused (previous test),
     // so an empty or truncated `declared` cannot make this pass vacuously.
@@ -306,7 +312,7 @@ describe("run_and_wait", () => {
     expect(declared.length).toBeGreaterThan(5);
 
     for (const name of declared) {
-      const { tool } = makeRunAndWait({
+      const { tool } = makeStartRun({
         launch: () => jsonResponse({ id: "run_x", status: "pending" }),
         getRun: [jsonResponse({ id: "run_x", status: "success" })],
       });
@@ -336,7 +342,7 @@ describe("run_and_wait", () => {
       { kind: "agent", scope: "@acme", name: "writer", input: '{"topic":"x"}' },
       { kind: "inline", manifest: { display_name: "x" }, prompt: "p", input: ["topic"] },
     ]) {
-      const { tool, calls } = makeRunAndWait({});
+      const { tool, calls } = makeStartRun({});
       const res = await tool.handler(probe, noExtra);
 
       expect(res.isError).toBe(true);
@@ -364,12 +370,12 @@ describe("run_and_wait", () => {
   // separate gate, pinned in `tools.test.ts`.
 
   describe("without `agents:write` ∧ `agents:run`", () => {
-    const agentOnly = () => makeRunAndWait({ permissions: [...LAUNCHES, "agents:run"] }).tool;
+    const agentOnly = () => makeStartRun({ permissions: [...LAUNCHES, "agents:run"] }).tool;
 
     it('offers `kind:"inline"` only when both are held', () => {
       const kinds = (permissions: string[]) =>
         (
-          makeRunAndWait({ permissions: [...LAUNCHES, ...permissions] }).tool.descriptor.inputSchema
+          makeStartRun({ permissions: [...LAUNCHES, ...permissions] }).tool.descriptor.inputSchema
             .properties as Record<string, { enum?: string[] }>
         ).kind!.enum;
       expect(kinds(["agents:run"])).toEqual(["agent"]);
@@ -381,7 +387,7 @@ describe("run_and_wait", () => {
         agentOnly().descriptor.inputSchema.properties as Record<string, unknown>,
       );
       const full = Object.keys(
-        makeRunAndWait({}).tool.descriptor.inputSchema.properties as Record<string, unknown>,
+        makeStartRun({}).tool.descriptor.inputSchema.properties as Record<string, unknown>,
       );
       for (const name of ["manifest", "prompt", "context_files"]) {
         expect(declared).not.toContain(name);
@@ -392,7 +398,7 @@ describe("run_and_wait", () => {
     });
 
     it('refuses `kind:"inline"` before any launch', async () => {
-      const { tool, calls } = makeRunAndWait({ permissions: [...LAUNCHES, "agents:run"] });
+      const { tool, calls } = makeStartRun({ permissions: [...LAUNCHES, "agents:run"] });
       const res = await tool.handler({ kind: "inline" }, noExtra);
       expect(parseResult(res)).toMatchObject({
         code: "invalid_argument",
@@ -405,7 +411,7 @@ describe("run_and_wait", () => {
     it("mentions inline runs nowhere in the descriptor", () => {
       const descriptor = JSON.stringify(agentOnly().descriptor);
       expect(descriptor).not.toMatch(/inline|context_files|manifest/i);
-      expect(JSON.stringify(makeRunAndWait({}).tool.descriptor)).toContain(
+      expect(JSON.stringify(makeStartRun({}).tool.descriptor)).toContain(
         "Chaining runs (kind:inline)",
       );
     });
@@ -425,7 +431,7 @@ describe("run_and_wait", () => {
       // Neither composing nor importing: the package-file bullet goes with its tools.
       expect(without).not.toContain("validate_package_file");
       expect(withGrant).toContain("runInline");
-      // The partial-manifest rule is `run_and_wait`'s alone: `validateInlineRun` takes a full one.
+      // The partial-manifest rule is `start_run`'s alone: `validateInlineRun` takes a full one.
       expect(withGrant).not.toContain("validateInlineRun");
       expect(withGrant).not.toContain("PARTIAL");
       expect(withGrant).toContain("whose manifest declares `@appstrate/sandbox` for its workspace");
@@ -435,7 +441,7 @@ describe("run_and_wait", () => {
   it("launches an agent run, then waits for the final result", async () => {
     // Frozen clock: the poll's `wait` must not depend on how long the launch took.
     jest.useFakeTimers();
-    const { tool, calls } = makeRunAndWait({
+    const { tool, calls } = makeStartRun({
       launch: () => jsonResponse({ id: "run_42", packageId: "@acme/writer", status: "pending" }),
       getRun: [
         jsonResponse({
@@ -462,7 +468,7 @@ describe("run_and_wait", () => {
     expect(calls.find((c) => c.method === "POST")?.body).toEqual({ input: { topic: "x" } });
     // No `wait`: the default budget, under the clients' 60 s timeout.
     expect(calls.find((c) => c.method === "GET")?.search).toBe(
-      `?wait=${RUN_AND_WAIT_DEFAULT_WAIT_SECONDS}`,
+      `?wait=${START_RUN_DEFAULT_WAIT_SECONDS}`,
     );
   });
 
@@ -470,7 +476,7 @@ describe("run_and_wait", () => {
     "delivers a success and both structured refusals after the %s SDK lists the tool",
     async (sdk) => {
       let launches = 0;
-      const { tool } = makeRunAndWait({
+      const { tool } = makeStartRun({
         launch: () =>
           ++launches === 1
             ? jsonResponse({ code: "not_connected" }, 409)
@@ -479,7 +485,7 @@ describe("run_and_wait", () => {
       async function connect() {
         if (sdk === "v1") return createInProcessPair([tool]);
         const client = new ModernClient(
-          { name: "run-and-wait-test", version: "1" },
+          { name: "start-run-test", version: "1" },
           { versionNegotiation: { mode: "auto" } },
         );
         await client.connect(
@@ -493,9 +499,9 @@ describe("run_and_wait", () => {
       try {
         // The SDK compiles declared output schemas when tools/list is read.
         const { tools } = await pair.client.listTools();
-        expect(tools.find((item) => item.name === "run_and_wait")?.outputSchema).toBeDefined();
+        expect(tools.find((item) => item.name === "start_run")?.outputSchema).toBeDefined();
         const call = async (args: Record<string, unknown>) =>
-          (await pair.client.callTool({ name: "run_and_wait", arguments: args })) as CallToolResult;
+          (await pair.client.callTool({ name: "start_run", arguments: args })) as CallToolResult;
         const argumentsRefusal = await call({ kind: "agent" });
         expect(argumentsRefusal.isError).toBe(true);
         expect(argumentsRefusal.structuredContent).toMatchObject({
@@ -525,7 +531,7 @@ describe("run_and_wait", () => {
   );
 
   it("serves a truncated, file-enriched result that passes the server's outputSchema check", async () => {
-    const { tool } = makeRunAndWait({
+    const { tool } = makeStartRun({
       getRun: [
         jsonResponse({ id: "run_1", status: "success", result: { blob: "x".repeat(40_000) } }),
       ],
@@ -541,11 +547,11 @@ describe("run_and_wait", () => {
         },
       ],
     });
-    // Through the SDK server, so a projection drifting from RunAndWaitResult fails here.
+    // Through the SDK server, so a projection drifting from StartRunResult fails here.
     const pair = await createInProcessPair([tool]);
     try {
       const res = (await pair.client.callTool({
-        name: "run_and_wait",
+        name: "start_run",
         arguments: { kind: "agent", scope: "@acme", name: "writer" },
       })) as CallToolResult;
       expect(res.structuredContent).toMatchObject({ done: true, truncated: true });
@@ -557,7 +563,7 @@ describe("run_and_wait", () => {
   });
 
   it("reports a failed poll's own HTTP status in telemetry", async () => {
-    const { tool, events } = makeRunAndWait({
+    const { tool, events } = makeStartRun({
       getRun: [jsonResponse({ type: "about:blank", status: 404 }, 404)],
     });
     const res = await tool.handler({ kind: "agent", scope: "@acme", name: "writer" }, noExtra);
@@ -570,12 +576,26 @@ describe("run_and_wait", () => {
     type SentNotification = Parameters<AppstrateRequestExtra["sendNotification"]>[0];
 
     it("tells the model to read a `done:false` run back with getRun, not relaunch it", () => {
-      const description = makeRunAndWait({}).tool.descriptor.description;
+      const description = makeStartRun({}).tool.descriptor.description;
       expect(description).toContain("`done:false`");
-      expect(description).toContain("never call `run_and_wait` again");
-      expect(description).toContain(RUN_AND_WAIT_RESUME_INSTRUCTION);
-      // The chat reuses this text with only its closing-reply margin left: no long-poll advice.
-      expect(description).not.toContain("wait: true");
+      expect(description).toContain("never call `start_run` again");
+      expect(description).toContain(START_RUN_RESUME_INSTRUCTION);
+      expect(description).not.toContain(START_RUN_CHAT_RESUME);
+    });
+
+    it("tells the chat to leave a `done:false` run alone: its end resumes the conversation", () => {
+      const { description, inputSchema } = makeStartRun({ chat: true }).tool.descriptor;
+      expect(description).toContain(START_RUN_CHAT_RESUME);
+      // "End your turn" alone made models call a tool instead.
+      expect(description).toContain("and no tool call: that is how you wait");
+      expect(description).not.toContain(START_RUN_RESUME_INSTRUCTION);
+      // The chat's own extension bounds the wait by its turn, not by this server's ceilings.
+      const wait = (inputSchema.properties!.wait as { description: string }).description;
+      expect(wait).toContain("as long as your turn allows when omitted");
+      expect(wait).not.toContain(String(START_RUN_MAX_WAIT_SECONDS));
+      for (const text of [description, makeStartRun({}).tool.descriptor.description]) {
+        expect(text).toContain("`wait: 0` returns right after the launch");
+      }
     });
 
     const progressOf = (n: SentNotification) => (n.params as { progress?: number }).progress;
@@ -625,8 +645,8 @@ describe("run_and_wait", () => {
      * function returning the bare promise would adopt it and wait for the result.
      */
     async function startCall(
-      tool: ReturnType<typeof makeRunAndWait>["tool"],
-      calls: ReturnType<typeof makeRunAndWait>["calls"],
+      tool: ReturnType<typeof makeStartRun>["tool"],
+      calls: ReturnType<typeof makeStartRun>["calls"],
       extra: AppstrateRequestExtra,
       args: Record<string, unknown> = {},
     ): Promise<{ pending: Promise<CallToolResult> }> {
@@ -644,7 +664,7 @@ describe("run_and_wait", () => {
       const poll = heldPoll();
       const sent: SentNotification[] = [];
       const received: unknown[] = [];
-      const { tool, calls } = makeRunAndWait({ getRun: [poll.answer] });
+      const { tool, calls } = makeStartRun({ getRun: [poll.answer] });
 
       const { pending } = await startCall(
         tool,
@@ -659,18 +679,18 @@ describe("run_and_wait", () => {
         ),
       );
       for (let i = 0; i < 3; i++) {
-        jest.advanceTimersByTime(RUN_AND_WAIT_PROGRESS_INTERVAL_MS);
+        jest.advanceTimersByTime(START_RUN_PROGRESS_INTERVAL_MS);
         await flush();
       }
       poll.settle({ id: "run_1", status: "success" });
       const res = await pending;
-      jest.advanceTimersByTime(RUN_AND_WAIT_PROGRESS_INTERVAL_MS * 4);
+      jest.advanceTimersByTime(START_RUN_PROGRESS_INTERVAL_MS * 4);
       await flush();
 
       expect(parseResult(res)).toMatchObject({ id: "run_1", status: "success", done: true });
       // A progress token leaves the budget as it is: the same default as without one.
       expect(calls.find((c) => c.method === "GET")?.search).toBe(
-        `?wait=${RUN_AND_WAIT_DEFAULT_WAIT_SECONDS}`,
+        `?wait=${START_RUN_DEFAULT_WAIT_SECONDS}`,
       );
       // One beat at launch, then one per interval.
       expect(sent).toEqual(
@@ -678,7 +698,7 @@ describe("run_and_wait", () => {
           "Run run_1 launched",
           ...[1, 2, 3].map(
             (n) =>
-              `Waiting for run run_1 (${(n * RUN_AND_WAIT_PROGRESS_INTERVAL_MS) / 1000}s elapsed)`,
+              `Waiting for run run_1 (${(n * START_RUN_PROGRESS_INTERVAL_MS) / 1000}s elapsed)`,
           ),
         ].map((message, i) => ({
           method: "notifications/progress",
@@ -707,7 +727,7 @@ describe("run_and_wait", () => {
       jest.useFakeTimers();
       const poll = heldPoll();
       const sent: SentNotification[] = [];
-      const { tool, calls, logFollow } = makeRunAndWait({ getRun: [poll.answer] });
+      const { tool, calls, logFollow } = makeStartRun({ getRun: [poll.answer] });
 
       const { pending } = await startCall(
         tool,
@@ -717,7 +737,7 @@ describe("run_and_wait", () => {
         }),
       );
       expect(logFollow.runIds).toEqual(["run_1"]);
-      const long = "x".repeat(RUN_AND_WAIT_LOG_MESSAGE_MAX_CHARS + 50);
+      const long = "x".repeat(START_RUN_LOG_MESSAGE_MAX_CHARS + 50);
       const lines: PublicTranscriptEntry[] = [
         {
           id: "0",
@@ -745,7 +765,7 @@ describe("run_and_wait", () => {
       ];
       for (const line of lines) {
         logFollow.emit(line);
-        jest.advanceTimersByTime(RUN_AND_WAIT_LOG_PROGRESS_INTERVAL_MS);
+        jest.advanceTimersByTime(START_RUN_LOG_PROGRESS_INTERVAL_MS);
         await flush();
       }
       poll.settle({ id: "run_1", status: "success" });
@@ -754,7 +774,7 @@ describe("run_and_wait", () => {
       expect(messages(sent)).toEqual([
         "Run run_1 launched",
         "Run run_1 [info] Fetching inbox",
-        `Run run_1 [warn] ${"x".repeat(RUN_AND_WAIT_LOG_MESSAGE_MAX_CHARS - 1)}…`,
+        `Run run_1 [warn] ${"x".repeat(START_RUN_LOG_MESSAGE_MAX_CHARS - 1)}…`,
         "Run run_1 [error] Upstream refused",
         "Run run_1 [info] Done.",
       ]);
@@ -767,7 +787,7 @@ describe("run_and_wait", () => {
       jest.useFakeTimers();
       const poll = heldPoll();
       const sent: SentNotification[] = [];
-      const { tool, calls, logFollow } = makeRunAndWait({ getRun: [poll.answer] });
+      const { tool, calls, logFollow } = makeStartRun({ getRun: [poll.answer] });
 
       const { pending } = await startCall(
         tool,
@@ -776,14 +796,14 @@ describe("run_and_wait", () => {
           sent.push(n);
         }),
       );
-      const max = RUN_AND_WAIT_LOG_MESSAGE_MAX_CHARS;
+      const max = START_RUN_LOG_MESSAGE_MAX_CHARS;
       // At the cap in code points (one more UTF-16 unit): kept whole.
       const atCap = `${"a".repeat(max - 1)}😀`;
       // Over the cap, the emoji is the last code point kept before the ellipsis.
       const overCap = `${"b".repeat(max - 2)}😀${"c".repeat(10)}`;
       for (const line of [atCap, overCap]) {
         logFollow.emit(runLog("info", line));
-        jest.advanceTimersByTime(RUN_AND_WAIT_LOG_PROGRESS_INTERVAL_MS);
+        jest.advanceTimersByTime(START_RUN_LOG_PROGRESS_INTERVAL_MS);
         await flush();
       }
       poll.settle({ id: "run_1", status: "success" });
@@ -800,7 +820,7 @@ describe("run_and_wait", () => {
       jest.useFakeTimers();
       const poll = heldPoll();
       const sent: SentNotification[] = [];
-      const { tool, calls, logFollow } = makeRunAndWait({ getRun: [poll.answer] });
+      const { tool, calls, logFollow } = makeStartRun({ getRun: [poll.answer] });
 
       const { pending } = await startCall(
         tool,
@@ -813,7 +833,7 @@ describe("run_and_wait", () => {
       await flush();
       expect(messages(sent)).toEqual(["Run run_1 launched", "Run run_1 [info] one"]);
 
-      jest.advanceTimersByTime(RUN_AND_WAIT_LOG_PROGRESS_INTERVAL_MS - 1);
+      jest.advanceTimersByTime(START_RUN_LOG_PROGRESS_INTERVAL_MS - 1);
       await flush();
       expect(sent).toHaveLength(2);
       jest.advanceTimersByTime(1);
@@ -825,7 +845,7 @@ describe("run_and_wait", () => {
       logFollow.emit(runLog("error", "late"));
       poll.settle({ id: "run_1", status: "failed" });
       await pending;
-      jest.advanceTimersByTime(RUN_AND_WAIT_LOG_PROGRESS_INTERVAL_MS * 2);
+      jest.advanceTimersByTime(START_RUN_LOG_PROGRESS_INTERVAL_MS * 2);
       await flush();
 
       expect(messages(sent).slice(3)).toEqual(["Run run_1 [error] late"]);
@@ -838,7 +858,7 @@ describe("run_and_wait", () => {
       const poll = heldPoll();
       const sent: SentNotification[] = [];
       const controller = new AbortController();
-      const { tool, calls, logFollow } = makeRunAndWait({ getRun: [poll.answer] });
+      const { tool, calls, logFollow } = makeStartRun({ getRun: [poll.answer] });
 
       const { pending } = await startCall(tool, calls, {
         ...extraWith("tok_1", async (n) => {
@@ -851,7 +871,7 @@ describe("run_and_wait", () => {
       await flush();
       controller.abort(new Error("client cancelled"));
       await pending.catch(() => undefined);
-      jest.advanceTimersByTime(RUN_AND_WAIT_PROGRESS_INTERVAL_MS * 2);
+      jest.advanceTimersByTime(START_RUN_PROGRESS_INTERVAL_MS * 2);
       await flush();
 
       expect(logFollow.stops).toBe(1);
@@ -861,7 +881,7 @@ describe("run_and_wait", () => {
     it("stops following logs once when the poll fails", async () => {
       jest.useFakeTimers();
       const sent: SentNotification[] = [];
-      const { tool, logFollow } = makeRunAndWait({
+      const { tool, logFollow } = makeStartRun({
         getRun: [jsonResponse({ type: "about:blank", status: 404 }, 404)],
       });
 
@@ -871,7 +891,7 @@ describe("run_and_wait", () => {
           sent.push(n);
         }),
       );
-      jest.advanceTimersByTime(RUN_AND_WAIT_PROGRESS_INTERVAL_MS * 2);
+      jest.advanceTimersByTime(START_RUN_PROGRESS_INTERVAL_MS * 2);
       await flush();
 
       expect(res.isError).toBe(true);
@@ -881,7 +901,7 @@ describe("run_and_wait", () => {
     });
 
     it("follows no logs without a progress token", async () => {
-      const { tool, logFollow } = makeRunAndWait({});
+      const { tool, logFollow } = makeStartRun({});
       await tool.handler({ kind: "agent", scope: "@acme", name: "writer" }, noExtra);
       expect(logFollow.runIds).toEqual([]);
     });
@@ -890,7 +910,7 @@ describe("run_and_wait", () => {
       jest.useFakeTimers();
       const poll = heldPoll();
       let attempts = 0;
-      const { tool, calls } = makeRunAndWait({ getRun: [poll.answer] });
+      const { tool, calls } = makeStartRun({ getRun: [poll.answer] });
 
       const { pending } = await startCall(
         tool,
@@ -901,7 +921,7 @@ describe("run_and_wait", () => {
         }),
       );
       for (let i = 0; i < 2; i++) {
-        jest.advanceTimersByTime(RUN_AND_WAIT_PROGRESS_INTERVAL_MS);
+        jest.advanceTimersByTime(START_RUN_PROGRESS_INTERVAL_MS);
         await flush();
       }
       poll.settle({ id: "run_1", status: "success" });
@@ -915,7 +935,7 @@ describe("run_and_wait", () => {
     it("sends nothing and returns done:false with the run id once the default wait passes", async () => {
       jest.useFakeTimers();
       const sent: SentNotification[] = [];
-      const { tool, calls, events } = makeRunAndWait({
+      const { tool, calls, events } = makeStartRun({
         launch: () => jsonResponse({ id: "run_7", packageId: "@acme/writer", status: "pending" }),
         getRun: [heldPoll().answer],
       });
@@ -927,11 +947,11 @@ describe("run_and_wait", () => {
           sent.push(n);
         }),
       );
-      jest.advanceTimersByTime(RUN_AND_WAIT_DEFAULT_WAIT_SECONDS * 1000);
+      jest.advanceTimersByTime(START_RUN_DEFAULT_WAIT_SECONDS * 1000);
       const res = await pending;
 
       expect(calls.find((c) => c.method === "GET")?.search).toBe(
-        `?wait=${RUN_AND_WAIT_DEFAULT_WAIT_SECONDS}`,
+        `?wait=${START_RUN_DEFAULT_WAIT_SECONDS}`,
       );
       expect(res.isError).toBeFalsy();
       // `done` alone says the wait ended; the next step comes as a second text block.
@@ -942,17 +962,17 @@ describe("run_and_wait", () => {
         done: false,
         warnings: [],
       });
-      expect(res.content.slice(1)).toEqual([{ type: "text", text: RUN_AND_WAIT_LONG_POLL_RESUME }]);
+      expect(res.content.slice(1)).toEqual([{ type: "text", text: START_RUN_LONG_POLL_RESUME }]);
       // Nothing to enrich on a run still going: no file read, and no 200 getRun in telemetry.
       expect(calls.some((c) => c.path === "/api/files")).toBe(false);
-      expect(events.at(-1)).toMatchObject({ tool: "run_and_wait", runStatus: "pending" });
+      expect(events.at(-1)).toMatchObject({ tool: "start_run", runStatus: "pending" });
       expect(events.some((e) => e.operationId === "getRun")).toBe(false);
       expect(sent).toEqual([]);
     });
     it("streams progress, then returns done:false once the default wait passes", async () => {
       jest.useFakeTimers();
       const sent: SentNotification[] = [];
-      const { tool, calls } = makeRunAndWait({ getRun: [heldPoll().answer] });
+      const { tool, calls } = makeStartRun({ getRun: [heldPoll().answer] });
 
       const { pending } = await startCall(
         tool,
@@ -962,24 +982,23 @@ describe("run_and_wait", () => {
         }),
       );
       for (let i = 0; i < 3; i++) {
-        jest.advanceTimersByTime(RUN_AND_WAIT_PROGRESS_INTERVAL_MS);
+        jest.advanceTimersByTime(START_RUN_PROGRESS_INTERVAL_MS);
         await flush();
       }
       jest.advanceTimersByTime(
-        RUN_AND_WAIT_DEFAULT_WAIT_SECONDS * 1000 - 3 * RUN_AND_WAIT_PROGRESS_INTERVAL_MS,
+        START_RUN_DEFAULT_WAIT_SECONDS * 1000 - 3 * START_RUN_PROGRESS_INTERVAL_MS,
       );
       const res = await pending;
 
       expect(calls.filter((c) => c.method === "GET").map((c) => c.search)).toEqual([
-        `?wait=${RUN_AND_WAIT_DEFAULT_WAIT_SECONDS}`,
+        `?wait=${START_RUN_DEFAULT_WAIT_SECONDS}`,
       ]);
       expect(res.structuredContent).toMatchObject({ id: "run_1", status: "pending", done: false });
-      expect(res.content.slice(1)).toEqual([{ type: "text", text: RUN_AND_WAIT_LONG_POLL_RESUME }]);
+      expect(res.content.slice(1)).toEqual([{ type: "text", text: START_RUN_LONG_POLL_RESUME }]);
       expect(messages(sent)).toEqual([
         "Run run_1 launched",
         ...[1, 2, 3].map(
-          (n) =>
-            `Waiting for run run_1 (${(n * RUN_AND_WAIT_PROGRESS_INTERVAL_MS) / 1000}s elapsed)`,
+          (n) => `Waiting for run run_1 (${(n * START_RUN_PROGRESS_INTERVAL_MS) / 1000}s elapsed)`,
         ),
       ]);
     });
@@ -987,32 +1006,32 @@ describe("run_and_wait", () => {
 
   describe("`wait` argument", () => {
     it("defaults under the 60 s per-call timeout of MCP clients", () => {
-      expect(RUN_AND_WAIT_DEFAULT_WAIT_SECONDS).toBeLessThan(DEFAULT_REQUEST_TIMEOUT_MSEC / 1000);
-      const schema = makeRunAndWait({}).tool.descriptor.inputSchema;
+      expect(START_RUN_DEFAULT_WAIT_SECONDS).toBeLessThan(DEFAULT_REQUEST_TIMEOUT_MSEC / 1000);
+      const schema = makeStartRun({}).tool.descriptor.inputSchema;
       expect(schema.properties?.wait).toMatchObject({ type: "integer", minimum: 0 });
     });
 
     it("sends an explicit wait as the read's `?wait=`, the query getRun takes", async () => {
       jest.useFakeTimers();
-      const { tool, calls } = makeRunAndWait({});
+      const { tool, calls } = makeStartRun({});
       await tool.handler({ kind: "agent", scope: "@acme", name: "writer", wait: 10 }, noExtra);
       expect(calls.find((c) => c.method === "GET")?.search).toBe("?wait=10");
     });
 
-    it(`clamps a wait above ${RUN_AND_WAIT_MAX_WAIT_SECONDS} s to that ceiling`, async () => {
+    it(`clamps a wait above ${START_RUN_MAX_WAIT_SECONDS} s to that ceiling`, async () => {
       jest.useFakeTimers();
-      const { tool, calls } = makeRunAndWait({});
+      const { tool, calls } = makeStartRun({});
       await tool.handler(
         { kind: "agent", scope: "@acme", name: "writer", wait: 1_000_000 },
         noExtra,
       );
       expect(calls.find((c) => c.method === "GET")?.search).toBe(
-        `?wait=${RUN_AND_WAIT_MAX_WAIT_SECONDS}`,
+        `?wait=${START_RUN_MAX_WAIT_SECONDS}`,
       );
     });
 
     it("chains reads until the run ends within the wait", async () => {
-      const { tool, calls } = makeRunAndWait({
+      const { tool, calls } = makeStartRun({
         getRun: [
           jsonResponse({ id: "run_1", status: "running" }),
           jsonResponse({ id: "run_1", status: "success", result: { ok: true } }),
@@ -1033,7 +1052,7 @@ describe("run_and_wait", () => {
     });
 
     it("returns done:false right after the launch for `wait: 0`", async () => {
-      const { tool, calls } = makeRunAndWait({
+      const { tool, calls } = makeStartRun({
         launch: () => jsonResponse({ id: "run_9", packageId: "@acme/writer", status: "pending" }),
       });
       const res = await tool.handler(
@@ -1042,13 +1061,13 @@ describe("run_and_wait", () => {
       );
       expect(calls.map((c) => c.method)).toEqual(["POST"]);
       expect(res.structuredContent).toMatchObject({ id: "run_9", status: "pending", done: false });
-      expect(res.content.slice(1)).toEqual([{ type: "text", text: RUN_AND_WAIT_LONG_POLL_RESUME }]);
+      expect(res.content.slice(1)).toEqual([{ type: "text", text: START_RUN_LONG_POLL_RESUME }]);
     });
 
     it.each([["50"], [-1], [1.5], [true], [null]])(
       "refuses `wait: %p` before any launch",
       async (wait) => {
-        const { tool, calls } = makeRunAndWait({});
+        const { tool, calls } = makeStartRun({});
         const res = await tool.handler(
           { kind: "agent", scope: "@acme", name: "writer", wait },
           noExtra,
@@ -1061,17 +1080,17 @@ describe("run_and_wait", () => {
   });
 
   it("ends its telemetry on the run's status when the wait reaches a terminal run", async () => {
-    const { tool, events } = makeRunAndWait({
+    const { tool, events } = makeStartRun({
       getRun: [jsonResponse({ id: "run_1", status: "success" })],
     });
     await tool.handler({ kind: "agent", scope: "@acme", name: "writer" }, noExtra);
-    expect(events.at(-1)).toMatchObject({ tool: "run_and_wait", runStatus: "success" });
+    expect(events.at(-1)).toMatchObject({ tool: "start_run", runStatus: "success" });
   });
 
   it("opts the launch into connect offers, and only the launch", async () => {
     // The MCP client is a human's own client, so a 409 may carry the link that
     // human opens. The poll has no 409 to enrich, so it must stay opt-out.
-    const { tool, calls } = makeRunAndWait({
+    const { tool, calls } = makeStartRun({
       getRun: [jsonResponse({ id: "run_1", status: "success" })],
     });
     await tool.handler({ kind: "agent", scope: "@acme", name: "writer" }, noExtra);
@@ -1081,7 +1100,7 @@ describe("run_and_wait", () => {
   });
 
   it("launches an inline run from a minimal manifest without rewriting its prompt", async () => {
-    const { tool, calls } = makeRunAndWait({
+    const { tool, calls } = makeStartRun({
       launch: () => jsonResponse({ id: "run_inline", status: "pending" }),
       getRun: [jsonResponse({ id: "run_inline", status: "success" })],
     });
@@ -1103,7 +1122,7 @@ describe("run_and_wait", () => {
   });
 
   it("forwards `input` on an inline launch (appfile:// file fields reach the run)", async () => {
-    const { tool, calls } = makeRunAndWait({
+    const { tool, calls } = makeStartRun({
       launch: () => jsonResponse({ id: "run_inline", status: "pending" }),
       getRun: [jsonResponse({ id: "run_inline", status: "success" })],
     });
@@ -1128,12 +1147,12 @@ describe("run_and_wait", () => {
   // `connection_overrides` is the ONLY remedy for a `409 must_choose_connection`
   // launch AND the only way to bind several connections of one integration, and
   // the model can only use an argument the tool DECLARES. The
-  // forwarding itself is unit-tested on `launchRunAndWait` (core); what is
+  // forwarding itself is unit-tested on `launchStartRun` (core); what is
   // proven here is the composition — descriptor + handler — because either half
   // could be dropped without the other suite noticing.
   describe("connection_overrides", () => {
     it("declares connection_overrides as an object of bounded string arrays", () => {
-      const { tool } = makeRunAndWait({});
+      const { tool } = makeStartRun({});
       const property = (
         tool.descriptor.inputSchema.properties as Record<string, Record<string, unknown>>
       ).connection_overrides;
@@ -1149,7 +1168,7 @@ describe("run_and_wait", () => {
     });
 
     it("forwards connection_overrides verbatim on an inline launch", async () => {
-      const { tool, calls } = makeRunAndWait({
+      const { tool, calls } = makeStartRun({
         launch: () => jsonResponse({ id: "run_inline", status: "pending" }),
         getRun: [jsonResponse({ id: "run_inline", status: "success" })],
       });
@@ -1177,7 +1196,7 @@ describe("run_and_wait", () => {
     // launch above is the control: it must keep going through untouched, so a
     // handler that simply refused every multi-id map could not pass both.
     it("forwards two connection ids for one integration verbatim", async () => {
-      const { tool, calls } = makeRunAndWait({
+      const { tool, calls } = makeStartRun({
         launch: () => jsonResponse({ id: "run_multi", status: "pending" }),
         getRun: [jsonResponse({ id: "run_multi", status: "success" })],
       });
@@ -1199,7 +1218,7 @@ describe("run_and_wait", () => {
     });
 
     it("forwards connection_overrides verbatim on an agent launch", async () => {
-      const { tool, calls } = makeRunAndWait({
+      const { tool, calls } = makeStartRun({
         launch: () => jsonResponse({ id: "run_42", status: "pending" }),
         getRun: [jsonResponse({ id: "run_42", status: "success" })],
       });
@@ -1221,7 +1240,7 @@ describe("run_and_wait", () => {
   });
 
   it("returns a resource_link block per file the run published", async () => {
-    const { tool } = makeRunAndWait({
+    const { tool } = makeStartRun({
       launch: () => jsonResponse({ id: "run_7", packageId: "@acme/writer", status: "pending" }),
       getRun: [
         jsonResponse({
@@ -1266,7 +1285,7 @@ describe("run_and_wait", () => {
   });
 
   it("returns only a text block when the run published no files", async () => {
-    const { tool } = makeRunAndWait({
+    const { tool } = makeStartRun({
       launch: () => jsonResponse({ id: "run_8", status: "pending" }),
       getRun: [jsonResponse({ id: "run_8", status: "success" })],
       files: [],
@@ -1278,7 +1297,7 @@ describe("run_and_wait", () => {
   });
 
   it("surfaces launch failures", async () => {
-    const { tool, calls } = makeRunAndWait({
+    const { tool, calls } = makeStartRun({
       launch: () => jsonResponse({ error: "nope" }, 404),
     });
 
@@ -1290,7 +1309,7 @@ describe("run_and_wait", () => {
   });
 
   it("rejects an inline run without a top-level prompt before dispatching", async () => {
-    const { tool, calls } = makeRunAndWait({});
+    const { tool, calls } = makeStartRun({});
 
     const res = await tool.handler({ kind: "inline", manifest: { name: "tmp" } }, noExtra);
 
@@ -1300,7 +1319,7 @@ describe("run_and_wait", () => {
   });
 
   it("tells the model to move a prompt nested inside the manifest", async () => {
-    const { tool, calls } = makeRunAndWait({});
+    const { tool, calls } = makeStartRun({});
 
     const res = await tool.handler(
       { kind: "inline", manifest: { name: "tmp", prompt: "do it" } },
@@ -1313,7 +1332,7 @@ describe("run_and_wait", () => {
   });
 
   it("validates required arguments, telling an absent one from a malformed one", async () => {
-    const { tool } = makeRunAndWait({});
+    const { tool } = makeStartRun({});
     const noScope = await tool.handler({ kind: "agent", name: "b" }, noExtra);
     expect(noScope.isError).toBe(true);
     expect(parseResult(noScope)).toMatchObject({
@@ -1355,7 +1374,7 @@ describe("run_and_wait", () => {
     // (`lib/run-visibility.ts`), and `runs:read-all` is separately grantable to
     // an API key. A literal `runs:read` test would refuse this principal even
     // though the poll route it gates reads every run in the space.
-    const { tool, calls } = makeRunAndWait({
+    const { tool, calls } = makeStartRun({
       permissions: ["mcp:invoke", "agents:run", "runs:read-all"],
     });
 

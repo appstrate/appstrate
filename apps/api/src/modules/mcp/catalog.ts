@@ -348,20 +348,20 @@ export function collectReferencedSchemas(
 
 type ToolOutputSchema = NonNullable<Tool["outputSchema"]>;
 
-let runAndWaitOutputSchema: ToolOutputSchema | undefined;
+let startRunOutputSchema: ToolOutputSchema | undefined;
 
 /**
- * The self-contained wire schema of `run_and_wait`. SDKs validate structured refusals too.
+ * The self-contained wire schema of `start_run`. SDKs validate structured refusals too.
  * The successful run uses the REST component verbatim. Build once for the validator cache.
  */
-export function getRunAndWaitOutputSchema(): ToolOutputSchema {
-  if (runAndWaitOutputSchema) return runAndWaitOutputSchema;
+export function getStartRunOutputSchema(): ToolOutputSchema {
+  if (startRunOutputSchema) return startRunOutputSchema;
   const { componentSchemas } = getCatalog();
-  const root = componentSchemas.RunAndWaitResult;
+  const root = componentSchemas.StartRunResult;
   const schema = {
     type: "object",
     oneOf: [
-      { $ref: "#/$defs/RunAndWaitResult" },
+      { $ref: "#/$defs/StartRunResult" },
       {
         type: "object",
         required: ["kind", "code", "error"],
@@ -382,14 +382,14 @@ export function getRunAndWaitOutputSchema(): ToolOutputSchema {
         ],
       },
     ],
-    $defs: { RunAndWaitResult: root, ...collectReferencedSchemas(root, componentSchemas) },
+    $defs: { StartRunResult: root, ...collectReferencedSchemas(root, componentSchemas) },
   };
-  runAndWaitOutputSchema = JSON.parse(JSON.stringify(schema), (key, value: unknown) => {
+  startRunOutputSchema = JSON.parse(JSON.stringify(schema), (key, value: unknown) => {
     if (typeof value !== "string") return value;
     if (key === "description") return undefined;
     return key === "$ref" && value.startsWith(SCHEMA_REF_PREFIX)
       ? `#/$defs/${value.slice(SCHEMA_REF_PREFIX.length)}`
       : value;
   }) as ToolOutputSchema;
-  return runAndWaitOutputSchema;
+  return startRunOutputSchema;
 }

@@ -2,13 +2,14 @@
 
 import { afterEach, describe, expect, it } from "bun:test";
 import {
+  SIDECAR_CALLING_RUN_HEADER,
   integrationCallsBodySchema,
   type IntegrationCallRecord,
 } from "@appstrate/core/sidecar-types";
 import { connectionCallJournal, createCallReporter, type CallReporter } from "../call-reporter.ts";
 import { _setLogSinkForTesting } from "../logger.ts";
 import { createTestApp } from "./helpers/authed-app.ts";
-import { recordingCallReporter } from "./helpers/call-journal.ts";
+import { noCallReporter, recordingCallReporter } from "./helpers/call-journal.ts";
 
 const record = (overrides: Partial<IntegrationCallRecord> = {}): IntegrationCallRecord => ({
   call_id: "01900000-0000-7000-8000-000000000000",
@@ -95,6 +96,32 @@ describe("createCallReporter", () => {
     expect(posts.map((p) => p.calls.length)).toEqual([2, 2, 2, 2, 2]);
     expect(logs.join("\n")).toContain("integration call journal full, records dropped");
     expect(logs.join("\n")).toContain('"records":2');
+  });
+
+  it("batches interleaved records by run, each under its run's token and in its order", async () => {
+    const { posts, fetchFn } = platform();
+    const reporter = createCallReporter({
+      platformApiUrl: "http://platform",
+      runToken: "owner",
+      fetchFn,
+      flushIntervalMs: 60_000,
+      maxBatch: 2,
+    });
+    for (const [outcome, token] of [
+      ["200", undefined],
+      ["201", "child"],
+      ["202", undefined],
+      ["203", "child"],
+      ["204", undefined],
+    ] as const) {
+      reporter.report(record({ outcome }), undefined, token);
+    }
+    await reporter.drain();
+    expect(posts.map((p) => [p.authorization, p.calls.map((c) => c.outcome)])).toEqual([
+      ["Bearer owner", ["200", "202"]],
+      ["Bearer child", ["201", "203"]],
+      ["Bearer owner", ["204"]],
+    ]);
   });
 
   it("sends one batch at a time, in queue order", async () => {
@@ -324,6 +351,83 @@ describe("createCallReporter — retry and drain deadline", () => {
   });
 });
 
+describe("createCallReporter — the end of one run of several", () => {
+  /** A reporter whose platform holds each POST until the test lands it; records read `<run>:<outcome>`. */
+  function shared(drainDeadlineMs: number) {
+    const posts: { calls: string[]; land: () => void }[] = [];
+    const lost: string[] = [];
+    const reporter = createCallReporter({
+      platformApiUrl: "http://platform",
+      runToken: "owner",
+      fetchFn: ((_url: string, init: RequestInit) => {
+        const run = new Headers(init.headers).get("authorization")!.replace("Bearer ", "");
+        const { calls } = JSON.parse(String(init.body)) as { calls: IntegrationCallRecord[] };
+        const answer = Promise.withResolvers<Response>();
+        posts.push({
+          calls: calls.map((call) => `${run}:${call.outcome}`),
+          land: () => answer.resolve(new Response(null, { status: 204 })),
+        });
+        return answer.promise;
+      }) as unknown as typeof fetch,
+      flushIntervalMs: 60_000,
+      drainDeadlineMs,
+    });
+    const report = (run: string | undefined, outcome: string) =>
+      reporter.report(record({ outcome }), () => lost.push(`${run ?? "owner"}:${outcome}`), run);
+    const nthPost = async (n: number) => {
+      while (posts.length < n) await Bun.sleep(1);
+      return posts[n - 1]!;
+    };
+    return { reporter, report, posts, nthPost, lost };
+  }
+
+  it("waits for its own records alone, and drops nobody else's", async () => {
+    const { reporter, report, posts, nthPost, lost } = shared(60_000);
+    report("sibling", "200");
+    report(undefined, "200");
+    report("sibling", "201");
+    report("child", "200");
+    let drained = false;
+    const draining = reporter.drainRun("child").then(() => (drained = true));
+    (await nthPost(1)).land();
+    const own = await nthPost(2);
+    expect(drained).toBe(false);
+    own.land();
+    await draining;
+    (await nthPost(3)).land();
+    await reporter.drain();
+    // The POST in flight, then the child's own, before the one queued ahead of it.
+    expect(posts.map((post) => post.calls)).toEqual([
+      ["sibling:200", "sibling:201"],
+      ["child:200"],
+      ["owner:200"],
+    ]);
+    expect(lost).toEqual([]);
+  });
+
+  it("gives up its own at the deadline, and leaves the others queued", async () => {
+    const { reporter, report, nthPost, lost } = shared(30);
+    report("sibling", "200");
+    report("child", "200");
+    report(undefined, "200");
+    await reporter.drainRun("child");
+    expect(lost).toEqual(["child:200"]);
+    (await nthPost(1)).land();
+    const next = await nthPost(2);
+    expect(next.calls).toEqual(["owner:200"]);
+    next.land();
+    expect(lost).toEqual(["child:200"]);
+  });
+
+  it("returns at once when it has none", async () => {
+    const { reporter, report, posts } = shared(60_000);
+    report("sibling", "200");
+    // The sibling's POST is never answered: waiting for it would outlast the test.
+    await reporter.drainRun("child");
+    expect(posts.map((post) => post.calls)).toEqual([["sibling:200"]]);
+  });
+});
+
 describe("connectionCallJournal", () => {
   const binding = (pending: string | undefined) => {
     const asked: Array<string | undefined> = [];
@@ -519,8 +623,8 @@ describe("connectionCallJournal", () => {
   it("re-arms the streak when the record carrying its revision is not delivered", () => {
     const undelivered: Array<(() => void) | undefined> = [];
     const reporter: CallReporter = {
+      ...noCallReporter,
       report: (_record, onUndelivered) => undelivered.push(onUndelivered),
-      drain: async () => {},
     };
     const { rearmed, source } = binding("0123456789abcdef");
     const journal = connectionCallJournal(reporter, {
@@ -584,6 +688,19 @@ describe("POST /calls/flush", () => {
 
     release();
     expect((await response).status).toBe(204);
+  });
+
+  it("names the run that ended when one sharing the sandbox asks", async () => {
+    const ended: Array<string | undefined> = [];
+    const app = createTestApp({
+      config: { platformApiUrl: "http://platform", runToken: "run-tok" },
+      flushCallJournal: async (endedRunToken) => void ended.push(endedRunToken),
+    });
+    const flush = (headers: Record<string, string> = {}) =>
+      app.request("/calls/flush", { method: "POST", headers });
+    await flush({ [SIDECAR_CALLING_RUN_HEADER]: "child-tok" });
+    await flush();
+    expect(ended).toEqual(["child-tok", undefined]);
   });
 
   it("answers 204 on a sidecar with no journal", async () => {

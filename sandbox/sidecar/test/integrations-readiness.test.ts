@@ -43,7 +43,6 @@ function localSpec(integrationId: string, namespace: string): IntegrationSpawnSp
       server: { type: "bun", entry_point: "./server.ts" },
     },
     spawnEnv: {},
-    toolAllowlist: ["hash", "uuid"],
   };
 }
 
@@ -215,7 +214,9 @@ describe("GET /integrations — one ready, one failed", () => {
         state: "ready",
       });
       const tools = good.tools as Array<{ descriptor: { name: string }; fingerprint: string }>;
-      expect(tools.map((t) => t.descriptor.name).sort()).toEqual(["good__hash", "good__uuid"]);
+      expect(tools.map((t) => t.descriptor.name)).toEqual(
+        expect.arrayContaining(["good__hash", "good__uuid"]),
+      );
       // The fingerprint is the platform catalog's, over the definition the server listed.
       const served = boot.tools.find((t) => t.descriptor.name === "good__hash")!;
       expect(tools.find((t) => t.descriptor.name === "good__hash")!.fingerprint).toBe(

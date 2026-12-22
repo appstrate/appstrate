@@ -20,6 +20,7 @@ import { inProcessTransport } from "@appstrate/mcp-transport/testing";
 import type { CallReporter } from "../call-reporter.ts";
 import { zipArtifact } from "@appstrate/core/zip";
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
+import { forCallingRun } from "../calling-run.ts";
 import { bootIntegrations } from "../integrations-boot.ts";
 import {
   registerIntegrationRuntimeAdapter,
@@ -47,6 +48,8 @@ let peerOwner: string | null | undefined = OWN_RUNNER;
 let askedAbout: Peer[] = [];
 /** When set, the fake adapter serves an in-process MCP server with one `echo` tool. */
 let serveRunner = false;
+/** Awaited by that tool as it is called. */
+let onEcho: () => Promise<void> = async () => {};
 /** Every platform route the boot fetched. */
 let fetched: string[] = [];
 
@@ -63,7 +66,10 @@ registerIntegrationRuntimeAdapter({
       const transport = await inProcessTransport([
         {
           descriptor: { name: "echo", description: "echo", inputSchema: { type: "object" } },
-          handler: async () => ({ content: [{ type: "text", text: "echoed" }] }),
+          handler: async () => {
+            await onEcho();
+            return { content: [{ type: "text", text: "echoed" }] };
+          },
         },
       ]);
       return { transport: transport as unknown as SubprocessTransport, diagnosticId: null };
@@ -81,6 +87,7 @@ afterEach(() => {
   peerOwner = OWN_RUNNER;
   askedAbout = [];
   serveRunner = false;
+  onEcho = async () => {};
   fetched = [];
 });
 
@@ -375,5 +382,27 @@ describe("bootIntegrations — the journal of a local runner's tools/call", () =
     } finally {
       await result.shutdown();
     }
+  });
+
+  it("serves one run at a time on a MITM-fronted runner, and every run at once on another", async () => {
+    serveRunner = true;
+    const peakOf = async (s: IntegrationSpawnSpec) => {
+      let running = 0;
+      let peak = 0;
+      onEcho = async () => {
+        peak = Math.max(peak, ++running);
+        await Bun.sleep(20);
+        running--;
+      };
+      const result = await boot(s, []);
+      try {
+        await Promise.all(["a", "b", "c"].map((run) => forCallingRun(run, () => callEcho(result))));
+        return peak;
+      } finally {
+        await result.shutdown();
+      }
+    };
+    expect(await peakOf(spec({ egress: EGRESS, httpDelivery: true }))).toBe(1);
+    expect(await peakOf(spec({ egress: EGRESS }))).toBe(3);
   });
 });

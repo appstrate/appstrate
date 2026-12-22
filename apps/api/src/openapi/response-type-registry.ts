@@ -298,10 +298,10 @@ export const EXEMPT_SCHEMAS: Record<string, string> = {
     "`warnings` envelope merged by allOf into the activation and share success bodies (PackageAccess carries it inline); its items are ActivationWarning, no shared-type",
   ActivationWarning:
     "ResolutionFieldError narrowed to `integration_not_active` | `integration_not_offered` plus the agent's `required` flag; built by activationWarningsIn in services/space-packages.ts and offerClosureWarnings in services/package-org-offers.ts, no shared-type",
-  RunAndWaitResult:
-    "MCP `run_and_wait` structuredContent and outputSchema; projected by @appstrate/core/run-and-wait-client, no shared-type",
-  RunAndWaitPending: "RunAndWaitResult branch for `done: false`; no shared-type",
-  RunAndWaitTerminal: "RunAndWaitResult branch for `done: true`; no shared-type",
+  StartRunResult:
+    "MCP `start_run` structuredContent and outputSchema; projected by @appstrate/core/start-run-client, no shared-type",
+  StartRunPending: "StartRunResult branch for `done: false`; no shared-type",
+  StartRunTerminal: "StartRunResult branch for `done: true`; no shared-type",
   // Canonical TS shape: `HandoffStep` in services/connect/provisioning.ts.
   HandoffCommandStep: "handoff command step; derived from a credential bundle, no shared-type",
   HandoffValueStep: "handoff value step; derived from a credential bundle, no shared-type",

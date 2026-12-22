@@ -21,7 +21,6 @@ function sizedSpec(integrationId: string): IntegrationSpawnSpec {
       server: { type: "pi", entry_point: "x.ts" },
     },
     spawnEnv: {},
-    toolAllowlist: [],
     sized: true,
   } as IntegrationSpawnSpec;
 }
@@ -32,7 +31,6 @@ describe("bootIntegrations — the sized runner", () => {
     const boot = bootIntegrations(
       [sizedSpec("@a/one"), sizedSpec("@a/two")],
       { platformApiUrl: "http://platform.invalid", runToken: "rt", callReporter: noCallReporter },
-      undefined,
       () => {
         prepared = true;
       },

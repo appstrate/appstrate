@@ -116,6 +116,7 @@ describe("chat_session_update SSE fan-out", () => {
       sessionId: session.id,
       turnId: "strm_1",
       entry: { kind: "message", role: "user", parts: [{ type: "text", content: "hello" }] },
+      choices: {},
     });
 
     // The helper rejects when fewer frames than asked arrive: asking for two

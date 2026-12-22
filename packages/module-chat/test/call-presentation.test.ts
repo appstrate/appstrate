@@ -62,7 +62,7 @@ describe("presentedCalls", () => {
 
   it("waits for no call the platform does not serve", () => {
     const calls = forwarded();
-    const entry = message(["r1", "run_and_wait"], ["r2", "read_resource"]);
+    const entry = message(["r1", "start_run"], ["r2", "read_resource"]);
     expect(presentedCalls(entry, calls)).toBe(entry);
   });
 

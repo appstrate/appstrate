@@ -10,7 +10,7 @@
  */
 
 import { deliverySchema } from "@afps-spec/schema";
-import { API_METHODS, type ApiAccess } from "./api-access.ts";
+import type { ApiAccess } from "./api-access.ts";
 import { z } from "zod";
 import { scopeTokenSchema, type IntegrationManifest } from "./integration.ts";
 import { MAX_REQUIRED_SCOPES } from "./www-authenticate.ts";
@@ -30,6 +30,12 @@ export type ManifestDeliveryHttp = NonNullable<
  * (every route but `/health`), carrying {@link SidecarConfig.sidecarAuthToken}.
  */
 export const SIDECAR_AUTH_HEADER = "x-appstrate-sidecar-auth";
+
+/**
+ * Header naming the run a `/mcp` or `/calls/flush` request is made for when it is not the one the
+ * sandbox was started for: its signed run token, which the sidecar journals its tool calls with.
+ */
+export const SIDECAR_CALLING_RUN_HEADER = "x-appstrate-calling-run";
 
 /**
  * The call-journal shutdown budget, one margin at each step so every wait outlasts the one inside
@@ -69,23 +75,6 @@ export interface SidecarConfig {
    */
   sidecarAuthToken?: string;
   platformApiUrl: string;
-  /**
-   * Upstream model's total context window (tokens). When set, the sidecar's
-   * {@link TokenBudget} adds a pre-flight guard: a runner result whose
-   * inline emission would push cumulative tool-output tokens past
-   * `modelContextWindow - modelMaxTokens` (reserve for the response) spills
-   * to the blob store instead — preventing a parallel batch of large
-   * tool_results from blowing past the upstream model's hard limit before
-   * Pi SDK's turn-boundary compaction has a chance to fire.
-   */
-  modelContextWindow?: number;
-  /**
-   * Reserve (tokens) the upstream model keeps for its response. Defaults
-   * to a conservative fraction of {@link modelContextWindow} when unset.
-   * Sourced from the resolved model's `maxTokens` — same value the runner
-   * passes to Pi SDK's compaction settings.
-   */
-  modelMaxTokens?: number;
 }
 
 /**
@@ -109,10 +98,6 @@ export interface SidecarLaunchSpec {
    * Absent: no upstream proxy.
    */
   proxyUrl?: string;
-  /** See {@link SidecarConfig.modelContextWindow}. */
-  modelContextWindow?: number;
-  /** See {@link SidecarConfig.modelMaxTokens}. */
-  modelMaxTokens?: number;
   /**
    * Integrations to bootstrap inside the sidecar. Each entry
    * declares an `type: integration` AFPS package the agent depends on —
@@ -124,7 +109,7 @@ export interface SidecarLaunchSpec {
    * `INTEGRATIONS_TO_SPAWN_JSON` env var read by
    * `sandbox/sidecar/server.ts`.
    */
-  integrations?: ReadonlyArray<IntegrationSpawnSpec>;
+  integrations?: ReadonlyArray<SidecarIntegrationSpec>;
   /**
    * Connect-run mode (`runAt: "link"`). When set, the sidecar runs in
    * "connect mode": it boots the SINGLE integration carried in `integrations`,
@@ -134,11 +119,11 @@ export interface SidecarLaunchSpec {
    *
    * Serialised by the sandbox backend as the `CONNECT_LOGIN_JSON` env var read by
    * `sandbox/sidecar/server.ts`. The value is the same single
-   * {@link IntegrationSpawnSpec} (with its `connectLogin` block) that
+   * {@link SidecarIntegrationSpec} (with its `connectLogin` block) that
    * `integrations` carries; it is sensitive (the `connectLogin.inputs` plane
    * is the decrypted login secret) and never logged.
    */
-  connectLoginSpec?: IntegrationSpawnSpec;
+  connectLoginSpec?: SidecarIntegrationSpec;
   /**
    * Connect-run result-channel key. Set only alongside
    * {@link connectLoginSpec}. A base64-encoded 32-byte AES-256 key the
@@ -356,7 +341,12 @@ export interface SidecarIntegrationReport {
   connection_label?: string;
   state: SidecarIntegrationState;
   error?: string;
-  tools?: Array<{ descriptor: Record<string, unknown> & { name: string }; fingerprint: string }>;
+  tools?: Array<{
+    descriptor: Record<string, unknown> & { name: string };
+    /** The name its server lists it under, which the descriptor's sanitising may have changed. */
+    listed_name: string;
+    fingerprint: string;
+  }>;
   unavailable_tools?: UnavailableTool[];
 }
 
@@ -417,7 +407,7 @@ export interface ApiCallSpec {
  * payload) at boot from `GET /internal/integration-bundle/:scope/:name` with the run token.
  *
  * The published interface accepts readonly lists and supports downstream declaration merging.
- * The sidecar contract test checks its complete wire shape against the decoder below.
+ * What of it crosses to the sidecar is {@link SidecarIntegrationSpec}.
  */
 export interface IntegrationSpawnSpec {
   /** Integration package id (e.g. `@appstrate/gmail-mcp`). */
@@ -436,7 +426,7 @@ export interface IntegrationSpawnSpec {
    *   - `"local"`  → the sidecar spawns a runner container/subprocess from the
    *                  integration's own archive (server payload).
    *   - `"remote"` → the platform opens a Streamable HTTP MCP client against
-   *                  `manifest.server.url`; the sidecar refuses such a spec.
+   *                  `manifest.server.url`; no sidecar is sent such a spec.
    *   - `"none"`   → no MCP server; the only tools are the `api_call` tool(s) of
    *                  {@link apiCalls}. `manifest.server` is undefined in this case.
    *
@@ -555,17 +545,9 @@ export interface IntegrationSpawnSpec {
    */
   egress?: { authorizedUris: string[]; declaredUris: string[]; allowAllUris: boolean };
   /**
-   * R8a defensive filter — names from `manifest.hidden_tools` (AFPS
-   * §3.4 / `integration.schema.json`). Install-time validation already
-   * subtracts these from the agent's tool catalog via
-   * {@link resolveIntegrationToolCatalog}, so in the happy path the
-   * sidecar's allowlist never references a hidden name. The sidecar
-   * applies the same filter at runtime as a belt-and-suspenders guard
-   * against misconfigurations that bypass import-time validation
-   * (test fixtures, direct DB writes, schema relaxations on disk).
-   *
-   * Empty / undefined = no extra filtering (the import-time catalog
-   * resolution is the authoritative source).
+   * Names from `manifest.hidden_tools` (AFPS §3.4), which install-time validation already
+   * subtracts from the agent's catalog ({@link resolveIntegrationToolCatalog}). The platform
+   * applies them again when it exposes the run's tools, against a selection that bypassed it.
    */
   hiddenTools?: readonly string[];
   /**
@@ -576,16 +558,10 @@ export interface IntegrationSpawnSpec {
    */
   blockedTools?: readonly string[];
   /**
-   * Agent-declared MCP tool allowlist. When
-   * non-undefined, restricts the set of tools the namespace advertises
-   * via `tools/list`. Tools not in the allowlist are silently omitted
-   * from `tools/list` and consequently unreachable via `tools/call`
-   * (the agent's MCP client never learns of them, so they cannot be
-   * named in a call; the sidecar's `McpHost` has no mapping for them
-   * either, so a forged call would fail as an unknown tool). An empty
-   * array surfaces no tool at all — which is not a supported end state:
-   * the boot gate `assertIntegrationExposesTools` fails the run, and
-   * publish/import refuse the manifest that produced it.
+   * Agent-declared MCP tool allowlist. When non-undefined, the run is given only the tools it
+   * names: any other has no tool of the loop, hence no way to be called. An empty array exposes
+   * no tool at all, which is not a supported end state: the integration fails for the run
+   * (`noToolExposedError`), and publish/import refuse the manifest that produced it.
    *
    * Usually an array — the platform builds it from the EFFECTIVE selection:
    * `integrations_configuration[id].tools` when the agent declared one,
@@ -594,17 +570,16 @@ export interface IntegrationSpawnSpec {
    *
    * AFPS §4.4 wildcard — when the agent set `tools: "*"` (and the
    * integration declares `allow_undeclared_tools: true`, §7.8) the
-   * platform emits `undefined` here. The sidecar's `McpHost.register`
-   * treats undefined as "no allowlist" and surfaces every tool the
-   * upstream advertises — forward-compatible passthrough for remote MCP
-   * servers that grow their surface between manifest republishes.
+   * platform emits `undefined` here: no allowlist, every tool the upstream
+   * advertises is exposed, those a remote MCP server grows between manifest
+   * republishes included.
    */
   toolAllowlist?: readonly string[];
   /**
    * The tool definitions a `local` integration's manifest declares (`source.server.tools` with an
    * `input_schema` on every entry), as the server's `tools/list` answers them. Read by the
-   * platform to announce the tools before the sandbox starts; never sent to the sidecar. Absent
-   * when the manifest does not declare every tool's schema.
+   * platform to announce the tools before the sandbox starts. Absent when the manifest does not
+   * declare every tool's schema.
    */
   declaredTools?: ReadonlyArray<{
     name: string;
@@ -614,7 +589,7 @@ export interface IntegrationSpawnSpec {
   /**
    * Fingerprints the organization approved, per gated tool: every selected tool holding an approval
    * (declared or not, closed or open catalog), and every selected tool the manifest does not
-   * declare on a closed catalog (`allow_undeclared_tools` absent). The sidecar offers such a tool
+   * declare on a closed catalog (`allow_undeclared_tools` absent). The run is given such a tool
    * only when its listed definition hashes to one of them; an empty array means none is approved.
    * A tool absent from the map is not gated.
    */
@@ -631,7 +606,7 @@ export interface IntegrationSpawnSpec {
    * `inputs` is the decrypted login-secret plane — sidecar-only, same trust
    * level as {@link spawnEnv} (travels in `INTEGRATIONS_TO_SPAWN_JSON`).
    * Never logged. The login tool is excluded from {@link toolAllowlist} so
-   * the agent can never invoke it directly.
+   * the agent is never given it.
    */
   connectLogin?: {
     /** The auth's login tool (`connectToolName`, `@appstrate/core/integration`). */
@@ -702,6 +677,26 @@ export interface IntegrationSpawnSpec {
 }
 
 /**
+ * What the sidecar is sent of a spec: neither the `api_call` tools, which the platform serves, nor
+ * one run's exposure, which the platform applies: a sandbox serves its runners' every tool.
+ */
+export type SidecarIntegrationSpec = Omit<
+  IntegrationSpawnSpec,
+  | "apiCalls"
+  | "declaredTools"
+  | "toolAllowlist"
+  | "hiddenTools"
+  | "blockedTools"
+  | "approvedToolFingerprints"
+>;
+
+/**
+ * What one tool result weighs at most on the sidecar's `/mcp`, serialised: a runner's answer (1 MiB,
+ * `SubprocessTransport`'s message cap) and the resources it links to, read into it.
+ */
+export const SIDECAR_TOOL_RESULT_MAX_BYTES = 2 * 1024 * 1024;
+
+/**
  * Bounds of one integration's tools in the sidecar's readiness report (`GET /integrations`): at
  * most this many, their descriptors and fingerprints serialised within this many bytes. The
  * sidecar reports a tool past them as unavailable (`listing_too_large`); the platform refuses an
@@ -723,12 +718,12 @@ export const observedToolNameSchema = z
 const strings = z.record(z.string(), z.string());
 const uris = z.array(z.string());
 
-/** Approved definitions the space may hold for one tool: the spawn spec's bound, enforced on write. */
+/** Approved definitions the space may hold for one tool, enforced on write. */
 export const MAX_APPROVED_FINGERPRINTS_PER_TOOL = 32;
 /** A tool definition fingerprint: SHA-256 as 64 lowercase hex characters, as `toolDefinitionFingerprint` (`@appstrate/mcp-transport`) produces. */
 export const toolFingerprintSchema = z.string().regex(/^[0-9a-f]{64}$/);
 
-/** The platform's per-connection launch contract, decoded before any integration is started. */
+/** Decoder of a {@link SidecarIntegrationSpec}, run before any integration is started. */
 export const integrationSpawnSpecSchema = z.object({
   integrationId: z.string().min(1),
   namespace: z.string().min(1),
@@ -749,24 +744,6 @@ export const integrationSpawnSpecSchema = z.object({
       })
       .optional(),
   }),
-  apiCalls: z
-    .array(
-      z.object({
-        authKey: z.string(),
-        toolName: z.string(),
-        authorizedUris: uris,
-        allowAllUris: z.boolean().optional(),
-        uploadProtocols: uris.optional(),
-        // Lax, unlike the manifest's schema: an unreadable limit is carried as empty arrays.
-        apiAccess: z
-          .object({
-            methods: z.array(z.enum(API_METHODS)).optional(),
-            uris: z.array(z.string()).optional(),
-          })
-          .optional(),
-      }),
-    )
-    .optional(),
   spawnEnv: strings,
   fileMounts: z
     .record(z.string(), z.object({ content_b64: z.string(), mode: z.string() }))
@@ -774,27 +751,6 @@ export const integrationSpawnSpecSchema = z.object({
   httpDelivery: z.literal(true).optional(),
   egress: z
     .object({ authorizedUris: uris, declaredUris: uris, allowAllUris: z.boolean() })
-    .optional(),
-  hiddenTools: uris.optional(),
-  blockedTools: z.array(observedToolNameSchema).max(OBSERVED_TOOLS_MAX_COUNT).optional(),
-  toolAllowlist: uris.optional(),
-  declaredTools: z
-    .array(
-      z.object({
-        name: z.string(),
-        description: z.string().optional(),
-        inputSchema: z.record(z.string(), z.unknown()),
-      }),
-    )
-    .optional(),
-  approvedToolFingerprints: z
-    .record(
-      observedToolNameSchema,
-      z.array(toolFingerprintSchema).max(MAX_APPROVED_FINGERPRINTS_PER_TOOL),
-    )
-    .refine((byTool) => Object.keys(byTool).length <= OBSERVED_TOOLS_MAX_COUNT, {
-      message: `approvedToolFingerprints names more than ${OBSERVED_TOOLS_MAX_COUNT} tools`,
-    })
     .optional(),
   connectLogin: z
     .object({
@@ -812,7 +768,7 @@ export const integrationSpawnSpecSchema = z.object({
   workspaceMount: z.object({ mount: z.string(), access: z.enum(["ro", "rw"]) }).optional(),
   network: z.literal("proxy").optional(),
   sized: z.literal(true).optional(),
-}) satisfies z.ZodType<IntegrationSpawnSpec>;
+}) satisfies z.ZodType<SidecarIntegrationSpec>;
 
 export const integrationSpawnSpecsSchema = z.array(integrationSpawnSpecSchema);
 
@@ -986,6 +942,7 @@ export const sidecarIntegrationsReportSchema = z.object({
         .array(
           z.object({
             descriptor: z.looseObject({ name: z.string() }),
+            listed_name: z.string(),
             fingerprint: toolFingerprintSchema,
           }),
         )

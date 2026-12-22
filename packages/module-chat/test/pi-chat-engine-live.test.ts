@@ -521,6 +521,8 @@ async function runTurn(
     history?: TranscriptEntry[];
     /** The turn's user message; its id follows the history's. */
     text?: string;
+    /** The ended runs a woken turn answers, in place of a user message. */
+    wokenBy?: string;
     files?: UserPart[];
     readAttachment?: PiChatInput["readAttachment"];
     createSession?: PiChatInput["createSession"];
@@ -556,7 +558,17 @@ async function runTurn(
 
   const usage: Omit<ChatUsageRecord, "credentialId">[] = [];
   const history = turn.history ?? [];
-  const prompt = userEntry(String(history.length + 1), turn.text ?? "dis bonjour", turn.files);
+  const promptId = String(history.length + 1);
+  const prompt: PiChatInput["prompt"] = turn.wokenBy
+    ? {
+        id: promptId,
+        turn_id: "trn_1",
+        kind: "step",
+        type: "reprompt",
+        level: "info",
+        data: { text: turn.wokenBy, reason: "runs_ended" },
+      }
+    : userEntry(promptId, turn.text ?? "dis bonjour", turn.files);
   const entries: TranscriptEntryBody[] = [];
   /** What the sink stored, with the position it answered. */
   const stored: TranscriptEntry[] = [];
@@ -1682,6 +1694,23 @@ describe("runPiChat against a stub provider", () => {
       generation: { reasoning_level: "medium" },
     });
     expect(JSON.parse(capture.bodies[0]!)).toMatchObject({ reasoning_effort: "high" });
+  }, 30_000);
+
+  it("answers the ended runs of a woken turn, which the next turn replays", async () => {
+    capture.bodies.length = 0;
+    const wokenBy = "A run you launched ended. Its result: run_live_done";
+    const history = conversation(["user", "lance le run"], ["assistant", "Le run est fini"]);
+    const woken = await runTurn(() => "bearer", undefined, undefined, { history, wokenBy });
+    expect(woken.outcome).toEqual({ finishReason: "stop", answerText: ANSWER });
+    expect(capture.bodies[0]!.split(wokenBy)).toHaveLength(2);
+
+    capture.bodies.length = 0;
+    await runTurn(() => "bearer", undefined, undefined, {
+      history: [...history, woken.prompt, ...woken.stored],
+      text: "et ensuite ?",
+    });
+    expect(capture.bodies[0]!.split(wokenBy)).toHaveLength(2);
+    expect(capture.bodies[0]).toContain("et ensuite ?");
   }, 30_000);
 
   it("keeps the prompt in the leading system block on a later turn", async () => {

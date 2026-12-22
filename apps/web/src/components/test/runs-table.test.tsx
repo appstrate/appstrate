@@ -96,6 +96,17 @@ describe("the runs column set", () => {
 });
 
 describe("the trigger column", () => {
+  it("says a run launched by another run was, beside the person it runs as", () => {
+    const trigger = (over: Partial<EnrichedRun>) =>
+      table([makeRun(over)]).match(/<td[^>]*data-column="trigger"[^>]*>[\s\S]*?<\/td>/)![0];
+    const child = trigger({ origin_run_id: "run_p", root_run_id: "run_p" });
+    expect(child).toContain("lucide-git-branch");
+    expect(child).toContain('title="Run parent · Alice"');
+    expect(child.replace(/<[^>]*>/g, "")).toBe("Alice · Run parent");
+    expect(trigger({ origin_run_id: "run_p", user_name: null })).toContain("Run parent");
+    expect(trigger({})).not.toContain("lucide-git-branch");
+  });
+
   it("says the kind of launch when nothing names who made it", () => {
     const html = table([makeRun({ user_name: null, apiKeyId: "key_1" })]);
     expect(html).toContain("API");

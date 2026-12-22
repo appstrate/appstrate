@@ -3,11 +3,13 @@
 /**
  * A run keeps whatever ended it verbatim; `runErrorText` says it in the reader's language from
  * what the server classified — the run's `status` and its `model_error` — and shows the stored
- * text as written when nothing classified it. It never reads that text.
+ * text as written when nothing classified it. It reads that text only for the platform's own mark
+ * of a member's cancellation.
  */
 
 import { describe, expect, it } from "bun:test";
 import type { TFunction } from "i18next";
+import { CANCELLED_BY_USER } from "@appstrate/core/run-status";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { findRunErrorReason, runErrorText } from "../run-error.ts";
 
@@ -37,6 +39,14 @@ describe("runErrorText", () => {
     );
     // The same text on a failed run is not a cancellation.
     expect(failed("Cancelled by user")).toBe("Cancelled by user");
+  });
+
+  it("tells who cancelled a child run: a member, or else its parent run", () => {
+    const child = { status: "cancelled", root_run_id: "run_root" };
+    expect(runErrorText({ ...child, error: CANCELLED_BY_USER }, t)).toBe("run.cancelledByUser");
+    for (const error of ["Cancelled by its ancestor run run_root", null]) {
+      expect(runErrorText({ ...child, error }, t)).toBe("run.cancelledByParentRun");
+    }
   });
 
   it("names a refused credential or a rate limit by its category", () => {

@@ -1,0 +1,483 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Run trees: a run the platform hosts launches child runs with the native `start_run` tool of
+ * `@appstrate/platform` (`run-tree-launch.ts`). A child records its parent (`runs.origin_run_id`)
+ * and its tree's root (`runs.root_run_id`); `createRun` admits it under the tree's cap.
+ *
+ * The tree's other rules are here: what a hosted run gives a child, the scope an inline child may
+ * hold, a child's deadline, and the cancel of the children a run leaves when it ends.
+ */
+
+import { and, eq, inArray, isNotNull, notInArray, sql, type SQL } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
+import { db } from "@appstrate/db/client";
+import { runs } from "@appstrate/db/schema";
+import {
+  activeRunStatusValues,
+  type RunStatus,
+  type TerminalRunStatus,
+} from "@appstrate/core/run-status";
+import { describeApiAccess, type ApiAccess } from "@appstrate/core/api-access";
+import {
+  API_META_KEY,
+  PLATFORM_INTEGRATION_ID,
+  type ResolvedConnectionMap,
+} from "@appstrate/core/integration";
+import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
+import { getErrorMessage } from "@appstrate/core/errors";
+import { TOOLS_WILDCARD } from "@appstrate/core/dependencies";
+import { asRecord, isPlainObject } from "@appstrate/core/safe-json";
+import type { LaunchOrigin } from "@appstrate/core/module";
+import type { Bundle } from "@appstrate/afps-runtime/bundle";
+import { ApiError, conflict } from "../lib/errors.ts";
+import { logger } from "../lib/logger.ts";
+import type { ResolvedIntegrationVersionMap } from "./integration-service.ts";
+import { cancelRun } from "./run-cancel.ts";
+import type { RunSeat } from "./run-loop/run-gate.ts";
+import type { SharedSandbox } from "./run-loop/shared-sandbox.ts";
+import { apiToolNames } from "./run-loop/tool-sources/exposure.ts";
+import type { RunTreeWatch } from "./run-tree-watch.ts";
+
+/** A run's tools per integration: the names it may call, or `"*"` for every tool served. */
+type ToolHoldings = ReadonlyMap<string, ReadonlySet<string> | "*">;
+
+/** The limit on a run's `api_call`, per integration that serves it one: `{}` is no limit. */
+type ApiAccessHoldings = ReadonlyMap<string, ApiAccess>;
+
+/** What a hosted run gives a child, held in memory while its loop runs. */
+export interface HostedRunTreeScope {
+  /** Epoch milliseconds at which the run's own loop times out. */
+  deadlineAt: number;
+  /** Its launch's payer, its children's too; the row names one only when their connection serves. */
+  payerUserId: string | null;
+  skills: ReadonlySet<string>;
+  tools: ToolHoldings;
+  apiAccess: ApiAccessHoldings;
+  /** Its manifest's `integrations_configuration`. */
+  configuration: Record<string, unknown>;
+  /** Its seat at the run gate, given back while a `start_run` call waits. */
+  seat: Pick<RunSeat, "whileWaiting">;
+  children: Pick<RunTreeWatch, "launch" | "cancel">;
+  /** The sandbox its children share: its own, or the one it was itself launched to share. */
+  sandbox?: SharedSandbox;
+}
+
+export function holdsTool(held: ToolHoldings, integrationId: string, tool: string): boolean {
+  const tools = held.get(integrationId);
+  return tools === "*" || tools?.has(tool) === true;
+}
+
+const hostedScopes = new Map<string, HostedRunTreeScope>();
+
+export function holdRunTreeScope(runId: string, scope: HostedRunTreeScope): () => void {
+  hostedScopes.set(runId, scope);
+  return () => {
+    if (hostedScopes.get(runId) === scope) hostedScopes.delete(runId);
+  };
+}
+
+/** The scope of a run whose loop this process hosts; any other run launches no child. */
+export function hostedRunTreeScope(runId: string): HostedRunTreeScope {
+  const scope = hostedScopes.get(runId);
+  if (scope) return scope;
+  throw conflict(
+    "run_tree_parent_not_hosted",
+    "Only a run the platform executes launches child runs; this run executes elsewhere.",
+  );
+}
+
+export function bundleSkills(bundle: Bundle): Set<string> {
+  const skills = new Set<string>();
+  for (const [identity, pkg] of bundle.packages) {
+    if (identity !== bundle.root && pkg.manifest.type === "skill") skills.add(identity);
+  }
+  return skills;
+}
+
+/**
+ * The tools a run's specs expose: those listed, less those the space blocks or the manifest hides,
+ * those with no approved definition, and the platform's own (`api_call`). No allowlist exposes
+ * every tool.
+ */
+export function specTools(specs: readonly IntegrationSpawnSpec[]): ToolHoldings {
+  const tools = new Map<string, Set<string> | "*">();
+  for (const spec of specs) {
+    const held = tools.get(spec.integrationId);
+    if (held === "*") continue;
+    if (spec.toolAllowlist === undefined) {
+      tools.set(spec.integrationId, "*");
+      continue;
+    }
+    const names = held ?? new Set<string>();
+    const withheld = new Set([
+      ...(spec.blockedTools ?? []),
+      ...(spec.hiddenTools ?? []),
+      ...Object.entries(spec.approvedToolFingerprints ?? {}).flatMap(([name, approved]) =>
+        approved.length === 0 ? [name] : [],
+      ),
+    ]);
+    for (const name of spec.toolAllowlist) if (!withheld.has(name)) names.add(name);
+    for (const name of apiToolNames(spec)) names.add(name);
+    tools.set(spec.integrationId, names);
+  }
+  return tools;
+}
+
+export function specApiAccess(specs: readonly IntegrationSpawnSpec[]): ApiAccessHoldings {
+  return new Map(
+    specs.flatMap(({ integrationId, apiCalls = [] }) =>
+      apiCalls.map(({ apiAccess = {} }) => [integrationId, apiAccess] as const),
+    ),
+  );
+}
+
+/** Everything an inline child's scope is judged on, the parent's and the child's alike. */
+export interface RunTreeScope {
+  integrationVersions: ResolvedIntegrationVersionMap;
+  tools: ToolHoldings;
+  apiAccess: ApiAccessHoldings;
+  skills: ReadonlySet<string>;
+  connections: ResolvedConnectionMap | null;
+}
+
+export interface RunTreeLaunch {
+  /** The parent, and the `start_run` call. */
+  origin: Extract<LaunchOrigin, { runId: string }>;
+  parentDeadlineAt: number;
+  /** What an inline child is judged against; null for a named agent, which has its own scope. */
+  parentScope: RunTreeScope | null;
+  /** `shared`: in `sandbox`, null when the parent has none to share; `separate`: in its own. */
+  workspace: { mode: "shared"; sandbox: SharedSandbox | null } | { mode: "separate" };
+}
+
+function sameVersion(
+  a: ResolvedIntegrationVersionMap[string],
+  b: ResolvedIntegrationVersionMap[string],
+): boolean {
+  return a.source === b.source && a.version === b.version;
+}
+
+function packageIdOf(identity: string): string {
+  return identity.slice(0, identity.lastIndexOf("@"));
+}
+
+/** Whether a manifest's `dependencies` names no package; a malformed one is left to validation. */
+function namesNoDependency(dependencies: unknown): boolean {
+  if (dependencies === undefined) return true;
+  return (
+    isPlainObject(dependencies) &&
+    Object.values(dependencies).every(
+      (table) => isPlainObject(table) && Object.keys(table).length === 0,
+    )
+  );
+}
+
+/** The platform tools a child holds only when its manifest selects them. */
+const SELECTED_ONLY: ReadonlySet<string> = new Set(["start_run", "cancel_run"]);
+
+/**
+ * An inline child whose manifest names no dependency holds what its parent holds (its integrations,
+ * their tools, its skills), except `start_run` and `cancel_run`; one that names any holds those
+ * only. It takes the rest of its parent's `integrations_configuration` with them (`scopes`, not
+ * `required`: what the parent cannot run without, its child may), where a field its own sets wins:
+ * such a child selects `start_run` there. `drafts`: the parent's dependencies resolved to their
+ * working copy.
+ */
+export function inheritDependencies(
+  manifest: Record<string, unknown>,
+  parent: Pick<RunTreeScope, "integrationVersions" | "tools" | "skills"> &
+    Pick<HostedRunTreeScope, "configuration">,
+  drafts: ReadonlySet<string>,
+): Record<string, unknown> {
+  const own = manifest.integrations_configuration ?? {};
+  if (!namesNoDependency(manifest.dependencies) || !isPlainObject(own)) return manifest;
+
+  const integrations: Record<string, string> = {};
+  const configuration: Record<string, unknown> = { ...own };
+  for (const [id, held] of parent.tools) {
+    const tools =
+      held === "*"
+        ? TOOLS_WILDCARD
+        : [...held].filter((name) => id !== PLATFORM_INTEGRATION_ID || !SELECTED_ONLY.has(name));
+    if (tools.length === 0 && !Object.hasOwn(own, id)) continue;
+    // No version: the definition the platform ships, or a draft.
+    integrations[id] = parent.integrationVersions[id]?.version ?? "*";
+    const selected = own[id] ?? {};
+    const { required: _required, ...inherited } = asRecord(parent.configuration[id]);
+    configuration[id] = isPlainObject(selected) ? { ...inherited, tools, ...selected } : selected;
+  }
+  const skills = Object.fromEntries(
+    [...parent.skills].map((identity) => {
+      const id = packageIdOf(identity);
+      return [id, drafts.has(id) ? "*" : identity.slice(id.length + 1)];
+    }),
+  );
+  return {
+    ...manifest,
+    dependencies: { integrations, skills },
+    integrations_configuration: configuration,
+  };
+}
+
+export function undeclaredByParent(
+  parent: Pick<RunTreeScope, "integrationVersions" | "skills">,
+  integrations: readonly string[],
+  skills: readonly string[],
+): ApiError | null {
+  const integration = integrations.find((id) => !parent.integrationVersions[id]);
+  if (integration !== undefined) {
+    return new ApiError({
+      status: 403,
+      code: "run_tree_integration_not_held",
+      title: "Forbidden",
+      detail:
+        `The child run declares the integration '${integration}', which this run does not: a child ` +
+        "run holds only what its parent holds. Remove it from `manifest.dependencies.integrations`.",
+    });
+  }
+  const held = new Set([...parent.skills].map(packageIdOf));
+  const skill = skills.find((id) => !held.has(id));
+  if (skill !== undefined) {
+    return new ApiError({
+      status: 403,
+      code: "run_tree_skill_not_held",
+      title: "Forbidden",
+      detail:
+        `The child run uses the skill '${skill}', which this run does not: a child run holds only ` +
+        "its parent's skills. Remove it from `manifest.dependencies.skills`.",
+    });
+  }
+  return null;
+}
+
+/**
+ * The refusal of an inline child holding what its parent does not, judged in this order:
+ *
+ * | the child                                  | its parent                         | verdict     |
+ * | ------------------------------------------ | ---------------------------------- | ----------- |
+ * | declares integration I                     | does not declare I                 | integration |
+ * | has skill S                                | does not have S                    | skill       |
+ * | resolved I at version/source V             | resolved I at another              | version     |
+ * | starts with I, its tools T (or every tool) | starts without I                   | tool        |
+ * | starts with every tool of I                | holds a list of I's tools          | tool        |
+ * | holds tool t of I                          | does not hold t                    | tool        |
+ * | calls I's API by any method/uri, or by v   | lists methods/uris without v       | api access  |
+ * | is bound to connection C for I             | is not bound to C for I            | connection  |
+ * | has skill S at version V                   | has S at another version           | version     |
+ *
+ * Anything else passes: an integration the child declares and starts without gives it nothing.
+ */
+export function childScopeRefusal(parent: RunTreeScope, child: RunTreeScope): ApiError | null {
+  const undeclared = undeclaredByParent(
+    parent,
+    Object.keys(child.integrationVersions),
+    [...child.skills].map(packageIdOf),
+  );
+  if (undeclared) return undeclared;
+  for (const [id, resolved] of Object.entries(child.integrationVersions)) {
+    const held = parent.integrationVersions[id]!;
+    if (!sameVersion(held, resolved)) {
+      return new ApiError({
+        status: 403,
+        code: "run_tree_version_mismatch",
+        title: "Forbidden",
+        detail:
+          `The child run resolves '${id}' at ${resolved.version ?? resolved.source}, this run at ` +
+          `${held.version ?? held.source}: a child run uses its parent's versions. Change its ` +
+          `version in \`manifest.dependencies.integrations["${id}"]\`.`,
+      });
+    }
+  }
+  for (const [id, tools] of child.tools) {
+    const held = parent.tools.get(id);
+    const missing =
+      held === undefined
+        ? ((tools === "*" ? "*" : [...tools][0]) ?? "*")
+        : held === "*"
+          ? undefined
+          : tools === "*"
+            ? "*"
+            : [...tools].find((name) => !held.has(name));
+    if (missing !== undefined) {
+      const key = `\`manifest.integrations_configuration["${id}"].tools\``;
+      return new ApiError({
+        status: 403,
+        code: "run_tree_tool_not_held",
+        title: "Forbidden",
+        detail:
+          missing === "*"
+            ? `The child run selects every tool of '${id}', which this run does not hold. List in ${key} only tools this run holds.`
+            : `The child run selects the tool '${missing}' of '${id}', which this run does not hold: a child run holds only its parent's tools. Change ${key}, whose default is the integration's \`default_tools\`.`,
+      });
+    }
+  }
+  for (const [id, access] of child.apiAccess) {
+    const held = parent.apiAccess.get(id);
+    const wider = (["methods", "uris"] as const).find((axis) => {
+      const allowed: readonly string[] | undefined = held ? held[axis] : [];
+      const asked: readonly string[] | undefined = access[axis];
+      return allowed !== undefined && !asked?.every((value) => allowed.includes(value));
+    });
+    if (wider !== undefined) {
+      const key = `manifest.integrations_configuration["${id}"]`;
+      const narrowed = held?.[wider]?.length
+        ? `In \`${key}._meta["${API_META_KEY}"]\`, give only \`${wider}\` listed here, written the ` +
+          `same, or leave \`${wider}\` out to take this run's. Otherwise select`
+        : "Select";
+      return new ApiError({
+        status: 403,
+        code: "run_tree_api_access_not_held",
+        title: "Forbidden",
+        detail:
+          `The child run's \`api_call\` of '${id}' goes past this run's on \`${wider}\`: this run's ` +
+          `${held ? describeApiAccess(held) : "does not exist"}. ${narrowed} no \`api_call\` or ` +
+          `\`api_upload\` in \`${key}.tools\`.`,
+      });
+    }
+  }
+  for (const [id, bound] of Object.entries(child.connections ?? {})) {
+    const held = new Set((parent.connections?.[id] ?? []).map((c) => c.connectionId));
+    const foreign = bound.find((c) => !held.has(c.connectionId));
+    if (foreign) {
+      return new ApiError({
+        status: 403,
+        code: "run_tree_connection_not_held",
+        title: "Forbidden",
+        detail:
+          `The child run is bound to the connection '${foreign.label}' of '${id}', which this run ` +
+          "is not: a child run uses its parent's connections. Remove it from " +
+          `\`connection_overrides["${id}"]\`.`,
+      });
+    }
+  }
+  const parentSkillIds = new Map([...parent.skills].map((s) => [packageIdOf(s), s]));
+  const skill = [...child.skills].find((identity) => !parent.skills.has(identity));
+  if (skill !== undefined) {
+    const id = packageIdOf(skill);
+    return new ApiError({
+      status: 403,
+      code: "run_tree_version_mismatch",
+      title: "Forbidden",
+      detail:
+        `The child run resolves the skill ${skill}, this run ${parentSkillIds.get(id)}: a child run ` +
+        `uses its parent's versions. Change its version in \`manifest.dependencies.skills["${id}"]\`.`,
+    });
+  }
+  return null;
+}
+
+/** What a parent keeps once its children are out of time: a turn to conclude in. */
+const PARENT_CONCLUSION_MS = 10_000;
+
+/** When a child's loop ends at the latest; refused when that leaves it no time. */
+export function childDeadline(parentDeadlineAt: number, now: number = Date.now()): number {
+  const deadlineAt = parentDeadlineAt - PARENT_CONCLUSION_MS;
+  if (secondsLeft(Infinity, deadlineAt, now) > 0) return deadlineAt;
+  throw new ApiError({
+    status: 409,
+    code: "run_tree_deadline_passed",
+    title: "Conflict",
+    detail:
+      "This run has no time left to give a child run: it is about to time out, and a child run " +
+      `ends ${PARENT_CONCLUSION_MS / 1000} seconds before its parent at the latest.`,
+  });
+}
+
+export function secondsLeft(
+  timeoutSeconds: number,
+  deadlineAt: number | undefined,
+  now: number = Date.now(),
+): number {
+  if (deadlineAt === undefined) return timeoutSeconds;
+  return Math.min(timeoutSeconds, Math.max(0, Math.floor((deadlineAt - now) / 1000)));
+}
+
+/**
+ * The ids of `runId`'s descendants, as a subquery. Tree edges only: a run launched through the MCP
+ * server records its origin too, without joining its tree.
+ */
+export function descendantIds(orgId: string, runId: string): SQL {
+  return sql`(
+    WITH RECURSIVE tree AS (
+      SELECT id FROM ${runs}
+      WHERE org_id = ${orgId} AND origin_run_id = ${runId} AND root_run_id IS NOT NULL
+      UNION
+      SELECT child.id FROM ${runs} child JOIN tree ON child.origin_run_id = tree.id
+      WHERE child.org_id = ${orgId} AND child.root_run_id IS NOT NULL
+    ) SELECT id FROM tree
+  )`;
+}
+
+interface OrphanedRun {
+  id: string;
+  parentRunId: string;
+  parentStatus: RunStatus;
+}
+
+/**
+ * On every terminal status: a loop waits for its children before it succeeds, but a launch racing
+ * its end leaves one. Each child's own end cancels its children in turn. Never rejects.
+ */
+export async function cancelLivingChildren(
+  run: { id: string; orgId: string },
+  status: TerminalRunStatus,
+): Promise<void> {
+  try {
+    const children = await db
+      .select({ id: runs.id })
+      .from(runs)
+      .where(
+        and(
+          eq(runs.orgId, run.orgId),
+          eq(runs.originRunId, run.id),
+          isNotNull(runs.rootRunId),
+          inArray(runs.status, [...activeRunStatusValues]),
+        ),
+      );
+    await cancelOrphanedTreeRuns(
+      children.map(({ id }) => ({ id, parentRunId: run.id, parentStatus: status })),
+    );
+  } catch (err) {
+    logger.error("run tree: listing a run's living children failed", {
+      runId: run.id,
+      error: getErrorMessage(err),
+    });
+  }
+}
+
+export async function listOrphanedTreeRuns(
+  executor: Pick<typeof db, "select">,
+  limit: number,
+): Promise<OrphanedRun[]> {
+  const parent = alias(runs, "parent");
+  return executor
+    .select({ id: runs.id, parentRunId: parent.id, parentStatus: parent.status })
+    .from(runs)
+    .innerJoin(parent, and(eq(parent.id, runs.originRunId), eq(parent.orgId, runs.orgId)))
+    .where(
+      and(
+        isNotNull(runs.rootRunId),
+        inArray(runs.status, [...activeRunStatusValues]),
+        notInArray(parent.status, [...activeRunStatusValues]),
+      ),
+    )
+    .limit(limit);
+}
+
+/** The deadline of one that could not be cancelled still ends it. */
+export async function cancelOrphanedTreeRuns(orphans: readonly OrphanedRun[]): Promise<void> {
+  await Promise.all(
+    orphans.map(({ id, parentRunId, parentStatus }) =>
+      cancelRun(id, `Cancelled: its parent run ${parentRunId} ended (${parentStatus})`).catch(
+        (err) => {
+          logger.warn("run tree: a child run could not be cancelled", {
+            runId: id,
+            parentRunId,
+            error: getErrorMessage(err),
+          });
+        },
+      ),
+    ),
+  );
+}

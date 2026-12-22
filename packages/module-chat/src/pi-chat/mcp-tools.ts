@@ -4,14 +4,14 @@
  * Build the Pi extension factories that expose the platform's own MCP tools
  * to the in-process Pi chat session — exactly the tools the platform MCP server
  * declares to the caller (`search` / `describe` / `invoke_operation`,
- * `run_and_wait`, `call_integration_tool`, and whatever it adds later), so the assistant pilots
+ * `start_run`, `call_integration_tool`, and whatever it adds later), so the assistant pilots
  * the platform with the caller's own permissions, through the one door every
  * MCP client uses.
  *
  * The chat discovers the server's tools via `listTools()` (or its cached surface) and hands them
  * to the wrapper every loop's tools go through (`toolSourceFactories`), as one tool source: one
  * forwarding Pi tool per advertised tool, its result finished by the chat (spaces, connect
- * offers, the turn's large results, images). `run_and_wait` gets a bespoke
+ * offers, the turn's large results, images). `start_run` gets a bespoke
  * extension bounded by the turn's deadline, its result blocked on the run's completion (the
  * platform records the run in the turn's transcript at launch). `read_resource` reads a large result the turn kept by
  * range or pattern, and any other resource of the platform server (a skill's files, by
@@ -20,7 +20,12 @@
 
 import { withChatToolCall, type ChatTurnRef } from "../launch-origin.ts";
 import { createCallPresentations, type CallPresentations } from "./call-presentation.ts";
-import type { InlineRunModel } from "@appstrate/core/run-and-wait-client";
+import {
+  isStartRunTerminalStatus,
+  START_RUN_CHAT_RESUME,
+  type InlineRunModel,
+} from "@appstrate/core/start-run-client";
+import { asRecordOrNull } from "@appstrate/core/safe-json";
 import {
   ACTIVE_SPACES_META_KEY,
   defaultMcpSpaceId,
@@ -74,7 +79,7 @@ import {
   type ConnectOffer,
   type OfferScope,
 } from "../connect-offer.ts";
-import { runAndWaitStepsWithinTurnBudget } from "../run-budget.ts";
+import { startRunStepsWithinTurnBudget } from "../run-budget.ts";
 import { logger } from "../logger.ts";
 import { FILE_NAME_META_KEY, isFileUri } from "@appstrate/core/file-uri";
 import { isRasterImageMime, normalizeMime } from "@appstrate/core/mime";
@@ -88,7 +93,7 @@ import {
   type LinkedResultSummary,
 } from "@appstrate/ui/transcript/tool-result";
 
-const RUN_AND_WAIT_TOOL = "run_and_wait";
+const START_RUN_TOOL = "start_run";
 
 /** Pi `AgentToolResult`-shaped payload (text content + structured details). */
 interface PiToolResult {
@@ -114,6 +119,8 @@ interface PiToolResult {
   connectOffers?: ConnectOffer[];
   /** Platform-owned metadata for the UI. Remote result text never supplies destinations. */
   actedSpaceIds?: readonly string[];
+  /** The run the call returned ended, whose end its stored response tells; never stored itself. */
+  endedRunId?: string;
   terminate?: boolean;
   /**
    * The platform marked the result relayed (`_meta["dev.appstrate/relayed"]`): a third party
@@ -308,7 +315,7 @@ interface PlatformMcpTools {
 
 /**
  * The hosting turn's budget, as the tool layer sees it: an absolute deadline
- * (propagated into every `run_and_wait`) plus the live model-call count (so each
+ * (propagated into every `start_run`) plus the live model-call count (so each
  * tool result can tell the model where it stands — A5).
  */
 export interface PiTurnBudget {
@@ -355,16 +362,16 @@ type BuildPlatformMcpToolsOptions = {
   organization: TurnSpaces;
   /** Auth + org headers (short-lived MCP loopback bearer + org id). */
   headers: Record<string, string>;
-  /** Cancellation for tool calls + the run_and_wait poll loop. */
+  /** Cancellation for tool calls + the start_run poll loop. */
   signal: AbortSignal;
-  /** Turn deadline + step counter — bounds run_and_wait and feeds the budget note. */
+  /** Turn deadline + step counter — bounds start_run and feeds the budget note. */
   turnBudget: PiTurnBudget;
   /**
    * Transport for every platform hop the tool layer makes. Production passes the platform's
    * in-process dispatch, so the MCP connect (pinned to 2026-07-28: `server/discover`, then
-   * `tools/list`) AND each `run_and_wait`'s launch POST + poll loop re-enter the Hono app
+   * `tools/list`) AND each `start_run`'s launch POST + poll loop re-enter the Hono app
    * directly instead of opening real loopback TCP connections to this same process.
-   * `run_and_wait` is the heavier half by far — a turn's connect is `server/discover` plus, on
+   * `start_run` is the heavier half by far — a turn's connect is `server/discover` plus, on
    * an uncached surface, `tools/list`, a single run is one launch plus a poll per ~55 s of
    * wait. Auth and RBAC still run on every hop — `dispatch` goes through the full pipeline —
    * so this trades sockets for latency, not safety.
@@ -401,14 +408,20 @@ type BuildPlatformMcpToolsOptions = {
  * The note lands in `content`, which the UI parses too (nothing reads `details`),
  * so the payload stops being the only text part. The block is marked
  * (`isTurnBudgetNoteBlock`); readers that want the payload alone drop it by that marker.
+ *
+ * `nextStep`, what the result asks of the model, opens the note: it is not the reader's either.
  */
-export function withTurnBudgetNote(result: PiToolResult, budget: PiTurnBudget): PiToolResult {
+export function withTurnBudgetNote(
+  result: PiToolResult,
+  budget: PiTurnBudget,
+  nextStep?: string,
+): PiToolResult {
   const now = (budget.now ?? Date.now)();
   const text = formatTurnBudgetNote({
     remainingMs: budget.deadlineAt - now,
     stepsUsed: budget.stepCount(),
   });
-  const note = turnBudgetNoteBlock(text);
+  const note = turnBudgetNoteBlock(nextStep ? `${nextStep}\n${text}` : text);
   return {
     ...result,
     content: [...result.content, note],
@@ -493,22 +506,22 @@ export async function buildPlatformMcpTools(
 
   const runOrigin = new URL(opts.url).origin;
   const { organization } = opts;
-  const forwarded = surface.tools.filter((tool) => tool.name !== RUN_AND_WAIT_TOOL);
+  const forwarded = surface.tools.filter((tool) => tool.name !== START_RUN_TOOL);
   // One Pi tool per forwarded tool, in the order the source announces them.
   const callPresentations = createCallPresentations(
     new Set(forwarded.map((tool) => stripMcpToolPrefix(tool.name))),
   );
   const forwarders = platformToolFactories(forwarded, getClient, opts, callPresentations);
-  // The server's order, `run_and_wait` in its place: the model reads the same tool list.
+  // The server's order, `start_run` in its place: the model reads the same tool list.
   const extensionFactories = [
     ...surface.tools.map((tool) =>
-      tool.name === RUN_AND_WAIT_TOOL
-        ? makeRunAndWaitExtension(tool, {
+      tool.name === START_RUN_TOOL
+        ? makeStartRunExtension(tool, {
             origin: runOrigin,
             headers: opts.headers,
             organization,
             // Same seam as the handshake above, and this is the tool that needs
-            // it most: every `run_and_wait` is a launch POST plus a poll loop.
+            // it most: every `start_run` is a launch POST plus a poll loop.
             fetch: opts.fetch ?? fetch,
             signal: opts.signal,
             turnBudget: opts.turnBudget,
@@ -828,7 +841,24 @@ async function finishPlatformResult(
       turnBudget,
     );
   }
-  return withTurnBudgetNote({ ...linkedToPi(link(visible)), ...acted }, turnBudget);
+  const endedRunId = toolName === "invoke_operation" ? endedRunOf(received) : undefined;
+  return withTurnBudgetNote(
+    { ...linkedToPi(link(visible)), ...acted, ...(endedRunId && { endedRunId }) },
+    turnBudget,
+  );
+}
+
+/**
+ * The head of a run as the API serves it, up to its status: no nested value comes before it. Read
+ * where the MCP server cut the body, which is then no JSON.
+ */
+const RUN_HEAD = /^\{"id":"(?<id>[^"]+)"[^{}]*?"status":"(?<status>[^"]+)"/;
+
+/** The run an operation answered itself, ended (`getRun` read it, `cancelRun` did it). */
+function endedRunOf(received: CallToolResult): string | undefined {
+  const body = asRecordOrNull(received.structuredContent)?.body;
+  const run = typeof body === "string" ? RUN_HEAD.exec(body)?.groups : asRecordOrNull(body);
+  return typeof run?.id === "string" && isStartRunTerminalStatus(run.status) ? run.id : undefined;
 }
 
 /** A redacted result as the model reads it, after the turn's budget step. */
@@ -1018,25 +1048,11 @@ async function liveResources(
 }
 
 /**
- * The platform `run_and_wait` schema minus its `wait` argument: the chat's wait
- * descends from the turn's deadline, so the model is never offered one, and the
- * shared launch refuses it as an unknown argument.
+ * `start_run` Pi tool: launch a run, wait for it as long as asked and the turn allows, and return
+ * the payload the wait ended on. Meanwhile the platform records the run in the turn's transcript (a
+ * `run_launched` step naming this call), and a reader follows the run's own transcript.
  */
-function withoutWaitArgument(inputSchema: unknown): Record<string, unknown> {
-  const schema = (inputSchema as Record<string, unknown> | undefined) ?? { type: "object" };
-  const properties = schema.properties as Record<string, unknown> | undefined;
-  if (!properties || !("wait" in properties)) return schema;
-  const { wait: _wait, ...rest } = properties;
-  return { ...schema, properties: rest };
-}
-
-/**
- * `run_and_wait` Pi tool: launch a run, wait for it, and return the FINAL run payload as the tool
- * result. While it waits, the call has no response: the platform records the run in the turn's
- * transcript when it creates it (a `run_launched` step naming this call), and a reader follows
- * the run's own transcript.
- */
-function makeRunAndWaitExtension(
+function makeStartRunExtension(
   tool: { name: string; description?: string; inputSchema: unknown },
   ctx: {
     origin: string;
@@ -1051,13 +1067,15 @@ function makeRunAndWaitExtension(
     inlineRunModel?: InlineRunModel;
   },
 ): ExtensionFactory {
-  const runAndWaitScope = offerScopeOf(RUN_AND_WAIT_TOOL, {});
+  const startRunScope = offerScopeOf(START_RUN_TOOL, {});
   return (pi: ExtensionAPI) => {
     pi.registerTool({
-      name: RUN_AND_WAIT_TOOL,
-      label: RUN_AND_WAIT_TOOL,
-      description: tool.description ?? "Launch an Appstrate run and wait for completion.",
-      parameters: unsafeSchema<Record<string, unknown>>(withoutWaitArgument(tool.inputSchema)),
+      name: START_RUN_TOOL,
+      label: START_RUN_TOOL,
+      description: tool.description ?? "Launch an Appstrate run.",
+      parameters: unsafeSchema<Record<string, unknown>>(
+        tool.inputSchema as Record<string, unknown>,
+      ),
       async execute(toolCallId: string, params: unknown, execSignal?: AbortSignal) {
         // Taken out of the arguments (the shared launch refuses one it does not declare) and
         // recorded before anything is launched.
@@ -1085,14 +1103,14 @@ function makeRunAndWaitExtension(
           const allowed = eligible();
           if (allowed.length > 0)
             return withTurnBudgetNote(
-              toPiToolResult(spaceIdRefusal(allowed, undefined), runAndWaitScope),
+              toPiToolResult(spaceIdRefusal(allowed, undefined), startRunScope),
               ctx.turnBudget,
             );
         }
         const target = ctx.organization.spaces.find((space) => space.id === spaceId);
         if (spaceId !== undefined && !target) {
           return withTurnBudgetNote(
-            toPiToolResult(spaceIdRefusal(ctx.organization.spaces, spaceId), runAndWaitScope),
+            toPiToolResult(spaceIdRefusal(ctx.organization.spaces, spaceId), startRunScope),
             ctx.turnBudget,
           );
         }
@@ -1104,7 +1122,7 @@ function makeRunAndWaitExtension(
                 error: "Your role does not allow launching and reading this run here.",
                 granted_in: eligible().map(({ id, name }) => ({ id, name })),
               },
-              runAndWaitScope,
+              startRunScope,
             ),
             ctx.turnBudget,
           );
@@ -1113,12 +1131,9 @@ function makeRunAndWaitExtension(
         // permission together with the other spaces where the caller may compose.
         await ctx.organization.touch(target.id);
         let finalPayload: Record<string, unknown> = {
-          error: "run_and_wait produced no result",
+          error: "start_run produced no result",
         };
-        // The run's wait budget descends from the TURN's deadline (never the
-        // 30-minute client default), and a launch with no room left is refused
-        // here — before any run row exists.
-        for await (const step of runAndWaitStepsWithinTurnBudget(args, {
+        for await (const step of startRunStepsWithinTurnBudget(args, {
           origin: ctx.origin,
           headers: { ...ctx.headers, "x-space-id": target.id },
           // The launch records this call as the run's origin.
@@ -1129,12 +1144,11 @@ function makeRunAndWaitExtension(
           signal: execSignal ?? ctx.signal,
           // The chat holds the connect capability itself — the link goes to a
           // card, never to the model. See `RUN_CONNECT_OFFERS_HEADER` in
-          // `@appstrate/core/run-and-wait-client`.
+          // `@appstrate/core/start-run-client`.
           connectOffers: true,
           ...(ctx.inlineRunModel ? { inlineRunModel: ctx.inlineRunModel } : {}),
           budget: {
             turnDeadlineAt: ctx.turnBudget.deadlineAt,
-            chatSessionId: ctx.turnBudget.turn.chatSessionId,
             ...(ctx.turnBudget.now ? { now: ctx.turnBudget.now } : {}),
           },
         })) {
@@ -1147,7 +1161,7 @@ function makeRunAndWaitExtension(
               const unrecorded = await recordResultSpaces(ctx.organization, projected.ids);
               if (unrecorded) {
                 return withTurnBudgetNote(
-                  toPiToolResult(unrecorded, runAndWaitScope),
+                  toPiToolResult(unrecorded, startRunScope),
                   ctx.turnBudget,
                 );
               }
@@ -1156,9 +1170,15 @@ function makeRunAndWaitExtension(
           }
         }
         // The final step is the call's response, the budget note appended to its `content`.
+        const { id, done } = finalPayload;
         return withTurnBudgetNote(
-          { ...toPiToolResult(finalPayload, runAndWaitScope), actedSpaceIds: [target.id] },
+          {
+            ...toPiToolResult(finalPayload, startRunScope),
+            actedSpaceIds: [target.id],
+            ...(done === true && typeof id === "string" && { endedRunId: id }),
+          },
           ctx.turnBudget,
+          done === false ? START_RUN_CHAT_RESUME : undefined,
         );
       },
     });

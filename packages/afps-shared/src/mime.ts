@@ -103,6 +103,7 @@ export const TEXT_SHAPED_MEDIA_TYPES: ReadonlySet<string> = new Set([
   "application/x-markdown",
   // Query / schema languages served as source text
   "application/sql", // RFC 6922
+  "application/x-sql", // the unregistered spelling the `.sql` extension maps to
   "application/graphql",
   // RDF text serialisations. The `+json` / `+xml` RDF spellings already match
   // on their structured suffix, and Turtle is registered as `text/turtle`.

@@ -9,11 +9,8 @@ import {
   readResourceToolFactory,
   type ReadResourceToolOptions,
 } from "../src/read-resource-tool.ts";
-import {
-  DEFAULT_INLINE_OUTPUT_TOKENS,
-  createLargeResultStore,
-  type LargeResultOwner,
-} from "../src/large-result/index.ts";
+import { createLargeResultStore, type LargeResultOwner } from "../src/large-result/index.ts";
+import { estimateTokens, INLINE_CAP_TOKENS } from "../src/large-result/token-budget.ts";
 import { memoryWorkspace } from "./memory-workspace.ts";
 
 interface Registered {
@@ -39,6 +36,7 @@ describe("readResourceToolFactory with a resolver", () => {
   const tool = register({
     description: "Read a skill's file.",
     resolve: async (uri) => (uri === "skill://doc" ? { text, mimeType: "text/markdown" } : null),
+    hasWorkspace: false,
   });
 
   it("is read_resource, taking a URI and a range or a pattern", () => {
@@ -69,6 +67,36 @@ describe("readResourceToolFactory with a resolver", () => {
     expect(result.content[1]!.text.split("\n")[0]).toBe("5:28: line 4");
   });
 
+  it("tells, on an unknown URI, what it reads and how the loop's other files are read", async () => {
+    const refusal = (hasWorkspace: boolean) =>
+      register({ description: "Read.", resolve: async () => null, hasWorkspace })
+        .execute("c", { uri: "notes.txt" })
+        .then(
+          () => "",
+          (err: Error) => err.message,
+        );
+    const [without, within] = [await refusal(false), await refusal(true)];
+    for (const message of [without, within]) {
+      expect(message).toContain("Resource not found: notes.txt");
+      expect(message).toContain("only a URI you were given");
+      expect(message).toContain("do not try variants");
+    }
+    expect(without).toContain("You have no workspace");
+    expect(within).toContain("read with the tools of that workspace");
+  });
+
+  it("tells, on a large-result link the loop does not hold, to call the tool again", async () => {
+    for (const hasWorkspace of [false, true]) {
+      const reader = register({ description: "Read.", resolve: async () => null, hasWorkspace });
+      for (const id of ["run_0/01HZX0Q3ABCDEFGHJKMNPQRSTV", `run_1/${crypto.randomUUID()}`, ""]) {
+        const uri = `appstrate://tool-output/${id}`;
+        const read = reader.execute("c", { uri });
+        await expect(read).rejects.toThrow(`${uri} is not available`);
+        await expect(read).rejects.toThrow("only calling its tool again");
+      }
+    }
+  });
+
   it("fails on an unknown URI and on an invalid request", async () => {
     await expect(tool.execute("c", { uri: "skill://other" })).rejects.toThrow(
       "Resource not found: skill://other",
@@ -80,25 +108,6 @@ describe("readResourceToolFactory with a resolver", () => {
     await expect(tool.execute("c", { uri: "skill://doc", offset: 10_000 })).rejects.toThrow(
       "past the end",
     );
-  });
-});
-
-describe("readResourceToolFactory with a renderer", () => {
-  it("takes only a URI and returns what the caller rendered", async () => {
-    const tool = register({
-      description: "Read it.",
-      uriDescription: "The URI.",
-      render: async (uri, toolCallId) => ({
-        content: [{ type: "text", text: `${uri} for ${toolCallId}` }],
-        details: { uri },
-      }),
-    });
-    expect(tool.description).toBe("Read it.");
-    expect(Object.keys(tool.parameters.properties)).toEqual(["uri"]);
-    expect(await tool.execute("call_9", { uri: "skill://a" })).toEqual({
-      content: [{ type: "text", text: "skill://a for call_9" }],
-      details: { uri: "skill://a" },
-    });
   });
 });
 
@@ -161,7 +170,7 @@ describe("readResourceToolFactory with a resolver and a renderer", () => {
 
 describe("linkLargeToolResult", () => {
   it("keeps a large text and gives the same link notice the finisher gives", async () => {
-    const large = "y".repeat(DEFAULT_INLINE_OUTPUT_TOKENS * 8);
+    const large = "y".repeat(INLINE_CAP_TOKENS * 8);
     const result: CallToolResult = { content: [{ type: "text", text: large }] };
     const linkStore = createLargeResultStore({ maxBytesPerOwner: 1 << 22, maxTotalBytes: 1 << 22 });
     const linked = linkLargeToolResult(result, linkStore.open(owner), "@acme/api");
@@ -179,6 +188,34 @@ describe("linkLargeToolResult", () => {
 });
 
 describe("largeResultFinisher", () => {
+  it("cuts an error's embedded texts as one, whatever their number, and names each", async () => {
+    const store = createLargeResultStore({ maxBytesPerOwner: 1 << 22, maxTotalBytes: 1 << 22 });
+    const finish = largeResultFinisher(store.open(owner));
+    const failure = (count: number, size: number): CallToolResult => ({
+      isError: true,
+      content: [
+        { type: "text", text: "Read failed." },
+        ...Array.from({ length: count }, (_, i) => ({
+          type: "resource" as const,
+          resource: { uri: `log://${i}`, text: "e".repeat(size) },
+        })),
+      ],
+    });
+    const messageOf = (result: CallToolResult) =>
+      finish(result, ctx).then(
+        () => "",
+        (err: Error) => err.message,
+      );
+    for (const large of [failure(1, 1 << 20), failure(64, 1 << 14)]) {
+      const message = await messageOf(large);
+      expect(message.startsWith("Read failed.\n[resource log://0\neee")).toBe(true);
+      expect(message).toContain("error output over the inline cap");
+      expect(estimateTokens(message)).toBeLessThanOrEqual(INLINE_CAP_TOKENS);
+    }
+    expect(await messageOf(failure(1, 3))).toBe("Read failed.\n[resource log://0\neee]");
+    expect(store.bytesUsed()).toBe(0);
+  });
+
   it("names a 2 MB binary resource by media type and size, never its bytes", async () => {
     const store = createLargeResultStore({ maxBytesPerOwner: 1 << 20, maxTotalBytes: 1 << 20 });
     const finish = largeResultFinisher(store.open(owner));
@@ -216,16 +253,17 @@ describe("largeResultFinisher", () => {
   it("turns text above the inline cap into a link the read tool serves to its owner only", async () => {
     const store = createLargeResultStore({ maxBytesPerOwner: 1 << 20, maxTotalBytes: 1 << 20 });
     const finish = largeResultFinisher(store.open(owner));
-    const large = JSON.stringify({ rows: "r".repeat(DEFAULT_INLINE_OUTPUT_TOKENS * 4) });
+    const large = JSON.stringify({ rows: "r".repeat(INLINE_CAP_TOKENS * 4) });
     const finished = await finish({ content: [{ type: "text", text: large }] }, ctx);
     expect(finished.content).toHaveLength(1);
     const notice = (finished.content[0] as { text: string }).text;
     expect(notice).toContain(READ_RESOURCE_TOOL);
-    const uri = /appstrate:\/\/tool-output\/run_1\/[A-Z0-9]+/.exec(notice)![0];
+    const uri = /appstrate:\/\/tool-output\/run_1\/[0-9a-f-]+/.exec(notice)![0];
 
     const tool = register({
       description: "Read a large tool result.",
       resolve: async (u) => store.read(owner, u),
+      hasWorkspace: false,
     });
     const first = (await tool.execute("c", { uri })) as { content: Array<{ text: string }> };
     expect(JSON.parse(first.content[0]!.text)).toMatchObject({ total_size: large.length });
@@ -242,7 +280,7 @@ describe("largeResultFinisher", () => {
           { type: "text", text: "file:" },
           {
             type: "resource",
-            resource: { uri: "gh://a.txt", text: "t".repeat(DEFAULT_INLINE_OUTPUT_TOKENS * 4) },
+            resource: { uri: "gh://a.txt", text: "t".repeat(INLINE_CAP_TOKENS * 4) },
           },
         ],
       },
@@ -252,13 +290,13 @@ describe("largeResultFinisher", () => {
     expect((finished.content[1] as { text: string }).text).toContain(
       "appstrate://tool-output/run_1/",
     );
-    expect(store.bytesUsed()).toBe(DEFAULT_INLINE_OUTPUT_TOKENS * 4);
+    expect(store.bytesUsed()).toBe(INLINE_CAP_TOKENS * 4);
   });
 
   it("never spills an error: it is cut and fails the call", async () => {
     const store = createLargeResultStore({ maxBytesPerOwner: 1 << 20, maxTotalBytes: 1 << 20 });
     const finish = largeResultFinisher(store.open(owner));
-    const error = "e".repeat(DEFAULT_INLINE_OUTPUT_TOKENS * 4);
+    const error = "e".repeat(INLINE_CAP_TOKENS * 4);
     await expect(
       finish({ content: [{ type: "text", text: error }], isError: true }, ctx),
     ).rejects.toThrow("error output over the inline cap");
@@ -289,7 +327,7 @@ describe("largeResultFinisher with a workspace", () => {
 
   it("copies text above the inline cap into resources/ and gives the model its path", async () => {
     const { port, finish } = finisher();
-    const large = JSON.stringify({ rows: "r".repeat(DEFAULT_INLINE_OUTPUT_TOKENS * 4) });
+    const large = JSON.stringify({ rows: "r".repeat(INLINE_CAP_TOKENS * 4) });
     const finished = await finish({ content: [{ type: "text", text: large }] }, ctx);
 
     const written = [...port.files.keys()];
@@ -303,7 +341,7 @@ describe("largeResultFinisher with a workspace", () => {
 
   it("keeps an api_call's status line inline, out of the file its large body goes to", async () => {
     const { port, finish } = finisher();
-    const large = JSON.stringify({ rows: "r".repeat(DEFAULT_INLINE_OUTPUT_TOKENS * 4) });
+    const large = JSON.stringify({ rows: "r".repeat(INLINE_CAP_TOKENS * 4) });
     const finished = await finish(
       {
         content: [{ type: "text", text: large }],
@@ -352,7 +390,7 @@ describe("largeResultFinisher with a workspace", () => {
     await expect(
       finish(
         {
-          content: [{ type: "text", text: "e".repeat(DEFAULT_INLINE_OUTPUT_TOKENS * 4) }],
+          content: [{ type: "text", text: "e".repeat(INLINE_CAP_TOKENS * 4) }],
           isError: true,
         },
         ctx,

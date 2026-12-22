@@ -16,7 +16,6 @@
 
 import { afterEach, describe, it, expect, jest } from "bun:test";
 import {
-  ProtocolError,
   readToolIntegration,
   TOOL_INTEGRATION_META_KEY,
   wrapClient,
@@ -25,11 +24,6 @@ import {
 } from "@appstrate/mcp-transport";
 import { createInProcessPair } from "@appstrate/mcp-transport/testing";
 import { McpHost, normaliseNamespace } from "../mcp-host.ts";
-import {
-  BlobStore,
-  TokenBudget,
-  type ToolOutputBudgetDeps,
-} from "@appstrate/runner-pi/large-result";
 import { allocateMcpToolName } from "@appstrate/core/naming";
 
 /**
@@ -786,10 +780,6 @@ describe("McpHost — dispose", () => {
   });
 });
 
-// ─────────────────────────────────────────────
-// Niveau 2 Phase 3 — allowedTools filter
-// ─────────────────────────────────────────────
-
 describe("McpHost — the poisoning sanitiser", () => {
   // A runner's schema is third-party text: every `description` is capped
   // before it reaches the agent.
@@ -868,8 +858,8 @@ describe("McpHost — the poisoning sanitiser", () => {
   });
 });
 
-describe("McpHost — allowedTools filter", () => {
-  it("registers only the tools in the allowlist (originalName-based)", async () => {
+describe("McpHost — hiddenTools", () => {
+  it("serves every listed tool but the hidden ones, named as the upstream lists them", async () => {
     const fs = await makeUpstream(fsTool());
     try {
       const host = new McpHost();
@@ -878,170 +868,9 @@ describe("McpHost — allowedTools filter", () => {
         integrationId: "fs",
         namespace: "fs",
         client: fs.client,
-        allowedTools: ["read_file"],
+        hiddenTools: ["write_file", "fs__read_file"],
       });
-      expect(host.buildTools().length).toBe(1);
-      const built = host.buildTools();
-      expect(built.map((t) => t.descriptor.name)).toEqual(["fs__read_file"]);
-    } finally {
-      await fs.pair.close();
-    }
-  });
-
-  it("undefined allowedTools preserves the legacy 'all tools allowed' default", async () => {
-    const fs = await makeUpstream(fsTool());
-    try {
-      const host = new McpHost();
-      await host.register({
-        connection: CONN_A,
-        integrationId: "fs",
-        namespace: "fs",
-        client: fs.client,
-      });
-      expect(host.buildTools().length).toBe(2);
-    } finally {
-      await fs.pair.close();
-    }
-  });
-
-  it("empty allowlist registers nothing (explicit lockdown)", async () => {
-    const fs = await makeUpstream(fsTool());
-    try {
-      const host = new McpHost();
-      await host.register({
-        connection: CONN_A,
-        integrationId: "fs",
-        namespace: "fs",
-        client: fs.client,
-        allowedTools: [],
-      });
-      expect(host.buildTools().length).toBe(0);
-    } finally {
-      await fs.pair.close();
-    }
-  });
-
-  it("emits a 'tool_excluded_by_allowlist' log entry for each filtered tool", async () => {
-    const fs = await makeUpstream(fsTool());
-    try {
-      const logs: Array<{ source: string; level: string; data: unknown }> = [];
-      const host = new McpHost({ onLog: (e) => logs.push(e) });
-      await host.register({
-        connection: CONN_A,
-        integrationId: "fs",
-        namespace: "fs",
-        client: fs.client,
-        allowedTools: ["read_file"],
-      });
-      const excluded = logs.filter((l) => {
-        const d = l.data as Record<string, unknown>;
-        return d?.event === "tool_excluded_by_allowlist";
-      });
-      expect(excluded).toHaveLength(1);
-      expect((excluded[0]!.data as { originalName: string }).originalName).toBe("write_file");
-    } finally {
-      await fs.pair.close();
-    }
-  });
-
-  it("allowlist using the namespaced name does NOT match (we filter by original name)", async () => {
-    const fs = await makeUpstream(fsTool());
-    try {
-      const host = new McpHost();
-      await host.register({
-        connection: CONN_A,
-        integrationId: "fs",
-        namespace: "fs",
-        client: fs.client,
-        // Mistake: caller passed `fs__read_file` instead of `read_file`.
-        // The filter is intentionally strict to make the failure visible
-        // (zero tools registered) rather than silently let through.
-        allowedTools: ["fs__read_file"],
-      });
-      expect(host.buildTools().length).toBe(0);
-    } finally {
-      await fs.pair.close();
-    }
-  });
-});
-
-describe("McpHost — hidden_tools defensive filter (R8a)", () => {
-  it("drops tools listed in hiddenTools, after the allowlist", async () => {
-    const fs = await makeUpstream(fsTool());
-    try {
-      const host = new McpHost();
-      await host.register({
-        connection: CONN_A,
-        integrationId: "fs",
-        namespace: "fs",
-        client: fs.client,
-        // Allowlist permits both; hiddenTools claws back `write_file`.
-        allowedTools: ["read_file", "write_file"],
-        hiddenTools: ["write_file"],
-      });
-      expect(host.buildTools().length).toBe(1);
-      const built = host.buildTools();
-      expect(built.map((t) => t.descriptor.name)).toEqual(["fs__read_file"]);
-    } finally {
-      await fs.pair.close();
-    }
-  });
-
-  it("emits a 'tool_excluded_by_hidden_tools' log entry on each drop", async () => {
-    const fs = await makeUpstream(fsTool());
-    try {
-      const logs: Array<{ source: string; level: string; data: unknown }> = [];
-      const host = new McpHost({ onLog: (e) => logs.push(e) });
-      await host.register({
-        connection: CONN_A,
-        integrationId: "fs",
-        namespace: "fs",
-        client: fs.client,
-        hiddenTools: ["write_file"],
-      });
-      const excluded = logs.filter(
-        (l) => (l.data as { event?: string }).event === "tool_excluded_by_hidden_tools",
-      );
-      expect(excluded).toHaveLength(1);
-      expect((excluded[0]!.data as { originalName: string }).originalName).toBe("write_file");
-    } finally {
-      await fs.pair.close();
-    }
-  });
-
-  it("undefined hiddenTools preserves the legacy behaviour (no extra filter)", async () => {
-    const fs = await makeUpstream(fsTool());
-    try {
-      const host = new McpHost();
-      await host.register({
-        connection: CONN_A,
-        integrationId: "fs",
-        namespace: "fs",
-        client: fs.client,
-      });
-      expect(host.buildTools().length).toBe(2);
-    } finally {
-      await fs.pair.close();
-    }
-  });
-
-  it("hides a tool even when allowlist is undefined (default permissive)", async () => {
-    // Without an allowlist, `hidden_tools` is the SINGLE filter — it must
-    // still kick in (the defensive guard is for fixtures that bypassed
-    // catalog resolution, where the allowlist is often left undefined).
-    const fs = await makeUpstream(fsTool());
-    try {
-      const host = new McpHost();
-      await host.register({
-        connection: CONN_A,
-        integrationId: "fs",
-        namespace: "fs",
-        client: fs.client,
-        hiddenTools: ["write_file"],
-      });
-      expect(host.buildTools().length).toBe(1);
-      const built = host.buildTools();
-      expect(built.map((t) => t.descriptor.name)).toEqual(["fs__read_file"]);
+      expect(host.buildTools().map((t) => t.descriptor.name)).toEqual(["fs__read_file"]);
     } finally {
       await fs.pair.close();
     }
@@ -1288,45 +1117,7 @@ describe("McpHost — one integration, several connections", () => {
     }
   });
 
-  it("fails the second connection when the upstream already declares `connection`", async () => {
-    const conflicting = (): AppstrateToolDefinition[] => [
-      {
-        descriptor: {
-          name: "query",
-          description: "query",
-          inputSchema: {
-            type: "object",
-            properties: { connection: { type: "string" } },
-          },
-        },
-        handler: async () => ({ content: [{ type: "text", text: "ok" }] }),
-      },
-    ];
-    const work = await makeUpstream(conflicting());
-    const perso = await makeUpstream(conflicting());
-    try {
-      const host = new McpHost();
-      await host.register({
-        integrationId: "@orga/db",
-        namespace: "@orga/db",
-        client: work.client,
-        connection: CONN_A,
-      });
-      await expect(
-        host.register({
-          integrationId: "@orga/db",
-          namespace: "@orga/db",
-          client: perso.client,
-          connection: CONN_B,
-        }),
-      ).rejects.toThrow(/connection_param_conflict/);
-    } finally {
-      await work.pair.close();
-      await perso.pair.close();
-    }
-  });
-
-  it("fails a second connection when a tool only the first serves declares `connection`", async () => {
+  it("serves no tool declaring `connection` itself once two connections share the namespace", async () => {
     const work = await makeUpstream([
       {
         descriptor: {
@@ -1336,24 +1127,25 @@ describe("McpHost — one integration, several connections", () => {
         },
         handler: async () => ({ content: [{ type: "text", text: "ok" }] }),
       },
+      ...sshTool("db"),
     ]);
     const perso = await makeUpstream(sshTool("db"));
     try {
       const host = new McpHost();
-      await host.register({
-        integrationId: "@orga/db",
-        namespace: "@orga/db",
-        client: work.client,
-        connection: CONN_A,
-      });
-      await expect(
+      const register = (client: typeof work.client, connection: typeof CONN_A) =>
         host.register({
           integrationId: "@orga/db",
           namespace: "@orga/db",
-          client: perso.client,
-          connection: CONN_B,
-        }),
-      ).rejects.toThrow(/connection_param_conflict — tool "orga_db__query"/);
+          client,
+          connection,
+        });
+      await register(work.client, CONN_A);
+      const alone = host.buildTools().map((t) => t.descriptor.name);
+      expect(alone).toContain("orga_db__query");
+      await register(perso.client, CONN_B);
+      expect(host.buildTools().map((t) => t.descriptor.name)).toEqual(
+        alone.filter((name) => name !== "orga_db__query"),
+      );
     } finally {
       await work.pair.close();
       await perso.pair.close();
@@ -1656,347 +1448,6 @@ describe("McpHost — one integration, several connections", () => {
     } finally {
       for (const upstream of upstreams) await upstream.pair.close();
     }
-  });
-});
-
-describe("McpHost — tool output budget", () => {
-  // Cap 100 tokens ≈ 350 chars under the default chars/3.5 estimator.
-  const newBudget = () => new TokenBudget({ inlineCapTokens: 100, runBudgetTokens: 10_000 });
-  const newStore = () => new BlobStore("run-test", { maxTotalBytes: 1024 * 1024 });
-  const IMAGE = { type: "image" as const, data: "aGVsbG8=", mimeType: "image/png" };
-  const RESOURCE = {
-    type: "resource" as const,
-    resource: { uri: "file:///a.txt", mimeType: "text/plain", text: "embedded" },
-  };
-  const LINK = { type: "resource_link" as const, uri: "file:///b.txt", name: "b.txt" };
-
-  /** `text` is `original`'s head and tail around the cut marker, sized to the inline cap. */
-  function expectCut(text: string, original: string, reason: string, tokenBudget: TokenBudget) {
-    const marker = /\n\n\[… output cut: (\d+) characters removed \((.+)\) …\]\n\n/.exec(text);
-    expect(marker).not.toBeNull();
-    const keptHead = text.slice(0, marker!.index);
-    const keptTail = text.slice(marker!.index + marker![0].length);
-    expect(marker![2]).toBe(reason);
-    expect(original.startsWith(keptHead)).toBe(true);
-    expect(original.endsWith(keptTail)).toBe(true);
-    expect(keptHead.length).toBeGreaterThan(0);
-    expect(Number(marker![1])).toBe(original.length - keptHead.length - keptTail.length);
-    // The whole delivered text, marker included, fits the cap.
-    expect(tokenBudget.estimate(text)).toBeLessThanOrEqual(tokenBudget.inlineCapTokens);
-  }
-
-  /** Calls `fs__fail`, whose upstream handler runs `fail`; resolves to what the host throws. */
-  async function callFailing(
-    fail: () => Promise<never>,
-    outputBudget: ToolOutputBudgetDeps,
-    opts: { signal?: AbortSignal } = {},
-  ): Promise<unknown> {
-    const upstream = await makeUpstream([
-      {
-        descriptor: { name: "fail", description: "fail", inputSchema: { type: "object" } },
-        handler: fail,
-      },
-    ]);
-    try {
-      const host = new McpHost({ outputBudget });
-      await host.register({
-        connection: CONN_A,
-        integrationId: "fs",
-        namespace: "fs",
-        client: upstream.client,
-      });
-      const tool = host.buildTools().find((t) => t.descriptor.name === "fs__fail")!;
-      try {
-        await tool.handler({}, { signal: opts.signal } as never);
-      } catch (err) {
-        return err;
-      }
-      throw new Error("expected the call to throw");
-    } finally {
-      await upstream.pair.close();
-    }
-  }
-
-  async function callDump(
-    result: Awaited<ReturnType<AppstrateToolDefinition["handler"]>>,
-    outputBudget?: ToolOutputBudgetDeps,
-  ) {
-    const upstream = await makeUpstream([
-      {
-        descriptor: { name: "dump", description: "dump", inputSchema: { type: "object" } },
-        handler: async () => result,
-      },
-    ]);
-    try {
-      const host = new McpHost(outputBudget ? { outputBudget } : {});
-      await host.register({
-        connection: CONN_A,
-        integrationId: "fs",
-        namespace: "fs",
-        client: upstream.client,
-      });
-      const tool = host.buildTools().find((t) => t.descriptor.name === "fs__dump")!;
-      return await tool.handler({}, { signal: undefined as never } as never);
-    } finally {
-      await upstream.pair.close();
-    }
-  }
-
-  it("filters user-only content before the hosted budget and drops its structured mirror", async () => {
-    const blobStore = newStore();
-    const secret = "private-probe".repeat(1000);
-    const result = await callDump(
-      {
-        content: [
-          { type: "text", text: secret, annotations: { audience: ["user"] } },
-          { ...IMAGE, annotations: { audience: ["user"] } },
-          { ...LINK, annotations: { audience: ["user"] } },
-          { type: "text", text: "shared", annotations: { audience: ["assistant", "user"] } },
-        ],
-        structuredContent: { secret },
-        isError: true,
-      },
-      { tokenBudget: newBudget(), blobStore },
-    );
-    expect(JSON.stringify(result)).not.toContain("private-probe");
-    expect(result.content.map((block) => block.type)).toEqual(["text", "text", "text", "text"]);
-    expect(result.content.at(-1)).toMatchObject({ text: "shared" });
-    expect(result.isError).toBe(true);
-    expect(result.structuredContent).toBeUndefined();
-    expect(blobStore.bytesUsed()).toBe(0);
-  });
-
-  it("spills an oversized text result to the blob store as one resource_link", async () => {
-    const big = "line of a very large directory tree\n".repeat(200);
-    const tokenBudget = newBudget();
-    const blobStore = newStore();
-    const result = await callDump(
-      { content: [{ type: "text", text: big }] },
-      {
-        tokenBudget,
-        blobStore,
-      },
-    );
-    expect(result.content).toHaveLength(1);
-    const link = result.content[0] as { type: string; uri: string; name: string; mimeType: string };
-    expect(link.type).toBe("resource_link");
-    expect(link.name).toBe("fs__dump");
-    expect(link.mimeType).toBe("text/plain");
-    expect(new TextDecoder().decode(blobStore.read(link.uri)!.bytes)).toBe(big);
-    // Spilled content never reached the context: nothing recorded.
-    expect(tokenBudget.consumedTokens()).toBe(0);
-  });
-
-  it("returns a small result untouched and records its tokens", async () => {
-    const tokenBudget = newBudget();
-    const blobStore = newStore();
-    const original = {
-      content: [{ type: "text" as const, text: "small" }, IMAGE],
-      structuredContent: { ok: true },
-    };
-    const result = await callDump(original, { tokenBudget, blobStore });
-    expect(result.content).toEqual(original.content);
-    expect(result.structuredContent).toEqual({ ok: true });
-    expect(tokenBudget.consumedTokens()).toBe(tokenBudget.estimate("small"));
-    expect(blobStore.list()).toHaveLength(0);
-  });
-
-  it("budgets all text blocks together: many small blocks over the cap spill as one", async () => {
-    const blocks = Array.from({ length: 500 }, (_, i) => ({
-      type: "text" as const,
-      text: `entry-${i}`,
-    }));
-    const blobStore = newStore();
-    const result = await callDump({ content: blocks }, { tokenBudget: newBudget(), blobStore });
-    expect(result.content).toHaveLength(1);
-    const link = result.content[0] as { type: string; uri: string };
-    expect(link.type).toBe("resource_link");
-    expect(new TextDecoder().decode(blobStore.read(link.uri)!.bytes)).toBe(
-      blocks.map((b) => b.text).join("\n"),
-    );
-  });
-
-  it("keeps non-text blocks in order around the single resource_link", async () => {
-    const blobStore = newStore();
-    const half = "x".repeat(300);
-    const result = await callDump(
-      {
-        content: [
-          IMAGE,
-          { type: "text", text: half },
-          RESOURCE,
-          { type: "text", text: half },
-          LINK,
-        ],
-      },
-      { tokenBudget: newBudget(), blobStore },
-    );
-    expect(result.content.map((b) => b.type)).toEqual([
-      "image",
-      "resource_link",
-      "resource",
-      "resource_link",
-    ]);
-    expect(result.content[0]).toEqual(IMAGE);
-    expect(result.content[2]).toEqual(RESOURCE);
-    expect(result.content[3]).toMatchObject({
-      ...LINK,
-      uri: expect.stringContaining("appstrate://tool-output/run-test/"),
-    });
-    const spilled = result.content[1] as { uri: string };
-    expect(new TextDecoder().decode(blobStore.read(spilled.uri)!.bytes)).toBe(`${half}\n${half}`);
-  });
-
-  it("labels several joined JSON blocks as text/plain", async () => {
-    const block = JSON.stringify({ entries: Array.from({ length: 50 }, (_, i) => `file-${i}`) });
-    const result = await callDump(
-      {
-        content: [
-          { type: "text", text: block },
-          { type: "text", text: block },
-        ],
-      },
-      { tokenBudget: newBudget(), blobStore: newStore() },
-    );
-    expect(result.content[0]!.type).toBe("resource_link");
-    expect((result.content[0] as { mimeType?: string }).mimeType).toBe("text/plain");
-  });
-
-  it("labels JSON-shaped text as application/json", async () => {
-    const json = JSON.stringify({ entries: Array.from({ length: 100 }, (_, i) => `file-${i}`) });
-    const result = await callDump(
-      { content: [{ type: "text", text: json }] },
-      {
-        tokenBudget: newBudget(),
-        blobStore: newStore(),
-      },
-    );
-    expect((result.content[0] as { mimeType?: string }).mimeType).toBe("application/json");
-  });
-
-  it("never spills an oversized error: keeps head and tail around a marker", async () => {
-    const head = "H".repeat(1000);
-    const tail = "T".repeat(1000);
-    const error = `${head}${"m".repeat(5000)}${tail}`;
-    const tokenBudget = newBudget();
-    const blobStore = newStore();
-    const result = await callDump(
-      { content: [{ type: "text", text: error }, IMAGE], isError: true },
-      { tokenBudget, blobStore },
-    );
-    expect(result.isError).toBe(true);
-    expect(blobStore.list()).toHaveLength(0);
-    expect(result.content.map((b) => b.type)).toEqual(["text", "image"]);
-    const text = (result.content[0] as { text: string }).text;
-    expectCut(text, error, "error output over the inline cap", tokenBudget);
-  });
-
-  it("bounds a huge JSON-RPC error message and drops its oversized data", async () => {
-    const tokenBudget = newBudget();
-    const huge = `${"E".repeat(5000)}END`;
-    const err = await callFailing(
-      async () => {
-        throw new ProtocolError(-32001, huge, { blob: "d".repeat(5000) });
-      },
-      { tokenBudget, blobStore: newStore() },
-    );
-    expect(err).toBeInstanceOf(ProtocolError);
-    const mcpErr = err as ProtocolError;
-    expect(mcpErr.code).toBe(-32001);
-    expect(mcpErr.data).toBeUndefined();
-    expect(mcpErr.message).toContain("characters removed (upstream error over the inline cap)");
-    expect(mcpErr.message.endsWith("END")).toBe(true);
-    expect(tokenBudget.estimate(mcpErr.message)).toBeLessThanOrEqual(tokenBudget.inlineCapTokens);
-    expect(tokenBudget.consumedTokens()).toBe(tokenBudget.estimate(mcpErr.message));
-  });
-
-  it("leaves a small JSON-RPC error and its data unchanged", async () => {
-    const fail = async (): Promise<never> => {
-      throw new ProtocolError(-32001, "not found", { id: 7 });
-    };
-    const bounded = (await callFailing(fail, {
-      tokenBudget: newBudget(),
-      blobStore: newStore(),
-    })) as ProtocolError;
-    expect(bounded).toBeInstanceOf(ProtocolError);
-    expect(bounded.code).toBe(-32001);
-    expect(bounded.message).toEndWith("not found");
-    expect(bounded.message).not.toContain("characters removed");
-    expect(bounded.data).toEqual({ id: 7 });
-  });
-
-  it("rethrows a cancellation untouched", async () => {
-    const tokenBudget = newBudget();
-    const controller = new AbortController();
-    const reason = "R".repeat(5000);
-    const err = await callFailing(
-      () => {
-        controller.abort(reason);
-        return new Promise<never>(() => {});
-      },
-      { tokenBudget, blobStore: newStore() },
-      { signal: controller.signal },
-    );
-    expect((err as Error).message).toContain(reason);
-    expect(tokenBudget.consumedTokens()).toBe(0);
-  });
-
-  it("delivers the marker alone when the cap cannot hold it", async () => {
-    const tokenBudget = new TokenBudget({ inlineCapTokens: 5, runBudgetTokens: 100 });
-    const result = await callDump(
-      { content: [{ type: "text", text: "H".repeat(1000) }], isError: true },
-      { tokenBudget, blobStore: newStore() },
-    );
-    expect((result.content[0] as { text: string }).text).toBe(
-      "[… output cut: 1000 characters removed (error output over the inline cap) …]",
-    );
-  });
-
-  it("keeps a small error untouched", async () => {
-    const original = { content: [{ type: "text" as const, text: "boom" }], isError: true };
-    const result = await callDump(original, { tokenBudget: newBudget(), blobStore: newStore() });
-    expect(result.content).toEqual(original.content);
-    expect(result.isError).toBe(true);
-  });
-
-  it("when the store refuses mixed text and image blocks cuts the oversized text to the inline cap", async () => {
-    const big = `${"H".repeat(1000)}${"y".repeat(2000)}${"T".repeat(1000)}`;
-    const tokenBudget = newBudget();
-    const result = await callDump(
-      { content: [IMAGE, { type: "text", text: big }, { type: "text", text: "more" }] },
-      { tokenBudget, blobStore: new BlobStore("run-test", { maxTotalBytes: 100 }) },
-    );
-    expect(result.content.map((b) => b.type)).toEqual(["image", "text"]);
-    const text = (result.content[1] as { text: string }).text;
-    expectCut(text, `${big}\nmore`, "spill unavailable: blob store full", tokenBudget);
-    expect(tokenBudget.consumedTokens()).toBe(tokenBudget.estimate(text));
-  });
-
-  it("with the blob store full cuts the oversized text to the inline cap", async () => {
-    const big = `${"H".repeat(1000)}${"y".repeat(2000)}${"T".repeat(1000)}`;
-    const tokenBudget = newBudget();
-    const blobStore = new BlobStore("run-test", { maxTotalBytes: 100 });
-    const result = await callDump(
-      { content: [{ type: "text", text: big }] },
-      {
-        tokenBudget,
-        blobStore,
-      },
-    );
-    const text = (result.content[0] as { text: string }).text;
-    expectCut(text, big, "spill unavailable: blob store full", tokenBudget);
-    expect(tokenBudget.consumedTokens()).toBe(tokenBudget.estimate(text));
-  });
-
-  it("delivers a cap-sized text whole once the run budget is spent", async () => {
-    const tokenBudget = new TokenBudget({ inlineCapTokens: 100, runBudgetTokens: 100 });
-    tokenBudget.record(90);
-    const fits = "w".repeat(300); // 86 tokens: under the cap, over what the run has left
-    const result = await callDump(
-      { content: [{ type: "text", text: fits }] },
-      { tokenBudget, blobStore: new BlobStore("run-test", { maxTotalBytes: 100 }) },
-    );
-    expect(result.content).toEqual([{ type: "text", text: fits }]);
   });
 });
 

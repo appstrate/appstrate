@@ -5,7 +5,7 @@
  * transport + discovery surface for human/API consumers; the platform's
  * ~250 operations are NOT re-listed here — they are discovered at runtime
  * through the `search` / `describe` MCP tools, with
- * `run_and_wait` as the run-launch shortcut.
+ * `start_run` as the run-launch shortcut.
  */
 
 import { SPACE_ID_RE } from "@appstrate/db/ids";
@@ -37,7 +37,7 @@ const MCP_TOOLS_DESCRIPTION =
   "declares follow the caller's permissions: the read-only set (`search`, " +
   "`describe`, `read` and `get_me`) is always present, " +
   "while the acting tools — `invoke_operation` (`mcp:invoke`), " +
-  "`run_and_wait` (`mcp:invoke` plus `agents:run` and a run-read permission), `list_files` " +
+  "`start_run` (`mcp:invoke` plus `agents:run` and a run-read permission), `list_files` " +
   "(whatever guards the `listFiles` operation's own route), `import_package_file`, " +
   "`get_runtime_capabilities` (the grants of an inline run), `validate_package_file` (those " +
   "of `import_package_file` or of an inline run), and " +
@@ -47,7 +47,7 @@ const MCP_TOOLS_DESCRIPTION =
   "bearer credential the credential proxy accepts) — are " +
   "declared only to a caller whose grants make them usable, so `tools/list` differs by " +
   "role. Together they let an MCP client discover and call platform API operations, " +
-  "launch and wait for agent runs, and call third-party APIs through the caller's own " +
+  "launch agent runs and follow them, and call third-party APIs through the caller's own " +
   "connections (and those shared into the space, for a caller holding " +
   "`credential-proxy:call`), with the caller's own credentials. `call_integration_tool` is the only " +
   "MCP path to the " +
@@ -103,7 +103,7 @@ const orgEndpoint = {
                       type: "object",
                       description:
                         "A `tools/call` result's structured payload, matching the tool's " +
-                        "`outputSchema` when it declares one. For `run_and_wait` this includes RunAndWaitResult on success and structured route or tool refusals on error.",
+                        "`outputSchema` when it declares one. For `start_run` this includes StartRunResult on success and structured route or tool refusals on error.",
                     },
                   },
                 },

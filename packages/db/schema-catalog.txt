@@ -58,6 +58,7 @@ column chat_sessions.skill_discovery boolean not null default true
 column chat_sessions.skill_status jsonb not null default '{}'::jsonb
 column chat_sessions.space_id text
 column chat_sessions.title text
+column chat_sessions.turn_choices jsonb
 column chat_sessions.updated_at timestamp with time zone not null default now()
 column chat_sessions.user_id text not null
 column cli_refresh_tokens.client_id text not null
@@ -627,6 +628,7 @@ column runs.agent_scope text
 column runs.api_key_id text
 column runs.artifacts jsonb
 column runs.boot_deadline_at timestamp with time zone
+column runs.chat_end_owed boolean not null default false
 column runs.checkpoint jsonb
 column runs.completed_at timestamp with time zone
 column runs.connection_overrides jsonb
@@ -665,6 +667,7 @@ column runs.proxy_label text
 column runs.resolved_connections jsonb
 column runs.resolved_integration_versions jsonb
 column runs.result jsonb
+column runs.root_run_id text
 column runs.run_number integer
 column runs.run_origin run_origin not null default 'platform'::run_origin
 column runs.run_size text
@@ -1135,6 +1138,7 @@ constraint runs runs_payer_iff_user_source CHECK (((NOT ((model_source)::text IS
 constraint runs runs_pkey PRIMARY KEY (id)
 constraint runs runs_proxy_route_has_model CHECK (((inference_route <> 'proxy'::inference_route) OR (model_id IS NOT NULL)))
 constraint runs runs_remote_has_no_platform_model CHECK (((run_origin = 'platform'::run_origin) OR ((model_source IS NULL) AND (model_id IS NULL) AND (inference_route IS NULL))))
+constraint runs runs_root_run_id_org_id_fk FOREIGN KEY (root_run_id, org_id) REFERENCES runs(id, org_id) ON DELETE SET NULL (root_run_id)
 constraint runs runs_run_size_valid CHECK (((run_size IS NULL) OR (run_size = ANY (ARRAY['s'::text, 'm'::text, 'l'::text, 'xl'::text]))))
 constraint runs runs_sandbox_egress_valid CHECK (((sandbox_egress IS NULL) OR (sandbox_egress = ANY (ARRAY['open'::text, 'closed'::text]))))
 constraint runs runs_schedule_id_package_schedules_id_fk FOREIGN KEY (schedule_id) REFERENCES package_schedules(id) ON DELETE SET NULL
@@ -1344,6 +1348,7 @@ index CREATE INDEX idx_run_reads_space ON public.run_reads USING btree (space_id
 index CREATE INDEX idx_run_reads_unread ON public.run_reads USING btree (org_id, space_id, recipient_type, recipient_id) WHERE (read_at IS NULL)
 index CREATE INDEX idx_runs_api_key_id ON public.runs USING btree (api_key_id) WHERE (api_key_id IS NOT NULL)
 index CREATE INDEX idx_runs_boot_deadline_sweep ON public.runs USING btree (boot_deadline_at) WHERE ((boot_deadline_at IS NOT NULL) AND (sink_closed_at IS NULL) AND (last_event_sequence = 0))
+index CREATE INDEX idx_runs_chat_end_owed ON public.runs USING btree (completed_at) WHERE (chat_end_owed AND (origin_chat_session_id IS NOT NULL))
 index CREATE INDEX idx_runs_end_user_id ON public.runs USING btree (end_user_id)
 index CREATE INDEX idx_runs_model_credential_id ON public.runs USING btree (model_credential_id) WHERE (model_credential_id IS NOT NULL)
 index CREATE INDEX idx_runs_org_id ON public.runs USING btree (org_id)
@@ -1351,6 +1356,7 @@ index CREATE INDEX idx_runs_origin_chat_session_started ON public.runs USING btr
 index CREATE INDEX idx_runs_origin_run_started ON public.runs USING btree (origin_run_id, started_at) WHERE (origin_run_id IS NOT NULL)
 index CREATE INDEX idx_runs_package_run_number ON public.runs USING btree (package_id, run_number)
 index CREATE INDEX idx_runs_package_started ON public.runs USING btree (package_id, started_at)
+index CREATE INDEX idx_runs_root_run_status ON public.runs USING btree (root_run_id, status) WHERE (root_run_id IS NOT NULL)
 index CREATE INDEX idx_runs_schedule_id ON public.runs USING btree (schedule_id) WHERE (schedule_id IS NOT NULL)
 index CREATE INDEX idx_runs_sink_expires_at ON public.runs USING btree (sink_expires_at) WHERE ((sink_expires_at IS NOT NULL) AND (sink_closed_at IS NULL))
 index CREATE INDEX idx_runs_space_started ON public.runs USING btree (space_id, started_at)

@@ -106,7 +106,6 @@ describe("buildConnectLoginSpec", () => {
   it("derives the connectLogin block from the manifest auth + the integration's inline server", async () => {
     const spec = await buildConnectLoginSpec(execution());
     expect(spec.integrationId).toBe("@scope/connect-it");
-    expect(spec.toolAllowlist).toEqual([]);
     // The runnable server config is the integration's own, INCLUDING the published version the
     // sidecar forwards when it fetches the integration's archive by `integrationId`.
     expect(spec.manifest.server).toEqual({

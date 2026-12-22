@@ -162,6 +162,8 @@ export async function createPiSession<S = PiAgentSession>(
         ...(options.transport ? { transport: options.transport } : {}),
         ...(options.autoResizeImages === false ? { images: { autoResize: false } } : {}),
         retry: options.retry,
+        // What waits for the model reaches it in one request, not one request each.
+        steeringMode: "all",
       }),
       ...(options.builtinTools ? {} : { noTools: "builtin" as const }),
     }),

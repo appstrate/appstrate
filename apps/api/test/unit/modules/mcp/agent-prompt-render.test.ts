@@ -14,7 +14,7 @@ import {
   CONNECTION_RESOLUTION_WARNING_CODES,
   RUN_LAUNCH_WARNING_CODES,
 } from "@appstrate/core/integration";
-import { launchRunAndWait } from "@appstrate/core/run-and-wait-client";
+import { launchStartRun } from "@appstrate/core/start-run-client";
 
 const SPACE_ID = "spc_0f8fad5b";
 
@@ -92,7 +92,7 @@ describe("renderAgentPrompt", () => {
   it("names this server's tools bare and the agent's space in every call", () => {
     const text = renderAgentPrompt(view());
     expect(text).not.toContain("mcp__");
-    for (const tool of ["run_and_wait", "invoke_operation", "list_files"]) {
+    for (const tool of ["start_run", "invoke_operation", "list_files"]) {
       expect(text).toContain(`\`${tool}\``);
     }
     expect(text).toContain(`"space_id": "${SPACE_ID}"`);
@@ -162,8 +162,8 @@ describe("renderAgentPrompt", () => {
     expect(renderAgentPrompt(view(), "").endsWith("## Request\n\n(none)\n")).toBe(true);
   });
 
-  it("renders a run_and_wait call that core's launcher accepts", async () => {
-    // The org-wide server consumes `space_id` before `run_and_wait` sees its arguments.
+  it("renders a start_run call that core's launcher accepts", async () => {
+    // The org-wide server consumes `space_id` before `start_run` sees its arguments.
     const { space_id: spaceId, ...call } = callOf(renderAgentPrompt(view()));
     expect(spaceId).toBe(SPACE_ID);
     const requested: string[] = [];
@@ -172,7 +172,7 @@ describe("renderAgentPrompt", () => {
       return Response.json({ id: "run_1", status: "pending" }, { status: 201 });
     }) as typeof fetch;
     // Core refuses any argument name its MCP descriptor does not declare.
-    const launched = await launchRunAndWait(call, {
+    const launched = await launchStartRun(call, {
       origin: "https://appstrate.test",
       headers: {},
       fetch: fakeFetch,

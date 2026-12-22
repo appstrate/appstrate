@@ -2,9 +2,6 @@
 
 import { describe, it, expect } from "bun:test";
 import { validateAgentIntegrationScopes, type IntegrationManifest } from "../src/integration.ts";
-import { integrationSpawnSpecSchema } from "../src/sidecar-types.ts";
-
-const FP_A = "a".repeat(64);
 
 function manifest(opts: { declared?: string[]; open?: boolean }): IntegrationManifest {
   return {
@@ -79,31 +76,5 @@ describe("validateAgentIntegrationScopes — approved tools and empty catalogs",
         codes: refused ? ["unknown_tool"] : [],
       });
     }
-  });
-});
-
-describe("integrationSpawnSpecSchema — approvedToolFingerprints and blockedTools", () => {
-  const base = {
-    integrationId: "@me/remote",
-    namespace: "remote",
-    sourceKind: "remote",
-    manifest: { name: "@me/remote", version: "1.0.0" },
-    spawnEnv: {},
-  };
-  const parse = (extra: object) => integrationSpawnSpecSchema.safeParse({ ...base, ...extra });
-  const many = Object.fromEntries(Array.from({ length: 501 }, (_, i) => [`t${i}`, [FP_A]]));
-  it("accepts a bounded map of sha-256 hex", () => {
-    expect(parse({ approvedToolFingerprints: { t: [FP_A], u: [] } }).success).toBe(true);
-    expect(parse({}).success).toBe(true);
-  });
-  it("rejects malformed or oversized values, naming the field", () => {
-    expect(parse({ approvedToolFingerprints: { t: ["ABC"] } }).success).toBe(false);
-    expect(parse({ approvedToolFingerprints: { t: ["A".repeat(64)] } }).success).toBe(false);
-    expect(
-      parse({ approvedToolFingerprints: { t: Array.from({ length: 33 }, () => FP_A) } }).success,
-    ).toBe(false);
-    const result = parse({ approvedToolFingerprints: many });
-    expect(result.success).toBe(false);
-    if (!result.success) expect(result.error.message).toContain("approvedToolFingerprints");
   });
 });

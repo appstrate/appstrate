@@ -12,9 +12,10 @@ import { PiRunner } from "../src/pi-runner.ts";
 import { memoryWorkspace } from "./memory-workspace.ts";
 import { offeredTools, stubGatewayModel } from "./helpers.ts";
 
-const uploader: FileUploader = async () => {
+const notCalled = async (): Promise<never> => {
   throw new Error("not called");
 };
+const uploader: FileUploader = { content: notCalled, path: notCalled };
 const PI_FILE_TOOLS = ["read", "bash", "edit", "write", "grep", "find", "ls"];
 
 describe("PiRunner — tools per workspace mode", () => {
@@ -33,13 +34,17 @@ describe("PiRunner — tools per workspace mode", () => {
     for (const name of PI_FILE_TOOLS) expect(tools).not.toContain(name);
   });
 
-  it("with no workspace: neither Pi's file tools nor publish_file", async () => {
-    const tools = await offeredTools({ cwd: undefined, noWorkspace: true });
-    expect(tools).not.toContain("publish_file");
+  it("with no workspace: publish_file for text, and no Pi file tool", async () => {
+    const tools = await offeredTools({
+      cwd: undefined,
+      noWorkspace: true,
+      fileUploader: { content: notCalled },
+    });
+    expect(tools).toContain("publish_file");
     for (const name of PI_FILE_TOOLS) expect(tools).not.toContain(name);
   });
 
-  it("refuses an uploader with no workspace, and a port beside a directory", () => {
+  it("refuses a path uploader with no workspace, and a port beside a directory", () => {
     const model = stubGatewayModel("openai-completions")("http://127.0.0.1:1");
     const port = memoryWorkspace();
     expect(
@@ -51,7 +56,7 @@ describe("PiRunner — tools per workspace mode", () => {
           noWorkspace: true,
           fileUploader: uploader,
         }),
-    ).toThrow("no file to publish");
+    ).toThrow("no workspace file to publish");
     expect(
       () =>
         new PiRunner({

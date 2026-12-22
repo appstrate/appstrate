@@ -25,7 +25,7 @@ const MAX_RUN_NUMBER = 2_147_483_647;
 /**
  * Keys of a run row that `?fields=` may select: every key of the list row,
  * `Record` making a field added to `EnrichedRun` without being listed here a
- * type error. `inline_manifest` / `inline_prompt` only exist on the detail read.
+ * type error. `inline_manifest`, `inline_prompt` and `final_message` only exist on the detail read.
  */
 const RUN_LIST_FIELD_FLAGS = {
   id: true,
@@ -69,6 +69,7 @@ const RUN_LIST_FIELD_FLAGS = {
   origin_run_id: true,
   origin_chat_session_id: true,
   origin_tool_call_id: true,
+  root_run_id: true,
   user_name: true,
   end_user_name: true,
   api_key_name: true,
@@ -81,7 +82,10 @@ const RUN_LIST_FIELD_FLAGS = {
   unread: true,
   file_counts: true,
   package_ephemeral: true,
-} satisfies Record<Exclude<keyof EnrichedRun, "inline_manifest" | "inline_prompt">, true>;
+} satisfies Record<
+  Exclude<keyof EnrichedRun, "inline_manifest" | "inline_prompt" | "final_message">,
+  true
+>;
 
 const RUN_LIST_FIELDS = Object.keys(RUN_LIST_FIELD_FLAGS);
 
@@ -165,6 +169,8 @@ export interface GlobalRunListFilters {
   startDate?: Date;
   endDate?: Date;
   chatSessionId?: string;
+  /** Only the runs this run launched with a tool call (`origin_run_id`). */
+  originRunId?: string;
   /** Only the runs of this package; one the grants do not reach yields no row. */
   packageId?: string;
   /**
@@ -194,6 +200,7 @@ const runListQuerySchema = z
     start_date: instant.optional(),
     end_date: instant.optional(),
     chat_session_id: z.string().optional(),
+    origin_run_id: z.string().optional(),
     space_kind: closedSet(SPACE_KINDS),
     // Checked by `parseSpaceIdFilter`.
     spaceId: z.string().optional(),
@@ -230,6 +237,7 @@ export function parseGlobalRunListQuery(
     startDate: query.start_date ? new Date(query.start_date) : undefined,
     endDate: query.end_date ? new Date(query.end_date) : undefined,
     chatSessionId: query.chat_session_id || undefined,
+    originRunId: query.origin_run_id || undefined,
     packageId: query.packageId,
     spaceKind: query.space_kind,
     spaceIds: parseSpaceIdFilter(query.spaceId),

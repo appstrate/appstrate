@@ -24,6 +24,7 @@
 import type { CallToolResult, Tool } from "@appstrate/mcp-transport";
 import {
   SIDECAR_AUTH_HEADER,
+  SIDECAR_CALLING_RUN_HEADER,
   WORKSPACE_GATEWAY_LIMITS,
   type IntegrationSpawnSpec,
   type SidecarConnectResult,
@@ -34,7 +35,11 @@ import {
   workspaceListResponseSchema,
 } from "@appstrate/core/sidecar-types";
 import type { SandboxBackend, SandboxStartSpec } from "@appstrate/core/platform-types";
-import { toolDefinitionFingerprint, withToolIntegration } from "@appstrate/mcp-transport";
+import {
+  readToolIntegration,
+  toolDefinitionFingerprint,
+  withToolIntegration,
+} from "@appstrate/mcp-transport";
 import { modernMcpHandler } from "@appstrate/mcp-transport/testing";
 import { _setSandboxBackendForTesting } from "../../src/services/orchestrator/sandbox-backends.ts";
 import { resolveWorkspacePath } from "../../../../sandbox/sidecar/workspace-gateway.ts";
@@ -56,6 +61,8 @@ export interface FakeSandboxOptions {
   holdStart?: Promise<unknown>;
   /** Called as a start is received, before {@link holdStart}. */
   onStart?: (spec: SandboxStartSpec) => void;
+  /** Awaited as a stop is received, before the sandbox goes. */
+  onStop?: (id: string) => Promise<void>;
   /** The connect result `GET /connect/result` answers; `null` = still pending (204). */
   connectResult?: (key: Buffer) => SidecarConnectResult | null;
   /**
@@ -96,6 +103,8 @@ export interface FakeSandbox {
   requests: Array<{ method: string; path: string; token: "valid" | "invalid" | "absent" }>;
   /** Tool calls the sidecars received, by exposed name. */
   calls: Array<{ name: string; args: Record<string, unknown> }>;
+  /** The same calls as they were addressed: the sandbox, and the run token of a run sharing it. */
+  callers: Array<{ sandboxId: string; name: string; runToken: string | null }>;
   /** Files of the workspace, by workspace-relative path. */
   workspace: Map<string, Uint8Array>;
   /** The most file transfers the gateway ran at once, and how many it refused as busy. */
@@ -188,6 +197,7 @@ export function startFakeSandbox(opts: FakeSandboxOptions = {}): FakeSandbox {
   const stops: string[] = [];
   const requests: FakeSandbox["requests"] = [];
   const calls: FakeSandbox["calls"] = [];
+  const callers: FakeSandbox["callers"] = [];
   const workspace = new Map<string, Uint8Array>();
   const special: FakeSandbox["special"] = new Map(Object.entries(opts.special ?? {}));
   const unreadable = new Set<string>(opts.unreadable);
@@ -239,10 +249,12 @@ export function startFakeSandbox(opts: FakeSandboxOptions = {}): FakeSandbox {
           tools: [
             ...listings(s).map(({ upstream, descriptor }) => ({
               descriptor: { ...descriptor },
+              listed_name: upstream.name,
               fingerprint: toolDefinitionFingerprint(upstream),
             })),
             ...(opts.rogueTools?.[s.integrationId] ?? []).map((descriptor) => ({
               descriptor: { ...descriptor },
+              listed_name: readToolIntegration(descriptor)?.tool ?? descriptor.name,
               fingerprint: toolDefinitionFingerprint(descriptor),
             })),
           ],
@@ -323,8 +335,20 @@ export function startFakeSandbox(opts: FakeSandboxOptions = {}): FakeSandbox {
         switch (url.pathname) {
           case "/integrations":
             return json(200, { integrations: report() });
-          case "/mcp":
+          case "/mcp": {
+            const rpc = (await req
+              .clone()
+              .json()
+              .catch(() => null)) as { method?: string; params?: { name: string } } | null;
+            if (rpc?.method === "tools/call") {
+              callers.push({
+                sandboxId: spec.id,
+                name: rpc.params!.name,
+                runToken: req.headers.get(SIDECAR_CALLING_RUN_HEADER),
+              });
+            }
             return mcp(req);
+          }
           case "/calls/flush":
             return json(200, { flushed: 0 });
           case "/connect/result": {
@@ -438,6 +462,7 @@ export function startFakeSandbox(opts: FakeSandboxOptions = {}): FakeSandbox {
     },
     async stopSandbox(id) {
       stops.push(id);
+      await opts.onStop?.(id);
       servers.get(id)?.stop(true);
       servers.delete(id);
     },
@@ -452,6 +477,7 @@ export function startFakeSandbox(opts: FakeSandboxOptions = {}): FakeSandbox {
     stops,
     requests,
     calls,
+    callers,
     workspace,
     transfers,
     lists,

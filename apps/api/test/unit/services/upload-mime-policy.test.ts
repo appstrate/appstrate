@@ -111,25 +111,53 @@ describe("shouldEnforceSniffedMime", () => {
 });
 
 describe("resolveAgentOutputMime (relabel asymmetry — agent outputs are never rejected)", () => {
+  const TEXT = new TextEncoder().encode("print(1)\n");
+
   it("keeps the declared mime when the sniff matches or refines it", () => {
-    expect(resolveAgentOutputMime("application/pdf", "application/pdf")).toBe("application/pdf");
+    expect(resolveAgentOutputMime("application/pdf", "application/pdf", TEXT)).toBe(
+      "application/pdf",
+    );
     // Container refinement: a declared xlsx sniffing as generic zip stays xlsx.
-    expect(resolveAgentOutputMime(XLSX, "application/zip")).toBe(XLSX);
+    expect(resolveAgentOutputMime(XLSX, "application/zip", TEXT)).toBe(XLSX);
   });
 
   it("keeps the declared mime when the bytes are unsniffable", () => {
     // No magic signature → trust the declaration (text, json, …).
-    expect(resolveAgentOutputMime("text/csv", undefined)).toBe("text/csv");
-    expect(resolveAgentOutputMime("application/json", undefined)).toBe("application/json");
+    expect(resolveAgentOutputMime("text/csv", undefined, TEXT)).toBe("text/csv");
+    expect(resolveAgentOutputMime("application/json", undefined, TEXT)).toBe("application/json");
   });
 
   it("RELABELS to the sniffed type on a genuine mismatch", () => {
     // Declared text/plain but the bytes are a PNG → store image/png (honest).
-    expect(resolveAgentOutputMime("text/plain", "image/png")).toBe("image/png");
-    expect(resolveAgentOutputMime("application/pdf", "image/png")).toBe("image/png");
+    expect(resolveAgentOutputMime("text/plain", "image/png", TEXT)).toBe("image/png");
+    expect(resolveAgentOutputMime("application/pdf", "image/png", TEXT)).toBe("image/png");
   });
 
   it("normalizes the declared mime (strips params, lowercases)", () => {
-    expect(resolveAgentOutputMime("TEXT/Plain; charset=utf-8", undefined)).toBe("text/plain");
+    expect(resolveAgentOutputMime("TEXT/Plain; charset=utf-8", undefined, TEXT)).toBe("text/plain");
+  });
+
+  it("stores generic bytes that are UTF-8 text as text/plain", () => {
+    const stored = (head: Uint8Array, sniffed?: string) =>
+      resolveAgentOutputMime("application/octet-stream", sniffed, head);
+    expect(stored(TEXT)).toBe("text/plain");
+    // Never the type the text looks like: HTML under an unknown extension stays inert.
+    expect(stored(new TextEncoder().encode("<!doctype html><script>1</script>"))).toBe(
+      "text/plain",
+    );
+    // The head's end cuts a character in two.
+    expect(stored(new TextEncoder().encode("caf\u00e9").subarray(0, -1))).toBe("text/plain");
+
+    for (const binary of [[], [0x61, 0x00, 0x62], [0x61, 0xff, 0x62], [0xe9, 0x74, 0xe9]]) {
+      expect(stored(new Uint8Array(binary))).toBe("application/octet-stream");
+    }
+    // A recognised signature still wins.
+    expect(stored(TEXT, "application/pdf")).toBe("application/pdf");
+  });
+
+  it("leaves any other declared type alone, whatever its text", () => {
+    for (const declared of ["application/x-tex", "image/png", "text/html"]) {
+      expect(resolveAgentOutputMime(declared, undefined, TEXT)).toBe(declared);
+    }
   });
 });

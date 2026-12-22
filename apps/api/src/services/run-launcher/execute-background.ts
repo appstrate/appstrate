@@ -9,11 +9,13 @@ import { getErrorMessage } from "@appstrate/core/errors";
 import type { AppstrateRunPlan } from "./types.ts";
 import type { ExecutionContext } from "@appstrate/afps-runtime/types";
 import { runAgentInProcess, type InProcessRunDeps, type InProcessRunResult } from "./in-process.ts";
+import { localSpecs } from "./prompt-builder.ts";
 import { trackRun, untrackRun } from "../run-tracker.ts";
 import { emitEvent } from "../../lib/modules/module-loader.ts";
 import { isInlineShadowPackageId } from "../inline-run.ts";
 import { synthesiseFinalize } from "../run-event-ingestion.ts";
 import { runWithSpan } from "@appstrate/core/telemetry";
+import type { SharedSandbox } from "../run-loop/shared-sandbox.ts";
 
 // --- Background run (decoupled from client) ---
 
@@ -26,6 +28,10 @@ export interface ExecuteAgentInBackgroundInput {
   plan: AppstrateRunPlan;
   /** `runs.integrations_unbound`, forwarded on the `started` event; omitted when not recorded. */
   integrationsUnbound?: RunIntegrationUnbound[];
+  payerUserId: string | null;
+  /** What a child launched `shared` is offered: its sandbox, or, needing none, its children's. */
+  sharedSandbox?: SharedSandbox;
+  deadlineAt?: number;
   /** The launch's `warning` steps, stored right after the message that launches the run. */
   launchSteps?: readonly TranscriptStep[];
   /**
@@ -104,7 +110,13 @@ async function executeAgentInBackgroundImpl(input: ExecuteAgentInBackgroundInput
   const timeoutGrace =
     input.timeoutBootGraceMs !== undefined ? { timeoutBootGraceMs: input.timeoutBootGraceMs } : {};
 
+  let leaveSandbox: (() => void) | null = null;
   try {
+    if (input.sharedSandbox && localSpecs(plan).length > 0) {
+      // From before its loop starts until its terminal is written, the sandbox's owner ends it.
+      leaveSandbox = await input.sharedSandbox.join(runId);
+      if (!leaveSandbox) return;
+    }
     let lifecycle: InProcessRunResult;
     try {
       // The run flips to running once it holds a slot of the run gate.
@@ -116,6 +128,9 @@ async function executeAgentInBackgroundImpl(input: ExecuteAgentInBackgroundInput
         plan,
         signal,
         start,
+        payerUserId: input.payerUserId,
+        ...(input.deadlineAt !== undefined ? { deadlineAt: input.deadlineAt } : {}),
+        ...(input.sharedSandbox ? { sharedSandbox: input.sharedSandbox } : {}),
         ...(input.launchSteps ? { launchSteps: input.launchSteps } : {}),
         ...timeoutGrace,
         ...(input.inProcess ? { deps: input.inProcess } : {}),
@@ -149,9 +164,14 @@ async function executeAgentInBackgroundImpl(input: ExecuteAgentInBackgroundInput
     }
 
     if (lifecycle.timedOut) {
+      const { afterSeconds } = lifecycle.timedOut;
       await synthesiseFinalize(runId, {
         status: "timeout",
-        error: { message: `Run timed out after ${plan.timeout}s` },
+        error: {
+          message: afterSeconds
+            ? `Run timed out after ${afterSeconds}s`
+            : "Run timed out before it started: the run that launched it is about to time out",
+        },
         durationMs: Date.now() - startTime,
       });
       return;
@@ -176,6 +196,7 @@ async function executeAgentInBackgroundImpl(input: ExecuteAgentInBackgroundInput
       durationMs: Date.now() - startTime,
     });
   } finally {
+    leaveSandbox?.();
     untrackRun(runId);
   }
 }

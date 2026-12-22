@@ -3,14 +3,18 @@
 
 /**
  * The forms of the platform prompt, pinned whole on one bundle: the loop on
- * the user's machine (`appstrate run`), the loop with no workspace, and the
- * loop outside a workspace it reaches through a sandbox's tools, whether or
- * not one of them reads a file.
+ * the user's machine (`appstrate run`), the hosted loop with no sandbox, and the
+ * hosted loop with a sandbox's workspace it reaches through its tools.
  */
 
 import { describe, expect, it } from "bun:test";
 import { buildPlatformPromptInputs } from "../../src/bundle/platform-prompt-inputs.ts";
-import { renderPlatformPrompt, type PlatformPrompt } from "../../src/bundle/platform-prompt.ts";
+import {
+  renderPlatformPrompt,
+  type HostedWorkspace,
+  type PlatformPrompt,
+  type RunLauncher,
+} from "../../src/bundle/platform-prompt.ts";
 import type { Bundle, BundlePackage, PackageIdentity } from "../../src/bundle/types.ts";
 
 function pkg(
@@ -57,10 +61,17 @@ const bundle: Bundle = {
 };
 
 function render(
-  form: { noSandboxReadTool?: string; sandboxReadTool?: string; sandboxUriReadTool?: string },
-  machine: { sandboxEgress?: "open" | "closed" } = {},
+  hostedWorkspace?: HostedWorkspace,
+  machine: {
+    sandboxEgress?: "open" | "closed";
+    sharedWorkspaceRoot?: string;
+    launchedBy?: RunLauncher;
+    launchesRuns?: boolean;
+    outputSchema?: Record<string, unknown>;
+  } = {},
 ): PlatformPrompt {
-  const uploadPath = form.noSandboxReadTool ? "appstrate://run-input/brief.txt" : "files/brief.txt";
+  const uploadPath =
+    hostedWorkspace === "none" ? "appstrate://run-input/brief.txt" : "files/brief.txt";
   return renderPlatformPrompt(
     buildPlatformPromptInputs(
       bundle,
@@ -68,46 +79,211 @@ function render(
       {
         platformName: "Appstrate",
         timeoutSeconds: 120,
-        runsInAgentImage: true,
-        workspaceTmpfsSizeMb: 512,
-        agentResources: { memoryMb: 1024, cpu: 1, semantics: "limits" },
+        ...(hostedWorkspace !== "none"
+          ? {
+              runsInAgentImage: true,
+              workspaceTmpfsSizeMb: 512,
+              agentResources: { memoryMb: 1024, cpu: 1, semantics: "limits" as const },
+            }
+          : {}),
         deliverables: true,
+        resourceReadTool: "read_resource",
         uploads: [{ name: "brief.txt", path: uploadPath, size: 12, type: "text/plain" }],
         availableIntegrationIds: ["@acme/docs"],
+        ...(hostedWorkspace ? { hostedWorkspace } : {}),
         ...machine,
-        ...form,
       },
     ),
   );
 }
 
 describe("platform prompt forms", () => {
+  describe("the communication contract", () => {
+    const outputSchema = { type: "object", properties: { n: { type: "number" } } };
+    /** The section's paragraphs, before the one on batching: who reads what, then how the run ends. */
+    const communication = (machine: Parameters<typeof render>[1]) => {
+      const paragraphs = render("none", machine).systemPrompt.split("### Communication\n")[1]!;
+      const [read, must, ending] = paragraphs.split("\n\n");
+      return { contract: `${read}\n\n${must}`, ending };
+    };
+
+    it("tells a run launched by another one, with no output schema, that its last message is read", () => {
+      const { contract } = communication({ launchedBy: "run" });
+      expect(contract).toBe(
+        "**Your last message, and only that one, goes to the run that launched this one.** The user " +
+          "does not see anything you write as plain text — outside a tool call. The platform may " +
+          "retain it as a debug execution trace for run operators, but what you write before your " +
+          "last message is delivered to no one.\n\n" +
+          "Every result, finding, question, or error that run needs MUST be in your last message. " +
+          "What the user must receive from this run itself, such as a file, goes through a tool that " +
+          "conveys it.",
+      );
+      expect(communication({ launchedBy: "run", launchesRuns: true }).contract).toBe(contract);
+    });
+
+    it("tells a run launched by a conversation the same, its assistant answering from that message", () => {
+      const { contract, ending } = communication({ launchedBy: "conversation" });
+      expect(contract).toBe(
+        "**Your last message, and only that one, goes to the conversation that launched this run, " +
+          "whose assistant answers the user from it.** The user does not see anything you write as " +
+          "plain text — outside a tool call. The platform may retain it as a debug execution trace " +
+          "for run operators, but what you write before your last message is delivered to no one.\n\n" +
+          "Every result, finding, question, or error that conversation needs MUST be in your last " +
+          "message. What the user must receive from this run itself, such as a file, goes through a " +
+          "tool that conveys it.",
+      );
+      expect(ending).toBe(
+        "**A turn without a tool call ends the run.** Once the work is done, end your turn with " +
+          "your result as text and no tool call: this run was launched by a conversation, and your " +
+          "last message is the result that conversation receives. Put in it everything that " +
+          "conversation needs. Never call a tool to say that you are finished.",
+      );
+    });
+
+    it("tells every other run that only its tools reach the user", () => {
+      const { contract } = communication({});
+      expect(contract).toContain("The only way to communicate with the user is by calling a tool.");
+      for (const machine of [
+        { outputSchema },
+        { launchesRuns: true },
+        { launchesRuns: true, outputSchema },
+        { launchedBy: "run", outputSchema },
+        { launchedBy: "run", launchesRuns: true, outputSchema },
+        { launchedBy: "conversation", outputSchema },
+      ] as const) {
+        expect(communication(machine).contract).toBe(contract);
+      }
+    });
+
+    it("says how the run ends", () => {
+      const ends = "**A turn without a tool call ends the run.** ";
+      const endsOnceAlone =
+        "**A turn without a tool call ends the run once no run you launched is still running.** ";
+      const sentence =
+        "Once the work is done and everything the user needs went through a tool, end your turn " +
+        "with one short sentence and no tool call. ";
+      const result =
+        "Once the work is done, end your turn with your result as text and no tool call: this run " +
+        "was launched by another run, and your last message is the result that run receives. Put " +
+        "in it everything that run needs. ";
+      const finished = "Never call a tool to say that you are finished.";
+      const waiting =
+        "With nothing else to do while a run you launched is still running, end your turn with one " +
+        "short sentence and no tool call: that does not end this run, it is how you wait. A message " +
+        "then brings you that run's result, and this run ends with your turn once none is left. " +
+        "Never call a tool to wait, or to say that you are waiting or finished.";
+      const output = 'deliver the result with `output`, as "Output Format" below says. ';
+      for (const [machine, ending] of [
+        [{}, ends + sentence + finished],
+        [{ launchedBy: "run" }, ends + result + finished],
+        [{ outputSchema }, `${ends}Before that, ${output}${finished}`],
+        [{ launchedBy: "run", outputSchema }, `${ends}Before that, ${output}${finished}`],
+        [{ launchedBy: "conversation", outputSchema }, `${ends}Before that, ${output}${finished}`],
+        [{ launchesRuns: true }, endsOnceAlone + sentence + waiting],
+        [{ launchesRuns: true, launchedBy: "run" }, endsOnceAlone + result + waiting],
+        [
+          { launchesRuns: true, outputSchema },
+          `${endsOnceAlone}Once none is left, and before you end your turn, ${output}${waiting}`,
+        ],
+      ] as const) {
+        expect(communication(machine).ending).toBe(ending);
+      }
+    });
+  });
+
   it("the loop on the user's machine", () => {
-    expect(render({})).toMatchSnapshot();
+    expect(render()).toMatchSnapshot();
   });
 
   it("the loop with no workspace", () => {
-    expect(render({ noSandboxReadTool: "read_resource" })).toMatchSnapshot();
+    expect(render("none")).toMatchSnapshot();
   });
 
   it("the loop outside a sandbox's workspace", () => {
-    expect(render({ sandboxReadTool: "sandbox__read_file" })).toMatchSnapshot();
+    expect(render("sandbox")).toMatchSnapshot();
   });
 
-  it("the sandbox form names its read tool and workspace paths, and no container of the loop's own", () => {
-    const { systemPrompt, task } = render({ sandboxReadTool: "sandbox__read_file" });
-    expect(systemPrompt).toContain("<location>.pi/skills/@acme/report-style/SKILL.md</location>");
+  it("the sandbox form reads skills by URI and runs their scripts from the workspace", () => {
+    const { systemPrompt, task } = render("sandbox");
+    expect(systemPrompt).toContain("<location>skill://@acme/report-style/SKILL.md</location>");
+    expect(systemPrompt).toContain("with the `read_resource` tool before acting.");
     expect(systemPrompt).toContain(
-      "<location>.pi/integrations/@acme/docs/INTEGRATION.md</location>",
+      "To run one of a skill's scripts, use its copy in your workspace, under `.pi/skills/` at the path that follows `skill://`.",
     );
-    expect(systemPrompt).toContain("with the `sandbox__read_file` tool");
+    expect(systemPrompt.split(".pi/skills/").length).toBe(2);
+    expect(task).toContain("The following files are in your workspace:");
     expect(task).toContain("→ `files/brief.txt`");
-    expect(task).toContain("with the `sandbox__read_file` tool");
-    expect(systemPrompt).toContain("## Deliverables");
-    for (const absent of ["container", "cwd", "working directory", "skill://", "sidecar"]) {
+    expect(task).toContain("Paths are relative to the workspace root.");
+    expect(task).not.toContain("read_resource");
+    for (const absent of ["container", "cwd", "working directory", "sidecar"]) {
       expect(systemPrompt).not.toContain(absent);
       expect(task).not.toContain(absent);
     }
+  });
+
+  it("a shared workspace: whose it is, that nothing locks it, where this run's files are, and who publishes", () => {
+    const { systemPrompt } = render("sandbox", { sharedWorkspaceRoot: ".runs/run_x/" });
+    expect(systemPrompt).toContain("share with other runs");
+    expect(systemPrompt).toContain("act on the workspace of the run that launched you");
+    expect(systemPrompt).toContain("nothing locks a file");
+    expect(systemPrompt).toContain("The files placed for you are under `.runs/run_x/`.");
+    expect(systemPrompt).toContain("hand your work back by naming its paths in your result");
+    expect(systemPrompt).toContain("under `.runs/run_x/.pi/skills/` at the path");
+    expect(systemPrompt).toContain(
+      "when the run that owns this shared workspace ends, not when yours does, except hidden files",
+    );
+    for (const absent of [
+      "isolated",
+      "is destroyed when your run ends",
+      "when the run ends, except",
+    ]) {
+      expect(systemPrompt).not.toContain(absent);
+      expect(render("sandbox").systemPrompt).toContain(absent);
+    }
+  });
+
+  it("the loop in its own workspace lists no skill: the runner announces them", () => {
+    expect(render().systemPrompt).not.toContain("<available_skills>");
+  });
+
+  describe("the launch instant", () => {
+    const launched = (launchedAt?: Date) =>
+      renderPlatformPrompt(
+        buildPlatformPromptInputs(
+          bundle,
+          { runId: "run_x", input: {} },
+          {
+            platformName: "Appstrate",
+            resourceReadTool: "read_resource",
+            hostedWorkspace: "none",
+            ...(launchedAt ? { launchedAt } : {}),
+          },
+        ),
+      );
+
+    it("is stated in the task in UTC ISO-8601, never in the system prompt", () => {
+      const at = new Date("2026-12-21T10:15:30.123Z");
+      const { systemPrompt, task } = launched(at);
+      expect(task).toContain("This run was launched at 2026-12-21T10:15:30Z (UTC).");
+      expect(systemPrompt).toBe(launched().systemPrompt);
+      expect(systemPrompt).toBe(launched(new Date("2027-01-01T00:00:00Z")).systemPrompt);
+    });
+
+    it("is absent when the run has none", () => {
+      expect(launched().task).not.toContain("## Launch");
+    });
+  });
+
+  it("refuses a document read by URI without the tool that reads it", () => {
+    expect(() =>
+      renderPlatformPrompt(
+        buildPlatformPromptInputs(
+          bundle,
+          { runId: "run_x", input: {} },
+          { availableIntegrationIds: ["@acme/docs"] },
+        ),
+      ),
+    ).toThrow("resourceReadTool");
   });
 
   describe("the sandbox form states the sandbox's machine", () => {
@@ -116,10 +292,14 @@ describe("platform prompt forms", () => {
         buildPlatformPromptInputs(
           bundle,
           { runId: "run_x", input: {} },
-          { platformName: "Appstrate", sandboxReadTool: "sandbox__read_file", ...o },
+          {
+            platformName: "Appstrate",
+            resourceReadTool: "read_resource",
+            hostedWorkspace: "sandbox",
+            ...o,
+          },
         ),
       ).systemPrompt;
-
     it("outbound network", () => {
       expect(sandbox()).toContain("- **Network access**: Outbound HTTP/HTTPS is available.");
     });
@@ -181,69 +361,18 @@ describe("platform prompt forms", () => {
     });
   });
 
-  it("the loop outside a sandbox's workspace, with no tool of it that reads a file", () => {
-    expect(render({ sandboxUriReadTool: "read_resource" })).toMatchSnapshot();
-  });
-
-  describe("a sandbox with no tool that reads a file", () => {
-    const NO_SANDBOX = "you have no file system, shell or network access of your own";
-
-    it("is described with its machine under open egress", () => {
-      const { systemPrompt } = render({ sandboxUriReadTool: "read_resource" });
-      expect(systemPrompt).toContain(
-        "You execute a specific task in an isolated, ephemeral workspace that you reach through your tools.",
-      );
-      expect(systemPrompt).toContain("- **Network access**: Outbound HTTP/HTTPS is available.");
-      expect(systemPrompt).toContain("- **Compute**: hard sandbox limits: 1024 MiB RAM");
-      expect(systemPrompt).toContain("## Deliverables");
-      expect(systemPrompt).not.toContain(NO_SANDBOX);
-    });
-
-    it("is told its network is closed under closed egress", () => {
-      const { systemPrompt } = render(
-        { sandboxUriReadTool: "read_resource" },
-        { sandboxEgress: "closed" },
-      );
-      expect(systemPrompt).toContain("- **Network access**: none.");
-      expect(systemPrompt).not.toContain("Outbound HTTP/HTTPS is available");
-      expect(systemPrompt).not.toContain(NO_SANDBOX);
-    });
-
-    it("has skills and integration docs read by URI, and names no tool for its files", () => {
-      const { systemPrompt, task } = render({ sandboxUriReadTool: "read_resource" });
-      expect(systemPrompt).toContain("<location>skill://@acme/report-style/SKILL.md</location>");
-      expect(systemPrompt).toContain(
-        "<location>integration://@acme/docs/INTEGRATION.md</location>",
-      );
-      expect(systemPrompt).toContain("with the `read_resource` tool before acting.");
-      expect(systemPrompt).toContain(
-        "They also sit in your workspace, under `.pi/skills/` at the path that follows `skill://`.",
-      );
-      expect(systemPrompt).toContain(
-        "read it with the `read_resource` tool before your first call",
-      );
-      expect(task).toContain("The following files are in your workspace:");
-      expect(task).toContain("→ `files/brief.txt`");
-      expect(task).toContain("Paths are relative to the workspace root.");
-      expect(task).not.toContain("read_resource");
-      expect(task).not.toContain("Read them with");
-    });
+  it("the sandbox form is told its network is closed under closed egress", () => {
+    const { systemPrompt } = render("sandbox", { sandboxEgress: "closed" });
+    expect(systemPrompt).toContain("- **Network access**: none.");
+    expect(systemPrompt).not.toContain("Outbound HTTP/HTTPS is available");
   });
 
   it("the form without a sandbox is the only one told it has no machine", () => {
-    const { systemPrompt } = render({ noSandboxReadTool: "read_resource" });
-    expect(systemPrompt).toContain("you have no file system, shell or network access of your own");
+    const NO_SANDBOX = "you have no file system, shell or network access of your own";
+    expect(render("none").systemPrompt).toContain(NO_SANDBOX);
+    expect(render("sandbox").systemPrompt).not.toContain(NO_SANDBOX);
+    const { systemPrompt } = render("none");
     expect(systemPrompt).not.toContain("**Network access**");
     expect(systemPrompt).not.toContain("workspace");
-  });
-
-  it("refuses two outside-the-loop forms together", () => {
-    for (const pair of [
-      { noSandboxReadTool: "read_resource", sandboxReadTool: "x" },
-      { noSandboxReadTool: "read_resource", sandboxUriReadTool: "x" },
-      { sandboxReadTool: "x", sandboxUriReadTool: "read_resource" },
-    ]) {
-      expect(() => render(pair)).toThrow("exclusive");
-    }
   });
 });

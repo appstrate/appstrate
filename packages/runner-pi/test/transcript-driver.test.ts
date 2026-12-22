@@ -822,6 +822,30 @@ describe("transcript driver — the `output` tool", () => {
     expect(steps("error")[0]!.data).toMatchObject({ code: "terminal_tool_rejected" });
   });
 
+  it("does not count a deferred `output`, and fails the loop on a row of them alone", () => {
+    const { session, driver } = drive({ outputRequired: true });
+    const defer = (times: number) => {
+      for (let i = 0; i < times; i += 1) {
+        driver.deferOutput();
+        outputEnd(session, true, `d${i}`);
+      }
+    };
+    const almost = MAX_OUTPUT_REJECTIONS - 1;
+    defer(almost);
+    // Another call succeeding, then a child's end told, each start the row again.
+    session.emit({ type: "tool_execution_end", toolCallId: "l", toolName: "log", isError: false });
+    defer(almost);
+    void driver.emitStep("child_run_ended", "info", { message: "ended", runs: [], living: 1 });
+    defer(almost);
+    // A failing one does not.
+    session.emit({ type: "tool_execution_end", toolCallId: "f", toolName: "log", isError: true });
+    // None of them was a refusal of what `output` delivers.
+    for (let i = 0; i < almost; i += 1) outputEnd(session, true, `r${i}`);
+    expect(driver.terminalError()).toBeUndefined();
+    defer(1);
+    expect(driver.terminalError()).toMatchObject({ code: "terminal_tool_rejected" });
+  });
+
   it("does not count a failing tool other than `output`", () => {
     const { session, driver } = drive({ outputRequired: true });
     for (let i = 0; i < MAX_OUTPUT_REJECTIONS; i += 1) {

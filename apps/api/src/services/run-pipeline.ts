@@ -5,6 +5,15 @@
  * Used by both the POST /run route and the scheduler's triggerScheduledRun.
  */
 
+import {
+  bundleSkills,
+  childDeadline,
+  childScopeRefusal,
+  specApiAccess,
+  specTools,
+  type RunTreeLaunch,
+} from "./run-tree.ts";
+import { sharedSandboxRefusal, type SharedSandbox } from "./run-loop/shared-sandbox.ts";
 import type { LaunchOrigin } from "@appstrate/core/module";
 import type { ModelPayer } from "@appstrate/core/model-payer";
 import { logger } from "../lib/logger.ts";
@@ -24,6 +33,7 @@ import { materializeRunUploads, type PendingUploadMaterialization } from "./file
 import { requireBoundModel, resolveModelCascade } from "./org-models.ts";
 import { loadCredentialBinding } from "./model-providers/credentials.ts";
 import { executeAgentInBackground } from "./run-launcher/execute-background.ts";
+import { localSpecs } from "./run-launcher/prompt-builder.ts";
 import { inferenceRouteOf } from "./run-launcher/subscription-run-policy.ts";
 import { validateAgentReadiness } from "./agent-readiness.ts";
 import { versionRefOf } from "./agent-version-resolver.ts";
@@ -141,6 +151,12 @@ interface RunPipelineParams {
   apiKeyId?: string;
   /** What launched the run in-process (`dispatchOrigin`); absent for every HTTP caller. */
   launchOrigin?: LaunchOrigin;
+  /**
+   * The run is a child its parent launched with `start_run` (`run-tree-launch.ts`): it joins the
+   * parent's tree, ends before the parent's deadline and, for an inline child (`parentScope`), its
+   * scope is judged against the parent's.
+   */
+  runTree?: RunTreeLaunch;
   /**
    * The resolver's launch-override layer: the caller's per-integration
    * connection sets for THIS run (`run_override`, persisted on
@@ -634,6 +650,41 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
     throw err;
   }
 
+  // --- Step 3b: A child run's scope, sandbox and deadline, against its parent's ---
+  let sharedSandbox: SharedSandbox | undefined;
+  let deadlineAt: number | undefined;
+  if (params.runTree) {
+    const { parentScope, parentDeadlineAt, workspace } = params.runTree;
+    const refusal =
+      parentScope &&
+      childScopeRefusal(parentScope, {
+        integrationVersions: resolvedIntegrationVersions,
+        tools: specTools(plan.integrations ?? []),
+        apiAccess: specApiAccess(plan.integrations ?? []),
+        skills: bundleSkills(plan.bundle),
+        connections: resolvedConnections,
+      });
+    if (refusal) throw refusal;
+    if (workspace.mode === "shared") {
+      const { sandbox } = workspace;
+      const specs = localSpecs(plan);
+      const unshared = sharedSandboxRefusal(sandbox, {
+        specs,
+        integrationVersions: resolvedIntegrationVersions,
+      });
+      if (unshared) throw unshared;
+      if (sandbox) {
+        sharedSandbox = sandbox;
+        // It runs on the machine its owner's size gave: that size is the one it is told and recorded.
+        if (specs.length > 0) {
+          plan = { ...plan, resources: sandbox.owner.resources };
+          runSize = sandbox.owner.runSize ?? runSize;
+        }
+      }
+    }
+    deadlineAt = childDeadline(parentDeadlineAt);
+  }
+
   // --- Step 4: Create run record ---
   const agentDenorm = extractRunAgentDenorm(agent);
   // The serving connection and its label as they read now, pinned together. An alias hides its backing.
@@ -664,7 +715,8 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
         generationConfig,
         generationConfigOverride: params.generationConfigOverride ?? null,
         apiKeyId,
-        launchOrigin: params.launchOrigin,
+        launchOrigin: params.runTree?.origin ?? params.launchOrigin,
+        treeParentRunId: params.runTree?.origin.runId,
         agentScope: agentDenorm.scope,
         agentName: agentDenorm.name,
         dependencyOverrides: params.dependencyOverrides ?? null,
@@ -748,6 +800,9 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
     context,
     plan,
     integrationsUnbound,
+    payerUserId,
+    ...(sharedSandbox ? { sharedSandbox } : {}),
+    ...(deadlineAt !== undefined ? { deadlineAt } : {}),
     launchSteps,
   }).catch((err) => {
     logger.error("Unhandled error in background run", {

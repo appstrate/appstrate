@@ -147,7 +147,7 @@ describe("agent prompts — prompts/list", () => {
         },
       },
     ]);
-    // One listing read for the one space with `run_and_wait`: no agent detail, no other space.
+    // One listing read for the one space with `start_run`: no agent detail, no other space.
     expect(requests).toEqual([{ spaceId: "spc_a", path: "/api/agents" }]);
   });
 
@@ -279,7 +279,7 @@ describe("agent prompts — prompts/get", () => {
     expect(text).toContain(
       '{"kind":"agent","scope":"@acme","name":"writer","version":"1.2.0","input":{},"space_id":"spc_a"}',
     );
-    expect(text).toContain("this server's `run_and_wait` tool");
+    expect(text).toContain("this server's `start_run` tool");
     expect(text).not.toContain("mcp__");
     expect(text).toContain("`createUpload`");
     expect(text).toContain('"locked": [\n      "secret"\n    ]');

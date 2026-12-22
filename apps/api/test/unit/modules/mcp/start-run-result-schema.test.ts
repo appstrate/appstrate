@@ -5,13 +5,13 @@
 
 import { describe, expect, it } from "bun:test";
 import { compileOutputSchema } from "@appstrate/mcp-transport/testing";
-import { runAndWaitStepsWithFiles } from "@appstrate/core/run-and-wait-client";
-import { getRunAndWaitOutputSchema } from "../../../../src/modules/mcp/catalog.ts";
+import { startRunStepsWithFiles } from "@appstrate/core/start-run-client";
+import { getStartRunOutputSchema } from "../../../../src/modules/mcp/catalog.ts";
 import { registerTestPlatformApp } from "../../../helpers/platform-app.ts";
 
 await registerTestPlatformApp();
 
-const compiled = compileOutputSchema(getRunAndWaitOutputSchema());
+const compiled = compileOutputSchema(getStartRunOutputSchema());
 if (!compiled.ok) throw new Error(compiled.error);
 const { validate } = compiled;
 
@@ -47,7 +47,7 @@ async function payloads(
     return jsonResponse({ id: "run_1", packageId: "@acme/writer", ...run });
   }) as typeof fetch;
   const out: Record<string, unknown>[] = [];
-  for await (const step of runAndWaitStepsWithFiles(
+  for await (const step of startRunStepsWithFiles(
     { kind: "agent", scope: "@acme", name: "writer" },
     { origin: "https://test.local", headers: {}, fetch: fetchImpl, maxMs: opts.maxMs },
   )) {
@@ -62,7 +62,7 @@ function expectValid(payload: Record<string, unknown>): void {
   expect(verdict.valid).toBe(true);
 }
 
-describe("RunAndWaitResult ↔ core's run_and_wait projection", () => {
+describe("StartRunResult ↔ core's start_run projection", () => {
   it("accepts a run still going, and a finished one with its files and warnings", async () => {
     const file = {
       id: "file_1",

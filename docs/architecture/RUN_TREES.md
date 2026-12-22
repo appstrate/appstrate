@@ -1,0 +1,252 @@
+# Run trees
+
+A run whose loop the platform hosts launches child runs with the `start_run` tool of
+`@appstrate/platform` and cancels them with `cancel_run`. The user-facing contract is
+`docs/site/features/tools.mdx` § "Child runs"; this note is where each rule lives in the code.
+
+## Membership
+
+- The parent edge is `runs.origin_run_id` (+ `origin_tool_call_id`), the column an MCP-launched run
+  already carries. Membership is `runs.root_run_id`, set **only** on a run `start_run` launched:
+  the root's id, inherited down the tree (`root = parent.root_run_id ?? parent.id`). A tree's root
+  carries none, and a run the MCP server launched (an origin, no root) is not a member: it is never
+  counted, cancelled with its origin, nor reachable by `cancel_run`.
+- A run's descendants are read by one recursive query over the parent edge, members only
+  (`descendantIds`, `services/run-tree.ts`), served by the partial index
+  `idx_runs_origin_run_started`.
+- Admission happens in `createRun` (`services/state/runs.ts`, `admitRunTreeChild`), in the creating
+  transaction, after the organization, package and file locks: the parent row `FOR SHARE` (its
+  terminal update waits; a parent no longer `pending`/`running` is `409 run_tree_parent_ended`),
+  then a count of the root's living members against `RUN_TREE_MAX_LIVING_DESCENDANTS`
+  (`409 run_tree_cap_reached`). The organization's admission key (`orgRunConcurrencyLockKey`),
+  which every `createRun` takes first and holds to commit, makes the count and the insert one step
+  across instances; the partial index `idx_runs_root_run_status` serves the count.
+
+## Launch
+
+`services/run-tree-launch.ts` launches through the services the REST doors call, never through
+HTTP: the named child through `resolveRunPreflight` + `prepareAndExecuteRun`, the inline child
+through `runInlinePreflight` + `triggerInlineRun`. The actor, space, payer and API key are the
+parent's; the actor's permissions in the space are re-read (`actorPermissions`): they must hold
+`agents:run`, for an inline child too, since a child holding only what its parent holds grants its
+author nothing. The payer is the one the parent's launch door computed, handed down in memory with
+the hosted scope: `runs.payer_user_id` does not serve, being null on a parent the organization's
+model serves. An inline child also runs on the parent's model, generation settings and run size,
+which `start_run` has no argument for.
+
+A parent launched with an API key (`runs.api_key_id`) holds what a request with that key would hold
+now (`findLiveApiKey`, `effectivePermissions`): its creator's role in the space under the key's
+scopes, for an end-user the key names (`Appstrate-User`) too, who must still belong to the space. A
+key revoked or expired since holds nothing. The scopes of an OAuth or MCP token are not stored on a
+run, so a child of a run launched with one is judged on its actor's role alone.
+
+`startChildRun` (`services/run-tree-tools.ts`) shapes the call with `shapeStartRun`
+(`@appstrate/core/start-run-client`), the half of `launchStartRun` that sends nothing: argument
+checks, the inline manifest's envelope and the result's shape are the MCP server's `start_run`'s.
+With `childRun`, the materialized manifest gets no default `output` schema, so a child may answer in
+text, and no `@appstrate/platform`: what the child holds is decided once, below.
+`workspace` and `wait` are the native tool's own: its `wait` is a boolean, the MCP server's a number
+of seconds. A refusal, of the arguments or of the launch, reaches the model as `{ code, error }`.
+
+`launchChildRun` judges in this order: the parent is running and hosted here; the tree's launch rate
+(`checkRunTreeRateLimit`, keyed by the root, at `INLINE_RUN_LIMITS.rate_per_min`, a refused launch
+counted; `429 run_tree_rate_limited`, which says when to retry); `connection_overrides`, by the REST
+doors' schema; then the services' own checks. It takes the tool call's signal and checks it right
+before the run is created: a parent stopped mid-launch creates no child.
+
+The files an `input` names, and the `context_files` of an inline child, are resolved for the
+parent's actor by the run endpoints' own code (`resolveRunInput`, `input-parser.ts`), under
+those permissions; a file the parent run itself received or published, or one a run below it
+published, needs no `files:read`, and a file of another space is accepted only when the parent
+received it.
+
+The parent's hosted scope (deadline, payer, skills, tools and `api_call` limit per integration, its
+seat at the run gate, the watch of its children and the sandbox it offers them) is held in memory by the process hosting its
+loop (`holdRunTreeScope`, registered in `run-launcher/in-process.ts`); a run this process does not
+host cannot launch (`409 run_tree_parent_not_hosted`).
+
+## Scope of an inline child
+
+An inline child whose manifest names no dependency holds what its parent holds (its integrations,
+their tools, its skills), except `start_run` and `cancel_run`; one that names any holds those only.
+`inheritDependencies` (`services/run-tree.ts`) writes that into the manifest in `launchInlineChild`,
+from the parent's hosted scope: the tools its specs expose, so defaults, blocks and hidden tools are
+already applied and an integration the parent started without is left out, at the versions the
+parent resolved. The working copies the parent runs (`runs.dependency_overrides` at `draft`) are the
+child's too, and so is the rest of its `integrations_configuration` (`scopes`), `required` aside.
+Where `refuse_broader_connections` is on, a child asking for less than its parent's connection
+grants is refused as any agent is, one inheriting from a parent with a blocked tool included. A child selects `start_run` in `integrations_configuration`, whose own
+fields win.
+The rules below judge an inherited scope like a written one.
+
+`childScopeRefusal` (`services/run-tree.ts`) holds the truth table: every integration the child
+declares is declared by the parent, resolved at the same version and source; every tool the child
+holds, the parent holds (a parent holding every tool of an integration admits any list, a parent
+holding a list refuses every-tool); every skill is the parent's, at its version; every connection
+bound to the child is bound to the parent. It runs in `prepareAndExecuteRun` after the child's
+context is built, before any row. Connections are imposed: the child's `connection_overrides` start
+from the parent's resolved connections. So are `api_call` limits: `imposeApiAccess`
+(`run-tree-launch.ts`) gives the child its parent's `methods` and `uris` where its manifest sets none,
+and a value it sets that the parent's list lacks is refused (`run_tree_api_access_not_held`). A
+named child runs with its own scope.
+
+## Shared sandbox
+
+`start_run` takes `workspace: "shared" | "separate"`, `shared` when absent. A sandbox belongs to the
+run that started it (`SharedSandbox`, `services/run-loop/shared-sandbox.ts`, created by
+`run-launcher/in-process.ts` and held in the run's hosted scope). A shared child uses the one its
+parent offers: the parent's own, else the one the parent was itself offered. So an all-shared tree
+has one sandbox, the root's, and under a `separate` child the shared ones use that child's.
+
+- **Admission.** Judged by `sharedSandboxRefusal` in `prepareAndExecuteRun`, before any row. For
+  each local integration the child starts with, the sandbox runs it, at the same version and source,
+  bound to the same set of connections, by a runner started alike: server, workspace mount, network
+  and egress rules, machine grant, how credentials are delivered, login. Credential values are not
+  compared: a refresh changes them. Otherwise
+  `409 run_tree_sandbox_mismatch`, naming the integration and the difference; with no sandbox
+  running to share, `409 run_tree_no_sandbox_to_share`. A child with no local integration needs none
+  and passes. No runner is ever added to a running sandbox.
+- **Tools.** The sidecar serves every tool of its runners and knows no selection: each run's tools
+  are exposed by the platform, from that run's own spec (`exposeReportedTools`,
+  `tool-sources/exposure.ts`).
+- **Session.** The child waits for a sandbox still starting, then uses `SandboxSession.attach`: an
+  MCP client of its own, the owner's workspace port and loss. Its `stop()` ends its own calls only.
+  A sandbox lost mid-run fails the child as it fails the owner.
+- **Attribution.** Each `/mcp` request of an attached session carries the child's own signed run
+  token (`x-appstrate-calling-run`), and the sidecar reports that call to
+  `/internal/integration-calls` with it, so the ingestion route judges the child as it judges any
+  run. At its end only its own records are waited for. See `SIDECAR.md`, **Calling run**.
+- **Files.** What the platform places for a sharer (skills, input files, large results) goes under
+  `.runs/<runId>/`, in the usual layout; its prompt states those paths. A sharer whose own
+  integrations give it no workspace gets nothing placed. Who publishes `outputs/`:
+  `FILES.md`, "`workspace/outputs/` sweep".
+- **Size.** The child runs on the owner's machine: its plan takes the owner's resources and records
+  the owner's `run_size`. A child with no local integration records its own.
+
+## Order of the ends in a shared sandbox
+
+`SharedSandbox.end()` runs in the owner's own terminal, before `outputs/` is swept, and at the start
+of its teardown, before the sandbox stops; both await the same `end()`. From then on nothing joins:
+a child whose loop starts later is cancelled instead. `end()` cancels every sharer through
+`cancelRun`, children and deeper descendants alike, which aborts their loops at once, before the
+sandbox can answer them with its own end, then waits for their terminals, at most 5 s: a sharer that
+does not stop does not hold the sandbox. When the sandbox itself was lost, the sharers are first
+left 2 s to fail with that loss. A child's own end only takes it off the list.
+
+The owner's cancel route, whose finalize is written elsewhere, reaches the same `end()` through the
+teardown; `cancelLivingChildren` (below) may cancel the same children, and whichever comes first
+writes the terminal, both `cancelled` for the end of a run above.
+
+## Deadline and end
+
+A child's deadline is an instant, fixed at launch: its parent's, less 10 seconds the parent keeps to
+conclude in (`childDeadline`). A launch that leaves the child under a second is refused before any
+row (`409 run_tree_deadline_passed`). The child's loop (`run-launcher/in-process.ts`) turns it into
+its timeout when it starts, `min(own, time left)` (`secondsLeft`), so the time spent in the run
+queue and booting counts; a child still queued at its deadline ends as `timeout` without calling its
+model. Its own children's deadlines follow from the one it got.
+
+When a run is finalized, the CAS winner calls `cancelLivingChildren` (`run-event-ingestion.ts`):
+each living member whose `origin_run_id` is that run is cancelled through `cancelRun`
+(`services/run-cancel.ts`, the cancel route's path: abort, stop the workload, synthesise a
+`cancelled` finalize), and its own finalize cascades to its children. Every terminal status does
+it. A `success` normally has no living child, the loop having waited for its descendants (below);
+a launch racing that end can leave one.
+
+A member that outlives its parent anyway (the parent's process died before its cascade landed, a
+cancel failed) is cancelled by the watchdog's tick (`runWatchdogTick`): it lists the living members
+whose `origin_run_id` row is terminal under its sweep lock (`listOrphanedTreeRuns`), and cancels
+them once the lock is released (`cancelOrphanedTreeRuns`, the pass `cancelLivingChildren` uses too).
+
+## Waiting
+
+A waiting `start_run` reads the child's terminal through `waitForRunTerminal`
+(`services/run-wait.ts`: Postgres `NOTIFY run_update`, with a polling fallback), so a child hosted
+by another instance is observed too. The wait is bounded by the parent's deadline and ends when the
+parent's tool call is aborted. The result (`readChildRun`, `run-tree-tools.ts`) is the `start_run`
+payload: status, the child's `output` when it called it, else its last assistant message
+(`readFinalMessage`, which `GET /api/runs/{id}` serves as `final_message`), its error, and the files it published. A result past
+`RUN_RESULT_INLINE_MAX_BYTES` is cut, an error too; a cut result names the URI to read it whole with
+`read_resource`, `appstrate://run-result/<runId>` (`run-loop/bundle-resources.ts`): only the run
+that launched the child reads it. A text file the child published, or a run launched below it, is
+read the same way at the `appfile://` URI its result lists (`readChildFile`, `run-tree-tools.ts`).
+Descent authorises it, with no `files:read` asked; any other file is "not found", an input of the
+child included. A file that is not text, or over 16 MiB, is refused in words that say which run can
+open it. With `wait: false` the call returns the launch (`id`, `packageId`,
+`status`, `done: false`) and a `message` saying how to wait. Read while the child runs, that URI
+answers that its end will be told (`readChildResultText`). The prompt tells a child with no `output`
+tool that its last message is its result, as it tells a run a conversation launched (`launchedBy`),
+and a run that launches runs how it waits (`renderEnding`,
+`@appstrate/afps-runtime` `platform-prompt.ts`). Every text that tells a run to wait names what to
+write, "end your turn with one short sentence and no tool call": told only to end its turn, a model
+with nothing to write calls a tool instead.
+
+A launched run receives nothing more: `start_run`'s description, the chat's prompt and its wake-up
+message say to launch a run that needs another's result only after that result has come.
+
+## Notices and the waiting parent
+
+The runner gets the children through a port (`ChildRunPort`, `@appstrate/runner-pi`
+`child-runs.ts`), implemented by `watchRunTree` (`services/run-tree-watch.ts`) and injected by
+`run-launcher/in-process.ts`; the CLI's loop gets none.
+
+- **One entry per child.** `startChildRun` opens it before the launch (`RunTreeWatch.launch`):
+  launching, then followed (launched with `wait: false`, or its waiting call ended without its end),
+  then ended (its payload read with `readChildRun`, the call's own shape), and gone once the model
+  received the end, its call returned it, the run's own `cancel_run` caused it, or the launch
+  failed. A child is open for as long as its entry exists, so neither a launch in flight nor an end
+  not delivered yet lets the run end. A living direct child no entry names (its launch failed after
+  creating the run) is adopted.
+- **`cancel_run`.** Its return tells the end it caused (`RunTreeWatch.cancel`): a direct child it
+  closed leaves the watch, with no notice, no step, and nothing holding the run open but the
+  child's own descendants still being cancelled. The end is held back while the cancel runs, so it
+  is never steered in first; a cancel refused with `not_cancellable` releases it, and it is told. A
+  child anyone else cancels is told, and so is a deeper descendant's end to its own parent.
+- **Failed reads.** A read of the tree or of an end is tried 6 times, over about 15 s. An end that
+  still cannot be read is told as such (`status: null`, an `error` saying so); a tree that cannot be
+  read fails the run.
+- **Live loop.** An end ready while the loop streams is steered in (`session.steer`): Pi delivers it
+  at the next turn boundary, with every other notice queued by then in one request
+  (`steeringMode: "all"`). It is recorded as a `child_run_ended` step, and told, when Pi delivers
+  it (`message_start` of the steered text). A steer queued after Pi's last turn boundary is taken
+  back once the prompt settles and goes to the next wake-up turn. A failed turn takes back
+  every notice queued, as Pi would otherwise send another request for them; when Pi recovers (its
+  retry, a compaction), its next good answer steers them in again.
+- **Settled loop.** After the task's prompt settles, `createChildRunNotices().settle` waits while a
+  run is open: a child's entry, or a deeper descendant alive (the tree's rows, walked from the run).
+  Each batch of ends ready starts a wake-up turn (`session.prompt`, every tool), recorded as a
+  `child_run_ended` step. Then comes the missing-`output` re-prompt, then the finalize. A loop that
+  delivered its `output` or failed waits no more.
+- **The notice** presents the results as data, not instructions, and says how many runs are still
+  open, or, when none is, to finish the task now. The ends of the notices queued before it count as
+  told: Pi delivers them first, and what it does not deliver is taken back with this one. A result
+  and an `error` are each bounded at `RUN_RESULT_INLINE_MAX_BYTES`.
+- **`output`** is refused while a run is open, naming them (`outputRefusal`). Such a refusal does
+  not count toward the tool's refusal limit; as many of them in a row, with no other call succeeding
+  and no end told in between, fail the run.
+- **Time.** The wait counts against the run's own timeout, which ends it at once as `timeout`. The
+  heartbeat pump keeps beating, so the watchdog's stall predicate does not fire on a waiting parent.
+  A deadline warning is steered into any streaming turn, a wake-up turn included; past the first
+  one's mark, each wake-up notice states the time left.
+- **Final answer.** Without `output`, a run's answer is the last text after the last
+  `child_run_ended` step (`readFinalMessage`): what it said before waiting is not one.
+
+## Run gate seat
+
+A waiting parent gives its run-gate slot back (`RunSeat.whileWaiting`,
+`services/run-loop/run-gate.ts`): inside a waiting `start_run` call, and settled between turns until
+an end is ready or nothing is left to wait for. When the last of its concurrent waits ends it takes
+a slot back through `RunGate.reacquire`, a priority acquire of the same gate
+(`createConcurrencyGate`'s `priority`), queued ahead of every run not yet started, before its next
+model request. The loops reading a model stream never exceed `RUN_LOOP_MAX_CONCURRENCY`, and a gate
+full of waiting parents still starts their children. Each wait is given an abort signal: once it
+aborts, the wait ends without a slot, however full the gate is.
+
+A gate closed for the shutdown drain still serves a waiting parent, so one whose last child ended
+during the drain finishes; it starts no queued run. Once the platform stop sealed the gate, it
+serves nobody.
+
+The other admission limits refuse rather than queue, so none can hold a parent on its own tree:
+the organization's run cap and rate limits (`run-preflight-gates.ts`, `enforceOrgConcurrencyCap`)
+and the billing `beforeUsage` hook refuse the child's launch, which reaches the model as the
+`start_run` tool's error; so do the tree's own cap and launch rate.

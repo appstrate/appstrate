@@ -130,8 +130,6 @@ function spec(overrides?: Partial<IntegrationSpawnSpec>): IntegrationSpawnSpec {
       server: { type: "node", entry_point: "main.js" },
     },
     spawnEnv: {},
-    // The spawn resolver already stripped `login` from the allowlist.
-    toolAllowlist: ["fetch_invoices"],
     connectLogin: {
       toolName: "login",
       produces: ["JSESSIONID"],
@@ -160,7 +158,7 @@ describe("runConnectLoginHook", () => {
         namespace: "@orga/wajax",
         client,
         connection: CONN_A,
-        allowedTools: ["fetch_invoices"],
+        hiddenTools: ["login"],
       });
 
       // The agent only sees the selected tool — never `login`.
@@ -198,7 +196,6 @@ describe("runConnectLoginHook", () => {
         namespace: "@orga/wajax",
         client,
         connection: CONN_A,
-        allowedTools: [],
       });
       await expect(runConnectLoginHook(spec(), client, source, allocatedNs)).rejects.toThrow();
       // No session installed on failure.
@@ -233,7 +230,6 @@ describe("runConnectLoginHook", () => {
         namespace: "@orga/wajax",
         client,
         connection: CONN_A,
-        allowedTools: [],
       });
 
       // Initial login → sess-1, and the handler is registered for [401].
@@ -267,7 +263,6 @@ describe("runConnectLoginHook", () => {
         namespace: "@orga/wajax",
         client,
         connection: CONN_A,
-        allowedTools: [],
       });
       const s = spec();
       s.connectLogin!.reauthOn = [419];
@@ -308,7 +303,6 @@ describe("runConnectLoginHook", () => {
         namespace: "@orga/wajax",
         client,
         connection: CONN_A,
-        allowedTools: [],
       });
       await runConnectLoginHook(spec(), client, source, allocatedNs);
       expect(source.deliveryPlans().session!.value).toBe("boot");
@@ -341,7 +335,6 @@ describe("runConnectLoginHook", () => {
         namespace: "@orga/wajax",
         client: clientA,
         connection: CONN_A,
-        allowedTools: [],
       });
       await runConnectLoginHook(spec(), clientA, sourceA, nsA);
       const { namespace: nsB } = await host.register({
@@ -349,7 +342,6 @@ describe("runConnectLoginHook", () => {
         namespace: "@orga/wajax",
         client: clientB,
         connection: CONN_B,
-        allowedTools: [],
       });
       expect(nsB).toBe(nsA);
       await runConnectLoginHook(

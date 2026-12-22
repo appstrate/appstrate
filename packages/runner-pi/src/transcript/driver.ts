@@ -147,6 +147,8 @@ export interface TranscriptDriver {
   ): Promise<void>;
   /** `output` succeeded: the loop is complete. */
   readonly outputCompleted: boolean;
+  /** The `output` call in flight is refused for coming too early: only a row of these fails the loop. */
+  deferOutput(): void;
   usage(): TokenUsage;
   cost(): number | undefined;
   /** The loop's failure: `output` refused too often, else the last message's verdict. */
@@ -292,6 +294,8 @@ export function createTranscriptDriver(
 
   let outputCompleted = false;
   let outputRejections = 0;
+  let outputDeferring = 0;
+  let outputDeferrals = 0;
   let outputExhausted: RunError | undefined;
   const outputSettled = (): boolean => outputCompleted || outputExhausted !== undefined;
   // The loop's own early stop after `output` is a requested stop too.
@@ -311,6 +315,7 @@ export function createTranscriptDriver(
   };
 
   const emitEntry = (entry: TranscriptEntryBody, source?: object): Promise<void> => {
+    if (entry.kind === "step" && entry.type === "child_run_ended") outputDeferrals = 0;
     const bounded = boundTranscriptEntry(entry, TRANSCRIPT_PART_BYTE_LIMIT);
     return track(() => options.onEntry(bounded, source));
   };
@@ -451,18 +456,24 @@ export function createTranscriptDriver(
       });
     }
     // The first verdict stands: calls of the same batch still settle after the stop.
-    if (!options.outputRequired || outputSettled() || event.toolName !== OUTPUT_TOOL_NAME) return;
+    if (!options.outputRequired || outputSettled()) return;
+    if (event.toolName !== OUTPUT_TOOL_NAME) {
+      if (!isError) outputDeferrals = 0;
+      return;
+    }
     if (!isError) {
       outputCompleted = true;
       options.onOutputSettled?.();
       return;
     }
-    outputRejections += 1;
-    if (outputRejections < MAX_OUTPUT_REJECTIONS) return;
+    const deferred = outputDeferring > 0;
+    if (deferred) outputDeferring -= 1;
+    const refused = deferred ? ++outputDeferrals : ++outputRejections;
+    if (refused < MAX_OUTPUT_REJECTIONS) return;
     outputExhausted = {
       code: "terminal_tool_rejected",
       message:
-        `The \`${OUTPUT_TOOL_NAME}\` tool refused ${outputRejections} calls from the agent, so ` +
+        `The \`${OUTPUT_TOOL_NAME}\` tool refused ${refused} calls from the agent, so ` +
         "the run was stopped instead of retrying until its timeout. Each refusal is in the transcript.",
     };
     void emitStep("error", "error", {
@@ -563,6 +574,9 @@ export function createTranscriptDriver(
     emitStep,
     get outputCompleted() {
       return outputCompleted;
+    },
+    deferOutput() {
+      outputDeferring += 1;
     },
     usage: () => usage.total(),
     cost: () => usage.cost(),

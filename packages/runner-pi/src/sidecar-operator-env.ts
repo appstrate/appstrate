@@ -29,8 +29,6 @@ export const SIDECAR_OPERATOR_ENV_KEYS = [
   // SDK default.
   "APPSTRATE_MCP_TOOL_TIMEOUT_MS",
   "LOG_LEVEL",
-  "SIDECAR_INLINE_TOOL_OUTPUT_TOKENS",
-  "SIDECAR_RUN_TOOL_OUTPUT_BUDGET_TOKENS",
 ] as const;
 
 export type SidecarOperatorEnvKey = (typeof SIDECAR_OPERATOR_ENV_KEYS)[number];
@@ -40,14 +38,10 @@ export type SidecarOperatorEnvKey = (typeof SIDECAR_OPERATOR_ENV_KEYS)[number];
 const logger = createLogger(process.env.LOG_LEVEL ?? "info");
 
 /** The operator keys the sidecar parses as a positive integer, throwing on anything else. */
-const NUMERIC_SIDECAR_ENV_KEYS = new Set<SidecarOperatorEnvKey>([
-  "SIDECAR_MAX_MCP_ENVELOPE_BYTES",
-  "SIDECAR_INLINE_TOOL_OUTPUT_TOKENS",
-  "SIDECAR_RUN_TOOL_OUTPUT_BUDGET_TOKENS",
-]);
+const NUMERIC_SIDECAR_ENV_KEYS = new Set<SidecarOperatorEnvKey>(["SIDECAR_MAX_MCP_ENVELOPE_BYTES"]);
 
 /**
- * What `readPositiveIntEnv` (`sandbox/sidecar/helpers.ts`) requires before it
+ * What `readPositiveByteEnv` (`sandbox/sidecar/helpers.ts`) requires before it
  * returns instead of throwing, minus the per-key ceiling — no stricter, no looser.
  */
 function isPositiveIntegerEnvValue(value: string): boolean {
@@ -60,7 +54,7 @@ function isPositiveIntegerEnvValue(value: string): boolean {
  * to spread into a sidecar's env; empty and undefined values are omitted.
  *
  * Omitting MALFORMED numeric values is load-bearing: the sidecar parses each of the
- * {@link NUMERIC_SIDECAR_ENV_KEYS} with `readPositiveIntEnv` (`sandbox/sidecar/helpers.ts`),
+ * {@link NUMERIC_SIDECAR_ENV_KEYS} with `readPositiveByteEnv` (`sandbox/sidecar/helpers.ts`),
  * which THROWS at module scope on the boot path, inside no `try`. One stale `=0` reaching
  * the sidecar would kill the sidecar process and fail every run; dropping it here keeps runs
  * alive on the compiled default. Not the whole check: a value passing here can still exceed

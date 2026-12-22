@@ -10,7 +10,7 @@ import {
   resumeInstruction,
   resumeMessage,
 } from "../src/ui/auth-offer.ts";
-import { runAndWaitSteps } from "@appstrate/core/run-and-wait-client";
+import { startRunSteps } from "@appstrate/core/start-run-client";
 import { toPiToolResult } from "../src/pi-chat/mcp-tools.ts";
 import { splitConnectPayload } from "../src/connect-offer.ts";
 import { assistantEntry, threadOf, turnEndEntry, userEntry } from "./thread-fixture.tsx";
@@ -150,7 +150,7 @@ describe("extractAuthOffers", () => {
   });
 });
 
-describe("extractAuthOffers of a run_and_wait call", () => {
+describe("extractAuthOffers of a start_run call", () => {
   const warning = {
     field: "integrations.@appstrate/gmail",
     code: "not_connected",
@@ -169,7 +169,7 @@ describe("extractAuthOffers of a run_and_wait call", () => {
       });
     }) as typeof fetch;
     let payload: unknown;
-    for await (const step of runAndWaitSteps(
+    for await (const step of startRunSteps(
       { kind: "agent", scope: "@acme", name: "writer" },
       { origin: "https://test.local", headers: {}, fetch: fetchImpl, maxMs },
     )) {
@@ -204,7 +204,7 @@ describe("isOfferExpired", () => {
   });
 });
 
-describe("resuming after a connect from run_and_wait", () => {
+describe("resuming after a connect from start_run", () => {
   const result = (payload: Record<string, unknown>) => ({
     content: [{ type: "text", text: JSON.stringify(payload) }],
   });

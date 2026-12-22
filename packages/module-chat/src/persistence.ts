@@ -15,10 +15,12 @@ import {
   chatSessionSpaces,
   chatSkillStatusValues,
   files,
-  transcriptEntries,
+  runs,
+  type ChatTurnChoices,
 } from "@appstrate/db/schema";
 import { toPgSafe } from "@appstrate/db/pg-safe";
 import { invalidRequest, notFound } from "@appstrate/core/api-errors";
+import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { userEntryTitleText } from "./message-text.ts";
 import type { UserEntryBody } from "./user-entry.ts";
 import type { RunNotice } from "./run-notice.ts";
@@ -31,9 +33,10 @@ import type { ChatSkillSelection, PinnedSkill, SkillSettingsPatch } from "./skil
  * The slice of the Drizzle client the writers below use — satisfied by `db` and
  * by an open transaction handle alike, so the same helpers serve the
  * autocommit callers and the one that must run inside a transaction
- * ({@link persistNotice}).
+ * ({@link persistNotices}).
  */
 type ChatDbClient = Pick<typeof db, "select" | "insert" | "update">;
+type ChatTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 /**
  * The touched set T of the outer `chat_sessions` row, as `(space_id, touched_at)` rows: its
@@ -272,6 +275,40 @@ export async function ensureSession(
   };
 }
 
+/** {@link ensureSession} for a turn no person sent: never creates the conversation. */
+export async function openSession(
+  id: string,
+  orgId: string,
+  userId: string,
+  readable: readonly string[],
+): Promise<TurnConversation & { turnChoices: ChatTurnChoices | null }> {
+  const [row] = await db
+    .select({
+      turnChoices: chatSessions.turnChoices,
+      skillDiscovery: chatSessions.skillDiscovery,
+      pinnedSkills: chatSessions.pinnedSkills,
+      spaceId: chatSessions.spaceId,
+      restricted: chatSessions.restricted,
+    })
+    .from(chatSessions)
+    .where(
+      and(
+        eq(chatSessions.id, id),
+        eq(chatSessions.orgId, orgId),
+        eq(chatSessions.userId, userId),
+        sessionVisible(readable),
+      ),
+    );
+  if (!row) throw notFound("Chat session not found");
+  return {
+    turnChoices: row.turnChoices,
+    selection: { skillDiscovery: row.skillDiscovery, pinnedSkills: row.pinnedSkills },
+    spaceId: row.spaceId,
+    restricted: row.restricted,
+    touched: (await touchedSpaceIds([id])).get(id) ?? [],
+  };
+}
+
 /**
  * Write a session's skill settings (the skills PATCH): `pinnedSkills` replaces the set, dropping
  * the `skill_status` of every skill it no longer holds (a new pin has none until a turn evaluates
@@ -339,7 +376,8 @@ interface SessionOwner {
 }
 
 /**
- * Bump `updatedAt`, title the session if still untitled, and advance the read-state watermark a
+ * Bump `updatedAt`, record what a message `sent` (its title, if the session is still untitled, and
+ * its choices, which the turns the conversation wakes run with), and advance the read-state watermark a
  * stored entry moves: an answer advances `lastAnswerEntryId` (the session becomes unread until its
  * owner looks at it), the person's own message advances `lastReadEntryId` (sending implies having
  * seen the thread). Watermarks are transcript positions, monotonic via GREATEST: a late write never
@@ -355,7 +393,7 @@ async function touchSession(
   sessionId: string,
   kind: "user" | "answer",
   position: number,
-  candidate: string | null = null,
+  sent?: { title: string | null; choices: ChatTurnChoices },
 ): Promise<SessionOwner | null> {
   const [session] = await client
     .update(chatSessions)
@@ -369,8 +407,11 @@ async function touchSession(
         : {
             lastReadEntryId: sql`GREATEST(coalesce(${chatSessions.lastReadEntryId}, 0), ${position})`,
           }),
-      // The cast pins the parameter's type when the candidate is null.
-      title: sql`COALESCE(${chatSessions.title}, ${candidate}::text)`,
+      ...(sent && {
+        // The cast pins the parameter's type when the candidate is null.
+        title: sql`COALESCE(${chatSessions.title}, ${sent.title}::text)`,
+        turnChoices: sent.choices,
+      }),
     })
     .where(eq(chatSessions.id, sessionId))
     .returning({ orgId: chatSessions.orgId, userId: chatSessions.userId });
@@ -379,24 +420,27 @@ async function touchSession(
 
 /**
  * Store the person's message of a claimed turn as its `user` entry, and record it on the session
- * (read watermark, title). Returns the entry's position.
+ * (read watermark, title, choices). Returns the entry's position.
  */
 export async function storeUserEntry(
   transcript: ChatPlatformDeps["transcript"],
-  input: { orgId: string; sessionId: string; turnId: string; entry: UserEntryBody },
+  input: {
+    orgId: string;
+    sessionId: string;
+    turnId: string;
+    entry: UserEntryBody;
+    choices: ChatTurnChoices;
+  },
 ): Promise<number> {
   const [position] = await transcript.append(
     input.orgId,
     { chatSessionId: input.sessionId, turnId: input.turnId },
     [input.entry],
   );
-  const owner = await touchSession(
-    db,
-    input.sessionId,
-    "user",
-    position!,
-    titleFromText(userEntryTitleText(input.entry.parts)),
-  );
+  const owner = await touchSession(db, input.sessionId, "user", position!, {
+    title: titleFromText(userEntryTitleText(input.entry.parts)),
+    choices: input.choices,
+  });
   if (owner) notifySessionUpdate(input.sessionId, owner.orgId, owner.userId);
   return position!;
 }
@@ -407,75 +451,141 @@ export async function recordAnswer(sessionId: string, position: number): Promise
   if (owner) notifySessionUpdate(sessionId, owner.orgId, owner.userId);
 }
 
-/** The turn id a run's notice opens: one per run, so a replayed event finds it already there. */
+/**
+ * The conversation is no longer owed the end of `runIds` (`runs.chat_end_owed`), those of them it
+ * launched. In the transaction storing the entry that tells them, under the conversation row's
+ * lock and before the append, whose own lock is the last a transaction takes.
+ */
+async function markEndsTold(
+  tx: ChatTx,
+  { orgId, sessionId }: { orgId: string; sessionId: string },
+  runIds: readonly string[],
+): Promise<void> {
+  await tx
+    .update(runs)
+    .set({ chatEndOwed: false })
+    .where(
+      and(
+        inArray(runs.id, [...runIds]),
+        eq(runs.orgId, orgId),
+        eq(runs.originChatSessionId, sessionId),
+        eq(runs.chatEndOwed, true),
+      ),
+    );
+}
+
+/** Store one entry of a turn, with the runs whose end it tells. Returns its position. */
+export async function storeTurnEntry(
+  transcript: ChatPlatformDeps["transcript"],
+  turn: { orgId: string; sessionId: string; turnId: string },
+  entry: TranscriptEntryBody,
+  endedRunIds: readonly string[],
+): Promise<number> {
+  const { orgId, sessionId, turnId } = turn;
+  const append = async (tx?: ChatTx) =>
+    (await transcript.append(orgId, { chatSessionId: sessionId, turnId }, [entry], tx))[0]!;
+  if (endedRunIds.length === 0) return append();
+  return db.transaction(async (tx) => {
+    await tx
+      .select({ id: chatSessions.id })
+      .from(chatSessions)
+      .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.orgId, orgId)))
+      .for("key share");
+    await markEndsTold(tx, turn, endedRunIds);
+    return append(tx);
+  });
+}
+
+/** The turn id a run's notice opens: one per run. */
 export function runNoticeTurnId(runId: string): string {
   return `run_notice_${runId}`;
 }
 
 /**
- * Append a run's notice (`run-reconcile.ts`) to a conversation: a turn of its own, whose `turn_end`
- * step carries it (`run-notice.ts`). Returns false when nothing was written: the session is gone or
- * another tenant's, a turn is generating on it, or this notice is already there.
- *
- * Liveness is decided inside the write: the transaction locks the session row `FOR UPDATE` where
- * no live turn holds it (`active_stream_id` null or stale), the serialization point a starting
- * turn's claim contends on, so the notice commits before the turn starts or the turn wins and the
- * notice is skipped.
+ * `write` behind the conversation row's lock, which a starting turn's claim contends on, if `holds`
+ * is true of the row: nobody else tells what it reads as owed before it commits.
  */
-export async function persistNotice(input: {
+async function behindSession<T>(
+  { orgId, sessionId }: { orgId: string; sessionId: string },
+  holds: SQL,
+  write: (tx: ChatTx, userId: string) => Promise<T>,
+): Promise<T | undefined> {
+  return db.transaction(async (tx) => {
+    const [held] = await tx
+      .select({ userId: chatSessions.userId })
+      .from(chatSessions)
+      .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.orgId, orgId), holds))
+      .limit(1)
+      .for("update");
+    return held && write(tx, held.userId);
+  });
+}
+
+/**
+ * Append the run notices `noticesOf` finds owed (`run-reconcile.ts`) to a conversation no live turn
+ * holds, each a turn of its own, whose `turn_end` step carries it (`run-notice.ts`). Returns how many.
+ */
+export async function persistNotices(input: {
+  transcript: ChatPlatformDeps["transcript"];
+  sessionId: string;
+  orgId: string;
+  noticesOf: (client: Pick<typeof db, "select">) => Promise<readonly RunNotice[]>;
+}): Promise<number> {
+  const { transcript, sessionId, orgId, noticesOf } = input;
+  const written = await behindSession(input, noLiveTurn(), async (tx) => {
+    const notices = await noticesOf(tx);
+    await markEndsTold(
+      tx,
+      input,
+      notices.map((notice) => notice.runId),
+    );
+    let last: number | undefined;
+    for (const notice of notices) {
+      // A closed turn: a reader that finds the transcript ending on an open one takes the
+      // conversation for generating. The step names no model: no model answered.
+      const positions = await transcript.append(
+        orgId,
+        { chatSessionId: sessionId, turnId: runNoticeTurnId(notice.runId) },
+        [
+          {
+            kind: "step",
+            type: "turn_end",
+            level: "info",
+            data: { finish_reason: "stop", run_notice: notice },
+          },
+        ],
+        tx,
+      );
+      last = positions.at(-1);
+    }
+    const owner = last === undefined ? null : await touchSession(tx, sessionId, "answer", last);
+    return { posted: notices.length, owner };
+  });
+  if (written?.owner) notifySessionUpdate(sessionId, written.owner.orgId, written.owner.userId);
+  return written?.posted ?? 0;
+}
+
+/** Append the prompt of a turn ended runs start. No position once another turn took over. */
+export async function storeWakePrompt(input: {
   transcript: ChatPlatformDeps["transcript"];
   sessionId: string;
   orgId: string;
   turnId: string;
-  notice: RunNotice;
-}): Promise<boolean> {
-  const { sessionId, orgId, turnId, notice } = input;
-  const outcome = await db.transaction(async (tx) => {
-    const [idle] = await tx
-      .select({ id: chatSessions.id })
-      .from(chatSessions)
-      .where(
-        and(
-          eq(chatSessions.id, sessionId),
-          eq(chatSessions.orgId, orgId),
-          // A marker past the turn deadline is a dead process's: the notice may land.
-          noLiveTurn(),
-        ),
-      )
-      .limit(1)
-      .for("update");
-    if (!idle) return null;
-    const [existing] = await tx
-      .select({ id: transcriptEntries.id })
-      .from(transcriptEntries)
-      .where(
-        and(
-          eq(transcriptEntries.orgId, orgId),
-          eq(transcriptEntries.chatSessionId, sessionId),
-          eq(transcriptEntries.turnId, turnId),
-        ),
-      )
-      .limit(1);
-    if (existing) return null;
-    // A closed turn: a reader that finds the transcript ending on an open one takes the
-    // conversation for generating. The step names no model: no model answered.
-    const positions = await input.transcript.append(
+  prompt: Extract<TranscriptEntryBody, { kind: "step" }>;
+}): Promise<number | undefined> {
+  const { transcript, sessionId, orgId, turnId, prompt } = input;
+  const holds = eq(chatSessions.activeStreamId, turnId);
+  const stored = await behindSession(input, holds, async (tx, userId) => {
+    const [position] = await transcript.append(
       orgId,
       { chatSessionId: sessionId, turnId },
-      [
-        {
-          kind: "step",
-          type: "turn_end",
-          level: "info",
-          data: { finish_reason: "stop", run_notice: notice },
-        },
-      ],
+      [prompt],
       tx,
     );
-    return touchSession(tx, sessionId, "answer", positions.at(-1)!);
+    return { position, userId };
   });
-  if (outcome) notifySessionUpdate(sessionId, outcome.orgId, outcome.userId);
-  return outcome !== null;
+  if (stored) notifySessionUpdate(sessionId, orgId, stored.userId);
+  return stored?.position;
 }
 
 /** The session's current title; `undefined` when the row is gone. */

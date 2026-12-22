@@ -8,15 +8,11 @@
 export { isBlockedHost, resolveAndCheckHost } from "@appstrate/core/ssrf";
 export type { HostResolver } from "@appstrate/core/ssrf";
 
-// Imported (not just re-exported) because `readPositiveByteEnv` below defaults
-// its `ceiling` parameter to it. See the re-export note further down.
 import { ABSOLUTE_BODY_CEILING, API_CALL_TIMEOUT_MS } from "@appstrate/afps-runtime/resolvers";
 import type { EgressPolicy } from "@appstrate/afps-shared/authorized-uris";
 import { isLoopbackHost } from "@appstrate/afps-shared/ssrf";
 import { isIPv6, type Socket } from "node:net";
 import { networkInterfaces } from "node:os";
-// Maximum buffered transport payload. The smaller resolver limit applies only to model-inline responses.
-export { MCP_RESOURCE_MAX_BYTES as ABSOLUTE_MAX_RESPONSE_SIZE } from "@appstrate/core/mcp-result";
 /** Every sidecar outbound call (forward proxy, MITM, egress listeners) shares the platform's outbound deadline. */
 export { API_CALL_TIMEOUT_MS };
 
@@ -26,56 +22,23 @@ export { API_CALL_TIMEOUT_MS };
 export { ABSOLUTE_BODY_CEILING };
 
 /**
- * Resolve a positive integer from an env var, falling back to
- * `defaultValue` when unset/empty. Throws on malformed values so
- * misconfiguration fails loud at sidecar boot rather than silently
- * masking the problem at runtime.
- *
- * Options:
- *   - `unit`    — label used in the error message (e.g. `"bytes"`, `"tokens"`).
- *                 Omit for a unit-agnostic message.
- *   - `ceiling` — hard upper bound; exceeding it throws with a message
- *                 that references the ceiling value and notes that
- *                 raising it requires code changes.
+ * A byte cap from an env var, `defaultValue` when unset or empty. Throws on a malformed value or
+ * one above {@link ABSOLUTE_BODY_CEILING}, so misconfiguration fails at sidecar boot.
  */
-export function readPositiveIntEnv(
-  name: string,
-  defaultValue: number,
-  opts: { unit?: string; ceiling?: number } = {},
-): number {
+export function readPositiveByteEnv(name: string, defaultValue: number): number {
   const raw = process.env[name];
   if (raw === undefined || raw === "") return defaultValue;
   const parsed = Number(raw);
-  const unitSuffix = opts.unit ? ` (${opts.unit})` : "";
   if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed <= 0) {
-    throw new Error(`${name} must be a positive integer${unitSuffix}, got ${JSON.stringify(raw)}.`);
+    throw new Error(`${name} must be a positive integer (bytes), got ${JSON.stringify(raw)}.`);
   }
-  if (opts.ceiling !== undefined && parsed > opts.ceiling) {
+  if (parsed > ABSOLUTE_BODY_CEILING) {
     throw new Error(
-      `${name}=${parsed} exceeds the absolute ceiling of ${opts.ceiling}${unitSuffix}. ` +
+      `${name}=${parsed} exceeds the absolute ceiling of ${ABSOLUTE_BODY_CEILING} (bytes). ` +
         `Caps above this require code changes (memory pressure on the sidecar).`,
     );
   }
   return parsed;
-}
-
-/**
- * Resolve a positive-integer byte cap from an env var, falling back to
- * `defaultValue` when unset/empty. Throws on malformed values or values
- * above {@link ABSOLUTE_BODY_CEILING} so misconfiguration fails loud at
- * sidecar boot rather than silently masking the problem at runtime.
- *
- * Thin wrapper over {@link readPositiveIntEnv} that pins
- * `unit: "bytes"` and a default ceiling of
- * {@link ABSOLUTE_BODY_CEILING} so call sites in this module don't
- * repeat the contract.
- */
-export function readPositiveByteEnv(
-  name: string,
-  defaultValue: number,
-  ceiling = ABSOLUTE_BODY_CEILING,
-): number {
-  return readPositiveIntEnv(name, defaultValue, { unit: "bytes", ceiling });
 }
 
 /**

@@ -69,7 +69,7 @@ function call(
 
 const AGENT = { scope: "@acme", name: "digest" };
 const launched = (status: string) =>
-  call("run_and_wait", AGENT, {
+  call("start_run", AGENT, {
     response: { id: "run_1", status, packageId: "@acme/digest" },
   });
 /** The platform's record of `c1` launching `run_1` (a `run_launched` step). */
@@ -82,13 +82,13 @@ const LAUNCH: RunLaunchedStepData = {
 
 describe("runCallOf", () => {
   it("knows a launch from its first chunk, by the platform's own tool names only", () => {
-    expect(isRunLaunchCall("run_and_wait", {})).toBe(true);
-    expect(isRunLaunchCall("x__run_and_wait", {})).toBe(false);
+    expect(isRunLaunchCall("start_run", {})).toBe(true);
+    expect(isRunLaunchCall("x__start_run", {})).toBe(false);
     expect(isRunLaunchCall("x__invoke_operation", { operation_id: "runAgent" })).toBe(false);
     expect(isRunLaunchCall("invoke_operation", { operation_id: "runAgent" })).toBe(true);
     expect(isRunLaunchCall("invoke_operation", { operation_id: "runInline" })).toBe(true);
     expect(isRunLaunchCall("invoke_operation", { operation_id: "listRuns" })).toBe(false);
-    expect(runCallOf(call("run_and_wait", AGENT))).toEqual({ runId: null, launchFailed: false });
+    expect(runCallOf(call("start_run", AGENT))).toEqual({ runId: null, launchFailed: false });
   });
 
   it("reads the run a response names: its id, status, space and agent", () => {
@@ -110,7 +110,7 @@ describe("runCallOf", () => {
   });
 
   it("names the run before the call returns, from the platform's record of the launch", () => {
-    expect(runCallOf(call("run_and_wait", AGENT, undefined, "running", LAUNCH))).toEqual({
+    expect(runCallOf(call("start_run", AGENT, undefined, "running", LAUNCH))).toEqual({
       runId: "run_1",
       spaceId: "spc_2",
       packageId: "@acme/digest",
@@ -118,7 +118,7 @@ describe("runCallOf", () => {
     });
     // Once there, the response is what the call says of its run.
     const answered = call(
-      "run_and_wait",
+      "start_run",
       AGENT,
       { response: { id: "run_1", status: "success", spaceId: "spc_2" } },
       "success",
@@ -133,7 +133,7 @@ describe("runCallOf", () => {
     });
     // A launch that failed after its run was created still names that run.
     const failed = call(
-      "run_and_wait",
+      "start_run",
       AGENT,
       { response: "timeout", is_error: true },
       "error",
@@ -142,8 +142,40 @@ describe("runCallOf", () => {
     expect(runCallOf(failed)).toMatchObject({ runId: "run_1", launchFailed: false });
   });
 
+  it("reads the status a recorded launch's response states, whatever the tool's name", () => {
+    // The name a hosted run gives `start_run`: the platform's record alone says it launched.
+    const hosted = (response: unknown, is_error = false) =>
+      runCallOf(
+        call(
+          "appstrate_platform__start_run",
+          AGENT,
+          { response, is_error },
+          is_error ? "error" : "success",
+          LAUNCH,
+        ),
+      );
+    const result = (run: object) => ({ content: [{ type: "text", text: JSON.stringify(run) }] });
+    expect(hosted(result({ id: "run_1", status: "success" }))).toMatchObject({
+      runId: "run_1",
+      status: "success",
+    });
+    // A child that failed is answered as an error, and is still that run.
+    expect(hosted(result({ id: "run_1", status: "failed" }), true)).toMatchObject({
+      status: "failed",
+      launchFailed: false,
+    });
+    // Another run than the recorded one is not it.
+    const other = hosted({ id: "run_2", status: "failed", spaceId: "spc_9", packageId: "@x/y" });
+    expect(other).toEqual({
+      runId: "run_1",
+      spaceId: "spc_2",
+      packageId: "@acme/digest",
+      launchFailed: false,
+    });
+  });
+
   it("says a launch that started no run failed, and leaves every other call alone", () => {
-    const refused = call("run_and_wait", AGENT, { response: "409", is_error: true }, "error");
+    const refused = call("start_run", AGENT, { response: "409", is_error: true }, "error");
     expect(runCallOf(refused)).toEqual({ runId: null, launchFailed: true });
     // A read returning a run resource is not that run.
     expect(runCallOf(call("get_run", {}, { response: { id: "run_x" } }))).toBeNull();
@@ -209,7 +241,7 @@ describe("a run among a transcript's blocks", () => {
     turn_id: "trn_1",
     kind: "message",
     role: "assistant",
-    parts: [{ type: "tool_call", id: "c1", name: "run_and_wait", arguments: AGENT }],
+    parts: [{ type: "tool_call", id: "c1", name: "start_run", arguments: AGENT }],
   };
 
   it("gives an unanswered launch its run from the platform's record, which draws no line", () => {
@@ -221,6 +253,61 @@ describe("a run among a transcript's blocks", () => {
       const items = transcriptItems(entries, [], { running: true });
       expect(items.map((item) => item.kind)).toEqual(["tool"]);
       expect(runCallOf(items[0] as ToolCallItem)).toMatchObject({ runId: "run_1" });
+    }
+  });
+
+  it("gives a launch that did not wait the end a later step tells, in a run and a conversation", () => {
+    const answered: PublicTranscriptEntry = {
+      id: "3",
+      turn_id: "trn_1",
+      kind: "message",
+      role: "tool",
+      parts: [
+        {
+          type: "tool_call_response",
+          id: "c1",
+          response: { id: "run_1", status: "pending" },
+          is_error: false,
+        },
+      ],
+    };
+    const told = (
+      type: "child_run_ended" | "reprompt",
+      runs: unknown,
+      reason?: string,
+    ): PublicTranscriptEntry => ({
+      id: "4",
+      turn_id: "trn_1",
+      kind: "step",
+      type,
+      level: "info",
+      data: { runs, ...(reason ? { reason } : {}) },
+    });
+    const launch = (...after: PublicTranscriptEntry[]) =>
+      transcriptItems([waitCall, launchStep("2"), answered, ...after], [], {
+        running: true,
+      })[0] as ToolCallItem;
+    const failed = [{ id: "run_1", packageId: "@acme/digest", status: "failed" }];
+
+    expect(runCallOf(launch())?.status).toBe("pending");
+    for (const step of [told("child_run_ended", failed), told("reprompt", failed, "runs_ended")]) {
+      const item = launch(step);
+      expect(runCallOf(item)?.status).toBe("failed");
+      const html = render(block(item, false, { aroundRunning: true }));
+      expect(html).toContain("run.status.failed");
+      expect(html).not.toContain("transcript.run.running");
+      // A host following the run has the last word.
+      expect(render(block(item, false, { aroundRunning: true, status: "success" }))).toContain(
+        "run.status.success",
+      );
+    }
+    // Another run's end, an end that could not be read, another re-prompt: nothing said of this one.
+    for (const step of [
+      told("child_run_ended", [{ id: "run_2", status: "failed" }]),
+      told("child_run_ended", [{ id: "run_1", status: null }]),
+      told("reprompt", failed, "output"),
+    ]) {
+      expect(runCallOf(launch(step))?.status).toBe("pending");
     }
   });
 
@@ -333,7 +420,7 @@ describe("NestedRunBlock", () => {
     expect(pending).not.toContain("transcript.run.running");
     expect(pending).not.toContain("shimmer-text");
     const interrupted = render(
-      block({ ...call("run_and_wait", AGENT), state: "interrupted" }, undefined, {
+      block({ ...call("start_run", AGENT), state: "interrupted" }, undefined, {
         aroundRunning: true,
       }),
     );
@@ -351,15 +438,32 @@ describe("NestedRunBlock", () => {
     expect(failed).toContain("text-destructive");
   });
 
+  it("takes the end the host lists over a launch's `pending`, a host following the run first", () => {
+    const listing = (node: React.ReactNode) =>
+      render(
+        <NestedRunHostContext value={{ ...host, endedRuns: new Map([["run_1", "cancelled"]]) }}>
+          {node}
+        </NestedRunHostContext>,
+      );
+    for (const aroundRunning of [false, true]) {
+      const html = listing(block(launched("pending"), false, { aroundRunning }));
+      expect(html).toContain("run.status.cancelled");
+      expect(html).not.toContain("transcript.run.running");
+    }
+    expect(listing(block(launched("pending"), false, { status: "success" }))).toContain(
+      "run.status.success",
+    );
+  });
+
   it("shows a call with no response yet as a run starting, with nothing to open", () => {
-    const html = render(block(call("run_and_wait", AGENT)));
+    const html = render(block(call("start_run", AGENT)));
     expect(html).toContain("run.starting");
     expect(html).toContain("shimmer-text");
     expect(html).not.toContain("aria-expanded");
   });
 
   it("draws a launch the platform recorded, before its call returns, as that run running", () => {
-    const item = call("run_and_wait", AGENT, undefined, "running", LAUNCH);
+    const item = call("start_run", AGENT, undefined, "running", LAUNCH);
     const html = render(block(item, undefined, { aroundRunning: true }));
     expect(html).not.toContain("run.starting");
     expect(html).toContain("transcript.run.running");
@@ -441,7 +545,7 @@ describe("NestedRunBlock", () => {
           <NestedRunHostContext value={{ ...host, spaceId: null }}>{node}</NestedRunHostContext>
         </TranscriptTextContext>,
       );
-    const named = call("run_and_wait", AGENT, {
+    const named = call("start_run", AGENT, {
       response: { id: "run_1", status: "running", packageId: "@acme/digest", spaceId: "spc_2" },
     });
     const opened = acrossSpaces(block(named, true));
@@ -470,7 +574,7 @@ describe("NestedRunBlock", () => {
           turn_id: "trn_1",
           kind: "message",
           role: "assistant",
-          parts: [{ type: "tool_call", id: "c1", name: "run_and_wait", arguments: AGENT }],
+          parts: [{ type: "tool_call", id: "c1", name: "start_run", arguments: AGENT }],
         },
         {
           id: "2",

@@ -10,10 +10,12 @@ import {
   Terminal,
   Workflow,
   Globe,
+  GitBranch,
   type LucideIcon,
 } from "lucide-react";
 import type { EnrichedRun } from "@appstrate/shared-types";
-import { getRunTriggerType } from "../lib/run-trigger";
+import { cn } from "@appstrate/ui/cn";
+import { getRunTriggerActor, getRunTriggerType } from "../lib/run-trigger";
 
 function runnerIcon(kind: string | null | undefined): LucideIcon {
   if (kind === "cli") return Terminal;
@@ -34,7 +36,11 @@ function TriggerLine({
 }) {
   return (
     <span
-      className="text-muted-foreground inline-flex min-w-0 items-center gap-1 text-xs"
+      className={cn(
+        "text-muted-foreground inline-flex min-w-0 items-center gap-1 text-xs",
+        // Over the table row's link, which would swallow the hover (`data-table.tsx`).
+        title && "relative z-10",
+      )}
       title={title}
     >
       <Icon size={12} className="shrink-0" />
@@ -47,14 +53,25 @@ function TriggerLine({
 /**
  * Displays the run trigger as icon + label. Priority order:
  *
- *   1. Schedule (cron-driven)
- *   2. End-user impersonation
- *   3. API key (e.g. CI integrations without runner metadata)
- *   4. Runner label (CLI hostname, GitHub Action workflow, …)
- *   5. Dashboard user
+ *   1. Another run, with the person it runs as (the parent's)
+ *   2. Schedule (cron-driven)
+ *   3. End-user impersonation
+ *   4. API key (e.g. CI integrations without runner metadata)
+ *   5. Runner label (CLI hostname, GitHub Action workflow, …)
+ *   6. Dashboard user
  */
 export function RunTrigger({ run }: { run: EnrichedRun }) {
   const { t } = useTranslation("agents");
+  if (getRunTriggerType(run) === "parent") {
+    const parent = t("run.triggerType.parent");
+    const actor = getRunTriggerActor(run);
+    if (!actor) return <TriggerLine icon={GitBranch} label={parent} />;
+    return (
+      <TriggerLine icon={GitBranch} label={actor} title={`${parent} · ${actor}`}>
+        <span className="sr-only">{` · ${parent}`}</span>
+      </TriggerLine>
+    );
+  }
   if (run.scheduleId) {
     return <TriggerLine icon={Calendar} label={run.schedule_name || t("schedule.unnamed")} />;
   }

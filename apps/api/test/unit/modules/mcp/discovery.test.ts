@@ -227,7 +227,7 @@ describe("search over agents and skills", () => {
     const description = reader.byName.get("search")!.descriptor.description!;
     expect(description).toContain("skills → read");
     expect(description).not.toContain("invoke_operation");
-    expect(description).not.toContain("run_and_wait");
+    expect(description).not.toContain("start_run");
     const agent = await reader.call("describe", { kind: "agent", id: "@acme/invoice-sorter" });
     expect(agent.run_with).toBeUndefined();
   });
@@ -257,7 +257,7 @@ describe("describe of an agent or a skill", () => {
     // The definition a launch with `version` omitted runs.
     expect(requests).toEqual(["/api/packages/agents/@acme/invoice-sorter?version=latest"]);
     expect(agent.run_with).toEqual({
-      tool: "run_and_wait",
+      tool: "start_run",
       arguments: { kind: "agent", scope: "@acme", name: "invoice-sorter" },
     });
     expect(agent).toMatchObject({
@@ -342,7 +342,7 @@ describe("agents across spaces", () => {
     });
     expect(described.space).toEqual({ id: SPACE, name: SPACE });
     expect(described.run_with).toEqual({
-      tool: "run_and_wait",
+      tool: "start_run",
       arguments: { kind: "agent", scope: "@acme", name: "invoice-sorter", space_id: SPACE },
     });
   });

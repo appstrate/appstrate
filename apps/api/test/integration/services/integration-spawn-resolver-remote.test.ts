@@ -24,6 +24,7 @@ import {
   httpHeaderDelivery,
 } from "../../helpers/integration-manifests.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
+import platformManifest from "../../../../../scripts/system-packages/integration-platform-1.1.0/manifest.json";
 
 const INTEG = "@orga/remote-mcp";
 
@@ -398,7 +399,7 @@ describe("resolveIntegrationSpawns — integration bound to the runtime", () => 
         sourceKind: "remote",
         manifest: {
           name: PLATFORM,
-          version: "1.0.0",
+          version: platformManifest.version,
           server: { platformEndpoint: true },
         },
         spawnEnv: {},

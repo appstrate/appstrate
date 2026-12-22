@@ -9,6 +9,7 @@ import type { CallJournal, CallReporter, DispatchedCall } from "../../call-repor
 export const noCallReporter: CallReporter = {
   report: () => {},
   drain: async () => {},
+  drainRun: async () => {},
 };
 
 /** A journal that keeps every call it is handed, in order. */
@@ -24,7 +25,7 @@ export function recordingCallReporter(): {
 } {
   const records: IntegrationCallRecord[] = [];
   return {
-    reporter: { report: (record) => records.push(record), drain: async () => {} },
+    reporter: { ...noCallReporter, report: (record) => records.push(record) },
     records,
   };
 }

@@ -96,8 +96,8 @@ type ProxiedMcpOperationInput = McpOperationInput & {
  */
 const MAX_EXCHANGE_BYTES = 2 * 1024 * 1024;
 
-/** The bound an MCP answer is read under, on every path: a remote server's, a sandbox's. */
-export function exchangeBound(): number {
+/** The bound a remote server's MCP answer is read under, on every path. */
+function exchangeBound(): number {
   return Math.min(MAX_EXCHANGE_BYTES, getCredentialProxyLimits().max_response_bytes);
 }
 

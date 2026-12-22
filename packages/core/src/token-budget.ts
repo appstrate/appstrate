@@ -38,7 +38,7 @@
  * always holds. Some catalogs report `max_output_tokens == context_window`;
  * {@link deriveResponseReserveTokens} treats any `maxTokens >= contextWindow`
  * as unusable and falls back to a derived default rather than producing a
- * reserve that swallows the window (sidecar boot crash, or a summary
+ * reserve that swallows the window (every tool output spilled, or a summary
  * threshold pinned at zero).
  */
 

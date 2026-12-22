@@ -10,6 +10,7 @@ import { db } from "@appstrate/db/client";
 import { chatSessions, packages, runs, transcriptEntries } from "@appstrate/db/schema";
 import { toPgSafe } from "@appstrate/db/pg-safe";
 import { isTruncationMarker } from "@appstrate/core/bounded-content";
+import { isPlainObject } from "@appstrate/core/safe-json";
 import {
   TRANSCRIPT_ENTRY_BYTE_LIMIT,
   type TranscriptEntry,
@@ -287,4 +288,55 @@ export async function readLastOutputStep(scope: OrgScope, runId: string): Promis
   if (!row || row.entry.kind !== "step") return null;
   const output = row.entry.data.output;
   return output === undefined || isTruncationMarker(output) ? null : output;
+}
+
+/** Entries read back, newest first, looking for an assistant message with text (tool calls carry none). */
+const LAST_ASSISTANT_TEXT_SCAN = 20;
+
+/**
+ * The last text of the run's last turn: what a run that never called `output` last told its
+ * reader. A child run's end starts a turn, so what the run said before it (that it waits) is no
+ * answer. `null` when that turn carries no text.
+ */
+async function readLastAssistantText(scope: OrgScope, runId: string): Promise<string | null> {
+  const rows = await db
+    .select({ entry: transcriptEntries.entry })
+    .from(transcriptEntries)
+    .where(
+      and(
+        eq(transcriptEntries.runId, runId),
+        eq(transcriptEntries.orgId, scope.orgId),
+        or(
+          and(
+            eq(transcriptEntries.kind, "message"),
+            sql`(${transcriptEntries.entry} ->> 'role') = 'assistant'`,
+          ),
+          and(
+            eq(transcriptEntries.kind, "step"),
+            sql`(${transcriptEntries.entry} ->> 'type') = 'child_run_ended'`,
+          ),
+        ),
+      ),
+    )
+    .orderBy(desc(transcriptEntries.id))
+    .limit(LAST_ASSISTANT_TEXT_SCAN);
+  for (const { entry } of rows) {
+    if (entry.kind === "step") return null;
+    if (entry.kind !== "message" || entry.role !== "assistant") continue;
+    const text = entry.parts
+      .flatMap((part) => (part.type === "text" ? [part.content] : []))
+      .join("")
+      .trim();
+    if (text) return text;
+  }
+  return null;
+}
+
+/** What an ended run delivers when it gave no `output`: its last message. `null` when it gave one. */
+export async function readFinalMessage(
+  scope: OrgScope,
+  run: { id: string; result?: unknown },
+): Promise<string | null> {
+  if (isPlainObject(run.result) && run.result.output !== undefined) return null;
+  return readLastAssistantText(scope, run.id);
 }

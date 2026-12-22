@@ -41,10 +41,10 @@ const defaultInlineLimit = 256 * 1024;
  * Hard upper bound on `responseMode.maxInlineBytes` — the agent-supplied
  * inline-bytes budget that controls how much of an upstream response is
  * returned inline (vs. spilled to a file or blob). 1 MB is deliberately
- * smaller than the sidecar's `ABSOLUTE_MAX_RESPONSE_SIZE` (32 MB, used as
- * the upstream-buffer ceiling before spillover): inlining a 32 MB blob into
- * the agent's tool result would poison its context regardless of whether
- * the sidecar can buffer it. The two constants thus serve distinct roles
+ * smaller than `MCP_RESOURCE_MAX_BYTES` (32 MB, `@appstrate/core/mcp-result`,
+ * the most one stored result weighs): inlining a 32 MB blob into the agent's
+ * tool result would poison its context regardless of whether it can be
+ * buffered. The two constants thus serve distinct roles
  * — schema cap for inline payloads vs. transport buffer ceiling — and
  * intentionally differ. Any agent-supplied value above this is silently
  * capped.
@@ -70,8 +70,8 @@ export const ABSOLUTE_BODY_CEILING = 100 * 1024 * 1024;
  * Strict on purpose: a malformed or over-ceiling override THROWS instead of
  * quietly reverting to the default, because a cap the operator believes
  * they raised and did not is a silent production incident. Message wording
- * is kept identical to the sidecar's `readPositiveIntEnv` — the two used to
- * be separate parsers and operators may match on either text.
+ * is kept identical to the sidecar's `readPositiveByteEnv`: operators may
+ * match on either text.
  *
  * `process` is read through `globalThis` so the module still loads in a
  * runtime without it (this package is published and runs outside Bun/Node).

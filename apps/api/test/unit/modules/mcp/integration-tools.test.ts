@@ -313,13 +313,13 @@ describe("integration tools — declaration", () => {
     expect(names(CALL_OWN, false)).toContain("invoke_operation");
   });
 
-  it("names run_and_wait only to a caller who is offered it", () => {
+  it("names start_run only to a caller who is offered it", () => {
     const description = (permissions: string[], name: string) =>
       makeTools(permissions).byName.get(name)!.descriptor.description!;
     const runner = [...CALL_OWN, "agents:run", "runs:read"];
     for (const name of ["call_integration_tool"]) {
-      expect(description(runner, name)).toContain("run_and_wait");
-      expect(description(CALL_OWN, name)).not.toContain("run_and_wait");
+      expect(description(runner, name)).toContain("start_run");
+      expect(description(CALL_OWN, name)).not.toContain("start_run");
     }
   });
 });

@@ -2,6 +2,7 @@
 
 import { AGENT_PROMPT_PART_TYPE, agentPromptDataSchema } from "@appstrate/core/chat-message";
 import { AGENT_DIRECTIVE, serializeDirective } from "../directives.ts";
+import { startedByRuns } from "./chat-thread.ts";
 
 interface AgentChip {
   name: string;
@@ -40,7 +41,7 @@ export function agentPromptOf(message: MessageLike): AgentChip | null {
 }
 
 /** The user message the turn `messageId` answers: the nearest one before it. */
-export function precedingUserMessage<M extends { id: string; role: string }>(
+function precedingUserMessage<M extends { id: string; role: string }>(
   messages: readonly M[],
   messageId: string,
 ): M | undefined {
@@ -49,6 +50,14 @@ export function precedingUserMessage<M extends { id: string; role: string }>(
     if (messages[i]!.role === "user") return messages[i];
   }
   return undefined;
+}
+
+export function agentOfTurn(
+  messages: readonly (MessageLike & { id: string; role: string })[],
+  failed: { id: string },
+): AgentChip | null {
+  const asked = startedByRuns(failed) ? undefined : precedingUserMessage(messages, failed.id);
+  return asked ? agentPromptOf(asked) : null;
 }
 
 /** Whether the message holds anything but its agent prompt: the bubble is drawn for that alone. */

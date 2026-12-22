@@ -18,8 +18,6 @@ import {
 } from "../../src/services/orchestrator/sandbox-backends.ts";
 import { defaultTestAgentResources } from "../helpers/run-resources.ts";
 
-type PromptReading = Parameters<typeof buildPlatformPrompt>[2];
-
 interface TestSchemas {
   input?: import("@appstrate/core/form").JSONSchemaObject;
   output?: import("@appstrate/core/form").JSONSchemaObject;
@@ -221,9 +219,10 @@ function splitLegacy(ctx: PromptContext): {
   return { context, plan };
 }
 
+/** A run's prompt; its sandbox gives it a workspace unless `ctx` names its own `sandbox`. */
 function buildEnrichedParts(ctx: PromptContext) {
-  const { context, plan } = splitLegacy(ctx);
-  return buildPlatformPrompt(context, plan, { sandboxReadTool: "sandbox__read" });
+  const { context, plan } = splitLegacy({ sandbox: PI_SANDBOX, ...ctx });
+  return buildPlatformPrompt(context, plan);
 }
 
 /** The run's whole model input: its system prompt, then its task. */
@@ -258,14 +257,12 @@ function baseContext(overrides?: Partial<PromptContext>): PromptContext {
 
 /**
  * Render a prompt on an instance whose sandbox backend is `adapter` (none when `undefined`) and
- * whose workspace cap is `tmpfsMb`, then restore the env. `reading` is the tool the launcher
- * found to read the run's documents.
+ * whose workspace cap is `tmpfsMb`, then restore the env.
  */
 function promptWithEnv(
   adapter: string | undefined,
   tmpfsMb?: string,
   overrides?: Partial<PromptContext>,
-  reading: PromptReading = { sandboxReadTool: "sandbox__read" },
 ): string {
   const prevAdapter = process.env.SANDBOX_ADAPTER;
   const prevTmpfs = process.env.WORKSPACE_TMPFS_SIZE_MB;
@@ -276,7 +273,7 @@ function promptWithEnv(
   _resetCacheForTesting();
   try {
     const { context, plan } = splitLegacy(baseContext(overrides));
-    const { systemPrompt, task } = buildPlatformPrompt(context, plan, reading);
+    const { systemPrompt, task } = buildPlatformPrompt(context, plan);
     return `${systemPrompt}\n${task}`;
   } finally {
     if (prevAdapter === undefined) delete process.env.SANDBOX_ADAPTER;
@@ -312,6 +309,16 @@ describe("buildEnrichedPrompt — core structure", () => {
     expect(prompt).toContain("## System");
     expect(prompt).toContain("Appstrate platform");
     expect(prompt).toContain("ephemeral workspace that you reach through your tools");
+  });
+
+  it("states the run's launch instant in the task, never in the system prompt", () => {
+    const { context, plan } = splitLegacy(baseContext());
+    const launched = buildPlatformPrompt(context, plan, {
+      launchedAt: new Date("2026-12-21T08:00:05.900Z"),
+    });
+    expect(launched.task).toContain("This run was launched at 2026-12-21T08:00:05Z (UTC).");
+    expect(launched.systemPrompt).toBe(buildPlatformPrompt(context, plan).systemPrompt);
+    expect(buildPlatformPrompt(context, plan).task).not.toContain("## Launch");
   });
 
   it("ends the task with the raw prompt, after the run's data and a separator", () => {
@@ -383,18 +390,6 @@ const DOCUMENTS: Partial<PromptContext> = {
   ],
 };
 
-/** The same files as `listRunInputFiles` lists them for a run that reads them by URI. */
-const URI_UPLOADS = [
-  { name: "data.csv", path: "appstrate://run-input/data.csv", size: 5120, type: "text/csv" },
-  {
-    name: "scan.pdf",
-    path: "appstrate://run-input/scan.pdf",
-    size: 102400,
-    type: "application/pdf",
-    unreadable: true as const,
-  },
-];
-
 describe("buildEnrichedPrompt — the sandbox's agent image tools", () => {
   it("names the image's Python libraries, PDF and shell tools when the workspace's runner runs in it", () => {
     const prompt = promptWithEnv("docker", undefined, { sandbox: PI_SANDBOX });
@@ -444,8 +439,7 @@ describe("buildEnrichedPrompt — the sandbox's workspace disk cap", () => {
     expect(diskLine).toBe(
       "- **Disk**: the writable root, including the workspace, is a RAM-backed tmpfs capped at 50% of guest RAM. " +
         "All writes consume guest RAM shared with everything running in the sandbox. " +
-        "Keep installations, clones, and verification artifacts lean; " +
-        "write user deliverables under `./outputs/`.",
+        "Keep installations, clones, and verification artifacts lean.",
     );
     expect(diskLine).not.toContain("/tmp");
   });
@@ -509,144 +503,45 @@ describe("buildEnrichedPrompt — the sandbox's network", () => {
       sandbox: PI_SANDBOX,
       sandboxEgress: "closed",
     });
-    expect(prompt).toContain("**Network access**: none.");
+    expect(prompt).toContain(
+      "- **Network access**: none. HTTP, DNS and package registries are refused by the platform's " +
+        "policy, not by an outage: do not retry.",
+    );
     expect(prompt).toContain("Nothing else is installed, and nothing else can be.");
     expect(prompt).not.toContain("Outbound HTTP/HTTPS is available");
     expect(prompt).not.toContain("`pip install` before");
   });
 });
 
-describe("buildEnrichedPrompt — a run without a sandbox", () => {
-  it("states nothing of a machine: no network, disk, compute nor baked tools", () => {
-    const prompt = promptWithEnv(
-      "docker",
-      "2048",
-      { resources: defaultTestAgentResources(), ...DOCUMENTS },
-      { readTool: "read_resource", uploads: URI_UPLOADS },
-    );
-    expect(prompt).toContain(NO_SANDBOX_SENTENCE);
-    for (const bullet of [
-      "**Network access**",
-      "**Workspace**",
-      "**Disk**",
-      "**Compute**",
-      "**Python**",
-      "**PDF tools**",
-      "## Deliverables",
-    ]) {
-      expect(prompt).not.toContain(bullet);
-    }
-  });
-
-  it("has every document read by URI", () => {
-    const prompt = promptWithEnv("docker", undefined, DOCUMENTS, {
-      readTool: "read_resource",
-      uploads: URI_UPLOADS,
-    });
-    expect(prompt).toContain("<location>skill://@org/style/SKILL.md</location>");
-    expect(prompt).toContain("<location>integration://@org/github/INTEGRATION.md</location>");
-    expect(prompt).toContain(
-      "The following files came with the run; read one with the `read_resource` tool, by its URI:",
-    );
-    expect(prompt).toContain("→ `appstrate://run-input/data.csv`");
-    expect(prompt).not.toContain(".pi/");
-    expect(prompt).not.toContain("./files/");
-  });
-});
-
-// The launcher answers two questions apart: whether the run's sandbox gives it a workspace (the
-// plan's integrations), and which tool reads its documents (the sandbox's `read` when the agent
-// selected it, `read_resource` otherwise).
-describe("buildEnrichedPrompt — a sandbox whose read tool the agent did not select", () => {
-  /** A plan with `@appstrate/sandbox`, as the launcher renders it for `tools: ["bash"]`. */
-  const bashOnly = (sandboxEgress: SandboxEgress) =>
-    promptWithEnv(
-      "docker",
-      "2048",
-      { sandbox: PI_SANDBOX, sandboxEgress, resources: defaultTestAgentResources(), ...DOCUMENTS },
-      { readTool: "read_resource", uploads: URI_UPLOADS },
-    );
-
-  it("describes the sandbox and its machine under open egress", () => {
-    const prompt = bashOnly("open");
-    expect(prompt).toContain(
-      "You execute a specific task in an isolated, ephemeral workspace that you reach through your tools.",
-    );
-    expect(prompt).not.toContain(NO_SANDBOX_SENTENCE);
-    expect(prompt).toContain("- **Network access**: Outbound HTTP/HTTPS is available.");
-    expect(prompt).toContain("- **Workspace**: your file and terminal tools act on");
-    for (const bullet of ["**Python**", "**PDF tools**", "**Shell tools**", "**Disk**"]) {
-      expect(prompt).toContain(bullet);
-    }
-    expect(prompt).toContain("- **Compute**: hard sandbox limits:");
-    expect(prompt).toContain("## Deliverables");
-  });
-
-  it("states the closed network under closed egress", () => {
-    const prompt = bashOnly("closed");
-    expect(prompt).toContain(
-      "- **Network access**: none. HTTP, DNS and package registries are refused by the platform's " +
-        "policy, not by an outage: do not retry.",
-    );
-    expect(prompt).toContain("Nothing else is installed, and nothing else can be.");
-    expect(prompt).not.toContain(NO_SANDBOX_SENTENCE);
-    expect(prompt).not.toContain("Outbound HTTP/HTTPS is available");
-  });
-
-  it("has skills and integration docs read by URI, with the tool the run has", () => {
-    const prompt = bashOnly("open");
-    expect(prompt).toContain("<location>skill://@org/style/SKILL.md</location>");
-    expect(prompt).toContain("<location>integration://@org/github/INTEGRATION.md</location>");
-    expect(prompt).toContain("read its `<location>` with the `read_resource` tool before acting.");
-    expect(prompt).toContain("read it with the `read_resource` tool before your first call");
-    // Where a script a skill ships is run from.
-    expect(prompt).toContain(
-      "They also sit in your workspace, under `.pi/skills/` at the path that follows `skill://`.",
-    );
-    expect(prompt).not.toContain("sandbox__read");
-  });
-
-  it("lists the input files where they sit in the workspace, naming no tool to read them", () => {
-    const prompt = bashOnly("open");
-    expect(prompt).toContain("The following files are in your workspace:");
-    expect(prompt).toContain("→ `./files/data.csv`");
-    expect(prompt).toContain("→ `./files/scan.pdf`");
-    expect(prompt).toContain("Paths are relative to the workspace root.");
-    expect(prompt).not.toContain("appstrate://run-input/");
-    expect(prompt).not.toContain("not readable without a sandbox");
-    expect(prompt).not.toContain("Read them with");
-  });
-});
-
-describe("buildEnrichedPrompt — a sandbox whose read tool the agent selected", () => {
-  const withRead = (sandboxEgress: SandboxEgress) =>
+// The wording of each form is pinned by `platform-prompt-forms.test.ts` (`@appstrate/afps-runtime`).
+describe("buildEnrichedPrompt — the form a plan gets", () => {
+  const promptOf = (overrides: Partial<PromptContext>) =>
     promptWithEnv("docker", "2048", {
-      sandbox: PI_SANDBOX,
-      sandboxEgress,
       resources: defaultTestAgentResources(),
       ...DOCUMENTS,
+      ...overrides,
     });
 
-  it("describes the sandbox and has every document read in its workspace", () => {
-    const prompt = withRead("open");
-    expect(prompt).toContain(
-      "You execute a specific task in an isolated, ephemeral workspace that you reach through your tools.",
-    );
-    expect(prompt).toContain("- **Network access**: Outbound HTTP/HTTPS is available.");
-    expect(prompt).toContain("<location>.pi/skills/@org/style/SKILL.md</location>");
-    expect(prompt).toContain("<location>.pi/integrations/@org/github/INTEGRATION.md</location>");
-    expect(prompt).toContain("read its `<location>` with the `sandbox__read` tool before acting.");
-    expect(prompt).toContain("→ `./files/data.csv`");
-    expect(prompt).toContain(
-      "Read them with the `sandbox__read` tool (paths are relative to the workspace root).",
-    );
-    for (const absent of ["read_resource", "skill://", "integration://", "appstrate://"]) {
-      expect(prompt).not.toContain(absent);
-    }
+  it("without a sandbox: no machine, its deliverables, and its files by URI", () => {
+    const prompt = promptOf({});
+    expect(prompt).toContain(NO_SANDBOX_SENTENCE);
+    expect(prompt).toContain("## Deliverables");
+    expect(prompt).toContain("read one with the `read_resource` tool, by its URI:");
+    expect(prompt).toContain("→ `appstrate://run-input/data.csv`");
+    expect(prompt).toMatch(/scan\.pdf.*not readable without a sandbox/);
+    expect(prompt).not.toContain("./files/");
   });
 
-  it("states the closed network under closed egress", () => {
-    expect(withRead("closed")).toContain("- **Network access**: none.");
+  it("with a sandbox: its workspace, its deliverables, and its files at their paths", () => {
+    const prompt = promptOf({ sandbox: PI_SANDBOX });
+    expect(prompt).not.toContain(NO_SANDBOX_SENTENCE);
+    expect(prompt).toContain("## Deliverables");
+    expect(prompt).toContain("- **Workspace**: your file and terminal tools act on");
+    expect(prompt).toContain("<location>skill://@org/style/SKILL.md</location>");
+    expect(prompt).toContain("read its `<location>` with the `read_resource` tool before acting.");
+    expect(prompt).toContain("→ `./files/data.csv`");
+    expect(prompt).toContain("→ `./files/scan.pdf`");
+    expect(prompt).not.toContain("appstrate://run-input/");
   });
 });
 
@@ -677,9 +572,9 @@ describe("buildEnrichedPrompt — dependency doc companions", () => {
     expect(prompt).toContain("<available_integrations>");
     expect(prompt.match(/<name>@org\/github<\/name>/g)).toHaveLength(1);
     expect(prompt).toContain("<description>GitHub integration</description>");
-    expect(prompt).toContain("<location>.pi/integrations/@org/github/INTEGRATION.md</location>");
+    expect(prompt).toContain("<location>integration://@org/github/INTEGRATION.md</location>");
     expect(prompt).toContain("<name>@org/slack</name>");
-    expect(prompt).not.toContain(".pi/integrations/@org/slack");
+    expect(prompt).not.toContain("integration://@org/slack");
     expect(prompt).not.toContain("@org/drive");
     expect(prompt).not.toContain("## GitHub API");
     expect(prompt).not.toContain("Call `list_issues` to fetch issues.");
@@ -694,7 +589,7 @@ describe("buildEnrichedPrompt — dependency doc companions", () => {
     );
     expect(prompt).toContain("<available_integrations>");
     expect(prompt).toContain("<name>@org/unsigned</name>");
-    expect(prompt).not.toContain(".pi/integrations/@org/unsigned");
+    expect(prompt).not.toContain("integration://@org/unsigned");
   });
 
   it("lists no integration catalog when none is spawned", () => {

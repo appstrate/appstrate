@@ -16,7 +16,7 @@
  */
 
 import { getExternalStoreMessages, type ThreadMessageLike } from "@assistant-ui/react";
-import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+import { RUNS_ENDED_REASON, type PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { AGENT_PROMPT_PART_TYPE } from "@appstrate/core/chat-message";
 import type { LiveTranscriptMessage } from "@appstrate/ui/transcript/state";
 import {
@@ -211,6 +211,20 @@ export function refusedTurnIdOf(message: unknown): string | null {
 export function turnEndOf(message: unknown): ChatTurnEnd | null {
   const source = chatSourceOf(message);
   return source?.role === "assistant" ? source.end : null;
+}
+
+/** Whether ended runs started the turn behind `message` (`run-wake.ts`), not the user message above. */
+export function startedByRuns(message: unknown): boolean {
+  const source = chatSourceOf(message);
+  return (
+    source?.role === "assistant" &&
+    source.entries.some(
+      (entry) =>
+        entry.kind === "step" &&
+        entry.type === "reprompt" &&
+        asRecordOrNull(entry.data)?.reason === RUNS_ENDED_REASON,
+    )
+  );
 }
 
 // ─── assistant-ui messages ──────────────────────────────────────────────────

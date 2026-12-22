@@ -66,7 +66,7 @@ import { type Actor, actorFilter } from "../../lib/actor.ts";
 import { runReadCondition } from "../../lib/run-visibility.ts";
 import { readsAgentContent, type SpaceGrant } from "../../lib/permissions.ts";
 import { countsByPackage, recordRunFinished, unreadRunCondition } from "./run-reads.ts";
-import { appendTranscriptEntry, type TranscriptOwner } from "./transcript.ts";
+import { appendTranscriptEntry, readFinalMessage, type TranscriptOwner } from "./transcript.ts";
 import { ApiError, conflict, forbidden, invalidRequest, notFound } from "../../lib/errors.ts";
 import { getPlatformRunLimits } from "../run-limits.ts";
 import { detachOrDeleteContainedFiles } from "../files.ts";
@@ -208,6 +208,7 @@ const enrichedRunColumns = {
   originRunId: runs.originRunId,
   originChatSessionId: runs.originChatSessionId,
   originToolCallId: runs.originToolCallId,
+  rootRunId: runs.rootRunId,
 } as const;
 
 /** Row shape produced by `enrichedRunColumns` — a strict subset of a `runs` row. */
@@ -347,6 +348,7 @@ function runRowToWireDto(row: RunProjection): RunWireDto {
     origin_run_id: row.originRunId,
     origin_chat_session_id: row.originChatSessionId,
     origin_tool_call_id: row.originToolCallId,
+    root_run_id: row.rootRunId,
   };
 }
 
@@ -512,7 +514,7 @@ async function acquireRunNumberLock(tx: DbTx, scope: SpaceScope, packageId: stri
  * run-teardown family, and every transaction that takes it takes it FIRST:
  *
  *   run_concurrency:<org>  →  organizations row  →  packages row  →  files rows
- *                          →  run_number:<org>:<space>:<package>
+ *                          →  parent run row  →  run_number:<org>:<space>:<package>
  *
  * (Each participant takes the subset it needs, never a different order.)
  *
@@ -718,14 +720,58 @@ interface CreateRunParams {
   payerUserId?: string | null;
   /** What launched the run in-process: `runs.origin_*`. */
   launchOrigin?: LaunchOrigin | undefined;
+  /** The run that launched this one with `start_run`: it joins its tree, under the tree's cap. */
+  treeParentRunId?: string | undefined;
 }
 
-/** The `runs.origin_*` values of a launch; all NULL when nothing in-process launched it. */
+/** A tree root's living (`pending`/`running`) descendants, at most; its depth is unbounded. */
+export const RUN_TREE_MAX_LIVING_DESCENDANTS = 10;
+
+/**
+ * Admit a run into the tree of `parentRunId`, in the transaction creating it; resolves the root it
+ * joins. The parent row is locked `FOR SHARE`: its terminal write (an UPDATE) waits for this
+ * transaction, so a parent that ends meanwhile either refuses the child here or finds it when it
+ * cancels its children. The organization's admission key, which `createRun` holds to commit, keeps
+ * two launches into one tree, on any instance, from both taking its last place.
+ */
+async function admitRunTreeChild(tx: DbTx, scope: OrgScope, parentRunId: string): Promise<string> {
+  const [parent] = await tx
+    .select({ status: runs.status, rootRunId: runs.rootRunId })
+    .from(runs)
+    .where(and(eq(runs.id, parentRunId), eq(runs.orgId, scope.orgId)))
+    .for("share");
+  if (!parent || !ACTIVE_RUN_STATUSES.has(parent.status)) {
+    throw conflict("run_tree_parent_ended", `Run '${parentRunId}' has ended: it launches no run`);
+  }
+  const rootRunId = parent.rootRunId ?? parentRunId;
+  const [living] = await tx
+    .select({ n: count() })
+    .from(runs)
+    .where(
+      and(
+        eq(runs.orgId, scope.orgId),
+        eq(runs.rootRunId, rootRunId),
+        inArray(runs.status, [...activeRunStatusValues]),
+      ),
+    );
+  if ((living?.n ?? 0) >= RUN_TREE_MAX_LIVING_DESCENDANTS) {
+    throw conflict(
+      "run_tree_cap_reached",
+      `This run tree already has ${RUN_TREE_MAX_LIVING_DESCENDANTS} runs in progress below its root, ` +
+        `the most it may have: wait for one of them to end, or cancel one with \`cancel_run\`.`,
+    );
+  }
+  return rootRunId;
+}
+
+/** What a run records of its launch: nothing in-process launched it when all are empty. */
 function launchOriginColumns(origin: LaunchOrigin | undefined) {
+  const chatSessionId = origin && "chatSessionId" in origin ? origin.chatSessionId : null;
   return {
     originRunId: origin && "runId" in origin ? origin.runId : null,
-    originChatSessionId: origin && "chatSessionId" in origin ? origin.chatSessionId : null,
+    originChatSessionId: chatSessionId,
     originToolCallId: origin?.toolCallId ?? null,
+    chatEndOwed: chatSessionId !== null,
   };
 }
 
@@ -866,6 +912,9 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
     }
 
     const origin = await resolveLaunchOrigin(tx, scope, params.launchOrigin);
+    const rootRunId = params.treeParentRunId
+      ? await admitRunTreeChild(tx, scope, params.treeParentRunId)
+      : null;
 
     // Last of the admission locks: `run_number` is per (org, space, package) and
     // nothing outside this file takes it, but it is still acquired after the
@@ -924,6 +973,7 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
       sandboxEgress: params.sandboxEgress ?? null,
       payerUserId: params.payerUserId ?? null,
       ...launchOriginColumns(origin.stored),
+      rootRunId,
       ...(params.connectionOverrides !== undefined
         ? { connectionOverrides: params.connectionOverrides }
         : {}),
@@ -1990,7 +2040,7 @@ export function listScheduleRuns(
 
 /**
  * Runs of `orgId` across the spaces of `grants`, paginated, with optional
- * kind / status / date / package / chat-session filters. Powers `GET /api/runs` (one
+ * kind / status / date / package / chat-session / launching-run filters. Powers `GET /api/runs` (one
  * grant, the request's space) and `GET /api/orgs/{orgId}/runs` (one per space
  * the caller reaches): a space where the caller reads every run contributes
  * all of them, any other its actor's own (`runReadCondition`), and a row shows
@@ -2010,6 +2060,7 @@ export async function listGlobalRuns(
     startDate,
     endDate,
     chatSessionId,
+    originRunId,
     packageId,
     search,
     unread = false,
@@ -2026,6 +2077,7 @@ export async function listGlobalRuns(
   if (startDate) conditions.push(gte(runs.startedAt, startDate));
   if (endDate) conditions.push(lte(runs.startedAt, endDate));
   if (packageId) conditions.push(eq(runs.packageId, packageId));
+  if (originRunId) conditions.push(eq(runs.originRunId, originRunId));
   if (spaceKind) {
     // One more AND on top of the reach: it can only narrow. A personal space has an owner.
     const kindOfSpace = db
@@ -2152,6 +2204,9 @@ export async function getRunFull(
     ),
     inline_manifest: inlineManifest,
     inline_prompt: inlinePrompt,
+    final_message: ACTIVE_RUN_STATUSES.has(row.run.status)
+      ? null
+      : await readFinalMessage({ orgId }, row.run),
   };
 }
 

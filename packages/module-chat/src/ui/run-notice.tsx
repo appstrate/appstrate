@@ -28,32 +28,36 @@ export function RunNoticeBlock({ notice }: { notice: RunNotice }) {
             </>
           ) : null}
         </p>
-        <ul className="flex flex-col gap-1">
-          {notice.files.map((file) => {
-            const { onActivate, label } = fileActivation(
-              { id: file.id, name: file.name, spaceId: notice.spaceId },
-              openFile,
-              t,
-            );
-            return (
-              <li key={file.id} className="flex min-w-0 items-center gap-1.5">
-                <FileIcon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
-                <button
-                  type="button"
-                  onClick={onActivate}
-                  aria-label={label}
-                  className="min-w-0 truncate text-left underline-offset-2 hover:underline"
-                >
-                  {file.name || t("file.unnamed")}
-                </button>
-                <span className="text-muted-foreground shrink-0 text-xs">
-                  {formatBytes(file.size)}
-                </span>
-              </li>
-            );
-          })}
-        </ul>
-        <p className="text-muted-foreground text-xs">{t("turn.notice.run.resume")}</p>
+        {notice.files.length > 0 ? (
+          <>
+            <ul className="flex flex-col gap-1">
+              {notice.files.map((file) => {
+                const { onActivate, label } = fileActivation(
+                  { id: file.id, name: file.name, spaceId: notice.spaceId },
+                  openFile,
+                  t,
+                );
+                return (
+                  <li key={file.id} className="flex min-w-0 items-center gap-1.5">
+                    <FileIcon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
+                    <button
+                      type="button"
+                      onClick={onActivate}
+                      aria-label={label}
+                      className="min-w-0 truncate text-left underline-offset-2 hover:underline"
+                    >
+                      {file.name || t("file.unnamed")}
+                    </button>
+                    <span className="text-muted-foreground shrink-0 text-xs">
+                      {formatBytes(file.size)}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+            <p className="text-muted-foreground text-xs">{t("turn.notice.run.resume")}</p>
+          </>
+        ) : null}
       </div>
     </div>
   );

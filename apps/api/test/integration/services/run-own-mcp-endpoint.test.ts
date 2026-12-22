@@ -111,7 +111,7 @@ describe("a run calling the platform's own MCP endpoint", () => {
       remoteIntegrationManifest({
         name: ID,
         url,
-        tools_policy: { run_and_wait: {} },
+        tools_policy: { start_run: {} },
         auths: { api_key: bearerApiKeyAuth(authorizedUris) },
       }),
     );
@@ -163,7 +163,7 @@ describe("a run calling the platform's own MCP endpoint", () => {
       sourceKind: "remote",
       manifest: { name: ID, version: "1.0.0", server: { url } },
       spawnEnv: {},
-      toolAllowlist: ["run_and_wait"],
+      toolAllowlist: ["start_run"],
       hiddenTools: [],
       blockedTools: [],
     };
@@ -230,7 +230,7 @@ describe("a run calling the platform's own MCP endpoint", () => {
     const { sources, tools, notStarted } = await openSources(spec);
     try {
       expect(notStarted).toEqual([]);
-      await tools.get("self__run_and_wait")!.execute("toolu_parent_1", LAUNCH);
+      await tools.get("self__start_run")!.execute("toolu_parent_1", LAUNCH);
       const children = await childRuns();
       expect(children).toHaveLength(1);
       expect(children[0]).toMatchObject({
@@ -270,7 +270,7 @@ describe("a run calling the platform's own MCP endpoint", () => {
           jsonrpc: "2.0",
           id,
           method: "tools/call",
-          params: { name: "run_and_wait", arguments: args },
+          params: { name: "start_run", arguments: args },
         }),
       });
     const launched = (await (await call(1, LAUNCH)).json()) as JsonRpcEnvelope;

@@ -243,7 +243,7 @@ describe("run inputs across spaces", () => {
     const ofA = await runOutput(ctx.defaultSpaceId, ctx.user.id);
     const sessionId = `chs_${crypto.randomUUID()}`;
     const own = await chatUpload(ctx.user.id, sessionId);
-    // A credential bound to [A, B] (the chat's bearer, as `run_and_wait` launches with it in B)
+    // A credential bound to [A, B] (the chat's bearer, as `start_run` launches with it in B)
     // acts in the one space a request entered: a file of A is a missing one from B, its own
     // conversation's upload is read wherever it launches.
     const bound = loopbackHeaders(ctx, ctx.orgId, {

@@ -1097,7 +1097,7 @@ function checkHealth(
       requiredScopes: oauthScopesForAuth(args, conn.authKey),
       ownedByActor,
       source,
-      message: `Connection for ${args.integrationId} grants more permissions than the agent asks for: ${excess.join(", ")}. This integration refuses broader connections (setting refuse_broader_connections): choose a narrower connection, or create one with only the agent's permissions.`,
+      message: `Connection for ${args.integrationId} grants more permissions than the agent asks for: ${excess.join(", ")}. This integration refuses broader connections (setting refuse_broader_connections): choose a narrower connection, create one with only the agent's permissions, or have the agent's manifest ask for these (\`integrations_configuration["${args.integrationId}"].scopes\`).`,
     });
   }
 

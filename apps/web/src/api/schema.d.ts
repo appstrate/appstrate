@@ -2335,7 +2335,7 @@ export interface paths {
         put?: never;
         /**
          * Per-organization MCP Streamable HTTP endpoint
-         * @description Model Context Protocol server (Streamable HTTP, stateless) for a single organization. Accepts JSON-RPC 2.0 messages (`server/discover` or `initialize`, `tools/list`, `tools/call`). The tools it declares follow the caller's permissions: the read-only set (`search`, `describe`, `read` and `get_me`) is always present, while the acting tools — `invoke_operation` (`mcp:invoke`), `run_and_wait` (`mcp:invoke` plus `agents:run` and a run-read permission), `list_files` (whatever guards the `listFiles` operation's own route), `import_package_file`, `get_runtime_capabilities` (the grants of an inline run), `validate_package_file` (those of `import_package_file` or of an inline run), and `call_integration_tool`, with the `integration_tool` kind of `search` and `describe` (`mcp:invoke` plus `credential-proxy:call-own` or `credential-proxy:call`, on a bearer credential the credential proxy accepts) — are declared only to a caller whose grants make them usable, so `tools/list` differs by role. Together they let an MCP client discover and call platform API operations, launch and wait for agent runs, and call third-party APIs through the caller's own connections (and those shared into the space, for a caller holding `credential-proxy:call`), with the caller's own credentials. `call_integration_tool` is the only MCP path to the credential proxy: `/api/credential-proxy/proxy` is not an operation `invoke_operation` serves. Each organization has its own endpoint: a token obtained for this endpoint is audience-bound (RFC 8707) to the per-org resource URI `<APP_URL>/api/mcp/o/{org}` and cannot drive any other organization. To use several organizations, configure one MCP server entry per organization. Without a pinned space (no space-bound credential, no `/s/{space}` in the URL) the connection reaches every space where the caller holds a role. Describe an operation before choosing its destination. Organization-level operations need no space. A space-dependent call can name its destination in its operation arguments. When the destination is still open, pass one of the reachable ids as `space_id`. Requires the `mcp:read` permission (and `mcp:invoke` to call operations). A refused tool call (missing, unknown or invalid argument, unknown operation or space, missing grant) is a `tools/call` result with `isError: true` whose text is `{ code, error, … }`; an operation the route answered with an HTTP error is returned as `{ status, body }` with `isError: true`, except a 403 the caller's permissions explain, which is a `not_granted` refusal. Only an unknown tool name is a JSON-RPC `-32602`.
+         * @description Model Context Protocol server (Streamable HTTP, stateless) for a single organization. Accepts JSON-RPC 2.0 messages (`server/discover` or `initialize`, `tools/list`, `tools/call`). The tools it declares follow the caller's permissions: the read-only set (`search`, `describe`, `read` and `get_me`) is always present, while the acting tools — `invoke_operation` (`mcp:invoke`), `start_run` (`mcp:invoke` plus `agents:run` and a run-read permission), `list_files` (whatever guards the `listFiles` operation's own route), `import_package_file`, `get_runtime_capabilities` (the grants of an inline run), `validate_package_file` (those of `import_package_file` or of an inline run), and `call_integration_tool`, with the `integration_tool` kind of `search` and `describe` (`mcp:invoke` plus `credential-proxy:call-own` or `credential-proxy:call`, on a bearer credential the credential proxy accepts) — are declared only to a caller whose grants make them usable, so `tools/list` differs by role. Together they let an MCP client discover and call platform API operations, launch agent runs and follow them, and call third-party APIs through the caller's own connections (and those shared into the space, for a caller holding `credential-proxy:call`), with the caller's own credentials. `call_integration_tool` is the only MCP path to the credential proxy: `/api/credential-proxy/proxy` is not an operation `invoke_operation` serves. Each organization has its own endpoint: a token obtained for this endpoint is audience-bound (RFC 8707) to the per-org resource URI `<APP_URL>/api/mcp/o/{org}` and cannot drive any other organization. To use several organizations, configure one MCP server entry per organization. Without a pinned space (no space-bound credential, no `/s/{space}` in the URL) the connection reaches every space where the caller holds a role. Describe an operation before choosing its destination. Organization-level operations need no space. A space-dependent call can name its destination in its operation arguments. When the destination is still open, pass one of the reachable ids as `space_id`. Requires the `mcp:read` permission (and `mcp:invoke` to call operations). A refused tool call (missing, unknown or invalid argument, unknown operation or space, missing grant) is a `tools/call` result with `isError: true` whose text is `{ code, error, … }`; an operation the route answered with an HTTP error is returned as `{ status, body }` with `isError: true`, except a 403 the caller's permissions explain, which is a `not_granted` refusal. Only an unknown tool name is a JSON-RPC `-32602`.
          */
         post: operations["mcpStreamableHttpPost"];
         delete?: never;
@@ -2359,7 +2359,7 @@ export interface paths {
         put?: never;
         /**
          * Space-pinned MCP Streamable HTTP endpoint
-         * @description Model Context Protocol server (Streamable HTTP, stateless) for one space of an organization: the organization's endpoint pinned to `{space}` by its URL, usable by any client. Every call acts in `{space}`, and tools take no `space_id`. Accepts JSON-RPC 2.0 messages (`server/discover` or `initialize`, `tools/list`, `tools/call`). The tools it declares follow the caller's permissions: the read-only set (`search`, `describe`, `read` and `get_me`) is always present, while the acting tools — `invoke_operation` (`mcp:invoke`), `run_and_wait` (`mcp:invoke` plus `agents:run` and a run-read permission), `list_files` (whatever guards the `listFiles` operation's own route), `import_package_file`, `get_runtime_capabilities` (the grants of an inline run), `validate_package_file` (those of `import_package_file` or of an inline run), and `call_integration_tool`, with the `integration_tool` kind of `search` and `describe` (`mcp:invoke` plus `credential-proxy:call-own` or `credential-proxy:call`, on a bearer credential the credential proxy accepts) — are declared only to a caller whose grants make them usable, so `tools/list` differs by role. Together they let an MCP client discover and call platform API operations, launch and wait for agent runs, and call third-party APIs through the caller's own connections (and those shared into the space, for a caller holding `credential-proxy:call`), with the caller's own credentials. `call_integration_tool` is the only MCP path to the credential proxy: `/api/credential-proxy/proxy` is not an operation `invoke_operation` serves. The endpoint is its own OAuth protected resource, `<APP_URL>/api/mcp/o/{org}/s/{space}` (RFC 8707, RFC 9728). It accepts a token bound to that URI or to the organization's resource `<APP_URL>/api/mcp/o/{org}`. A token bound to the space reaches neither another space nor the organization's endpoint. Whatever credential reaches it (a space-bound or organization-bound token, a session), the endpoint confines the request to `{space}` and caps it like a space API key: no organization-level permission (member management, organization settings) is in its reach, another space cannot be named (a 403), and neither the user's other spaces nor their other organizations are listed. Requires the `mcp:read` permission (and `mcp:invoke` to call operations). A refused tool call (missing, unknown or invalid argument, unknown operation or space, missing grant) is a `tools/call` result with `isError: true` whose text is `{ code, error, … }`; an operation the route answered with an HTTP error is returned as `{ status, body }` with `isError: true`, except a 403 the caller's permissions explain, which is a `not_granted` refusal. Only an unknown tool name is a JSON-RPC `-32602`.
+         * @description Model Context Protocol server (Streamable HTTP, stateless) for one space of an organization: the organization's endpoint pinned to `{space}` by its URL, usable by any client. Every call acts in `{space}`, and tools take no `space_id`. Accepts JSON-RPC 2.0 messages (`server/discover` or `initialize`, `tools/list`, `tools/call`). The tools it declares follow the caller's permissions: the read-only set (`search`, `describe`, `read` and `get_me`) is always present, while the acting tools — `invoke_operation` (`mcp:invoke`), `start_run` (`mcp:invoke` plus `agents:run` and a run-read permission), `list_files` (whatever guards the `listFiles` operation's own route), `import_package_file`, `get_runtime_capabilities` (the grants of an inline run), `validate_package_file` (those of `import_package_file` or of an inline run), and `call_integration_tool`, with the `integration_tool` kind of `search` and `describe` (`mcp:invoke` plus `credential-proxy:call-own` or `credential-proxy:call`, on a bearer credential the credential proxy accepts) — are declared only to a caller whose grants make them usable, so `tools/list` differs by role. Together they let an MCP client discover and call platform API operations, launch agent runs and follow them, and call third-party APIs through the caller's own connections (and those shared into the space, for a caller holding `credential-proxy:call`), with the caller's own credentials. `call_integration_tool` is the only MCP path to the credential proxy: `/api/credential-proxy/proxy` is not an operation `invoke_operation` serves. The endpoint is its own OAuth protected resource, `<APP_URL>/api/mcp/o/{org}/s/{space}` (RFC 8707, RFC 9728). It accepts a token bound to that URI or to the organization's resource `<APP_URL>/api/mcp/o/{org}`. A token bound to the space reaches neither another space nor the organization's endpoint. Whatever credential reaches it (a space-bound or organization-bound token, a session), the endpoint confines the request to `{space}` and caps it like a space API key: no organization-level permission (member management, organization settings) is in its reach, another space cannot be named (a 403), and neither the user's other spaces nor their other organizations are listed. Requires the `mcp:read` permission (and `mcp:invoke` to call operations). A refused tool call (missing, unknown or invalid argument, unknown operation or space, missing grant) is a `tools/call` result with `isError: true` whose text is `{ code, error, … }`; an operation the route answered with an HTTP error is returned as `{ status, body }` with `isError: true`, except a 403 the caller's permissions explain, which is a `not_granted` refusal. Only an unknown tool name is a JSON-RPC `-32602`.
          */
         post: operations["mcpStreamableHttpPostInSpace"];
         delete?: never;
@@ -6466,7 +6466,7 @@ export interface paths {
         put?: never;
         /**
          * Journal the upstream calls a run's sidecar dispatched
-         * @description Sidecar-only. Auth via Bearer run token. A batch of the upstream calls the run's sidecar dispatched for its local integrations (the MITM listener, a local MCP server's `tools/call` when no MITM listener sees its upstream requests), one record per call that may have reached the upstream, taken from its final attempt. Each is written to the connection-call journal (`connection_calls`) with the run's organization, space, actor and API key, `auth_method` `run_token`, `run_id` set and a null `request_id` (the batch's request is not the call's); the sidecar sends none of those. A record carries its `call_id` and `called_at`, stored as the row's `call_id` and `called_at`: `(run_id, call_id)` is unique, so a batch sent twice is stored once and the second answers `204` as well. Every record is checked before any is written, against the run's frozen kickoff snapshot alone — never the live agent or the space's activation, so a call that left stays journaled when its integration is switched off or the agent edited or deleted mid-run: a non-null `connection_id` is one the run bound to that integration (else `400 connection_not_in_run`), and a record with a null `connection_id` names an integration the run resolved (else `400 invalid_request`); one record that fails refuses the whole batch. The text of a record is bounded at 2048 characters and stored truncated to the journal's own caps. A run with no actor writes nothing and answers `204`. A record carrying `credential_revision` (a 2xx answered with that credential) also ends the connection's rejection streak: a non-OAuth2 connection's count of consecutive upstream rejections is reset to 0, unless the connection no longer holds that credential, the run's actor can no longer reach it (deleted, unshared, moved to another space), or it is already flagged `needsReconnection`. An OAuth2 connection's count tracks token refreshes and is left untouched. A token whose run is no longer `running` is refused (`403`).
+         * @description Sidecar-only. Auth via Bearer run token. A batch of the upstream calls the run's sidecar dispatched for its local integrations (the MITM listener, a local MCP server's `tools/call` when no MITM listener sees its upstream requests), one record per call that may have reached the upstream, taken from its final attempt. Each is written to the connection-call journal (`connection_calls`) with the run's organization, space, actor and API key, `auth_method` `run_token`, `run_id` the run of the token and a null `request_id` (the batch's request is not the call's); the sidecar sends none of those. The calls a child run makes in the sandbox of another run are sent apart, with the child's own token, which the platform gave the sidecar with each of them. A record carries its `call_id` and `called_at`, stored as the row's `call_id` and `called_at`: `(run_id, call_id)` is unique, so a batch sent twice is stored once and the second answers `204` as well. Every record is checked before any is written, against the run's frozen kickoff snapshot alone — never the live agent or the space's activation, so a call that left stays journaled when its integration is switched off or the agent edited or deleted mid-run: a non-null `connection_id` is one the run bound to that integration (else `400 connection_not_in_run`), and a record with a null `connection_id` names an integration the run resolved (else `400 invalid_request`); one record that fails refuses the whole batch. The text of a record is bounded at 2048 characters and stored truncated to the journal's own caps. A run with no actor writes nothing and answers `204`. A record carrying `credential_revision` (a 2xx answered with that credential) also ends the connection's rejection streak: a non-OAuth2 connection's count of consecutive upstream rejections is reset to 0, unless the connection no longer holds that credential, the run's actor can no longer reach it (deleted, unshared, moved to another space), or it is already flagged `needsReconnection`. An OAuth2 connection's count tracks token refreshes and is left untouched. A token whose run is no longer `running` is refused (`403`).
          */
         post: operations["reportIntegrationCalls"];
         delete?: never;
@@ -8947,7 +8947,7 @@ export interface components {
             /** @description Name of the model connection the run was launched on (`modelCredentialId`), as it read at launch: a later rename does not change it, nor does the deletion of the connection (`modelCredentialId` then reads `null`). `null` for a built-in or aliased model and for a run launched before the label was recorded. A run served by organization API keys resolves its connection per call, so a later call may be served by the next one when this one is suspended. */
             model_connection_label: string | null;
             /**
-             * @description The workload size the run's plan was sized to at launch: the size in force (the space's, else the organization's, else the default size) held under the instance's ceiling, not the one a settings level named. `null` for a run launched before the size was recorded.
+             * @description The workload size the run's plan was sized to at launch: the size in force (the space's, else the organization's, else the default size) held under the instance's ceiling, not the one a settings level named. A child run that works in the sandbox of another run records that run's size. `null` for a run launched before the size was recorded.
              * @enum {string|null}
              */
             run_size: "s" | "m" | "l" | "xl" | null;
@@ -8979,6 +8979,8 @@ export interface components {
             } | null;
             /** @description Inline runs only. Snapshot of the prompt submitted at run time. Null once the shadow has been compacted. */
             inline_prompt?: string | null;
+            /** @description Absent from run lists. The text of the agent's last message, on a run that ended without calling `output`. `null` while the run is in flight, when `result` holds an output, and when the run's last turn carries no text. */
+            final_message?: string | null;
             /** @description True when the caller has not read this run yet. Per recipient, so a dashboard user and an end-user see independent state. Drives the unread dot on run rows; `PUT /api/runs/{id}/read` clears it. */
             unread: boolean;
             /** @description Per-(app, package) monotonic counter assigned at run creation. Stable identifier for UI display. */
@@ -9002,12 +9004,14 @@ export interface components {
             dependency_overrides: {
                 [key: string]: string;
             } | null;
-            /** @description The run whose call to this platform's MCP server launched this run. At most one of `origin_run_id` and `origin_chat_session_id` is set; both are null for a launch from REST, the CLI, a schedule or an external MCP client. Set by the platform, never by the caller. */
+            /** @description The run whose tool call launched this run: a call to this platform's MCP server, or to the native `start_run` tool of `@appstrate/platform` (then `root_run_id` is set too). At most one of `origin_run_id` and `origin_chat_session_id` is set; both are null for a launch from REST, the CLI, a schedule or an external MCP client. Set by the platform, never by the caller. */
             origin_run_id: string | null;
             /** @description The chat conversation whose tool call launched this run. Null when the conversation is deleted, and see `origin_run_id`. */
             origin_chat_session_id: string | null;
             /** @description The tool call, in the run or conversation of the origin, that launched this run. Set only beside an origin. */
             origin_tool_call_id: string | null;
+            /** @description The root of the run tree this run belongs to. Set only on a run launched by its parent run (`origin_run_id`) through the native `start_run` tool of `@appstrate/platform`; null on every other run, a tree's root included. Set by the platform, never by the caller. */
+            root_run_id: string | null;
             /** @description Connections resolved for this run, projected from the internal snapshot for display — one entry per BOUND connection, so an integration bound to several contributes several entries sharing an `integration_package_id`. Null when the agent declares no integrations. */
             connections_used: {
                 integration_package_id: string;
@@ -9037,64 +9041,6 @@ export interface components {
                  */
                 source: "admin_pin" | "org_default_enforced" | "run_override" | "schedule_override" | "member_pin" | "org_default" | "fallback_auto" | null;
             }[] | null;
-        };
-        RunAndWaitPending: {
-            /** @description The run id. */
-            id: string | null;
-            /** @description The run's agent (`@scope/name`). */
-            packageId: string | null;
-            /** @enum {string|null} */
-            status: "pending" | "running" | "success" | "failed" | "timeout" | "cancelled" | null;
-            /** @description The launch's `warnings` (see LaunchWarnings); `[]` when none. */
-            warnings: components["schemas"]["ConnectionResolutionWarning"][];
-            /** @description The space the run was launched in. Present on an org-wide MCP connection only, where each call names its space. */
-            space?: {
-                id: string;
-                name: string;
-            };
-            /** @constant */
-            done: false;
-        };
-        /** @description The `run_and_wait` MCP tool's result. `done` is its only discriminant: `true` once the run reached a terminal status, `false` when the wait ended first — the run is still going, and the payload carries no outcome. The run is still going: never call `run_and_wait` again for it — read its outcome with `getRun` on its `id`. */
-        RunAndWaitResult: components["schemas"]["RunAndWaitPending"] | components["schemas"]["RunAndWaitTerminal"];
-        RunAndWaitTerminal: {
-            /** @description The run id. */
-            id: string | null;
-            /** @description The run's agent (`@scope/name`). */
-            packageId: string | null;
-            /** @enum {string|null} */
-            status: "pending" | "running" | "success" | "failed" | "timeout" | "cancelled" | null;
-            /** @description The launch's `warnings` (see LaunchWarnings); `[]` when none. */
-            warnings: components["schemas"]["ConnectionResolutionWarning"][];
-            /** @description The space the run was launched in. Present on an org-wide MCP connection only, where each call names its space. */
-            space?: {
-                id: string;
-                name: string;
-            };
-            /** @constant */
-            done: true;
-            /** @description The run's output payload. Absent when `truncated` replaces it. */
-            result?: unknown;
-            /** @description The run's own failure; never a wait outcome. */
-            error?: string;
-            /** @description Files the run published; absent when it published none. */
-            files?: {
-                id: string;
-                /** @description `appfile://` URI. */
-                uri: string;
-                name: string;
-                mime: string;
-                size: number;
-            }[];
-            /**
-             * @description `result` was over 32768 bytes of JSON: `result_head` holds its prefix, `getRun` the whole of it.
-             * @constant
-             */
-            truncated?: true;
-            result_size_bytes?: number;
-            result_head?: string;
-            /** @description How to read a truncated result. */
-            message?: string;
         };
         /** @description A launch warning about the run rather than an integration, on `field: skills.<id>`: `skill_scripts_need_sandbox`, a skill of the agent ships scripts and no declared integration gives the run a workspace to execute them in (declare `@appstrate/sandbox`). The run starts; the skill's scripts are unavailable to it. */
         RunLaunchWarning: components["schemas"]["ResolutionFieldError"] & {
@@ -9199,7 +9145,7 @@ export interface components {
             /** @description Name of the model connection the run was launched on (`modelCredentialId`), as it read at launch: a later rename does not change it, nor does the deletion of the connection (`modelCredentialId` then reads `null`). `null` for a built-in or aliased model and for a run launched before the label was recorded. A run served by organization API keys resolves its connection per call, so a later call may be served by the next one when this one is suspended. */
             model_connection_label?: string | null;
             /**
-             * @description The workload size the run's plan was sized to at launch: the size in force (the space's, else the organization's, else the default size) held under the instance's ceiling, not the one a settings level named. `null` for a run launched before the size was recorded.
+             * @description The workload size the run's plan was sized to at launch: the size in force (the space's, else the organization's, else the default size) held under the instance's ceiling, not the one a settings level named. A child run that works in the sandbox of another run records that run's size. `null` for a run launched before the size was recorded.
              * @enum {string|null}
              */
             run_size?: "s" | "m" | "l" | "xl" | null;
@@ -9231,6 +9177,8 @@ export interface components {
             } | null;
             /** @description Inline runs only. Snapshot of the prompt submitted at run time. Null once the shadow has been compacted. */
             inline_prompt?: string | null;
+            /** @description Absent from run lists. The text of the agent's last message, on a run that ended without calling `output`. `null` while the run is in flight, when `result` holds an output, and when the run's last turn carries no text. */
+            final_message?: string | null;
             /** @description True when the caller has not read this run yet. Per recipient, so a dashboard user and an end-user see independent state. Drives the unread dot on run rows; `PUT /api/runs/{id}/read` clears it. */
             unread?: boolean;
             /** @description Per-(app, package) monotonic counter assigned at run creation. Stable identifier for UI display. */
@@ -9254,12 +9202,14 @@ export interface components {
             dependency_overrides?: {
                 [key: string]: string;
             } | null;
-            /** @description The run whose call to this platform's MCP server launched this run. At most one of `origin_run_id` and `origin_chat_session_id` is set; both are null for a launch from REST, the CLI, a schedule or an external MCP client. Set by the platform, never by the caller. */
+            /** @description The run whose tool call launched this run: a call to this platform's MCP server, or to the native `start_run` tool of `@appstrate/platform` (then `root_run_id` is set too). At most one of `origin_run_id` and `origin_chat_session_id` is set; both are null for a launch from REST, the CLI, a schedule or an external MCP client. Set by the platform, never by the caller. */
             origin_run_id?: string | null;
             /** @description The chat conversation whose tool call launched this run. Null when the conversation is deleted, and see `origin_run_id`. */
             origin_chat_session_id?: string | null;
             /** @description The tool call, in the run or conversation of the origin, that launched this run. Set only beside an origin. */
             origin_tool_call_id?: string | null;
+            /** @description The root of the run tree this run belongs to. Set only on a run launched by its parent run (`origin_run_id`) through the native `start_run` tool of `@appstrate/platform`; null on every other run, a tree's root included. Set by the platform, never by the caller. */
+            root_run_id?: string | null;
             /** @description Connections resolved for this run, projected from the internal snapshot for display — one entry per BOUND connection, so an integration bound to several contributes several entries sharing an `integration_package_id`. Null when the agent declares no integrations. */
             connections_used?: {
                 integration_package_id: string;
@@ -9591,6 +9541,64 @@ export interface components {
             /** @description Packages this space homed that no other space had placed: deleted */
             deleted_packages: number;
         };
+        StartRunPending: {
+            /** @description The run id. */
+            id: string | null;
+            /** @description The run's agent (`@scope/name`). */
+            packageId: string | null;
+            /** @enum {string|null} */
+            status: "pending" | "running" | "success" | "failed" | "timeout" | "cancelled" | null;
+            /** @description The launch's `warnings` (see LaunchWarnings); `[]` when none. */
+            warnings: components["schemas"]["ConnectionResolutionWarning"][];
+            /** @description The space the run was launched in. Present on an org-wide MCP connection only, where each call names its space. */
+            space?: {
+                id: string;
+                name: string;
+            };
+            /** @constant */
+            done: false;
+        };
+        /** @description The `start_run` MCP tool's result. `done` is its only discriminant: `true` once the run reached a terminal status, `false` when the wait ended first — the run is still going, and the payload carries no outcome. The run is still going: never call `start_run` again for it — read its outcome with `getRun` on its `id`. */
+        StartRunResult: components["schemas"]["StartRunPending"] | components["schemas"]["StartRunTerminal"];
+        StartRunTerminal: {
+            /** @description The run id. */
+            id: string | null;
+            /** @description The run's agent (`@scope/name`). */
+            packageId: string | null;
+            /** @enum {string|null} */
+            status: "pending" | "running" | "success" | "failed" | "timeout" | "cancelled" | null;
+            /** @description The launch's `warnings` (see LaunchWarnings); `[]` when none. */
+            warnings: components["schemas"]["ConnectionResolutionWarning"][];
+            /** @description The space the run was launched in. Present on an org-wide MCP connection only, where each call names its space. */
+            space?: {
+                id: string;
+                name: string;
+            };
+            /** @constant */
+            done: true;
+            /** @description What the run gave: `{ output }`, the payload of its `output` call, or, when it made none, `{ message }`, the text of its last message. Absent when it gave neither, and when `truncated` replaces it. */
+            result?: unknown;
+            /** @description The run's own failure; never a wait outcome. */
+            error?: string;
+            /** @description Files the run published; absent when it published none. */
+            files?: {
+                id: string;
+                /** @description `appfile://` URI. */
+                uri: string;
+                name: string;
+                mime: string;
+                size: number;
+            }[];
+            /**
+             * @description `result` was over 32768 bytes of JSON: `result_head` holds its prefix, `getRun` the whole of it.
+             * @constant
+             */
+            truncated?: true;
+            result_size_bytes?: number;
+            result_head?: string;
+            /** @description How to read a truncated result. */
+            message?: string;
+        };
         TestResult: {
             ok: boolean;
             /** @description Response time in milliseconds */
@@ -9915,7 +9923,7 @@ export interface components {
             /** @constant */
             kind: "step";
             /** @enum {string} */
-            type: "compaction" | "warning" | "error" | "retry" | "deadline" | "reprompt" | "output" | "file_published" | "log" | "runtime_ready" | "turn_end" | "run_launched";
+            type: "compaction" | "warning" | "error" | "retry" | "deadline" | "reprompt" | "output" | "file_published" | "log" | "runtime_ready" | "turn_end" | "run_launched" | "child_run_ended";
             /** @enum {string} */
             level: "debug" | "info" | "warn" | "error";
             data: {
@@ -11501,6 +11509,7 @@ export interface operations {
                      *       "origin_run_id": null,
                      *       "origin_chat_session_id": null,
                      *       "origin_tool_call_id": null,
+                     *       "root_run_id": null,
                      *       "user_name": null,
                      *       "end_user_name": null,
                      *       "api_key_name": null,
@@ -20729,7 +20738,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         result?: {
-                            /** @description A `tools/call` result's structured payload, matching the tool's `outputSchema` when it declares one. For `run_and_wait` this includes RunAndWaitResult on success and structured route or tool refusals on error. */
+                            /** @description A `tools/call` result's structured payload, matching the tool's `outputSchema` when it declares one. For `start_run` this includes StartRunResult on success and structured route or tool refusals on error. */
                             structuredContent?: Record<string, never>;
                         } & {
                             [key: string]: unknown;
@@ -20897,7 +20906,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         result?: {
-                            /** @description A `tools/call` result's structured payload, matching the tool's `outputSchema` when it declares one. For `run_and_wait` this includes RunAndWaitResult on success and structured route or tool refusals on error. */
+                            /** @description A `tools/call` result's structured payload, matching the tool's `outputSchema` when it declares one. For `start_run` this includes StartRunResult on success and structured route or tool refusals on error. */
                             structuredContent?: Record<string, never>;
                         } & {
                             [key: string]: unknown;
@@ -29868,6 +29877,8 @@ export interface operations {
                 end_date?: string;
                 /** @description Return only runs launched from this chat session. */
                 chat_session_id?: string;
+                /** @description Return only the runs this run launched with a tool call: its child runs (`start_run`) and the runs its calls to the MCP server launched. Composes with every other filter; a run the caller does not reach launches none it can read. */
+                origin_run_id?: string;
                 /** @description Narrow the list to the runs of team spaces (`team`) or of personal spaces (`personal`) among the spaces the caller reaches. It only narrows, never widens: when no reached space matches, the page is empty (`total: 0`). Omit (or send an empty value) for every reached space. Any value outside the enum is rejected with `400`. */
                 space_kind?: "team" | "personal";
                 /** @description Narrow the runs to those of these spaces, comma-separated on the wire (`spaceId=spc_a,spc_b`). It only narrows, never widens: a space the caller does not reach matches nothing, so when none is reached the page is empty (`total: 0`). Composes with `space_kind`. A value that is not a space id, or more than 100 ids, is rejected with `400`. Omit (or send an empty value) for every reached space. */
@@ -30010,6 +30021,7 @@ export interface operations {
                      *       "origin_run_id": null,
                      *       "origin_chat_session_id": null,
                      *       "origin_tool_call_id": null,
+                     *       "root_run_id": null,
                      *       "user_name": "Pierre",
                      *       "end_user_name": null,
                      *       "api_key_name": null,
@@ -33357,6 +33369,8 @@ export interface operations {
                 end_date?: string;
                 /** @description Return only runs launched from this chat session. */
                 chat_session_id?: string;
+                /** @description Return only the runs this run launched with a tool call: its child runs (`start_run`) and the runs its calls to the MCP server launched. Composes with every other filter; a run the caller does not reach launches none it can read. */
+                origin_run_id?: string;
                 /** @description Narrow the list to the runs of team spaces (`team`) or of personal spaces (`personal`) among the spaces the caller reaches. It only narrows, never widens: when no reached space matches, the page is empty (`total: 0`). Omit (or send an empty value) for every reached space. Any value outside the enum is rejected with `400`. */
                 space_kind?: "team" | "personal";
                 /** @description Narrow the runs to those of these spaces, comma-separated on the wire (`spaceId=spc_a,spc_b`). It only narrows, never widens: a space the caller does not reach matches nothing, so when none is reached the page is empty (`total: 0`). Composes with `space_kind`. A value that is not a space id, or more than 100 ids, is rejected with `400`. Omit (or send an empty value) for every reached space. */
@@ -33530,6 +33544,7 @@ export interface operations {
                      *       "origin_run_id": null,
                      *       "origin_chat_session_id": null,
                      *       "origin_tool_call_id": null,
+                     *       "root_run_id": null,
                      *       "user_name": null,
                      *       "end_user_name": null,
                      *       "api_key_name": null,
@@ -33996,6 +34011,7 @@ export interface operations {
                      *       "origin_run_id": null,
                      *       "origin_chat_session_id": null,
                      *       "origin_tool_call_id": null,
+                     *       "root_run_id": null,
                      *       "user_name": "Pierre",
                      *       "end_user_name": null,
                      *       "api_key_name": null,
@@ -34110,6 +34126,7 @@ export interface operations {
                      *       "origin_run_id": null,
                      *       "origin_chat_session_id": null,
                      *       "origin_tool_call_id": null,
+                     *       "root_run_id": null,
                      *       "user_name": "Pierre",
                      *       "end_user_name": null,
                      *       "api_key_name": null,

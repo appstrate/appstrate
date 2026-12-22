@@ -9,10 +9,10 @@
  *   1. the composer stages an upload and the chat materializes it into a
  *      chat-session-scoped file (`resolveChatAttachment`);
  *   2. the model reads the resulting `appfile://` URI off the attachment line
- *      and calls `run_and_wait` (kind:"inline") with it;
- *   3. `run-and-wait-client` POSTs the launch body to `/api/runs/inline`.
+ *      and calls `start_run` (kind:"inline") with it;
+ *   3. `start-run-client` POSTs the launch body to `/api/runs/inline`.
  *
- * Step 3 goes through the REAL client (`launchRunAndWait`) rather than a
+ * Step 3 goes through the REAL client (`launchStartRun`) rather than a
  * hand-written body, because that is where the defect lived: the client builds
  * the launch body from an allowlist, and a file argument it does not recognise
  * is dropped BEFORE the HTTP call — the route never sees it, so it cannot
@@ -35,7 +35,7 @@ import { createUpload } from "../../../src/services/uploads.ts";
 import { resolveChatAttachment } from "../../../src/services/files.ts";
 import { CONTEXT_FILES_FIELD } from "../../../src/services/inline-run.ts";
 import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
-import { launchRunAndWait } from "@appstrate/core/run-and-wait-client";
+import { launchStartRun } from "@appstrate/core/start-run-client";
 import { parseFileUri } from "@appstrate/core/file-uri";
 import {
   seedDefaultOrgModel,
@@ -106,9 +106,9 @@ describe("inline run launched from the chat with an attached file", () => {
     return { uri: resolved.uri, fileId: parseFileUri(resolved.uri)! };
   }
 
-  /** Drive the REAL run_and_wait launch path against the test app. */
+  /** Drive the REAL start_run launch path against the test app. */
   async function launchFromChat(args: Record<string, unknown>) {
-    return launchRunAndWait(args, {
+    return launchStartRun(args, {
       origin: "http://localhost",
       headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
       fetch: ((input: Parameters<typeof fetch>[0], init?: RequestInit) =>

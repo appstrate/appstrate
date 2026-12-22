@@ -219,7 +219,7 @@ export function apiToolSource(input: {
         ...(upload ? [upstreamTool(upload.descriptor)] : []),
       ];
     }),
-    { trusted: true },
+    { from: "platform" },
   );
 
   /** One `api_call`: its arguments planned against the workspace, then sent once. */

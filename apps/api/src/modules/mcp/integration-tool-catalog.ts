@@ -16,7 +16,7 @@ import {
   type AppstrateRequestExtra,
   type CallToolResult,
 } from "@appstrate/mcp-transport";
-import { RUN_CONNECT_OFFERS_HEADER } from "@appstrate/core/run-and-wait-client";
+import { RUN_CONNECT_OFFERS_HEADER } from "@appstrate/core/start-run-client";
 import { RESULT_NOTE_META_KEY } from "@appstrate/core/chat-contract";
 import type {
   IntegrationTool,
@@ -227,7 +227,7 @@ function boundedResult(result: CallToolResult, limit: number): CallToolResult {
 
 /**
  * The headers of a request to the proxy's tool routes. It asks for connect links: the MCP client
- * hands a refusal's `connect_url` to the human driving it, as `run_and_wait` does (see
+ * hands a refusal's `connect_url` to the human driving it, as `start_run` does (see
  * `RUN_CONNECT_OFFERS_HEADER`).
  */
 function toolRouteHeaders(ctx: DispatchContext, contentType?: string): Headers {

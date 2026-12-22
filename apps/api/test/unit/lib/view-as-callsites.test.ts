@@ -89,6 +89,10 @@ describe("persona-sensitive call sites", () => {
           "SSE runs outside the pipeline; it overlays explicitly",
         ],
         [
+          "apps/api/src/services/run-tree-launch.ts",
+          "a run keeps no role preview: its child is judged on the live role of the run's actor, or of the creator of its API key under the key's scopes",
+        ],
+        [
           "apps/api/src/services/scheduler.ts",
           "background fires revalidate the saved actor's live grants; no request persona survives into a schedule",
         ],
@@ -125,6 +129,10 @@ describe("persona-sensitive call sites", () => {
         [
           "apps/api/src/services/model-providers/credentials.ts",
           "the pairing redeem carries no request principal, hence no persona: it judges the minter's live role",
+        ],
+        [
+          "apps/api/src/services/run-tree-launch.ts",
+          "the org half of that same live role; the launch comes from a run's loop, with no request and no persona",
         ],
       ],
     },

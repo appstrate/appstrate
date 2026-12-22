@@ -2,8 +2,8 @@
 // Copyright 2026 Appstrate
 
 import { isMcpProtocolError, ProtocolError, scrubSecretMaterial } from "@appstrate/mcp-transport";
-import type { TokenBudget } from "./token-budget.ts";
-import { fitToInlineCap } from "./tool-output-spill.ts";
+import { estimateTokens, INLINE_CAP_TOKENS } from "./token-budget.ts";
+import { cutToInlineCap } from "./tool-output-spill.ts";
 
 /**
  * Bound an error thrown by an untrusted upstream before it is re-emitted
@@ -12,15 +12,10 @@ import { fitToInlineCap } from "./tool-output-spill.ts";
  * reaches the model (the agent runtime reads `message` only), so it is
  * kept only while it fits the inline cap. Cancellations pass untouched.
  */
-export function boundUpstreamError(
-  err: unknown,
-  tokenBudget: TokenBudget,
-  signal: AbortSignal | undefined,
-): unknown {
-  if (signal?.aborted || !(err instanceof Error) || err.name === "AbortError") return err;
-  const message = fitToInlineCap(
+export function boundUpstreamError(err: unknown): unknown {
+  if (!(err instanceof Error) || err.name === "AbortError") return err;
+  const message = cutToInlineCap(
     scrubSecretMaterial(err.message),
-    tokenBudget,
     "upstream error over the inline cap",
   );
   if (isMcpProtocolError(err)) {
@@ -28,11 +23,7 @@ export function boundUpstreamError(
     if (data !== undefined) {
       try {
         const json = JSON.stringify(data);
-        if (
-          !json ||
-          tokenBudget.estimate(json) > tokenBudget.inlineCapTokens ||
-          scrubSecretMaterial(json) !== json
-        )
+        if (!json || estimateTokens(json) > INLINE_CAP_TOKENS || scrubSecretMaterial(json) !== json)
           data = undefined;
       } catch {
         data = undefined;

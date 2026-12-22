@@ -17,6 +17,7 @@ import {
   boolean,
   check,
 } from "drizzle-orm/pg-core";
+import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import { organizations } from "./organizations.ts";
 import { spaces } from "./spaces.ts";
 import { user } from "./auth.ts";
@@ -82,6 +83,9 @@ export const chatSessions = pgTable(
       .$type<Partial<Record<string, ChatSkillStatusEntry>>>()
       .notNull()
       .default({}),
+    // What the last message a person sent chose for its turn, which a turn woken by an ended run
+    // runs with. Null until a send stores one.
+    turnChoices: jsonb("turn_choices").$type<ChatTurnChoices>(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -184,4 +188,16 @@ export type ChatSkillStatus = (typeof chatSkillStatusValues)[number];
 export interface ChatSkillStatusEntry {
   status: ChatSkillStatus;
   chars?: number | null;
+}
+
+/** The choices a send carries besides its message (`chat_sessions.turn_choices`); absent: the default. */
+export interface ChatTurnChoices {
+  modelId?: string;
+  generation?: ModelGenerationSettings;
+  inlineRunsUseChatModel?: boolean;
+  contextAllSpaces?: boolean;
+  /** The interface's language, as a two-letter subtag. */
+  locale?: string;
+  /** The role preview it was sent under: its raw `X-View-As`, which every turn validates again. */
+  viewAs?: string;
 }

@@ -56,6 +56,7 @@ describe("chat session read state", () => {
       sessionId,
       turnId,
       entry: { kind: "message", role: "user", parts: [{ type: "text", content: text }] },
+      choices: {},
     });
     return { turnId, position };
   }

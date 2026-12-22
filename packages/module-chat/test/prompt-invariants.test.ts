@@ -14,8 +14,9 @@ import { turnCapabilities } from "../src/capabilities.ts";
 import { DEFAULT_SKILL_SELECTION } from "../src/skills.ts";
 import {
   INLINE_MANIFEST_RULE,
-  RUN_AND_WAIT_RESUME_INSTRUCTION,
-} from "@appstrate/core/run-and-wait-client";
+  START_RUN_CHAT_RESUME,
+  START_RUN_RESUME_INSTRUCTION,
+} from "@appstrate/core/start-run-client";
 import { callerIdentity } from "./caller-identity.ts";
 
 /** The block's text; the skills it injected are pinned in caller-context.test.ts. */
@@ -89,10 +90,10 @@ describe("full persona invariants", () => {
     );
   });
 
-  it("keeps the run_and_wait grounding (result is the deliverable)", () => {
-    expect(FULL).toContain("run_and_wait");
+  it("keeps the start_run grounding (result is the deliverable)", () => {
+    expect(FULL).toContain("start_run");
     expect(FULL).toContain("never fabricate it");
-    // Launch-and-wait and fire-and-forget are the server instructions' to teach.
+    // Launching a run and fire-and-forget are the server instructions' to teach.
     expect(FULL).not.toContain("fire-and-forget");
   });
 
@@ -107,6 +108,7 @@ describe("full persona invariants", () => {
     expect(FULL).not.toContain("prompt, config?");
     expect(FULL).toContain("Fan in by reference, never by copy");
     expect(FULL).toMatch(/a result retyped into a `prompt` is a result you can get wrong/);
+    expect(FULL).toContain("A launched run receives nothing more");
   });
 
   it("reads file content directly before considering a run", () => {
@@ -115,12 +117,20 @@ describe("full persona invariants", () => {
     expect(FULL).toMatch(/do NOT launch a run merely to read or analyse it/);
     expect(FULL).toContain("Use files already supplied to your model directly");
     expect(FULL).toContain("metadata or a format the model cannot read");
-    expect(FULL).toContain("hand the URI over as `run_and_wait` describes");
+    expect(FULL).toContain("hand the URI over as `start_run` describes");
   });
 
-  it("keeps the fan-out deliverable contract (file in outputs/ AND a short output)", () => {
-    expect(FULL).toContain("outputs/<topic>.md");
+  it("keeps the fan-out deliverable contract (a published file AND a short output)", () => {
+    expect(FULL).toContain("publish its findings with `publish_file`");
     expect(FULL).toMatch(/short summary naming that file/);
+    expect(FULL).toContain("launched together with `wait: 0`");
+  });
+
+  it("gives work on common material to one lead run, whose children share its workspace", () => {
+    expect(FULL).toContain("ONE lead run");
+    expect(FULL).toContain("a subset of its parent's integrations, tools and skills");
+    expect(FULL).toContain("hand back paths, never contents");
+    expect(FULL).toContain('{"tools": ["log", "start_run", "cancel_run"]}');
   });
 
   it("asks for a standalone, descriptive filename, the context-free names being the tool descriptions'", () => {
@@ -350,7 +360,7 @@ describe("the persona without inline composition", () => {
     }
   });
 
-  it("names no argument `run_and_wait` only takes for an inline run", () => {
+  it("names no argument `start_run` only takes for an inline run", () => {
     for (const argument of ["context_files", "`manifest`", "`prompt`"]) {
       expect(FULL).toContain(argument);
       expect(REDUCED).not.toContain(argument);
@@ -390,7 +400,7 @@ describe("the persona without inline composition", () => {
   });
 
   it("still teaches running an existing agent — the tool IS declared to it", () => {
-    expect(REDUCED).toContain("run_and_wait");
+    expect(REDUCED).toContain("start_run");
     expect(REDUCED).toContain('kind:"agent"');
     expect(REDUCED).not.toContain('kind:"inline"');
   });
@@ -448,7 +458,7 @@ describe("the integration tools", () => {
 });
 
 describe("the persona without agent runs", () => {
-  // `run_and_wait` is declared on `mcp:invoke` ∧ launch ∧ run-read; a turn
+  // `start_run` is declared on `mcp:invoke` ∧ launch ∧ run-read; a turn
   // missing any of the three is never shown the tool, so the persona must not
   // teach it. Absent, not contradicted: nothing says "you cannot run agents".
   const NO_RUNS = promptFor(MCP);
@@ -459,7 +469,7 @@ describe("the persona without agent runs", () => {
 
   it("names no way to launch a run", () => {
     for (const taught of [
-      "run_and_wait",
+      "start_run",
       "runAgent",
       "runInline",
       'kind:"agent"',
@@ -530,7 +540,7 @@ describe("the persona without agent runs", () => {
     // bullet and the metrics rule presuppose it, not the launch.
     expect(READER).toContain("listRuns");
     expect(READER).toContain("Never quote run metrics");
-    expect(READER).not.toContain("run_and_wait");
+    expect(READER).not.toContain("start_run");
     // Re-running is the launch half — gone with it.
     expect(READER).not.toContain("or wants to re-run something");
     expect(RUNNER).toContain("or wants to re-run something");
@@ -554,7 +564,7 @@ describe("the persona of a turn that can look but not act", () => {
   it("names no dispatching tool", () => {
     expect(DISCOVERY).not.toContain("invoke_operation");
     expect(DISCOVERY).not.toContain("invoke it");
-    expect(DISCOVERY).not.toContain("run_and_wait");
+    expect(DISCOVERY).not.toContain("start_run");
     // Control: the persona that CAN dispatch names it.
     expect(FULL).toContain("invoke_operation");
   });
@@ -691,7 +701,8 @@ describe("the chat layer holds no common-layer rule", () => {
   // layer supplies facts and chat-specific guidance only: a second copy drifts (#2343).
   const COMMON_FRAGMENTS = [
     INLINE_MANIFEST_RULE,
-    RUN_AND_WAIT_RESUME_INSTRUCTION,
+    START_RUN_CHAT_RESUME,
+    START_RUN_RESUME_INSTRUCTION,
     "personal_space_takes_no",
     "active_in_spaces",
     "granted_in",

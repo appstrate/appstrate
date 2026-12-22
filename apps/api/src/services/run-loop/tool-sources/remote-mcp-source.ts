@@ -19,7 +19,7 @@ import {
   isMcpProtocolError,
   type AppstrateMcpClient,
 } from "@appstrate/mcp-transport";
-import { boundUpstreamError, TokenBudget } from "@appstrate/runner-pi/large-result";
+import { boundUpstreamError } from "@appstrate/runner-pi/large-result";
 import { untilAborted, type ToolSource, type ToolSourceDefinition } from "@appstrate/runner-pi";
 import { ApiError } from "../../../lib/errors.ts";
 import { logger } from "../../../lib/logger.ts";
@@ -151,9 +151,7 @@ export function remoteMcpToolSource(input: {
    */
   const callFailure = (operation: McpOperation, err: unknown): Error => {
     const detail = getErrorMessage(failure(operation, err, true));
-    const own = isMcpProtocolError(err)
-      ? boundUpstreamError(err, new TokenBudget(), undefined)
-      : null;
+    const own = isMcpProtocolError(err) ? boundUpstreamError(err) : null;
     return new Error(own instanceof Error ? `${detail} Its own text: ${own.message}` : detail, {
       cause: err,
     });
@@ -354,8 +352,8 @@ export function remoteMcpToolSource(input: {
     const { opening, listing } = await openWithRetry();
     session = opening;
     listed = exposeSpecTools(spec, listing.tools.map(upstreamTool), {
-      trusted: false,
-      invalid: listing.invalid,
+      from: "server",
+      unserved: listing.invalid.map((name) => ({ name, reason: "invalid_definition" as const })),
     });
     for (const { descriptor, fingerprint } of listed.definitions) {
       exposedFingerprints.set(descriptor.name, fingerprint);
@@ -380,7 +378,7 @@ export function remoteMcpToolSource(input: {
       )
     : null;
   const announcedBeforeStart = snapshotTools
-    ? exposeSpecTools(spec, snapshotTools, { trusted: false }).definitions
+    ? exposeSpecTools(spec, snapshotTools, { from: "server" }).definitions
     : null;
 
   return {

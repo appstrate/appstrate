@@ -50,7 +50,7 @@ export function OpenRunScope({ runId, children }: { runId: string; children: Rea
 export interface NestedRunSlot {
   /** Its name (the agent's title). Default: what the call's arguments name. */
   title?: React.ReactNode;
-  /** Its live status, when the host follows it. Default: the response's, or the call running. */
+  /** Its live status, when the host follows it. Default: how the page's host says it ended, the response's, or the call running. */
   status?: string | undefined;
   /** The reader may not read the run: nothing will report on it, and nothing opens. */
   unreadable?: boolean;
@@ -125,7 +125,11 @@ export function NestedRunBlock({
   const looping = runId !== null && ancestors.includes(runId);
   const [innerOpen, setInnerOpen] = React.useState<Record<string, boolean>>({});
 
-  const status = slot?.status ?? call.status ?? (item.state === "running" ? "running" : undefined);
+  const status =
+    slot?.status ??
+    (runId ? host?.endedRuns?.get(runId) : undefined) ??
+    call.status ??
+    (item.state === "running" ? "running" : undefined);
   const terminal = isTerminalRunStatus(status);
   const launching = runId === null && !launchFailed;
   const unreadable = slot?.unreadable === true;

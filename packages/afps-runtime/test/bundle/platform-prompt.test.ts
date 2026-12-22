@@ -14,7 +14,7 @@ function ctx(overrides: Partial<ExecutionContext> = {}): ExecutionContext {
 }
 
 /** The form of a run whose workspace is a sandbox: the only one that states a machine's facts. */
-const sandbox = { readTool: "read", skills: [] as const };
+const hosted = { workspace: "sandbox" as const, skills: [] };
 
 describe("renderPlatformPrompt", () => {
   it("emits a System + Environment section with the default platform name", () => {
@@ -24,7 +24,7 @@ describe("renderPlatformPrompt", () => {
     expect(out).toContain("### Environment");
   });
 
-  it("tells a run with neither form of sandbox that it acts on the user's machine", () => {
+  it("tells a run no host process holds that it acts on the user's machine", () => {
     const out = renderPlatformPrompt({ template: "TEMPLATE", context: ctx() }).systemPrompt;
     expect(out).toContain("directly on the user's machine, with the user's rights");
     expect(out).toContain("Nothing isolates you from it");
@@ -44,7 +44,7 @@ describe("renderPlatformPrompt", () => {
       template: "TEMPLATE",
       context: ctx(),
       runsInAgentImage: true,
-      sandbox,
+      hosted,
     }).systemPrompt;
     expect(out).toContain("`openpyxl`, `pandas`, `requests`, `pypdf`, `PyPDF2`, `yaml`, `bs4`");
     expect(out).toContain("no `pip install` needed");
@@ -57,7 +57,7 @@ describe("renderPlatformPrompt", () => {
         template: "TEMPLATE",
         context: ctx(),
         runsInAgentImage: true,
-        sandbox,
+        hosted,
         ...(sandboxEgress ? { sandboxEgress } : {}),
       }).systemPrompt;
       expect(out).toContain("Outbound HTTP/HTTPS is available");
@@ -71,7 +71,7 @@ describe("renderPlatformPrompt", () => {
       template: "TEMPLATE",
       context: ctx(),
       runsInAgentImage: true,
-      sandbox,
+      hosted,
       sandboxEgress: "closed",
       workspaceTmpfsSizeMb: 512,
     }).systemPrompt;
@@ -98,7 +98,7 @@ describe("renderPlatformPrompt", () => {
       template: "TEMPLATE",
       context: ctx(),
       runsInAgentImage: true,
-      sandbox,
+      hosted,
     }).systemPrompt;
     expect(out).toContain("`file`, `zip`, `unzip`, `git` and `curl` are installed");
   });
@@ -108,7 +108,7 @@ describe("renderPlatformPrompt", () => {
       template: "TEMPLATE",
       context: ctx(),
       runsInAgentImage: true,
-      sandbox,
+      hosted,
     }).systemPrompt;
     expect(out).toContain(
       "`pdftotext`, `pdfinfo`, `pdftoppm` and `pdfimages` (poppler) are installed",
@@ -119,7 +119,7 @@ describe("renderPlatformPrompt", () => {
     const out = renderPlatformPrompt({
       template: "TEMPLATE",
       context: ctx(),
-      sandbox,
+      hosted,
     }).systemPrompt;
     expect(out).not.toContain("**Python**");
     expect(out).not.toContain("**PDF tools**");
@@ -172,7 +172,7 @@ describe("renderPlatformPrompt", () => {
         template: "T",
         context: ctx(),
         runsInAgentImage: true,
-        sandbox,
+        hosted,
       }).systemPrompt;
       const bullets = prompt
         .split("\n")
@@ -304,14 +304,14 @@ describe("renderPlatformPrompt", () => {
     const out = renderPlatformPrompt({
       template: "T",
       context: ctx(),
-      sandbox,
+      hosted,
       workspaceTmpfsSizeMb: 512,
     }).systemPrompt;
     const diskLine = out.split("\n").find((line) => line.startsWith("- **Disk**"));
     expect(diskLine).toBe(
       "- **Disk**: the workspace is a RAM-backed tmpfs capped at 512 MB. " +
         "Keep dependency installs, clones and other bulky scratch work under `/tmp`, " +
-        "outside this workspace cap. Write user deliverables under `./outputs/`.",
+        "outside this workspace cap.",
     );
   });
 
@@ -319,7 +319,7 @@ describe("renderPlatformPrompt", () => {
     const out = renderPlatformPrompt({
       template: "T",
       context: ctx(),
-      sandbox,
+      hosted,
       workspaceTmpfsSizeMb: 2048,
     }).systemPrompt;
     expect(out).toContain("capped at 2048 MB");
@@ -330,15 +330,14 @@ describe("renderPlatformPrompt", () => {
     const out = renderPlatformPrompt({
       template: "T",
       context: ctx(),
-      sandbox,
+      hosted,
       workspaceTmpfsSizePercent: 50,
     }).systemPrompt;
     const diskLine = out.split("\n").find((line) => line.startsWith("- **Disk**"));
     expect(diskLine).toBe(
       "- **Disk**: the writable root, including the workspace, is a RAM-backed tmpfs capped at 50% of guest RAM. " +
         "All writes consume guest RAM shared with everything running in the sandbox. " +
-        "Keep installations, clones, and verification artifacts lean; " +
-        "write user deliverables under `./outputs/`.",
+        "Keep installations, clones, and verification artifacts lean.",
     );
     expect(diskLine).not.toContain("/tmp");
   });
@@ -347,7 +346,7 @@ describe("renderPlatformPrompt", () => {
     const out = renderPlatformPrompt({
       template: "T",
       context: ctx(),
-      sandbox,
+      hosted,
       workspaceTmpfsSizeMb: 512,
       workspaceTmpfsSizePercent: 50,
     }).systemPrompt;
@@ -363,12 +362,12 @@ describe("renderPlatformPrompt", () => {
     const withoutCap = renderPlatformPrompt({
       template: "T",
       context: ctx(),
-      sandbox,
+      hosted,
     }).systemPrompt;
     const withZeroCap = renderPlatformPrompt({
       template: "T",
       context: ctx(),
-      sandbox,
+      hosted,
       workspaceTmpfsSizeMb: 0,
       workspaceTmpfsSizePercent: 0,
     }).systemPrompt;
@@ -380,7 +379,7 @@ describe("renderPlatformPrompt", () => {
     const out = renderPlatformPrompt({
       template: "T",
       context: ctx(),
-      sandbox,
+      hosted,
       workspaceTmpfsSizeMb: 512,
       agentResources: { memoryMb: 2048, cpu: 3, semantics: "limits" },
     }).systemPrompt;
@@ -398,7 +397,7 @@ describe("renderPlatformPrompt", () => {
     const out = renderPlatformPrompt({
       template: "T",
       context: ctx(),
-      sandbox,
+      hosted,
       agentResources: { memoryMb: 2048, cpu: 3, semantics: "limits" },
     }).systemPrompt;
     expect(out).toContain("hard sandbox limits: 2048 MiB RAM and 3 vCPU quota");
@@ -409,7 +408,7 @@ describe("renderPlatformPrompt", () => {
     const out = renderPlatformPrompt({
       template: "T",
       context: ctx(),
-      sandbox,
+      hosted,
       workspaceTmpfsSizePercent: 50,
       agentResources: { memoryMb: 4096, cpu: 7, semantics: "sizing" },
     }).systemPrompt;
@@ -424,7 +423,7 @@ describe("renderPlatformPrompt", () => {
   });
 
   it("omits compute resources when backend semantics are absent", () => {
-    const out = renderPlatformPrompt({ template: "T", context: ctx(), sandbox }).systemPrompt;
+    const out = renderPlatformPrompt({ template: "T", context: ctx(), hosted }).systemPrompt;
     expect(out).not.toContain("**Compute**");
     expect(out).not.toContain("sizing budget");
     expect(out).not.toContain("hard sandbox limits");
@@ -438,21 +437,22 @@ describe("renderPlatformPrompt", () => {
         {
           id: "@appstrate/vapi",
           description: "Voice calls",
-          location: ".pi/integrations/@appstrate/vapi/INTEGRATION.md",
+          location: "integration://@appstrate/vapi/INTEGRATION.md",
         },
       ],
+      resourceReadTool: "read_resource",
     }).systemPrompt;
     expect(out).toContain(
       [
         "### Integrations",
         "The following integrations are available in this run. Their tools are listed with your other tools, prefixed by the integration's namespace.",
-        "When an integration lists a `<location>`, read that file with your file-read tool before your first call to that integration's tools. The path is relative to your working directory.",
+        "When an integration lists a `<location>`, read it with the `read_resource` tool before your first call to that integration's tools.",
         "",
         "<available_integrations>",
         "  <integration>",
         "    <name>@appstrate/vapi</name>",
         "    <description>Voice calls</description>",
-        "    <location>.pi/integrations/@appstrate/vapi/INTEGRATION.md</location>",
+        "    <location>integration://@appstrate/vapi/INTEGRATION.md</location>",
         "  </integration>",
         "</available_integrations>",
         "",
@@ -492,15 +492,16 @@ describe("renderPlatformPrompt", () => {
         {
           id: "@o/a&b",
           description: `</description><x attr="1">'`,
-          location: ".pi/integrations/@o/<a>/INTEGRATION.md",
+          location: "integration://@o/<a>/INTEGRATION.md",
         },
       ],
+      resourceReadTool: "read_resource",
     }).systemPrompt;
     expect(out).toContain("<name>@o/a&amp;b</name>");
     expect(out).toContain(
       "<description>&lt;/description&gt;&lt;x attr=&quot;1&quot;&gt;&apos;</description>",
     );
-    expect(out).toContain("<location>.pi/integrations/@o/&lt;a&gt;/INTEGRATION.md</location>");
+    expect(out).toContain("<location>integration://@o/&lt;a&gt;/INTEGRATION.md</location>");
   });
 
   it("lists unavailable integrations with their reason and forbids claiming results from them", () => {
@@ -935,19 +936,19 @@ describe("renderPlatformPrompt", () => {
   });
 
   describe("Deliverables section", () => {
-    it("emits the section, pointing at ./outputs/, only when opted in", () => {
+    it("emits the section, publishing with `publish_file` or `./outputs/`, only when opted in", () => {
       const withIt = renderPlatformPrompt({
         template: "T",
         context: ctx(),
         deliverables: true,
       }).systemPrompt;
       expect(withIt).toContain("## Deliverables");
+      expect(withIt).toContain("with the `publish_file` tool, passing its content.");
       expect(withIt).toContain("`./outputs/`");
       expect(withIt).toContain("published automatically as a downloadable");
       expect(withIt).toContain("remain understandable outside this run");
-      expect(withIt).toContain("`./outputs/analyse-concurrents-restaurants-lyon.md`");
+      expect(withIt).toContain("`analyse-concurrents-restaurants-lyon.md`");
       expect(withIt).toContain("Never use context-free names");
-      expect(withIt).not.toContain("`./outputs/report.md`");
 
       const without = renderPlatformPrompt({ template: "T", context: ctx() }).systemPrompt;
       expect(without).not.toContain("## Deliverables");

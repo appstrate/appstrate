@@ -801,8 +801,8 @@ describe("mcp org-wide connection", () => {
     expect((allowed.data.space as { id: string }).id).toBe(gestion.id);
   });
 
-  it("hands run_and_wait its arguments without space_id, so the launch reaches the route", async () => {
-    const res = await call("run_and_wait", {
+  it("hands start_run its arguments without space_id, so the launch reaches the route", async () => {
+    const res = await call("start_run", {
       kind: "agent",
       scope: "@nobody",
       name: "missing",
@@ -911,7 +911,7 @@ describe("mcp org-wide connection", () => {
 
   it("re-checks kind:inline as its own act: an operator runs agents, not inline runs", async () => {
     const res = payload(
-      await call("run_and_wait", {
+      await call("start_run", {
         kind: "inline",
         prompt: "noop",
         space_id: defaultSpaceId,

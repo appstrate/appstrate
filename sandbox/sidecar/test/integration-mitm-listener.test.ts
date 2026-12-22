@@ -559,7 +559,7 @@ describe("MITM listener — 401 refresh + retry", () => {
   });
 
   runIfOpenssl(
-    "journals each final response, with the tunnel's host and the credential it answered",
+    "journals each final response, with the tunnel's host, the credential it answered and its run",
     async () => {
       const bundle = await makeCaBundle();
       const minter = createCertMinter({
@@ -587,8 +587,10 @@ describe("MITM listener — 401 refresh + retry", () => {
       const recorded = makeRecordingFetch(
         async () => new Response("{}", { status: statuses.shift()! }),
       );
+      const callers = ["child-token", undefined];
       const listener = createIntegrationMitmListener({
         journal: (call) => journaled.push(call),
+        callingRun: () => callers.shift(),
         minter,
         credentials: creds,
         ...permissiveEgress,
@@ -608,9 +610,11 @@ describe("MITM listener — 401 refresh + retry", () => {
             headers: {},
           });
         }
-        expect(journaled.map((c) => [c.method, c.host, c.outcome, c.credential])).toEqual([
-          ["GET", "api.test.local", "200", { revision: undefined }],
-          ["GET", "api.test.local", "401", { revision: undefined }],
+        expect(
+          journaled.map((c) => [c.method, c.host, c.outcome, c.credential, c.runToken]),
+        ).toEqual([
+          ["GET", "api.test.local", "200", { revision: undefined }, "child-token"],
+          ["GET", "api.test.local", "401", { revision: undefined }, undefined],
         ]);
       } finally {
         await listener.close();

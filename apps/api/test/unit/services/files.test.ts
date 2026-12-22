@@ -325,4 +325,19 @@ describe("createHashingCounter (streaming SHA-256)", () => {
     expect(counter.result().sha256).toBe(counter.result().sha256);
     expect(counter.result().bytes).toBe(1);
   });
+
+  it("keeps the file's first 4100 bytes, across chunks", async () => {
+    const full = new Uint8Array(10_000).map((_, i) => i % 251);
+    const counter = createHashingCounter();
+    const source = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (let at = 0; at < full.length; at += 3_000) {
+          controller.enqueue(full.subarray(at, at + 3_000));
+        }
+        controller.close();
+      },
+    });
+    await new Response(source.pipeThrough(counter.stream)).arrayBuffer();
+    expect(new Uint8Array(counter.result().head)).toEqual(full.slice(0, 4_100));
+  });
 });

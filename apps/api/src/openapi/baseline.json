@@ -2713,6 +2713,7 @@
                   "origin_run_id": null,
                   "origin_chat_session_id": null,
                   "origin_tool_call_id": null,
+                  "root_run_id": null,
                   "user_name": null,
                   "end_user_name": null,
                   "api_key_name": null,
@@ -3224,6 +3225,7 @@
                   "origin_run_id": null,
                   "origin_chat_session_id": null,
                   "origin_tool_call_id": null,
+                  "root_run_id": null,
                   "user_name": null,
                   "end_user_name": null,
                   "api_key_name": null,
@@ -3609,6 +3611,14 @@
             "description": "Return only runs launched from this chat session."
           },
           {
+            "name": "origin_run_id",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Return only the runs this run launched with a tool call: its child runs (`start_run`) and the runs its calls to the MCP server launched. Composes with every other filter; a run the caller does not reach launches none it can read."
+          },
+          {
             "name": "space_kind",
             "in": "query",
             "required": false,
@@ -3797,6 +3807,14 @@
               "type": "string"
             },
             "description": "Return only runs launched from this chat session."
+          },
+          {
+            "name": "origin_run_id",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Return only the runs this run launched with a tool call: its child runs (`start_run`) and the runs its calls to the MCP server launched. Composes with every other filter; a run the caller does not reach launches none it can read."
           },
           {
             "name": "space_kind",
@@ -4145,6 +4163,7 @@
                   "origin_run_id": null,
                   "origin_chat_session_id": null,
                   "origin_tool_call_id": null,
+                  "root_run_id": null,
                   "user_name": "Pierre",
                   "end_user_name": null,
                   "api_key_name": null,
@@ -4314,6 +4333,7 @@
                   "origin_run_id": null,
                   "origin_chat_session_id": null,
                   "origin_tool_call_id": null,
+                  "root_run_id": null,
                   "user_name": "Pierre",
                   "end_user_name": null,
                   "api_key_name": null,
@@ -4563,6 +4583,7 @@
                   "origin_run_id": null,
                   "origin_chat_session_id": null,
                   "origin_tool_call_id": null,
+                  "root_run_id": null,
                   "user_name": "Pierre",
                   "end_user_name": null,
                   "api_key_name": null,
@@ -27023,7 +27044,7 @@
         },
         "tags": ["Internal"],
         "summary": "Journal the upstream calls a run's sidecar dispatched",
-        "description": "Sidecar-only. Auth via Bearer run token. A batch of the upstream calls the run's sidecar dispatched for its local integrations (the MITM listener, a local MCP server's `tools/call` when no MITM listener sees its upstream requests), one record per call that may have reached the upstream, taken from its final attempt. Each is written to the connection-call journal (`connection_calls`) with the run's organization, space, actor and API key, `auth_method` `run_token`, `run_id` set and a null `request_id` (the batch's request is not the call's); the sidecar sends none of those. A record carries its `call_id` and `called_at`, stored as the row's `call_id` and `called_at`: `(run_id, call_id)` is unique, so a batch sent twice is stored once and the second answers `204` as well. Every record is checked before any is written, against the run's frozen kickoff snapshot alone — never the live agent or the space's activation, so a call that left stays journaled when its integration is switched off or the agent edited or deleted mid-run: a non-null `connection_id` is one the run bound to that integration (else `400 connection_not_in_run`), and a record with a null `connection_id` names an integration the run resolved (else `400 invalid_request`); one record that fails refuses the whole batch. The text of a record is bounded at 2048 characters and stored truncated to the journal's own caps. A run with no actor writes nothing and answers `204`. A record carrying `credential_revision` (a 2xx answered with that credential) also ends the connection's rejection streak: a non-OAuth2 connection's count of consecutive upstream rejections is reset to 0, unless the connection no longer holds that credential, the run's actor can no longer reach it (deleted, unshared, moved to another space), or it is already flagged `needsReconnection`. An OAuth2 connection's count tracks token refreshes and is left untouched. A token whose run is no longer `running` is refused (`403`).",
+        "description": "Sidecar-only. Auth via Bearer run token. A batch of the upstream calls the run's sidecar dispatched for its local integrations (the MITM listener, a local MCP server's `tools/call` when no MITM listener sees its upstream requests), one record per call that may have reached the upstream, taken from its final attempt. Each is written to the connection-call journal (`connection_calls`) with the run's organization, space, actor and API key, `auth_method` `run_token`, `run_id` the run of the token and a null `request_id` (the batch's request is not the call's); the sidecar sends none of those. The calls a child run makes in the sandbox of another run are sent apart, with the child's own token, which the platform gave the sidecar with each of them. A record carries its `call_id` and `called_at`, stored as the row's `call_id` and `called_at`: `(run_id, call_id)` is unique, so a batch sent twice is stored once and the second answers `204` as well. Every record is checked before any is written, against the run's frozen kickoff snapshot alone — never the live agent or the space's activation, so a call that left stays journaled when its integration is switched off or the agent edited or deleted mid-run: a non-null `connection_id` is one the run bound to that integration (else `400 connection_not_in_run`), and a record with a null `connection_id` names an integration the run resolved (else `400 invalid_request`); one record that fails refuses the whole batch. The text of a record is bounded at 2048 characters and stored truncated to the journal's own caps. A run with no actor writes nothing and answers `204`. A record carrying `credential_revision` (a 2xx answered with that credential) also ends the connection's rejection streak: a non-OAuth2 connection's count of consecutive upstream rejections is reset to 0, unless the connection no longer holds that credential, the run's actor can no longer reach it (deleted, unshared, moved to another space), or it is already flagged `needsReconnection`. An OAuth2 connection's count tracks token refreshes and is left untouched. A token whose run is no longer `running` is refused (`403`).",
         "security": [
           {
             "bearerExecToken": []
@@ -46518,19 +46539,19 @@
           }
         ]
       },
-      "RunAndWaitResult": {
+      "StartRunResult": {
         "type": "object",
-        "description": "The `run_and_wait` MCP tool's result. `done` is its only discriminant: `true` once the run reached a terminal status, `false` when the wait ended first — the run is still going, and the payload carries no outcome. The run is still going: never call `run_and_wait` again for it — read its outcome with `getRun` on its `id`.",
+        "description": "The `start_run` MCP tool's result. `done` is its only discriminant: `true` once the run reached a terminal status, `false` when the wait ended first — the run is still going, and the payload carries no outcome. The run is still going: never call `start_run` again for it — read its outcome with `getRun` on its `id`.",
         "oneOf": [
           {
-            "$ref": "#/components/schemas/RunAndWaitPending"
+            "$ref": "#/components/schemas/StartRunPending"
           },
           {
-            "$ref": "#/components/schemas/RunAndWaitTerminal"
+            "$ref": "#/components/schemas/StartRunTerminal"
           }
         ]
       },
-      "RunAndWaitPending": {
+      "StartRunPending": {
         "type": "object",
         "required": ["id", "packageId", "status", "done", "warnings"],
         "properties": {
@@ -46574,7 +46595,7 @@
         },
         "additionalProperties": false
       },
-      "RunAndWaitTerminal": {
+      "StartRunTerminal": {
         "type": "object",
         "required": ["id", "packageId", "status", "done", "warnings"],
         "properties": {
@@ -46616,7 +46637,7 @@
             "const": true
           },
           "result": {
-            "description": "The run's output payload. Absent when `truncated` replaces it."
+            "description": "What the run gave: `{ output }`, the payload of its `output` call, or, when it made none, `{ message }`, the text of its last message. Absent when it gave neither, and when `truncated` replaces it."
           },
           "error": {
             "type": "string",
@@ -48086,6 +48107,7 @@
           "origin_run_id",
           "origin_chat_session_id",
           "origin_tool_call_id",
+          "root_run_id",
           "user_name",
           "end_user_name",
           "api_key_name",
@@ -48329,7 +48351,7 @@
           "run_size": {
             "type": ["string", "null"],
             "enum": ["s", "m", "l", "xl", null],
-            "description": "The workload size the run's plan was sized to at launch: the size in force (the space's, else the organization's, else the default size) held under the instance's ceiling, not the one a settings level named. `null` for a run launched before the size was recorded."
+            "description": "The workload size the run's plan was sized to at launch: the size in force (the space's, else the organization's, else the default size) held under the instance's ceiling, not the one a settings level named. A child run that works in the sandbox of another run records that run's size. `null` for a run launched before the size was recorded."
           },
           "sandbox_egress": {
             "type": ["string", "null"],
@@ -48382,6 +48404,10 @@
             "type": ["string", "null"],
             "description": "Inline runs only. Snapshot of the prompt submitted at run time. Null once the shadow has been compacted."
           },
+          "final_message": {
+            "type": ["string", "null"],
+            "description": "Absent from run lists. The text of the agent's last message, on a run that ended without calling `output`. `null` while the run is in flight, when `result` holds an output, and when the run's last turn carries no text."
+          },
           "unread": {
             "type": "boolean",
             "description": "True when the caller has not read this run yet. Per recipient, so a dashboard user and an end-user see independent state. Drives the unread dot on run rows; `PUT /api/runs/{id}/read` clears it."
@@ -48428,7 +48454,7 @@
           },
           "origin_run_id": {
             "type": ["string", "null"],
-            "description": "The run whose call to this platform's MCP server launched this run. At most one of `origin_run_id` and `origin_chat_session_id` is set; both are null for a launch from REST, the CLI, a schedule or an external MCP client. Set by the platform, never by the caller."
+            "description": "The run whose tool call launched this run: a call to this platform's MCP server, or to the native `start_run` tool of `@appstrate/platform` (then `root_run_id` is set too). At most one of `origin_run_id` and `origin_chat_session_id` is set; both are null for a launch from REST, the CLI, a schedule or an external MCP client. Set by the platform, never by the caller."
           },
           "origin_chat_session_id": {
             "type": ["string", "null"],
@@ -48437,6 +48463,10 @@
           "origin_tool_call_id": {
             "type": ["string", "null"],
             "description": "The tool call, in the run or conversation of the origin, that launched this run. Set only beside an origin."
+          },
+          "root_run_id": {
+            "type": ["string", "null"],
+            "description": "The root of the run tree this run belongs to. Set only on a run launched by its parent run (`origin_run_id`) through the native `start_run` tool of `@appstrate/platform`; null on every other run, a tree's root included. Set by the platform, never by the caller."
           },
           "connections_used": {
             "type": ["array", "null"],
@@ -54378,7 +54408,8 @@
                   "log",
                   "runtime_ready",
                   "turn_end",
-                  "run_launched"
+                  "run_launched",
+                  "child_run_ended"
                 ]
               },
               "level": {
@@ -54736,7 +54767,7 @@
           "run_size": {
             "type": ["string", "null"],
             "enum": ["s", "m", "l", "xl", null],
-            "description": "The workload size the run's plan was sized to at launch: the size in force (the space's, else the organization's, else the default size) held under the instance's ceiling, not the one a settings level named. `null` for a run launched before the size was recorded."
+            "description": "The workload size the run's plan was sized to at launch: the size in force (the space's, else the organization's, else the default size) held under the instance's ceiling, not the one a settings level named. A child run that works in the sandbox of another run records that run's size. `null` for a run launched before the size was recorded."
           },
           "sandbox_egress": {
             "type": ["string", "null"],
@@ -54789,6 +54820,10 @@
             "type": ["string", "null"],
             "description": "Inline runs only. Snapshot of the prompt submitted at run time. Null once the shadow has been compacted."
           },
+          "final_message": {
+            "type": ["string", "null"],
+            "description": "Absent from run lists. The text of the agent's last message, on a run that ended without calling `output`. `null` while the run is in flight, when `result` holds an output, and when the run's last turn carries no text."
+          },
           "unread": {
             "type": "boolean",
             "description": "True when the caller has not read this run yet. Per recipient, so a dashboard user and an end-user see independent state. Drives the unread dot on run rows; `PUT /api/runs/{id}/read` clears it."
@@ -54835,7 +54870,7 @@
           },
           "origin_run_id": {
             "type": ["string", "null"],
-            "description": "The run whose call to this platform's MCP server launched this run. At most one of `origin_run_id` and `origin_chat_session_id` is set; both are null for a launch from REST, the CLI, a schedule or an external MCP client. Set by the platform, never by the caller."
+            "description": "The run whose tool call launched this run: a call to this platform's MCP server, or to the native `start_run` tool of `@appstrate/platform` (then `root_run_id` is set too). At most one of `origin_run_id` and `origin_chat_session_id` is set; both are null for a launch from REST, the CLI, a schedule or an external MCP client. Set by the platform, never by the caller."
           },
           "origin_chat_session_id": {
             "type": ["string", "null"],
@@ -54844,6 +54879,10 @@
           "origin_tool_call_id": {
             "type": ["string", "null"],
             "description": "The tool call, in the run or conversation of the origin, that launched this run. Set only beside an origin."
+          },
+          "root_run_id": {
+            "type": ["string", "null"],
+            "description": "The root of the run tree this run belongs to. Set only on a run launched by its parent run (`origin_run_id`) through the native `start_run` tool of `@appstrate/platform`; null on every other run, a tree's root included. Set by the platform, never by the caller."
           },
           "connections_used": {
             "type": ["array", "null"],

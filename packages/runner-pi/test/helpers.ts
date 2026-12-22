@@ -6,6 +6,7 @@
  * test file reads the same way.
  */
 
+import { spyOn } from "bun:test";
 import type { InternalSink, PromptableSession, ToolWideningSession } from "../src/pi-runner.ts";
 import type { DrivableSession, TranscriptDriver } from "../src/transcript/driver.ts";
 import type { MeteredRequest, ModelRequestMeter, PiUsage } from "../src/transcript/usage.ts";
@@ -430,4 +431,42 @@ export async function offeredTools(
   });
   const body = JSON.parse(requests[0]!.body) as { tools?: Array<{ function?: { name?: string } }> };
   return (body.tools ?? []).map((t) => t.function?.name ?? "");
+}
+
+/** The timers armed while held, a test firing the long ones by their delay instead of waiting. */
+export function holdTimers() {
+  const { setTimeout: arm, clearTimeout: disarm } = globalThis;
+  const armed = new Map<unknown, { ms: number; run: () => void }>();
+  const set = spyOn(globalThis, "setTimeout").mockImplementation(((
+    callback: (...args: unknown[]) => void,
+    ms = 0,
+    ...args: unknown[]
+  ) => {
+    const run = () => {
+      armed.delete(timer);
+      callback(...args);
+    };
+    const timer = arm(run, ms);
+    armed.set(timer, { ms, run });
+    return timer;
+  }) as typeof setTimeout);
+  const clear = spyOn(globalThis, "clearTimeout").mockImplementation((timer?: unknown) => {
+    armed.delete(timer);
+    disarm(timer as ReturnType<typeof setTimeout>);
+  });
+  return {
+    /** Fires the armed timers of `from` to `to` ms. Throws when there is none. */
+    fire(from: number, to = from): void {
+      const due = [...armed].filter(([, { ms }]) => ms >= from && ms <= to);
+      if (due.length === 0) throw new Error(`no timer of ${from} to ${to} ms is armed`);
+      for (const [timer, { run }] of due) {
+        disarm(timer as ReturnType<typeof setTimeout>);
+        run();
+      }
+    },
+    restore(): void {
+      set.mockRestore();
+      clear.mockRestore();
+    },
+  };
 }

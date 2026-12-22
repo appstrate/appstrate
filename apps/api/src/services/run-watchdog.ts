@@ -41,19 +41,16 @@
  *
  * This service sweeps the active runs whose sink is open and that match either
  * predicate, whoever hosts them, and routes each one through the same
- * {@link finalizeRun} used by natural termination and by
- * `synthesiseFinalize`. Each stalled run's workload is also aborted and stopped
- * (same route as user cancel) — bounded, so a wedged daemon or runtime
+ * `stopAndFinalize` a cancel uses (`run-cancel.ts`): its workload is aborted
+ * and stopped first — bounded, so a wedged daemon or runtime
  * can never block the finalize — because a
  * stalled runner is not necessarily a dead one (e.g. a firecracker
  * microVM that lost network keeps executing and billing).
  * `finalizeRun`'s CAS on `sink_closed_at IS NULL` makes the
- * sweep race-safe against a late event and against the other two paths to
- * a terminal:
+ * sweep race-safe against a late event and against the runner's own finalize:
  *
- *   watchdog sweep                              ┐
- *   synthesiseFinalize (loop failure, cancel…)  ├─► finalizeRun (CAS) ─► exactly once
- *   the runner's own finalize (in-process/HTTP) ┘
+ *   synthesiseFinalize (watchdog, cancel, loop failure…)  ┐
+ *   the runner's own finalize (in-process/HTTP)           ┴─► finalizeRun (CAS) ─► exactly once
  *
  * Multi-replica safety: wrapping the sweep in
  * `pg_try_advisory_lock(bigint)` means only one replica runs the
@@ -71,11 +68,9 @@ import { and, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { db, isEmbeddedDb } from "@appstrate/db/client";
 import { runs } from "@appstrate/db/schema";
 import { logger } from "../lib/logger.ts";
-import { applyRecoveredOutput, finalizeRun, getRunSinkContext } from "./run-event-ingestion.ts";
-import { stopWorkloadAndWait } from "./stop-workload.ts";
-import { abortRun } from "./run-tracker.ts";
-import { emptyRunResult, type TerminalRunResult } from "@appstrate/afps-runtime/runner";
+import { stopAndFinalize } from "./run-cancel.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
+import { cancelOrphanedTreeRuns, listOrphanedTreeRuns } from "./run-tree.ts";
 import { activeRunStatusValues } from "@appstrate/core/run-status";
 
 /**
@@ -136,6 +131,24 @@ function scheduleNext(config: RunWatchdogConfig): void {
  * code calls {@link startRunWatchdog} which schedules ticks on a loop.
  */
 export async function runWatchdogTick(config: RunWatchdogConfig): Promise<number> {
+  const finalized = await sweepStalledRuns(config);
+  // Then the child runs outliving their parent, which never delay a stalled run's end.
+  try {
+    await cancelOrphanedTreeRuns(
+      await underSweepLock((executor) =>
+        listOrphanedTreeRuns(executor, config.maxFinalizesPerTick),
+      ),
+    );
+  } catch (err) {
+    logger.error("run watchdog: orphaned tree run sweep failed", { error: getErrorMessage(err) });
+  }
+  return finalized;
+}
+
+type Executor = Pick<typeof db, "select">;
+
+/** `read`'s rows, or none when another replica holds the sweep lock. */
+async function underSweepLock<T>(read: (executor: Executor) => Promise<T[]>): Promise<T[]> {
   // Candidate collection is always a SELECT — in PostgreSQL mode we
   // wrap it in a transaction that tries the xact-lock first so
   // concurrent replicas don't duplicate scans. Session-scoped locks
@@ -153,6 +166,20 @@ export async function runWatchdogTick(config: RunWatchdogConfig): Promise<number
   // `sink_closed_at IS NULL` inside finalizeRun is the ultimate
   // exactly-once guarantee — the advisory lock is belt-and-suspenders
   // to keep multi-replica log volume sane.
+  if (isEmbeddedDb) return read(db);
+
+  return await db.transaction(async (tx) => {
+    const raw = await tx.execute(
+      sql`SELECT pg_try_advisory_xact_lock(${String(WATCHDOG_ADVISORY_LOCK_KEY)}::bigint) AS acquired`,
+    );
+    const lockRows = raw as unknown as Array<{ acquired: boolean }>;
+    if (!lockRows[0]?.acquired) return [];
+
+    return read(tx);
+  });
+}
+
+async function sweepStalledRuns(config: RunWatchdogConfig): Promise<number> {
   let candidates: WatchdogCandidate[];
   try {
     candidates = await collectCandidates(config);
@@ -168,7 +195,8 @@ export async function runWatchdogTick(config: RunWatchdogConfig): Promise<number
   let finalized = 0;
   for (const candidate of candidates) {
     try {
-      if (await finalizeStalledRun(candidate, config.stallThresholdSeconds)) finalized++;
+      const message = stalledRunMessage(candidate, config.stallThresholdSeconds);
+      if (await stopAndFinalize(candidate.id, "failed", message)) finalized++;
     } catch (err) {
       logger.error("run watchdog failed to finalize stalled run", {
         runId: candidate.id,
@@ -192,6 +220,7 @@ type WatchdogReason = "stall" | "boot-deadline";
 
 interface WatchdogCandidate {
   readonly id: string;
+  readonly runOrigin: string;
   readonly reason: WatchdogReason;
   /**
    * Provisioning budget the run was given, in seconds — derived per-row
@@ -224,15 +253,11 @@ async function collectCandidates(config: RunWatchdogConfig): Promise<WatchdogCan
     ),
   );
 
-  // One query, one classification — the embedded and locked paths differ
-  // ONLY in which executor runs it. Keeping the chain in a single place is
-  // what stops the two branches from drifting into different predicates.
-  const fetchCandidates = async (executor: {
-    select: typeof db.select;
-  }): Promise<WatchdogCandidate[]> => {
+  return underSweepLock(async (executor) => {
     const rows = await executor
       .select({
         id: runs.id,
+        runOrigin: runs.runOrigin,
         lastHeartbeatAt: runs.lastHeartbeatAt,
         startedAt: runs.startedAt,
         bootDeadlineAt: runs.bootDeadlineAt,
@@ -242,28 +267,18 @@ async function collectCandidates(config: RunWatchdogConfig): Promise<WatchdogCan
       .limit(config.maxFinalizesPerTick);
 
     return rows.map((row) => {
+      const { id, runOrigin } = row;
       if (row.lastHeartbeatAt.getTime() < cutoff.getTime()) {
-        return { id: row.id, reason: "stall" as const };
+        return { id, runOrigin, reason: "stall" as const };
       }
       const budgetMs = (row.bootDeadlineAt?.getTime() ?? 0) - row.startedAt.getTime();
       return {
-        id: row.id,
+        id,
+        runOrigin,
         reason: "boot-deadline" as const,
         bootBudgetSeconds: Math.max(1, Math.round(budgetMs / 1000)),
       };
     });
-  };
-
-  if (isEmbeddedDb) return fetchCandidates(db);
-
-  return await db.transaction(async (tx) => {
-    const raw = await tx.execute(
-      sql`SELECT pg_try_advisory_xact_lock(${String(WATCHDOG_ADVISORY_LOCK_KEY)}::bigint) AS acquired`,
-    );
-    const lockRows = raw as unknown as Array<{ acquired: boolean }>;
-    if (!lockRows[0]?.acquired) return [];
-
-    return fetchCandidates(tx);
   });
 }
 
@@ -271,12 +286,8 @@ async function collectCandidates(config: RunWatchdogConfig): Promise<WatchdogCan
  * What stalled, in the run's error: a platform run's loop runs in a platform process (its
  * sandbox, if any, beside it), a remote run's runner on the caller's machine.
  */
-function stalledRunMessage(
-  candidate: Pick<WatchdogCandidate, "reason" | "bootBudgetSeconds">,
-  stallThresholdSeconds: number,
-  runOrigin: string,
-): string {
-  if (runOrigin === "platform") {
+function stalledRunMessage(candidate: WatchdogCandidate, stallThresholdSeconds: number): string {
+  if (candidate.runOrigin === "platform") {
     return candidate.reason === "boot-deadline"
       ? `Run never started executing — the run's loop posted no event within its ${candidate.bootBudgetSeconds}s provisioning budget. The platform did not get a run slot or the run's sandbox did not start in time.`
       : `The run's loop stopped reporting — no heartbeat for ${stallThresholdSeconds}s. The platform process running it may have stopped or hung; its sandbox, if it had one, was stopped.`;
@@ -284,55 +295,4 @@ function stalledRunMessage(
   return candidate.reason === "boot-deadline"
     ? `Run never started executing — the runner posted no event within its ${candidate.bootBudgetSeconds}s provisioning budget.`
     : `Runner stopped reporting — no heartbeat for ${stallThresholdSeconds}s. The runner process may have crashed or lost network connectivity.`;
-}
-
-async function finalizeStalledRun(
-  candidate: WatchdogCandidate,
-  stallThresholdSeconds: number,
-): Promise<boolean> {
-  const runId = candidate.id;
-  const run = await getRunSinkContext(runId);
-  if (!run) return false;
-  // A run that was finalized between the SELECT and this point is
-  // handled inside finalizeRun — the CAS on `sink_closed_at IS NULL`
-  // makes this call a no-op. We don't gate here to keep the convergence
-  // point identical to every other finalize path.
-
-  const result: TerminalRunResult = {
-    ...emptyRunResult(),
-    status: "failed",
-    error: { message: stalledRunMessage(candidate, stallThresholdSeconds, run.runOrigin) },
-  };
-
-  // Abort first, as the cancel route does: the launcher's signal is how it
-  // tells a requested stop from a sidecar/agent crash (and it then leaves the
-  // terminal to us). Pub/sub reaches the owning replica — any replica sweeps.
-  abortRun(runId);
-  // Stop the workload and WAIT (bounded) for the stop to ack before
-  // finalizing — a stalled runner is not necessarily dead (a remote microVM
-  // that lost its event path keeps executing and billing with live
-  // credentials). Awaiting the stop closes the credential-exposure window in
-  // the common case; on a wedged daemon the helper times out and returns
-  // false, and we force-finalize anyway (the finalize must never block
-  // indefinitely on a wedged runtime).
-  const stopped = await stopWorkloadAndWait(runId);
-  if (!stopped) {
-    logger.warn("run watchdog: stalled run's workload stop unacknowledged, force-finalizing", {
-      runId,
-    });
-  }
-
-  // A runner that stalled AFTER its agent emitted `output` still produced a
-  // deliverable — durable as an `output` step, but dropped by this path, which
-  // builds its own `emptyRunResult()` instead of going through
-  // `synthesiseFinalize`. Payload only: the terminal stays `failed`.
-  //
-  // Read AFTER the stop: a stalled runner is not necessarily a dead one (see
-  // above), so a still-live workload can emit `output` during the stop window
-  // — reading before it would miss exactly the payload this exists to save.
-  // Same ordering as the cancel path (`abortRun` → `stopWorkloadAndWait` →
-  // `synthesiseFinalize`, which reads inside).
-  await applyRecoveredOutput(run, result);
-
-  return finalizeRun({ run, result });
 }

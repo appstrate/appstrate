@@ -276,7 +276,7 @@ const describeScope: OfferScope = (payload) =>
  * result comes marked relayed (see {@link offerScopeOf}).
  */
 const OFFER_SOURCES: Readonly<Record<string, OfferScope>> = {
-  run_and_wait: scopeOf({ verbatim: [], unoffered: [["result"]] }),
+  start_run: scopeOf({ verbatim: [], unoffered: [["result"]] }),
   search: scopeOf({
     verbatim: [["operations"], ["integration_tools", "items"]],
     unoffered: [["agents"], ["skills"]],

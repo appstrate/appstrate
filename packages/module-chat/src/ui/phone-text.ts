@@ -60,7 +60,7 @@ export const SEARCH_INPUT_CLASS =
 
 /** The user's bubble: the composer's size, so a message keeps its size when sent. */
 export const USER_MESSAGE_CLASS =
-  "bg-card text-foreground max-w-[80%] rounded-2xl border px-4 py-2 text-base desktop-pointer:text-sm whitespace-pre-wrap shadow-sm";
+  "bg-card text-foreground max-w-[80%] rounded-2xl border px-4 py-2 text-base desktop-pointer:text-sm break-words whitespace-pre-wrap shadow-sm";
 
 /**
  * The assistant's turn, sized like the user's bubble: by pointer (the markdown sizes its own

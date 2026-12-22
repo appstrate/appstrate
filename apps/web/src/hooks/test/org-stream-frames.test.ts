@@ -11,6 +11,7 @@ import { QueryClient } from "@tanstack/react-query";
 import type { EnrichedRun, RunUpdateEvent } from "@appstrate/shared-types";
 import { broadRunKeys, handleSSEMessage } from "../use-global-run-sync.ts";
 import { ACROSS_SPACES, runKeys, scheduleKeys } from "../../lib/query-keys.ts";
+import { followRunUpdates } from "../../lib/run-updates.ts";
 
 const ORG = "org_1";
 
@@ -47,6 +48,20 @@ function harness() {
 }
 
 describe("handleSSEMessage", () => {
+  it("hands the update to what follows runs, whatever its space, until it stops following", () => {
+    const { qc, broad } = harness();
+    const seen: string[] = [];
+    const stop = followRunUpdates({
+      onUpdate: ({ id, status }) => seen.push(`${id} ${status}`),
+      onOpen: () => {},
+    });
+    handleSSEMessage(qc, broad, ORG, frame({ status: "running" }));
+    handleSSEMessage(qc, broad, ORG, "{bad");
+    stop();
+    handleSSEMessage(qc, broad, ORG, frame({ status: "success" }));
+    expect(seen).toEqual(["run_1 running"]);
+  });
+
   it("patches the run detail of the frame's space, not another's", () => {
     const { qc, broad } = harness();
     qc.setQueryData(runKeys.detail(ORG, "spc_a", "run_1"), { id: "run_1", status: "pending" });

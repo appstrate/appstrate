@@ -40,6 +40,7 @@ export function transportOf(
     getHeaders,
     orgId: "org_1",
     spaceId,
+    followRuns: () => () => {},
     request: () => Promise.reject(new Error("no request in a static render")),
   };
 }
@@ -50,5 +51,5 @@ export function transportOver(
   spaceId: string | null = null,
   getHeaders: () => Record<string, string> = () => ({}),
 ): ChatTransport {
-  return { getHeaders, request, orgId: "org_1", spaceId };
+  return { getHeaders, request, followRuns: () => () => {}, orgId: "org_1", spaceId };
 }

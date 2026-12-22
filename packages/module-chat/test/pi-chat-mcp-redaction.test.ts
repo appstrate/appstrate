@@ -20,12 +20,12 @@ const OFFER = {
   packageId: "@appstrate/gmail",
 };
 
-/** The scope the chat's `run_and_wait` tool walks its payloads under. */
-const RUN_AND_WAIT = offerScopeOf("run_and_wait", {});
+/** The scope the chat's `start_run` tool walks its payloads under. */
+const START_RUN = offerScopeOf("start_run", {});
 
-describe("toPiToolResult (run_and_wait payloads)", () => {
+describe("toPiToolResult (start_run payloads)", () => {
   it("redacts connect_url everywhere, surfaces it only through connectOffers", () => {
-    const result = toPiToolResult(OFFER, RUN_AND_WAIT);
+    const result = toPiToolResult(OFFER, START_RUN);
     const modelText = blockText(result.content[0]);
     expect(modelText).not.toContain("token=SECRET");
     expect(modelText).toContain("connect link hidden");
@@ -39,7 +39,7 @@ describe("toPiToolResult (run_and_wait payloads)", () => {
 
   it("leaves payloads without connect links byte-identical, with no offers", () => {
     const payload = { status: "success", output: { ok: true } };
-    const result = toPiToolResult(payload, RUN_AND_WAIT);
+    const result = toPiToolResult(payload, START_RUN);
     expect(blockText(result.content[0])).toBe(JSON.stringify(payload));
     expect(result.details).toBe(payload);
     // Absent, not an empty array: an offer-less payload stays byte-identical.
@@ -47,7 +47,7 @@ describe("toPiToolResult (run_and_wait payloads)", () => {
   });
 
   // Issue #1207 phase 5: the readiness preflight mints the link itself, so the
-  // chat's `run_and_wait` failure step IS the connect card's data source — one
+  // chat's `start_run` failure step IS the connect card's data source — one
   // offer per actionable integration, `expiresAt` and `packageId` included,
   // and not a byte of any link on the model channel.
   it("splits a 409 launch failure into a fully redacted step and one offer per item", () => {
@@ -81,7 +81,7 @@ describe("toPiToolResult (run_and_wait payloads)", () => {
           ],
         },
       },
-      RUN_AND_WAIT,
+      START_RUN,
     );
 
     expect(result.connectOffers).toEqual([
@@ -129,7 +129,7 @@ describe("toPiToolResult (run_and_wait payloads)", () => {
           },
         ],
       },
-      RUN_AND_WAIT,
+      START_RUN,
     );
 
     expect(result.connectOffers).toEqual([

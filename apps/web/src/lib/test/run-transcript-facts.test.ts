@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "bun:test";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
-import { runTurnRows, transcriptOutput } from "../run-transcript-facts";
+import { launchedRunCount, runTurnRows, transcriptOutput } from "../run-transcript-facts";
 
 describe("runTurnRows", () => {
   it("is one row per assistant message with usage, its context the prompt the provider saw", () => {
@@ -100,5 +100,27 @@ describe("transcriptOutput", () => {
       a: 1,
     });
     expect(transcriptOutput([])).toBeNull();
+  });
+});
+
+describe("launchedRunCount", () => {
+  const step = (id: string, type: "run_launched" | "child_run_ended"): PublicTranscriptEntry => ({
+    id,
+    turn_id: "trn_1",
+    kind: "step",
+    type,
+    level: "info",
+    data: {},
+  });
+
+  it("counts the launches the platform recorded, not the ends told to the run", () => {
+    expect(launchedRunCount([])).toBe(0);
+    expect(
+      launchedRunCount([
+        step("1", "run_launched"),
+        step("2", "child_run_ended"),
+        step("3", "run_launched"),
+      ]),
+    ).toBe(2);
   });
 });

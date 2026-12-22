@@ -2,6 +2,7 @@
 
 import type { TFunction } from "i18next";
 import type { ModelErrorReason } from "@appstrate/core/model-error";
+import { CANCELLED_BY_USER } from "@appstrate/core/run-status";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import type { components } from "../api/client";
@@ -37,15 +38,24 @@ export function findRunErrorReason(
 /**
  * The sentence a run's failure is shown as, chosen from what the server classified
  * (`status`, the transcript's `errorReason`, `model_error`), never from the verbatim
- * `error` text, which is shown as written only when nothing classified it.
+ * `error` text, which is shown as written only when nothing classified it. One exception: the
+ * platform's own {@link CANCELLED_BY_USER} tells who cancelled a child run.
  */
 export function runErrorText(
-  run: { status: string; error?: string | null; model_error?: RunModelError | null },
+  run: {
+    status: string;
+    error?: string | null;
+    model_error?: RunModelError | null;
+    root_run_id?: string | null;
+  },
   t: TFunction,
   errorReason: ModelErrorReason | null = null,
 ): string {
-  // A `cancelled` run is only ever a member's cancellation (`POST /api/runs/{id}/cancel`).
-  if (run.status === "cancelled") return t("run.cancelledByUser");
+  if (run.status === "cancelled") {
+    // Only a run of a tree is ever cancelled by anyone but a member.
+    const byParent = run.root_run_id != null && run.error !== CANCELLED_BY_USER;
+    return t(byParent ? "run.cancelledByParentRun" : "run.cancelledByUser");
+  }
   const failure = run.model_error;
   const reason = failure?.reason ?? errorReason;
   if (reason) return t(RUN_ERROR_REASON_KEY[reason]);

@@ -18,9 +18,9 @@ import { NEEDS_RECONNECTION_RECORD_PROPERTIES } from "./needs-reconnection-recor
 import { extensibleEnum } from "./extensible-enum.ts";
 import { manifestSchemas } from "./manifest-schemas.ts";
 import {
-  RUN_AND_WAIT_RESUME_INSTRUCTION,
+  START_RUN_RESUME_INSTRUCTION,
   RUN_RESULT_INLINE_MAX_BYTES,
-} from "@appstrate/core/run-and-wait-client";
+} from "@appstrate/core/start-run-client";
 import {
   SPACE_ROLE_ID_REGEX,
   SPACE_ROLE_PRESETS,
@@ -345,9 +345,9 @@ export const AGENT_INPUT_SETTINGS_PROPERTIES = {
   },
 };
 
-/** What every `run_and_wait` result carries, whether the run ended or the wait did. */
-const RUN_AND_WAIT_REQUIRED = ["id", "packageId", "status", "done", "warnings"];
-const RUN_AND_WAIT_COMMON_PROPERTIES = {
+/** What every `start_run` result carries, whether the run ended or the wait did. */
+const START_RUN_REQUIRED = ["id", "packageId", "status", "done", "warnings"];
+const START_RUN_COMMON_PROPERTIES = {
   id: { type: ["string", "null"], description: "The run id." },
   packageId: { type: ["string", "null"], description: "The run's agent (`@scope/name`)." },
   status: { type: ["string", "null"], enum: [...runStatusValues, null] },
@@ -840,29 +840,30 @@ export const schemas = {
       },
     ],
   },
-  // The `structuredContent` of the MCP `run_and_wait` tool, and its declared `outputSchema`.
-  RunAndWaitResult: {
+  // The `structuredContent` of the MCP `start_run` tool, and its declared `outputSchema`.
+  StartRunResult: {
     type: "object",
-    description: `The \`run_and_wait\` MCP tool's result. \`done\` is its only discriminant: \`true\` once the run reached a terminal status, \`false\` when the wait ended first — the run is still going, and the payload carries no outcome. ${RUN_AND_WAIT_RESUME_INSTRUCTION}`,
+    description: `The \`start_run\` MCP tool's result. \`done\` is its only discriminant: \`true\` once the run reached a terminal status, \`false\` when the wait ended first — the run is still going, and the payload carries no outcome. ${START_RUN_RESUME_INSTRUCTION}`,
     oneOf: [
-      { $ref: "#/components/schemas/RunAndWaitPending" },
-      { $ref: "#/components/schemas/RunAndWaitTerminal" },
+      { $ref: "#/components/schemas/StartRunPending" },
+      { $ref: "#/components/schemas/StartRunTerminal" },
     ],
   },
-  RunAndWaitPending: {
+  StartRunPending: {
     type: "object",
-    required: RUN_AND_WAIT_REQUIRED,
-    properties: { ...RUN_AND_WAIT_COMMON_PROPERTIES, done: { type: "boolean", const: false } },
+    required: START_RUN_REQUIRED,
+    properties: { ...START_RUN_COMMON_PROPERTIES, done: { type: "boolean", const: false } },
     additionalProperties: false,
   },
-  RunAndWaitTerminal: {
+  StartRunTerminal: {
     type: "object",
-    required: RUN_AND_WAIT_REQUIRED,
+    required: START_RUN_REQUIRED,
     properties: {
-      ...RUN_AND_WAIT_COMMON_PROPERTIES,
+      ...START_RUN_COMMON_PROPERTIES,
       done: { type: "boolean", const: true },
       result: {
-        description: "The run's output payload. Absent when `truncated` replaces it.",
+        description:
+          "What the run gave: `{ output }`, the payload of its `output` call, or, when it made none, `{ message }`, the text of its last message. Absent when it gave neither, and when `truncated` replaces it.",
       },
       error: { type: "string", description: "The run's own failure; never a wait outcome." },
       files: {
@@ -1825,8 +1826,8 @@ export const schemas = {
     // Every field a run response carries unconditionally. The list/detail/
     // create handlers all route through `mapEnrichedRun` (services/state/runs.ts),
     // so the enriched join fields (`user_name`, `connections_used`, …) are as
-    // guaranteed as the base columns. Only `inline_manifest` / `inline_prompt`
-    // are detail-only (added by `getRunFull`) and stay optional. Keeping this
+    // guaranteed as the base columns. Only `inline_manifest`, `inline_prompt` and
+    // `final_message` are detail-only (added by `getRunFull`) and stay optional. Keeping this
     // list exhaustive lets the SPA consume the generated `Run` type with no
     // cast and lets verify-openapi step 7 guard it against `EnrichedRun` drift.
     required: [
@@ -1871,6 +1872,7 @@ export const schemas = {
       "origin_run_id",
       "origin_chat_session_id",
       "origin_tool_call_id",
+      "root_run_id",
       "user_name",
       "end_user_name",
       "api_key_name",
@@ -2063,7 +2065,7 @@ export const schemas = {
       run_size: {
         ...NULLABLE_RUN_SIZE,
         description:
-          "The workload size the run's plan was sized to at launch: the size in force (the space's, else the organization's, else the default size) held under the instance's ceiling, not the one a settings level named. `null` for a run launched before the size was recorded.",
+          "The workload size the run's plan was sized to at launch: the size in force (the space's, else the organization's, else the default size) held under the instance's ceiling, not the one a settings level named. A child run that works in the sandbox of another run records that run's size. `null` for a run launched before the size was recorded.",
       },
       sandbox_egress: {
         type: ["string", "null"],
@@ -2124,6 +2126,11 @@ export const schemas = {
         description:
           "Inline runs only. Snapshot of the prompt submitted at run time. Null once the shadow has been compacted.",
       },
+      final_message: {
+        type: ["string", "null"],
+        description:
+          "Absent from run lists. The text of the agent's last message, on a run that ended without calling `output`. `null` while the run is in flight, when `result` holds an output, and when the run's last turn carries no text.",
+      },
       unread: {
         type: "boolean",
         description:
@@ -2171,7 +2178,7 @@ export const schemas = {
       origin_run_id: {
         type: ["string", "null"],
         description:
-          "The run whose call to this platform's MCP server launched this run. At most one of `origin_run_id` and `origin_chat_session_id` is set; both are null for a launch from REST, the CLI, a schedule or an external MCP client. Set by the platform, never by the caller.",
+          "The run whose tool call launched this run: a call to this platform's MCP server, or to the native `start_run` tool of `@appstrate/platform` (then `root_run_id` is set too). At most one of `origin_run_id` and `origin_chat_session_id` is set; both are null for a launch from REST, the CLI, a schedule or an external MCP client. Set by the platform, never by the caller.",
       },
       origin_chat_session_id: {
         type: ["string", "null"],
@@ -2182,6 +2189,11 @@ export const schemas = {
         type: ["string", "null"],
         description:
           "The tool call, in the run or conversation of the origin, that launched this run. Set only beside an origin.",
+      },
+      root_run_id: {
+        type: ["string", "null"],
+        description:
+          "The root of the run tree this run belongs to. Set only on a run launched by its parent run (`origin_run_id`) through the native `start_run` tool of `@appstrate/platform`; null on every other run, a tree's root included. Set by the platform, never by the caller.",
       },
       connections_used: {
         type: ["array", "null"],

@@ -53,8 +53,19 @@ import {
   type TranscriptDriverOptions,
   type TranscriptStepEntry,
 } from "./transcript/driver.ts";
-import { createAbortRace, scheduleDeadlineNudges, settledWithin } from "./transcript/timing.ts";
+import {
+  createAbortRace,
+  DEADLINE_NUDGE_FRACTIONS,
+  scheduleDeadlineNudges,
+  settledWithin,
+} from "./transcript/timing.ts";
 import { createModelRequestMeter } from "./transcript/usage.ts";
+import {
+  createChildRunNotices,
+  outputRefusal,
+  type ChildRunNotices,
+  type ChildRunPort,
+} from "./child-runs.ts";
 import { DEFAULT_CONTEXT_WINDOW } from "@appstrate/core/token-budget";
 import type { ModelApiShape } from "@appstrate/core/sidecar-types";
 import {
@@ -253,10 +264,11 @@ export interface PiRunnerOptions {
    * Uploads a workspace file as a durable file of the run. When set, the
    * runner registers the `publish_file` tool around it, recording a
    * `file_published` step. Omitted: no `publish_file` tool.
-   * A loop with no workspace ({@link noWorkspace}) takes none: there is no
-   * file to publish.
+   * A loop with no workspace ({@link noWorkspace}) takes one without `path`: text only.
    */
   fileUploader?: FileUploader;
+  /** The runs this run launched (`child-runs.ts`). Omitted: a loop that can launch none. */
+  childRuns?: ChildRunPort;
   /** Pi SDK retry on transient 429/5xx. Default `true`; off when an outer layer retries. */
   modelRetry?: boolean;
   /**
@@ -442,8 +454,8 @@ export class PiRunner {
     if (opts.workspace && (opts.noWorkspace || opts.cwd !== undefined)) {
       throw new Error("PiRunner: `workspace` excludes `noWorkspace` and `cwd`");
     }
-    if (opts.noWorkspace && opts.fileUploader) {
-      throw new Error("PiRunner: a loop with no workspace has no file to publish");
+    if (opts.noWorkspace && opts.fileUploader?.path) {
+      throw new Error("PiRunner: a loop with no workspace has no workspace file to publish");
     }
     this.opts = opts;
   }
@@ -688,10 +700,24 @@ export class PiRunner {
       if (step.type === "output") internalSink.recordOutput(step.data.output);
       await driver?.emitEntry(step);
     };
-    const { outputSchema, fileUploader } = this.opts;
+    const { outputSchema, fileUploader, childRuns } = this.opts;
     const outputRequired = outputSchema !== undefined;
     const harnessExtensions: ExtensionFactory[] = [
-      ...(outputRequired ? [buildOutputExtension(outputSchema, recordHarnessStep)] : []),
+      ...(outputRequired
+        ? [
+            buildOutputExtension(
+              outputSchema,
+              recordHarnessStep,
+              childRuns
+                ? async () => {
+                    const refused = await outputRefusal(childRuns);
+                    if (refused) driver?.deferOutput();
+                    return refused;
+                  }
+                : undefined,
+            ),
+          ]
+        : []),
       ...(fileUploader ? [buildPublishFileExtension(fileUploader, recordHarnessStep)] : []),
       ...(hosted ? [workspacelessPrompt(systemPrompt)] : []),
     ];
@@ -746,6 +772,7 @@ export class PiRunner {
     };
     /** Every prompt started on the session: an aborted run is released once they settle. */
     const prompts: Promise<unknown>[] = [];
+    let notices: ChildRunNotices | undefined;
     try {
       // Widen the tool set BEFORE the first prompt — see {@link enableSearchTools}
       // for why this placement is the cheap one. The search tools are built-ins.
@@ -805,12 +832,29 @@ export class PiRunner {
       // once in the system prompt. The checkpoints count from here, after session
       // construction, a delta D after the watchdog's `runStart`: each nudge fires D
       // late and advertises D seconds more than the watchdog grants. Accepted: D is
-      // sub-second to a few seconds against budgets of minutes.
+      // sub-second to a few seconds against budgets of minutes. A checkpoint passing while the
+      // run waits for its child runs reaches no model: the next wake-up turn states the time left.
+      const timeoutSeconds = context.timeoutSeconds ?? 0;
+      const budgetStart = Date.now();
       const cancelDeadlineNudges = scheduleDeadlineNudges({
-        timeoutSeconds: context.timeoutSeconds ?? 0,
-        steer: (text) => session.steer(text),
-        emitStep: (step) => driver!.emitEntry(step),
+        timeoutSeconds,
+        steer: async (text) => (session.isStreaming ? session.steer(text) : undefined),
+        emitStep: (step) => (session.isStreaming ? driver!.emitEntry(step) : undefined),
       });
+      const timeLeft = (): string | undefined => {
+        const elapsed = (Date.now() - budgetStart) / 1000;
+        if (timeoutSeconds <= 0 || elapsed < timeoutSeconds * DEADLINE_NUDGE_FRACTIONS[0]) return;
+        const left = Math.max(0, Math.round(timeoutSeconds - elapsed));
+        return `Time check: about ${left} seconds remain of your ${timeoutSeconds}-second budget.`;
+      };
+      if (childRuns) {
+        notices = createChildRunNotices({
+          port: childRuns,
+          session,
+          emitStep: (step) => driver!.emitEntry(step),
+          stop: () => driver!.outputCompleted || driver!.terminalError() !== undefined,
+        });
+      }
       markSetup("createSessionMs");
       // The system instructions first, once (a model request carries them apart from the
       // conversation), then the task, which opens the run's one turn; Pi's echo of it is no entry.
@@ -840,6 +884,15 @@ export class PiRunner {
       });
       try {
         await prompt(task);
+        if (notices) {
+          await abortRace.race(
+            notices.settle({
+              prompt,
+              signal,
+              time: timeLeft,
+            }),
+          );
+        }
       } finally {
         // Stand the nudges down the moment the loop settles — before the
         // missing-`output` re-prompt below, so a checkpoint firing during that
@@ -857,7 +910,7 @@ export class PiRunner {
         outputRequired,
         signal,
         prompt,
-        ...(this.opts.workspace ? { readTool: this.opts.workspace.readToolName } : {}),
+        ...(hosted ? { readTool: this.opts.workspace?.readToolName ?? null } : {}),
       });
 
       // Pi SDK's auto-compaction recovery is fire-and-forget: an
@@ -869,6 +922,7 @@ export class PiRunner {
       // `isCompacting` here lets that recovery actually drain.
       await waitForCompactionToSettle(session, signal);
     } finally {
+      notices?.dispose();
       signal?.removeEventListener("abort", stopSession);
       // The caller heard of the abort at once (the race above). The session is released once its
       // stop and its prompts settle — `dispose()` under a prompt still preparing would leave the
@@ -898,10 +952,10 @@ export class PiRunner {
  * The only tools the corrective turn may use.
  *
  * `output` is the point of the turn. The read tool (`read`, or the sandbox's
- * read tool for a workspace reached through a port) is there because the findings may
- * no longer be in context: this platform tells agents a deliverable belongs in
- * the run's `outputs/` directory (`@appstrate/core/run-and-wait-client`), and
- * Pi auto-compaction (on unless `MODEL_COMPACTION_ENABLED=false`, see
+ * read tool for a workspace reached through a port; none for a loop with no
+ * workspace) is there because the findings may no longer be in context: an
+ * agent may build its work in files of its workspace, and Pi auto-compaction
+ * (on unless `MODEL_COMPACTION_ENABLED=false`, see
  * {@link derivePiCompactionSettings}) can summarise the detailed history away
  * before the loop settles — leaving a model whose report is on disk but not in
  * context to fabricate the required fields. Reading recovers work already done
@@ -922,7 +976,7 @@ const outputRepromptInstruction = (readTool: string | null): string =>
   (readTool === null
     ? "Do not call any other tool"
     : `You may use \`${readTool}\` to re-open files you wrote ` +
-      "yourself (your `outputs/` directory) if their contents are no longer in " +
+      "yourself in your workspace if their contents are no longer in " +
       "context; do not call any other tool") +
   ", do not research anything new, and do not reply with plain text.";
 

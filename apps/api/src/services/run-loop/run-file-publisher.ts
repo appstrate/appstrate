@@ -2,9 +2,9 @@
 // Copyright 2026 Appstrate
 
 /**
- * The files a hosted run publishes from its sandbox's workspace: the `publish_file` uploader and
- * the end-of-run `outputs/` sweep, both reading through the workspace port and storing through
- * `storeRunFile`.
+ * The files a hosted run publishes, all stored through `storeRunFile`: the `publish_file`
+ * uploader (text the model wrote, and with a sandbox's workspace a file read through its port)
+ * and, with that workspace, the end-of-run `outputs/` sweep.
  */
 
 import { getEnv } from "@appstrate/env";
@@ -16,6 +16,7 @@ import {
   portOutputsSource,
   summarizeArtifacts,
   sweepOutputs,
+  type PublishedIdentities,
   type PublishFileBytes,
   type UploadFailureCode,
   type WorkspacePort,
@@ -42,10 +43,10 @@ function uploadFailureCode(status: number): UploadFailureCode {
  */
 const OUTPUTS_SWEEP_TIMEOUT_MS = 120_000;
 
-export interface WorkspacePublisher {
+export interface RunFilePublisher {
   /**
-   * The `publish_file` tool's uploader. It stops reading and storing once the run's signal or
-   * the call's own aborts.
+   * The `publish_file` tool's uploader, reading a workspace file only when the run has a
+   * workspace. It stops reading and storing once the run's signal or the call's own aborts.
    */
   uploader: FileUploader;
   /**
@@ -53,22 +54,27 @@ export interface WorkspacePublisher {
    * `file_published` step through `emit`, within
    * {@link OUTPUTS_SWEEP_TIMEOUT_MS} (`timeoutMs` for a test). A listing of `outputs/` that failed
    * and each file that did are counted in the summary; null only when the run's own signal ended
-   * the sweep.
+   * the sweep. Null without a workspace (there is no `outputs/`) and in another run's workspace
+   * (its owner's sweep publishes it).
    */
-  sweep(
-    emit: (step: TranscriptStep) => void | Promise<void>,
-    timeoutMs?: number,
-  ): Promise<RunArtifactsSummary | null>;
+  sweep:
+    | ((
+        emit: (step: TranscriptStep) => void | Promise<void>,
+        timeoutMs?: number,
+      ) => Promise<RunArtifactsSummary | null>)
+    | null;
 }
 
-export function workspacePublisher(
+export function runFilePublisher(
   run: PublishingRun,
-  port: WorkspacePort,
   signal: AbortSignal,
-): WorkspacePublisher {
+  port: WorkspacePort | null,
+  /** The record of what the runs sharing the workspace published, `run` being one or its owner. */
+  sharing?: { as: "owner" | "sharer"; published: PublishedIdentities },
+): RunFilePublisher {
   const maxFileBytes = getEnv().FILE_MAX_BYTES;
-  const publishedKeys = new Set<string>();
-  const publishedSourceHashes = new Map<string, string>();
+  const { keys: publishedKeys, sources: publishedSourceHashes }: PublishedIdentities =
+    sharing?.as === "sharer" ? sharing.published : { keys: new Set(), sources: new Map() };
   const publish: PublishFileBytes = async (file, bound) => {
     const name = sanitizeFilename(file.name);
     try {
@@ -92,6 +98,18 @@ export function workspacePublisher(
       throw err;
     }
   };
+  const within = (call?: AbortSignal) => (call ? AbortSignal.any([signal, call]) : signal);
+  const content: FileUploader["content"] = async (text, name, call) => {
+    const bytes = new TextEncoder().encode(text);
+    const doc = await publish(
+      { name, size: bytes.byteLength, body: new Blob([bytes]).stream() },
+      within(call),
+    );
+    // Counted toward the sweep's file cap and its identity of a file already published.
+    publishedKeys.add(`${doc.sha256}:${doc.name}`);
+    return doc;
+  };
+  if (!port) return { uploader: { content }, sweep: null };
   const uploader = createPortFileUploader({
     port,
     publish,
@@ -99,9 +117,13 @@ export function workspacePublisher(
     publishedSourceHashes,
     maxFileBytes,
   });
+  const path: FileUploader["path"] = (rel, name, call) =>
+    uploader(rel, name, undefined, within(call));
+  if (sharing?.as === "sharer") {
+    return { uploader: { content, path, sharedWorkspace: true }, sweep: null };
+  }
   return {
-    uploader: (path, name, call) =>
-      uploader(path, name, undefined, call ? AbortSignal.any([signal, call]) : signal),
+    uploader: { content, path },
     async sweep(emit, timeoutMs = OUTPUTS_SWEEP_TIMEOUT_MS) {
       const bound = AbortSignal.timeout(timeoutMs);
       const swept = AbortSignal.any([signal, bound]);
@@ -109,6 +131,7 @@ export function workspacePublisher(
         uploader,
         publishedKeys,
         publishedSourceHashes,
+        ...(sharing ? { sharers: sharing.published } : {}),
         maxFileBytes,
         maxFiles: getEnv().RUN_MAX_FILES,
         emit,

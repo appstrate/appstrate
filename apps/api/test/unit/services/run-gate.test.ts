@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect, afterEach } from "bun:test";
-import { createRunGate } from "../../../src/services/run-loop/run-gate.ts";
+import { createRunGate, createRunSeat } from "../../../src/services/run-loop/run-gate.ts";
 import {
   PLATFORM_STOPPED_RUN_ERROR,
   RUN_CAPACITY_TIMEOUT_ERROR,
@@ -445,5 +445,212 @@ describe("run gate — sealed by the platform stop", () => {
     });
     gate.seal();
     await expect(gate.acquire("run_late", controller.signal)).rejects.toBe(reason);
+  });
+});
+
+describe("run gate — a run waiting on the runs it launched", () => {
+  /** A gate of one slot, held by the seat of a parent whose own signal is `runSignal`. */
+  async function seated(runSignal = signal()) {
+    const { gate } = gateWith(1);
+    const slot = await gate.acquire("run_parent", runSignal);
+    return { gate, seat: createRunSeat(gate, slot, runSignal) };
+  }
+
+  it("gives its slot to the queue while it waits, and takes one back ahead of the queue", async () => {
+    const { gate, seat } = await seated();
+    const child = gate.acquire("run_child", signal());
+    let queuedGranted = false;
+    void gate.acquire("run_queued", queuedUntilTestEnds()).then(
+      () => (queuedGranted = true),
+      () => {},
+    );
+    await flush();
+    expect(gate.queuedRuns()).toEqual(["run_child", "run_queued"]);
+
+    // The wait gives the slot to the oldest queued run, the child, and ends once it holds it.
+    let childSlot: { release(): void } | undefined;
+    const waiting = seat.whileWaiting(async () => {
+      childSlot = await child;
+      return "ended";
+    }, signal());
+    for (let i = 0; i < 50 && !childSlot; i++) await wait(5);
+    expect(gate.queuedRuns()).toEqual(["run_queued"]);
+    await flush();
+    // The child ends: its slot goes to the parent, queued ahead of the run waiting longer.
+    childSlot!.release();
+    expect(await waiting).toBe("ended");
+    expect(queuedGranted).toBe(false);
+    expect(gate.stats()).toMatchObject({ active: 1, waiting: 1 });
+
+    seat.release();
+    for (let i = 0; i < 50 && !queuedGranted; i++) await wait(5);
+    expect(queuedGranted).toBe(true);
+  });
+
+  it("gives the slot back once for concurrent waits, and takes it back when the last ends", async () => {
+    const { gate, seat } = await seated();
+    let endFirst!: () => void;
+    let endSecond!: () => void;
+    const first = seat.whileWaiting(
+      () => new Promise<void>((resolve) => (endFirst = resolve)),
+      signal(),
+    );
+    const second = seat.whileWaiting(
+      () => new Promise<void>((resolve) => (endSecond = resolve)),
+      signal(),
+    );
+    await flush();
+    expect(gate.stats()).toMatchObject({ active: 0 });
+
+    endFirst();
+    await first;
+    expect(gate.stats()).toMatchObject({ active: 0 });
+    endSecond();
+    await second;
+    expect(gate.stats()).toMatchObject({ active: 1 });
+    seat.release();
+    expect(gate.stats()).toMatchObject({ active: 0 });
+  });
+
+  it("a wait starting while the slot is being taken back keeps it given back", async () => {
+    const { gate, seat } = await seated();
+    const otherGrant = gate.acquire("run_other", signal());
+    // The first wait gives the slot to `other`, then queues its take-back behind it.
+    const first = seat.whileWaiting(async () => {
+      await otherGrant;
+    }, signal());
+    const other = await otherGrant;
+    await flush();
+    expect(gate.stats()).toMatchObject({ active: 1, waiting: 1 });
+    let endSecond!: () => void;
+    const second = seat.whileWaiting(
+      () => new Promise<void>((resolve) => (endSecond = resolve)),
+      signal(),
+    );
+    await first;
+    expect(gate.stats()).toMatchObject({ active: 1, waiting: 0 });
+    other.release();
+    await flush();
+    expect(gate.stats()).toMatchObject({ active: 0, waiting: 0 });
+    endSecond();
+    await second;
+    expect(gate.stats()).toMatchObject({ active: 1 });
+    seat.release();
+  });
+
+  it("takes no slot back once the run stops, and none once released", async () => {
+    const controller = new AbortController();
+    const { gate, seat } = await seated(controller.signal);
+    const otherGrant = gate.acquire("run_other", signal());
+    const waiting = seat.whileWaiting(async () => {
+      await otherGrant;
+      return "done";
+    }, signal());
+    const other = await otherGrant;
+    await flush();
+    expect(gate.stats()).toMatchObject({ active: 1, waiting: 1 });
+    controller.abort(new Error("cancelled"));
+    expect(await waiting).toBe("done");
+    other.release();
+    await flush();
+    expect(gate.stats()).toMatchObject({ active: 0, waiting: 0 });
+    seat.release();
+    expect(gate.stats()).toMatchObject({ active: 0 });
+  });
+
+  it("a wait stopped on its own signal ends at once behind a full gate, and takes no slot", async () => {
+    const { gate, seat } = await seated();
+    const otherGrant = gate.acquire("run_other", signal());
+    const stop = new AbortController();
+    // Stopped while the take-back is queued, then while the work itself runs.
+    const queued = seat.whileWaiting(async () => {
+      await otherGrant;
+    }, stop.signal);
+    const other = await otherGrant;
+    await flush();
+    expect(gate.stats()).toMatchObject({ active: 1, waiting: 1 });
+    stop.abort(new Error("run timeout"));
+    await queued;
+    expect(gate.stats()).toMatchObject({ active: 1, waiting: 0 });
+    await seat.whileWaiting(async () => {}, stop.signal);
+    expect(gate.stats()).toMatchObject({ active: 1, waiting: 0 });
+
+    // The seat still counts: a live wait takes a slot back, released once.
+    other.release();
+    await seat.whileWaiting(async () => {}, signal());
+    expect(gate.stats()).toMatchObject({ active: 1, waiting: 0 });
+    seat.release();
+    seat.release();
+    expect(gate.stats()).toMatchObject({ active: 0, waiting: 0 });
+  });
+
+  it("a stopped wait leaves the slot given back to the concurrent one still waiting", async () => {
+    const { gate, seat } = await seated();
+    const stop = new AbortController();
+    let endSecond!: () => void;
+    const first = seat.whileWaiting(
+      () => new Promise<void>((resolve) => stop.signal.addEventListener("abort", () => resolve())),
+      stop.signal,
+    );
+    const second = seat.whileWaiting(
+      () => new Promise<void>((resolve) => (endSecond = resolve)),
+      signal(),
+    );
+    stop.abort();
+    await first;
+    expect(gate.stats()).toMatchObject({ active: 0 });
+    endSecond();
+    await second;
+    expect(gate.stats()).toMatchObject({ active: 1 });
+    seat.release();
+    expect(gate.stats()).toMatchObject({ active: 0 });
+  });
+
+  it("a gate closed for the drain still serves a waiting parent, ahead of the runs it never starts", async () => {
+    const { gate, seat } = await seated();
+    const childGrant = gate.acquire("run_child", signal());
+    const waiting = seat.whileWaiting(async () => {
+      await childGrant;
+    }, signal());
+    const child = await childGrant;
+    let queuedGranted = false;
+    void gate.acquire("run_queued", queuedUntilTestEnds()).then(
+      () => (queuedGranted = true),
+      () => {},
+    );
+    await flush();
+    gate.close();
+    child.release();
+    await waiting;
+    expect(gate.stats()).toMatchObject({ active: 1 });
+    seat.release();
+    await flush();
+    expect(queuedGranted).toBe(false);
+  });
+
+  it("a sealed gate gives no slot back: the run waits for its stop", async () => {
+    const { gate } = gateWith(1);
+    gate.seal();
+    const controller = new AbortController();
+    const reacquired = gate.reacquire(controller.signal);
+    await flush();
+    expect(gate.stats()).toMatchObject({ active: 0 });
+    controller.abort(new Error("platform stopping"));
+    await expect(reacquired).rejects.toThrow("platform stopping");
+  });
+
+  it("a slot that frees for a waiting parent once the gate is sealed goes back to the gate", async () => {
+    const { gate } = gateWith(1);
+    const other = await gate.acquire("run_other", signal());
+    const controller = new AbortController();
+    const reacquired = gate.reacquire(controller.signal);
+    await flush();
+    expect(gate.stats()).toMatchObject({ active: 1, waiting: 1 });
+    gate.seal();
+    other.release();
+    await flush();
+    expect(gate.stats()).toMatchObject({ active: 0, waiting: 0 });
+    controller.abort(new Error("platform stopping"));
+    await expect(reacquired).rejects.toThrow("platform stopping");
   });
 });

@@ -592,7 +592,6 @@ const leakySpec: IntegrationSpawnSpec = {
     server: { type: "pi", entry_point: "server/index.ts" },
   },
   spawnEnv: {},
-  toolAllowlist: ["bash"],
   workspaceMount: { mount: "/srv/acme", access: "rw" },
   fileMounts: {
     "/srv/acme/token": { content_b64: btoa(LEAK_MARKER), mode: "0400" },

@@ -20,14 +20,14 @@ import {
   readChunk,
   type ResourceText,
 } from "./large-result/reader.ts";
-import { parseBlobUri } from "./large-result/blob-store.ts";
+import { isBlobUri, parseBlobUri } from "./large-result/blob-store.ts";
 import {
   budgetMcpToolResult,
   spillTextIfOverBudget,
   type ToolOutputBudgetDeps,
 } from "./large-result/tool-output-spill.ts";
 import { withApiCallStatusLine } from "./api-call-files.ts";
-import { callToolResultToPi } from "./mcp-forward.ts";
+import { callToolResultToPi, mcpContentToPi } from "./mcp-forward.ts";
 import { spillResourcesToWorkspace } from "./resource-spill.ts";
 import type { WorkspacePort } from "./workspace-port.ts";
 import { unsafeSchema, type ExtensionAPI, type ExtensionFactory } from "./pi-sdk.ts";
@@ -48,33 +48,35 @@ type ResourceRenderer = (
   signal?: AbortSignal,
 ) => Promise<ToolExecuteResult>;
 
-/**
- * What the tool reads, in three modes: `resolve` alone (text, by range and by pattern), `render`
- * alone (a whole read, no range), or both: `resolve` first, and `render` for a URI it does not
- * serve, which is read whole (a range or a pattern on it is refused).
- */
-export type ReadResourceToolOptions =
+export type ReadResourceToolOptions = {
+  /** What this loop's sources serve, and only that: the model reads no other URI. */
+  description: string;
+  uriDescription?: string;
+  resolve: ResourceResolver;
+} & (
   | {
-      /** What the loop's resolver serves, and only that: the model reads no other URI. */
-      description: string;
-      uriDescription?: string;
-      /** Text sources, served by range and by pattern. */
-      resolve: ResourceResolver;
+      /** Told on an unknown URI. */
+      hasWorkspace: boolean;
     }
   | {
-      description: string;
-      uriDescription: string;
+      /** Reads whole a URI `resolve` does not serve: a range or a pattern on it is refused. */
       render: ResourceRenderer;
     }
-  | {
-      description: string;
-      uriDescription: string;
-      resolve: ResourceResolver;
-      render: ResourceRenderer;
-    };
+);
+
+const notServed = (uri: string, hasWorkspace: boolean): string =>
+  `Resource not found: ${uri}. ${READ_RESOURCE_TOOL} reads only a URI you were given, copied ` +
+  "verbatim, never a path: do not try variants of this one. " +
+  (hasWorkspace
+    ? "The files of your workspace are read with the tools of that workspace."
+    : "You have no workspace: there is no file here to read another way.");
+
+const linkNotHeld = (uri: string): string =>
+  `${uri} is not available. If you did not copy it verbatim, copy it again. A large tool result is ` +
+  "kept only during the turn or run that produced it: after that, only calling its tool again " +
+  "gives a new link.";
 
 export function readResourceToolFactory(options: ReadResourceToolOptions): ExtensionFactory {
-  const chunked = "resolve" in options;
   return (pi: ExtensionAPI) => {
     pi.registerTool({
       name: READ_RESOURCE_TOOL,
@@ -87,7 +89,7 @@ export function readResourceToolFactory(options: ReadResourceToolOptions): Exten
             type: "string",
             description: options.uriDescription ?? "The resource URI, verbatim as it was given.",
           },
-          ...(chunked && CHUNK_REQUEST_PROPERTIES),
+          ...CHUNK_REQUEST_PROPERTIES,
         },
         required: ["uri"],
         additionalProperties: false,
@@ -98,11 +100,11 @@ export function readResourceToolFactory(options: ReadResourceToolOptions): Exten
         if (typeof uri !== "string" || uri === "") {
           throw new Error("`uri` must be a non-empty string");
         }
-        if (!("resolve" in options)) return options.render(uri, toolCallId, signal);
         const request = parseChunkRequest(args);
         const source = await options.resolve(uri, signal);
         if (!source) {
-          if (!("render" in options)) throw new Error(`Resource not found: ${uri}`);
+          if (isBlobUri(uri)) throw new Error(linkNotHeld(uri));
+          if (!("render" in options)) throw new Error(notServed(uri, options.hasWorkspace));
           if (isChunkRequested(request)) {
             throw new ChunkRequestError(
               `${uri} is read whole: \`offset\`, \`limit\` and \`pattern\` do not apply to it. ` +
@@ -134,6 +136,7 @@ export type LargeResultFinish = (
 /** The workspace a loop reaches through a port, as {@link largeResultFinisher} writes to it. */
 interface FinisherWorkspace {
   port: WorkspacePort;
+  root?: string;
   runId: string;
 }
 
@@ -161,6 +164,7 @@ export function largeResultFinisher(
     const budgeted = budgetMcpToolResult(result, budget, integrationId);
     const spilled = await spillResourcesToWorkspace(budgeted, {
       workspace: workspace.port,
+      ...(workspace.root ? { root: workspace.root } : {}),
       toolCallId,
       runId: workspace.runId,
       readResource: async (uri) => {
@@ -190,11 +194,14 @@ export function linkLargeToolResult(
   budget: ToolOutputBudgetDeps,
   source: string,
 ): CallToolResult {
-  const budgeted = budgetMcpToolResult(result, budget, source);
+  const budgeted = budgetMcpToolResult(
+    result.isError ? { ...result, content: result.content.map(textOfResource) } : result,
+    budget,
+    source,
+  );
   const content = budgeted.content.map((block) => {
     if (block.type === "resource" && "blob" in block.resource) return binaryNotice(block.resource);
     if (
-      !budgeted.isError &&
       block.type === "resource" &&
       "text" in block.resource &&
       typeof block.resource.text === "string"
@@ -211,6 +218,12 @@ export function linkLargeToolResult(
 }
 
 type ContentBlock = CallToolResult["content"][number];
+
+/** An embedded text resource as a text block, so that an error is cut as one text. */
+function textOfResource(block: ContentBlock): ContentBlock {
+  if (block.type !== "resource" || !("text" in block.resource)) return block;
+  return mcpContentToPi([block], { images: "pointer", resources: "pointer" })[0]!;
+}
 
 /**
  * An embedded binary resource, named by its media type and size: this loop has no workspace to keep

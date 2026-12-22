@@ -67,9 +67,9 @@ import type { KnipConfig } from "knip";
  *   core values  AGENT_OUTPUT_FILE_PURPOSE, MCP_SERVER_APPSTRATE_META_KEY,
  *                anthropicReasoningBudgetTokens, modelCapabilitySupportSchema,
  *                SLUG_PATTERN, decodePairingToken,
- *                RUN_AND_WAIT_MAX_MS, RUN_AND_WAIT_BACKOFF_MS,
- *                RUN_AND_WAIT_TERMINAL_STATUSES, isRunAndWaitTerminalStatus,
- *                projectRunAndWaitPayload, RESERVE_FRACTION,
+ *                START_RUN_MAX_MS, START_RUN_BACKOFF_MS,
+ *                START_RUN_TERMINAL_STATUSES, isStartRunTerminalStatus,
+ *                projectStartRunPayload, RESERVE_FRACTION,
  *                RESERVE_CEILING_FRACTION, integrationManifestSchema
  *   core types   FieldErrorCode, IntegrityCheckResult, SidecarConfig,
  *                BoundedUnzipLimits

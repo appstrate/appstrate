@@ -14,7 +14,7 @@ An agent is an [AFPS package](/features/packages) of type `agent`. It is made of
 
 At run time Appstrate assembles the agent, its [skills](/features/skills), its [integrations](/integrations/how-integrations-work) and the [tools](/features/tools) they bring, starts a sandbox when one of its integrations runs locally (see [Sandbox and Sidecar](/features/sandbox-and-sidecar)), and lets the model loop until it calls the `output` tool, finishes, fails, or hits the timeout.
 
-Plain text the model writes outside a tool call is never delivered to anyone. Results leave the run through tools: `output` for structured data, `log` for progress, and, when the run has a workspace, files written under `./outputs/` (see [Files](/features/files)).
+Plain text the model writes outside a tool call is never delivered to the user; only a run launched by a [run](/features/tools#child-runs) or by a [chat conversation](/using-appstrate/chat) that calls no `output` returns its last message, to what launched it. Results leave the run through tools: `output` for structured data, `log` for progress, and `publish_file` for files, plus, when the run has a workspace, files written under `./outputs/` (see [Files](/features/files)).
 
 ## Drafts, versions and where an agent lives
 
@@ -130,12 +130,13 @@ The platform validates manifests on every write path.
 `prompt.md` is your text. The platform prepends a preamble built from the run context, so the model sees, when they apply:
 
 - when the run has a sandbox, its environment (ephemeral container, network access, timeout, workspace layout);
-- the skills (files under `.pi/skills/`, announced to the model by the runtime from their `SKILL.md` frontmatter);
-- a catalog of the integrations started for the run (name, description and the location of its `INTEGRATION.md` when it ships one). The file itself is written under `.pi/integrations/` in the workspace, like a skill's `SKILL.md`, and the agent reads it before its first call to that integration;
-- the **User Input** and **Files** of this run;
+- the skills, each with the `description` of its `SKILL.md` and the `skill://` URI the agent reads it at with `read_resource`;
+- a catalog of the integrations started for the run (name, description and the `integration://` URI of its `INTEGRATION.md` when it ships one). The agent reads that file with `read_resource` before its first call to that integration;
+- the run's launch date and time, in UTC, then the **User Input** and **Files** of this run;
 - the **Checkpoint** and **Pinned Slots** left by earlier runs (see [Memory](/features/memory));
-- a **Deliverables** section telling it to write user-facing files under `./outputs/`;
-- the **Output Format**, with the full schema, when `output.schema` is declared.
+- a **Deliverables** section telling it to publish the files it writes for the user with `publish_file` and, when the run has a workspace, to put the files its code produces under `./outputs/`;
+- the **Output Format**, with the full schema, when `output.schema` is declared;
+- how the run ends: with a turn that calls no tool, once the work is done and `output` is delivered when there is one. A run that launched [child runs](/features/tools#child-runs) still in progress waits for them by ending its turn.
 
 Tools are not listed in the prompt. The model discovers them through MCP, each tool carrying its own description. Write the prompt as the task and constraints, not as a tool manual.
 

@@ -70,6 +70,11 @@ export interface SubmittedTurn {
   parts: UserPart[];
 }
 
+export function resumeOf(append: Pick<AppendMessage, "metadata">) {
+  const custom = asRecordOrNull(append.metadata?.custom);
+  return appstrateResumeSchema.safeParse(asRecordOrNull(custom?.appstrate)?.resume).data;
+}
+
 /**
  * The turn an appended message sends. Its text and its attachments, the agent a directive in the
  * text names (`sendWithDirectives`), and the resume a connect card's message carries.
@@ -91,14 +96,12 @@ export function submittedTurnOf(append: AppendMessage, id: string): SubmittedTur
       }
     }
   }
-  const resume = appstrateResumeSchema.safeParse(
-    asRecordOrNull(asRecordOrNull(append.metadata?.custom)?.appstrate)?.resume,
-  );
+  const resume = resumeOf(append);
   const message = sendWithDirectives<SubmittedMessage>({
     id,
     role: "user",
     parts,
-    ...(resume.success ? { metadata: { appstrate: { resume: resume.data } } } : {}),
+    ...(resume ? { metadata: { appstrate: { resume } } } : {}),
   });
   const shown = message.parts.map((part): UserPart => {
     switch (part.type) {
@@ -117,7 +120,7 @@ export function submittedTurnOf(append: AppendMessage, id: string): SubmittedTur
   });
   return {
     message,
-    parts: resume.success ? [...shown, resumedPartOf(resume.data)] : shown,
+    parts: resume ? [...shown, resumedPartOf(resume)] : shown,
   };
 }
 

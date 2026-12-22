@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Runs whose loops run in this process against a model the test scripts: the model,
+ * the answers to its requests, and the launch and end of a run.
+ */
+
+import { expect } from "bun:test";
+import { eq } from "drizzle-orm";
+import { runs } from "@appstrate/db/schema";
+import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
+import {
+  inProcessRunTransport,
+  setInProcessRunTransport,
+} from "../../src/services/run-launcher/run-transport.ts";
+import {
+  completionResponse,
+  type CompletionAnswer,
+} from "../../../../e2e/helpers/completion-stream.ts";
+import { getTestApp } from "./app.ts";
+import { authHeaders, type TestContext } from "./auth.ts";
+import { db } from "./db.ts";
+import { waitUntil } from "./run-connection-fixtures.ts";
+import { seedOrgModel, seedOrgModelProviderKey } from "./seed.ts";
+
+// Built before any script: building the app hands the runs its own transport.
+const app = getTestApp();
+
+/** Seeds a model speaking chat completions, as {@link scriptModel} does; returns its id. */
+export async function seedScriptedModel(
+  orgId: string,
+  name = "scripted",
+  ownerUserId?: string,
+): Promise<string> {
+  const key = await seedOrgModelProviderKey({
+    orgId,
+    apiShape: "openai-completions",
+    // A host the tests' egress rules allow.
+    baseUrl: `https://api.anthropic.test/${name}`,
+    providerId: "openai-compatible",
+    ownerUserId,
+  });
+  const model = await seedOrgModel({
+    orgId,
+    configId: key.configId!,
+    label: name,
+    modelId: name,
+    enabled: true,
+  });
+  return model.id;
+}
+
+/** The first error the current script threw. */
+let scriptFailure: unknown;
+
+/**
+ * Answers every model request of the runs of this process with `answer`, which names a tool by
+ * the end of its name. What it throws, {@link runEnded} throws. The caller restores the
+ * transport ({@link inProcessRunTransport}).
+ */
+export function scriptModel(
+  answer: (body: string, signal: AbortSignal) => Promise<CompletionAnswer | Response>,
+): void {
+  scriptFailure = undefined;
+  setInProcessRunTransport({
+    provider: inProcessRunTransport().provider,
+    platform: async (request) => {
+      const body = await request.text();
+      const { tools = [] } = JSON.parse(body) as { tools?: { function: { name: string } }[] };
+      const declared = (suffix: string) =>
+        tools.find((tool) => tool.function.name.endsWith(suffix))?.function.name ?? suffix;
+      try {
+        const reply = await answer(body, request.signal);
+        if (reply instanceof Response) return reply;
+        return completionResponse(
+          typeof reply === "string"
+            ? reply
+            : [reply].flat().map((call) => ({ ...call, name: declared(call.name) })),
+        );
+      } catch (err) {
+        if (request.signal.aborted) throw err;
+        scriptFailure ??= err;
+        // Ends the run without a retry.
+        return Response.json({ error: { message: "The script failed" } }, { status: 400 });
+      }
+    },
+  });
+}
+
+/** Never answers: rejects once the caller of the request goes away. */
+export const hang = (signal: AbortSignal) =>
+  new Promise<never>((_, reject) =>
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true }),
+  );
+
+/** Launches an inline agent through the route; returns the run's id. */
+export async function launchInlineRun(
+  ctx: TestContext,
+  prompt: string,
+  manifest: Record<string, unknown>,
+  extra: Record<string, unknown> = {},
+): Promise<string> {
+  const response = await app.request("/api/runs/inline", {
+    method: "POST",
+    headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+    body: JSON.stringify({
+      manifest: {
+        name: "@inline/ignored",
+        version: "0.0.0",
+        type: "agent",
+        schema_version: "0.2",
+        ...manifest,
+      },
+      prompt,
+      ...extra,
+    }),
+  });
+  const launched = (await response.json()) as { id: string };
+  expect({ status: response.status, launched }).toMatchObject({ status: 201 });
+  return launched.id;
+}
+
+/** The terminal row of a run. */
+export async function runEnded(runId: string): Promise<typeof runs.$inferSelect> {
+  let row: typeof runs.$inferSelect | undefined;
+  await waitUntil(
+    `the end of ${runId}`,
+    async () => {
+      if (scriptFailure) throw scriptFailure;
+      [row] = await db.select().from(runs).where(eq(runs.id, runId));
+      return row !== undefined && TERMINAL_RUN_STATUSES.has(row.status);
+    },
+    14_000,
+  );
+  return row!;
+}

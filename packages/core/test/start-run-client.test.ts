@@ -3,12 +3,14 @@
 import { describe, expect, it } from "bun:test";
 import {
   fetchRunFiles,
-  launchRunAndWait,
-  RUN_AND_WAIT_MAX_MS,
+  launchStartRun,
+  projectStartRunPayload,
+  shapeStartRun,
+  START_RUN_MAX_MS,
   RUN_CONNECT_OFFERS_HEADER,
-  runAndWaitSteps,
-  runAndWaitStepsWithFiles,
-} from "../src/run-and-wait-client.ts";
+  startRunSteps,
+  startRunStepsWithFiles,
+} from "../src/start-run-client.ts";
 import { AFPS_SCHEMA_URLS, AFPS_SCHEMA_VERSION, agentManifestSchema } from "../src/validation.ts";
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -30,7 +32,7 @@ async function collectSteps(
   opts: { maxMs?: number; backoffMs?: number; signal?: AbortSignal } = {},
 ): Promise<Record<string, unknown>[]> {
   const steps: Record<string, unknown>[] = [];
-  for await (const step of runAndWaitSteps(args, {
+  for await (const step of startRunSteps(args, {
     origin: "https://test.local",
     headers: { authorization: "Bearer tok", "x-org-id": "org_1" },
     fetch: fetchImpl,
@@ -41,7 +43,7 @@ async function collectSteps(
   return steps;
 }
 
-describe("run_and_wait client", () => {
+describe("start_run client", () => {
   it("launches an agent run, yields the run id, then yields the terminal run", async () => {
     const calls: Array<{ url: string; method: string; body: unknown }> = [];
     const responses = [
@@ -80,8 +82,8 @@ describe("run_and_wait client", () => {
     ]);
     // The whole remaining budget is asked for; the server clamps it to its own ceiling.
     const wait = Number(new URL(calls[1]!.url).searchParams.get("wait"));
-    expect(wait).toBeGreaterThan(RUN_AND_WAIT_MAX_MS / 1000 - 5);
-    expect(wait).toBeLessThanOrEqual(RUN_AND_WAIT_MAX_MS / 1000);
+    expect(wait).toBeGreaterThan(START_RUN_MAX_MS / 1000 - 5);
+    expect(wait).toBeLessThanOrEqual(START_RUN_MAX_MS / 1000);
   });
 
   it("projects the terminal run onto the documented payload (no metrics leak)", async () => {
@@ -120,6 +122,22 @@ describe("run_and_wait client", () => {
         warnings: [],
       },
     ]);
+  });
+
+  it("gives a run's last message as its result when it gave none, once it ended", () => {
+    const run = { id: "run_1", packageId: "@acme/writer", status: "success", result: null };
+    const said = { ...run, final_message: "Found 3 invoices." };
+    const base = { id: "run_1", packageId: "@acme/writer", status: "success", done: true };
+    expect(projectStartRunPayload(said, true)).toEqual({
+      ...base,
+      result: { message: "Found 3 invoices." },
+    });
+    expect(projectStartRunPayload({ ...run, final_message: null }, true)).toEqual(base);
+    expect(projectStartRunPayload({ ...said, result: { output: { n: 3 } } }, true)).toEqual({
+      ...base,
+      result: { output: { n: 3 } },
+    });
+    expect(projectStartRunPayload(said, false)).toEqual({ ...base, done: false });
   });
 
   // #1830: the run resource the poll reads does not repeat the launch warnings,
@@ -388,7 +406,7 @@ describe("run_and_wait client", () => {
     });
 
     const steps: Record<string, unknown>[] = [];
-    for await (const step of runAndWaitStepsWithFiles(
+    for await (const step of startRunStepsWithFiles(
       { kind: "agent", scope: "@acme", name: "writer" },
       { origin: "https://test.local", headers: { authorization: "Bearer tok" }, fetch: fetchImpl },
     )) {
@@ -433,7 +451,7 @@ describe("run_and_wait client", () => {
     });
 
     const steps: Record<string, unknown>[] = [];
-    for await (const step of runAndWaitStepsWithFiles(
+    for await (const step of startRunStepsWithFiles(
       { kind: "agent", scope: "@acme", name: "writer" },
       { origin: "https://test.local", headers: {}, fetch: fetchImpl },
     )) {
@@ -451,7 +469,7 @@ describe("run_and_wait client", () => {
     });
 
     const steps: Record<string, unknown>[] = [];
-    for await (const step of runAndWaitStepsWithFiles(
+    for await (const step of startRunStepsWithFiles(
       { kind: "agent", scope: "@acme", name: "writer" },
       { origin: "https://test.local", headers: {}, fetch: fetchImpl, maxMs: 0 },
     )) {
@@ -554,7 +572,7 @@ describe("run_and_wait client", () => {
   });
 });
 
-describe("launchRunAndWait launch body", () => {
+describe("launchStartRun launch body", () => {
   const defaultInlineManifest = (overrides: Record<string, unknown>) => ({
     $schema: AFPS_SCHEMA_URLS.agent,
     schema_version: AFPS_SCHEMA_VERSION,
@@ -585,7 +603,7 @@ describe("launchRunAndWait launch body", () => {
   it("kind:inline materializes a minimal manifest and forwards prompt and input", async () => {
     const { fetchImpl, captured } = captureLaunch();
 
-    const result = await launchRunAndWait(
+    const result = await launchStartRun(
       {
         kind: "inline",
         manifest: { display_name: "Analyse café" },
@@ -643,7 +661,7 @@ describe("launchRunAndWait launch body", () => {
       _meta: { "example.test/mode": "strict" },
     };
 
-    const result = await launchRunAndWait(
+    const result = await launchStartRun(
       {
         kind: "inline",
         manifest,
@@ -659,10 +677,10 @@ describe("launchRunAndWait launch body", () => {
     );
   });
 
-  /** The manifest `launchRunAndWait` sends for an inline run of `manifest`. */
+  /** The manifest `launchStartRun` sends for an inline run of `manifest`. */
   async function materialized(manifest: Record<string, unknown>): Promise<Record<string, unknown>> {
     const { fetchImpl, captured } = captureLaunch();
-    const result = await launchRunAndWait(
+    const result = await launchStartRun(
       { kind: "inline", manifest, prompt: "do it" },
       { origin: "https://test.local", headers: {}, fetch: fetchImpl },
     );
@@ -753,10 +771,46 @@ describe("launchRunAndWait launch body", () => {
     }
   });
 
+  it("kind:inline gives a child run's manifest neither an `output` schema nor a dependency", () => {
+    const shaped = (manifest: Record<string, unknown>) => {
+      const result = shapeStartRun(
+        { kind: "inline", manifest, prompt: "do it" },
+        { childRun: true },
+      );
+      if (!result.ok || result.request.kind !== "inline") throw new Error("expected a launch");
+      return result.request.manifest;
+    };
+    const bare = shaped({ display_name: "Inline" });
+    expect(bare).toMatchObject({ name: "@inline/inline", type: "agent", version: "1.0.0" });
+    for (const field of ["output", "dependencies", "integrations_configuration"]) {
+      expect(bare).not.toHaveProperty(field);
+    }
+    const own = {
+      output: { schema: { type: "object", properties: { n: { type: "number" } } } },
+      dependencies: { integrations: { "@appstrate/gmail": "^1.2.0" } },
+      integrations_configuration: { "@appstrate/platform": { tools: ["note"] } },
+    };
+    expect(shaped({ display_name: "Inline", ...own })).toMatchObject(own);
+    expect(shaped({ display_name: "Inline", ...own }).dependencies).toEqual(own.dependencies);
+  });
+
+  it("an unknown argument is refused with the arguments of the caller's own tool", () => {
+    const refused = shapeStartRun(
+      { kind: "inline", files: [] },
+      { callerArguments: ["workspace", "wait"] },
+    );
+    if (refused.ok) throw new Error("expected a refusal");
+    const { code, error, accepted } = refused.step.payload;
+    expect(code).toBe("unknown_argument");
+    expect(error).toContain("`files`");
+    expect(error).toContain("`workspace`, `wait`");
+    expect(accepted).toContain("workspace");
+  });
+
   it("kind:inline rejects a minimal manifest with no usable identity before dispatch", async () => {
     const { fetchImpl, captured } = captureLaunch();
 
-    const result = await launchRunAndWait(
+    const result = await launchStartRun(
       { kind: "inline", manifest: { dependencies: {} }, prompt: "do it" },
       { origin: "https://test.local", headers: {}, fetch: fetchImpl },
     );
@@ -771,7 +825,7 @@ describe("launchRunAndWait launch body", () => {
   it("kind:inline omits input when none is provided", async () => {
     const { fetchImpl, captured } = captureLaunch();
 
-    await launchRunAndWait(
+    await launchStartRun(
       { kind: "inline", manifest: { name: "tmp" }, prompt: "do it" },
       { origin: "https://test.local", headers: {}, fetch: fetchImpl },
     );
@@ -785,7 +839,7 @@ describe("launchRunAndWait launch body", () => {
   it("kind:agent forwards input in the launch body", async () => {
     const { fetchImpl, captured } = captureLaunch();
 
-    await launchRunAndWait(
+    await launchStartRun(
       { kind: "agent", scope: "@acme", name: "writer", input: { topic: "x" } },
       { origin: "https://test.local", headers: {}, fetch: fetchImpl },
     );
@@ -803,7 +857,7 @@ describe("launchRunAndWait launch body", () => {
   it("kind:inline forwards context_files", async () => {
     const { fetchImpl, captured } = captureLaunch();
 
-    await launchRunAndWait(
+    await launchStartRun(
       {
         kind: "inline",
         manifest: { name: "tmp" },
@@ -819,11 +873,11 @@ describe("launchRunAndWait launch body", () => {
   });
 
   // The caller's model, never the tool's: `inlineRunModel` is an option of the
-  // client, so the model driving `run_and_wait` cannot pick what a run costs.
+  // client, so the model driving `start_run` cannot pick what a run costs.
   it("kind:inline writes the caller's inlineRunModel into the launch body", async () => {
     const { fetchImpl, captured } = captureLaunch();
 
-    await launchRunAndWait(
+    await launchStartRun(
       { kind: "inline", manifest: { name: "tmp" }, prompt: "do it" },
       {
         origin: "https://test.local",
@@ -842,7 +896,7 @@ describe("launchRunAndWait launch body", () => {
   it("kind:inline sends no generation when inlineRunModel carries none", async () => {
     const { fetchImpl, captured } = captureLaunch();
 
-    await launchRunAndWait(
+    await launchStartRun(
       { kind: "inline", manifest: { name: "tmp" }, prompt: "do it" },
       {
         origin: "https://test.local",
@@ -860,7 +914,7 @@ describe("launchRunAndWait launch body", () => {
   it("kind:agent ignores inlineRunModel: an agent keeps its own model", async () => {
     const { fetchImpl, captured } = captureLaunch();
 
-    await launchRunAndWait(
+    await launchStartRun(
       { kind: "agent", scope: "@acme", name: "triage" },
       {
         origin: "https://test.local",
@@ -876,7 +930,7 @@ describe("launchRunAndWait launch body", () => {
   it("refuses a modelId passed as a tool argument", async () => {
     const { fetchImpl, captured } = captureLaunch();
 
-    const result = await launchRunAndWait(
+    const result = await launchStartRun(
       { kind: "inline", manifest: { name: "tmp" }, prompt: "do it", modelId: "model_x" },
       { origin: "https://test.local", headers: {}, fetch: fetchImpl },
     );
@@ -888,7 +942,7 @@ describe("launchRunAndWait launch body", () => {
   it("kind:inline omits an empty context_files", async () => {
     const { fetchImpl, captured } = captureLaunch();
 
-    await launchRunAndWait(
+    await launchStartRun(
       {
         kind: "inline",
         manifest: { name: "tmp" },
@@ -911,7 +965,7 @@ describe("launchRunAndWait launch body", () => {
   it("kind:inline refuses an undeclared file-argument spelling", async () => {
     const { fetchImpl, captured } = captureLaunch();
 
-    const result = await launchRunAndWait(
+    const result = await launchStartRun(
       {
         kind: "inline",
         manifest: { name: "tmp" },
@@ -935,7 +989,7 @@ describe("launchRunAndWait launch body", () => {
     // tool, and picking one would launch a run it did not ask for.
     const { fetchImpl, captured } = captureLaunch();
 
-    const result = await launchRunAndWait(
+    const result = await launchStartRun(
       {
         kind: "inline",
         manifest: { name: "tmp" },
@@ -956,7 +1010,7 @@ describe("launchRunAndWait launch body", () => {
     for (const value of ["appfile://file_abc12345", '["appfile://file_abc12345"]', 42]) {
       const { fetchImpl, captured } = captureLaunch();
 
-      const result = await launchRunAndWait(
+      const result = await launchStartRun(
         { kind: "inline", manifest: { name: "tmp" }, prompt: "compile", context_files: value },
         { origin: "https://test.local", headers: {}, fetch: fetchImpl },
       );
@@ -973,7 +1027,7 @@ describe("launchRunAndWait launch body", () => {
   it("kind:agent rejects context_files before dispatch (never silently drops it)", async () => {
     const { fetchImpl, captured } = captureLaunch();
 
-    const result = await launchRunAndWait(
+    const result = await launchStartRun(
       {
         kind: "agent",
         scope: "@acme",
@@ -997,7 +1051,7 @@ describe("launchRunAndWait launch body", () => {
   it("kind:inline forwards connection_overrides", async () => {
     const { fetchImpl, captured } = captureLaunch();
 
-    await launchRunAndWait(
+    await launchStartRun(
       {
         kind: "inline",
         manifest: { name: "tmp" },
@@ -1017,7 +1071,7 @@ describe("launchRunAndWait launch body", () => {
   it("kind:agent forwards connection_overrides", async () => {
     const { fetchImpl, captured } = captureLaunch();
 
-    await launchRunAndWait(
+    await launchStartRun(
       {
         kind: "agent",
         scope: "@acme",
@@ -1039,7 +1093,7 @@ describe("launchRunAndWait launch body", () => {
   // travels like any other rather than being folded back into "no argument".
   it("omits connection_overrides when absent and forwards an empty map when present", async () => {
     const absent = captureLaunch();
-    await launchRunAndWait(
+    await launchStartRun(
       { kind: "inline", manifest: { name: "tmp" }, prompt: "do it" },
       { origin: "https://test.local", headers: {}, fetch: absent.fetchImpl },
     );
@@ -1048,7 +1102,7 @@ describe("launchRunAndWait launch body", () => {
     );
 
     const empty = captureLaunch();
-    const result = await launchRunAndWait(
+    const result = await launchStartRun(
       {
         kind: "inline",
         manifest: { name: "tmp" },
@@ -1064,7 +1118,7 @@ describe("launchRunAndWait launch body", () => {
   it("rejects a JSON-encoded connection_overrides string before dispatch", async () => {
     const { fetchImpl, captured } = captureLaunch();
 
-    const result = await launchRunAndWait(
+    const result = await launchStartRun(
       {
         kind: "inline",
         manifest: { name: "tmp" },
@@ -1091,7 +1145,7 @@ describe("launchRunAndWait launch body", () => {
   ])("rejects connection_overrides given as %s before dispatch", async (_label, value) => {
     const { fetchImpl, captured } = captureLaunch();
 
-    const result = await launchRunAndWait(
+    const result = await launchStartRun(
       {
         kind: "inline",
         manifest: { name: "tmp" },
@@ -1114,7 +1168,7 @@ describe("launchRunAndWait launch body", () => {
   it("forwards several connection ids under one integration verbatim", async () => {
     const { fetchImpl, captured } = captureLaunch();
 
-    const result = await launchRunAndWait(
+    const result = await launchStartRun(
       {
         kind: "inline",
         manifest: { name: "tmp" },
@@ -1136,7 +1190,7 @@ describe("launchRunAndWait launch body", () => {
   it("forwards the top-level connection_overrides and leaves input's own property alone", async () => {
     const { fetchImpl, captured } = captureLaunch();
 
-    const result = await launchRunAndWait(
+    const result = await launchStartRun(
       {
         kind: "inline",
         manifest: { name: "tmp" },
@@ -1159,7 +1213,7 @@ describe("launchRunAndWait launch body", () => {
   it("launches an agent whose input declares its own connection_overrides property", async () => {
     const { fetchImpl, captured } = captureLaunch();
 
-    const result = await launchRunAndWait(
+    const result = await launchStartRun(
       {
         kind: "agent",
         scope: "@acme",
@@ -1195,7 +1249,7 @@ describe("launchRunAndWait launch body", () => {
       return res;
     });
 
-    for await (const _step of runAndWaitSteps(
+    for await (const _step of startRunSteps(
       { kind: "agent", scope: "@acme", name: "writer" },
       {
         origin: "https://test.local",
@@ -1222,7 +1276,7 @@ describe("launchRunAndWait launch body", () => {
       return jsonResponse({ id: "run_1", status: "pending" });
     });
 
-    await launchRunAndWait(
+    await launchStartRun(
       { kind: "agent", scope: "@acme", name: "writer" },
       { origin: "https://test.local", headers: {}, fetch: fetchImpl },
     );
@@ -1233,7 +1287,7 @@ describe("launchRunAndWait launch body", () => {
   it("exposes the launch HTTP status on success", async () => {
     const fetchImpl = fakeFetch(async () => jsonResponse({ id: "run_1", status: "pending" }, 201));
 
-    const result = await launchRunAndWait(
+    const result = await launchStartRun(
       { kind: "inline", manifest: { name: "tmp" }, prompt: "do it" },
       { origin: "https://test.local", headers: {}, fetch: fetchImpl },
     );

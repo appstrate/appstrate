@@ -56,7 +56,7 @@ interface ValidateAgentReadinessParams extends AgentReadinessParams {
   versionRef: string;
   /**
    * Opt-in relay for the run-kickoff connect link — see
-   * `RUN_CONNECT_OFFERS_HEADER` (`@appstrate/core/run-and-wait-client`).
+   * `RUN_CONNECT_OFFERS_HEADER` (`@appstrate/core/start-run-client`).
    */
   connectOffers?: ConnectOfferPolicy | null;
   /** A request's launch: its 409 names, as `active_in_spaces`, where it would pass activation. */

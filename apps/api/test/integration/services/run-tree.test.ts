@@ -1,0 +1,1794 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Run trees (#2742): a run the platform hosts launches child runs with the native `start_run`
+ * tool, cancels them with `cancel_run`, is told of the ends of the ones a call did not return,
+ * and its forced end cancels the ones still living.
+ *
+ * The parent is a seeded `running` row whose hosted scope is held as its loop would hold it
+ * (`holdRunTreeScope`); every child goes through the real launch services.
+ */
+
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { and, eq, inArray } from "drizzle-orm";
+import {
+  apiKeys,
+  auditEvents,
+  fileLinks,
+  files,
+  integrationConnections,
+  packages,
+  runs,
+  spacePackages,
+  storageDeletionJobs,
+} from "@appstrate/db/schema";
+import type { TerminalRunStatus } from "@appstrate/core/run-status";
+import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
+import type { ApiAccess } from "@appstrate/core/api-access";
+import { transcriptStep } from "@appstrate/afps-runtime/events";
+import { RUN_RESULT_INLINE_MAX_BYTES } from "@appstrate/core/start-run-client";
+import { fileUri } from "@appstrate/core/file-uri";
+import { MAX_SOURCE_BYTES } from "@appstrate/runner-pi/large-result";
+import { getTestApp } from "../../helpers/app.ts";
+import { db, truncateAll } from "../../helpers/db.ts";
+import { createTestContext, memberHolding, type TestContext } from "../../helpers/auth.ts";
+import {
+  seedAgent,
+  seedApiKey,
+  seedEndUser,
+  seedOrgModelProviderKey,
+  seedPackage,
+  seedPublishedVersion,
+  seedRun,
+  seedSpace,
+} from "../../helpers/seed.ts";
+import { useFakeSandboxBackend } from "../../helpers/fake-sandbox.ts";
+import { apiIntegrationManifest, httpHeaderDelivery } from "../../helpers/integration-manifests.ts";
+import {
+  createOrgModel,
+  inlineAgentManifest,
+  seedConnectionTestIntegration,
+  seedDefaultOrgModel,
+  seedIntegrationConnection,
+  waitForRunPipelineSettled,
+  waitUntil,
+} from "../../helpers/run-connection-fixtures.ts";
+import { hang } from "../../helpers/scripted-model.ts";
+import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
+import { createFileFromStream } from "../../../src/services/files.ts";
+import { runFilePublisher } from "../../../src/services/run-loop/run-file-publisher.ts";
+import { getModelProvider } from "../../../src/services/model-providers/registry.ts";
+import { activatePackage } from "../../../src/services/space-packages.ts";
+import {
+  cancelOrphanedTreeRuns,
+  holdRunTreeScope,
+  hostedRunTreeScope,
+  listOrphanedTreeRuns,
+  specApiAccess,
+  specTools,
+  type HostedRunTreeScope,
+} from "../../../src/services/run-tree.ts";
+import { watchRunTree, type RunTreeWatch } from "../../../src/services/run-tree-watch.ts";
+import { launchChildRun, type ChildRunRequest } from "../../../src/services/run-tree-launch.ts";
+import {
+  cancelDescendantRun,
+  childRunResult,
+  readChildFile,
+  readChildResultText,
+  readChildRun,
+  startChildRun,
+} from "../../../src/services/run-tree-tools.ts";
+import { _setRunLimitsForTesting, initRunLimits } from "../../../src/services/run-limits.ts";
+import { readRunApiAccess } from "../../../src/services/run-integration-access.ts";
+import {
+  inProcessRunTransport,
+  setInProcessRunTransport,
+} from "../../../src/services/run-launcher/run-transport.ts";
+import { createRunGate, createRunSeat } from "../../../src/services/run-loop/run-gate.ts";
+import { synthesiseFinalize } from "../../../src/services/run-event-ingestion.ts";
+import { appendTranscriptEntry } from "../../../src/services/state/transcript.ts";
+import { buildRunTools } from "../../../src/services/run-tools-mcp.ts";
+import { platformToolSource } from "../../../src/services/run-loop/tool-sources/platform-source.ts";
+import { RUN_TREE_MAX_LIVING_DESCENDANTS } from "../../../src/services/state/runs.ts";
+import platformManifest from "../../../../../scripts/system-packages/integration-platform-1.1.0/manifest.json";
+
+getTestApp();
+
+const PLATFORM = "@appstrate/platform";
+
+type RunOverrides = Partial<Parameters<typeof seedRun>[0]>;
+
+/** Ends a run at its first model request, without a retry. */
+const noModel = () => Response.json({ error: { message: "no model here" } }, { status: 400 });
+
+describe("run trees", () => {
+  let ctx: TestContext;
+  let restoreSystemPackages: () => void;
+  let agentId: string;
+  let transport: ReturnType<typeof setInProcessRunTransport>;
+  let endLaunched: () => void;
+  const releases: Array<() => void> = [];
+
+  beforeEach(async () => {
+    await truncateAll();
+    restoreSystemPackages = await installRuntimeBoundSystemPackages();
+    ctx = await createTestContext({ orgSlug: "runtree" });
+    await seedDefaultOrgModel(ctx);
+    agentId = `@${ctx.org.slug}/child`;
+    await seedAgent({ id: agentId, orgId: ctx.orgId, createdBy: ctx.user.id });
+    await seedPublishedVersion(agentId, "1.0.0");
+    await activatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, agentId);
+    // What a test launches lives until it is cancelled or the test ends.
+    const { promise: over, resolve } = Promise.withResolvers<void>();
+    endLaunched = resolve;
+    transport = setInProcessRunTransport({
+      provider: inProcessRunTransport().provider,
+      platform: ((request: Request) =>
+        Promise.race([over.then(noModel), hang(request.signal)])) as unknown as typeof fetch,
+    });
+  });
+
+  afterEach(async () => {
+    for (const release of releases.splice(0)) release();
+    // The seeded parents never run a loop: end them so the launched children settle alone.
+    await db
+      .update(runs)
+      .set({ status: "success", sinkClosedAt: new Date() })
+      .where(inArray(runs.status, ["pending", "running"]));
+    endLaunched();
+    await waitForRunPipelineSettled();
+    setInProcessRunTransport(transport);
+    restoreSystemPackages();
+    initRunLimits();
+  });
+
+  /** A living run of the default space, acting for the context's user. */
+  function seedLivingRun(overrides: RunOverrides = {}) {
+    return seedRun({
+      packageId: agentId,
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      userId: ctx.user.id,
+      status: "running",
+      ...overrides,
+    });
+  }
+
+  /** The watch of each hosted parent, and how many times its seat was given back. */
+  const watches = new Map<string, RunTreeWatch>();
+  const seatWaits = new Map<string, number>();
+
+  /** A seeded run hosted as its loop would host it. */
+  async function hostedParent(
+    overrides: RunOverrides = {},
+    scope: Partial<HostedRunTreeScope> = {},
+    options: Parameters<typeof watchRunTree>[2] = {},
+  ) {
+    const parent = await seedLivingRun(overrides);
+    const seat = {
+      whileWaiting: <T>(work: () => Promise<T>) => {
+        seatWaits.set(parent.id, (seatWaits.get(parent.id) ?? 0) + 1);
+        return work();
+      },
+    };
+    const children = watchRunTree(
+      { id: parent.id, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+      seat,
+      options,
+    );
+    watches.set(parent.id, children);
+    releases.push(
+      holdRunTreeScope(parent.id, {
+        deadlineAt: Date.now() + 600_000,
+        payerUserId: null,
+        skills: new Set(),
+        tools: new Map(),
+        apiAccess: new Map(),
+        configuration: {},
+        seat,
+        children,
+        ...scope,
+      }),
+      () => children.close(),
+    );
+    return parent;
+  }
+
+  /** Follows a seeded child as a `start_run` call that did not return its end would. */
+  function follow(watch: RunTreeWatch, childId: string) {
+    const child = watch.launch();
+    child.launched(childId);
+    child.settle(false);
+  }
+
+  function endRun(runId: string, values: Partial<typeof runs.$inferInsert> = {}) {
+    return db
+      .update(runs)
+      .set({ status: "success", sinkClosedAt: new Date(), ...values })
+      .where(eq(runs.id, runId));
+  }
+
+  function launch(
+    parentId: string,
+    request: ChildRunRequest,
+    toolCallId = "call_1",
+    signal = new AbortController().signal,
+  ) {
+    return launchChildRun({ runId: parentId, orgId: ctx.orgId, toolCallId }, request, signal);
+  }
+
+  const childrenOf = (parentId: string) =>
+    db.select().from(runs).where(eq(runs.originRunId, parentId));
+
+  async function rowOf(runId: string) {
+    const [row] = await db.select().from(runs).where(eq(runs.id, runId));
+    return row!;
+  }
+
+  async function refusalCode(promise: Promise<unknown>): Promise<string> {
+    try {
+      await promise;
+    } catch (err) {
+      return (err as { code: string }).code;
+    }
+    throw new Error("expected a refusal");
+  }
+
+  /** The run tools see of a run. */
+  const run = () => ({
+    id: "run_x",
+    orgId: ctx.orgId,
+    spaceId: ctx.defaultSpaceId,
+    packageId: agentId,
+    userId: ctx.user.id,
+    endUserId: null,
+  });
+
+  const inline = (manifest: Record<string, unknown> = inlineAgentManifest()) => ({
+    kind: "inline" as const,
+    manifest,
+    prompt: "Résume la situation.",
+  });
+
+  describe("launch", () => {
+    it("launches a named agent as a child of the calling run, in its tree", async () => {
+      const parent = await hostedParent();
+      const { runId, packageId } = await launch(parent.id, { kind: "agent", packageId: agentId });
+      expect(packageId).toBe(agentId);
+      const child = await rowOf(runId);
+      expect(child).toMatchObject({
+        originRunId: parent.id,
+        originToolCallId: "call_1",
+        rootRunId: parent.id,
+        userId: ctx.user.id,
+        spaceId: ctx.defaultSpaceId,
+        // The organization's model, as the parent's: no member pays.
+        payerUserId: null,
+        versionRef: "1.0.0",
+      });
+    });
+
+    it("launches an inline child holding nothing its parent lacks", async () => {
+      const parent = await hostedParent();
+      const { runId } = await launch(parent.id, inline());
+      expect(await rowOf(runId)).toMatchObject({ originRunId: parent.id, rootRunId: parent.id });
+    });
+
+    it("a child, named or inline, is paid by who pays its parent's launch, whatever model the parent runs on", async () => {
+      const key = await seedOrgModelProviderKey({
+        orgId: ctx.orgId,
+        providerId: "anthropic",
+        ownerUserId: ctx.user.id,
+      });
+      const modelId = await createOrgModel(
+        ctx.orgId,
+        "Member model",
+        getModelProvider("anthropic")!.featuredModels[0]!,
+        ctx.user.id,
+        key.configId!,
+      );
+      await db.update(spacePackages).set({ modelId }).where(eq(spacePackages.packageId, agentId));
+      const named = { kind: "agent" as const, packageId: agentId };
+
+      // On the organization's model, the parent's row records no payer.
+      const onOrgModel = await hostedParent({}, { payerUserId: ctx.user.id });
+      expect(onOrgModel.payerUserId).toBeNull();
+      const { runId } = await launch(onOrgModel.id, named);
+      expect(await rowOf(runId)).toMatchObject({ payerUserId: ctx.user.id, modelId });
+
+      const onMemberModel = await hostedParent({ modelId }, { payerUserId: ctx.user.id });
+      const { runId: inlineId } = await launch(onMemberModel.id, inline());
+      expect(await rowOf(inlineId)).toMatchObject({ payerUserId: ctx.user.id, modelId });
+
+      // A launch nobody pays for (a schedule, an API key) gives its children no payer either.
+      const unpaid = await hostedParent({ modelId });
+      for (const request of [named, inline()]) {
+        expect(await refusalCode(launch(unpaid.id, request))).toBe("model_credential_required");
+      }
+    });
+
+    it("joins the root's tree from a child launching in turn (depth > 1)", async () => {
+      const root = await seedLivingRun();
+      const middle = await hostedParent({ originRunId: root.id, rootRunId: root.id });
+      const { runId } = await launch(middle.id, inline());
+      expect(await rowOf(runId)).toMatchObject({ originRunId: middle.id, rootRunId: root.id });
+    });
+
+    it("launches an inline child for a member, an end-user and an API key that only run agents", async () => {
+      const member = await memberHolding(ctx, ["agents:run"]);
+      const endUser = await seedEndUser({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId });
+      const key = await seedApiKey({
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        createdBy: member.user.id,
+        scopes: ["agents:run"],
+      });
+      for (const actor of [
+        { userId: member.user.id, endUserId: null, apiKeyId: null },
+        { userId: null, endUserId: endUser.id, apiKeyId: null },
+        { userId: member.user.id, endUserId: null, apiKeyId: key.id },
+      ]) {
+        const parent = await hostedParent(actor);
+        const { runId } = await launch(parent.id, inline());
+        expect(await rowOf(runId)).toMatchObject({ originRunId: parent.id, ...actor });
+      }
+    });
+
+    it("refuses a child, named or inline, for an actor that cannot run agents", async () => {
+      const reader = await memberHolding(ctx, ["agents:read"]);
+      const parent = await hostedParent({ userId: reader.user.id });
+      expect(await refusalCode(launch(parent.id, inline()))).toBe("forbidden");
+      expect(await refusalCode(launch(parent.id, { kind: "agent", packageId: agentId }))).toBe(
+        "forbidden",
+      );
+    });
+
+    it("a named child carries its parent's API key too", async () => {
+      const key = await seedApiKey({
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        createdBy: ctx.user.id,
+        scopes: ["agents:run"],
+      });
+      const parent = await hostedParent({ apiKeyId: key.id });
+      const { runId } = await launch(parent.id, { kind: "agent", packageId: agentId });
+      expect((await rowOf(runId)).apiKeyId).toBe(key.id);
+    });
+
+    it("an inline child runs with its parent's size and generation settings", async () => {
+      const own = { runSize: "s" as const, generationConfig: { reasoning_level: "low" as const } };
+      const parent = await hostedParent(own);
+      const { runId } = await launch(parent.id, inline());
+      expect(await rowOf(runId)).toMatchObject(own);
+    });
+
+    it("limits the launches of a whole tree, whichever of its runs asks, before any other work", async () => {
+      _setRunLimitsForTesting({}, { rate_per_min: 2 });
+      const root = await hostedParent();
+      const middle = await hostedParent({ originRunId: root.id, rootRunId: root.id });
+      await launch(root.id, inline());
+      // A refused launch counts: the limit is judged first.
+      expect(await refusalCode(launch(middle.id, { kind: "agent", packageId: "@x/none" }))).toBe(
+        "agent_not_found",
+      );
+      const refusal = await launch(middle.id, { kind: "agent", packageId: "@x/none" }).catch(
+        (err: unknown) => err,
+      );
+      expect(refusal).toMatchObject({ code: "run_tree_rate_limited", status: 429 });
+      const { retryAfter, message } = refusal as { retryAfter: number; message: string };
+      expect(retryAfter).toBeGreaterThan(0);
+      expect(message).toContain(`Retry in ${retryAfter}s`);
+      const other = await hostedParent();
+      await launch(other.id, inline());
+    });
+
+    it("refuses `connection_overrides` that are no list of connection ids", async () => {
+      const parent = await hostedParent();
+      const connectionOverrides = { "@acme/gmail": ["not-a-uuid"] };
+      for (const request of [inline(), { kind: "agent" as const, packageId: agentId }]) {
+        const refusal = await launch(parent.id, { ...request, connectionOverrides }).catch(
+          (err: unknown) => err,
+        );
+        expect(refusal).toMatchObject({ code: "validation_failed", status: 400 });
+        // The id itself, not only a key the agent does not declare.
+        expect((refusal as Error).message).toContain("connection_overrides.@acme/gmail[0]");
+      }
+    });
+
+    it("creates no child once the call is aborted while it launches", async () => {
+      const parent = await hostedParent();
+      const packagesBefore = await db.$count(packages);
+      for (const request of [inline(), { kind: "agent" as const, packageId: agentId }]) {
+        const stop = new AbortController();
+        const launching = launch(parent.id, request, "call_1", stop.signal);
+        stop.abort(new Error("run cancelled"));
+        await expect(launching).rejects.toThrow("run cancelled");
+      }
+      expect(await childrenOf(parent.id)).toEqual([]);
+      expect(await db.$count(packages)).toBe(packagesBefore);
+    });
+
+    it("refuses a child once its parent's API key would no longer run agents", async () => {
+      const seedKey = (scopes: string[], createdBy = ctx.user.id) =>
+        seedApiKey({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId, createdBy, scopes });
+      const reader = await memberHolding(ctx, ["agents:read"]);
+      const endUser = await seedEndUser({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId });
+      const [unscoped, narrowed, revoked, expired] = [
+        await seedKey(["agents:read"]),
+        await seedKey(["agents:run"], reader.user.id),
+        await seedKey(["agents:run"]),
+        await seedKey(["agents:run"]),
+      ];
+      const past = new Date(Date.now() - 1_000);
+      await db.update(apiKeys).set({ revokedAt: past }).where(eq(apiKeys.id, revoked.id));
+      await db.update(apiKeys).set({ expiresAt: past }).where(eq(apiKeys.id, expired.id));
+      for (const key of [unscoped, narrowed, revoked, expired]) {
+        for (const actor of [{}, { userId: null, endUserId: endUser.id }]) {
+          const parent = await hostedParent({ apiKeyId: key.id, ...actor });
+          for (const request of [inline(), { kind: "agent" as const, packageId: agentId }]) {
+            expect(await refusalCode(launch(parent.id, request))).toBe("forbidden");
+          }
+        }
+      }
+    });
+
+    /** A file `by` (the context's user by default) published from a run of `spaceId`. */
+    async function publishedIn(
+      spaceId: string,
+      by: { userId: string | null; endUserId: string | null } = {
+        userId: ctx.user.id,
+        endUserId: null,
+      },
+    ): Promise<string> {
+      const producer = await seedLivingRun({ spaceId, status: "success", ...by });
+      const { row } = await createFileFromStream(
+        { orgId: ctx.orgId, spaceId },
+        producer.id,
+        by,
+        null,
+        { name: "report.txt", mime: "text/plain", body: new Blob(["report"]).stream() },
+      );
+      return row.id;
+    }
+
+    it("gives a child a file of another space only when its own parent received it", async () => {
+      const elsewhere = await seedSpace({ orgId: ctx.orgId, name: "Team B" });
+      const fileId = await publishedIn(elsewhere.id);
+      const parent = await hostedParent();
+      const other = await hostedParent();
+      await db.insert(fileLinks).values({ fileId, consumerRunId: parent.id, orgId: ctx.orgId });
+      const withFile = (id: string) => ({ ...inline(), contextFiles: [fileUri(id)] });
+
+      const { runId } = await launch(parent.id, withFile(fileId));
+      const consumed = await db.select().from(fileLinks).where(eq(fileLinks.consumerRunId, runId));
+      expect(consumed.map((link) => link.fileId)).toEqual([fileId]);
+
+      const refusal = (id: string) =>
+        launch(other.id, withFile(id)).then(
+          () => null,
+          (err: { code: string; status: number }) => ({ code: err.code, status: err.status }),
+        );
+      const missing = await refusal("file_00000000000000000000");
+      expect(missing).toMatchObject({ status: 404 });
+      expect(await refusal(fileId)).toEqual(missing);
+    });
+
+    it("reads the files of a launch under the scopes of its parent's API key", async () => {
+      const endUser = await seedEndUser({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId });
+      const withFile = (id: string) => ({ ...inline(), contextFiles: [fileUri(id)] });
+      for (const by of [
+        { userId: ctx.user.id, endUserId: null },
+        { userId: null, endUserId: endUser.id },
+      ]) {
+        const fileId = await publishedIn(ctx.defaultSpaceId, by);
+        const parentWith = async (scopes: string[]) => {
+          const key = await seedApiKey({
+            orgId: ctx.orgId,
+            spaceId: ctx.defaultSpaceId,
+            createdBy: ctx.user.id,
+            scopes,
+          });
+          return hostedParent({ apiKeyId: key.id, ...by });
+        };
+        const blind = await parentWith(["agents:run"]);
+        expect(await refusalCode(launch(blind.id, withFile(fileId)))).toBe("not_found");
+        const reader = await parentWith(["agents:run", "files:read"]);
+        await launch(reader.id, withFile(fileId));
+
+        // What the parent run itself received or holds asks nothing of the key.
+        await db.insert(fileLinks).values({ fileId, consumerRunId: blind.id, orgId: ctx.orgId });
+        const { runId: child } = await launch(blind.id, withFile(fileId));
+        const publishedBy = async (runId: string) => {
+          const { row } = await createFileFromStream(
+            { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+            runId,
+            by,
+            null,
+            { name: "own.txt", mime: "text/plain", body: new Blob([runId]).stream() },
+          );
+          return row.id;
+        };
+        await launch(blind.id, withFile(await publishedBy(blind.id)));
+        // Nor does what a run below it published; another tree's file still does.
+        await launch(blind.id, withFile(await publishedBy(child)));
+        const elsewhere = await publishedBy((await hostedParent(by)).id);
+        expect(await refusalCode(launch(blind.id, withFile(elsewhere)))).toBe("not_found");
+      }
+    });
+
+    it("deletes the input files it stored for a child whose launch fails", async () => {
+      const contextFiles = [fileUri(await publishedIn(ctx.defaultSpaceId))];
+      const parent = await hostedParent();
+      const stopped = AbortSignal.abort(new Error("run cancelled"));
+      await expect(
+        launch(parent.id, { ...inline(), contextFiles }, "call_1", stopped),
+      ).rejects.toThrow("run cancelled");
+      const deletions = await db
+        .select({ reason: storageDeletionJobs.reason })
+        .from(storageDeletionJobs);
+      expect(deletions).toContainEqual({ reason: "run_workspace_deleted" });
+    });
+
+    it("refuses a working copy of a named agent", async () => {
+      const parent = await hostedParent();
+      expect(
+        await refusalCode(
+          launch(parent.id, { kind: "agent", packageId: agentId, version: "draft" }),
+        ),
+      ).toBe("invalid_request");
+    });
+
+    it("refuses a launch from a run that has ended, or that this process does not host", async () => {
+      const ended = await hostedParent({ status: "success" });
+      expect(await refusalCode(launch(ended.id, inline()))).toBe("run_tree_parent_ended");
+      const elsewhere = await seedLivingRun();
+      expect(await refusalCode(launch(elsewhere.id, inline()))).toBe("run_tree_parent_not_hosted");
+    });
+
+    it("refuses a child once its parent has no time left, before any row", async () => {
+      const parent = await hostedParent({}, { deadlineAt: Date.now() + 500 });
+      expect(await refusalCode(launch(parent.id, inline()))).toBe("run_tree_deadline_passed");
+      expect(await childrenOf(parent.id)).toEqual([]);
+    });
+  });
+
+  describe("an inline child's scope", () => {
+    it("refuses an integration its parent does not declare", async () => {
+      const parent = await hostedParent();
+      expect(
+        await refusalCode(launch(parent.id, inline(inlineAgentManifest(["@acme/gmail"])))),
+      ).toBe("run_tree_integration_not_held");
+    });
+
+    it("refuses a skill its parent does not have", async () => {
+      const parent = await hostedParent();
+      const manifest = {
+        ...inlineAgentManifest(),
+        dependencies: { integrations: {}, skills: { "@acme/summarize": "^1.0.0" } },
+      };
+      expect(await refusalCode(launch(parent.id, inline(manifest)))).toBe(
+        "run_tree_skill_not_held",
+      );
+    });
+
+    /** An inline manifest selecting `tools` of the platform integration. */
+    const platformChild = (tools: string[]) => ({
+      ...inlineAgentManifest(),
+      dependencies: { integrations: { [PLATFORM]: "^1.0.0" } },
+      integrations_configuration: { [PLATFORM]: { tools } },
+    });
+
+    it("launches a child selecting its parent's tools at its parent's version, and refuses another tool or version", async () => {
+      const holdsLog = { tools: new Map([[PLATFORM, new Set(["log"])]]) };
+      // A system package resolves to the definition the platform ships.
+      const shipped = { [PLATFORM]: { version: null, source: "system" as const } };
+      const parent = await hostedParent({ resolvedIntegrationVersions: shipped }, holdsLog);
+      const { runId } = await launch(parent.id, inline(platformChild(["log"])));
+      expect((await rowOf(runId)).resolvedIntegrationVersions).toEqual(shipped);
+
+      expect(await refusalCode(launch(parent.id, inline(platformChild(["log", "note"]))))).toBe(
+        "run_tree_tool_not_held",
+      );
+
+      const older = await hostedParent(
+        { resolvedIntegrationVersions: { [PLATFORM]: { version: "1.0.0", source: "version" } } },
+        holdsLog,
+      );
+      expect(await refusalCode(launch(older.id, inline(platformChild(["log"]))))).toBe(
+        "run_tree_version_mismatch",
+      );
+    });
+
+    it("refuses a connection its parent is not bound to, and binds the parent's when none is named", async () => {
+      const NOTES = "@acme/notes";
+      await seedConnectionTestIntegration(ctx, NOTES);
+      const mine = await seedIntegrationConnection(ctx, NOTES);
+      const other = await seedIntegrationConnection(ctx, NOTES);
+      const parent = await hostedParent(
+        {
+          resolvedIntegrationVersions: { [NOTES]: { version: "1.0.0", source: "version" } },
+          resolvedConnections: {
+            [NOTES]: [
+              { connectionId: mine, source: "run_override", label: "Mine", accountId: "a" },
+            ],
+          },
+        },
+        { tools: new Map([[NOTES, new Set(["search"])]]) },
+      );
+      const child = {
+        ...inline(inlineAgentManifest([NOTES])),
+        workspace: "separate" as const,
+      };
+      const sandbox = useFakeSandboxBackend({ tools: { [NOTES]: [{ name: "search" }] } });
+      try {
+        const foreign = { ...child, connectionOverrides: { [NOTES]: [other] } };
+        expect(await refusalCode(launch(parent.id, foreign))).toBe("run_tree_connection_not_held");
+        expect(await childrenOf(parent.id)).toEqual([]);
+
+        const { runId } = await launch(parent.id, child);
+        const bound = (await rowOf(runId)).resolvedConnections?.[NOTES];
+        expect(bound?.map((connection) => connection.connectionId)).toEqual([mine]);
+        await endRun(parent.id);
+        endLaunched();
+        await waitForRunPipelineSettled();
+      } finally {
+        sandbox.close();
+      }
+    });
+  });
+
+  describe("the cap", () => {
+    it(`refuses a launch past ${RUN_TREE_MAX_LIVING_DESCENDANTS} living descendants, and admits one once a place frees`, async () => {
+      const root = await seedLivingRun();
+      const parent = await hostedParent({ originRunId: root.id, rootRunId: root.id });
+      const living = [parent];
+      for (let i = 1; i < RUN_TREE_MAX_LIVING_DESCENDANTS; i++) {
+        living.push(await seedLivingRun({ originRunId: root.id, rootRunId: root.id }));
+      }
+      expect(await refusalCode(launch(parent.id, inline()))).toBe("run_tree_cap_reached");
+
+      await db.update(runs).set({ status: "failed" }).where(eq(runs.id, living[1]!.id));
+      const { runId } = await launch(parent.id, inline());
+      expect((await rowOf(runId)).rootRunId).toBe(root.id);
+    });
+
+    it("admits two concurrent launches into a tree with one place left only once", async () => {
+      const parent = await hostedParent();
+      for (let i = 1; i < RUN_TREE_MAX_LIVING_DESCENDANTS; i++) {
+        await seedLivingRun({ originRunId: parent.id, rootRunId: parent.id });
+      }
+      const outcomes = await Promise.allSettled([
+        launch(parent.id, inline(), "call_a"),
+        launch(parent.id, inline(), "call_b"),
+      ]);
+      expect(outcomes.filter((o) => o.status === "fulfilled")).toHaveLength(1);
+      const refused = outcomes.find((o) => o.status === "rejected") as PromiseRejectedResult;
+      expect((refused.reason as { code: string }).code).toBe("run_tree_cap_reached");
+    });
+  });
+
+  describe("the end of a run", () => {
+    const ENDS: TerminalRunStatus[] = ["success", "failed", "timeout", "cancelled"];
+
+    async function seedTree() {
+      // Usage recorded: a run that reached its model may end `success`.
+      const root = await seedLivingRun({ tokenUsage: { input_tokens: 100, output_tokens: 50 } });
+      const child = await seedLivingRun({ originRunId: root.id, rootRunId: root.id });
+      const grandchild = await seedLivingRun({ originRunId: child.id, rootRunId: root.id });
+      const ended = await seedLivingRun({
+        originRunId: root.id,
+        rootRunId: root.id,
+        status: "success",
+      });
+      // Launched by the root through the MCP server: an origin, no tree.
+      const mcpLaunched = await seedLivingRun({ originRunId: root.id });
+      return { root, child, grandchild, ended, mcpLaunched };
+    }
+
+    for (const status of ENDS) {
+      it(`cancels its living descendants when it ends ${status}, and nothing outside its tree`, async () => {
+        const { root, child, grandchild, ended, mcpLaunched } = await seedTree();
+
+        expect(await synthesiseFinalize(root.id, { status })).toBe(true);
+        await waitUntil("the root's descendants to be cancelled", async () => {
+          const rows = await db
+            .select({ status: runs.status })
+            .from(runs)
+            .where(inArray(runs.id, [child.id, grandchild.id]));
+          return rows.every((row) => row.status === "cancelled");
+        });
+        expect((await rowOf(ended.id)).status).toBe("success");
+        expect((await rowOf(mcpLaunched.id)).status).toBe("running");
+        expect((await rowOf(grandchild.id)).error).toContain(child.id);
+      });
+    }
+
+    it("the watchdog's sweep cancels what outlived its parent", async () => {
+      const { root, child, grandchild, mcpLaunched } = await seedTree();
+      // The parent's process died between its end and the cancel of its children.
+      await db
+        .update(runs)
+        .set({ status: "failed", sinkClosedAt: new Date() })
+        .where(eq(runs.id, root.id));
+
+      const orphans = await listOrphanedTreeRuns(db, 10);
+      expect(orphans.map(({ id }) => id)).toEqual([child.id]);
+      await cancelOrphanedTreeRuns(orphans);
+      expect((await rowOf(child.id)).status).toBe("cancelled");
+      await waitUntil("the orphaned subtree to be cancelled", async () => {
+        const rows = await db
+          .select({ status: runs.status })
+          .from(runs)
+          .where(inArray(runs.id, [child.id, grandchild.id]));
+        return rows.every((row) => row.status === "cancelled");
+      });
+      expect((await rowOf(child.id)).error).toContain(root.id);
+      expect((await rowOf(mcpLaunched.id)).status).toBe("running");
+      expect(await listOrphanedTreeRuns(db, 10)).toEqual([]);
+    });
+  });
+
+  describe("the ends a parent is told", () => {
+    const signal = () => new AbortController().signal;
+
+    async function seedOutputFile(runId: string) {
+      const id = `file_${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}`;
+      await db.insert(files).values({
+        id,
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        purpose: "agent_output",
+        runId,
+        storageKey: `files/${ctx.defaultSpaceId}/${id}/report.md`,
+        name: "report.md",
+        mime: "text/markdown",
+        size: 12,
+        sha256: crypto.randomUUID().replace(/-/g, ""),
+      });
+      return id;
+    }
+
+    it("tells a followed child's end once, with its result and its files", async () => {
+      const parent = await hostedParent();
+      const watch = watches.get(parent.id)!;
+      const child = await seedLivingRun({
+        originRunId: parent.id,
+        rootRunId: parent.id,
+        agentName: "Count the invoices",
+      });
+      let heard = 0;
+      watch.onEnd(() => (heard += 1));
+      follow(watch, child.id);
+      const fileId = await seedOutputFile(child.id);
+      await db
+        .update(runs)
+        .set({ status: "success", result: { output: { n: 1 } }, sinkClosedAt: new Date() })
+        .where(eq(runs.id, child.id));
+
+      const ends = await watch.next(signal());
+      expect(heard).toBe(1);
+      expect(ends).toHaveLength(1);
+      expect(ends![0]).toMatchObject({ runId: child.id, packageId: agentId, status: "success" });
+      expect(ends![0]!.name).toBe("Count the invoices");
+      expect(ends![0]!.payload).toMatchObject({
+        id: child.id,
+        status: "success",
+        done: true,
+        result: { output: { n: 1 } },
+        files: [{ id: fileId, name: "report.md", uri: `appfile://${fileId}` }],
+      });
+      // Open until the model received it: a second read finds it again.
+      expect(await watch.open()).toEqual([{ runId: child.id, packageId: agentId }]);
+      expect(await watch.next(signal())).toEqual(ends);
+      watch.told(ends!);
+      expect(await watch.open()).toEqual([]);
+      expect(await watch.next(signal())).toBeNull();
+    });
+
+    it("a launch is open from before it starts, and no more once it failed", async () => {
+      const parent = await hostedParent();
+      const watch = watches.get(parent.id)!;
+      const child = watch.launch();
+      expect(await watch.open()).toEqual([{ runId: null, packageId: null }]);
+      child.settle(false);
+      expect(await watch.open()).toEqual([]);
+    });
+
+    it("counts a run created by a launch still in flight once", async () => {
+      const parent = await hostedParent();
+      const watch = watches.get(parent.id)!;
+      const child = watch.launch();
+      const row = await seedLivingRun({ originRunId: parent.id, rootRunId: parent.id });
+      expect(await watch.open()).toEqual([{ runId: null, packageId: null }]);
+      child.launched(row.id);
+      expect(await watch.open()).toEqual([{ runId: row.id, packageId: agentId }]);
+    });
+
+    it("tells the end of a child whose launch failed after its run was created", async () => {
+      const parent = await hostedParent();
+      const watch = watches.get(parent.id)!;
+      const lost = watch.launch();
+      const row = await seedLivingRun({ originRunId: parent.id, rootRunId: parent.id });
+      lost.settle(false);
+      expect(await watch.open()).toEqual([{ runId: row.id, packageId: agentId }]);
+      const next = watch.next(signal());
+      await endRun(row.id);
+      expect((await next)?.map((end) => end.runId)).toEqual([row.id]);
+    });
+
+    it("a read that fails once loses no end and does not fail the parent", async () => {
+      let failures = 0;
+      const failed = new Set<string>();
+      const parent = await hostedParent(
+        {},
+        {},
+        {
+          // Every read fails the first time it is tried.
+          read: async (query) => {
+            const key = query.toString();
+            if (!failed.has(key)) {
+              failed.add(key);
+              failures += 1;
+              throw new Error("connection reset");
+            }
+            return query();
+          },
+          sleep: async () => {},
+        },
+      );
+      const watch = watches.get(parent.id)!;
+      const child = await seedLivingRun({ originRunId: parent.id, rootRunId: parent.id });
+      follow(watch, child.id);
+      const next = watch.next(signal());
+      await endRun(child.id, { result: { output: { n: 1 } } });
+      expect((await next)?.[0]).toMatchObject({ runId: child.id, status: "success" });
+      // The tree's read, and the end's.
+      expect(failures).toBe(2);
+    });
+
+    it("an end that cannot be read is told as one, after a bounded number of tries", async () => {
+      let tries = 0;
+      let down = false;
+      const parent = await hostedParent(
+        {},
+        {},
+        {
+          read: async (query) => {
+            if (!down) return query();
+            tries += 1;
+            throw new Error("connection refused");
+          },
+          sleep: async () => {},
+        },
+      );
+      const watch = watches.get(parent.id)!;
+      const child = await seedLivingRun({ originRunId: parent.id, rootRunId: parent.id });
+      follow(watch, child.id);
+      const heard = new Promise<void>((resolve) => watch.onEnd(resolve));
+      down = true;
+      await endRun(child.id);
+      await heard;
+      expect(tries).toBe(6);
+      expect(watch.ends()).toMatchObject([
+        { runId: child.id, status: null, payload: { done: true } },
+      ]);
+      expect(watch.ends()[0]!.payload.error).toContain("could not be read");
+      // The tree cannot be read either: the wait ends with the failure, not in silence.
+      watch.told(watch.ends());
+      await expect(watch.next(signal())).rejects.toThrow("connection refused");
+    });
+
+    /** A parent waiting on `child`, stopped in the read of the tree its wait starts with. */
+    async function waitingInRead() {
+      const held: Array<() => void> = [];
+      const parent = await hostedParent(
+        {},
+        {},
+        {
+          read: async (query) => {
+            const result = await query();
+            await new Promise<void>((resolve) => held.push(resolve));
+            return result;
+          },
+        },
+      );
+      const watch = watches.get(parent.id)!;
+      const row = await seedLivingRun({ originRunId: parent.id, rootRunId: parent.id });
+      const child = watch.launch();
+      child.launched(row.id);
+      const next = watch.next(signal());
+      const nextRead = async () => {
+        await waitUntil("a read", async () => held.length > 0);
+        return held.shift()!;
+      };
+      // The first read finds the child open, the second starts the wait.
+      (await nextRead())();
+      return { row, child, next, nextRead, finishRead: await nextRead(), held };
+    }
+
+    it("tells a child that ended during its read of the tree", async () => {
+      const { row, child, next, nextRead, finishRead } = await waitingInRead();
+      child.settle(false);
+      await endRun(row.id);
+      (await nextRead())();
+      await Bun.sleep(20);
+      finishRead();
+      expect((await next)?.map((end) => end.runId)).toEqual([row.id]);
+    });
+
+    it("misses no change, however close to the end of its read it comes", async () => {
+      for (let lag = 0; lag <= 10; lag++) {
+        const { child, next, finishRead, held } = await waitingInRead();
+        const drain = setInterval(() => held.shift()?.(), 5);
+        finishRead();
+        for (let i = 0; i < lag; i++) await Promise.resolve();
+        // Its call returned the child's end: nothing is left to wait for.
+        child.settle(true);
+        const missed = Bun.sleep(2_000).then(() => "missed");
+        expect({ lag, ends: await Promise.race([next, missed]) }).toEqual({ lag, ends: null });
+        clearInterval(drain);
+      }
+    });
+
+    it("a run gone while followed is told as ended", async () => {
+      const parent = await hostedParent();
+      const watch = watches.get(parent.id)!;
+      const child = await seedLivingRun({ originRunId: parent.id, rootRunId: parent.id });
+      follow(watch, child.id);
+      const next = watch.next(signal());
+      await db.delete(runs).where(eq(runs.id, child.id));
+      expect((await next)?.[0]).toMatchObject({ runId: child.id, status: null });
+    });
+
+    it("takes the slot back only for an end, not for a deeper descendant's", async () => {
+      const parent = await seedLivingRun();
+      let reacquired = 0;
+      const gate = createRunGate({ max: () => 1, holdDeadline: async () => true });
+      const loop = signal();
+      const seat = createRunSeat(
+        {
+          reacquire: (stop) => {
+            reacquired += 1;
+            return gate.reacquire(stop);
+          },
+        },
+        await gate.acquire(parent.id, loop),
+        loop,
+      );
+      const watch = watchRunTree(
+        { id: parent.id, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+        seat,
+      );
+      releases.push(() => watch.close());
+      const child = await seedLivingRun({ originRunId: parent.id, rootRunId: parent.id });
+      const grandchild = await seedLivingRun({ originRunId: child.id, rootRunId: parent.id });
+      follow(watch, child.id);
+      const next = watch.next(signal());
+      await Bun.sleep(100);
+      await endRun(grandchild.id);
+      await Bun.sleep(200);
+      expect(reacquired).toBe(0);
+      expect(gate.stats()).toMatchObject({ active: 0 });
+      await endRun(child.id);
+      expect((await next)?.map((end) => end.runId)).toEqual([child.id]);
+      expect(reacquired).toBe(1);
+    });
+
+    it("the wait's own stop ends it at once while the gate is full", async () => {
+      const parent = await seedLivingRun();
+      const gate = createRunGate({ max: () => 1, holdDeadline: async () => true });
+      const loop = signal();
+      const seat = createRunSeat(gate, await gate.acquire(parent.id, loop), loop);
+      const watch = watchRunTree(
+        { id: parent.id, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+        seat,
+      );
+      releases.push(() => watch.close());
+      const child = await seedLivingRun({ originRunId: parent.id, rootRunId: parent.id });
+      follow(watch, child.id);
+      const stop = new AbortController();
+      const next = watch.next(stop.signal);
+      const childSlot = await gate.acquire(child.id, signal());
+      const stoppedAt = Date.now();
+      stop.abort(new Error("run timeout"));
+      expect(await next).toBeNull();
+      expect(Date.now() - stoppedAt).toBeLessThan(1_000);
+      childSlot.release();
+      expect(gate.stats()).toMatchObject({ active: 0, waiting: 0 });
+    });
+
+    it("counts every living descendant, and waits for a grandchild no child is left to tell", async () => {
+      const parent = await hostedParent();
+      const watch = watches.get(parent.id)!;
+      watch.launch().settle(false);
+      const child = await seedLivingRun({
+        originRunId: parent.id,
+        rootRunId: parent.id,
+        status: "failed",
+      });
+      const grandchild = await seedLivingRun({ originRunId: child.id, rootRunId: parent.id });
+      await seedLivingRun({ originRunId: parent.id });
+      expect((await watch.open()).map((run) => run.runId)).toEqual([grandchild.id]);
+
+      let settled = false;
+      const next = watch.next(signal()).then((ends) => ((settled = true), ends));
+      await Bun.sleep(100);
+      expect(settled).toBe(false);
+      expect(seatWaits.get(parent.id)).toBe(1);
+      expect(await synthesiseFinalize(grandchild.id, { status: "cancelled" })).toBe(true);
+      expect(await next).toBeNull();
+    });
+
+    it("a run that launched nothing reads no tree", async () => {
+      const parent = await hostedParent();
+      const watch = watches.get(parent.id)!;
+      await seedLivingRun({ originRunId: parent.id, rootRunId: parent.id });
+      expect(await watch.open()).toEqual([]);
+      expect(await watch.next(signal())).toBeNull();
+    });
+
+    it("a closed watch tells nothing more and stops waiting", async () => {
+      const parent = await hostedParent();
+      const watch = watches.get(parent.id)!;
+      const child = await seedLivingRun({ originRunId: parent.id, rootRunId: parent.id });
+      follow(watch, child.id);
+      const next = watch.next(signal());
+      await Bun.sleep(50);
+      watch.close();
+      expect(await next).toBeNull();
+      await synthesiseFinalize(child.id, { status: "success" });
+      await Bun.sleep(100);
+      expect(watch.ends()).toEqual([]);
+    });
+  });
+
+  describe("cancel_run", () => {
+    function cancel(callerId: string, runId: string) {
+      return cancelDescendantRun(
+        {
+          runId: callerId,
+          orgId: ctx.orgId,
+          spaceId: ctx.defaultSpaceId,
+          actor: { type: "user", id: ctx.user.id },
+        },
+        runId,
+      );
+    }
+
+    it("cancels a living descendant, its own children with it", async () => {
+      const root = await hostedParent();
+      const child = await seedLivingRun({ originRunId: root.id, rootRunId: root.id });
+      const grandchild = await seedLivingRun({ originRunId: child.id, rootRunId: root.id });
+      const leaf = await seedLivingRun({ originRunId: grandchild.id, rootRunId: root.id });
+
+      expect(await cancel(root.id, grandchild.id)).toEqual({
+        id: grandchild.id,
+        status: "cancelled",
+      });
+      const audited = await db
+        .select()
+        .from(auditEvents)
+        .where(
+          and(eq(auditEvents.action, "run.cancelled"), eq(auditEvents.resourceId, grandchild.id)),
+        );
+      expect(audited).toMatchObject([{ actorType: "user", actorId: ctx.user.id }]);
+      await waitUntil(
+        "the leaf to be cancelled",
+        async () => (await rowOf(leaf.id)).status === "cancelled",
+      );
+      expect((await rowOf(child.id)).status).toBe("running");
+    });
+
+    /** A hosted parent following one child, and what its loop heard ready at each end. */
+    async function followedChild() {
+      const parent = await hostedParent();
+      const watch = watches.get(parent.id)!;
+      const child = await seedLivingRun({ originRunId: parent.id, rootRunId: parent.id });
+      const heard: string[] = [];
+      watch.onEnd(() => heard.push(...watch.ends().map((end) => end.runId)));
+      follow(watch, child.id);
+      return { parent, watch, child, heard };
+    }
+
+    it("tells by its return the end it caused: no notice, and nothing left to wait for", async () => {
+      const { parent, watch, child, heard } = await followedChild();
+      await cancel(parent.id, child.id);
+      expect(await watch.open()).toEqual([]);
+      expect(await watch.next(new AbortController().signal)).toBeNull();
+      await Bun.sleep(150);
+      expect(heard).toEqual([]);
+      expect(watch.ends()).toEqual([]);
+    });
+
+    it("holds the end back until it is known whether the cancel caused it", async () => {
+      for (const closed of [true, false]) {
+        const { watch, child, heard } = await followedChild();
+        const outcome = await watch.cancel(child.id, async () => {
+          await endRun(child.id, { status: closed ? "cancelled" : "success" });
+          await Bun.sleep(150);
+          expect(watch.ends()).toEqual([]);
+          return closed;
+        });
+        expect(outcome).toBe(closed);
+        expect(heard).toEqual(closed ? [] : [child.id]);
+        expect(watch.ends().map((end) => end.runId)).toEqual(closed ? [] : [child.id]);
+      }
+    });
+
+    it("leaves to be told the end of a child it did not close", async () => {
+      const { parent, watch, child } = await followedChild();
+      await endRun(child.id);
+      expect(await refusalCode(cancel(parent.id, child.id))).toBe("not_cancellable");
+      const ends = await watch.next(new AbortController().signal);
+      expect(ends).toMatchObject([{ runId: child.id, status: "success" }]);
+    });
+
+    it("keeps the run open for the descendants of the child it closed", async () => {
+      const { parent, watch, child } = await followedChild();
+      const grandchild = await seedLivingRun({ originRunId: child.id, rootRunId: parent.id });
+      await watch.cancel(child.id, async () => {
+        await endRun(child.id, { status: "cancelled" });
+        return true;
+      });
+      expect((await watch.open()).map((run) => run.runId)).toEqual([grandchild.id]);
+      const next = watch.next(new AbortController().signal);
+      await synthesiseFinalize(grandchild.id, { status: "cancelled" });
+      expect(await next).toBeNull();
+    });
+
+    it("refuses any run that does not descend from the caller", async () => {
+      const root = await seedLivingRun();
+      const child = await seedLivingRun({ originRunId: root.id, rootRunId: root.id });
+      const sibling = await seedLivingRun({ originRunId: root.id, rootRunId: root.id });
+      const mcpLaunched = await seedLivingRun({ originRunId: root.id });
+      const stranger = await seedLivingRun();
+
+      for (const target of [sibling.id, root.id, mcpLaunched.id, stranger.id, "run_unknown"]) {
+        expect(await refusalCode(cancel(child.id, target))).toBe("run_tree_not_descendant");
+      }
+      expect(await refusalCode(cancel(root.id, mcpLaunched.id))).toBe("run_tree_not_descendant");
+      expect((await rowOf(sibling.id)).status).toBe("running");
+    });
+
+    it("refuses a descendant that has already ended", async () => {
+      const root = await seedLivingRun();
+      const done = await seedLivingRun({
+        originRunId: root.id,
+        rootRunId: root.id,
+        status: "failed",
+      });
+      expect(await refusalCode(cancel(root.id, done.id))).toBe("not_cancellable");
+    });
+  });
+
+  describe("the tools", () => {
+    const announced = (spec: Partial<IntegrationSpawnSpec>) =>
+      platformToolSource({
+        spec: { integrationId: PLATFORM, ...spec } as unknown as IntegrationSpawnSpec,
+        run: run(),
+        required: false,
+        signal: new AbortController().signal,
+      }).announced.map((tool) => tool.descriptor.name);
+
+    it("are in the platform's catalog, but not in its default selection", () => {
+      expect(Object.keys(platformManifest.tools_policy)).toEqual(
+        expect.arrayContaining(["start_run", "cancel_run"]),
+      );
+      expect(platformManifest.default_tools).not.toContain("start_run");
+      expect(platformManifest.default_tools).not.toContain("cancel_run");
+    });
+
+    it("are offered to a hosted run that selects them, unless its space blocks them", () => {
+      const selected = announced({ toolAllowlist: ["log", "start_run", "cancel_run"] });
+      expect(selected.some((name) => name.endsWith("start_run"))).toBe(true);
+      expect(
+        announced({ toolAllowlist: platformManifest.default_tools }).some((name) =>
+          name.endsWith("start_run"),
+        ),
+      ).toBe(false);
+      const blocked = announced({
+        toolAllowlist: ["log", "start_run", "cancel_run"],
+        blockedTools: ["start_run"],
+      });
+      expect(blocked.some((name) => name.endsWith("start_run"))).toBe(false);
+      expect(blocked.some((name) => name.endsWith("cancel_run"))).toBe(true);
+    });
+
+    it("are never served over a remote run's MCP endpoint", () => {
+      const names = buildRunTools(run(), { hosted: false }).map((t) => t.descriptor.name);
+      expect(names).not.toContain("start_run");
+      expect(names).not.toContain("cancel_run");
+      expect(buildRunTools(run(), { hosted: true }).map((t) => t.descriptor.name)).toEqual(
+        expect.arrayContaining(["start_run", "cancel_run"]),
+      );
+    });
+  });
+
+  describe("start_run, called by a hosted run's loop", () => {
+    async function callStartRun(
+      parentId: string,
+      args: Record<string, unknown>,
+      signal = new AbortController().signal,
+    ) {
+      const source = platformToolSource({
+        spec: {
+          integrationId: PLATFORM,
+          toolAllowlist: ["start_run"],
+        } as unknown as IntegrationSpawnSpec,
+        run: { ...run(), id: parentId },
+        required: false,
+        signal: new AbortController().signal,
+      });
+      const name = source.announced.find((t) => t.descriptor.name.endsWith("start_run"))!;
+      return (await source.call(name.descriptor.name, args, signal, "call_tool")) as {
+        structuredContent: Record<string, unknown>;
+        isError?: boolean;
+      };
+    }
+
+    it("returns the launched child at once without waiting", async () => {
+      const parent = await hostedParent();
+      const result = await callStartRun(parent.id, {
+        kind: "inline",
+        manifest: { display_name: "Child" },
+        prompt: "Résume.",
+        wait: false,
+      });
+      expect(result.isError).toBeUndefined();
+      expect(result.structuredContent).toMatchObject({
+        status: "pending",
+        done: false,
+        message: expect.stringContaining("end your turn with one short sentence and no tool call"),
+      });
+      const child = await rowOf(result.structuredContent.id as string);
+      expect(child).toMatchObject({ originRunId: parent.id, originToolCallId: "call_tool" });
+    });
+
+    it("tells the parent when a child launched without waiting ends", async () => {
+      const parent = await hostedParent();
+      const result = await callStartRun(parent.id, {
+        kind: "inline",
+        manifest: { display_name: "Child" },
+        prompt: "Résume.",
+        wait: false,
+      });
+      const childId = result.structuredContent.id as string;
+      expect(seatWaits.get(parent.id) ?? 0).toBe(0);
+      const watch = watches.get(parent.id)!;
+      expect((await watch.open()).map((run) => run.runId)).toContain(childId);
+      await synthesiseFinalize(childId, { status: "cancelled" });
+      const ends = await watch.next(new AbortController().signal);
+      expect(ends?.map((ended) => ended.runId)).toEqual([childId]);
+    });
+
+    it("returns a child it waited for as its result, never as a notice, its slot given back meanwhile", async () => {
+      const parent = await hostedParent();
+      const pending = callStartRun(parent.id, {
+        kind: "inline",
+        manifest: { display_name: "Child" },
+        prompt: "Résume.",
+      });
+      let childId: string | undefined;
+      await waitUntil("the child to exist", async () => {
+        [{ id: childId } = { id: undefined }] = await db
+          .select({ id: runs.id })
+          .from(runs)
+          .where(eq(runs.originRunId, parent.id));
+        return childId !== undefined;
+      });
+      await synthesiseFinalize(childId!, { status: "cancelled" });
+      const result = await pending;
+      expect(result.structuredContent).toMatchObject({ id: childId, done: true });
+      expect(result.structuredContent).not.toHaveProperty("message");
+      expect(seatWaits.get(parent.id)).toBe(1);
+      const watch = watches.get(parent.id)!;
+      await Bun.sleep(150);
+      expect(watch.ends()).toEqual([]);
+      expect(await watch.next(new AbortController().signal)).toBeNull();
+    });
+
+    it("returns the cancelled child to the call waiting for it when another call cancels it", async () => {
+      const parent = await hostedParent();
+      const pending = callStartRun(parent.id, {
+        kind: "inline",
+        manifest: { display_name: "Child" },
+        prompt: "Résume.",
+      });
+      await waitUntil("the call to wait", async () => seatWaits.get(parent.id) === 1);
+      const [child] = await childrenOf(parent.id);
+      const caller = { runId: parent.id, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+      await cancelDescendantRun({ ...caller, actor: null }, child!.id);
+      expect(await pending).toMatchObject({
+        isError: true,
+        structuredContent: { id: child!.id, status: "cancelled", done: true },
+      });
+      const watch = watches.get(parent.id)!;
+      expect(await watch.next(new AbortController().signal)).toBeNull();
+    });
+
+    it("holds the run open while the launch is in flight", async () => {
+      const parent = await hostedParent();
+      const watch = watches.get(parent.id)!;
+      const started = startChildRun(
+        { runId: parent.id, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId, toolCallId: "call_1" },
+        { kind: "inline", manifest: { display_name: "Child" }, prompt: "Résume.", wait: false },
+        new AbortController().signal,
+      );
+      expect(await watch.open()).toEqual([{ runId: null, packageId: null }]);
+      const childId = (await started).payload.id as string;
+      expect((await watch.open()).map((run) => run.runId)).toEqual([childId]);
+    });
+
+    it("tells the end of a child whose waiting call failed", async () => {
+      const parent = await hostedParent();
+      const watch = watches.get(parent.id)!;
+      const hosted = hostedRunTreeScope(parent.id)!;
+      hosted.seat = {
+        whileWaiting: async () => {
+          throw new Error("connection reset");
+        },
+      };
+      const call = callStartRun(parent.id, {
+        kind: "inline",
+        manifest: { display_name: "Child" },
+        prompt: "Résume.",
+      });
+      await call.catch(() => {});
+      const [child] = await watch.open();
+      expect(child?.runId).toStartWith("run_");
+      const heard = new Promise<void>((resolve) => watch.onEnd(resolve));
+      await synthesiseFinalize(child!.runId!, { status: "cancelled" });
+      await heard;
+      expect(watch.ends().map((end) => end.runId)).toEqual([child!.runId!]);
+    });
+
+    it("refuses an argument it does not declare, in the MCP start_run's vocabulary", async () => {
+      const parent = await hostedParent();
+      const result = await callStartRun(parent.id, { kind: "inline", prompt: "x", files: [] });
+      expect(result.isError).toBe(true);
+      expect(Object.keys(result.structuredContent).sort()).toEqual(["code", "error"]);
+      expect(result.structuredContent.code).toBe("unknown_argument");
+      // This tool's own arguments among those it accepts.
+      expect(result.structuredContent.error).toContain("`workspace`, `wait`");
+    });
+
+    it("reports a launch refusal by its code and its prose", async () => {
+      const parent = await hostedParent();
+      const result = await callStartRun(parent.id, {
+        kind: "agent",
+        scope: "@runtree",
+        name: "missing",
+        wait: false,
+      });
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent).toEqual({
+        code: "agent_not_found",
+        error: "Agent '@runtree/missing' not found in this run's space",
+      });
+    });
+
+    it("stops waiting when the calling run is stopped, the child still running", async () => {
+      const parent = await hostedParent();
+      const stop = new AbortController();
+      const started = Date.now();
+      const pending = callStartRun(
+        parent.id,
+        { kind: "inline", manifest: { display_name: "Child" }, prompt: "Résume." },
+        stop.signal,
+      );
+      await waitUntil(
+        "the child to exist",
+        async () =>
+          (await db.select().from(runs).where(eq(runs.originRunId, parent.id))).length > 0,
+      );
+      stop.abort();
+      const result = await pending;
+      expect(Date.now() - started).toBeLessThan(5_000);
+      expect(result.structuredContent).toHaveProperty("id");
+    });
+  });
+
+  describe("a child's result", () => {
+    it("is its output when it called `output`, else its last assistant message", async () => {
+      const withOutput = await seedLivingRun({ status: "success", result: { output: { n: 1 } } });
+      expect(
+        await childRunResult(ctx.orgId, { id: withOutput.id, result: withOutput.result }),
+      ).toEqual({
+        output: { n: 1 },
+      });
+
+      const talking = await seedLivingRun({ status: "success" });
+      for (const content of ["First.", "Done: 3 items."]) {
+        await appendTranscriptEntry(
+          { orgId: ctx.orgId },
+          { runId: talking.id },
+          { kind: "message", role: "assistant", parts: [{ type: "text", content }] },
+        );
+      }
+      await appendTranscriptEntry({ orgId: ctx.orgId }, { runId: talking.id }, {
+        kind: "message",
+        role: "assistant",
+        parts: [{ type: "tool_call", id: "c1", name: "log", arguments: {} }],
+      } as never);
+      expect(await childRunResult(ctx.orgId, { id: talking.id, result: null })).toEqual({
+        message: "Done: 3 items.",
+      });
+
+      // A child's end starts a turn: what was said before it is not the last turn's answer.
+      await appendTranscriptEntry(
+        { orgId: ctx.orgId },
+        { runId: talking.id },
+        transcriptStep("child_run_ended", "info", { message: "ended", runs: [], living: 0 }),
+      );
+      expect(await childRunResult(ctx.orgId, { id: talking.id, result: null })).toBeUndefined();
+      await appendTranscriptEntry(
+        { orgId: ctx.orgId },
+        { runId: talking.id },
+        { kind: "message", role: "assistant", parts: [{ type: "text", content: "All done." }] },
+      );
+      expect(await childRunResult(ctx.orgId, { id: talking.id, result: null })).toEqual({
+        message: "All done.",
+      });
+
+      const silent = await seedLivingRun({ status: "failed" });
+      expect(await childRunResult(ctx.orgId, { id: silent.id, result: null })).toBeUndefined();
+    });
+  });
+
+  it("a result cut for size says how its parent reads the rest, and only its parent does", async () => {
+    const parent = await seedLivingRun();
+    const output = { text: "x".repeat(RUN_RESULT_INLINE_MAX_BYTES) };
+    const ended = { status: "success" as const, result: { output } };
+    const child = await seedLivingRun({ originRunId: parent.id, rootRunId: parent.id, ...ended });
+    const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+    const message = (await readChildRun(scope, child.id))!.payload.message;
+    expect(message).toContain(
+      `\`read_resource\` with the uri \`appstrate://run-result/${child.id}\``,
+    );
+    expect(message).not.toContain("getRun");
+    const whole = await readChildResultText(ctx.orgId, parent.id, child.id);
+    expect(JSON.parse(whole!)).toEqual({ output });
+
+    const sibling = await seedLivingRun({ originRunId: parent.id, rootRunId: parent.id });
+    const mcpLaunched = await seedLivingRun({ originRunId: parent.id, ...ended });
+    expect(await readChildResultText(ctx.orgId, sibling.id, child.id)).toBeNull();
+    // Nothing of a run outside its descendants is told, a living one's status included.
+    expect(await readChildResultText(ctx.orgId, child.id, sibling.id)).toBeNull();
+    expect(await readChildResultText(ctx.orgId, parent.id, mcpLaunched.id)).toBeNull();
+    expect(await readChildResultText(ctx.orgId, parent.id, "run_unknown")).toBeNull();
+  });
+
+  it("a descendant with no result to give says why, and what to do instead", async () => {
+    const parent = await seedLivingRun();
+    const tree = { rootRunId: parent.id };
+    const child = await seedLivingRun({ originRunId: parent.id, ...tree });
+    const grandchild = await seedLivingRun({ originRunId: child.id, ...tree });
+    const silent = await seedLivingRun({ originRunId: parent.id, ...tree, status: "failed" });
+    const answer = (runId: string) =>
+      readChildResultText(ctx.orgId, parent.id, runId).then(
+        () => "",
+        (err: Error) => err.message,
+      );
+    const living = await answer(child.id);
+    expect(living).toContain("is still running");
+    expect(living).toContain("End your turn with one short sentence and no tool call");
+    expect(living).toContain("a message brings you its result");
+    expect(await answer(grandchild.id)).toContain("launched by one of your child runs");
+    expect(await answer(silent.id)).toContain("ended `failed` and delivered no result");
+  });
+
+  describe("a file a child published", () => {
+    async function publish(
+      runId: string,
+      file: { name: string; mime: string; bytes: string | Uint8Array<ArrayBuffer> } = {
+        name: "notes.md",
+        mime: "text/markdown",
+        bytes: "# Findings",
+      },
+      of: TestContext = ctx,
+    ): Promise<string> {
+      const { row } = await createFileFromStream(
+        { orgId: of.orgId, spaceId: of.defaultSpaceId },
+        runId,
+        { userId: of.user.id, endUserId: null },
+        null,
+        { name: file.name, mime: file.mime, body: new Blob([file.bytes]).stream() },
+      );
+      return row.id;
+    }
+
+    async function family(overrides: RunOverrides = {}) {
+      const parent = await hostedParent();
+      const ended = { rootRunId: parent.id, status: "success" as const, ...overrides };
+      const child = await seedLivingRun({ originRunId: parent.id, ...ended });
+      const grandchild = await seedLivingRun({ originRunId: child.id, ...ended });
+      return { parent, child, grandchild };
+    }
+
+    it("is read by the runs above it, and given on to another child", async () => {
+      const { parent, child, grandchild } = await family();
+      for (const publisher of [child, grandchild]) {
+        const fileId = await publish(publisher.id);
+        expect(await readChildFile(ctx.orgId, parent.id, fileId)).toEqual({
+          text: "# Findings",
+          mimeType: "text/markdown",
+        });
+        const { runId } = await launch(parent.id, {
+          ...inline(),
+          contextFiles: [fileUri(fileId)],
+        });
+        const consumed = await db
+          .select({ fileId: fileLinks.fileId })
+          .from(fileLinks)
+          .where(eq(fileLinks.consumerRunId, runId));
+        expect(consumed).toEqual([{ fileId }]);
+      }
+    });
+
+    it("is readable text when it published it as `content` under an extension of no known type", async () => {
+      const parent = await hostedParent();
+      const child = await seedLivingRun({ originRunId: parent.id, rootRunId: parent.id });
+      const { uploader } = runFilePublisher(
+        { id: child.id, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+        new AbortController().signal,
+        null,
+      );
+      for (const [name, text, mimeType] of [
+        ["x.py", "print('\u00e9t\u00e9')\n", "text/plain"],
+        ["page.unknown", "<!doctype html><script>alert(1)</script>", "text/plain"],
+        ["schema.sql", "select 1;", "application/x-sql"],
+      ] as const) {
+        const { id } = await uploader.content(text, name);
+        const [stored] = await db.select({ mime: files.mime }).from(files).where(eq(files.id, id));
+        expect(stored).toEqual({ mime: mimeType });
+        expect(await readChildFile(ctx.orgId, parent.id, id)).toEqual({ text, mimeType });
+      }
+    });
+
+    it("is unknown to any other run, as is a file no descendant published", async () => {
+      const { parent, child, grandchild } = await family();
+      const stranger = await seedLivingRun({ status: "success" });
+      const mcpLaunched = await seedLivingRun({ originRunId: parent.id, status: "success" });
+      const received = await publish(child.id, { name: "in.txt", mime: "text/plain", bytes: "in" });
+      await db.update(files).set({ purpose: "user_upload" }).where(eq(files.id, received));
+
+      const ofChild = await publish(child.id);
+      const unknown: Array<[reader: string, fileId: string]> = [
+        [parent.id, await publish(stranger.id)],
+        [parent.id, await publish(mcpLaunched.id)],
+        [parent.id, await publish(parent.id)],
+        [parent.id, received],
+        [parent.id, "file_00000000000000000000"],
+        [grandchild.id, ofChild],
+        [stranger.id, ofChild],
+      ];
+      for (const [reader, fileId] of unknown) {
+        expect(await readChildFile(ctx.orgId, reader, fileId)).toBeNull();
+      }
+
+      const other = await createTestContext({ orgSlug: "otherorg" });
+      const theirs = { orgId: other.orgId, spaceId: other.defaultSpaceId, userId: other.user.id };
+      const theirParent = await seedLivingRun(theirs);
+      const theirChild = await seedLivingRun({
+        ...theirs,
+        originRunId: theirParent.id,
+        rootRunId: theirParent.id,
+      });
+      const theirFile = await publish(theirChild.id, undefined, other);
+      expect(await readChildFile(other.orgId, theirParent.id, theirFile)).not.toBeNull();
+      expect(await readChildFile(ctx.orgId, theirParent.id, theirFile)).toBeNull();
+      expect(await readChildFile(ctx.orgId, parent.id, theirFile)).toBeNull();
+    });
+
+    it("with no text to read, or too large, says who can open it", async () => {
+      const { parent, child } = await family();
+      const refusal = (fileId: string) =>
+        readChildFile(ctx.orgId, parent.id, fileId).then(
+          () => "",
+          (err: Error) => err.message,
+        );
+      const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+      const image = await publish(child.id, { name: "chart.png", mime: "image/png", bytes: png });
+      expect(await refusal(image)).toStartWith("'chart.png' is not text (image/png)");
+      expect(await refusal(image)).toContain("`context_files`");
+
+      const large = await publish(child.id);
+      await db
+        .update(files)
+        .set({ size: MAX_SOURCE_BYTES + 1 })
+        .where(eq(files.id, large));
+      expect(await refusal(large)).toStartWith("'notes.md' is over 16 MiB");
+      expect(await refusal(large)).toContain("`context_files`");
+    });
+  });
+
+  it("an oversized error is cut where the child's state is read, for its call and its notice alike", async () => {
+    const error = "x".repeat(RUN_RESULT_INLINE_MAX_BYTES + 5_000);
+    const child = await seedLivingRun({ status: "failed", error });
+    const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+    const told = (await readChildRun(scope, child.id))!.payload.error as string;
+    expect(told).toEndWith(`(cut: ${error.length} bytes)`);
+    expect(told.length).toBeLessThan(RUN_RESULT_INLINE_MAX_BYTES + 100);
+  });
+});
+
+describe("an inline child's `api_call` limit", () => {
+  const CRM = "@acme/crm";
+  const FILES = "https://api.acme.test/files/**";
+  let ctx: TestContext;
+  let connectionId: string;
+  let release: (() => void) | undefined;
+  let transport: ReturnType<typeof setInProcessRunTransport>;
+  /** At each model request of the child: the limit its loop holds, the methods it is offered. */
+  let started: Array<{ access: unknown; methods: unknown }>;
+  let parentId: string;
+
+  type ModelTool = {
+    name: string;
+    parameters: { properties: { method: { enum: string[] } } };
+  };
+
+  beforeEach(async () => {
+    await truncateAll();
+    ctx = await createTestContext({ orgSlug: "runtreeapi" });
+    await seedDefaultOrgModel(ctx);
+    const manifest = apiIntegrationManifest({
+      name: CRM,
+      apiCall: { authKey: "primary" },
+      auths: {
+        primary: {
+          type: "oauth2",
+          authorizationEndpoint: "https://idp.acme.test/authorize",
+          tokenEndpoint: "https://idp.acme.test/token",
+          scopeCatalog: ["read", "write"].map((value) => ({ value, label: value })),
+          authorizedUris: ["https://api.acme.test/**"],
+          delivery: httpHeaderDelivery({ name: "Authorization", field: "access_token" }),
+        },
+      },
+    });
+    const { orgId, defaultSpaceId: spaceId } = ctx;
+    await seedPackage({
+      id: CRM,
+      orgId,
+      homeSpaceId: spaceId,
+      type: "integration",
+      source: "local",
+      draftManifest: manifest,
+    });
+    await seedPublishedVersion(CRM, "1.0.0", {
+      manifest: manifest as unknown as Record<string, unknown>,
+    });
+    await activatePackage({ orgId, spaceId }, CRM);
+    connectionId = await seedIntegrationConnection(ctx, CRM);
+
+    started = [];
+    transport = setInProcessRunTransport({
+      provider: inProcessRunTransport().provider,
+      platform: (async (request: Request) => {
+        const body = await request.text();
+        const [child] = await db.select().from(runs).where(eq(runs.originRunId, parentId));
+        const declared = (JSON.parse(body) as { tools: ModelTool[] }).tools;
+        const schema = declared.find(({ name }) => name.endsWith("api_call"))?.parameters;
+        started.push({
+          access: hostedRunTreeScope(child!.id).apiAccess.get(CRM),
+          methods: schema?.properties.method.enum,
+        });
+        return noModel();
+      }) as unknown as typeof fetch,
+    });
+  });
+
+  afterEach(async () => {
+    release?.();
+    release = undefined;
+    await db.update(runs).set({ status: "success" }).where(eq(runs.id, parentId));
+    await waitForRunPipelineSettled();
+    setInProcessRunTransport(transport);
+  });
+
+  /** Launches an inline child of a parent whose `api_call` is limited to `apiAccess`. */
+  async function launchUnderReader(
+    manifest: Record<string, unknown>,
+    apiAccess: ApiAccess = { methods: ["GET"] },
+    configuration: Record<string, unknown> = {},
+  ) {
+    const agentId = `@${ctx.org.slug}/reader`;
+    await seedAgent({ id: agentId, orgId: ctx.orgId, createdBy: ctx.user.id });
+    const parent = await seedRun({
+      packageId: agentId,
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      userId: ctx.user.id,
+      status: "running",
+      resolvedIntegrationVersions: { [CRM]: { version: "1.0.0", source: "version" } },
+      resolvedConnections: {
+        [CRM]: [{ connectionId, source: "run_override", label: "CRM", accountId: "a" }],
+      },
+    });
+    parentId = parent.id;
+    const apiCall = { toolName: "api_call", apiAccess };
+    const specs = [
+      { integrationId: CRM, toolAllowlist: ["api_call"], apiCalls: [apiCall] },
+    ] as unknown as IntegrationSpawnSpec[];
+    release = holdRunTreeScope(parentId, {
+      deadlineAt: Date.now() + 600_000,
+      payerUserId: null,
+      skills: new Set(),
+      tools: specTools(specs),
+      apiAccess: specApiAccess(specs),
+      configuration,
+      seat: { whileWaiting: (work) => work() },
+      // `launchChildRun` reads no child: only the `start_run` tool does.
+      children: {} as HostedRunTreeScope["children"],
+    });
+    return launchChildRun(
+      { runId: parentId, orgId: ctx.orgId, toolCallId: "call_1" },
+      { kind: "inline", manifest, prompt: "Lis le CRM." },
+      new AbortController().signal,
+    );
+  }
+
+  const naming = (limit?: Record<string, unknown>) => ({
+    ...inlineAgentManifest([CRM]),
+    integrations_configuration: {
+      [CRM]: { tools: ["api_call"], ...(limit ? { _meta: { "dev.appstrate/api": limit } } : {}) },
+    },
+  });
+
+  it.each([
+    ["names its dependencies", () => naming(), { methods: ["GET"] }],
+    ["inherits them", () => inlineAgentManifest(), { methods: ["GET"] }],
+    ["sets `uris` alone", () => naming({ uris: [FILES] }), { methods: ["GET"], uris: [FILES] }],
+  ])(
+    "is its parent's where its manifest leaves it open: one that %s",
+    async (_, manifest, access) => {
+      const { runId } = await launchUnderReader(manifest());
+      await waitUntil("the child's first model request", async () => started.length > 0);
+      expect(started[0]).toEqual({ access, methods: ["GET"] });
+      const [child] = await db.select().from(runs).where(eq(runs.id, runId));
+      expect(await readRunApiAccess(CRM, child!, runId)).toEqual(access as never);
+    },
+  );
+
+  it.each<[string, () => Record<string, unknown>, ApiAccess]>([
+    ["past its parent's", () => naming({ methods: ["GET", "POST"] }), { methods: ["GET"] }],
+    ["when its parent's cannot be read", () => naming(), { methods: [], uris: [] }],
+  ])("is refused %s, before any row", async (_, manifest, parentAccess) => {
+    await expect(launchUnderReader(manifest(), parentAccess)).rejects.toMatchObject({
+      status: 403,
+      code: "run_tree_api_access_not_held",
+    });
+    expect(await db.select().from(runs).where(eq(runs.originRunId, parentId))).toEqual([]);
+  });
+
+  describe("on its parent's connection, broader ones refused", () => {
+    const asking = (...scopes: string[]) => ({ [CRM]: { tools: ["api_call"], scopes } });
+    const launch = (manifest: Record<string, unknown>) =>
+      launchUnderReader(manifest, undefined, asking("read", "write"));
+
+    beforeEach(async () => {
+      await db
+        .update(integrationConnections)
+        .set({ scopesGranted: ["read", "write"] })
+        .where(eq(integrationConnections.id, connectionId));
+      await db
+        .update(spacePackages)
+        .set({ refuseBroaderConnections: true })
+        .where(eq(spacePackages.packageId, CRM));
+    });
+
+    it("launches a child inheriting its parent's scopes", async () => {
+      const { runId } = await launch(inlineAgentManifest());
+      const [child] = await db.select().from(runs).where(eq(runs.id, runId));
+      expect(child!.resolvedConnections?.[CRM]?.[0]?.connectionId).toBe(connectionId);
+    });
+
+    it("refuses one asking fewer, naming the `scopes` to ask", async () => {
+      const manifest = { ...naming(), integrations_configuration: asking("read") };
+      await expect(launch(manifest)).rejects.toMatchObject({
+        code: "missing_integration_connection",
+        message: expect.stringContaining(`\`integrations_configuration["${CRM}"].scopes\``),
+      });
+    });
+  });
+});

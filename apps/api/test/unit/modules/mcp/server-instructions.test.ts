@@ -20,8 +20,8 @@ import {
   RUN_LAUNCH_WARNING_CODES,
   INSUFFICIENT_SCOPES_REMEDIES,
 } from "@appstrate/core/integration";
-import { RUN_AND_WAIT_RESUME_INSTRUCTION } from "@appstrate/core/run-and-wait-client";
-import { RUN_AND_WAIT_LONG_POLL_RESUME } from "../../../../src/modules/mcp/tools.ts";
+import { START_RUN_CHAT_RESUME } from "@appstrate/core/start-run-client";
+import { START_RUN_LONG_POLL_RESUME } from "../../../../src/modules/mcp/tools.ts";
 import { registerTestPlatformApp } from "../../../helpers/platform-app.ts";
 import { instructionsFor, orgSpace, orgWideInstructionsFor } from "./helpers.ts";
 
@@ -315,7 +315,7 @@ describe("MCP server instructions — named operations follow their grant", () =
 
 describe("MCP server instructions — run guidance", () => {
   // Rule 1: an act the caller's set makes structurally impossible is ABSENT,
-  // not contradicted. `run_and_wait` is declared on `McpSurface.runs`, so every
+  // not contradicted. `start_run` is declared on `McpSurface.runs`, so every
   // paragraph that teaches running goes with it — dropping that gate makes
   // each of these three markers reappear for the caller below.
   const RUNNER = new Set(["mcp:read", "mcp:invoke", "agents:run", "runs:read"]);
@@ -327,11 +327,11 @@ describe("MCP server instructions — run guidance", () => {
     return instructions.slice(0, instructions.indexOf(OPERATION_INDEX_HEADING));
   }
 
-  it("teaches run_and_wait, async runs and connect-before-run only to a caller who can run", () => {
+  it("teaches start_run, async runs and connect-before-run only to a caller who can run", () => {
     const withRuns = prose(RUNNER);
     const without = prose(NO_RUN);
     for (const marker of [
-      "run_and_wait",
+      "start_run",
       "Runs are asynchronous",
       "Shortcut —",
       "Connecting or reconnecting an integration before a run",
@@ -345,27 +345,33 @@ describe("MCP server instructions — run guidance", () => {
     }
   });
 
-  it("follows a `done:false` run up by client: a long-poll outside the chat, a read inside it", () => {
-    // The chat gets `done:false` at the end of its turn budget, with less time
-    // left than a `wait: true` long-poll may block; an external client has time.
+  it("tells an external client that composes runs to give common material to one lead run", () => {
+    const composer = new Set([...RUNNER, "agents:write"]);
+    expect(instructionsFor(composer, false)).toContain("belongs to ONE inline run");
+    // The chat's own prompt says it; a caller that composes nothing has no use for it.
+    expect(instructionsFor(composer, true)).not.toContain("belongs to ONE inline run");
+    expect(instructionsFor(RUNNER, false)).not.toContain("belongs to ONE inline run");
+  });
+
+  it("follows a `done:false` run up by client: a long-poll outside the chat, nothing inside it", () => {
+    // The run's end resumes the chat's conversation; an external client is told nothing.
     const shortcutOf = (rendersCards: boolean) =>
       instructionsFor(RUNNER, rendersCards)
         .split("\n")
         .find((line) => line.startsWith("- Shortcut —"))!;
     const external = shortcutOf(false);
     expect(external).toContain(
-      `\`done:false\` means its wait ended first. ${RUN_AND_WAIT_LONG_POLL_RESUME}`,
+      `\`done:false\` means its wait ended first. ${START_RUN_LONG_POLL_RESUME}`,
     );
     expect(external).not.toContain("with an `error`");
     const chat = shortcutOf(true);
-    expect(chat).toContain(
-      `\`done:false\` means its wait ended first. ${RUN_AND_WAIT_RESUME_INSTRUCTION}`,
-    );
+    expect(chat).toContain(`\`done:false\` means its wait ended first. ${START_RUN_CHAT_RESUME}`);
     expect(chat).not.toContain("wait: true");
+    for (const line of [external, chat]) expect(line).toContain("pass `wait: 0`");
     // The generic run bullet defers to the shortcut instead of contradicting it.
     for (const rendersCards of [false, true]) {
       expect(instructionsFor(RUNNER, rendersCards)).toContain(
-        "for a run `run_and_wait` returned with `done:false`, see the shortcut below",
+        "for a run `start_run` returned with `done:false`, see the shortcut below",
       );
     }
   });
@@ -588,10 +594,10 @@ describe("MCP server instructions — org-wide space choice", () => {
       "ONLY spaces with launch permission are: spc_team.",
     );
     expect(instructions).toContain("`runAgent`/`runInline`");
-    // No other space supplies the read half of run_and_wait on this connection.
+    // No other space supplies the read half of start_run on this connection.
     const launchOnly = orgWideInstructionsFor([team]);
     expect(launchOnly).toContain("To launch an inline run without waiting");
-    expect(launchOnly).not.toContain("prefer the run_and_wait tool");
+    expect(launchOnly).not.toContain("prefer the start_run tool");
   });
 
   it("checks eligible teams before delivering an existing OAuth offer in chat and external MCP", () => {

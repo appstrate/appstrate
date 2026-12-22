@@ -12,18 +12,21 @@
  *   warning or an error stays in view, a line of its own;
  * - per-turn token counts are not items: the `turn_end` step closing a chat turn is the chat's
  *   footer, never a line;
- * - a `run_launched` step is no line either: it gives the call that launched the run its run.
+ * - a `run_launched` step is no line either: it gives the call that launched the run its run, and
+ *   a step telling runs ended gives that call how its run ended.
  *
  * A filter or a search in force folds nothing: the reader is looking for lines.
  */
 
 import type { PresentationSubject, ToolPresentation } from "@appstrate/core/mcp-presentation";
 import {
+  RUNS_ENDED_REASON,
   runLaunchedStepDataSchema,
   type PublicTranscriptEntry,
   type RunLaunchedStepData,
 } from "@appstrate/core/transcript";
 import { MODEL_ERROR_CATEGORIES } from "@appstrate/core/model-error";
+import type { TerminalRunStatus } from "@appstrate/core/run-status";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import type { LiveTranscriptMessage } from "./transcript-state.ts";
 import {
@@ -39,7 +42,7 @@ import {
   type ToolResponsePart,
 } from "./tool-presentation.ts";
 import { reasoningSaysMore, reasoningTitle } from "./reasoning-title.ts";
-import { isRunCall } from "./run-call.ts";
+import { isRunCall, isTerminalRunStatus } from "./run-call.ts";
 import type { TranscriptTranslate } from "./transcript-text.ts";
 
 type MessageEntry = Extract<PublicTranscriptEntry, { kind: "message" }>;
@@ -90,6 +93,8 @@ export interface ToolCallItem {
   response?: ToolResponsePart;
   /** The run the call launched, as the platform recorded it at launch (a `run_launched` step). */
   launched?: RunLaunchedStepData;
+  /** How that run ended, when a later step told the model ({@link endedRuns}). */
+  runEnded?: TerminalRunStatus;
   state: ToolCallState;
   live: boolean;
 }
@@ -147,6 +152,25 @@ function partialArguments(content: string): unknown {
 }
 
 /**
+ * The runs a step told the model ended (`{ id, packageId, name, status }` each), the same in a run
+ * (`child_run_ended`) and in a conversation (the `reprompt` that opened a turn for them);
+ * `undefined` for any other step.
+ */
+function endedRuns(step: StepEntry): Record<string, unknown>[] | undefined {
+  const data = asRecordOrNull(step.data);
+  const tells =
+    step.type === "child_run_ended" ||
+    (step.type === "reprompt" && data?.reason === RUNS_ENDED_REASON);
+  if (!tells) return undefined;
+  return Array.isArray(data?.runs)
+    ? data.runs.flatMap((run) => {
+        const record = asRecordOrNull(run);
+        return record ? [record] : [];
+      })
+    : [];
+}
+
+/**
  * The items of a transcript, in order: the stored entries, then the messages in progress.
  * `running`: the transcript still grows, so a call without its response is still running.
  */
@@ -158,11 +182,15 @@ export function transcriptItems(
   const responses = new Map<string, { part: ToolResponsePart; entryId: string }>();
   const calls = new Set<string>();
   const launches = new Map<string, RunLaunchedStepData>();
+  const ends = new Map<unknown, TerminalRunStatus>();
   for (const entry of entries) {
     if (entry.kind === "step") {
       const launch =
         entry.type === "run_launched" ? runLaunchedStepDataSchema.safeParse(entry.data) : null;
       if (launch?.success) launches.set(launch.data.tool_call_id, launch.data);
+      for (const { id, status } of endedRuns(entry) ?? []) {
+        if (typeof status === "string" && isTerminalRunStatus(status)) ends.set(id, status);
+      }
       continue;
     }
     if (entry.role === "tool") {
@@ -180,6 +208,7 @@ export function transcriptItems(
   ): ToolCallItem => {
     const answered = responses.get(call.id);
     const launched = launches.get(call.id);
+    const runEnded = launched && ends.get(launched.runId);
     const presentation = answered?.part.presentation ?? call.presentation;
     return {
       kind: "tool",
@@ -193,6 +222,7 @@ export function transcriptItems(
       lookup: call.lookup === true,
       ...(answered ? { response: answered.part } : {}),
       ...(launched ? { launched } : {}),
+      ...(runEnded ? { runEnded } : {}),
       state: callState(answered?.part, running),
       live: isLive,
     };
@@ -536,14 +566,31 @@ const STEP_LABEL_KEYS: Record<string, string> = {
   runtime_ready: "transcript.step.runtime_ready",
 };
 
+/** Each run that ended, by its name (else its agent's id, else its own) with its status. */
+function endedRunsText(
+  runs: readonly Record<string, unknown>[],
+  t: TranscriptTranslate,
+): string | undefined {
+  const lines = runs.flatMap((run) => {
+    const name = stringOf(run.name) ?? stringOf(run.packageId) ?? stringOf(run.id);
+    const status = stringOf(run.status);
+    if (!name) return [];
+    return [status ? `${name} · ${t(`run.status.${status}`)}` : name];
+  });
+  return lines.length > 0 ? lines.join(", ") : undefined;
+}
+
 /**
  * How a step reads on its line: its label, and what it says as the run stored it (a log's line, a
- * warning's or an error's message, a published file's name); an error leads with its category.
+ * warning's or an error's message, a published file's name); an error leads with its category, and
+ * a step telling runs ended reads as those runs ({@link endedRunsText}).
  */
 export function stepText(
   step: StepEntry,
   t: TranscriptTranslate,
 ): { label: string; detail?: string } {
+  const ended = endedRunsText(endedRuns(step) ?? [], t);
+  if (ended) return { label: ended };
   const data = asRecordOrNull(step.data) ?? {};
   // A nudge before the deadline carries its `fraction` and says its own message; the chat's record
   // of a turn the deadline cut carries `deadline_ms`, and is worded here.

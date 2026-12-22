@@ -481,9 +481,11 @@
         "@appstrate/connect": "workspace:*",
         "@appstrate/core": "workspace:*",
         "@appstrate/mcp-transport": "workspace:*",
-        "@appstrate/runner-pi": "workspace:*",
         "fflate": "^0.8.4",
         "hono": "^4.13.23",
+      },
+      "devDependencies": {
+        "@appstrate/runner-pi": "workspace:*",
       },
     },
   },

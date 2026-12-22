@@ -19,8 +19,10 @@ import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import {
   CALL_JOURNAL_FLUSH_TIMEOUT_MS,
   SIDECAR_AUTH_HEADER,
+  SIDECAR_CALLING_RUN_HEADER,
   OBSERVED_TOOLS_MAX_BYTES,
   SIDECAR_LONG_POLL_MAX_MS,
+  SIDECAR_TOOL_RESULT_MAX_BYTES,
   WORKSPACE_GATEWAY_LIMITS,
   sidecarIntegrationsReportSchema,
   type SidecarIntegrationsReport,
@@ -47,8 +49,11 @@ import type { Bundle } from "@appstrate/afps-runtime/bundle";
 import { readAllBounded } from "@appstrate/afps-runtime/resolvers/upload";
 import { logger } from "../../lib/logger.ts";
 import { bounded } from "../../lib/bounded.ts";
-import { exchangeBound, relayAnswer } from "../credential-proxy/mcp-over-proxy.ts";
+import { relayAnswer } from "../credential-proxy/mcp-over-proxy.ts";
 import type { AppstrateRunPlan } from "../run-launcher/types.ts";
+
+/** One MCP exchange: a result, and as much for its envelope and the progress relayed before it. */
+const MCP_ANSWER_MAX_BYTES = 2 * SIDECAR_TOOL_RESULT_MAX_BYTES;
 
 /** The sidecar refused the token this run minted for it: the sandbox is not this run's. */
 export class SidecarTokenRejectedError extends Error {
@@ -210,15 +215,28 @@ const integrationsFailureSchema = z.object({
   message: z.string().max(4096).optional(),
 });
 
-/** A run's sandbox, as its loop reaches it. */
+/** Where a sandbox serves a spec's tools. */
+export interface SandboxRunner {
+  namespace: string;
+  connectionLabel: string | null;
+}
+
+export interface SandboxAttachment {
+  /** Its signed run token: the sidecar journals its tool calls with it. */
+  runToken: string;
+  callTimeoutMs: number;
+  signal: AbortSignal;
+}
+
+/** A sandbox, as the run that started it reaches it, or a run it is shared with (`attach`). */
 export interface SandboxSession {
   readonly controlUrl: string;
   /** The workspace over the gateway; `null` for a sandbox started without one. */
   readonly workspace: WorkspacePort | null;
   /**
-   * One tool call over the sidecar's MCP surface, opened once and kept for the run. An answer
-   * over the bound a remote server's is read under (`exchangeBound`) fails it at once, said as the sandbox's failure, and the next call opens a
-   * new MCP surface.
+   * One tool call over the sidecar's MCP surface, opened once and kept for the run. An answer over
+   * {@link MCP_ANSWER_MAX_BYTES}, which the sidecar never sends, fails it at once as the sandbox's
+   * failure, and the next call opens a new MCP surface.
    */
   callTool(
     params: { name: string; arguments: Record<string, unknown> },
@@ -237,9 +255,16 @@ export interface SandboxSession {
    * Asks the sidecar to send the calls it journaled to the platform, which takes them only while
    * the run is `running`. Bounded; never rejects; does nothing for a lost sandbox. It may be
    * called any number of times: a drain sends what is queued, so a second one sends nothing new.
+   * An attached session's sends its own run's calls, that run making no more.
    */
   flushCalls(): Promise<void>;
-  /** Stops the sandbox, after one last `flushCalls`. Idempotent and bounded; never rejects. */
+  runnerOf(spec: IntegrationSpawnSpec): SandboxRunner;
+  /** The same workspace and loss, for another run: its tool calls name it to the sidecar. */
+  attach(run: SandboxAttachment): SandboxSession;
+  /**
+   * Stops the sandbox after one last `flushCalls`; an attached session ends its own calls alone.
+   * Idempotent and bounded; never rejects.
+   */
   stop(): Promise<void>;
 }
 
@@ -308,6 +333,11 @@ const HEALTH_PROBE_TIMEOUT_MS = 3_000;
 /** The largest delay a timer holds; past it a timer fires at once. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
+/** A tool call is ended by its run's own limit, never sooner: a silent `bash` may last as long. */
+export function sandboxCallTimeoutMs(timeoutSeconds: number, bootGraceMs: number): number {
+  return Math.min(timeoutSeconds * 1000 + bootGraceMs, MAX_TIMER_MS);
+}
+
 /** The manifest of `packageId` in the run's bundle. */
 export function bundleManifestOf(bundle: Bundle, packageId: string): unknown {
   for (const pkg of bundle.packages.values()) {
@@ -355,14 +385,17 @@ function sidecarLaunchSpec(
     runToken: plan.runToken,
     sidecarAuthToken,
     ...(proxyUrl ? { proxyUrl } : {}),
-    ...(plan.llmConfig.contextWindow != null
-      ? { modelContextWindow: plan.llmConfig.contextWindow }
-      : {}),
-    ...(plan.llmConfig.maxTokens != null ? { modelMaxTokens: plan.llmConfig.maxTokens } : {}),
-    // A spec's `api_call` is served by the platform (`api-source.ts`), and the tools its manifest
-    // declares are announced by the platform: neither goes to the sidecar.
+    // What `SidecarIntegrationSpec` leaves out.
     integrations: input.specs.map(
-      ({ apiCalls: _served, declaredTools: _declared, ...spec }) => spec,
+      ({
+        apiCalls: _served,
+        declaredTools: _declared,
+        toolAllowlist: _selected,
+        hiddenTools: _hidden,
+        blockedTools: _blocked,
+        approvedToolFingerprints: _approved,
+        ...spec
+      }) => spec,
     ),
     namespaces: "given",
   };
@@ -427,14 +460,13 @@ export async function openSandboxSession(input: OpenSandboxSessionInput): Promis
     controlUrl,
     token,
     workspace,
+    specs: input.specs,
     integrationsReportMaxBytes: integrationsReportMaxBytes(input.specs.length),
     backend,
     signal: input.signal,
     health: { ...HEALTH_WATCH, ...input.health },
     workspaceBusyRetryMs: input.workspaceBusyRetryMs ?? WORKSPACE_BUSY_RETRY_MS,
-    // A tool call is ended by the run's own limit (its timeout and the platform's grace) or by
-    // a cancel, never sooner: a silent `bash` call may run for as long as the run may.
-    callTimeoutMs: Math.min(input.plan.timeout * 1000 + input.bootGraceMs, MAX_TIMER_MS),
+    callTimeoutMs: sandboxCallTimeoutMs(input.plan.timeout, input.bootGraceMs),
   });
 }
 
@@ -471,6 +503,7 @@ function sandboxSession(o: {
   controlUrl: string;
   token: string;
   workspace: boolean;
+  specs: readonly IntegrationSpawnSpec[];
   /** The bound of its integrations report ({@link integrationsReportMaxBytes}). */
   integrationsReportMaxBytes: number;
   backend: SandboxBackend;
@@ -577,21 +610,25 @@ function sandboxSession(o: {
     return res;
   };
 
-  /** The MCP surface, and the failure of an exchange of it that read past its bound. */
-  let client: Promise<{ client: AppstrateMcpClient; exceeded: AbortController }> | undefined;
-  const surface = () =>
-    (client ??= (async () => {
+  /** An MCP surface, opened by its first call; `closing` ends every exchange. */
+  const mcpSurface = (
+    headers: Record<string, string>,
+    callTimeoutMs: number,
+    closing: AbortSignal,
+  ) => {
+    /** The client, and the failure of an exchange of it that read past its bound. */
+    let client: Promise<{ client: AppstrateMcpClient; exceeded: AbortController }> | undefined;
+    const open = async () => {
       if (lostError) throw lostError;
       const exceeded = new AbortController();
-      const bound = exchangeBound();
       const opened = await createMcpHttpClient(`${controlUrl}/mcp`, {
         clientInfo: { name: "appstrate-run-loop", version: "1.0" },
-        extraHeaders: auth,
+        extraHeaders: { ...auth, ...headers },
         // A cancelled call closes its stream, and the sidecar cancels its runner's call.
         era: "modern",
-        signal: closed.signal,
+        signal: closing,
         // Replaces the SDK's 60 s request timeout, which would cut a silent call.
-        defaultTimeoutMs: o.callTimeoutMs,
+        defaultTimeoutMs: callTimeoutMs,
         fetch: (async (url: string | URL | Request, init?: RequestInit) => {
           let res: Response;
           try {
@@ -606,11 +643,11 @@ function sandboxSession(o: {
             throw new SidecarTokenRejectedError(runId);
           }
           if (res.ok) answeredAt = Date.now();
-          // Bounded as a remote server's answer is: past it, the exchange fails at once.
+          // Past its bound, the exchange fails at once.
           const relayed = relayAnswer(res.body, {
             request: init?.body,
             headers: res.headers,
-            bound,
+            bound: MCP_ANSWER_MAX_BYTES,
             readFailure: (err) => (err instanceof Error ? err : new Error(getErrorMessage(err))),
             fail: (err) => {
               if (exceeded.signal.aborted) return;
@@ -625,10 +662,35 @@ function sandboxSession(o: {
         }) as typeof fetch,
       });
       return { client: opened, exceeded };
-    })().catch((err: unknown) => {
-      client = undefined;
-      throw err;
-    }));
+    };
+    return {
+      async callTool(
+        params: { name: string; arguments: Record<string, unknown> },
+        signal: AbortSignal,
+      ): Promise<CallToolResult> {
+        const { client: opened, exceeded } = await (client ??= open().catch((err: unknown) => {
+          client = undefined;
+          throw err;
+        }));
+        try {
+          return (await untilAborted(
+            opened.callTool(params, { signal }),
+            exceeded.signal,
+          )) as CallToolResult;
+        } catch (err) {
+          throw exceeded.signal.aborted ? exceeded.signal.reason : err;
+        }
+      },
+      async close(): Promise<void> {
+        const opened = client;
+        if (!opened) return;
+        await bounded(
+          opened.then((c) => c.client.close()),
+          2_000,
+        ).catch(() => {});
+      },
+    };
+  };
 
   let stopped: Promise<void> | undefined;
 
@@ -636,11 +698,12 @@ function sandboxSession(o: {
   // A lost sandbox is not asked: the calls it journaled since its last flush are not recorded
   // in the run's connection-call journal; the run's log and its error say the sandbox stopped
   // answering ("The sandbox of run … stopped answering").
-  const flushCalls = async (): Promise<void> => {
+  const flushCalls = async (headers: Record<string, string> = {}): Promise<void> => {
     if (lostError) return;
     await bounded(
       request("/calls/flush", {
         method: "POST",
+        headers,
         signal: AbortSignal.timeout(CALL_JOURNAL_FLUSH_TIMEOUT_MS),
       }).then((res) => res.body?.cancel()),
       // Outlasts the sidecar's own drain deadline, so the caller never cuts a drain short.
@@ -648,63 +711,90 @@ function sandboxSession(o: {
     ).catch(() => {});
   };
 
-  return {
-    controlUrl,
-    workspace: o.workspace ? gatewayWorkspacePort(runId, request, o.workspaceBusyRetryMs) : null,
-    async callTool(params, signal) {
-      const { client: opened, exceeded } = await surface();
-      try {
-        return (await untilAborted(
-          opened.callTool(params, { signal }),
-          exceeded.signal,
-        )) as CallToolResult;
-      } catch (err) {
-        throw exceeded.signal.aborted ? exceeded.signal.reason : err;
-      }
-    },
-    async integrations(waitMs = 0, signal = o.signal) {
-      const wait = Math.max(0, Math.min(Math.trunc(waitMs), SIDECAR_LONG_POLL_MAX_MS));
-      const res = await request(`/integrations?wait_ms=${wait}`, { signal });
-      if (!res.ok) {
-        const failure = await readSidecarAnswer(
-          runId,
-          res,
-          integrationsFailureSchema,
-          "its integrations' failure",
-          SIDECAR_FAILURE_MAX_BYTES,
-          signal,
-        ).catch(() => null);
-        throw new Error(
-          `The sandbox's integrations did not start: ${failure?.message ?? `status ${res.status}`}`,
-        );
-      }
-      return readSidecarAnswer(
+  const integrations = async (
+    waitMs: number,
+    signal: AbortSignal,
+  ): Promise<SidecarIntegrationsReport> => {
+    const wait = Math.max(0, Math.min(Math.trunc(waitMs), SIDECAR_LONG_POLL_MAX_MS));
+    const res = await request(`/integrations?wait_ms=${wait}`, { signal });
+    if (!res.ok) {
+      const failure = await readSidecarAnswer(
         runId,
         res,
-        sidecarIntegrationsReportSchema,
-        "its integrations' report",
-        o.integrationsReportMaxBytes,
+        integrationsFailureSchema,
+        "its integrations' failure",
+        SIDECAR_FAILURE_MAX_BYTES,
         signal,
+      ).catch(() => null);
+      throw new Error(
+        `The sandbox's integrations did not start: ${failure?.message ?? `status ${res.status}`}`,
       );
-    },
+    }
+    return readSidecarAnswer(
+      runId,
+      res,
+      sidecarIntegrationsReportSchema,
+      "its integrations' report",
+      o.integrationsReportMaxBytes,
+      signal,
+    );
+  };
+  const runnerOf = (spec: IntegrationSpawnSpec): SandboxRunner => {
+    const runner = o.specs.find(
+      (s) => s.integrationId === spec.integrationId && s.connection?.id === spec.connection?.id,
+    );
+    if (!runner) {
+      throw new Error(`The sandbox of run ${runId} does not run '${spec.integrationId}'`);
+    }
+    return { namespace: runner.namespace, connectionLabel: runner.connection?.label ?? null };
+  };
+  const workspace = o.workspace
+    ? gatewayWorkspacePort(runId, request, o.workspaceBusyRetryMs)
+    : null;
+  const own = mcpSurface({}, o.callTimeoutMs, closed.signal);
+
+  const session: SandboxSession = {
+    controlUrl,
+    workspace,
+    callTool: own.callTool,
+    integrations: (waitMs = 0, signal = o.signal) => integrations(waitMs, signal),
     lost,
     lostError: () => lostError,
-    flushCalls,
+    flushCalls: () => flushCalls(),
+    runnerOf,
+    attach(run) {
+      const detached = new AbortController();
+      const caller = { [SIDECAR_CALLING_RUN_HEADER]: run.runToken };
+      const surface = mcpSurface(
+        caller,
+        run.callTimeoutMs,
+        AbortSignal.any([closed.signal, detached.signal]),
+      );
+      let left: Promise<void> | undefined;
+      return {
+        ...session,
+        callTool: surface.callTool,
+        integrations: (waitMs = 0, signal = run.signal) => integrations(waitMs, signal),
+        flushCalls: () => flushCalls(caller),
+        stop: () =>
+          (left ??= (async () => {
+            await flushCalls(caller);
+            detached.abort();
+            await surface.close();
+          })()),
+      };
+    },
     stop: () =>
       (stopped ??= (async () => {
         clearInterval(watch);
         clearTimeout(recheck);
         await flushCalls();
-        const opened = client;
         closed.abort();
-        if (opened)
-          await bounded(
-            opened.then((c) => c.client.close()),
-            2_000,
-          ).catch(() => {});
+        await own.close();
         await stopSandboxBounded(o.backend, runId);
       })()),
   };
+  return session;
 }
 
 type SidecarRequest = (path: string, init?: RequestInit) => Promise<Response>;

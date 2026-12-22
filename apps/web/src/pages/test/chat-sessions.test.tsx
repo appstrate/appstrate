@@ -39,7 +39,7 @@ function runBlock(
     entryId: "e_call",
     responseEntryId: response === undefined ? null : "e_response",
     callId: "call_1",
-    name: "run_and_wait",
+    name: "start_run",
     arguments: agent,
     lookup: false,
     ...(response === undefined
@@ -88,6 +88,7 @@ const TRANSPORT: ChatTransport = {
   getHeaders: () => ({ "X-Space-Id": "spc_a" }),
   orgId: "org_1",
   spaceId: "spc_a",
+  followRuns: () => () => {},
   request: () => Promise.reject(new Error("no request in a static render")),
 };
 

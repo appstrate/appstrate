@@ -48,11 +48,10 @@ import { unresolvedPlaceholders } from "@appstrate/afps-runtime/resolvers";
 import {
   integrationSpawnSpecSchema,
   integrationSpawnSpecsSchema,
-  type IntegrationSpawnSpec,
+  type SidecarIntegrationSpec,
   type SidecarRunnerResources,
   type UnavailableTool,
 } from "@appstrate/core/sidecar-types";
-import type { ToolOutputBudgetDeps } from "@appstrate/runner-pi/large-result";
 import { SidecarEnvError } from "./env.ts";
 
 import type { CredentialBundle } from "@appstrate/connect/connect";
@@ -79,6 +78,7 @@ import {
   type IntegrationCredentialsSource,
 } from "./integration-credentials-source.ts";
 import { connectionCallJournal, type CallJournal, type CallReporter } from "./call-reporter.ts";
+import { callingRunToken, runnerTurns, type RunnerTurns } from "./calling-run.ts";
 import { runConnectLogin } from "./connect-login.ts";
 import {
   makeBundleEntryExecutable,
@@ -184,16 +184,14 @@ interface BootIntegrationsResult {
     namespace: string;
     connectionLabel?: string;
     toolCount: number;
-    /** Selected tools this connection does not expose, with the reason. */
     unavailableTools?: UnavailableTool[];
   }>;
-  /** One entry per connection that did not: it failed to start, or exposes no callable tool. */
   failed: Array<{ integrationId: string; connectionLabel?: string; error: string }>;
   /** Idempotent teardown — closes every upstream MCP client + runtime adapter. */
   shutdown: () => Promise<void>;
 }
 
-function connectionLabelOf(spec: IntegrationSpawnSpec): { connectionLabel?: string } {
+function connectionLabelOf(spec: SidecarIntegrationSpec): { connectionLabel?: string } {
   return spec.connection ? { connectionLabel: spec.connection.label } : {};
 }
 
@@ -215,7 +213,7 @@ function readSpawnJson(raw: string, variable: string): unknown {
 }
 
 /** A refused connect spec names a contract field, never input values or dynamic map keys. */
-export function readConnectSpec(raw: string): IntegrationSpawnSpec {
+export function readConnectSpec(raw: string): SidecarIntegrationSpec {
   const result = integrationSpawnSpecSchema.safeParse(readSpawnJson(raw, "CONNECT_LOGIN_JSON"));
   if (!result.success) {
     const fields = result.error.issues.map(
@@ -231,7 +229,7 @@ export function readConnectSpec(raw: string): IntegrationSpawnSpec {
  * Parse the `INTEGRATIONS_TO_SPAWN_JSON` env var. Returns `null` when the
  * env var is missing or empty — the caller proceeds without integrations.
  */
-export function readIntegrationSpecsFromEnv(env = process.env): IntegrationSpawnSpec[] | null {
+export function readIntegrationSpecsFromEnv(env = process.env): SidecarIntegrationSpec[] | null {
   const raw = env.INTEGRATIONS_TO_SPAWN_JSON;
   if (!raw) return null;
   const parsed = readSpawnJson(raw, "INTEGRATIONS_TO_SPAWN_JSON");
@@ -345,7 +343,7 @@ export async function extractBundle(bytes: Uint8Array, namespace: string): Promi
  * through {@link bootIntegrations}.
  */
 export async function runConnectLoginHook(
-  spec: IntegrationSpawnSpec,
+  spec: SidecarIntegrationSpec,
   client: AppstrateMcpClient,
   mitmSource: IntegrationCredentialsSource | null,
   allocatedNamespace: string,
@@ -444,6 +442,8 @@ interface StartedLocalIntegration {
   wrapped: AppstrateMcpClient;
   /** The MITM credentials source when a listener was created, else null. */
   mitmSource: IntegrationCredentialsSource | null;
+  /** The runs' turns on this runner when a listener journals its upstream requests, else null. */
+  turns: RunnerTurns | null;
   /** Adapter diagnostic id (e.g. container id), when the adapter reports one. */
   diagnosticId?: string;
   /** Wall-clock ms spent in `adapter.spawn` (process fork / `docker create`+`cp`+`start`). */
@@ -510,7 +510,7 @@ export function toolTimeoutMsFromEnv(env: NodeJS.ProcessEnv = process.env): numb
  * caller's teardown reclaim a half-built listener/client (no leak on error).
  */
 async function startLocalIntegration(params: {
-  spec: IntegrationSpawnSpec;
+  spec: SidecarIntegrationSpec;
   runId: string;
   adapter: IntegrationRuntimeAdapter;
   adapterCtx: RuntimeAdapterRunContext;
@@ -568,7 +568,9 @@ async function startLocalIntegration(params: {
   );
   const attribute = adapter.peerAttribution();
   const isPeerAllowed: PeerCheck = async (peer) => (await attribute(peer)) === runnerKeyOf(spec);
+  let turns: RunnerTurns | null = null;
   if (mitm) {
+    turns = runnerTurns();
     const listener = createIntegrationMitmListener({
       minter: mitm.ca.minter,
       credentials: mitm.source,
@@ -579,6 +581,7 @@ async function startLocalIntegration(params: {
       egressPolicy: policy,
       isPeerAllowed,
       journal: params.journal,
+      callingRun: turns.current,
       onEvent: (event) => {
         // Surface enough to debug auth-injection bugs without leaking
         // signed query params. URL is reduced to `host + path` (no
@@ -748,6 +751,7 @@ async function startLocalIntegration(params: {
   return {
     wrapped,
     mitmSource: mitm?.source ?? null,
+    turns,
     spawnMs,
     connectMs,
     ...(spawnedIntegration.diagnosticId ? { diagnosticId: spawnedIntegration.diagnosticId } : {}),
@@ -761,31 +765,8 @@ async function startLocalIntegration(params: {
  */
 async function registerLocalIntegration(
   host: McpHost,
-  spec: IntegrationSpawnSpec,
+  spec: SidecarIntegrationSpec,
   wrapped: AppstrateMcpClient,
-  filters: {
-    /**
-     * Allowlist for `host.register`. `undefined` = no allowlist (AFPS §4.4
-     * wildcard). `[]` exposes nothing, which {@link assertIntegrationExposesTools}
-     * then turns into a failed boot.
-     */
-    allowedTools: readonly string[] | undefined;
-    /**
-     * R8a defensive filter — `manifest.hidden_tools` echoed back from the
-     * platform via `IntegrationSpawnSpec.hiddenTools`. The host applies it
-     * after the allowlist to defend against fixtures / direct DB writes
-     * that bypass install-time catalog resolution. `undefined` / empty =
-     * no extra filtering.
-     */
-    hiddenTools?: readonly string[];
-    /** `IntegrationSpawnSpec.blockedTools`: names the space or the organization blocks. */
-    blockedTools?: readonly string[];
-    /**
-     * `IntegrationSpawnSpec.approvedToolFingerprints`: a gated tool is offered only when its
-     * listed definition hashes to one the organization approved.
-     */
-    approvedToolFingerprints?: Readonly<Record<string, readonly string[]>>;
-  },
 ): Promise<{ allocatedNs: string; toolCount: number; registration: McpHostRegistration }> {
   const sizeBefore = host.routeCount();
   const registration = await host.register({
@@ -793,10 +774,7 @@ async function registerLocalIntegration(
     namespace: spec.namespace,
     client: wrapped,
     connection: spec.connection,
-    ...(filters.allowedTools !== undefined ? { allowedTools: filters.allowedTools } : {}),
-    ...((filters.hiddenTools?.length ?? 0) > 0 ? { hiddenTools: filters.hiddenTools } : {}),
-    blockedTools: filters.blockedTools,
-    approvedToolFingerprints: filters.approvedToolFingerprints,
+    ...(spec.connectLogin ? { hiddenTools: [spec.connectLogin.toolName] } : {}),
   });
   return {
     allocatedNs: registration.namespace,
@@ -865,6 +843,7 @@ export function journalToolCalls(
     async callTool(args, options) {
       const started = performance.now();
       const startedAtMs = Date.now();
+      const runToken = callingRunToken();
       const work = client.callTool(args, options);
       const end = await toolCallEnd(work, options?.signal);
       journal({
@@ -875,6 +854,7 @@ export function journalToolCalls(
         startedAtMs,
         credential: null,
         tool: { name: args.name, error: end.error },
+        ...(runToken !== undefined ? { runToken } : {}),
       });
       return work;
     },
@@ -902,7 +882,7 @@ export function reportCredentialRejections(
 
 /** Report a rejection like the MITM does on a 401 (forced refresh); fire-and-forget. */
 function reportRejectedCredential(
-  spec: IntegrationSpawnSpec,
+  spec: SidecarIntegrationSpec,
   opts: BundleFetchOptions,
   credentialRevision: string | undefined,
 ): void {
@@ -922,69 +902,6 @@ function reportRejectedCredential(
         error: err instanceof Error ? err.message : String(err),
       }),
   );
-}
-
-/**
- * Refuse a spec this sidecar does not serve, for that integration alone: it runs local MCP
- * servers and nothing else. The platform serves a remote server, a serverless (`none`)
- * integration and every `api_call` itself (`apps/api/src/services/run-loop/tool-sources/`), and
- * starts a sandbox with its local specs only, `apiCalls` stripped (`run-loop/sandbox-session.ts`);
- * a connect login is local by construction (`connect/connect-run-launcher.ts`).
- */
-function assertServedSpec(spec: IntegrationSpawnSpec): void {
-  if (spec.sourceKind !== "local") {
-    throw new Error(
-      `integration ${spec.integrationId}: a "${spec.sourceKind}" source is served by the platform, never by the sidecar, which runs local MCP servers only`,
-    );
-  }
-  if (!spec.manifest.server) {
-    throw new Error(
-      `integration ${spec.integrationId}: the local spec has no manifest.server to spawn`,
-    );
-  }
-  if (spec.apiCalls !== undefined) {
-    throw new Error(
-      `integration ${spec.integrationId}: the spec carries apiCalls; api_call is served by the platform, never by the sidecar`,
-    );
-  }
-}
-
-/**
- * Actionable reason string for a declared integration that ended registration
- * with zero callable tools. Branches on the selection form rather than always
- * blaming the agent's `tools` key: under the wildcard the author already
- * selected everything, so an empty surface is integration-side.
- */
-function zeroToolReason(spec: IntegrationSpawnSpec): string {
-  const key = `integrations_configuration["${spec.integrationId}"].tools`;
-  if (spec.toolAllowlist === undefined) {
-    return `0 tools registered under tools: "*" — nothing callable. The agent selected every upstream tool, so ${key} is not the problem: integration ${spec.integrationId} advertised no tool, or its manifest's hidden_tools suppressed all of them.`;
-  }
-  return `0 tools registered — nothing callable. Check ${key} (it must list at least one tool this integration advertises).`;
-}
-
-/**
- * Boot contract: a declared integration that exposes no callable tool did not
- * launch as declared, so it fails the run.
- *
- * The contract behind `INTEGRATIONS_TO_SPAWN_JSON` is "declared ⇒ callable" —
- * the agent's prompt was written against that surface.
- *
- * Throwing routes the spec through the per-spec catch in
- * {@link bootIntegrations}, which records it in `failed[]` — the SAME abort
- * path a spawn/connect failure takes. No second failure mechanism.
- *
- * `unavailable` is the exception: a surface emptied because each selected tool is unavailable
- * (any {@link UnavailableTool} reason) is a degraded run, reported as such, not a misconfigured
- * one — the run goes on without this integration's tools.
- */
-export function assertIntegrationExposesTools(
-  spec: IntegrationSpawnSpec,
-  toolCount: number,
-  unavailable: readonly UnavailableTool[] = [],
-): void {
-  if (toolCount > 0 || unavailable.length > 0) return;
-  throw new Error(zeroToolReason(spec));
 }
 
 /**
@@ -1010,7 +927,7 @@ type PreparedConnection = {
  * adapter selection (no adapter → nothing can spawn): that rethrows.
  */
 export async function bootIntegrations(
-  specs: IntegrationSpawnSpec[],
+  specs: SidecarIntegrationSpec[],
   bundleFetchOpts: BundleFetchOptions & {
     /** The run's call reporter: every upstream call of every connection is journaled there. */
     callReporter: CallReporter;
@@ -1023,12 +940,6 @@ export async function bootIntegrations(
     /** The instance's `PROXY_URL`, which a `network: "proxy"` runner's forward proxy chains to. */
     upstreamProxy?: UpstreamProxy | null;
   },
-  /**
-   * The run's token budget and blob store, which bound every runner's tool results. Built once
-   * per run by `server.ts`; its blob store also backs `/mcp`'s `resources/read` (`createApp`).
-   * Absent (tests): results pass unbounded.
-   */
-  outputBudget?: ToolOutputBudgetDeps,
   /** Called once the adapter is prepared, before any runner spawns. */
   onAdapterPrepared?: (adapter: IntegrationRuntimeAdapter) => void,
 ): Promise<BootIntegrationsResult> {
@@ -1041,7 +952,6 @@ export async function bootIntegrations(
   }
   const host = new McpHost({
     onLog: ({ source, level, data }) => logger[level]("integration host event", { source, data }),
-    ...(outputBudget ? { outputBudget } : {}),
     ...(bundleFetchOpts.givenNamespaces ? { givenNamespaces: true } : {}),
   });
   const { readiness } = bundleFetchOpts;
@@ -1051,7 +961,7 @@ export async function bootIntegrations(
   const mitmListeners: MitmListenerHandle[] = [];
   // One journal per connection (or none: an unauthenticated integration), over the run's reporter.
   const journalOf = (
-    spec: IntegrationSpawnSpec,
+    spec: SidecarIntegrationSpec,
     source: IntegrationCredentialsSource | null,
   ): CallJournal =>
     connectionCallJournal(bundleFetchOpts.callReporter, {
@@ -1152,7 +1062,7 @@ export async function bootIntegrations(
   // allocates namespaces and sibling tool names by arrival, so the order is
   // what keeps a run's tool names — and its report — identical from one boot
   // to the next, whichever connection happened to answer first.
-  const prepareConnection = async (spec: IntegrationSpawnSpec): Promise<PreparedConnection> => {
+  const prepareConnection = async (spec: SidecarIntegrationSpec): Promise<PreparedConnection> => {
     const prepareStart = performance.now();
     // Bounded tail of the runner's stderr, folded into the failure
     // report below so the real cause (an OAuth 405, a crashed module, …)
@@ -1164,7 +1074,6 @@ export async function bootIntegrations(
       prepareMs: performance.now() - prepareStart,
     });
     try {
-      assertServedSpec(spec);
       // Absent for an unauthenticated integration (AFPS §7.2): no source, nothing injected.
       const connection = spec.connection;
       // ─── ONE shared credentials source per bound connection ───
@@ -1240,7 +1149,15 @@ export async function bootIntegrations(
     const elapsedMs = () => Math.round(prep.prepareMs + performance.now() - registerStart);
     try {
       if (!prep.ok) throw prep.error;
-      const { wrapped: runnerClient, mitmSource, diagnosticId, spawnMs, connectMs } = prep.started;
+      const {
+        wrapped: runnerClient,
+        mitmSource,
+        turns,
+        diagnosticId,
+        spawnMs,
+        connectMs,
+      } = prep.started;
+      const served = turns ? turns.through(runnerClient) : runnerClient;
       const {
         allocatedNs,
         toolCount: added,
@@ -1248,20 +1165,13 @@ export async function bootIntegrations(
       } = await registerLocalIntegration(
         host,
         spec,
-        // The login itself (below) keeps the unwrapped client: it passes no arguments.
+        // The login itself (below) keeps the unwrapped client: a renewal runs within the turn of
+        // the call that found the session dead.
         spec.connectLogin
-          ? refuseLoginPlaceholders(runnerClient, Object.keys(spec.connectLogin.inputs))
-          : runnerClient,
-        {
-          allowedTools: spec.toolAllowlist,
-          // R8a — propagate `hidden_tools` so the host filters them out at
-          // runtime, regardless of whether install-time validation removed them.
-          hiddenTools: spec.hiddenTools,
-          blockedTools: spec.blockedTools,
-          approvedToolFingerprints: spec.approvedToolFingerprints,
-        },
+          ? refuseLoginPlaceholders(served, Object.keys(spec.connectLogin.inputs))
+          : served,
       );
-      const { unavailable, listed: localListed } = registration;
+      const { refused, listed: localListed } = registration;
 
       // ─── P2 — connect.tool `runAt: "run-start"` session acquisition ───
       // Only the login secret was stored at dashboard connect; mint the
@@ -1277,20 +1187,13 @@ export async function bootIntegrations(
         await runConnectLoginHook(spec, runnerClient, mitmSource, allocatedNs);
       }
 
-      assertIntegrationExposesTools(spec, added, unavailable);
-      readiness?.ready(
-        index,
-        allocatedNs,
-        host.exposedTools(allocatedNs),
-        localListed,
-        unavailable,
-      );
+      readiness?.ready(index, allocatedNs, host.exposedTools(allocatedNs), localListed, refused);
       spawned.push({
         integrationId: spec.integrationId,
         namespace: allocatedNs,
         ...connectionLabelOf(spec),
         toolCount: added,
-        ...(unavailable.length > 0 ? { unavailableTools: unavailable } : {}),
+        ...(refused.length > 0 ? { unavailableTools: refused } : {}),
       });
       logger.info("integration registered", {
         integrationId: spec.integrationId,
@@ -1414,14 +1317,13 @@ export async function bootIntegrations(
  * `GET /connect/result` only.
  */
 export async function runConnectOnce(
-  spec: IntegrationSpawnSpec,
+  spec: SidecarIntegrationSpec,
   bundleFetchOpts: BundleFetchOptions,
 ): Promise<CredentialBundle> {
   const cl = spec.connectLogin;
   if (!cl) {
     throw new Error("runConnectOnce: spec has no connectLogin block");
   }
-  assertServedSpec(spec);
 
   const runId = bundleFetchOpts.runId ?? `nosrunid-${randomUUID().slice(0, 8)}`;
 
@@ -1462,9 +1364,7 @@ export async function runConnectOnce(
       ),
     });
 
-    // Same spawn→connect→register pipeline the agent-run path uses, but
-    // `allowedTools: []` (connect-run never serves an agent) and always with a
-    // MITM.
+    // The agent-run path's pipeline, always with a MITM; the host's tools are never served.
     const { wrapped } = await startLocalIntegration({
       // connect-run never reaches an agent — the integration spawns only
       // long enough to mint a session, so workspace exposure is a
@@ -1488,9 +1388,7 @@ export async function runConnectOnce(
       clients,
       mitmListeners,
     });
-    const { allocatedNs } = await registerLocalIntegration(host, spec, wrapped, {
-      allowedTools: [],
-    });
+    const { allocatedNs } = await registerLocalIntegration(host, spec, wrapped);
 
     // Run the login tool ONCE and capture the bundle. The secret in
     // `cl.inputs` is substituted proxy-side by the MITM source.

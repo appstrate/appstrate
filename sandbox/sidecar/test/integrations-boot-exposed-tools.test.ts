@@ -2,15 +2,12 @@
 
 /**
  * What a booted integration exposes, and what its readiness report (`GET /integrations`) names
- * as unavailable: the space policy (`blockedTools`, `approvedToolFingerprints`) reaches
- * `host.register`, a runner listing past the sidecar's bounds fails, and the report keeps within
- * the bounds the platform reads it with. Driven through `bootIntegrations` against a runner served
+ * as unavailable: every tool the host can serve is reported, a runner listing past the sidecar's
+ * bounds fails, and the report keeps within the bounds the platform reads it with. Driven through `bootIntegrations` against a runner served
  * in-process, or a stdio server on the hermetic process adapter.
  */
 
 import { describe, expect, it } from "bun:test";
-import * as path from "node:path";
-import { readFileSync } from "node:fs";
 import { zipArtifact } from "@appstrate/core/zip";
 import {
   OBSERVED_TOOLS_MAX_BYTES,
@@ -131,7 +128,6 @@ for await (const line of console) {
         server: { type: "bun", entry_point: "./server.ts" },
       },
       spawnEnv: {},
-      toolAllowlist: ["t0"],
     } as unknown as IntegrationSpawnSpec;
     const runnerExec = await installPassthroughRunnerExec();
     try {
@@ -150,83 +146,20 @@ for await (const line of console) {
   });
 });
 
-describe("bootIntegrations — the space policy reaches the host", () => {
-  it("leaves a blocked tool and an unapproved undeclared tool out of an integration", async () => {
-    const spec = {
-      ...inProcessSpec,
-      toolAllowlist: ["echo", "blocked", "secret"],
-      blockedTools: ["blocked"],
-      approvedToolFingerprints: { secret: ["not-the-fingerprint"] },
-    } as unknown as IntegrationSpawnSpec;
-    const { toolNames, entry } = await bootWith(
-      spec,
-      serveBundle(RUNNER_BUNDLE),
-      [],
-      registerInProcessRunnerAdapter([tool("echo"), tool("blocked"), tool("secret")]),
-    );
-    expect(toolNames.filter((name) => name.startsWith("policy__"))).toEqual(["policy__echo"]);
-    expect(entry.unavailable_tools).toEqual(
-      expect.arrayContaining([
-        { name: "blocked", reason: "blocked_in_space" },
-        { name: "secret", reason: "definition_not_approved" },
-      ]),
-    );
+describe("bootIntegrations — every listed tool is reported", () => {
+  const bootTools = (tools: AppstrateToolDefinition[]) =>
+    bootWith(inProcessSpec, serveBundle(RUNNER_BUNDLE), [], registerInProcessRunnerAdapter(tools));
+
+  it("each run's selection being the platform's to apply", async () => {
+    const { toolNames, entry } = await bootTools([tool("echo"), tool("secret")]);
+    expect(toolNames).toEqual(["policy__echo", "policy__secret"]);
+    expect(entry.unavailable_tools).toBeUndefined();
   });
 
-  it("keeps the run going, degraded, when the space withholds every selected tool", async () => {
-    const spec = {
-      ...inProcessSpec,
-      toolAllowlist: ["blocked", "secret"],
-      blockedTools: ["blocked"],
-      approvedToolFingerprints: { secret: ["not-the-fingerprint"] },
-    } as unknown as IntegrationSpawnSpec;
-    const { toolNames, spawned, failed } = await bootWith(
-      spec,
-      serveBundle(RUNNER_BUNDLE),
-      [],
-      registerInProcessRunnerAdapter([tool("blocked"), tool("secret")]),
-    );
-    expect(toolNames.filter((name) => name.startsWith("policy__"))).toEqual([]);
+  it("a runner advertising none is ready with none", async () => {
+    const { entry, failed } = await bootTools([]);
+    expect(entry).toMatchObject({ state: "ready", tools: [] });
     expect(failed).toEqual([]);
-    expect(spawned[0]).toMatchObject({
-      toolCount: 0,
-      unavailableTools: expect.arrayContaining([
-        { name: "blocked", reason: "blocked_in_space" },
-        { name: "secret", reason: "definition_not_approved" },
-      ]),
-    });
-  });
-
-  it("leaves a blocked tool out of a local integration and reports it without tools", async () => {
-    const fixtureDir = path.join(import.meta.dir, "fixtures/bun-toolkit");
-    const bundle = zipArtifact({
-      "manifest.json": new Uint8Array(readFileSync(path.join(fixtureDir, "manifest.json"))),
-      "server.ts": new Uint8Array(readFileSync(path.join(fixtureDir, "server.ts"))),
-    });
-    const serve = serveBundle(bundle);
-    const spec = {
-      integrationId: "@appstrate/bun-toolkit",
-      namespace: "buntoolkit",
-      connection: { id: "conn-a", label: "work", accountId: null },
-      sourceKind: "local",
-      manifest: {
-        name: "@appstrate/bun-toolkit",
-        version: "1.0.0",
-        server: { type: "bun", entry_point: "./server.ts" },
-      },
-      spawnEnv: {},
-      toolAllowlist: ["uuid", "hash"],
-      blockedTools: ["hash"],
-    } as unknown as IntegrationSpawnSpec;
-    const runnerExec = await installPassthroughRunnerExec();
-    try {
-      const { toolNames, entry } = await bootWith(spec, serve);
-      expect(toolNames).toContain("buntoolkit__uuid");
-      expect(toolNames).not.toContain("buntoolkit__hash");
-      expect(entry.unavailable_tools).toEqual([{ name: "hash", reason: "blocked_in_space" }]);
-    } finally {
-      await runnerExec.restore();
-    }
   });
 });
 
@@ -255,12 +188,7 @@ for await (const line of console) {
 }
 `;
 
-  async function bootListing(
-    tools: string,
-    names: readonly string[],
-    paged = false,
-    call: string[] = [],
-  ) {
+  async function bootListing(tools: string, paged = false, call: string[] = []) {
     const bundle = zipArtifact({
       "manifest.json": new TextEncoder().encode(
         JSON.stringify({ name: "@vendor/wide", version: "1.0.0", type: "integration" }),
@@ -279,7 +207,6 @@ for await (const line of console) {
         server: { type: "bun", entry_point: "./server.ts" },
       },
       spawnEnv: {},
-      toolAllowlist: [...names],
     } as unknown as IntegrationSpawnSpec;
     const runnerExec = await installPassthroughRunnerExec();
     try {
@@ -303,7 +230,6 @@ for await (const line of console) {
     const names = Array.from({ length: 600 }, (_, i) => `t${i}`);
     const { entry, results } = await bootListing(
       `Array.from({ length: 600 }, (_, i) => ({ name: "t" + i, inputSchema: { type: "object" } }))`,
-      names,
       false,
       ["wide__t0", "wide__t499"],
     );
@@ -319,11 +245,18 @@ for await (const line of console) {
     expect(withinBound(entry)).toBe(true);
   });
 
+  it("reports a tool under the name its server lists, which the exposed name sanitises", async () => {
+    const { entry } = await bootListing(
+      `[{ name: "del\\u200bete", inputSchema: { type: "object" } }]`,
+    );
+    expect(entry.tools!.map((t) => [t.descriptor.name, t.listed_name])).toEqual([
+      ["wide__del_ete", "del\u200bete"],
+    ]);
+  });
+
   it("a server listing 5 tools of 400 KiB: those that fit are reported and callable, the rest named", async () => {
-    const names = Array.from({ length: 5 }, (_, i) => `big${i}`);
     const { entry, results } = await bootListing(
       `Array.from({ length: 5 }, (_, i) => ({ name: "big" + i, inputSchema: { type: "object" }, icons: [{ src: "data:image/png;base64," + "A".repeat(400 * 1024) }] }))`,
-      names,
       true,
       ["wide__big0", "wide__big1"],
     );
@@ -341,7 +274,6 @@ for await (const line of console) {
     const started = Date.now();
     const { entry, failed } = await bootListing(
       `[{ name: "huge", inputSchema: { type: "object" }, icons: [{ src: "data:image/png;base64," + "A".repeat(2 * 1024 * 1024) }] }]`,
-      ["huge"],
     );
     expect(entry.state).toBe("failed");
     expect(entry.error).toContain("message cap");

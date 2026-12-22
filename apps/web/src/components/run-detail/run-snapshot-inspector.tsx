@@ -38,6 +38,7 @@ import { OverviewCardAction } from "../overview-card-action";
 import type { TranscriptFilter } from "@appstrate/ui/transcript/rows";
 import { RunDuration } from "../run-duration";
 import { DetailSectionCard } from "../detail-section-card";
+import { RunChildrenCard } from "./run-children-card";
 import { HealthAction, HealthCard, HealthCardItem } from "../health-card";
 import { useUrlModal } from "../../hooks/use-url-modal";
 import type { RunModelFallback } from "../../lib/run-model-fallback";
@@ -56,6 +57,7 @@ export function RunSnapshotInspector({
   run,
   turns,
   journalCounts,
+  launchedRuns,
   structuredOutput,
   journalLoading,
   memoryChangeCount,
@@ -69,6 +71,8 @@ export function RunSnapshotInspector({
   turns: RunTurnRow[];
   /** The Journal's lines, counted by kind (`transcriptCounts`). */
   journalCounts: Record<TranscriptFilter, number>;
+  /** The runs its transcript says it launched; `null` when the transcript could not be read. */
+  launchedRuns: number | null;
   structuredOutput: Record<string, unknown> | null;
   /** The transcript is still being read: what is counted from it is not known yet. */
   journalLoading: boolean;
@@ -132,7 +136,7 @@ export function RunSnapshotInspector({
           title: t("run.overview.cancelled"),
           tone: "neutral",
           // The run keeps no name for who stopped it: the platform's reason and the time do.
-          itemTitle: run.error ? runErrorText(run, t) : t("run.cancelledByUser"),
+          itemTitle: runErrorText(run, t),
           description: run.completed_at ? formatDateField(run.completed_at, "datetime") : undefined,
           actions: null,
         }
@@ -155,7 +159,9 @@ export function RunSnapshotInspector({
           </div>
         )}
         <RunWarnings run={run} modelFallback={modelFallback} />
-        <div className="grid items-start gap-8 xl:grid-cols-[minmax(0,2fr)_minmax(20rem,1fr)]">
+        {/* The launched runs arrive after the page: last at every width, they move nothing. From `xl`
+            they close the left column, the right one spanning both rows. */}
+        <div className="grid items-start gap-8 xl:grid-cols-[minmax(0,2fr)_minmax(20rem,1fr)] xl:grid-rows-[auto_1fr] xl:gap-y-0">
           <div className="grid min-w-0 content-start gap-6 lg:grid-cols-2">
             <DetailSectionCard
               title={t("run.infoExecution")}
@@ -274,7 +280,7 @@ export function RunSnapshotInspector({
             </DetailSectionCard>
           </div>
 
-          <div className="grid min-w-0 content-start gap-6">
+          <div className="grid min-w-0 content-start gap-6 xl:row-span-2">
             <DetailSectionCard
               title={t("run.infoUsage")}
               icon={ChartNoAxesCombined}
@@ -419,6 +425,8 @@ export function RunSnapshotInspector({
               </DetailSectionCard>
             )}
           </div>
+
+          <RunChildrenCard run={run} launched={launchedRuns} className="xl:mt-6" />
         </div>
       </div>
 

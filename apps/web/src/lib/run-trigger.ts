@@ -2,10 +2,14 @@
 
 import type { EnrichedRun } from "@appstrate/shared-types";
 
-export type RunTriggerType = "cli" | "schedule" | "api" | "endUser" | "manual";
+export type RunTriggerType = "parent" | "cli" | "schedule" | "api" | "endUser" | "manual";
 
-/** What launched a run, from what the run row records; a run recording nothing is manual. */
+/**
+ * What launched a run, from what the run row records; a run recording nothing is manual. A child
+ * also records its parent's actor and API key, and keeps its root once its parent is deleted.
+ */
 export function getRunTriggerType(run: EnrichedRun): RunTriggerType {
+  if (run.origin_run_id || run.root_run_id) return "parent";
   if (run.scheduleId) return "schedule";
   if (run.runner_kind === "cli") return "cli";
   if (run.apiKeyId || run.api_key_name) return "api";

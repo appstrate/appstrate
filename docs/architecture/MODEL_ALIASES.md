@@ -149,8 +149,11 @@ door computes it once per request and passes it down.
 - an API key, a third-party OAuth token, an end user or an OIDC end-user token: nobody;
 - a schedule: nobody, whoever wrote it or is its actor, so it is served by an
   organization connection or refused;
-- a run: the payer its launch door computed, recorded as `runs.payer_user_id` at
-  launch. It is the one fact every later door compares against: a run's personal
+- a child run (`start_run`): the payer its parent was launched with, whatever model
+  the parent runs on (`HostedRunTreeScope.payerUserId`);
+- a run's own model calls: `runs.payer_user_id`, the payer its launch door computed,
+  recorded at launch only when that member's own connection serves the run and NULL
+  otherwise. It is the one fact every later door compares against: a run's personal
   connection requires its owner to match it, on the LLM proxy and on the run's
   OAuth token door alike. An organization connection has no owner to match: the OAuth door
   serves an organization subscription to any run of the organization pinned to it
@@ -571,13 +574,12 @@ An aliased run's loop is the platform process itself (§ The run path). What it
 holds of the backing — the dialect its Pi model is built with, the real model id
 the LLM proxy swaps in — stays in that process. What leaves it toward the run:
 
-| what                             | where                                                                                                         | effect                                           |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
-| the alias id                     | `runs.model_id` (`run-pipeline.ts`), the model the loop names                                                 | the public alias the caller already chose        |
-| the response body the loop reads | the LLM proxy's answer, `model` rewritten to the alias                                                        | the same residuals as Threat A items (2) and (3) |
-| context window / output limit    | a sandbox's sidecar (`sidecarLaunchSpec`, `run-loop/sandbox-session.ts`), which sizes large results from them | the backing's exact numbers — narrows it         |
+| what                             | where                                                         | effect                                           |
+| -------------------------------- | ------------------------------------------------------------- | ------------------------------------------------ |
+| the alias id                     | `runs.model_id` (`run-pipeline.ts`), the model the loop names | the public alias the caller already chose        |
+| the response body the loop reads | the LLM proxy's answer, `model` rewritten to the alias        | the same residuals as Threat A items (2) and (3) |
 
-A sandbox's launch spec carries no model id, provider, dialect or credential.
+A sandbox's launch spec carries nothing of the model: no id, provider, dialect, limit or credential.
 Agent-written code runs in a runner the sidecar starts, and reaches the model
 only through what the model writes.
 

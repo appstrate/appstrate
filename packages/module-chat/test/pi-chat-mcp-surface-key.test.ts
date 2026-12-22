@@ -169,7 +169,7 @@ describe("platform MCP surface key purity", () => {
     const [first, ...rest] = await Promise.all(callers.map((c) => handshake(c, grant)));
     // Not a vacuous comparison: the surface carries real content.
     expect(first!.instructions).toContain("## Operation index");
-    expect(first!.tools).toContain("run_and_wait");
+    expect(first!.tools).toContain("start_run");
     for (const other of rest) {
       expect(other.key).toBe(first!.key);
       expect(other.instructions).toBe(first!.instructions);

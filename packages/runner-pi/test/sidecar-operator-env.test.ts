@@ -35,61 +35,37 @@ describe("pickOperatorSidecarEnv", () => {
   }
 
   it("returns an empty record when no keys are set", () => {
-    withEnv(
-      { SIDECAR_INLINE_TOOL_OUTPUT_TOKENS: undefined, SIDECAR_MAX_MCP_ENVELOPE_BYTES: undefined },
-      () => {
-        expect(pickOperatorSidecarEnv()).toEqual({});
-      },
-    );
+    withEnv({ LOG_LEVEL: undefined, SIDECAR_MAX_MCP_ENVELOPE_BYTES: undefined }, () => {
+      expect(pickOperatorSidecarEnv()).toEqual({});
+    });
   });
 
   it("forwards all set keys by default", () => {
-    withEnv(
-      { SIDECAR_INLINE_TOOL_OUTPUT_TOKENS: "8000", SIDECAR_MAX_MCP_ENVELOPE_BYTES: "33554432" },
-      () => {
-        expect(pickOperatorSidecarEnv()).toEqual({
-          SIDECAR_INLINE_TOOL_OUTPUT_TOKENS: "8000",
-          SIDECAR_MAX_MCP_ENVELOPE_BYTES: "33554432",
-        });
-      },
-    );
+    withEnv({ LOG_LEVEL: "debug", SIDECAR_MAX_MCP_ENVELOPE_BYTES: "33554432" }, () => {
+      expect(pickOperatorSidecarEnv()).toEqual({
+        LOG_LEVEL: "debug",
+        SIDECAR_MAX_MCP_ENVELOPE_BYTES: "33554432",
+      });
+    });
   });
 
   it("omits empty-string values (would crash sidecar boot)", () => {
-    withEnv(
-      { SIDECAR_INLINE_TOOL_OUTPUT_TOKENS: "", SIDECAR_MAX_MCP_ENVELOPE_BYTES: "33554432" },
-      () => {
-        const out = pickOperatorSidecarEnv();
-        expect(out.SIDECAR_INLINE_TOOL_OUTPUT_TOKENS).toBeUndefined();
-        expect(out.SIDECAR_MAX_MCP_ENVELOPE_BYTES).toBe("33554432");
-      },
-    );
+    withEnv({ LOG_LEVEL: "", SIDECAR_MAX_MCP_ENVELOPE_BYTES: "33554432" }, () => {
+      const out = pickOperatorSidecarEnv();
+      expect(out.LOG_LEVEL).toBeUndefined();
+      expect(out.SIDECAR_MAX_MCP_ENVELOPE_BYTES).toBe("33554432");
+    });
   });
 
-  // The sidecar parses these with `readPositiveIntEnv`, which THROWS at module
+  // The sidecar parses these with `readPositiveByteEnv`, which THROWS at module
   // scope on the boot path — so forwarding a stale `=0` or `=100_000` would kill
   // the sidecar and fail every run.
   it("omits malformed numeric values instead of crashing the sidecar at boot", () => {
     for (const bad of ["0", "-1", "100_000", "200k", "8000.5", "NaN", "1e3x"]) {
-      withEnv({ SIDECAR_RUN_TOOL_OUTPUT_BUDGET_TOKENS: bad }, () => {
-        expect(pickOperatorSidecarEnv().SIDECAR_RUN_TOOL_OUTPUT_BUDGET_TOKENS).toBeUndefined();
+      withEnv({ SIDECAR_MAX_MCP_ENVELOPE_BYTES: bad }, () => {
+        expect(pickOperatorSidecarEnv().SIDECAR_MAX_MCP_ENVELOPE_BYTES).toBeUndefined();
       });
     }
-  });
-
-  it("still forwards well-formed numeric values", () => {
-    withEnv(
-      {
-        SIDECAR_RUN_TOOL_OUTPUT_BUDGET_TOKENS: "100000",
-        SIDECAR_INLINE_TOOL_OUTPUT_TOKENS: "8000",
-      },
-      () => {
-        expect(pickOperatorSidecarEnv()).toEqual({
-          SIDECAR_RUN_TOOL_OUTPUT_BUDGET_TOKENS: "100000",
-          SIDECAR_INLINE_TOOL_OUTPUT_TOKENS: "8000",
-        });
-      },
-    );
   });
 
   // The gate must be no stricter than the sidecar's own parse, or it would
@@ -97,8 +73,8 @@ describe("pickOperatorSidecarEnv", () => {
   // padded input is valid on BOTH sides — asserted here because the two live
   // in different processes and nothing else pins them together.
   it("forwards padded numerics, matching the sidecar's own Number() parse", () => {
-    withEnv({ SIDECAR_INLINE_TOOL_OUTPUT_TOKENS: " 4000 " }, () => {
-      expect(pickOperatorSidecarEnv().SIDECAR_INLINE_TOOL_OUTPUT_TOKENS).toBe(" 4000 ");
+    withEnv({ SIDECAR_MAX_MCP_ENVELOPE_BYTES: " 4000 " }, () => {
+      expect(pickOperatorSidecarEnv().SIDECAR_MAX_MCP_ENVELOPE_BYTES).toBe(" 4000 ");
     });
   });
 
@@ -122,19 +98,14 @@ describe("pickOperatorSidecarEnv", () => {
       "RUNNER_IMAGE_NODE",
       "RUNNER_IMAGE_PYTHON",
       "RUNNER_IMAGE_UV",
-      "SIDECAR_INLINE_TOOL_OUTPUT_TOKENS",
       "SIDECAR_MAX_MCP_ENVELOPE_BYTES",
-      "SIDECAR_RUN_TOOL_OUTPUT_BUDGET_TOKENS",
     ]);
   });
 
   it("respects the keys argument to filter what is returned", () => {
-    withEnv(
-      { SIDECAR_INLINE_TOOL_OUTPUT_TOKENS: "8000", SIDECAR_MAX_MCP_ENVELOPE_BYTES: "33554432" },
-      () => {
-        const out = pickOperatorSidecarEnv(["SIDECAR_INLINE_TOOL_OUTPUT_TOKENS"]);
-        expect(out).toEqual({ SIDECAR_INLINE_TOOL_OUTPUT_TOKENS: "8000" });
-      },
-    );
+    withEnv({ LOG_LEVEL: "debug", SIDECAR_MAX_MCP_ENVELOPE_BYTES: "33554432" }, () => {
+      const out = pickOperatorSidecarEnv(["LOG_LEVEL"]);
+      expect(out).toEqual({ LOG_LEVEL: "debug" });
+    });
   });
 });
