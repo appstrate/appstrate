@@ -48,6 +48,7 @@ describe("run-events helpers", () => {
       completed_at: "2026-06-30T00:00:42Z",
       duration: 42_000,
       agent_scope: "@inline",
+      agent_name: "Weekly digest",
       cost: 0,
       tool_call_count: 14,
       root_run_id: null,
@@ -57,6 +58,7 @@ describe("run-events helpers", () => {
       id: "run_1",
       status: "success",
       packageId: "@inline/run",
+      agentName: "Weekly digest",
       startedAt: "2026-06-30T00:00:00Z",
       duration: 42_000,
       toolCalls: 14,
@@ -68,6 +70,7 @@ describe("run-events helpers", () => {
     const bare = { id: "run_3", status: "success", tool_call_count: null, sub_runs: null };
     expect(runFactsOf(parseRunResource(bare))).toEqual({
       status: "success",
+      name: null,
       duration: null,
       toolCalls: null,
       subRuns: null,

@@ -75,6 +75,7 @@ const shape = (blocks: TranscriptBlock[]) =>
 
 const facts = (status: RunFacts["status"]): RunFacts => ({
   status,
+  name: null,
   duration: null,
   toolCalls: null,
   subRuns: null,

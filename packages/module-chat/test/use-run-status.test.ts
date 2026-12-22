@@ -423,18 +423,26 @@ describe("what a run's line says of it, kept up to date", () => {
   }
 
   it("reads the row again once the run ended: the frame does not carry its counts", async () => {
-    let row: object = { id: RUN, status: "running", tool_call_count: 2, sub_runs: null };
+    let row: object = {
+      id: RUN,
+      status: "running",
+      agent_name: "Digest",
+      tool_call_count: 2,
+      sub_runs: null,
+    };
     const { transport, calls, stream } = fakeTransport({ [ROW]: () => row });
     const line = mountLine(transport);
     await wait(1);
     expect(reads(calls)).toBe(1);
-    expect(line.facts()).toMatchObject({ status: "running", toolCalls: 2 });
+    expect(line.facts()).toMatchObject({ status: "running", name: "Digest", toolCalls: 2 });
     row = { id: RUN, status: "success", duration: 72_000, tool_call_count: 14, sub_runs: null };
     stream.update({ id: RUN, status: "success", duration: 72_000 });
     await wait(1);
     expect(reads(calls)).toBe(2);
     expect(line.facts()).toEqual({
       status: "success",
+      // A frame carries no name: what the read said stays.
+      name: "Digest",
       duration: 72_000,
       toolCalls: 14,
       subRuns: null,
@@ -487,13 +495,16 @@ describe("what a run's line says of it, kept up to date", () => {
   });
 
   it("reads the runs below an open run in one read of its tree, page after page, refreshed with it", async () => {
-    const fields = "fields=id%2Cstatus%2Cduration%2Ctool_call_count%2Csub_runs";
+    const fields = "fields=id%2Cstatus%2Cagent_name%2Cduration%2Ctool_call_count%2Csub_runs";
     const first = `/api/runs?root_run_id=${RUN}&limit=100&${fields}`;
     const next = `${first}&startingAfter=run_a`;
     let status = "running";
     const { transport, calls, stream } = fakeTransport({
       [ROW]: () => ({ id: RUN, status: "running", sub_runs: { total: 2, active: 1, failed: 0 } }),
-      [first]: () => ({ data: [{ id: "run_a", status, tool_call_count: 4 }], hasMore: true }),
+      [first]: () => ({
+        data: [{ id: "run_a", status, agent_name: "Web search", tool_call_count: 4 }],
+        hasMore: true,
+      }),
       [next]: () => ({ data: [{ id: "run_b", status: "success", duration: 9 }], hasMore: false }),
     });
     let below: ReturnType<typeof useRunsBelow> | undefined;
@@ -525,7 +536,11 @@ describe("what a run's line says of it, kept up to date", () => {
     render(true);
     await wait(1);
     expect(calls).toEqual([ROW, first, next]);
-    expect(below?.get("run_a")).toMatchObject({ status: "running", toolCalls: 4 });
+    expect(below?.get("run_a")).toMatchObject({
+      status: "running",
+      name: "Web search",
+      toolCalls: 4,
+    });
     expect(below?.get("run_b")).toMatchObject({ status: "success", duration: 9 });
     status = "failed";
     stream.update({ id: "run_a", status: "failed", rootRunId: RUN });

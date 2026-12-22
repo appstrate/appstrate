@@ -38,7 +38,7 @@ import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript"
 import { useCopyToClipboard } from "@appstrate/ui/use-copy-to-clipboard";
 import { useActionCalls } from "../../hooks/use-integration-usage";
 import { useUrlModal } from "../../hooks/use-url-modal";
-import { useRunChildrenFacts } from "../../hooks/use-run-children";
+import { useLaunchedRunFacts } from "../../hooks/use-run-in-tree";
 import { useNestedRunHost, useTranscriptWords } from "../../hooks/use-run-transcript";
 import { useFillHeight } from "../../hooks/use-fill-height";
 import { triggerBlobDownload } from "../../lib/blob-download";
@@ -50,7 +50,6 @@ import {
   transcriptExport,
   transcriptIsWhole,
 } from "../../lib/run-journal";
-import { launchedRunCount } from "../../lib/run-transcript-facts";
 import { CallDetail } from "../call-detail";
 import { DetailSheet } from "../detail-sheet";
 import { ListToolbar, type FilterSpec } from "../list-toolbar";
@@ -71,13 +70,12 @@ export function RunTranscriptScope({
   entries,
   children,
 }: {
-  run: { id: string; spaceId: string };
+  run: EnrichedRun;
   entries: readonly PublicTranscriptEntry[];
   children: ReactNode;
 }) {
   const words = useTranscriptWords();
-  const launched = useMemo(() => launchedRunCount(entries), [entries]);
-  const host = useNestedRunHost(run.spaceId, useRunChildrenFacts(run.id, launched));
+  const host = useNestedRunHost(run.spaceId, useLaunchedRunFacts(run, entries));
   return (
     <TranscriptTextContext value={words}>
       <NestedRunHostContext value={host}>

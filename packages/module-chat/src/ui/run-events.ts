@@ -50,12 +50,13 @@ export function runOutcomeText(
 
 /**
  * What a run's line reads of the run: from the host's `run_update` frames, and from the resource,
- * which alone carries the counts (`undefined`: not said; `null`: none, or not recorded).
+ * which alone carries the name and the counts (`undefined`: not said; `null`: none, or not recorded).
  */
 export interface RunUpdate {
   id: string;
   status: RunStatus;
   packageId?: string | null | undefined;
+  agentName?: string | null | undefined;
   error?: string | null | undefined;
   startedAt?: string | null | undefined;
   duration?: number | null | undefined;
@@ -72,6 +73,7 @@ const runResourceSchema = z
     id: z.string(),
     status: z.enum(runStatusValues),
     packageId: z.string().nullable().optional(),
+    agent_name: z.string().nullable().optional(),
     error: z.string().nullable().optional(),
     started_at: z.string().nullable().optional(),
     duration: z.number().nullable().optional(),
@@ -81,8 +83,9 @@ const runResourceSchema = z
       .nullable()
       .optional(),
   })
-  .transform(({ started_at, tool_call_count, sub_runs, ...rest }): RunUpdate => ({
+  .transform(({ agent_name, started_at, tool_call_count, sub_runs, ...rest }): RunUpdate => ({
     ...rest,
+    agentName: agent_name,
     startedAt: started_at,
     toolCalls: tool_call_count,
     subRuns: sub_runs,
@@ -101,9 +104,16 @@ export function parseRunPage(body: unknown): z.infer<typeof runPageSchema> {
 }
 
 /** What the shared renderer says of a run, off what is read of it. */
-export function runFactsOf({ status, duration, toolCalls, subRuns }: RunUpdate): RunFacts {
+export function runFactsOf({
+  status,
+  agentName,
+  duration,
+  toolCalls,
+  subRuns,
+}: RunUpdate): RunFacts {
   return {
     status,
+    name: agentName ?? null,
     duration: duration ?? null,
     toolCalls: toolCalls ?? null,
     subRuns: subRuns ?? null,

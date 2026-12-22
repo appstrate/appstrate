@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { queryOptions, useQueries, useQuery } from "@tanstack/react-query";
+import { queryOptions, useQueries, useQuery, type UseQueryResult } from "@tanstack/react-query";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { client } from "../api/client";
-import { runTreeKey } from "../lib/query-keys";
+import { runTreeKeys } from "../lib/query-keys";
+import { buildRunTree, unfoldedRows } from "../lib/run-tree";
 import { useCurrentOrgId } from "./use-scope";
 
 /** The route's largest page. */
 const PAGE_SIZE = 100;
 
-/** What the screens draw of a sub-run; the rest (its input, its result) stays off the wire. */
-const RUN_TREE_FIELDS = [
+/** What the screens draw of a run a run launched; the rest (its input, its result) stays off the wire. */
+export const RUN_TREE_FIELDS = [
   "id",
   "origin_run_id",
+  "origin_run",
   "root_run_id",
   "packageId",
   "spaceId",
@@ -39,7 +41,7 @@ export function runTreeQuery(orgId: string | null, rootId: string) {
   const path = { orgId: orgId ?? "" };
   const query = { root_run_id: rootId, limit: PAGE_SIZE, fields: RUN_TREE_FIELDS.join(",") };
   return queryOptions({
-    queryKey: runTreeKey({ params: { path, query } }),
+    queryKey: runTreeKeys.of(orgId, rootId),
     queryFn: async ({ signal }) => {
       const rows: TreeRun[] = [];
       for (;;) {
@@ -70,4 +72,34 @@ export function useRunTrees(rootIds: readonly string[]) {
   return useQueries({
     queries: rootIds.map((rootId) => ({ ...runTreeQuery(orgId, rootId), enabled: !!orgId })),
   });
+}
+
+/** What a screen shows under a run: its rows, or what stands for them. */
+export interface RunsBelow {
+  rows: { run: TreeRun; level: number }[];
+  /** Rows to hold while the tree loads. */
+  loading: number;
+  failure?: { error: unknown; retry: () => void };
+}
+
+/** A tree is read at once whatever its size: a few rows stand for it. */
+const MAX_LOADING_ROWS = 3;
+
+/** What `tree` (`undefined`: not asked for) puts under the run `topId`; `expected`: how many runs. */
+export function runsBelow(
+  tree: Pick<UseQueryResult<TreeRun[]>, "data" | "isError" | "error" | "refetch"> | undefined,
+  topId: string,
+  { expected, isUnfolded }: { expected: number; isUnfolded: (runId: string) => boolean },
+): RunsBelow {
+  if (tree?.data) {
+    return { rows: unfoldedRows(buildRunTree(tree.data, topId), isUnfolded), loading: 0 };
+  }
+  if (tree?.isError) {
+    return {
+      rows: [],
+      loading: 0,
+      failure: { error: tree.error, retry: () => void tree.refetch() },
+    };
+  }
+  return { rows: [], loading: tree ? Math.min(expected, MAX_LOADING_ROWS) : 0 };
 }

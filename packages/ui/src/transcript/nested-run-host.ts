@@ -9,6 +9,8 @@ import type { RunTranscriptPageReader } from "./run-transcript.ts";
 /** What a run's row says of it: its line reads the same whichever transcript it is in. */
 export interface RunFacts {
   status: RunStatus;
+  /** Its agent's name; `null` when its row has none: the call's arguments name it. */
+  name: string | null;
   /** In ms; `null` until it is known. */
   duration: number | null;
   /** The tools it called; `null` when they were not counted. */

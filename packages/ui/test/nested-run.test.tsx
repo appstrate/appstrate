@@ -42,6 +42,7 @@ const TEXT = { t, locale: "en" };
 
 const facts = (over: Partial<RunFacts> = {}): RunFacts => ({
   status: "success",
+  name: null,
   duration: null,
   toolCalls: null,
   subRuns: null,
@@ -467,6 +468,17 @@ describe("NestedRunBlock", () => {
     expect(html).toContain('data-run-id="run_1"');
     // Nothing is read while folded.
     expect(html).not.toContain("transcript.run.loading");
+  });
+
+  it("is named by its row once the host has it, its button too, by its arguments until then", () => {
+    const named = facts({ name: "Weekly digest" });
+    const html = render(block(launched("success"), false, { known: named }));
+    const button = /<button[^>]*>(.*?)<\/button>/s.exec(html)?.[1] ?? "";
+    expect(button).toContain("Weekly digest");
+    expect(html).not.toContain(">@acme/digest<");
+    expect(render(block(launched("success"), false, { known: facts() }))).toContain(
+      ">@acme/digest<",
+    );
   });
 
   it("does not call a launch « en cours » once nothing says it goes", () => {

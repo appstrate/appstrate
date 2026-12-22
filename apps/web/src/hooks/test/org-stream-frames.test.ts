@@ -10,7 +10,7 @@ import { describe, it, expect } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import type { EnrichedRun, RunUpdateEvent } from "@appstrate/shared-types";
 import { broadRunKeys, handleSSEMessage } from "../use-global-run-sync.ts";
-import { ACROSS_SPACES, runKeys, scheduleKeys } from "../../lib/query-keys.ts";
+import { ACROSS_SPACES, runKeys, runTreeKeys, scheduleKeys } from "../../lib/query-keys.ts";
 import { followRunUpdates } from "../../lib/run-updates.ts";
 
 const ORG = "org_1";
@@ -83,7 +83,7 @@ describe("handleSSEMessage", () => {
 
     handleSSEMessage(qc, broad, ORG, frame({}));
 
-    expect(scheduled).toEqual([...broadRunKeys(ORG, "spc_b")]);
+    expect(scheduled).toEqual([...broadRunKeys(ORG, "spc_b"), runTreeKeys.of(ORG, "run_1")]);
     const keys = scheduled.map((key) => JSON.stringify(key));
     expect(keys).toContain(JSON.stringify(["paginated-runs", ORG, "spc_b"]));
     expect(keys).toContain(JSON.stringify(["paginated-runs", ORG, ACROSS_SPACES]));

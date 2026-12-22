@@ -6,7 +6,13 @@ import { describe, expect, it } from "bun:test";
 import type { SubRunsSummary } from "@appstrate/shared-types";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { render } from "../../test/render.tsx";
-import { COST_UNAVAILABLE, describeRunCost, totalRunCost, type CostedRun } from "../run-cost.ts";
+import {
+  COST_UNAVAILABLE,
+  describeRunCost,
+  summarizeSubRuns,
+  totalRunCost,
+  type CostedRun,
+} from "../run-cost.ts";
 import { RunTotalCost } from "../run-total-cost.tsx";
 
 await i18nReady;
@@ -69,6 +75,63 @@ describe("totalRunCost", () => {
   it("reads a row that carries no sub-run field", () => {
     const { sub_runs: _absent, ...bare } = run();
     expect(totalRunCost(bare as CostedRun).cost).toBe(0.5);
+  });
+});
+
+describe("summarizeSubRuns", () => {
+  type Row = Parameters<typeof summarizeSubRuns>[0][number];
+  const row = (over: Partial<Row> = {}): Row => ({
+    status: "success",
+    cost: 0.25,
+    cost_pricing_status: "priced",
+    tool_call_count: 3,
+    ...over,
+  });
+
+  it("adds up the runs of a tree as the server does", () => {
+    expect(
+      summarizeSubRuns([
+        row(),
+        row({ status: "failed", cost: 0.5, tool_call_count: 1 }),
+        row({ status: "timeout", cost: null }),
+        row({ status: "running", cost: 1 }),
+        row({ status: "pending", cost: null, cost_pricing_status: null }),
+      ]),
+    ).toEqual({
+      total: 5,
+      active: 2,
+      failed: 2,
+      cost: 1.75,
+      cost_pricing_status: "priced",
+      tool_call_count: 13,
+    });
+  });
+
+  it("knows no cost when no run has one, a zero being one", () => {
+    expect(summarizeSubRuns([row({ cost: null })])?.cost).toBeNull();
+    expect(summarizeSubRuns([row({ cost: null }), row({ cost: 0 })])?.cost).toBe(0);
+  });
+
+  it("is priced as the worst of them, and counts no tool calls once one run has none recorded", () => {
+    const worst = summarizeSubRuns([
+      row({ cost_pricing_status: "partial" }),
+      row({ cost_pricing_status: "unpriced", tool_call_count: null }),
+      row(),
+    ]);
+    expect(worst).toMatchObject({ cost_pricing_status: "unpriced", tool_call_count: null });
+  });
+
+  it("is nothing without a run", () => {
+    expect(summarizeSubRuns([])).toBeNull();
+  });
+
+  it("makes a total with the run's own live cost, whatever its row said of its sub-runs", () => {
+    const live = run({ status: "running", cost: 0.1, sub_runs: below({ total: 1, cost: 9 }) });
+    expect(totalRunCost({ ...live, sub_runs: summarizeSubRuns([row(), row()]) })).toEqual({
+      cost: 0.6,
+      pricingStatus: "priced",
+      inFlight: true,
+    });
   });
 });
 

@@ -100,11 +100,14 @@ export const paginatedRunsKeys = {
 };
 
 /**
- * A run tree's rows, every page in one entry: a run event reaches it by the route's
- * `[method, path]` prefix, the marker keeps it apart from a single page of the same route.
+ * A run tree's rows, every page in one entry named by the tree's root: a run event refreshes the
+ * tree it belongs to, not every tree on screen as the route's `[method, path]` prefix would.
  */
-export const runTreeKey = <const I>(init: I) =>
-  ["get", "/api/orgs/{orgId}/runs", "tree", init] as const;
+export const runTreeKeys = {
+  /** Prefix: every tree of the organization. */
+  inOrg: (orgId: Id) => ["run-tree", orgId] as const,
+  of: (orgId: Id, rootId: string) => ["run-tree", orgId, rootId] as const,
+};
 
 /** Package caches; `path` is the plural route segment (`"agents"`, `"skills"`, …), NOT the singular type. */
 export const packageKeys = {

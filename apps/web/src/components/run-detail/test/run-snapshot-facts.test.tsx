@@ -30,7 +30,8 @@ function overview(
       run={run}
       turns={turns}
       journalCounts={{ messages: 0, tools: 0, steps: 0, warnings: 0, errors: 0 }}
-      launchedRuns={0}
+      below={null}
+      mcpLaunches={0}
       structuredOutput={null}
       journalLoading={false}
       memoryChangeCount={0}

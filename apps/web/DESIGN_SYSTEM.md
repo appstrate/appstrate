@@ -436,10 +436,18 @@ only the open tab's panel.
    `HealthIssueBadge`), with a link to where it is fixed or read. A cancelled run
    is a neutral one (« Run annulé »: who stopped it as the platform records it,
    and when), never a fact among the Exécution facts.
-   A card known only after the page is drawn (« Runs lancés », read off the transcript) comes
-   last at every width, so its arrival moves nothing: it closes the left column from `xl`, the
-   page below. The page skeleton holds no place for it; once the transcript is read, it shows
-   one row per recorded launch while its list loads.
+   A card known only after the page is drawn (« Arbre d’exécution », which a run without sub-runs
+   lacks) comes last at every width, so its arrival moves nothing: it closes the left column from
+   `xl`, the page below. The page skeleton holds no place for it.
+   **« Arbre d’exécution »** (`components/run-detail/run-tree-card.tsx`): a `DataTable` of the run,
+   then every run below it, unfolded and indented by level, on one timeline (one axis for every
+   row, from the run's start to the last end; a red bar for a failure or a timeout), each with its
+   OWN cost; the head counts the runs and gives the total, « à ce stade » while one goes. The bar is
+   `aria-hidden`: status, level and duration are text. It scrolls in a height of its own. The runs
+   launched through MCP stand under a heading of their own, out of the count and the total.
+   A sub-run's trail is the runs above it, root first, instead of its agent; a phone's header
+   keeps the last segment alone, so « Lancé par » stands beside the title there. One read of the tree
+   (`hooks/use-run-in-tree.ts`) serves the card, the total cost, the trail and the Journal's lines.
    **A run served by another model than the one chosen** is told after the launch, never as
    a band (the run starts anyway): a `warning` `HealthCard` « Modèle remplacé » on the run's
    overview (the chosen model, the one that served, a link to the agent's model setting),
@@ -1267,8 +1275,12 @@ package's link, a read skill's chip. A run a call launched or names is drawn as 
 step of an activity, by the same component in the chat and the Journal at any depth
 (`NestedRunBlock`, `@appstrate/ui/transcript/nested-run`; the chat's slot is `chat-run.tsx`): an
 activity-like header (the agent's name, shimmering while the run goes, its glyph, a chevron, the
-run page's link), then what it is at (« en cours », its outcome, « · N étapes » once read). Folded
-by default; unfolded, it reads the run's transcript from then on and draws it with
+run page's link), then one sentence on what it is at (`runSummary`, `run-call.ts`): « Terminé ·
+1 min 12 s · 14 outils · 3 sous-agents (1 échec) », « En cours · 2 sous-agents » in flight. The run's
+row says it (`RunFacts`, given by the host), its agent's name included; the call and the transcript
+stand in for what no row tells. The runs one message launched stand in one frame under a header of
+their own (`RunsTogether`, `runs-together.tsx`: how many went together, how many are over, how many
+failed); a lone run has no frame. Folded by default; unfolded, it reads the run's transcript from then on and draws it with
 `TranscriptBlocks`, in the flow of the transcript holding it (it scrolls with it: no height cap,
 no scroll of its own). It reads « en cours » only while something says it goes (the host follows
 it, its call is still running, the transcript around it runs) and its own transcript has not

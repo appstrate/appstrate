@@ -55,7 +55,7 @@ export function OpenRunScope({ runId, children }: { runId: string; children: Rea
 
 /** What a host says of a run besides what its call says. */
 export interface NestedRunSlot {
-  /** Its name (the agent's title). Default: what the call's arguments name. */
+  /** Its name (the agent's title). Default: its row's, else what the call's arguments name. */
   title?: React.ReactNode;
   /** The reader may not read the run: nothing will report on it, and nothing opens. */
   unreadable?: boolean;
@@ -169,7 +169,8 @@ export function NestedRunBlock({
   const blocks = React.useMemo(() => transcriptBlocks(items, { fold: true }), [items]);
   const read = reading.status === "ready" || items.length > 0;
 
-  const title = slot?.title ?? runCallLabel(item.arguments) ?? t("run.fallbackLabel");
+  const title =
+    slot?.title ?? facts?.name ?? runCallLabel(item.arguments) ?? t("run.fallbackLabel");
   const summary = launchFailed
     ? t("run.launchFailed")
     : unreadable

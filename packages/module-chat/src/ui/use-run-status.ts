@@ -87,6 +87,7 @@ function laterRun(held: RunUpdate | undefined, next: RunUpdate): RunUpdate {
     id: next.id,
     status: next.status,
     packageId: next.packageId ?? held?.packageId,
+    agentName: next.agentName ?? held?.agentName,
     startedAt: next.startedAt ?? held?.startedAt,
     duration: next.duration ?? held?.duration,
     error: next.error ?? held?.error,
@@ -209,7 +210,9 @@ export function useRunFacts(calls: readonly RunCall[]): ReadonlyMap<string, RunF
 
 /** The route's largest page. */
 const TREE_PAGE_SIZE = 100;
-const TREE_FIELDS = ["id", "status", "duration", "tool_call_count", "sub_runs"].join(",");
+const TREE_FIELDS = ["id", "status", "agent_name", "duration", "tool_call_count", "sub_runs"].join(
+  ",",
+);
 
 /**
  * What is known of the runs below run `runId`, at every depth, by id: one read of its tree, all

@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** The one read of a run tree: every page of the org route, in an entry a run event refreshes. */
+/** The one read of a run tree: every page of the org route, in an entry its own runs' events refresh. */
 
-import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { QueryClient } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, jest, spyOn } from "bun:test";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
 const { client } = await import("../../api/client.ts");
-const { broadRunKeys } = await import("../use-global-run-sync.ts");
+const { createBroadInvalidator, handleSSEMessage, trackStreamGaps } =
+  await import("../use-global-run-sync.ts");
 const { runTreeQuery, useRunTree, useRunTrees } = await import("../use-run-tree.ts");
 const { makeRun } = await import("../../test/run-fixture.ts");
 const { memberSpaceClient, renderInSpace } = await import("../../test/space-context.ts");
@@ -56,13 +57,86 @@ describe("a run tree's read", () => {
     expect(renderInSpace(<Probe />, { spanning: false, queryClient })).toBe("a true idle");
   });
 
-  it("is stale after a run event of any space, as the lists are", async () => {
-    const queryClient = new QueryClient();
-    const { queryKey } = runTreeQuery("org_1", "run_root");
-    queryClient.setQueryData(queryKey, []);
-    for (const key of broadRunKeys("org_1", "spc_a")) {
-      await queryClient.invalidateQueries({ queryKey: key });
+  describe("shown while runs move", () => {
+    const frame = (id: string, rootRunId: string | null) =>
+      JSON.stringify({
+        operation: "UPDATE",
+        id,
+        packageId: "@acme/agent",
+        status: "running",
+        userId: null,
+        endUserId: null,
+        orgId: "org_1",
+        spaceId: "spc_b",
+        scheduleId: null,
+        rootRunId,
+        error: null,
+        modelError: null,
+        startedAt: null,
+        completedAt: null,
+        duration: null,
+      });
+
+    /** Two trees and a conversation's list on screen; `reads` counts what each asked for. */
+    async function shown() {
+      jest.useFakeTimers();
+      const queryClient = new QueryClient();
+      const reads = { root: 0, other: 0, list: 0 };
+      const show = (name: keyof typeof reads, queryKey: readonly unknown[]) =>
+        new QueryObserver(queryClient, {
+          queryKey,
+          queryFn: () => ++reads[name],
+          staleTime: Infinity,
+        }).subscribe(() => {});
+      show("root", runTreeQuery("org_1", "run_root").queryKey);
+      show("other", runTreeQuery("org_1", "run_other").queryKey);
+      show("list", ["get", "/api/orgs/{orgId}/runs", { params: {} }]);
+      const settle = async (ms: number) => {
+        jest.advanceTimersByTime(ms);
+        for (let tick = 0; tick < 20; tick += 1) await Promise.resolve();
+      };
+      await settle(1);
+      const broad = createBroadInvalidator(() => queryClient);
+      return {
+        reads,
+        queryClient,
+        settle,
+        send: (raw: string) => handleSSEMessage(queryClient, broad, "org_1", raw),
+      };
     }
-    expect(queryClient.getQueryState(queryKey)?.isInvalidated).toBe(true);
+    afterEach(() => jest.useRealTimers());
+
+    it("is not read again for another run's frames, which the lists follow", async () => {
+      const { reads, send, settle } = await shown();
+      for (let second = 0; second < 15; second += 1) {
+        send(frame("run_new", null));
+        await settle(1000);
+      }
+      expect(reads.root).toBe(1);
+      expect(reads.other).toBe(1);
+      expect(reads.list).toBeGreaterThan(5);
+    });
+
+    it("is read once per window for a burst of its own runs' frames, its root's included", async () => {
+      const { reads, send, settle } = await shown();
+      for (const id of ["run_a", "run_b", "run_c"]) send(frame(id, "run_root"));
+      send(frame("run_root", null));
+      await settle(1900);
+      expect(reads.root).toBe(1);
+      await settle(200);
+      expect(reads).toMatchObject({ root: 2, other: 1 });
+      send(frame("run_root", null));
+      await settle(2100);
+      expect(reads).toMatchObject({ root: 3, other: 1 });
+    });
+
+    it("is read again after a gap, whichever tree the lost frames were of", async () => {
+      const { reads, queryClient, settle } = await shown();
+      const stream = trackStreamGaps(() => queryClient, "org_1", "scope");
+      stream.missed();
+      stream.connected(20_000);
+      await settle(1);
+      expect(reads).toEqual({ root: 2, other: 2, list: 2 });
+    });
   });
 });

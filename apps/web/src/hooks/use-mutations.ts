@@ -22,6 +22,7 @@ import {
   agentsKeys,
   runKeys,
   paginatedRunsKeys,
+  runTreeKeys,
   invalidateLibraries,
   invalidatePackageFiles,
   invalidatePackageCaches,
@@ -38,7 +39,7 @@ import {
   type RunLaunch,
 } from "../lib/run-launch";
 import { useLaunchWarningsToast } from "./use-launch-warnings-toast";
-import { useAllSpaces, useCurrentSpaceId, useStudioPath } from "./use-scope";
+import { useAllSpaces, useCurrentOrgId, useCurrentSpaceId, useStudioPath } from "./use-scope";
 
 // The positional families of `lib/query-keys.ts`: use-global-run-sync.ts writes run events into
 // ["run"] alone, and invalidates the others by prefix, as these mutations do.
@@ -292,6 +293,7 @@ export function useImportFromGithub() {
 /** Cancels a run, in `spaceId` when it is not the working space's (a conversation's run). */
 export function useCancelRun() {
   const qc = useQueryClient();
+  const orgId = useCurrentOrgId();
   return useMutation({
     mutationFn: async (run: { id: string; spaceId?: string }) => {
       const { data } = await client.POST("/api/runs/{id}/cancel", {
@@ -303,6 +305,7 @@ export function useCancelRun() {
       qc.invalidateQueries({ queryKey: runKeys.all });
       qc.invalidateQueries({ queryKey: paginatedRunsKeys.all });
       void invalidatePaths(qc, ["/api/orgs/{orgId}/runs"]);
+      qc.invalidateQueries({ queryKey: runTreeKeys.inOrg(orgId) });
     },
   });
 }

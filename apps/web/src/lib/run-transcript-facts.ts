@@ -5,7 +5,8 @@
  * structured output it recorded, the runs it launched. Pure.
  */
 
-import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+import { runLaunchedStepDataSchema, type PublicTranscriptEntry } from "@appstrate/core/transcript";
+import { platformToolName } from "@appstrate/core/integration";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 
 /**
@@ -63,7 +64,33 @@ export function transcriptOutput(
   return null;
 }
 
-/** How many runs the run launched: the platform records each launch as it creates the run. */
-export function launchedRunCount(entries: readonly PublicTranscriptEntry[]): number {
-  return entries.filter((entry) => entry.kind === "step" && entry.type === "run_launched").length;
+const NATIVE_LAUNCH = platformToolName("start_run");
+
+/** The runs a run launched, counted by where they went. */
+export interface RunLaunches {
+  /** Below it in its tree. */
+  subRuns: number;
+  /** Roots of trees of their own. */
+  mcpRuns: number;
+}
+
+/**
+ * What the run launched, off the platform's record of each launch: the platform's own `start_run`
+ * puts a run below it, the Appstrate MCP server's tools do not.
+ */
+export function runLaunches(entries: readonly PublicTranscriptEntry[]): RunLaunches {
+  const nativeCalls = new Set<string>();
+  const launchedBy: string[] = [];
+  for (const entry of entries) {
+    if (entry.kind === "message") {
+      for (const part of entry.parts) {
+        if (part.type === "tool_call" && part.name === NATIVE_LAUNCH) nativeCalls.add(part.id);
+      }
+    } else if (entry.type === "run_launched") {
+      const launch = runLaunchedStepDataSchema.safeParse(entry.data);
+      if (launch.success) launchedBy.push(launch.data.tool_call_id);
+    }
+  }
+  const subRuns = launchedBy.filter((callId) => nativeCalls.has(callId)).length;
+  return { subRuns, mcpRuns: launchedBy.length - subRuns };
 }

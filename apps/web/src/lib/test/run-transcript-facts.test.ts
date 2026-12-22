@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "bun:test";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
-import { launchedRunCount, runTurnRows, transcriptOutput } from "../run-transcript-facts";
+import { runLaunches, runTurnRows, transcriptOutput } from "../run-transcript-facts";
 
 describe("runTurnRows", () => {
   it("is one row per assistant message with usage, its context the prompt the provider saw", () => {
@@ -103,24 +103,53 @@ describe("transcriptOutput", () => {
   });
 });
 
-describe("launchedRunCount", () => {
-  const step = (id: string, type: "run_launched" | "child_run_ended"): PublicTranscriptEntry => ({
-    id,
+describe("runLaunches", () => {
+  const launch = (tool_call_id: string, runId: string): PublicTranscriptEntry => ({
+    id: `launch-${runId}`,
     turn_id: "trn_1",
     kind: "step",
-    type,
+    type: "run_launched",
     level: "info",
-    data: {},
+    data: { tool_call_id, runId, spaceId: "spc_a", packageId: "@acme/reporter" },
+  });
+  const call = (id: string, name: string): PublicTranscriptEntry => ({
+    id: `call-${id}`,
+    turn_id: "trn_1",
+    kind: "message",
+    role: "assistant",
+    parts: [{ type: "tool_call", id, name, arguments: {} }],
   });
 
-  it("counts the launches the platform recorded, not the ends told to the run", () => {
-    expect(launchedRunCount([])).toBe(0);
+  it("tells the sub-runs the platform's own tool launched from the runs an MCP tool did", () => {
     expect(
-      launchedRunCount([
-        step("1", "run_launched"),
-        step("2", "child_run_ended"),
-        step("3", "run_launched"),
+      runLaunches([
+        call("c1", "appstrate_platform__start_run"),
+        launch("c1", "run_sub"),
+        call("c2", "appstrate__start_run"),
+        launch("c2", "run_mcp"),
+        call("c3", "start_run"),
+        launch("c3", "run_inline"),
       ]),
-    ).toBe(2);
+    ).toEqual({ subRuns: 1, mcpRuns: 2 });
+  });
+
+  it("counts a launch whose call is not in the transcript with the MCP ones, which are asked for", () => {
+    expect(runLaunches([launch("gone", "run_x")])).toEqual({ subRuns: 0, mcpRuns: 1 });
+  });
+
+  it("counts neither a call that launched nothing nor the ends told to the run", () => {
+    const ended: PublicTranscriptEntry = {
+      id: "end",
+      turn_id: "trn_1",
+      kind: "step",
+      type: "child_run_ended",
+      level: "info",
+      data: {},
+    };
+    expect(runLaunches([])).toEqual({ subRuns: 0, mcpRuns: 0 });
+    expect(runLaunches([call("c1", "appstrate_platform__start_run"), ended])).toEqual({
+      subRuns: 0,
+      mcpRuns: 0,
+    });
   });
 });

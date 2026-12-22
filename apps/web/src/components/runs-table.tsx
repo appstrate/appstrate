@@ -3,15 +3,14 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { EnrichedRun } from "@appstrate/shared-types";
-import { Button } from "@appstrate/ui/components/button";
 import { DataTable, type DataColumn, type RowBelow } from "./data-table";
 import type { RunTableRow } from "./run-columns";
 import { RunIdentitySkeleton } from "./loading-skeletons";
+import { RunsReadError } from "./runs-read-error";
 import { UnfoldLead } from "./unfold-lead";
 import type { NamedRun } from "../hooks/use-run-agent-name";
 import { useRunPageLink } from "../hooks/use-run-page-href";
 import type { RunUnfolding } from "../hooks/use-unfolded-runs";
-import { errorMessage } from "../lib/mutation-error";
 import { shownRunNumber } from "../lib/run-title";
 import { describeSubRuns } from "../lib/sub-runs";
 
@@ -42,7 +41,7 @@ export function RunsTable({
   /** Pinned above the first row (e.g. a scheduled next run). */
   banner?: ReactNode;
 }) {
-  const { t } = useTranslation(["agents", "common"]);
+  const { t } = useTranslation("agents");
   const runHref = useRunPageLink();
 
   const rows = runs.flatMap((run): RunTableRow[] => [
@@ -64,16 +63,7 @@ export function RunsTable({
     if (!failure) return undefined;
     return {
       tone: "muted",
-      message: (
-        <div role="alert" className="flex flex-wrap items-center gap-x-3 text-sm">
-          <span>
-            {t("runs.subRunsError")} {errorMessage(failure.error)}
-          </span>
-          <Button variant="link" size="sm" className="h-8 px-0" onClick={failure.retry}>
-            {t("common:btn.retry")}
-          </Button>
-        </div>
-      ),
+      message: <RunsReadError message={t("runs.subRunsError")} {...failure} />,
     };
   };
 

@@ -4,6 +4,18 @@ import type { CSSProperties } from "react";
 import { ChevronRight } from "lucide-react";
 import { cn } from "@appstrate/ui/cn";
 
+/** The indentation of a row `level` runs below the first one. */
+export function LevelIndent({ level }: { level: number }) {
+  if (level === 0) return null;
+  return (
+    <span
+      aria-hidden
+      style={{ "--level": level } as CSSProperties}
+      className="w-[calc(min(var(--level),3)*0.75rem)] @lg/table:w-[calc(var(--level)*1.875rem)]"
+    />
+  );
+}
+
 /** The room before a row's identity: its level's indentation, then the button that unfolds it. */
 export function UnfoldLead({
   level,
@@ -14,13 +26,7 @@ export function UnfoldLead({
 }) {
   return (
     <>
-      {level > 0 && (
-        <span
-          aria-hidden
-          style={{ "--level": level } as CSSProperties}
-          className="w-[calc(min(var(--level),3)*0.75rem)] @lg/table:w-[calc(var(--level)*1.875rem)]"
-        />
-      )}
+      <LevelIndent level={level} />
       {unfold ? (
         <button
           type="button"

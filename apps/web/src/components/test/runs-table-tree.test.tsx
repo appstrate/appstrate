@@ -8,6 +8,7 @@ import type { EnrichedRun, SubRunsSummary } from "@appstrate/shared-types";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { runTreeQuery, type TreeRun } from "../../hooks/use-run-tree.ts";
 import { useUnfoldedRuns } from "../../hooks/use-unfolded-runs.ts";
+import { runTreeKeys } from "../../lib/query-keys.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 import { makeRun } from "../../test/run-fixture.ts";
 import { memberSpaceClient, renderInSpace, testSpace, TEST_ORG } from "../../test/space-context.ts";
@@ -92,9 +93,7 @@ function table({
     buttons: [
       ...html.matchAll(/<button[^>]*aria-expanded="(true|false)"[^>]*aria-label="([^"]*)"/g),
     ].map(([, open, label]) => `${label}: ${open}`),
-    reads: queryClient
-      .getQueryCache()
-      .findAll({ queryKey: ["get", "/api/orgs/{orgId}/runs", "tree"] }).length,
+    reads: queryClient.getQueryCache().findAll({ queryKey: runTreeKeys.inOrg(TEST_ORG.id) }).length,
   };
 }
 

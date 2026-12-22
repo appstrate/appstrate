@@ -6,6 +6,7 @@
  * ALWAYS returns a name (it feeds the row's accessible label); a surface drops the column instead.
  */
 
+import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import type { EnrichedRun } from "@appstrate/shared-types";
@@ -34,7 +35,8 @@ export function resolveRunAgentName(run: NamedRun, naming: RunAgentNaming): stri
 
 /**
  * `spanning`: the runs are every space's, named from the agents of every space (`useAgents`).
- * `enabled: false` reads no agents (a surface not shown): runs fall back to their stamped names.
+ * `enabled: false` reads no agents (a surface not shown): runs fall back to their stamped names,
+ * unless another surface read them.
  */
 export function useRunAgentName({
   spanning = false,
@@ -43,10 +45,10 @@ export function useRunAgentName({
   const { t } = useTranslation(["agents"]);
   const { data: agents } = useAgents({ spanning, enabled });
 
-  const byPackageId = new Map<string, string>();
-  if (agents) {
-    for (const agent of agents) byPackageId.set(agent.id, agent.display_name ?? agent.id);
-  }
+  const byPackageId = useMemo(
+    () => new Map((agents ?? []).map((agent) => [agent.id, agent.display_name ?? agent.id])),
+    [agents],
+  );
 
-  return (run) => resolveRunAgentName(run, { byPackageId, t });
+  return useCallback((run) => resolveRunAgentName(run, { byPackageId, t }), [byPackageId, t]);
 }

@@ -20,8 +20,9 @@
  * rate, so the amount shown is a floor and says so.
  */
 
-import { ACTIVE_RUN_STATUSES, type EnrichedRun, type RunWireDto } from "@appstrate/shared-types";
+import { type EnrichedRun, type RunWireDto, type SubRunsSummary } from "@appstrate/shared-types";
 import i18n from "../i18n";
+import { isInFlight } from "../lib/run-timeline";
 
 /**
  * Pricing provenance as carried by the run DTO / the `run_metric` SSE frame.
@@ -100,6 +101,30 @@ export type CostedRun = Pick<EnrichedRun, "status" | "cost" | "cost_pricing_stat
 /** Worst first, as the ledger aggregates them. */
 const WORST_PRICING = ["unpriced", "partial", "priced"] as const satisfies RunPricingStatus[];
 
+const worstPricing = (statuses: readonly (RunPricingStatus | null | undefined)[]) =>
+  WORST_PRICING.find((status) => statuses.includes(status)) ?? null;
+
+/**
+ * The runs of a tree added up, by the rules of a row's own `sub_runs`, which is read with the row
+ * and does not follow them: `totalRunCost` and the pill then read the same whichever says it.
+ */
+export function summarizeSubRuns(
+  runs: readonly Pick<EnrichedRun, "status" | "cost" | "cost_pricing_status" | "tool_call_count">[],
+): SubRunsSummary | null {
+  if (runs.length === 0) return null;
+  const costs = runs.flatMap(({ cost }) => cost ?? []);
+  const toolCalls = runs.map((run) => run.tool_call_count);
+  const sum = (values: readonly number[]) => values.reduce((total, value) => total + value, 0);
+  return {
+    total: runs.length,
+    active: runs.filter(isInFlight).length,
+    failed: runs.filter(({ status }) => status === "failed" || status === "timeout").length,
+    cost: costs.length > 0 ? sum(costs) : null,
+    cost_pricing_status: worstPricing(runs.map((run) => run.cost_pricing_status)),
+    tool_call_count: toolCalls.every((count) => count != null) ? sum(toolCalls) : null,
+  };
+}
+
 /**
  * A run's own cost plus its sub-runs', priced as the worst of the two. `cost` is null when neither
  * is known. `inFlight`: the run or one below it is not over, so the amount is only a floor.
@@ -111,12 +136,9 @@ export function totalRunCost(run: CostedRun): {
 } {
   const own = run.cost ?? null;
   const below = run.sub_runs?.cost ?? null;
-  const statuses = [run.cost_pricing_status, run.sub_runs?.cost_pricing_status];
   return {
     cost: own === null && below === null ? null : (own ?? 0) + (below ?? 0),
-    pricingStatus: WORST_PRICING.find((status) => statuses.includes(status)) ?? null,
-    inFlight:
-      (ACTIVE_RUN_STATUSES as ReadonlySet<string>).has(run.status) ||
-      (run.sub_runs?.active ?? 0) > 0,
+    pricingStatus: worstPricing([run.cost_pricing_status, run.sub_runs?.cost_pricing_status]),
+    inFlight: isInFlight(run) || (run.sub_runs?.active ?? 0) > 0,
   };
 }
