@@ -6,13 +6,15 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowUpRight, Users, Wrench } from "lucide-react";
 import { Progress } from "@appstrate/ui/components/progress";
+import { useCaller } from "../../hooks/use-caller";
 import type { IntegrationUsage } from "../../hooks/use-integration-usage";
 import { useSpansSpaces } from "../../hooks/use-spans-spaces";
 import { formatDuration } from "../../lib/format-duration";
 import { failureRate, formatNumber } from "../../lib/format-number";
-import { CALLER_LABELS, toolText } from "../../lib/integration-calls";
+import { toolText } from "../../lib/integration-calls";
 import { INTEGRATED_TABLE_SURFACE } from "../../lib/table-surface";
 import type { UsageView } from "../../lib/usage-view";
+import { CallerIdentity, CallerPlaceholder } from "../caller-identity";
 import { DataTable, type DataColumn } from "../data-table";
 import { DetailSectionCard } from "../detail-section-card";
 import { RelativeTime } from "../relative-time";
@@ -102,19 +104,16 @@ export function CallersCard({ usage, callsHref }: CardProps) {
   const spanning = useSpansSpaces();
   const spaceColumn = useSpaceColumn<Caller>(spanning);
   const rows = usage?.callers ?? [];
-  const nameOf = (row: Caller) =>
-    row.name ?? row.agent_package_id ?? t(CALLER_LABELS[row.origin], { count: row.calls });
+  const callerOf = useCaller();
+  const identityOf = (row: Caller) => callerOf({ ...row, agent_name: row.name }, row.calls);
   const columns: DataColumn<Caller>[] = [
     {
       id: "caller",
       header: t("integration.usage.column.caller"),
       width: 150,
       elastic: true,
-      cell: (row) => (
-        <CellText strong title={nameOf(row)}>
-          {nameOf(row)}
-        </CellText>
-      ),
+      cell: (row) => <CallerIdentity caller={identityOf(row)} strong />,
+      placeholder: <CallerPlaceholder />,
     },
     ...spaceColumn,
     ...useCountColumns(rows),
@@ -149,7 +148,7 @@ export function CallersCard({ usage, callsHref }: CardProps) {
             spaces: spanning ? [row.spaceId] : [],
           })
         }
-        rowLabel={nameOf}
+        rowLabel={(row) => identityOf(row).name}
         isLoading={!usage}
       />
     </TableCard>
