@@ -55,20 +55,22 @@ const CONFIG_PATH = "/config/config.json";
  *   - HOME, 0700: its working directory, nothing a runner reads.
  *   - TMPDIR, 0711: everything the sidecar creates through `tmpdir()`. A
  *     runner may traverse it but neither list nor create in it; what it
- *     reads there it reads in place by a path it was handed — its bundle,
- *     the run CA (roots the process adapter widens to 0755 on purpose) and,
- *     when a manifest path cannot be written, its `delivery.files`
- *     credential file, which the runner-exec wrapper gives to that runner's
- *     uid alone (0400). Every directory under it is the sidecar's, so no
- *     runner can swap a path between the write and that hand-over.
+ *     reads there it reads in place by a path it was handed — its bundle
+ *     and the run CA (roots the process adapter widens to 0755 on purpose).
+ *   - /run/secrets, 0711: where a manifest declares its `delivery.files`
+ *     credentials, in a `/run` only root can write. The runner-exec wrapper
+ *     gives each file to its runner's uid alone. The directory is the
+ *     sidecar's, so no runner can swap a path between the write and that
+ *     hand-over.
  */
 export const SIDECAR_DIRS = [
   { path: "/run/appstrate-sidecar/home", mode: 0o700 },
   { path: "/run/appstrate-sidecar/tmp", mode: 0o711 },
+  { path: "/run/secrets", mode: 0o711 },
 ] as const;
-const [SIDECAR_HOME, SIDECAR_TMPDIR] = SIDECAR_DIRS.map((dir) => dir.path);
+const [{ path: SIDECAR_HOME }, { path: SIDECAR_TMPDIR }] = SIDECAR_DIRS;
 
-/** Create the sidecar's directories, owned by its uid; the parent stays root's. */
+/** Create the sidecar's directories, owned by its uid; their parents stay root's. */
 function prepareSidecarDirs(): void {
   for (const { path, mode } of SIDECAR_DIRS) {
     mkdirSync(path, { recursive: true, mode });
@@ -209,10 +211,10 @@ export function sidecarLaunch(cfg: GuestConfig): {
       APPSTRATE_RUNNER_EXEC: RUNNER_EXEC_WRAPPER,
       APPSTRATE_RUNNER_UIDS: GUEST_RUNNER_UIDS,
       APPSTRATE_RUNNER_VENVS: RUNNER_VENVS,
-      HOME: SIDECAR_HOME as string,
-      TMPDIR: SIDECAR_TMPDIR as string,
+      HOME: SIDECAR_HOME,
+      TMPDIR: SIDECAR_TMPDIR,
     },
-    cwd: SIDECAR_HOME as string,
+    cwd: SIDECAR_HOME,
   };
 }
 

@@ -4,16 +4,14 @@
  * Process adapter — `delivery.files` materialisation (AFPS §7.6, CC-5).
  *
  * The process adapter shares the host filesystem with the integration
- * subprocess, so we try to write each manifest-declared file at its absolute
- * path. When that fails (no permission in dev / test sandbox), we fall back
- * to a per-run scratch dir under `os.tmpdir()` and surface the resolved path
- * via an `APPSTRATE_FILE_MOUNT_*` env var.
+ * subprocess, so each file is written at its manifest-declared absolute path,
+ * and a path that cannot be written refuses the spawn.
  *
  * Runs fully in-process — no Docker.
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
-import { mkdtemp, readFile, stat, rm } from "node:fs/promises";
+import { mkdtemp, readFile, stat, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -31,12 +29,11 @@ describe("materializeFileMountsOnHost (process adapter, CC-5)", () => {
     const certBody = "-----BEGIN CERTIFICATE-----\nABC\n-----END CERTIFICATE-----";
     const content_b64 = Buffer.from(certBody, "utf8").toString("base64");
 
-    const { createdPaths, envOverrides } = await materializeFileMountsOnHost("run-abc", {
+    const createdPaths = await materializeFileMountsOnHost({
       [targetPath]: { content_b64, mode: "0600" },
     });
 
     expect(createdPaths).toContain(targetPath);
-    expect(envOverrides).toEqual({});
 
     const onDisk = await readFile(targetPath, "utf8");
     expect(onDisk).toBe(certBody);
@@ -54,51 +51,27 @@ describe("materializeFileMountsOnHost (process adapter, CC-5)", () => {
     const mount = (body: string) => ({
       [targetPath]: { content_b64: Buffer.from(body).toString("base64"), mode: "0400" },
     });
-    await materializeFileMountsOnHost("run-twice", mount("first"));
-    const { createdPaths, envOverrides } = await materializeFileMountsOnHost(
-      "run-twice",
-      mount("second"),
-    );
+    await materializeFileMountsOnHost(mount("first"));
+    const createdPaths = await materializeFileMountsOnHost(mount("second"));
     expect(createdPaths).toEqual([targetPath]);
-    expect(envOverrides).toEqual({});
     expect(await readFile(targetPath, "utf8")).toBe("second");
     await rm(scratchRoot, { recursive: true, force: true });
   });
 
-  it("falls back to a scratch path + env override when the manifest path is not writable", async () => {
-    // `/run/creds/...` is not writable under normal user perms — exercises
-    // the catch-and-fallback branch.
-    const manifestPath = "/run/creds/test-fallback.pem";
-    const body = "fallback-body";
-    const content_b64 = Buffer.from(body, "utf8").toString("base64");
+  // The server reads the path its manifest declares: a file anywhere else is one it never finds.
+  it("refuses a declared path it cannot write, naming it and leaving no credential behind", async () => {
+    const written = join(scratchRoot, "creds", "client.pem");
+    const blocker = join(scratchRoot, "not-a-directory");
+    await writeFile(blocker, "");
+    const unwritable = join(blocker, "client.key");
+    const entry = { content_b64: Buffer.from("secret").toString("base64"), mode: "0400" };
 
-    const { createdPaths, envOverrides } = await materializeFileMountsOnHost("run-xyz", {
-      [manifestPath]: { content_b64, mode: "0400" },
-    });
+    await expect(
+      materializeFileMountsOnHost({ [written]: entry, [unwritable]: entry }),
+    ).rejects.toThrow(`delivery.files path "${unwritable}" cannot be written`);
 
-    // Either we wrote at the manifest path (running as root in CI, say) or we
-    // fell back. Both are valid; assert at least one of the two happened.
-    const fellBack = Object.keys(envOverrides).length > 0;
-    if (fellBack) {
-      expect(createdPaths.length).toBe(1);
-      const envKey = Object.keys(envOverrides)[0]!;
-      expect(envKey).toMatch(/^APPSTRATE_FILE_MOUNT_/);
-      const scratchPath = envOverrides[envKey]!;
-      expect(scratchPath).toContain("appstrate-mounts-run-xyz");
-      const onDisk = await readFile(scratchPath, "utf8");
-      expect(onDisk).toBe(body);
-      // Cleanup scratch fallback.
-      await rm(join(tmpdir(), "appstrate-mounts-run-xyz"), {
-        recursive: true,
-        force: true,
-      });
-    } else {
-      // Wrote at manifest path — verify and clean up.
-      expect(createdPaths).toContain(manifestPath);
-      const onDisk = await readFile(manifestPath, "utf8");
-      expect(onDisk).toBe(body);
-      await rm(manifestPath, { force: true });
-    }
+    expect(await stat(written).catch(() => null)).toBeNull();
+    await rm(scratchRoot, { recursive: true, force: true });
   });
 
   it("decodes base64 bytes losslessly for binary content", async () => {
@@ -108,7 +81,7 @@ describe("materializeFileMountsOnHost (process adapter, CC-5)", () => {
     for (let i = 0; i < 256; i++) bytes[i] = i;
     const content_b64 = Buffer.from(bytes).toString("base64");
 
-    const { createdPaths } = await materializeFileMountsOnHost("run-bin", {
+    const createdPaths = await materializeFileMountsOnHost({
       [targetPath]: { content_b64, mode: "0400" },
     });
     expect(createdPaths).toContain(targetPath);

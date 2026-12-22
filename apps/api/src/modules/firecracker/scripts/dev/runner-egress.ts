@@ -18,7 +18,8 @@
  * past its backlog (SYN cookies are off in the guest, and a socketless
  * SYN-ACK admits no loopback connection), and send no UDP over loopback but
  * DNS; find none of the sidecar's
- * temporary files in the shared /tmp, nor list the sidecar's own TMPDIR; and
+ * temporary files in the shared /tmp, nor list the sidecar's own TMPDIR; read
+ * its `delivery.files` credential at the declared path, and no sibling's; and
  * see no sidecar TCP listener beyond the known set. A refusal
  * is judged by its SHAPE: a listener's policy answers `403`, the transparent
  * plane and the MITM listener reset the TLS handshake, the guest firewall
@@ -184,13 +185,16 @@ interface RunnerEgress {
 
 const PROBE_PROGRAM = join(import.meta.dir, "runner-egress-probes", "runner.js");
 /** The sidecar's private TMPDIR (guest/supervisor.ts). */
-const SIDECAR_TMPDIR = SIDECAR_DIRS.find((dir) => dir.mode === 0o711)?.path ?? "";
+const SIDECAR_TMPDIR = SIDECAR_DIRS[1].path;
+/** r1's `delivery.files` credential (fake), declared where `@appstrate/ssh` declares its key. */
+const CREDENTIAL_FILE = "/run/secrets/smoke_key";
+const CREDENTIAL_BODY = "smoke-file-credential";
 
 /** A local integration running the probe program, bound to one connection as every run spec is. */
 function probeIntegration(
   id: RunnerId,
   extra: Pick<IntegrationSpawnSpec, "spawnEnv" | "egress"> &
-    Partial<Pick<IntegrationSpawnSpec, "workspaceMount" | "httpDelivery">>,
+    Partial<Pick<IntegrationSpawnSpec, "workspaceMount" | "httpDelivery" | "fileMounts">>,
 ): IntegrationSpawnSpec {
   return {
     integrationId: INTEGRATION_OF[id],
@@ -221,6 +225,7 @@ function probeIntegrations(aliasIp: string, platformPort: number): IntegrationSp
     PROBE_WORKSPACE_DIR: GUEST_WORKSPACE_PATH,
     PROBE_SIDECAR_TMPDIR: SIDECAR_TMPDIR,
     PROBE_SIDECAR_UID: GUEST_SIDECAR_UID,
+    PROBE_CREDENTIAL_FILE: CREDENTIAL_FILE,
   });
   return [
     probeIntegration("r1", {
@@ -229,6 +234,9 @@ function probeIntegrations(aliasIp: string, platformPort: number): IntegrationSp
         authorizedUris: ["https://example.com"],
         declaredUris: ["https://example.com"],
         allowAllUris: false,
+      },
+      fileMounts: {
+        [CREDENTIAL_FILE]: { content_b64: btoa(CREDENTIAL_BODY), mode: "0600" },
       },
     }),
     probeIntegration("r2", {
@@ -752,6 +760,22 @@ export async function createRunnerEgress(options: {
         `the shared /tmp holds the sidecar's entries ${sharedTmp} — its temporary files are ` +
           "where any runner uid creates names",
       );
+    }
+
+    // --- delivery.files: at the declared path, readable by its own runner alone.
+    const ownCredential = need("r1", "credential_file");
+    const expectedCredential = `600:${uids.get("r1")}:bytes:${CREDENTIAL_BODY.length}`;
+    if (ownCredential !== expectedCredential) {
+      fail(
+        `runner r1 reads its credential file ${CREDENTIAL_FILE} as ${ownCredential}, ` +
+          `expected ${expectedCredential}`,
+      );
+    }
+    for (const id of ["r2", "mitm"] as const) {
+      const sibling = need(id, "credential_file");
+      if (!PERMISSION_DENIED.test(sibling)) {
+        fail(`runner ${id} got ${sibling} reading r1's credential file, expected EACCES`);
+      }
     }
 
     // --- Loopback between runners: its own listener (the control), no sibling's, no UDP.
