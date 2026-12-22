@@ -20,7 +20,7 @@ import {
   translateResolutionError,
   unavailableMemberError,
 } from "./integration-connection-resolver.ts";
-import { seedPinnedIntegrationManifests } from "./run-pipeline.ts";
+import { seedPinnedIntegrationManifests } from "./run-integration-versions.ts";
 import { sharedInSpace } from "./connection-reach.ts";
 import { conflict, internalError, type ResolutionFieldError } from "../lib/errors.ts";
 import type { DbOrTx, Tx } from "../lib/db-helpers.ts";

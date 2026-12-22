@@ -31,8 +31,7 @@
 import type { AppstrateModule } from "@appstrate/core/module";
 import { db } from "@appstrate/db/client";
 import { oauthResource } from "@appstrate/db/schema";
-import { getErrorMessage } from "@appstrate/core/errors";
-import { logger } from "../../lib/logger.ts";
+import { startPeriodicJob, type PeriodicJob } from "../../lib/periodic-job.ts";
 import { createMcpRouter } from "./router.ts";
 import { mcpPaths } from "./openapi/paths.ts";
 import { addMcpOrgVerifyAudience, removeMcpOrgVerifyAudience } from "../../lib/audiences.ts";
@@ -54,8 +53,12 @@ import {
 // dropped by a transient DB error on the event path self-heals too. Mirrors the
 // per-process TTL the OAuth client cache uses (`oauth-admin.ts`); 60s is well
 // under any human "I created an org, why does my second replica 401?" threshold.
-const MCP_AUDIENCE_RESEED_INTERVAL_MS = 60_000;
-let reseedTimer: ReturnType<typeof setInterval> | null = null;
+const audienceReseedJob: PeriodicJob = {
+  name: "mcp-audience-reseed",
+  everyMs: 60_000,
+  runAtStart: false, // `init()` awaits the first one itself.
+  run: reconcileMcpAudiences,
+};
 
 // Register `mcp` as a module-owned RBAC resource. Declaration merging on
 // `ModuleResources` re-enters the typed Resource union consumed by
@@ -78,20 +81,7 @@ const mcpModule: AppstrateModule = {
   // them on first read.
   async init() {
     await reconcileMcpAudiences();
-    // Singleton timer (the module object is a process-wide singleton, but
-    // `init()` may run more than once under the test harness) — unref'd so it
-    // never keeps the process alive at shutdown / between test runs.
-    if (!reseedTimer) {
-      reseedTimer = setInterval(() => {
-        reconcileMcpAudiences().catch((err) => {
-          logger.warn("mcp: periodic audience re-seed failed", {
-            module: "mcp",
-            error: getErrorMessage(err),
-          });
-        });
-      }, MCP_AUDIENCE_RESEED_INTERVAL_MS);
-      reseedTimer.unref?.();
-    }
+    await startPeriodicJob(audienceReseedJob);
   },
 
   createRouter() {

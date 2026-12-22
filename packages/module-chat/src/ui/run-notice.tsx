@@ -5,7 +5,6 @@
 import { FileIcon, InfoIcon } from "lucide-react";
 import type { RunNotice } from "../run-notice.ts";
 import { fileActivation } from "./file-activation.ts";
-import { runStatusLineKey } from "./run-events.ts";
 import { useChatHost } from "./runtime-context.ts";
 
 export function RunNoticeBlock({ notice }: { notice: RunNotice }) {
@@ -18,7 +17,7 @@ export function RunNoticeBlock({ notice }: { notice: RunNotice }) {
       <InfoIcon aria-hidden className="text-muted-foreground mt-0.5 size-4 shrink-0" />
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         <p>
-          {t("turn.notice.run", { status: t(runStatusLineKey(notice.status)) })}
+          {t("turn.notice.run", { status: t(`common:status.${notice.status}`) })}
           {href ? (
             <>
               {" "}

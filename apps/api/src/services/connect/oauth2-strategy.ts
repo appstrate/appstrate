@@ -43,7 +43,6 @@ import {
   ensureIntegrationOAuthClient,
 } from "../integration-oauth-provisioning.ts";
 import {
-  assertRequiredIdentityClaims,
   extractIdentity,
   getIntegrationConnectionCredentialFields,
   readIntegrationAuth,
@@ -469,8 +468,6 @@ export class OAuth2Strategy implements IntegrationConnectStrategy {
       result.authKey,
       identitySource,
     );
-    // AFPS §7.4, before persistence: no half-identified connection is stored.
-    assertRequiredIdentityClaims(manifest, result.authKey, identityClaims);
 
     // An IdP may omit `refresh_token` on re-consent (Google without `prompt=consent`): a reconnect
     // keeps the stored one, but only through the client it was issued to (RFC 6749 §6).
@@ -685,7 +682,6 @@ export class OAuth2Strategy implements IntegrationConnectStrategy {
         ctx.authKey,
         identitySource,
       );
-      assertRequiredIdentityClaims(manifest, ctx.authKey, identityClaims);
 
       // RFC 6749 §5.1: a response without `scope` granted the scope requested.
       const scopesGranted =

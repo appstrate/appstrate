@@ -8,11 +8,9 @@ import {
 } from "@appstrate/db/core-migrations";
 import { CURRENT_API_VERSION, listSupportedVersions } from "./api-versions.ts";
 import { listOrgsWithUnsupportedApiVersion } from "../services/organizations.ts";
-import { expireOldInvitations } from "../services/invitations.ts";
-import { cleanupExpiredKeys } from "../services/api-keys.ts";
-import { cleanupExpiredUploads, startUploadGc } from "../services/uploads.ts";
-import { cleanupExpiredFiles, startFileGc } from "../services/files.ts";
-import { startStorageDeletionWorker } from "../services/storage-deletion.ts";
+import { uploadGcJob } from "../services/uploads.ts";
+import { fileGcJob } from "../services/files.ts";
+import { storageDeletionJob } from "../services/storage-deletion.ts";
 import { createNotifyTriggers } from "@appstrate/db/notify";
 import { logger } from "./logger.ts";
 import { setLargeResultLogger } from "@appstrate/runner-pi/large-result";
@@ -36,7 +34,7 @@ import {
 import { getErrorMessage } from "@appstrate/core/errors";
 import { betterAuthRateLimitStorage } from "../infra/rate-limit/better-auth-storage.ts";
 import { CLIENT_IP_HEADER } from "./client-ip.ts";
-import { triggerPostBootstrapOrg } from "./post-bootstrap-hook.ts";
+import { organizationCreated } from "../services/org-created.ts";
 import { reconcileBootstrapTokenAtBoot } from "./bootstrap-token.ts";
 import { initRealtime } from "../services/realtime.ts";
 import { retryUntilSuccess } from "./retry-until-success.ts";
@@ -48,21 +46,22 @@ import { initRunLimits } from "../services/run-limits.ts";
 import { upstreamProxyAddress } from "@appstrate/afps-shared/upstream-proxy";
 import { instanceUpstreamProxy } from "./instance-egress.ts";
 import { initProxyLimits } from "../services/proxy-limits.ts";
-import { initSystemPackages, syncSystemPackagesToDb } from "../services/system-packages.ts";
+import { initSystemPackages } from "../services/system-packages.ts";
+import { syncSystemPackagesToDb } from "../services/system-packages-sync.ts";
 import { listOrphanRunIds } from "../services/state/runs.ts";
 import { finalizeOrphanRun } from "../services/run-loop/platform-stop.ts";
 import { initScheduleWorker } from "../services/scheduler.ts";
-import { initInlineCompactionWorker } from "../services/inline-compaction.ts";
-import { initConnectionCallsRetentionWorker } from "../services/connection-calls-retention.ts";
-import { initPersonalSpaceSweeperWorker } from "../services/personal-space-sweeper.ts";
-import { initCredentialRefreshSweep } from "../services/credential-refresh-sweep.ts";
-import { initPairingCleanupWorker } from "../services/model-providers/pairing-cleanup-worker.ts";
-import { startModelCatalogSync } from "../services/model-catalog-sync.ts";
+import { inlineCompactionJob } from "../services/inline-compaction.ts";
+import { connectionCallsRetentionJob } from "../services/connection-calls-retention.ts";
+import { personalSpaceSweeperJob } from "../services/personal-space-sweeper.ts";
+import { credentialRefreshJob } from "../services/credential-refresh-sweep.ts";
+import { pairingCleanupJob } from "../services/model-providers/pairing-cleanup-worker.ts";
+import { modelCatalogSyncJob } from "../services/model-catalog-sync.ts";
 import { initLlmUsageRetryWorker } from "../services/llm-usage-retry.ts";
 import { initCancelSubscriber } from "../services/run-tracker.ts";
-import { startRunWatchdog } from "../services/run-watchdog.ts";
-import { startRuntimeImageWarmer } from "../services/orchestrator/runtime-image-warmer.ts";
-import { startSandboxReconciler } from "../services/orchestrator/sandbox-reconciler.ts";
+import { runWatchdogJob } from "../services/run-watchdog.ts";
+import { runtimeImageWarmerJob } from "../services/orchestrator/runtime-image-warmer.ts";
+import { sandboxReconcilerJob } from "../services/orchestrator/sandbox-reconciler.ts";
 import {
   assertSandboxAdapterRegistered,
   getSandboxBackend,
@@ -77,7 +76,8 @@ import { initBundleSignaturePolicy } from "../services/run-launcher/bundle-signa
 import { installPermissionAuditLogger } from "./permission-audit.ts";
 import { mapWithConcurrency } from "@appstrate/core/map-with-concurrency";
 import { warnOnUnreadEnvKeys } from "./unread-env-keys.ts";
-import { bootStep } from "./boot-step.ts";
+import { bootStep, type BootPhase } from "./boot-step.ts";
+import { startPeriodicJob, type PeriodicJob } from "./periodic-job.ts";
 import {
   assertKeyringCoversCiphertexts,
   assertOAuthResourceColumnsPresent,
@@ -89,6 +89,16 @@ import { assertNoPendingDataScripts } from "./boot-guards/pending-data-scripts.t
  * well under the postgres.js pool (`max: 20`).
  */
 const ORPHAN_CLEANUP_CONCURRENCY = 6;
+
+/** A job that cannot start is logged and never fails its phase. `null`: this instance does not run it. */
+async function startJob(phase: BootPhase, job: PeriodicJob | null): Promise<void> {
+  if (!job) return;
+  await bootStep(phase, job.name, () =>
+    startPeriodicJob(job).catch((err) => {
+      logger.warn("Could not start periodic job", { job: job.name, error: getErrorMessage(err) });
+    }),
+  );
+}
 
 /**
  * Phase 1 — everything the HTTP surface's *shape* depends on, plus every
@@ -224,14 +234,8 @@ export async function bootCritical(): Promise<void> {
   // OAuth client so the onward /authorize redirect completes.
   setBeforeSignupHook((email, ctx) => callAllHooks("beforeSignup", email, ctx));
   setAfterSignupHook((user, ctx) => callAllHooks("afterSignup", user, ctx));
-  // Self-hosting bootstrap side effects. Fires only when
-  // `createBootstrapOrg` actually inserted the org row. Mirrors the post-
-  // create sequence in `routes/organizations.ts` so the bootstrap owner
-  // lands on a usable workspace (default app + hello-world agent) AND so
-  // module listeners on `onOrgCreate` (the billing module's free-tier gate, audit,
-  // analytics) observe the org creation. Each side effect catches its own errors —
-  // signup must never fail on a non-fatal provisioning hiccup.
-  setPostBootstrapOrgHook(triggerPostBootstrapOrg);
+  // Fires only when `createBootstrapOrg` actually inserted the org row.
+  setPostBootstrapOrgHook(organizationCreated);
   if (env.S3_BUCKET) {
     logger.info("Storage: S3", { bucket: env.S3_BUCKET, endpoint: env.S3_ENDPOINT ?? "AWS" });
   } else {
@@ -318,7 +322,7 @@ export async function bootServing(): Promise<void> {
   );
 
   // Read in the background: boot never waits on the channel.
-  await bootStep("serving", "model-catalog-sync", () => startModelCatalogSync());
+  await startJob("serving", modelCatalogSyncJob());
 
   // Parallel init: NOTIFY triggers and realtime are independent
   await Promise.all([
@@ -418,43 +422,36 @@ export async function bootRunCapacity(): Promise<void> {
         });
       }),
     ),
-    bootStep("run-capacity", "inline-compaction-worker", () =>
-      initInlineCompactionWorker().catch((err) => {
-        logger.warn("Could not initialize inline compaction worker", {
-          error: getErrorMessage(err),
-        });
-      }),
-    ),
-    bootStep("run-capacity", "run-watchdog", () =>
-      startRunWatchdog({
+    startJob("run-capacity", inlineCompactionJob),
+    startJob(
+      "run-capacity",
+      runWatchdogJob({
         intervalSeconds: env.RUN_WATCHDOG_INTERVAL_SECONDS,
         stallThresholdSeconds: env.RUN_STALL_THRESHOLD_SECONDS,
         maxFinalizesPerTick: 200,
-      }).catch((err) => {
-        logger.warn("Could not start run watchdog", {
-          error: getErrorMessage(err),
-        });
       }),
     ),
     // Stops the sandboxes still running for runs finished minutes ago, which
     // neither a run's own teardown nor the orphan pass above reached: once
     // now, then periodically (services/orchestrator/sandbox-reconciler.ts).
-    bootStep("run-capacity", "sandbox-reconciler", () => startSandboxReconciler(backend)),
+    startJob("run-capacity", sandboxReconcilerJob(backend)),
     // Keep the sandbox images warm + pinned on the Docker host. Docker-only:
     // it reconciles Docker images and containers, and every other backend
     // owns its own artifact locality. `initialize()` above pre-pulls once;
     // this is what keeps that true against host-level image pruning between
     // runs (see services/orchestrator/runtime-image-warmer.ts).
-    bootStep("run-capacity", "runtime-image-warmer", () => {
-      if (env.SANDBOX_ADAPTER !== "docker") return;
-      startRuntimeImageWarmer({
-        intervalSeconds: env.RUNTIME_IMAGE_WARM_INTERVAL_SECONDS,
-        images: [
-          { image: env.SIDECAR_IMAGE, slot: "sidecar" },
-          { image: env.RUNNER_IMAGE_PI, slot: "runner-pi" },
-        ],
-      });
-    }),
+    startJob(
+      "run-capacity",
+      env.SANDBOX_ADAPTER === "docker"
+        ? runtimeImageWarmerJob({
+            intervalSeconds: env.RUNTIME_IMAGE_WARM_INTERVAL_SECONDS,
+            images: [
+              { image: env.SIDECAR_IMAGE, slot: "sidecar" },
+              { image: env.RUNNER_IMAGE_PI, slot: "runner-pi" },
+            ],
+          })
+        : null,
+    ),
   ]);
 }
 
@@ -463,90 +460,16 @@ export async function bootRunCapacity(): Promise<void> {
  * on them. A rejection is fatal, as for {@link bootServing}.
  */
 export async function bootHousekeeping(): Promise<void> {
-  await Promise.all([
-    bootStep("housekeeping", "personal-space-sweeper-worker", () =>
-      initPersonalSpaceSweeperWorker().catch((err) => {
-        logger.warn("Could not initialize personal-space sweeper", {
-          error: getErrorMessage(err),
-        });
-      }),
-    ),
-    bootStep("housekeeping", "connection-calls-retention-worker", () =>
-      initConnectionCallsRetentionWorker().catch((err) => {
-        logger.warn("Could not initialize the call journal retention worker", {
-          error: getErrorMessage(err),
-        });
-      }),
-    ),
-    bootStep("housekeeping", "credential-refresh-sweep", () =>
-      initCredentialRefreshSweep().catch((err) => {
-        logger.warn("Could not initialize credential refresh sweep", {
-          error: getErrorMessage(err),
-        });
-      }),
-    ),
-    // Pure table-bloat janitor for `model_provider_pairings`.
-    bootStep("housekeeping", "pairing-cleanup-worker", () =>
-      initPairingCleanupWorker().catch((err) => {
-        logger.warn("Could not initialize OAuth model pairing cleanup worker", {
-          error: getErrorMessage(err),
-        });
-      }),
-    ),
-    bootStep("housekeeping", "expire-invitations", () =>
-      expireOldInvitations()
-        .then((expiredCount) => {
-          if (expiredCount > 0) logger.info("Expired old invitations", { count: expiredCount });
-        })
-        .catch((err) => {
-          logger.warn("Could not expire old invitations", {
-            error: getErrorMessage(err),
-          });
-        }),
-    ),
-    bootStep("housekeeping", "cleanup-expired-keys", () =>
-      cleanupExpiredKeys()
-        .then((expiredKeyCount) => {
-          if (expiredKeyCount > 0)
-            logger.info("Revoked expired API keys", { count: expiredKeyCount });
-        })
-        .catch((err) => {
-          logger.warn("Could not clean up expired API keys", {
-            error: getErrorMessage(err),
-          });
-        }),
-    ),
-    bootStep("housekeeping", "cleanup-expired-uploads", () =>
-      cleanupExpiredUploads()
-        .then((count) => {
-          if (count > 0) logger.info("Removed expired unconsumed uploads", { count });
-        })
-        .catch((err) => {
-          logger.warn("Could not clean up expired uploads", {
-            error: getErrorMessage(err),
-          });
-        }),
-    ),
-    bootStep("housekeeping", "cleanup-expired-files", () =>
-      cleanupExpiredFiles()
-        .then((count) => {
-          if (count > 0) logger.info("Removed expired files", { count });
-        })
-        .catch((err) => {
-          logger.warn("Could not clean up expired files", {
-            error: getErrorMessage(err),
-          });
-        }),
-    ),
-  ]);
-
-  // Kick off the recurring upload + file sweeps once initial cleanup is scheduled.
-  startUploadGc();
-  startFileGc();
-  // Transactional storage-deletion outbox worker: drains any boot-time backlog
-  // immediately, then polls for due jobs. Purges S3/FS objects whose DB rows
-  // were deleted (files, uploads, run workspaces, org/app/end-user cascades).
-  startStorageDeletionWorker();
+  const jobs = [
+    personalSpaceSweeperJob,
+    connectionCallsRetentionJob,
+    credentialRefreshJob,
+    pairingCleanupJob,
+    uploadGcJob,
+    fileGcJob(),
+    storageDeletionJob(),
+  ];
+  await Promise.all(jobs.map((job) => startJob("housekeeping", job)));
 }
 
 /**

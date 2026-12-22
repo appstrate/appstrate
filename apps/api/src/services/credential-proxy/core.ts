@@ -48,7 +48,6 @@ import {
 } from "@appstrate/afps-runtime/resolvers";
 import type { HostResolver } from "@appstrate/core/ssrf";
 import { upstreamProxyAddress, type UpstreamProxy } from "@appstrate/afps-shared/upstream-proxy";
-import { targetsMcpEndpoint, type McpEndpoint } from "@appstrate/core/mcp-endpoint";
 import { isAllowedInternalIdpHost } from "@appstrate/connect";
 import type { Actor } from "../../lib/actor.ts";
 import { logger } from "../../lib/logger.ts";
@@ -63,6 +62,7 @@ import {
   type ProxyCallPath,
 } from "./integration-resolver.ts";
 import type { CredentialStatus } from "../../lib/credential-status-header.ts";
+import { targetsMcpEndpoint, type McpEndpoint } from "./mcp-endpoint.ts";
 import { remoteMcpEndpointNotProxied } from "../integration-tool-catalog.ts";
 import {
   clearUpstreamRejections,

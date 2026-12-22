@@ -58,7 +58,7 @@ export const apiKeysPaths = {
       tags: ["API Keys"],
       summary: "List API keys",
       description:
-        "List active (non-revoked) API keys for the current space (scoped by X-Space-Id).",
+        "List the active API keys, neither revoked nor expired, of the current space (scoped by X-Space-Id).",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },

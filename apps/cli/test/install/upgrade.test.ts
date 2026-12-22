@@ -6,10 +6,9 @@
  * These cover the safety-critical upgrade path:
  *   - mode detection (fresh vs upgrade, with any combination of
  *     `.env` / `docker-compose.yml` present),
- *   - `.env` parsing (ignore comments, blanks, quote stripping,
- *     garbage-key rejection),
- *   - merge semantics (existing wins for every collision — secrets
- *     must never rotate on a re-run),
+ *   - `.env` parsing (what Docker Compose reads from the same text),
+ *   - `.env` upgrade (every line the installer does not own stays byte
+ *     for byte — secrets must never rotate on a re-run),
  *   - backup + restore round-trip (file identity preserved byte-for-
  *     byte, no timestamp accumulation),
  *   - atomic replace (the `.tmp` sibling is renamed, not left behind).
@@ -23,22 +22,30 @@ import {
   detectInstallMode,
   inferInstalledTier,
   parseEnvFile,
-  mergeEnv,
-  mergeUpgradeEnv,
+  envFileBody,
+  upgradeEnvText,
   backupFiles,
   restoreBackups,
   cleanupBackups,
   atomicReplace,
   runWithRollback,
 } from "../../src/lib/install/upgrade.ts";
+import { generateEnvForTier } from "../../src/lib/install/secrets.ts";
+import { writeEnvFile } from "../../src/lib/install/tier123.ts";
 
 let workDir: string;
 
+// A dev build of the CLI pins no image tag of its own (see secrets.test.ts).
+const previousAppstrateVersion = process.env.APPSTRATE_VERSION;
+
 beforeEach(async () => {
+  process.env.APPSTRATE_VERSION = "2.0.0";
   workDir = await mkdtemp(join(tmpdir(), "appstrate-cli-upgrade-"));
 });
 
 afterEach(async () => {
+  if (previousAppstrateVersion === undefined) delete process.env.APPSTRATE_VERSION;
+  else process.env.APPSTRATE_VERSION = previousAppstrateVersion;
   await rm(workDir, { recursive: true, force: true });
 });
 
@@ -115,14 +122,10 @@ describe("detectInstallMode", () => {
     }
   });
 
-  it("degrades gracefully if .env is unreadable (directory, not a file)", async () => {
+  it("throws when .env exists but cannot be read, instead of replacing its secrets", async () => {
     const { mkdir } = await import("node:fs/promises");
     await mkdir(join(workDir, ".env"));
-    const { mode, existing } = await detectInstallMode(workDir);
-    // `.env` exists (as a dir) → upgrade path, but existingEnv is empty.
-    expect(mode).toBe("upgrade");
-    expect(existing.hasEnv).toBe(true);
-    expect(existing.existingEnv).toEqual({});
+    await expect(detectInstallMode(workDir)).rejects.toThrow(/EISDIR/);
   });
 });
 
@@ -148,9 +151,51 @@ describe("parseEnvFile", () => {
     expect(out.CONNECTION_ENCRYPTION_KEY).toBe("AAAAAAAAAAAAAAAA=");
   });
 
-  it("rejects keys that don't match the [A-Za-z_][A-Za-z0-9_]* identifier shape", () => {
-    const body = "1FOO=bad\nMY-KEY=also-bad\nGOOD=ok\n";
-    expect(parseEnvFile(body)).toEqual({ GOOD: "ok" });
+  // Expected values: what `docker compose config` resolves from the same text.
+  for (const [name, text, expected] of [
+    ["a single-quoted value is literal", "A='S3cr$et #7' # note\n", { A: "S3cr$et #7" }],
+    [
+      "a quoted value spans lines",
+      `A='{\n  "a": 1 # x\n}'\nB=2\n`,
+      { A: `{\n  "a": 1 # x\n}`, B: "2" },
+    ],
+    [
+      "`export` is accepted",
+      "export A=1\nexport\tB = 2 \nexport=3\n",
+      { A: "1", B: "2", export: "3" },
+    ],
+    [
+      "` #` ends an unquoted value",
+      "A=v # c\nB=v#c\nC= # c\nD=#c\n",
+      { A: "v", B: "v#c", C: "# c", D: "#c" },
+    ],
+    [
+      "an escaped quote does not close",
+      `A='it\\'s'\nB="a \\"b\\" \\\\ \\n"\n`,
+      { A: "it's", B: 'a "b" \\ \n' },
+    ],
+    ["a quote inside an unquoted value is literal", `A=a'b\nB=a"b"c\n`, { A: "a'b", B: 'a"b"c' }],
+    ["`KEY: value` is accepted", "A: x\n", { A: "x" }],
+    [
+      "a key may hold dots, dashes and digits first",
+      "A-B.C=1\n1D=2\n",
+      { "A-B.C": "1", "1D": "2" },
+    ],
+    ["the last statement of a key wins", "A=1\nA=2\n", { A: "2" }],
+    ["a byte order mark is ignored", "\uFEFFA=1\n", { A: "1" }],
+    ["a name alone has no value in the file", "A\nB=1\n", { B: "1" }],
+  ] as const) {
+    it(name, () => {
+      expect(parseEnvFile(text)).toEqual({ ...expected });
+    });
+  }
+
+  it("keeps `$NAME` literal, which Compose would replace", () => {
+    expect(parseEnvFile("A=${B}-$C\n")).toEqual({ A: "${B}-$C" });
+  });
+
+  it("skips a line Compose refuses, and reads the next ones", () => {
+    expect(parseEnvFile("FOO BAR=1\nFOO$=1\nA='open\nB=1\n")).toEqual({ B: "1" });
   });
 
   it("handles CRLF line endings", () => {
@@ -163,80 +208,89 @@ describe("parseEnvFile", () => {
   });
 });
 
-describe("mergeEnv", () => {
-  it("existing values always win over fresh values (secrets must not rotate)", () => {
-    const existing = {
-      BETTER_AUTH_SECRET: "existing-secret",
-      CONNECTION_ENCRYPTION_KEY: "existing-key",
-    };
-    const fresh = {
-      BETTER_AUTH_SECRET: "newly-generated-secret",
-      CONNECTION_ENCRYPTION_KEY: "newly-generated-key",
-    };
-    expect(mergeEnv(existing, fresh)).toEqual({
-      BETTER_AUTH_SECRET: "existing-secret",
-      CONNECTION_ENCRYPTION_KEY: "existing-key",
+describe("upgradeEnvText", () => {
+  const PLAIN = { backendNamed: false, leavesBundledMinio: false };
+  /** A hand-edited `.env` holding every form an upgrade must not rewrite. */
+  const HAND_EDITED = [
+    "# My install — do not reorder",
+    "export SMTP_HOST=smtp.example.com",
+    "SMTP_PASS='S3cr$et #7'",
+    `SYSTEM_PROVIDER_KEYS='[{"id":"a","apiKey":"sk-$x9"}]'`,
+    "SYSTEM_INTEGRATIONS='[",
+    `  { "id": "x" } # kept`,
+    "]'",
+    "",
+    "  LOG_LEVEL = debug   # noisy",
+    'SMTP_FROM="Acme <a@example.com>"',
+    "PROXY_URL=${CORP_PROXY}",
+    "BETTER_AUTH_SECRET=kept-secret",
+    "CONNECTION_ENCRYPTION_KEY=AAAAAAAA=",
+    "APPSTRATE_VERSION=1.0.0-beta.77 # pinned",
+    "CONNECT_SESSION_SECRET",
+    "S3_REGION=eu-west-1",
+    "# last line, no newline",
+  ].join("\n");
+
+  it("replaces APPSTRATE_VERSION in place, appends what is missing, and touches no other byte", () => {
+    const fresh = generateEnvForTier(3, "https://fresh.example.com");
+    const out = upgradeEnvText(HAND_EDITED, fresh, PLAIN);
+    const untouched = HAND_EDITED.replace("1.0.0-beta.77", "2.0.0");
+    expect(out.startsWith(`${untouched}\n`)).toBe(true);
+
+    const appended = out.slice(untouched.length + 1);
+    const present = Object.keys(parseEnvFile(HAND_EDITED));
+    // A name alone takes its value from the shell: a generated secret after it would win.
+    expect(Object.keys(parseEnvFile(appended)).sort()).toEqual(
+      Object.keys(fresh)
+        .filter((key) => !present.includes(key) && key !== "CONNECT_SESSION_SECRET")
+        .sort(),
+    );
+    expect(parseEnvFile(out)).toMatchObject({
+      SMTP_HOST: "smtp.example.com",
+      SMTP_PASS: "S3cr$et #7",
+      SYSTEM_PROVIDER_KEYS: `[{"id":"a","apiKey":"sk-$x9"}]`,
+      SYSTEM_INTEGRATIONS: `[\n  { "id": "x" } # kept\n]`,
+      BETTER_AUTH_SECRET: "kept-secret",
+      APPSTRATE_VERSION: "2.0.0",
     });
   });
 
-  it("fresh keys that are new (tier 1 → tier 3 adds MINIO_*) are added", () => {
-    const existing = { BETTER_AUTH_SECRET: "x", POSTGRES_PASSWORD: "p" };
-    const fresh = {
-      BETTER_AUTH_SECRET: "should-be-ignored",
-      POSTGRES_PASSWORD: "also-ignored",
-      MINIO_ROOT_PASSWORD: "new-on-tier-3",
-      S3_BUCKET: "appstrate",
-    };
-    const out = mergeEnv(existing, fresh);
-    expect(out.BETTER_AUTH_SECRET).toBe("x");
-    expect(out.POSTGRES_PASSWORD).toBe("p");
-    expect(out.MINIO_ROOT_PASSWORD).toBe("new-on-tier-3");
-    expect(out.S3_BUCKET).toBe("appstrate");
+  it("changes nothing when run again with other generated secrets", () => {
+    const once = upgradeEnvText(HAND_EDITED, generateEnvForTier(3), PLAIN);
+    expect(upgradeEnvText(once, generateEnvForTier(3), PLAIN)).toBe(once);
   });
 
-  it("user-added keys not in fresh are preserved (SMTP_HOST stays)", () => {
-    const existing = { BETTER_AUTH_SECRET: "x", SMTP_HOST: "smtp.example.com" };
-    const fresh = { BETTER_AUTH_SECRET: "y", POSTGRES_PASSWORD: "p" };
-    const out = mergeEnv(existing, fresh);
-    expect(out.SMTP_HOST).toBe("smtp.example.com");
-    expect(out.POSTGRES_PASSWORD).toBe("p");
-    expect(out.BETTER_AUTH_SECRET).toBe("x");
+  it("keeps CRLF line endings", () => {
+    const text = "APPSTRATE_VERSION=1.0.0\r\nSMTP_PASS='a b'\r\n";
+    expect(upgradeEnvText(text, { APPSTRATE_VERSION: "2.0.0" }, PLAIN)).toBe(
+      "APPSTRATE_VERSION=2.0.0\r\nSMTP_PASS='a b'\r\n",
+    );
   });
 
-  it("returns a new object (doesn't mutate either input)", () => {
-    const existing = { A: "1" };
-    const fresh = { B: "2" };
-    const out = mergeEnv(existing, fresh);
-    expect(out).not.toBe(existing);
-    expect(out).not.toBe(fresh);
-    expect(existing).toEqual({ A: "1" });
-    expect(fresh).toEqual({ B: "2" });
+  it("replaces the last statement of a repeated key, the one Compose reads", () => {
+    const text = "APPSTRATE_VERSION=1.0.0\nA=1\nexport APPSTRATE_VERSION='1.1.0'\n";
+    expect(upgradeEnvText(text, { APPSTRATE_VERSION: "2.0.0" }, PLAIN)).toBe(
+      "APPSTRATE_VERSION=1.0.0\nA=1\nexport APPSTRATE_VERSION=2.0.0\n",
+    );
   });
 
-  it("APPSTRATE_VERSION ALWAYS takes the fresh value, even when existing has one", () => {
-    // Lockstep invariant: the Docker image tag must track the
-    // CLI that orchestrates it. Preserving an existing APPSTRATE_VERSION
-    // would leave a CLI-upgraded install pointing at the old images.
-    const existing = {
-      APPSTRATE_VERSION: "1.0.0-alpha.50",
-      BETTER_AUTH_SECRET: "keep-me",
-    };
-    const fresh = {
-      APPSTRATE_VERSION: "1.0.0-alpha.52",
-      BETTER_AUTH_SECRET: "rotated-would-break-sessions",
-    };
-    const out = mergeEnv(existing, fresh);
-    expect(out.APPSTRATE_VERSION).toBe("1.0.0-alpha.52"); // fresh wins
-    expect(out.BETTER_AUTH_SECRET).toBe("keep-me"); // existing wins
+  it("quotes an appended value Compose would otherwise cut or replace", () => {
+    const org = "Acme $1 #2's";
+    const out = upgradeEnvText("A=1\n", { AUTH_BOOTSTRAP_ORG_NAME: org }, PLAIN);
+    expect(out).toBe("A=1\nAUTH_BOOTSTRAP_ORG_NAME='Acme $1 #2\\'s'\n");
+    expect(parseEnvFile(out).AUTH_BOOTSTRAP_ORG_NAME).toBe(org);
   });
 
-  it("APPSTRATE_VERSION in existing alone is preserved when fresh omits it", () => {
-    // If fresh didn't set the key (e.g. a future tier-0 upgrade path),
-    // we don't want to blow away what was there — the overlay only
-    // triggers when `fresh` has a non-undefined value.
-    const existing = { APPSTRATE_VERSION: "1.0.0-alpha.50" };
-    const fresh = {};
-    expect(mergeEnv(existing, fresh).APPSTRATE_VERSION).toBe("1.0.0-alpha.50");
+  it("removes the bundled MinIO's bucket when Tier 3 becomes a lower tier, and only then", () => {
+    // The platform container receives the whole `.env`: a leftover bucket would switch a
+    // filesystem tier to S3.
+    const text =
+      "A=1\n  export S3_BUCKET='appstrate' # bundled\nMINIO_ROOT_USER=kept\nS3_BUCKET=x\nS3_REGION=us-east-1";
+    const tier2 = { APPSTRATE_VERSION: "2.0.0" };
+    expect(upgradeEnvText(text, tier2, { ...PLAIN, leavesBundledMinio: true })).toBe(
+      "A=1\nMINIO_ROOT_USER=kept\nAPPSTRATE_VERSION=2.0.0\n",
+    );
+    expect(upgradeEnvText(text, tier2, PLAIN)).toBe(`${text}\nAPPSTRATE_VERSION=2.0.0\n`);
   });
 });
 
@@ -367,28 +421,37 @@ describe("end-to-end upgrade flow (integration)", () => {
     await writeFile(join(workDir, ".env"), originalEnv, { mode: 0o600 });
     await writeFile(join(workDir, "docker-compose.yml"), "# old tier 1 compose\n");
 
-    const { mode, existing } = await detectInstallMode(workDir);
+    const { mode } = await detectInstallMode(workDir);
     expect(mode).toBe("upgrade");
 
-    const freshTier3 = {
-      BETTER_AUTH_SECRET: "newly-generated-and-MUST-be-ignored",
-      CONNECTION_ENCRYPTION_KEY: "newly-generated-and-MUST-be-ignored",
-      POSTGRES_PASSWORD: "newly-generated-and-MUST-be-ignored",
-      APP_URL: "http://localhost:3000",
-      MINIO_ROOT_USER: "appstrate",
-      MINIO_ROOT_PASSWORD: "new-minio-password",
-      S3_BUCKET: "appstrate",
-      S3_REGION: "us-east-1",
-    };
-    const merged = mergeEnv(existing.existingEnv, freshTier3);
+    await writeEnvFile(
+      workDir,
+      await envFileBody(workDir, generateEnvForTier(3), {
+        backendNamed: false,
+        leavesBundledMinio: false,
+      }),
+    );
+    const written = await readFile(join(workDir, ".env"), "utf8");
 
-    expect(merged.BETTER_AUTH_SECRET).toBe("user-original-session-secret");
-    expect(merged.CONNECTION_ENCRYPTION_KEY).toBe("user-original-encryption-key-base64==");
-    expect(merged.POSTGRES_PASSWORD).toBe("user-original-db-password");
-    expect(merged.APP_URL).toBe("https://my-production.example.com");
+    expect(written.startsWith(`${originalEnv}\n`)).toBe(true);
+    const env = parseEnvFile(written);
+    expect(env.BETTER_AUTH_SECRET).toBe("user-original-session-secret");
+    expect(env.CONNECTION_ENCRYPTION_KEY).toBe("user-original-encryption-key-base64==");
+    expect(env.POSTGRES_PASSWORD).toBe("user-original-db-password");
+    expect(env.APP_URL).toBe("https://my-production.example.com");
     // New tier 3 keys are introduced.
-    expect(merged.MINIO_ROOT_PASSWORD).toBe("new-minio-password");
-    expect(merged.S3_BUCKET).toBe("appstrate");
+    expect(env.MINIO_ROOT_PASSWORD).toBeTruthy();
+    expect(env.S3_BUCKET).toBe("appstrate");
+  });
+
+  it("writes a whole new .env only where there is none", async () => {
+    const fresh = generateEnvForTier(1);
+    const body = await envFileBody(workDir, fresh, {
+      backendNamed: false,
+      leavesBundledMinio: false,
+    });
+    expect(body.startsWith("# Appstrate")).toBe(true);
+    expect(parseEnvFile(body)).toEqual(fresh);
   });
 
   it("rollback restores the original files byte-for-byte after a failed upgrade", async () => {
@@ -611,52 +674,67 @@ describe("inferInstalledTier", () => {
 
 /**
  * An upgrade that names no backend keeps the one the install runs. The installs that predate
- * `SANDBOX_ADAPTER` have no such key, so the fresh env's `docker` would otherwise be added by
- * `mergeEnv` and move a Firecracker host to Docker without anyone naming it.
+ * `SANDBOX_ADAPTER` have no such key, so the fresh env's `docker` would otherwise be appended
+ * and move a Firecracker host to Docker without anyone naming it.
  */
-describe("mergeUpgradeEnv — sandbox backend", () => {
+describe("upgradeEnvText — sandbox backend", () => {
+  const upgrade = (text: string, fresh: Record<string, string>, backendNamed: boolean) =>
+    parseEnvFile(upgradeEnvText(text, fresh, { backendNamed, leavesBundledMinio: false }));
+
   /** What `generateEnvForTier` writes on a Docker tier when no backend was named. */
-  const fresh = { SANDBOX_ADAPTER: "docker", POSTGRES_PASSWORD: "fresh" };
-  const firecrackerHost = {
-    MODULES: "oidc,webhooks,mcp,core-providers,@appstrate/module-chat, firecracker",
-    FIRECRACKER_RUNNER_URL: "http://10.0.0.9:3100",
-    POSTGRES_PASSWORD: "kept",
+  const docker = { SANDBOX_ADAPTER: "docker", POSTGRES_PASSWORD: "fresh" };
+  const firecracker = {
+    SANDBOX_ADAPTER: "firecracker",
+    MODULES: "oidc,firecracker",
+    FIRECRACKER_RUNNER_URL: "https://kvm.example.com:3100",
+    FIRECRACKER_RUNNER_TOKEN: "new-token",
   };
+  const MODULES = "oidc,webhooks,mcp,core-providers,@appstrate/module-chat, firecracker";
+  const firecrackerHost =
+    `MODULES=${MODULES}\nFIRECRACKER_RUNNER_URL=http://10.0.0.9:3100\n` +
+    "FIRECRACKER_RUNNER_TOKEN=paired\nFIRECRACKER_RUNNER_TLS_REQUIRED=0\nPOSTGRES_PASSWORD=kept\n";
 
   it("keeps a Firecracker host on Firecracker when its .env has no SANDBOX_ADAPTER", () => {
-    const env = mergeUpgradeEnv(firecrackerHost, fresh, { keepInstalledBackend: true });
-    expect(env.SANDBOX_ADAPTER).toBe("firecracker");
-    expect(env.MODULES).toBe(firecrackerHost.MODULES);
-    expect(env.FIRECRACKER_RUNNER_URL).toBe("http://10.0.0.9:3100");
-    expect(env.POSTGRES_PASSWORD).toBe("kept");
+    const text = upgradeEnvText(firecrackerHost, docker, {
+      backendNamed: false,
+      leavesBundledMinio: false,
+    });
+    expect(text).toBe(`${firecrackerHost}SANDBOX_ADAPTER=firecracker\n`);
   });
 
   it("names docker for any other Docker-tier host with no SANDBOX_ADAPTER", () => {
-    expect(
-      mergeUpgradeEnv({ POSTGRES_PASSWORD: "kept" }, fresh, { keepInstalledBackend: true })
-        .SANDBOX_ADAPTER,
-    ).toBe("docker");
-    expect(
-      mergeUpgradeEnv({ MODULES: "oidc,webhooks" }, fresh, { keepInstalledBackend: true })
-        .SANDBOX_ADAPTER,
-    ).toBe("docker");
+    expect(upgrade("POSTGRES_PASSWORD=kept\n", docker, false).SANDBOX_ADAPTER).toBe("docker");
+    expect(upgrade("MODULES=oidc,webhooks\n", docker, false).SANDBOX_ADAPTER).toBe("docker");
   });
 
   it("keeps the SANDBOX_ADAPTER the .env already names, and reads an empty one as absent", () => {
-    expect(
-      mergeUpgradeEnv({ SANDBOX_ADAPTER: "firecracker" }, fresh, { keepInstalledBackend: true })
-        .SANDBOX_ADAPTER,
-    ).toBe("firecracker");
-    expect(
-      mergeUpgradeEnv({ ...firecrackerHost, SANDBOX_ADAPTER: " " }, fresh, {
-        keepInstalledBackend: true,
-      }).SANDBOX_ADAPTER,
-    ).toBe("firecracker");
+    expect(upgrade("SANDBOX_ADAPTER=firecracker\n", docker, false).SANDBOX_ADAPTER).toBe(
+      "firecracker",
+    );
+    expect(upgrade(`${firecrackerHost}SANDBOX_ADAPTER=\n`, docker, false).SANDBOX_ADAPTER).toBe(
+      "firecracker",
+    );
   });
 
-  it("leaves a named backend to the ordinary merge", () => {
+  it("names none on a tier that writes none (Tier 0)", () => {
+    expect(upgrade("A=1\n", {}, false)).toEqual({ A: "1" });
+  });
+
+  it("switches to the backend the operator names", () => {
+    expect(upgrade("SANDBOX_ADAPTER=firecracker\n", docker, true).SANDBOX_ADAPTER).toBe("docker");
+    expect(upgrade("SANDBOX_ADAPTER=docker\n", firecracker, true)).toEqual(firecracker);
+  });
+
+  it("re-pairs the runner when firecracker is named, and keeps a hand-set MODULES", () => {
+    expect(upgrade(firecrackerHost, firecracker, true)).toEqual({
+      ...firecracker,
+      MODULES,
+      POSTGRES_PASSWORD: "kept",
+    });
+    const plaintext = { ...firecracker, FIRECRACKER_RUNNER_TLS_REQUIRED: "0" };
     expect(
-      mergeUpgradeEnv(firecrackerHost, fresh, { keepInstalledBackend: false }).SANDBOX_ADAPTER,
-    ).toBe("docker");
+      upgrade("FIRECRACKER_RUNNER_TLS_REQUIRED=1\n", plaintext, true)
+        .FIRECRACKER_RUNNER_TLS_REQUIRED,
+    ).toBe("0");
   });
 });

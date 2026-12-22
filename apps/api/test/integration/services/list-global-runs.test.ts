@@ -18,7 +18,7 @@ import {
   type TestContext,
 } from "../../helpers/auth.ts";
 import { seedPackage, seedRun } from "../../helpers/seed.ts";
-import { insertShadowPackage } from "../../../src/services/inline-run.ts";
+import { insertShadowPackage } from "../../../src/services/inline-shadow-package.ts";
 import { listGlobalRuns } from "../../../src/services/state/runs.ts";
 import type { AgentManifest } from "../../../src/types/index.ts";
 import { prefixedId } from "@appstrate/db/ids";

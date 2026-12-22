@@ -3,7 +3,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../types/index.ts";
-import { listResponse } from "@appstrate/core/list-query";
+import { listResponse, parseStrictQuery } from "@appstrate/core/list-query";
 import { rateLimit } from "../middleware/rate-limit.ts";
 import { idempotency } from "../middleware/idempotency.ts";
 import { clearResolvedModelCache } from "../services/resolved-model-cache.ts";
@@ -68,6 +68,8 @@ import {
 import { readJsonBody } from "@appstrate/core/request-body";
 import { recordAuditFromContext } from "../services/audit.ts";
 import { searchOpenRouterModels } from "../services/model-search.ts";
+
+const openRouterSearchQuerySchema = z.strictObject({ q: z.string().optional() });
 
 function validTokenBudget({
   maxTokens,
@@ -589,9 +591,10 @@ export function createModelsRouter() {
   });
 
   // GET /api/models/openrouter — search OpenRouter models (proxy)
-  router.get("/openrouter", rateLimit(10), requirePermission("models", "read"), async (c) =>
-    c.json(listResponse(await searchOpenRouterModels(c.req.query("q") || ""))),
-  );
+  router.get("/openrouter", rateLimit(10), requirePermission("models", "read"), async (c) => {
+    const { q = "" } = parseStrictQuery(c, openRouterSearchQuerySchema);
+    return c.json(listResponse(await searchOpenRouterModels(q)));
+  });
 
   // POST /api/models/test — test model config inline (before saving)
   // MUST be registered before /:id/test

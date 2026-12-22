@@ -25,9 +25,10 @@ import {
   uploadPackageFiles,
   downloadPackageFiles,
 } from "../../../src/services/package-items/storage.ts";
-import { uploadPackageZip, buildAgentPackage } from "../../../src/services/package-storage.ts";
+import { buildAgentPackage } from "../../../src/services/bundle-assembly.ts";
+import { uploadPackageZip } from "../../../src/services/package-storage.ts";
 import { unzipPackageArchive } from "../../../src/services/package-archive.ts";
-import { freezeRunSpawnDependencies } from "../../../src/services/run-pipeline.ts";
+import { freezeRunSpawnDependencies } from "../../../src/services/run-integration-versions.ts";
 import { readBundleFromBuffer } from "@appstrate/afps-runtime/bundle";
 import type { AgentManifest, LoadedPackage } from "../../../src/types/index.ts";
 

@@ -193,6 +193,15 @@ describe("chat sessions", () => {
       expect(res.status).toBe(400);
     });
 
+    it("refuses a parameter none of its reads knows, by name", async () => {
+      const session = await createSession(ctx);
+      for (const path of [`/sessions/${session.id}/transcript`, "/sessions"]) {
+        const res = await orgCall(ctx, `${path}?limit=5&before=1`);
+        expect([path, res.status]).toEqual([path, 400]);
+        expect(await res.json()).toMatchObject({ code: "invalid_request", param: "before" });
+      }
+    });
+
     it("answers 404 for another member's conversation", async () => {
       const session = await createSession(ctx);
       const other = await memberContext(ctx, "admin", "admin");

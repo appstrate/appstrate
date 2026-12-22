@@ -45,7 +45,7 @@ Open mode lets anyone with the URL create an account and an organization. For a 
 
 - Remove `AUTH_BOOTSTRAP_TOKEN` from `.env` once the instance is claimed.
 - Check that you can sign in to every address listed in `AUTH_BOOTSTRAP_OWNER_EMAIL` and `AUTH_PLATFORM_ADMIN_EMAILS`.
-- If your Compose file predates 1.0.0-beta.65, confirm it forwards `AUTH_BOOTSTRAP_TOKEN` to the container. The current files do (see [Docker Compose](/self-hosting/docker-compose#compose-forwards-only-what-it-lists)).
+- If you kept a Compose file from an earlier release, check that its `appstrate` service has an `env_file`. Without one, a variable of `.env` that the file does not list is ignored (see [Docker Compose](/self-hosting/docker-compose#what-the-platform-container-receives)).
 
 The full recipes and pitfalls are in [AUTH_MODES.md](https://github.com/appstrate/appstrate/blob/main/examples/self-hosting/AUTH_MODES.md).
 
@@ -85,7 +85,7 @@ With SMTP on, the instance also mails account notices: a password change or rese
 
 These sign-in and account emails are written in the language of the account's profile, and in French for an address that has no account yet (a magic-link sign-up). When the mail server refuses one, the request still answers as if it had been sent, and the platform logs the warning `auth: auth e-mail not sent` with the template name, addresses masked. Look for it when you test.
 
-The Compose files shipped with Appstrate forward the SMTP and the Google, GitHub and Microsoft sign-in variables. A file copied from an earlier release may not, so check that the ones you set are listed under `appstrate.environment` (see [Docker Compose](/self-hosting/docker-compose#compose-forwards-only-what-it-lists)).
+With Docker Compose, set the SMTP and sign-in variables in `.env`: the platform container receives the whole file (see [Docker Compose](/self-hosting/docker-compose#what-the-platform-container-receives)).
 
 ## Sign in with Microsoft Entra ID
 

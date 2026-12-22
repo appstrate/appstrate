@@ -31,7 +31,7 @@ function mtlsManifest() {
       primary: {
         type: "mtls",
         authorizedUris: ["https://api.example.com/**"],
-        credentialFields: ["client_cert", "client_key"],
+        credentialFields: ["client_cert", "client_key", "client_name"],
         delivery: filesDelivery({
           "/run/creds/client.pem": { field: "client_cert" },
           "/run/creds/client.key": { field: "client_key", mode: "0400" },
@@ -54,6 +54,37 @@ describe("mtls connect strategy", () => {
     const strategy = resolveStrategy({ type: "mtls" } as never);
     expect(strategy).toBeInstanceOf(FieldsStrategy);
     expect(strategy.begin).toBeUndefined();
+  });
+
+  it("holds typed fields to the required identity claims, a claim being a field's name", async () => {
+    const manifest = mtlsManifest();
+    manifest.auths!.primary!.required_identity_claims = ["client_name"];
+    await seedPackage({
+      id: INTEG,
+      orgId: ctx.orgId,
+      type: "integration",
+      source: "local",
+      draftManifest: manifest,
+    });
+    const connect = (extra: Record<string, string>) =>
+      new FieldsStrategy().complete(
+        {
+          scope: { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+          actor: { type: "user", id: ctx.user.id },
+          integrationId: INTEG,
+          authKey: "primary",
+        },
+        { kind: "fields", credentials: { client_cert: "c", client_key: "k", ...extra } },
+      );
+
+    await expect(connect({})).rejects.toMatchObject({
+      code: "identity_claims_missing",
+      status: 400,
+    });
+    expect(await db.select().from(integrationConnections)).toHaveLength(0);
+
+    await connect({ client_name: "acme" });
+    expect(await db.select().from(integrationConnections)).toHaveLength(1);
   });
 
   it("persists a cert + key bag through the fields flow", async () => {

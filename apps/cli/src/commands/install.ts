@@ -32,7 +32,6 @@ import {
   isRemoteAppUrl,
   isValidBootstrapEmail,
   parseAppUrl,
-  renderEnvFile,
   type BootstrapOverrides,
   type RunBackendEnv,
   type Tier,
@@ -78,7 +77,7 @@ import {
 import {
   detectInstallMode,
   inferInstalledTier,
-  mergeUpgradeEnv,
+  envFileBody,
   backupFiles,
   cleanupBackups,
   runWithRollback,
@@ -93,12 +92,6 @@ import {
   writeProjectFile,
 } from "../lib/install/project.ts";
 import { appUrlForPort, runningBanner } from "../lib/install/report.ts";
-import {
-  formatComposeUpgradeResult,
-  resolveComposeUpgradeDir,
-  runComposeUpgrade,
-  type ComposeUpgradeDeps,
-} from "../lib/install/compose-upgrade.ts";
 import { CLI_VERSION } from "../lib/version.ts";
 import { isLoopback } from "../lib/instance-url.ts";
 
@@ -296,8 +289,8 @@ export async function installCommand(
     const nonInteractive = opts.tier !== undefined || autoConfirm;
 
     // Detect install mode BEFORE port resolution. On upgrade the ports
-    // we'll actually use are inherited from the existing `.env` (see
-    // `mergeEnv` — existing wins by default), and the existing stack
+    // we'll actually use are inherited from the existing `.env` (an
+    // upgrade keeps its lines), and the existing stack
     // is already bound to those ports, so a bind-based preflight would
     // always false-positive against our own running containers. We
     // pass the install mode + parsed env through to the port resolvers
@@ -309,7 +302,7 @@ export async function installCommand(
     // overridden is worse than no prompt). Re-running `appstrate install
     // --yes` on a Tier 3 deployment must not rewrite the compose file with
     // the Tier 2 default template — that would drop the MinIO service while
-    // `mergeEnv` keeps the S3 config, leaving every stored object (packages,
+    // `.env` keeps the S3 config, leaving every stored object (packages,
     // uploads, run artifacts) unreachable. Same for a Tier 0 dir silently
     // converted to Docker/Postgres (PGlite data hidden). Same warn-and-
     // inherit contract as ports and APP_URL: the documented way to change
@@ -358,7 +351,7 @@ export async function installCommand(
       { autoPick: autoConfirm, findRunningComposeProject: d.findRunningComposeProject },
     );
     // Closed-mode bootstrap — env var > prompt > undefined.
-    // Skipped on upgrades (mergeEnv preserves whatever the user had) and
+    // Skipped on upgrades (`.env` keeps whatever the user had) and
     // on Tier 0 interactive (local dev — invitation-only is meaningless).
     const bootstrap = await resolveBootstrapEmail({
       tier,
@@ -376,12 +369,14 @@ export async function installCommand(
       nonInteractive,
     });
 
+    const leavesBundledMinio = installedTier === 3 && tier !== 3;
     if (tier === 0) {
       // Tier 0 offers no backend choice: it names Docker only when the
       // operator did, and writes nothing otherwise.
       await d.installTier0(dir, port, appUrl, {
         autoConfirm,
         bootstrap,
+        leavesBundledMinio,
         ...(rawSandboxAdapter === "docker" ? { runBackend: { adapter: "docker" } } : {}),
       });
     } else {
@@ -390,7 +385,7 @@ export async function installCommand(
       // Docker stays the default; firecracker mints a runner token, writes
       // the runner env, and (same-host) drives the daemon install after the
       // stack is up. An upgrade that names no backend asks nothing and keeps
-      // the one the install runs (`mergeUpgradeEnv`).
+      // the one the install runs (`upgradeEnvText`).
       const keepInstalledBackend =
         installState.mode === "upgrade" && rawSandboxAdapter === undefined;
       const runBackend: RunBackendConfig = keepInstalledBackend
@@ -413,46 +408,8 @@ export async function installCommand(
         bootstrap,
         runBackend,
         keepInstalledBackend,
+        leavesBundledMinio,
       });
-    }
-  } catch (err) {
-    exitWithError(err);
-  }
-}
-
-/**
- * `appstrate install --upgrade-compose` — surgically strip
- * stale duplicated env defaults from an existing install's
- * `docker-compose.yml`. Standalone maintenance op: no tier prompt, no
- * `.env` touch, no Docker. The flag short-circuits the normal install
- * flow in `cli.ts` so the heavy interactive path never runs.
- *
- * `deps` is a DI seam for tests — production wires the real filesystem
- * I/O inside `runComposeUpgrade`.
- */
-export async function composeUpgradeCommand(
-  opts: { dir?: string },
-  deps: ComposeUpgradeDeps = {},
-): Promise<void> {
-  intro("Appstrate compose upgrade");
-  try {
-    const dir = resolveComposeUpgradeDir(opts.dir);
-    const outcome = await runComposeUpgrade(dir, deps);
-    note(formatComposeUpgradeResult(outcome), "docker-compose.yml");
-    switch (outcome.status) {
-      case "no-install":
-        // A wrong --dir (or no install) is a user-actionable failure —
-        // exit non-zero so scripts notice instead of assuming success.
-        throw new Error(`No docker-compose.yml found under ${dir}.`);
-      case "clean":
-        outro("Already up to date — nothing to upgrade.");
-        return;
-      case "refused-only":
-        outro("No automatic changes made — see the manual edits above.");
-        return;
-      case "upgraded":
-        outro("Compose file upgraded. Restart the stack to apply.");
-        return;
     }
   } catch (err) {
     exitWithError(err);
@@ -473,8 +430,8 @@ export async function composeUpgradeCommand(
  *   3. Otherwise → undefined (open mode).
  *
  * An upgrade never prompts and never mints a token: it returns the owner
- * `APPSTRATE_BOOTSTRAP_OWNER_EMAIL` names, else nothing. `mergeEnv` keeps
- * the `AUTH_*` keys already in `.env` (a token on disk included), so
+ * `APPSTRATE_BOOTSTRAP_OWNER_EMAIL` names, else nothing. The `AUTH_*`
+ * keys already in `.env` stay (a token on disk included), so
  * re-running `appstrate install` on a closed-mode instance never silently
  * flips the policy.
  */
@@ -536,7 +493,7 @@ const NO_EXISTING_INSTALL: ExistingInstall = { hasEnv: false, hasCompose: false,
  *
  * Order of precedence:
  *   1. Upgrade with an existing `APP_URL` in `.env` → inherit it.
- *      `mergeEnv` preserves the existing value anyway (existing wins),
+ *      The upgrade keeps that line of `.env` anyway,
  *      so honoring a divergent `--app-url` here would print banners
  *      pointing at a URL the generated `.env` doesn't contain. Same
  *      warn-and-inherit contract as `resolveAppstratePort`; the
@@ -564,7 +521,7 @@ export async function resolveAppUrl(
     if (inherited) {
       if (requested !== undefined && requested !== inherited) {
         logWarn(
-          `app URL ${requested} ignored on upgrade — existing .env pins APP_URL=${inherited}, and config is preserved across upgrades (see mergeEnv). Edit <dir>/.env manually (APP_URL + TRUST_PROXY) to change the public URL.`,
+          `app URL ${requested} ignored on upgrade — existing .env pins APP_URL=${inherited}, and config is preserved across upgrades. Edit <dir>/.env manually (APP_URL + TRUST_PROXY) to change the public URL.`,
         );
       }
       return inherited;
@@ -684,8 +641,8 @@ export async function resolveAppstratePort(
   const envValue = process.env.APPSTRATE_PORT;
   const requested = parsePort(raw, envValue, DEFAULT_PORT, "--port");
   // Gated on `hasEnv`: a dir with only a stray compose file reaches
-  // mode="upgrade" too, but has no port to inherit — mergeEnv would
-  // produce fresh ports in that case, so we need the real preflight.
+  // mode="upgrade" too, but has no port to inherit — the install would
+  // write fresh ports in that case, so we need the real preflight.
   if (mode === "upgrade" && existing.hasEnv) {
     const findRunning = deps.findRunningComposeProject ?? findRunningComposeProjectImport;
     if (await ourStackOwnsPort(dir, projectName, findRunning)) {
@@ -696,7 +653,7 @@ export async function resolveAppstratePort(
       const userExpressed = (raw ?? envValue ?? "") !== "";
       if (userExpressed && requested !== inherited) {
         logWarn(
-          `port ${requested} ignored on upgrade — existing .env pins PORT=${inherited}, and secrets/config are preserved across upgrades (see mergeEnv). Edit <dir>/.env manually to change the port.`,
+          `port ${requested} ignored on upgrade — existing .env pins PORT=${inherited}, and secrets/config are preserved across upgrades. Edit <dir>/.env manually to change the port.`,
         );
       }
       return inherited;
@@ -1576,7 +1533,12 @@ async function installTier0(
   dir: string,
   port: number,
   appUrl: string,
-  opts: { autoConfirm: boolean; bootstrap: BootstrapOverrides; runBackend?: RunBackendEnv },
+  opts: {
+    autoConfirm: boolean;
+    bootstrap: BootstrapOverrides;
+    runBackend?: RunBackendEnv;
+    leavesBundledMinio: boolean;
+  },
 ): Promise<void> {
   // The public URL may sit behind a not-yet-configured reverse proxy;
   // everything that must reach the platform NOW (dev-server readiness
@@ -1623,7 +1585,13 @@ async function installTier0(
 
   // `.env`.
   const env = generateEnvForTier(0, appUrl, { port }, opts.bootstrap, opts.runBackend);
-  await writeTier0Env(dir, renderEnvFile(env));
+  await writeTier0Env(
+    dir,
+    await envFileBody(dir, env, {
+      backendNamed: opts.runBackend !== undefined,
+      leavesBundledMinio: opts.leavesBundledMinio,
+    }),
+  );
 
   // Run dev server? Under --yes, auto-start matches the "curl|bash and
   // it just works" expectation — equivalent to how Bun's installer prints
@@ -1760,21 +1728,22 @@ async function installDockerTier(
     nonInteractive: boolean;
     bootstrap: BootstrapOverrides;
     runBackend: RunBackendConfig;
-    /** Upgrade with no named backend: keep the installed one (`mergeUpgradeEnv`). */
+    /** Upgrade with no named backend: keep the installed one (`upgradeEnvText`). */
     keepInstalledBackend: boolean;
+    /** Upgrade from Tier 3 to a lower tier (`upgradeEnvText`). */
+    leavesBundledMinio: boolean;
   },
 ): Promise<void> {
   // Resolve the runner token ONCE, up front, so every downstream consumer
-  // (`runBackendEnv`, the post-mergeEnv `.env` override, `runSameHostRunnerInstall`,
+  // (`runBackendEnv`, the `.env` it writes, `runSameHostRunnerInstall`,
   // the follow-up note) reads the same value — no in-place mutation of the
   // passed-in config threaded across the function.
   const runBackend = seedUpgradeRunnerToken(opts.runBackend, opts.mode, opts.existing);
   // Backend `.env` keys (SANDBOX_ADAPTER, plus MODULES/FIRECRACKER_RUNNER_*
-  // for firecracker).
-  // FIRECRACKER_RUNNER_URL/_TOKEN are re-applied AFTER `mergeEnv` on upgrade
-  // (see below) — the same-host `runner install` step re-pairs the daemon
-  // with `runBackend.token`, so letting the OLD platform token win the merge
-  // would leave platform and daemon paired on different secrets.
+  // for firecracker). A named firecracker replaces FIRECRACKER_RUNNER_URL/_TOKEN
+  // in an installed `.env`: the same-host `runner install` step re-pairs the
+  // daemon with `runBackend.token`, so keeping the OLD platform token would
+  // leave platform and daemon paired on different secrets.
   const runBackendEnv: RunBackendEnv =
     runBackend.adapter === "firecracker"
       ? {
@@ -1817,10 +1786,10 @@ async function installDockerTier(
   // earlier to skip the port preflight against our own running stack
   // on re-runs — see `resolveAppstratePort`). Reuse the result rather
   // than re-probing the filesystem.
-  const { mode, existing, project } = opts;
+  const { mode, project } = opts;
   if (mode === "upgrade") {
-    // Under --yes, proceed with the upgrade: secrets are preserved via
-    // `mergeEnv` and files are backed up (`backupFiles` below), so the
+    // Under --yes, proceed with the upgrade: secrets are preserved
+    // and files are backed up (`backupFiles` below), so the
     // operation is fully reversible even without the confirm. The note()
     // makes the decision visible so a user re-running `curl|bash --yes`
     // on a live stack isn't surprised.
@@ -1867,37 +1836,17 @@ async function installDockerTier(
     async () => {
       // Compose + .env.
       await withSpinner(
-        mode === "upgrade" ? "Rewriting compose + merging .env" : "Writing compose + .env",
+        mode === "upgrade" ? "Rewriting compose + updating .env" : "Writing compose + .env",
         async () => {
           await writeComposeFile(dir, tier);
           const fresh = generateEnvForTier(tier, appUrl, { port }, opts.bootstrap, runBackendEnv);
-          let envVars =
-            mode === "upgrade"
-              ? mergeUpgradeEnv(existing.existingEnv, fresh, {
-                  keepInstalledBackend: opts.keepInstalledBackend,
-                })
-              : fresh;
-          // Firecracker pairing token/URL must track the CURRENT install, not
-          // whatever `mergeEnv` happened to keep: `runSameHostRunnerInstall` below
-          // (and the remote one-liner) pair the daemon with `runBackend.token`, so
-          // the platform `.env` must carry that exact token. `runBackend.token` was
-          // already resolved by `seedUpgradeRunnerToken` above — on a remote/generated
-          // upgrade it holds the PRESERVED token so we don't rotate the platform away
-          // from the daemon; otherwise it's the flag/minted token being (re-)paired.
-          if (mode === "upgrade" && runBackend.adapter === "firecracker") {
-            envVars = {
-              ...envVars,
-              FIRECRACKER_RUNNER_URL: runBackend.runnerUrl,
-              FIRECRACKER_RUNNER_TOKEN: runBackend.token,
-            };
-            // The plaintext escape hatch tracks the CURRENT runner URL. Carrying
-            // a stale `=0` forward after the operator moved to https:// (or to
-            // the unix socket) would silently keep the plaintext door open for
-            // the next http:// misconfiguration.
-            if (runBackend.plaintextOptIn) envVars.FIRECRACKER_RUNNER_TLS_REQUIRED = "0";
-            else delete envVars.FIRECRACKER_RUNNER_TLS_REQUIRED;
-          }
-          await writeComposeEnv(dir, renderEnvFile(envVars));
+          await writeComposeEnv(
+            dir,
+            await envFileBody(dir, fresh, {
+              backendNamed: !opts.keepInstalledBackend,
+              leavesBundledMinio: opts.leavesBundledMinio,
+            }),
+          );
         },
         mode === "upgrade"
           ? `Rewrote ${dir}/docker-compose.yml (secrets preserved)`

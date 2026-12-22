@@ -48,8 +48,8 @@ export const webhooks = pgTable(
     // `secretNextExpiresAt` is in the future, every outbound delivery is
     // signed with BOTH secrets in a space-separated `webhook-signature`
     // header (Standard Webhooks multi-signature spec). Once the deadline
-    // passes, the delivery worker promotes `secret_next` → `secret` and
-    // clears these columns inline. Null on both = no rotation in flight.
+    // passes, the next delivery or rotation promotes `secret_next` → `secret`.
+    // Null on both = no rotation in flight.
     secretNext: text("secret_next"),
     secretNextExpiresAt: timestamp("secret_next_expires_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

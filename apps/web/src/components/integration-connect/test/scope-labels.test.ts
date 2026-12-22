@@ -45,7 +45,9 @@ describe("scopeLabels", () => {
 });
 
 describe("summarizeScopes", () => {
-  const summary = (scopes: string[]) => summarizeScopes(MANIFEST, "oauth", scopes);
+  const DEFAULTS = ["openid", READ];
+  const summary = (scopes: string[], defaults = DEFAULTS) =>
+    summarizeScopes(MANIFEST, "oauth", scopes, defaults);
 
   it("names the defaults alone as such: no text", () => {
     expect(summary(["openid", READ, "email"])).toBeNull();
@@ -68,16 +70,10 @@ describe("summarizeScopes", () => {
     expect(summary(["openid", MODIFY])).toBe("Read & write · Identity");
   });
 
-  it("counts the scopes of the integration's default_tools among the defaults", () => {
-    const withDefaultTools = {
-      ...MANIFEST,
-      default_tools: ["send_mail"],
-      tools_policy: { send_mail: { required_scopes: { oauth: [SEND] } } },
-    } as unknown as IntegrationManifestView;
-    expect(summarizeScopes(withDefaultTools, "oauth", ["openid", READ, SEND])).toBeNull();
-    expect(summarizeScopes(withDefaultTools, "oauth", ["openid", READ, LABELS])).toBe(
-      "Labels · Identity +1",
-    );
+  it("reads the defaults the server gives for the auth, those of default_tools included", () => {
+    const defaults = [...DEFAULTS, SEND];
+    expect(summary(["openid", READ, SEND], defaults)).toBeNull();
+    expect(summary(["openid", READ, LABELS], defaults)).toBe("Labels · Identity +1");
   });
 
   it("falls back to the raw grant when the catalog declares none of it", () => {
@@ -85,6 +81,6 @@ describe("summarizeScopes", () => {
   });
 
   it("keeps every scope, raw, when the auth declares no catalog", () => {
-    expect(summarizeScopes(undefined, "oauth", ["a", "b"])).toBe("a · b");
+    expect(summarizeScopes(undefined, "oauth", ["a", "b"], [])).toBe("a · b");
   });
 });

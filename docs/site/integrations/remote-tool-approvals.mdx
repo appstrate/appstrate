@@ -55,7 +55,7 @@ Every tool has a status and an origin. The organization's status is the same in 
 | `approved` | Not declared, but the organization approved one of its definitions. |
 | `listed`   | Not declared and not approved: the server lists it, nothing more.   |
 
-`GET /api/integrations/{packageId}` gives each entry of `tool_catalog` both readings: `status`, what the space can do with the tool, and `organization_status`, what the organization's decisions alone make of it. The tool policy views (`GET /api/org-integrations/{scope}/{name}/tool-policy` for the organization, `GET /api/integrations/{packageId}/tool-policy` for a space) list each tool in `tools`, judged at their level, with its newest `approval` (`approved_by: null` for an automatic one) and the `block` that decides it.
+`GET /api/integrations/{packageId}` gives each entry of `tool_catalog` both readings: `status`, what the space can do with the tool, and `organization_status`, what the organization's decisions alone make of it. It also gives `unblocked_status` (Preview), what the tool is once every block is lifted. The tool policy views (`GET /api/org-integrations/{scope}/{name}/tool-policy` for the organization, `GET /api/integrations/{packageId}/tool-policy` for a space) list each tool in `tools`, judged at their level, with its newest `approval` (`approved_by: null` for an automatic one), the `block` that decides it and `admitted_by_auto` (Preview), whether setting the rule to **Approve everything** would approve it at once.
 
 One rule decides when an approval is needed:
 
@@ -135,7 +135,9 @@ An integration created [from an MCP URL](/integrations/custom-integrations#pack-
 
 ## Block a tool
 
-In the **Tools** tab, turning off the **Available** switch of a tool blocks it for the organization (after a confirmation), and turning it back on lifts the block. When lifting the block would only send the tool to review (no definition the server lists is approved, and one is needed: a tool left unticked in the guided creation, for instance), turning it on opens its review instead (Preview): **Approve** approves the definition shown, then lifts the block, and closing the review leaves the tool blocked. A blocked tool is neither offered nor callable in any space, declared or not, on an open or a closed catalog. Blocking applies to the tools of every integration source (remote, local or none) and to `api_call` and `api_upload`; blocking `api_upload` alone applies to runs only. A policy route accepts any name the server listed (1 to 128 characters). A blocked tool requests no scope at connection.
+In the **Tools** tab, turning off the **Available** switch of a tool blocks it for the organization (after a confirmation), and turning it back on lifts the block. When lifting the block would only send the tool to review (no definition the server lists is approved, and one is needed: a tool left unticked in the guided creation, for instance), turning it on opens its review instead (Preview): **Approve** approves the definition shown, then lifts the block, and closing the review leaves the tool blocked. A blocked tool is neither offered nor callable in any space, declared or not, on an open or a closed catalog. Blocking applies to the tools of every integration source (remote, local or none) and to `api_call` and `api_upload`; blocking `api_upload` alone applies to runs only. A policy route accepts any name the server listed (1 to 128 characters).
+
+A blocked tool asks for no scope (Preview): a new connection does not request the scopes only it needs, and an agent that selects it runs on a connection without them. Existing connections keep what they were granted. When you unblock the tool, an agent whose connection lacks its scopes is refused with [`insufficient_scopes`](/api/errors#code-insufficient-scopes): connect again with the agent's scopes, or widen the connection.
 
 ## Restrict a tool in a space
 
@@ -169,7 +171,7 @@ A run whose selected tools are unavailable does not fail: it continues without t
 | Blocked by the space or the organization    | `blocked_in_space`: the space or the organization blocks it.                                                                                                                                                                                 |
 | Invalid definition sent by the server       | `invalid_definition`: the run cannot serve its definition: it breaks the MCP `Tool` schema, its input schema is not one the model can be given, its output schema does not compile, or an `x-mcp-header` is invalid. The run log says which. |
 
-An integration fails at boot only when it registers no callable tool and lost none to policy or listing, as described in [How integrations work](/integrations/how-integrations-work#declaring-integrations-in-an-agent). One whose selected tools are all unavailable is started with no tools and the run is degraded.
+An integration fails to start only when it gives the run no tool to call, `api_call` included, and lost none to policy or listing, as described in [How integrations work](/integrations/how-integrations-work#declaring-integrations-in-an-agent). One whose selected tools are all unavailable is started with no tools and the run is degraded.
 
 ## Calling a tool directly
 
@@ -187,7 +189,7 @@ When the server's catalog cannot be read, a call to a tool holding an approval i
 
 - The fingerprint covers a tool's `name`, `title`, `description`, `inputSchema`, `outputSchema`, `annotations` and `execution`, and its `_meta` apart from the keys the platform reserves for itself. It does not cover `icons` or any member this list does not name, and it cannot see the code behind a definition: a server can change what a tool does while its definition stays the same, and an approval stays valid.
 - A run launched from the CLI on the caller's machine (`runOrigin: "remote"`, for example `appstrate run --local`) does not receive the organization's approvals or the blocks: the CLI connects itself to the unauthenticated remote MCP integrations and applies only the agent's selection and `hidden_tools`, skips authenticated remote integrations, and the platform records such a run's tool listing as no snapshot. Blocks and approvals are not a security boundary for a run executed on the caller's own machine.
-- On a server that speaks MCP 2026-07-28, one tool whose input schema does not describe an object, or whose output schema is not a JSON object, makes the official MCP client refuse the server's whole tool list. The integration then lists no tools and the run fails at boot, its error naming the tool at fault by its place in the list; `appstrate run --local` reports the integration unavailable. On a server that speaks the 2025 revision, only that tool is left out, with `invalid_definition`.
+- On a server that speaks MCP 2026-07-28, one tool whose input schema does not describe an object, or whose output schema is not a JSON object, makes the official MCP client refuse the server's whole tool list. The integration then fails to start (which stops the run if the agent marks it `required`), its error naming the tool at fault by its place in the list; `appstrate run --local` reports the integration unavailable. On a server that speaks the 2025 revision, only that tool is left out, with `invalid_definition`.
 - A tool's definition is checked once, when the run starts: the listing taken at boot is the definition for the run, and a server that changes it during a run is seen at the next run.
 
 ## Reaching the server directly is refused

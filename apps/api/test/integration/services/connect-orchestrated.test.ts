@@ -130,6 +130,32 @@ describe("OrchestratedStrategy.complete — persistLoginSecret gating (§4.6)", 
     expect(decryptCredentialInputsToStringMap(row!.credentialsEncrypted)).toEqual({});
   });
 
+  it("refuses a login that lacks a required identity claim, storing nothing", async () => {
+    const manifest = orchestratedManifest("@orga/wajax4", true);
+    manifest.auths!.session!.required_identity_claims = ["user_id"];
+    const pkg = await seedPackage({
+      id: "@orga/wajax4",
+      orgId: ctx.orgId,
+      type: "integration",
+      source: "local",
+      draftManifest: manifest,
+    });
+    const connect = (identityClaims: Record<string, string>) =>
+      new OrchestratedStrategy({
+        run: async () => ({ outputs: { JSESSIONID: "s" }, expiresAt: null, identityClaims }),
+      }).complete(connectCtx(pkg.id), {
+        kind: "fields",
+        credentials: { identifiant: "user1", mot_de_passe: "s3cr3t" },
+      });
+
+    await expect(connect({})).rejects.toMatchObject({
+      code: "identity_claims_missing",
+      status: 400,
+    });
+    expect(await db.select().from(integrationConnections)).toHaveLength(0);
+    expect((await connect({ user_id: "42" })).identity_claims).toEqual({ user_id: "42" });
+  });
+
   it("hands the executor field NAMES only — never the secret value", async () => {
     const pkg = await seedPackage({
       id: "@orga/wajax3",

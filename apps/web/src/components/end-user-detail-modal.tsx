@@ -15,12 +15,13 @@ import { usePermissions } from "../hooks/use-permissions";
 import { endUserLabel } from "../lib/members";
 import { formatDateField } from "../lib/format-date";
 import { EndUserFields, type EndUserFormValues } from "./end-user-fields";
-import { entriesToMetadata, metadataToEntries } from "../lib/end-user-metadata";
+import { metadataToEntries } from "../lib/end-user-metadata";
+import { endUserPatch } from "../lib/end-user-patch";
 import { errorMessage } from "../lib/mutation-error";
 
 interface Props {
   onClose: () => void;
-  endUser: EndUserInfo | null;
+  endUser: EndUserInfo;
   /** The edition is a state of the page; the host owns both. */
   editing: boolean;
   onEdit: () => void;
@@ -28,12 +29,12 @@ interface Props {
   onShowDetail: () => void;
 }
 
-function formValues(endUser: EndUserInfo | null): EndUserFormValues {
+function formValues(endUser: EndUserInfo): EndUserFormValues {
   return {
-    name: endUser?.name ?? "",
-    email: endUser?.email ?? "",
-    externalId: endUser?.externalId ?? "",
-    metadata: metadataToEntries(endUser?.metadata ?? null),
+    name: endUser.name ?? "",
+    email: endUser.email ?? "",
+    externalId: endUser.externalId ?? "",
+    metadata: metadataToEntries(endUser.metadata ?? null),
   };
 }
 
@@ -48,6 +49,8 @@ export function EndUserDetailModal({ onClose, endUser, editing, onEdit, onShowDe
   // deed closes.
   const [enteredFromDetail] = useState(!editing);
 
+  // The end-user as the form opened on it: the list may refresh `endUser` underneath.
+  const [initial, setInitial] = useState(endUser);
   const [editValues, setEditValues] = useState(() => formValues(endUser));
 
   useEffect(() => {
@@ -58,15 +61,13 @@ export function EndUserDetailModal({ onClose, endUser, editing, onEdit, onShowDe
   }, []);
 
   const startEditing = () => {
-    if (!endUser) return;
+    setInitial(endUser);
     setEditValues(formValues(endUser));
     updateMutation.reset();
     onEdit();
   };
 
   const stopEditing = enteredFromDetail ? onShowDetail : onClose;
-
-  if (!endUser) return null;
 
   const metadata = endUser.metadata;
   const metaEntries = metadata ? Object.entries(metadata) : [];
@@ -76,12 +77,7 @@ export function EndUserDetailModal({ onClose, endUser, editing, onEdit, onShowDe
     try {
       await updateMutation.mutateAsync({
         params: { path: { id: endUser.id } },
-        body: {
-          name: editValues.name.trim() || undefined,
-          email: editValues.email.trim() || undefined,
-          externalId: editValues.externalId.trim() || undefined,
-          metadata: entriesToMetadata(editValues.metadata),
-        },
+        body: endUserPatch(initial, editValues),
       });
       if (!mounted.current) return;
       stopEditing();

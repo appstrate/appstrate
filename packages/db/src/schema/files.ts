@@ -36,7 +36,7 @@ import { chatSessions } from "./chat.ts";
  * Access is NEVER a per-file grant — it is inherited from the container at
  * check time (`resolveFileAcrossSpaces`): a run-container file reuses the run's
  * read ACL (org+space scope + end-user guard); a chat-session-container file is
- * visible only to the session owner. `downloadable` is derived, not stored:
+ * visible only to the session owner. `capabilities.download` is derived, not stored:
  * `purpose === 'agent_output' || creator === caller`.
  *
  * A file can be **detached** — both `runId` and `chatSessionId` NULL. This

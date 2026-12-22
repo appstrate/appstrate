@@ -159,7 +159,9 @@ async function readiness() {
     blocks_run: boolean;
     errors: { code: string; extra_scopes?: string[] }[];
     integrations: {
-      resolution: { candidates: { scope_fit: string; extra_scopes: string[] }[] };
+      resolution: {
+        candidates: { scope_fit: string; extra_scopes: string[]; refused_broader: boolean }[];
+      };
     }[];
   };
 }
@@ -198,7 +200,7 @@ describe("off by default", () => {
     const report = await readiness();
     expect(report.blocks_run).toBe(false);
     expect(report.integrations[0]!.resolution.candidates).toMatchObject([
-      { scope_fit: "broader", extra_scopes: ["write"] },
+      { scope_fit: "broader", extra_scopes: ["write"], refused_broader: false },
     ]);
   });
 });
@@ -226,6 +228,9 @@ describe("the space's refusal", () => {
     const report = await readiness();
     expect(report.blocks_run).toBe(true);
     expect(report.errors).toMatchObject([{ code: "excess_scopes", extra_scopes: ["write"] }]);
+    expect(report.integrations[0]!.resolution.candidates).toMatchObject([
+      { scope_fit: "broader", refused_broader: true },
+    ]);
   });
 
   it("accepts a fitting connection and one whose only excess is an identity scope", async () => {
@@ -234,7 +239,7 @@ describe("the space's refusal", () => {
 
     expect((await inline("/validate")).status).toBe(200);
     expect((await readiness()).integrations[0]!.resolution.candidates).toMatchObject([
-      { scope_fit: "exact", extra_scopes: [] },
+      { scope_fit: "exact", extra_scopes: [], refused_broader: false },
     ]);
   });
 
@@ -247,8 +252,8 @@ describe("the space's refusal", () => {
     expect(error).toMatchObject({
       code: "must_choose_connection",
       candidate_connections: [
-        { id: narrow, extra_scopes: [] },
-        { id: broad, extra_scopes: ["write"] },
+        { id: narrow, extra_scopes: [], refused_broader: false },
+        { id: broad, extra_scopes: ["write"], refused_broader: true },
       ],
     });
   });
@@ -263,7 +268,7 @@ describe("the space's refusal", () => {
     const open = await expectExcess(await create());
     expect(open).toMatchObject({
       code: "must_choose_connection",
-      candidate_connections: [{ id: connectionId, extra_scopes: ["write"] }],
+      candidate_connections: [{ id: connectionId, extra_scopes: ["write"], refused_broader: true }],
     });
     const res = await create({ connection_overrides: { [INTEGRATION]: [connectionId] } });
     expect(res.status).toBe(201);
@@ -286,6 +291,9 @@ describe("the organization's refusal", () => {
     expect((await setSpace({ refuse_broader_connections: false })).status).toBe(200);
 
     expect((await expectExcess(await inline())).code).toBe("excess_scopes");
+    expect((await readiness()).integrations[0]!.resolution.candidates).toMatchObject([
+      { refused_broader: true },
+    ]);
   });
 
   it("is written and reset without moving the block", async () => {

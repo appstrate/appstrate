@@ -34,6 +34,11 @@ export const upstreamTool = (tool: Tool): UpstreamTool => ({
   fingerprint: toolDefinitionFingerprint(tool),
 });
 
+/** What a source's own start asks of its caller: why it may not start on `exposure`, if so. */
+export type StartRefusal = (
+  exposure: Pick<SpecExposure, "definitions" | "unavailable">,
+) => Error | null;
+
 export interface SpecExposure {
   definitions: ToolSourceDefinition[];
   /** Exposed name → upstream name. */
@@ -49,21 +54,14 @@ export function apiToolNames(spec: Pick<IntegrationSpawnSpec, "apiCalls">): stri
 }
 
 /**
- * `spec` as its own MCP server's tools are exposed (a local runner's, a remote server's): each
- * `api_call` of the spec, and the `api_upload` of one declaring an upload protocol, is the
- * platform's tool under that name (`api-source.ts`), so a tool of the server listed under
- * one of those names is hidden, and the selection asks the server for none of them.
+ * `spec` as its own MCP server's tools are exposed (a local runner's, a remote server's): the
+ * selection asks the server for none of the tools the platform serves itself (`api-source.ts`).
+ * A tool the server lists under such a name is in the spec's `hiddenTools` or `blockedTools`.
  */
 export function nativeUpstreamSpec(spec: IntegrationSpawnSpec): IntegrationSpawnSpec {
+  if (!spec.toolAllowlist) return spec;
   const served = new Set(apiToolNames(spec));
-  if (served.size === 0) return spec;
-  return {
-    ...spec,
-    hiddenTools: [...new Set([...(spec.hiddenTools ?? []), ...served])],
-    ...(spec.toolAllowlist
-      ? { toolAllowlist: spec.toolAllowlist.filter((name) => !served.has(name)) }
-      : {}),
-  };
+  return { ...spec, toolAllowlist: spec.toolAllowlist.filter((name) => !served.has(name)) };
 }
 
 /**
@@ -126,7 +124,8 @@ function exposedDescriptor(
 /**
  * The exposed tools of `spec` among `listed`. `unserved` names the listed entries that cannot be
  * served, with the reason (a definition `readToolListPage` rejected, a listing over its bound):
- * one the agent selected is unavailable for that reason, not as unlisted.
+ * one the agent selected is unavailable for that reason, not as unlisted. A selection of every
+ * tool (no allowlist) names its losses only when they leave the run no tool of the integration.
  */
 export function exposeSpecTools(
   spec: IntegrationSpawnSpec,
@@ -139,6 +138,8 @@ export function exposeSpecTools(
   const allowlist = spec.toolAllowlist ? new Set(spec.toolAllowlist) : null;
   const exposure: SpecExposure = { definitions: [], upstreamNames: new Map(), unavailable: [] };
   const seen = new Set<string>();
+  /** Losses under a selection of every tool. */
+  const unnamed: SpecExposure["unavailable"] = [];
   for (const upstream of listed) {
     const { tool, fingerprint } = upstream;
     if (seen.has(tool.name)) continue;
@@ -150,8 +151,8 @@ export function exposeSpecTools(
       continue;
     }
     if (exclusion !== null) {
-      if (allowlist?.has(tool.name))
-        exposure.unavailable.push({ name: tool.name, reason: exclusion });
+      if (allowlist) exposure.unavailable.push({ name: tool.name, reason: exclusion });
+      else if (exclusion !== "hidden_tools") unnamed.push({ name: tool.name, reason: exclusion });
       continue;
     }
     const exposed = exposedDescriptor(spec, tool, opts.from, (name) =>
@@ -172,9 +173,13 @@ export function exposeSpecTools(
     seen.add(name);
     const exclusion = toolExclusion(name, allowlist, hidden, blocked);
     if (exclusion === "allowlist") continue;
-    // A selection of every tool names no loss, but for a listing cut short.
-    if (!allowlist && (exclusion !== null || reason !== "listing_too_large")) continue;
-    exposure.unavailable.push({ name, reason: exclusion ?? reason });
+    const loss = { name, reason: exclusion ?? reason };
+    // A listing cut short is named even beside the tools it still gives.
+    if (allowlist || loss.reason === "listing_too_large") exposure.unavailable.push(loss);
+    else if (exclusion !== "hidden_tools") unnamed.push(loss);
+  }
+  if (exposure.definitions.length === 0 && !spec.apiCalls?.length) {
+    exposure.unavailable.push(...unnamed);
   }
   for (const name of allowlist ?? []) {
     if (!seen.has(name)) exposure.unavailable.push({ name, reason: "not_listed" });

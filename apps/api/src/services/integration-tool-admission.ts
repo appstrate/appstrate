@@ -4,85 +4,62 @@
 
 import type { Context } from "hono";
 import { and, eq, inArray } from "drizzle-orm";
-import { hiddenToolNames, type IntegrationManifest } from "@appstrate/core/integration";
+import type { IntegrationManifest } from "@appstrate/core/integration";
 import { getErrorMessage } from "@appstrate/core/errors";
-import { MAX_APPROVED_FINGERPRINTS_PER_TOOL } from "@appstrate/core/sidecar-types";
 import { db } from "@appstrate/db/client";
 import {
   integrationToolApprovals,
   integrationToolBlocks,
   orgPackageSettings,
   type ToolAdmission,
-  type ToolDefinition,
 } from "@appstrate/db/schema";
 import type { DbOrTx, Tx } from "../lib/db-helpers.ts";
 import { logger } from "../lib/logger.ts";
 import type { AppEnv } from "../types/index.ts";
 import { readIntegrationManifestForConnect } from "./integration-service.ts";
 import {
-  declaredToolNames,
-  isClosedRemoteCatalog,
+  planToolAdmission,
+  toolKey,
   toolPolicyQueries,
+  type ListedDefinition,
 } from "./integration-tool-catalog.ts";
-import { lockToolPolicy, toolKey } from "./integration-tool-policy.ts";
+import { lockToolPolicy } from "./integration-tool-policy.ts";
 import { readToolSnapshots } from "./integration-tool-snapshot-reads.ts";
 import { readToolAdmission } from "./org-package-settings.ts";
 import { lockPlaceablePackage } from "./space-packages.ts";
 import { recordAudit, recordAuditFromContext } from "./audit.ts";
 
-interface ListedDefinition {
-  name: string;
-  fingerprint: string;
-  /** Null past the snapshot's size cap: a definition nobody can review is never approved. */
-  definition: ToolDefinition | null;
-}
-type Candidate = ListedDefinition & { definition: ToolDefinition };
+const listedKeysOf = (snapshots: readonly { tools: readonly ListedDefinition[] }[]) =>
+  new Set(snapshots.flatMap((s) => s.tools.map(toolKey)));
 
-/** The listed tools that may be admitted: on a closed catalog, readable and not hidden. */
-function candidatesOf(manifest: IntegrationManifest, tools: readonly ListedDefinition[]) {
-  if (!isClosedRemoteCatalog(manifest)) return [];
-  const hidden = hiddenToolNames(manifest);
-  return tools.filter((t): t is Candidate => t.definition !== null && !hidden.has(t.name));
-}
-
-/**
- * What the organization's decisions, read through `executor`, admit of `candidates`: `fresh` hold
- * no approval (a declared tool's first definition, or what the rule admits), `changed` hold
- * approvals at other definitions only and the rule admits them.
- */
+/** {@link planToolAdmission} on the organization's rule and decisions, read through `executor`. */
 async function admissionPlan(
   executor: DbOrTx,
   orgId: string,
   packageId: string,
   manifest: IntegrationManifest,
-  candidates: readonly Candidate[],
+  tools: readonly ListedDefinition[],
+  listedKeys: ReadonlySet<string>,
 ) {
   const query = toolPolicyQueries(executor, { orgId, spaceId: null }, packageId);
-  const [rule, held, blocked] = await Promise.all([
+  const [rule, approvals, blocked] = await Promise.all([
     readToolAdmission(orgId, packageId, executor),
     query.approvals({
       id: integrationToolApprovals.id,
-      toolName: integrationToolApprovals.toolName,
+      tool_name: integrationToolApprovals.toolName,
       fingerprint: integrationToolApprovals.fingerprint,
-      approvedBy: integrationToolApprovals.approvedBy,
+      approved_by: integrationToolApprovals.approvedBy,
     }),
     query.blocks({ toolName: integrationToolBlocks.toolName }),
   ]);
-  const declared = new Set(declaredToolNames(manifest));
-  const organizationBlocks = new Set(blocked.map((b) => b.toolName));
-  const approvalsOf = (name: string) => held.filter((a) => a.toolName === name);
-  const fresh: Candidate[] = [];
-  const changed: Candidate[] = [];
-  for (const tool of candidates) {
-    if (organizationBlocks.has(tool.name)) continue;
-    const approvals = approvalsOf(tool.name);
-    if (approvals.some((a) => a.fingerprint === tool.fingerprint)) continue;
-    const admits = rule === "auto";
-    if (approvals.length === 0) {
-      if (declared.has(tool.name) || admits) fresh.push(tool);
-    } else if (admits) changed.push(tool);
-  }
-  return { fresh, changed, approvalsOf };
+  return planToolAdmission({
+    rule,
+    manifest,
+    approvals,
+    organizationBlocks: blocked.map((b) => b.toolName),
+    tools,
+    listedKeys,
+  });
 }
 
 /** Writes in `tx`, under the organization's tool-policy lock, what `tools` admits; answers the rows added. */
@@ -92,30 +69,16 @@ async function admitLocked(
   packageId: string,
   manifest: IntegrationManifest,
   tools: readonly ListedDefinition[],
+  listedKeys: ReadonlySet<string>,
 ) {
-  const plan = await admissionPlan(tx, orgId, packageId, manifest, candidatesOf(manifest, tools));
-  // A changed tool's automatic approvals still standing for another listing (two instances
-  // behind a templated URL) stay; the others are replaced by the definition listed now.
-  const stale: string[] = [];
-  const approve = [...plan.fresh];
-  if (plan.changed.length > 0) {
-    const listedElsewhere = new Set(
-      (await readToolSnapshots({ orgId, packageId }, tx)).flatMap((s) => s.tools.map(toolKey)),
-    );
-    for (const tool of plan.changed) {
-      const approvals = plan.approvalsOf(tool.name);
-      const dropped = approvals.filter(
-        (a) =>
-          a.approvedBy === null &&
-          !listedElsewhere.has(toolKey({ name: a.toolName, fingerprint: a.fingerprint })),
-      );
-      if (approvals.length - dropped.length >= MAX_APPROVED_FINGERPRINTS_PER_TOOL) continue;
-      stale.push(...dropped.map((a) => a.id));
-      approve.push(tool);
-    }
-  }
+  const { approve, stale } = await admissionPlan(tx, orgId, packageId, manifest, tools, listedKeys);
   if (stale.length > 0) {
-    await tx.delete(integrationToolApprovals).where(inArray(integrationToolApprovals.id, stale));
+    await tx.delete(integrationToolApprovals).where(
+      inArray(
+        integrationToolApprovals.id,
+        stale.map((a) => a.id),
+      ),
+    );
   }
   if (approve.length === 0) return [];
   return tx
@@ -156,8 +119,8 @@ const auditAdmitted = (
 /**
  * Approves for the organization, with no author, what one recorded listing admits. A tool already
  * holding approvals keeps its human ones; its automatic ones at a definition no snapshot lists any
- * more are replaced, and one that would exceed {@link MAX_APPROVED_FINGERPRINTS_PER_TOOL} stays
- * pending. Never throws: the listing is recorded either way, and what is left waits for a review.
+ * more are replaced, and one that would exceed the per-tool limit stays pending. Never throws: the
+ * listing is recorded either way, and what is left waits for a review.
  */
 export async function admitListedTools(params: {
   orgId: string;
@@ -168,14 +131,21 @@ export async function admitListedTools(params: {
   try {
     const read = await readIntegrationManifestForConnect({ orgId }, packageId);
     if (!read.ok) return;
-    const candidates = candidatesOf(read.manifest, params.tools);
-    if (candidates.length === 0) return;
-    // Read without the lock first: most listings admit nothing, and the lock is exclusive.
-    const unlocked = await admissionPlan(db, orgId, packageId, read.manifest, candidates);
-    if (unlocked.fresh.length === 0 && unlocked.changed.length === 0) return;
+    // Read without the lock first: most listings admit nothing, and the lock is exclusive. With no
+    // other listing known, this plan admits at least what the locked one does.
+    const unlocked = await admissionPlan(
+      db,
+      orgId,
+      packageId,
+      read.manifest,
+      params.tools,
+      new Set(),
+    );
+    if (unlocked.approve.length === 0) return;
     const admitted = await db.transaction(async (tx) => {
       await lockToolPolicy(tx, { orgId, spaceId: null }, packageId);
-      return admitLocked(tx, orgId, packageId, read.manifest, params.tools);
+      const listedKeys = listedKeysOf(await readToolSnapshots({ orgId, packageId }, tx));
+      return admitLocked(tx, orgId, packageId, read.manifest, params.tools, listedKeys);
     });
     await auditAdmitted(orgId, packageId, admitted);
   } catch (err) {
@@ -212,8 +182,10 @@ export async function setToolAdmission(
       .where(and(eq(orgPackageSettings.orgId, orgId), eq(orgPackageSettings.packageId, packageId)));
     await lockToolPolicy(tx, { orgId, spaceId: null }, packageId);
     const admitted: { toolName: string; fingerprint: string }[] = [];
-    for (const snapshot of await readToolSnapshots({ orgId, packageId }, tx)) {
-      admitted.push(...(await admitLocked(tx, orgId, packageId, manifest, snapshot.tools)));
+    const snapshots = await readToolSnapshots({ orgId, packageId }, tx);
+    const listedKeys = listedKeysOf(snapshots);
+    for (const { tools } of snapshots) {
+      admitted.push(...(await admitLocked(tx, orgId, packageId, manifest, tools, listedKeys)));
     }
     return { before, admitted };
   });

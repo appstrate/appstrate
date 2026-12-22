@@ -301,6 +301,71 @@ describe("End-Users API", () => {
       expect(second.status).toBe(200);
       expect(await second.json()).toMatchObject({ name: null, email: "two@example.com" });
     });
+
+    describe("metadata", () => {
+      const keys = (count: number, prefix = "k") =>
+        Object.fromEntries(Array.from({ length: count }, (_, i) => [`${prefix}${i}`, i]));
+
+      async function endUserHolding(metadata: Record<string, unknown>) {
+        const id = prefixedId("eu");
+        await db
+          .insert(endUsers)
+          .values({ id, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId, metadata });
+        const patch = (body: unknown) =>
+          app.request(`/api/end-users/${id}`, {
+            method: "PATCH",
+            headers: { ...apiKeyHeaders(), "Content-Type": "application/json" },
+            body: JSON.stringify({ metadata: body }),
+          });
+        const stored = async () =>
+          (await db.select().from(endUsers).where(eq(endUsers.id, id)))[0]!.metadata;
+        return { patch, stored };
+      }
+
+      it("merges the keys sent and removes those sent as null", async () => {
+        const { patch, stored } = await endUserHolding({ plan: "pro", seats: 3, note: null });
+        const res = await patch({ plan: null, beta: true });
+        expect(res.status).toBe(200);
+        expect(((await res.json()) as any).metadata).toEqual({ seats: 3, note: null, beta: true });
+        expect(await stored()).toEqual({ seats: 3, note: null, beta: true });
+      });
+
+      it("refuses a patch whose merged result holds more than 50 keys", async () => {
+        const { patch, stored } = await endUserHolding(keys(50));
+        const res = await patch({ extra: 1 });
+        expect(res.status).toBe(400);
+        expect(await res.json()).toMatchObject({
+          code: "validation_failed",
+          errors: [{ field: "metadata", code: "invalid_value" }],
+        });
+        expect(await stored()).toEqual(keys(50));
+      });
+
+      it("lets a row already above 50 keys shrink or keep its size, never grow", async () => {
+        const { k0: _removed, ...rest } = keys(60);
+        const { patch, stored } = await endUserHolding(keys(60));
+        expect((await patch({ k1: "changed" })).status).toBe(200);
+        expect((await patch({ k0: null })).status).toBe(200);
+        expect(await stored()).toEqual({ ...rest, k1: "changed" });
+
+        expect((await patch({ extra: 1 })).status).toBe(400);
+        expect(await stored()).toEqual({ ...rest, k1: "changed" });
+      });
+
+      it("accepts a patch replacing all 50 keys at once", async () => {
+        const { patch, stored } = await endUserHolding(keys(50));
+        const removals = Object.fromEntries(Object.keys(keys(50)).map((key) => [key, null]));
+        expect((await patch({ ...removals, ...keys(50, "n") })).status).toBe(200);
+        expect(await stored()).toEqual(keys(50, "n"));
+      });
+
+      it("keeps both of two concurrent patches", async () => {
+        const { patch, stored } = await endUserHolding({});
+        const answers = await Promise.all([patch({ a: 1 }), patch({ b: 2 }), patch({ c: 3 })]);
+        expect(answers.map((r) => r.status)).toEqual([200, 200, 200]);
+        expect(await stored()).toEqual({ a: 1, b: 2, c: 3 });
+      });
+    });
   });
 
   describe("a value another end-user of the space holds", () => {

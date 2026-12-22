@@ -4,11 +4,9 @@
  * Object-key layout of the `agent-packages` bucket (published version ZIPs).
  *
  * This module is a LEAF: pure strings, no I/O, no service imports. Both the
- * writer (`package-storage.ts`, which pulls the whole AFPS bundle/catalog
- * graph) and the deletion/reconciliation paths (`package-storage-deletion.ts`,
- * `storage-orphans.ts`, reached from `organizations.ts`) need the layout, and
- * routing them through `package-storage.ts` would drag that heavy graph into
- * the org-deletion transaction path. Same reasoning as
+ * writer (`package-storage.ts`) and the deletion/reconciliation paths
+ * (`package-storage-deletion.ts`, which the writer itself calls, and
+ * `storage-orphans.ts`) need the layout. Same reasoning as
  * `run-workspace-manifest.ts`.
  *
  * ONE definition of the key means the outbox job, the orphan scanner's

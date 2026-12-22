@@ -11,28 +11,17 @@
 
 import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
 import { presentationMethod } from "@appstrate/ui/transcript/tool-presentation";
-import { toolCallOutcome, transcriptItems, type ToolCallItem } from "@appstrate/ui/transcript/rows";
-import { callSpaceOf } from "./chat-call.ts";
+import { transcriptItems, type ToolCallItem } from "@appstrate/ui/transcript/rows";
+import type { ToolPhase } from "@appstrate/ui/transcript/tool-result";
+import { callPhase, callSpaceOf } from "./chat-call.ts";
 import type { AssistantThreadMessage, ChatThreadMessage } from "./chat-thread.ts";
 
-/** `running` only while the call's turn runs: a call left without an outcome after it failed. */
-export type ConversationToolStatus = "running" | "success" | "error";
-
 export interface ConversationToolCall {
-  toolCallId: string;
+  item: ToolCallItem;
   /** 1-based: the conversation's assistant turn the call belongs to. */
   turn: number;
-  toolName: string;
-  input: unknown;
-  /** The unwrapped result, absent when the call failed without one. */
-  output: unknown;
-  /** How the platform presented the call (on the call, else on its response), for `showCall`. */
-  presentation?: ToolPresentation;
-  status: ConversationToolStatus;
-  /** What a failed call says, from its error text or its failure payload. */
-  error?: string;
-  /** How long the tool ran, as the engine measured it. Absent while it runs. */
-  durationMs?: number;
+  /** `running` only while the call's turn runs: a call left without an outcome after it failed. */
+  status: ToolPhase;
   /** A lookup by the panel's count ({@link isPanelLookup}), kept apart from the actions. False once it failed. */
   lookup: boolean;
   /** The space the call acted in, stamped on it by the chat. */
@@ -48,7 +37,7 @@ export interface ConversationTools {
 export function isPanelLookup(
   stamped: boolean,
   presentation: ToolPresentation | undefined,
-  status: ConversationToolStatus,
+  status: ToolPhase,
 ): boolean {
   if (status === "error") return false;
   if (stamped) return true;
@@ -68,23 +57,13 @@ const byMessages = new WeakMap<
 >();
 
 function toolCall(turn: number, item: ToolCallItem): ConversationToolCall {
-  // A call cut short in a turn that ended (`interrupted`) failed.
-  const status = item.state === "running" || item.state === "success" ? item.state : "error";
-  const { output, error } = toolCallOutcome(item);
-  const { presentation } = item;
-  const durationMs = item.response?.duration_ms;
+  const status = callPhase(item);
   const spaceId = callSpaceOf(item);
   return {
-    toolCallId: item.callId,
+    item,
     turn,
-    toolName: item.name,
-    input: item.arguments,
-    output,
-    ...(presentation ? { presentation } : {}),
     status,
-    ...(error ? { error } : {}),
-    ...(durationMs !== undefined ? { durationMs } : {}),
-    lookup: isPanelLookup(item.lookup, presentation, status),
+    lookup: isPanelLookup(item.lookup, item.presentation, status),
     ...(spaceId ? { spaceId } : {}),
   };
 }

@@ -245,19 +245,19 @@ only when the operator named `docker`, and nothing otherwise (no backend: only
 agents with no local source run); `--sandbox-adapter firecracker` on tier 0
 fails before any install work.
 
-**Upgrades.** Re-running the installer over an existing install merges the
-fresh `.env` into the existing one, existing values winning (`mergeEnv`,
-`apps/cli/src/lib/install/upgrade.ts`). An upgrade that names no backend (no
+**Upgrades.** Re-running the installer over an existing install edits its
+`.env` as text (`upgradeEnvText`, `apps/cli/src/lib/install/upgrade.ts`): the
+lines it holds stay as they are, and the keys it lacks are appended. An upgrade that names no backend (no
 flag, no env) asks nothing and keeps the one the install runs
 (`installedSandboxAdapter`): the `SANDBOX_ADAPTER` its `.env` names, else
 `firecracker` when its `MODULES` loads that module, else `docker`. An upgrade
-that names `firecracker` re-applies `FIRECRACKER_RUNNER_URL` and
-`FIRECRACKER_RUNNER_TOKEN` after the merge — reusing the existing token when
+that names a backend writes it to `SANDBOX_ADAPTER`; `firecracker` also
+replaces `FIRECRACKER_RUNNER_URL` and `FIRECRACKER_RUNNER_TOKEN` — reusing the existing token when
 none was passed — and keeps `FIRECRACKER_RUNNER_TLS_REQUIRED=0` only while the
 runner URL is still an opted-in plaintext one.
 
-> **Re-installing over a hand-edited `.env`:** an existing `MODULES` wins the
-> merge, so if you previously hand-set it, re-running the installer with
+> **Re-installing over a hand-edited `.env`:** an existing `MODULES` line
+> stays, so if you previously hand-set it, re-running the installer with
 > `--sandbox-adapter firecracker` will **not** append `firecracker` to it. Add
 > `firecracker` to your `MODULES` line yourself in that case.
 
@@ -569,7 +569,7 @@ and its start fails.
    egresses as uid 1000. Its only supplementary group is `workspace` (1003;
    `/workspace` is `2770 root:workspace`, closed to every other uid), granted on
    `--workspace`, which the process adapter passes only when the integration
-   opted into the workspace and the run carries a directory handle; otherwise
+   opted into the workspace and the run has one; otherwise
    the runner has none. The image build runs `guest/runner-exec-selftest.sh`
    against the compiled wrapper, as root rather than through the setuid bit:
    it covers the refusals (a malformed uid argument, a uid outside the pool,
@@ -688,7 +688,7 @@ pinned constant is still the build placeholder — a dev/source build; set
 `FIRECRACKER_ARTIFACTS_PUBKEY` or use `FIRECRACKER_ARTIFACTS_LOCAL=1`). The
 daemon never boots artifacts it cannot drive, nor a corrupt/tampered/
 unauthenticated asset. The `guest_protocol` couples the daemon engine (config
-drive, MMDS payload, rootfs layout, the guest kernel options the
+drive, MMDS payload, sidecar env keys, rootfs layout, the guest kernel options the
 guest firewall needs) to the artifacts; its bump rules
 are documented beside the constant.
 

@@ -17,12 +17,14 @@ import { runs } from "@appstrate/db/schema";
 import { ACTIVE_RUN_STATUSES } from "@appstrate/db/run-status";
 import { computeBackoffDelayMs } from "@appstrate/afps-shared/backoff";
 import { getErrorMessage } from "@appstrate/core/errors";
+import { withLaunchWarnings } from "@appstrate/core/start-run-client";
 import {
   untilAborted,
   type ChildRunEnd,
   type ChildRunPort,
   type OpenRun,
 } from "@appstrate/runner-pi";
+import type { ResolutionFieldError } from "../lib/errors.ts";
 import { logger } from "../lib/logger.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import { waitForRunTerminal } from "./run-wait.ts";
@@ -38,7 +40,7 @@ const READ_MAX_ATTEMPTS = 6;
 const READ_BACKOFF = { baseMs: 500, capMs: 8_000 };
 
 export interface ChildLaunch {
-  launched(runId: string): void;
+  launched(runId: string, warnings: ResolutionFieldError[]): void;
   /** Unless the call `returned` the child's end, the run is told when it comes. */
   settle(returned: boolean): void;
 }
@@ -57,6 +59,8 @@ export interface RunTreeWatch extends ChildRunPort {
 
 interface Child {
   runId: string | null;
+  /** What its launch warned of; absent on a child found by its row, its launch having failed. */
+  warnings?: ResolutionFieldError[];
   end?: ChildRunEnd;
 }
 
@@ -138,7 +142,8 @@ export function watchRunTree(
       return { runId, packageId: null, name: null, status: null, payload };
     });
     if (!end || closing.signal.aborted) return;
-    child.end = end;
+    const { warnings } = child;
+    child.end = warnings ? { ...end, payload: withLaunchWarnings(end.payload, { warnings }) } : end;
     endReady();
   };
 
@@ -240,8 +245,9 @@ export function watchRunTree(
       const child: Child = { runId: null };
       children.add(child);
       return {
-        launched(runId) {
+        launched(runId, warnings) {
           child.runId = runId;
+          child.warnings = warnings;
           known.add(runId);
         },
         settle(returned) {

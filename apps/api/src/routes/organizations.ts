@@ -40,16 +40,15 @@ import {
   orgSettingsPatchSchema,
   personalSpaceRoleImpact,
 } from "../services/organizations.ts";
-import { getErrorMessage } from "@appstrate/core/errors";
 import { toSlug, SLUG_REGEX, isReservedScope } from "@appstrate/core/naming";
-import { ApiError, forbidden, invalidRequest, notFound, parseBody } from "../lib/errors.ts";
+import { ApiError, forbidden, invalidRequest, notFound } from "../lib/errors.ts";
 import {
   CURRENT_API_VERSION,
   isVersionSupported,
   unsupportedApiVersion,
 } from "../lib/api-versions.ts";
 import { readJsonBody } from "@appstrate/core/request-body";
-import { listResponse } from "@appstrate/core/list-query";
+import { listResponse, parseStrictQuery } from "@appstrate/core/list-query";
 import {
   createInvitation,
   InvitationAlreadyPendingError,
@@ -59,14 +58,12 @@ import {
   updateInvitation,
 } from "../services/invitations.ts";
 import { assertSpaceAssignmentsValid } from "../services/space-assignments.ts";
-import { provisionDefaultAgentForOrg } from "../services/default-agent.ts";
+import { organizationCreated } from "../services/org-created.ts";
 import { effectiveOrgStorageLimit } from "../services/files.ts";
 import { getEnv } from "@appstrate/env";
 import { mayCreateOrganization } from "@appstrate/db/auth-policy";
-import { createDefaultSpace } from "../services/spaces.ts";
 import { listSpacesOfMembers, memberRowsShown } from "../services/space-members.ts";
 import { emitEvent } from "../lib/modules/module-loader.ts";
-import { logger } from "../lib/logger.ts";
 import { recordAuditFromContext } from "../services/audit.ts";
 import { recordSharesRemoved } from "../services/connection-shares.ts";
 import { ASSIGNABLE_ORG_ROLES, type OrganizationMemberSpace } from "@appstrate/shared-types";
@@ -189,22 +186,13 @@ router.post("/", async (c) => {
 
   const org = await createOrganization(data.name.trim(), slug, user.id);
 
-  // Notify modules of org creation (non-fatal — errors isolated per module)
-  await emitEvent("onOrgCreate", org.id, user.email);
-
-  // Create default space for the new org (non-fatal)
-  const defaultSpace = await createDefaultSpace(org.id, user.id).catch((err) => {
-    logger.warn("Failed to create default space for new org", {
-      orgId: org.id,
-      error: getErrorMessage(err),
-    });
-    return null;
+  await organizationCreated({
+    orgId: org.id,
+    slug: org.slug,
+    defaultSpaceId: org.defaultSpaceId,
+    userId: user.id,
+    userEmail: user.email,
   });
-
-  // Provision default hello-world agent + activate in the default space (non-fatal)
-  if (defaultSpace) {
-    await provisionDefaultAgentForOrg(org.id, org.slug, user.id, defaultSpace.id).catch(() => {});
-  }
 
   await recordAuditFromContext(c, {
     action: "org.created",
@@ -374,40 +362,23 @@ router.patch("/:orgId", requirePermission("org", "update"), async (c) => {
 router.delete("/:orgId", requirePermission("org", "delete"), async (c) => {
   const orgId = c.req.param("orgId")!;
 
-  try {
-    // Reserve FIRST, notify SECOND, delete THIRD — the order is load-bearing,
-    // do not reorder.
-    //
-    // `onOrgDelete` handlers do destructive work outside this database and
-    // outside any transaction we can roll back (the billing module drains
-    // billing then cancels the Stripe subscription and drops the billing
-    // account; the mcp module drops the org from the RFC 8707 audience
-    // allowlist). `deleteOrganization` refuses — from inside its transaction —
-    // when runs are in progress. The reservation closes that window: it stamps
-    // `deleting_at` under the per-org lock run admission takes, so a repeat of
-    // this DELETE resumes and the hooks tolerate a second `onOrgDelete`.
-    //
-    await reserveOrgDeletion(orgId);
+  // Reserve FIRST, notify SECOND, delete THIRD — the order is load-bearing,
+  // do not reorder.
+  //
+  // `onOrgDelete` handlers do destructive work outside this database and
+  // outside any transaction we can roll back (the billing module drains
+  // billing then cancels the Stripe subscription and drops the billing
+  // account; the mcp module drops the org from the RFC 8707 audience
+  // allowlist). `deleteOrganization` refuses — from inside its transaction —
+  // when runs are in progress. The reservation closes that window: it stamps
+  // `deleting_at` under the per-org lock run admission takes, so a repeat of
+  // this DELETE resumes and the hooks tolerate a second `onOrgDelete`.
+  await reserveOrgDeletion(orgId);
 
-    // Notify modules of org deletion (non-fatal — errors isolated per module, FK CASCADE handles cleanup)
-    await emitEvent("onOrgDelete", orgId);
+  // Notify modules of org deletion (non-fatal — errors isolated per module, FK CASCADE handles cleanup)
+  await emitEvent("onOrgDelete", orgId);
 
-    await deleteOrganization(orgId);
-  } catch (err) {
-    if (err instanceof ApiError) throw err;
-    const msg = err instanceof Error ? err.message : "Failed to delete organization";
-    // This catch spans three calls and logs nothing — a `delete_failed` used
-    // to produce ZERO log lines, so the only record was a message the client
-    // got and the operator did not. `cause` puts it in the request-scoped log
-    // (and carries any chain beneath it, which `msg` flattens away).
-    throw new ApiError({
-      status: 400,
-      code: "delete_failed",
-      title: "Bad Request",
-      detail: msg,
-      cause: err,
-    });
-  }
+  await deleteOrganization(orgId);
 
   // org_id on audit_events is denormalized (no FK), so this tombstone persists
   // after the org row is gone — the audit trail outlives the org by design.
@@ -438,7 +409,6 @@ router.post("/:orgId/members", requirePermission("members", "invite"), async (c)
   const orgId = c.req.param("orgId")!;
   const data = await readJsonBody(c, addMemberSchema);
   const role = data.role;
-  // Before the try: the catch below turns anything it wraps into a 500.
   await assertSpaceAssignmentsValid({ orgId, role, assignments: data.space_assignments });
 
   try {
@@ -477,12 +447,7 @@ router.post("/:orgId/members", requirePermission("members", "invite"), async (c)
         extensions: { invitation_id: err.invitationId },
       });
     }
-    throw new ApiError({
-      status: 500,
-      code: "invitation_failed",
-      title: "Internal Error",
-      detail: err instanceof Error ? err.message : "Failed to send invitation",
-    });
+    throw err;
   }
 });
 
@@ -728,7 +693,7 @@ router.get(
   requirePermission("org", "settings"),
   async (c) => {
     const orgId = c.req.param("orgId")!;
-    const query = parseBody(spaceRoleReferenceSchema, c.req.query());
+    const query = parseStrictQuery(c, spaceRoleReferenceSchema);
     return c.json(await personalSpaceRoleImpact(orgId, toAssignment(query)));
   },
 );

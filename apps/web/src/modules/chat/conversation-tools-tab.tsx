@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import type { ConversationToolCall } from "@appstrate/module-chat/conversation-tools";
 import { activityCounts } from "@appstrate/ui/transcript/rows";
 import { subjectIconSrc, type ShownCall } from "@appstrate/ui/transcript/tool-presentation";
-import { ToolResponseDetail } from "@appstrate/ui/transcript/tool-response-detail";
+import { ToolCallDetail } from "@appstrate/ui/transcript/tool-response-detail";
 import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
 import { CallStep } from "@appstrate/ui/transcript/call-step";
 import { cn } from "@appstrate/ui/cn";
@@ -73,6 +73,7 @@ function ToolCallStep({
   const { t } = useTranslation("chat");
   const words = useTranscriptWords();
   const openItem = useOpenItem(open);
+  const durationMs = call.item.response?.duration_ms;
   return (
     <CallStep
       {...openItem}
@@ -83,8 +84,8 @@ function ToolCallStep({
       trailing={
         <>
           {spanning ? <RowSpaceName spaceId={call.spaceId} /> : null}
-          {call.durationMs === undefined ? null : (
-            <span className="shrink-0 text-xs tabular-nums">{formatDuration(call.durationMs)}</span>
+          {durationMs === undefined ? null : (
+            <span className="shrink-0 text-xs tabular-nums">{formatDuration(durationMs)}</span>
           )}
         </>
       }
@@ -99,15 +100,7 @@ function ToolCallStep({
         onShowInThread={onShowInThread}
       />
       <TranscriptTextContext value={words}>
-        <ToolResponseDetail
-          input={call.input}
-          output={call.output}
-          error={call.error}
-          metadata={{
-            tool_call_id: call.toolCallId,
-            ...(call.durationMs === undefined ? {} : { duration_ms: call.durationMs }),
-          }}
-        />
+        <ToolCallDetail item={call.item} />
       </TranscriptTextContext>
     </CallStep>
   );
@@ -189,7 +182,7 @@ export function ConversationToolsList({
   const lookups = tools.calls.filter((call) => call.lookup).length;
   const shown = showLookups
     ? tools.calls
-    : tools.calls.filter((call) => !call.lookup || call.toolCallId === openToolCallId);
+    : tools.calls.filter((call) => !call.lookup || call.item.callId === openToolCallId);
   const spanning = actsInSeveralSpaces(shown);
   const turns = [...new Set(shown.map((call) => call.turn))];
 
@@ -228,10 +221,10 @@ export function ConversationToolsList({
                 {shown
                   .filter((call) => call.turn === turn)
                   .map((call) => {
-                    const open = call.toolCallId === openToolCallId;
+                    const open = call.item.callId === openToolCallId;
                     return (
                       <ToolCallStep
-                        key={call.toolCallId}
+                        key={call.item.callId}
                         call={call}
                         shown={show(call)}
                         spanning={spanning}

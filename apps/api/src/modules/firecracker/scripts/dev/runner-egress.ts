@@ -124,7 +124,6 @@ const MITM_CREDENTIALS = {
     {
       auth_key: MITM_AUTH_KEY,
       auth_type: "api_key",
-      fields: { api_key: MITM_VALUE },
       authorized_uris: MITM_URIS,
     },
   ],
@@ -136,7 +135,6 @@ const MITM_CREDENTIALS = {
       allow_server_override: false,
     },
   },
-  expires_at_epoch_ms: { [MITM_AUTH_KEY]: null },
 };
 
 /** A refusal that must come from a permission check, not from a missing target. */

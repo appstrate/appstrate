@@ -54,7 +54,7 @@ describe("process adapter — delivery.files across connections of one run", () 
       spec: s,
       bundleRoot,
       egress: null,
-      workspaceHandle: null,
+      workspace: null,
       onStderrLine: () => {},
     });
   }

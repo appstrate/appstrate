@@ -275,7 +275,7 @@ export const endUsersPaths = {
       tags: ["End Users"],
       summary: "Update an end-user",
       description:
-        "Update end-user name, email, externalId, or metadata. An absent field is left unchanged; `null` clears `name`, `email` or `externalId`. `metadata` is merged key by key into the stored value.",
+        "Update end-user name, email, externalId, or metadata. An absent field is left unchanged; `null` clears `name`, `email` or `externalId`. `metadata` is merged key by key into the stored value (RFC 7396): `null` removes a key.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -310,7 +310,7 @@ export const endUsersPaths = {
                     maxLength: 500,
                   },
                   description:
-                    "Key-value metadata. Max 50 keys, key length 1\u201340 chars, values: string (max 500), number, boolean, or null.",
+                    "Key-value metadata to merge. Key length 1\u201340 chars, values: string (max 500), number, boolean, or `null` to remove the key. A patch that leaves more than 50 keys is refused, unless it adds nothing to the number already stored.",
                 },
               },
               additionalProperties: false,

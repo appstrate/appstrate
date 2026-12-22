@@ -36,6 +36,7 @@ test("OAuth signup assignments survive create, edit, and temporary role changes"
     name: /Enregistrer un client OAuth|Register an OAuth client/i,
   });
   const name = `Signup client ${Date.now()}`;
+  await expect(dialog.locator("#oauth-scope-openid")).toBeVisible();
   await dialog.locator("#oauth-client-name").fill(name);
   await dialog
     .getByPlaceholder("https://example.com/oauth/callback")

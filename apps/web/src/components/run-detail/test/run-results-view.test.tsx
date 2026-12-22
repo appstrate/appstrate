@@ -108,7 +108,6 @@ describe("the single produced file", () => {
     const only = file({
       name: "rapport.md",
       capabilities: {
-        visible: true,
         metadata: true,
         download: true,
         preview: false,

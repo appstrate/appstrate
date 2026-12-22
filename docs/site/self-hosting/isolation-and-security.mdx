@@ -11,6 +11,26 @@ Model-written commands and local MCP servers run only in a run's sandbox, which 
 
 A run gets a sandbox only when its agent declares an integration that runs locally: `@appstrate/sandbox` (a terminal and files) or another integration with a local MCP server (`source.kind: "local"`). For each such run the platform creates an internal bridge network named `appstrate-exec-<runId>`. A fresh **sidecar** joins it, and so does one **runner** container per local integration. The sidecar also joins `appstrate-egress`, a shared network with internet access. A runner's only way out is a forward proxy the sidecar opens for it, which applies the egress rules below and refuses internal addresses, the platform's included. Under `SANDBOX_EGRESS=closed`, `@appstrate/sandbox`'s runner gets no forward proxy, only an egress listener that refuses every destination, and its DNS answers no external name with an outside address, so the code an agent runs reaches no Internet ([network policy](/features/sandbox-and-sidecar#network-policy)). When the run ends, the containers and the network are removed, and leftovers from a crash are reclaimed at the next boot.
 
+### What child runs share
+
+<Callout type="info" title="Preview">
+  Child runs are not yet in the latest release.
+</Callout>
+
+An agent can launch [child runs](/features/tools#child-runs). By default, a child that needs a sandbox works in the sandbox of the run that launched it. They are not isolated from each other there.
+
+| Shared by default                                                                      | Never shared                                                           |
+| -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| **Files**: the whole workspace. Each can read, change and delete what the other wrote. | The conversation with the model: each run has its own.                 |
+| **Machine**: the same runners, with their processes, memory, CPU and run size.         | The choice of tools: a run calls only the tools its own agent selects. |
+| **Network**: the same sidecar and the same way out.                                    | The record of calls: each call is recorded on the run that made it.    |
+
+A child brings no new access into a sandbox: the launch is refused unless the sandbox already runs every local integration of the child, at the same version, with the same connections. A child always runs as the same member or end-user as its parent, in the same space, so a sandbox is never shared between two people or two organizations.
+
+To isolate a child, launch it with `workspace: "separate"`: it gets a sandbox of its own, with its own files, runners and network. Do this when a child reads content you do not trust. The agent makes this choice at each launch, and no instance setting forces it. To rule child runs out, [block](/integrations/remote-tool-approvals#block-a-tool) the `start_run` tool of `@appstrate/platform`.
+
+### Sidecars and the egress network
+
 There is no sidecar pool: every sandbox starts its own sidecar. `appstrate-egress` is created once and never deleted, because several API processes can share a Docker daemon.
 
 ## Credentials stay out of the model's reach

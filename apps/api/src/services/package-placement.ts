@@ -7,8 +7,22 @@ import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { orgPackageOffers, packages, schedules, spacePackages, spaces } from "@appstrate/db/schema";
 import { lockOrganizationRow, type DbOrTx, type Tx } from "../lib/db-helpers.ts";
+import { notEphemeralFilter } from "../lib/package-helpers.ts";
 import { disableSchedules } from "./schedules-naming-connection.ts";
 import { packageReachesSpaceSql, placedSql, placementRowJoin } from "./package-activation.ts";
+
+/** Placement only. The caller checks the org boundary and the required permission. */
+export async function isPackageReadableInSpace(
+  spaceId: string,
+  packageId: string,
+): Promise<boolean> {
+  const [row] = await db
+    .select({ id: packages.id })
+    .from(packages)
+    .where(and(eq(packages.id, packageId), notEphemeralFilter(), placedSql(spaceId)))
+    .limit(1);
+  return !!row;
+}
 
 export async function listOfferedPackageIds(
   orgId: string,

@@ -390,7 +390,7 @@ describe("the summary, open", () => {
     const failedCall = toolPart("call_f", { integration: true, state: "output-error" });
     const html = summary([failedCall], [failed]);
     expect(html).toContain("#7");
-    expect(html).toContain(i18n.t("chat:context.tools.status.error"));
+    expect(html).toContain(i18n.t("common:status.failed"));
   });
 
   it("draws a run as a button opening it in the panel, led by its agent's tile", () => {
@@ -656,16 +656,22 @@ describe("the Tools tab, open", () => {
     const folded = tools(turns);
     expect(folded).toContain("lucide-x");
     // No word beside the cross: it is named for assistive tech.
-    expect(folded).toContain(
-      `role="img" aria-label="${i18n.t("chat:context.tools.status.error")}"`,
-    );
-    expect(folded).not.toContain(`>${i18n.t("chat:context.tools.status.error")}<`);
+    expect(folded).toContain(`role="img" aria-label="${i18n.t("common:status.failed")}"`);
+    expect(folded).not.toContain(`>${i18n.t("common:status.failed")}<`);
     expect(folded).not.toContain("boom");
     // The cross alone is red: the call's own icon keeps the line's muted tone.
     expect(folded.split("text-destructive").length - 1).toBe(1);
     const open = tools(turns, { openToolCallId: "call_x" });
     expect(open).toContain(i18n.t("chat:tool.detail.error"));
     expect(open).toContain("boom");
+  });
+
+  it("says why a call left without an answer failed: it was interrupted", () => {
+    const html = tools([[toolPart("call_cut", { state: "input-available" })]], {
+      openToolCallId: "call_cut",
+    });
+    expect(html).toContain(i18n.t("chat:tool.detail.error"));
+    expect(html).toContain(i18n.t("chat:transcript.tool.interrupted"));
   });
 
   it("reads the open chat's turn in flight: its call without outcome is running", () => {
@@ -757,7 +763,7 @@ describe("the Runs tab, open", () => {
     expect(rowsOf(html)).toBe(1);
     expect(html).not.toContain('aria-expanded="true"');
     expect(html).toContain("#7");
-    expect(html).toContain(i18n.t("chat:run.status.success"));
+    expect(html).toContain(i18n.t("common:status.success"));
     expect(html).toContain(formatDuration(4200));
     expect(html).not.toContain(i18n.t("chat:context.showInThread"));
   });

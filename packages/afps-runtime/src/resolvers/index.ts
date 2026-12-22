@@ -119,6 +119,7 @@ export {
   HOP_BY_HOP_HEADERS,
   mayHaveReachedUpstream,
   redactCredentialHost,
+  RESPONSE_COOKIE_HEADERS,
   type ApiCallFailureClass,
 } from "./api-call-engine.ts";
 

@@ -9,6 +9,8 @@
 import { describe, it, expect } from "bun:test";
 import i18n, { i18nReady } from "../../../../i18n.ts";
 import { render } from "../../../../test/render.tsx";
+import { renderAtAddress } from "../../../../test/render-at-address.ts";
+import { useOAuthScopes } from "../../hooks/use-oauth-clients.ts";
 import { ScopeList } from "../oauth-client-form-modal.tsx";
 
 await i18nReady;
@@ -21,6 +23,18 @@ function list(scopes: string[] | undefined, error: unknown = null): string {
     <ScopeList scopes={scopes} error={error} selected={selected} onToggle={() => {}} />,
   );
 }
+
+describe("useOAuthScopes", () => {
+  it("reads the catalogue from the organization's settings, where no space is current", () => {
+    let fetchStatus = "";
+    function Probe() {
+      ({ fetchStatus } = useOAuthScopes());
+      return null;
+    }
+    renderAtAddress(<Probe />, { path: "/o/acme/settings/oauth" });
+    expect(fetchStatus).toBe("fetching");
+  });
+});
 
 describe("ScopeList", () => {
   it("draws a skeleton, no checkbox, while the catalogue loads", () => {

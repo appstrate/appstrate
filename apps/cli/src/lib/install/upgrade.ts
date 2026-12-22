@@ -18,13 +18,14 @@
  *      `<dir>/docker-compose.yml`. Either → `"upgrade"`; neither →
  *      `"fresh"`. The `.env` content (if present) is parsed and
  *      returned so the caller can merge-preserve existing secrets.
- *   2. `mergeEnv(existing, fresh)` gives precedence to the existing
- *      values. That is *critical*: re-generating secrets breaks
- *      sessions (BETTER_AUTH_SECRET) AND destroys in-flight data
- *      (CONNECTION_ENCRYPTION_KEY decrypts the `provider_credentials`
- *      table — rotate it and every stored OAuth token is bricked).
- *      New keys introduced by a tier upgrade (e.g. tier 1 → tier 3
- *      adds MINIO_ROOT_PASSWORD) are carried over from `fresh`.
+ *   2. `envFileBody(dir, fresh)` edits the installed `.env` as text: a
+ *      line the installer does not own stays byte for byte, so no value
+ *      changes meaning on the way through. That is *critical*:
+ *      re-generating secrets breaks sessions (BETTER_AUTH_SECRET) AND
+ *      destroys in-flight data (CONNECTION_ENCRYPTION_KEY decrypts the
+ *      `provider_credentials` table — rotate it and every stored OAuth
+ *      token is bricked). New keys introduced by a tier upgrade (e.g.
+ *      tier 1 → tier 3 adds MINIO_ROOT_PASSWORD) are appended.
  *   3. `backupFiles` + `restoreBackups` wrap an atomic-ish
  *      backup/restore around the write. On any downstream failure
  *      (docker compose up, healthcheck timeout, user Ctrl-C) the
@@ -42,7 +43,7 @@
 import { stat, readFile, copyFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import writeFileAtomic from "write-file-atomic";
-import type { EnvVars } from "./secrets.ts";
+import { envLine, renderEnvFile, type EnvVars } from "./secrets.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
 
 export type InstallMode = "fresh" | "upgrade";
@@ -92,17 +93,9 @@ export async function detectInstallMode(dir: string): Promise<InstallModeResult>
   const composePath = join(dir, "docker-compose.yml");
   const [hasEnv, hasCompose] = await Promise.all([fileExists(envPath), fileExists(composePath)]);
 
-  let existingEnv: EnvVars = {};
-  if (hasEnv) {
-    try {
-      existingEnv = parseEnvFile(await readFile(envPath, "utf8"));
-    } catch {
-      // A `.env` that exists but can't be read is treated as
-      // `existingEnv = {}` so the caller falls back to fresh secrets
-      // for every key. The file is still backed up before overwrite.
-      existingEnv = {};
-    }
-  }
+  // An `.env` that exists but can't be read throws: there is no text to
+  // edit, and going on would replace every secret of the install.
+  const existingEnv = hasEnv ? parseEnvFile(await readFile(envPath, "utf8")) : {};
 
   const mode: InstallMode = hasEnv || hasCompose ? "upgrade" : "fresh";
   return { mode, existing: { hasEnv, hasCompose, existingEnv } };
@@ -203,87 +196,120 @@ export async function inferInstalledTier(dir: string): Promise<0 | 1 | 2 | 3 | n
   return null;
 }
 
+/** One `KEY=value` of an `.env` text, `text.slice(start, end)`: no `export`, no trailing comment. */
+interface EnvStatement {
+  key: string;
+  /** `null` for a name alone, which Compose takes from the shell. */
+  value: string | null;
+  start: number;
+  end: number;
+}
+
+const BLANK_OR_COMMENT = /(?:\s|#[^\n]*)*/y;
+const EXPORT = /export\s+/y;
+const KEY = /([\p{L}\p{N}_.[\]-]+)[^\S\n]*(?:([=:])[^\S\n]*|(?=\n|$))/uy;
+const QUOTED = /'((?:\\[^]|[^'\\])*)'|"((?:\\[^]|[^"\\])*)"/y;
+const LINE = /[^\n]*/y;
+
+const DOUBLE_QUOTE_ESCAPES: Record<string, string> = {
+  n: "\n",
+  r: "\r",
+  t: "\t",
+  '"': '"',
+  "\\": "\\",
+};
+
 /**
- * Parse a `.env` file body into a flat dict.
- *
- * Respects the subset of dotenv syntax the CLI itself emits in
- * `renderEnvFile`:
- *   - `# ...` lines ignored
- *   - blank lines ignored
- *   - `KEY=VALUE` lines (value is everything after the first `=`)
- *   - surrounding single or double quotes on VALUE stripped
- *
- * We intentionally do NOT implement `$VAR` interpolation, line
- * continuations, or `export KEY=VALUE` — none of those appear in the
- * files we write, and silently supporting them would risk recovering a
- * value that means something different to the consumer (e.g. bun
- * auto-loads `.env` but doesn't interpolate, so a user who added
- * `PASSWORD=$SECRET` to their file expects the literal string).
+ * The statements of an `.env` text, read as Docker Compose reads it: it is the file's reader on
+ * the Docker tiers. A quoted value may span lines, ` #` ends an unquoted one, `export` and `KEY:`
+ * are accepted. A line Compose refuses is skipped: Compose names it better than we would.
  */
-export function parseEnvFile(body: string): EnvVars {
-  const out: EnvVars = {};
-  for (const rawLine of body.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (line.length === 0 || line.startsWith("#")) continue;
-    const eq = line.indexOf("=");
-    if (eq < 1) continue; // no key before `=`, or line is `=foo`
-    const key = line.slice(0, eq).trim();
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue; // ignore garbage keys
-    let value = line.slice(eq + 1).trim();
-    if (value.length >= 2) {
-      const first = value[0];
-      const last = value[value.length - 1];
-      if ((first === '"' && last === '"') || (first === "'" && last === "'")) {
-        value = value.slice(1, -1);
-      }
+function envStatements(text: string): EnvStatement[] {
+  const statements: EnvStatement[] = [];
+  let pos = 0;
+  const match = (pattern: RegExp): RegExpExecArray | null => {
+    pattern.lastIndex = pos;
+    const found = pattern.exec(text);
+    if (found) pos = pattern.lastIndex;
+    return found;
+  };
+  for (;;) {
+    match(BLANK_OR_COMMENT);
+    if (pos >= text.length) return statements;
+    match(EXPORT);
+    const start = pos;
+    const name = match(KEY);
+    if (!name) {
+      match(LINE);
+      continue;
     }
-    out[key] = value;
+    const key = name[1]!;
+    if (name[2] === undefined) {
+      statements.push({ key, value: null, start, end: start + key.length });
+      continue;
+    }
+    if (text[pos] === "'" || text[pos] === '"') {
+      const quoted = match(QUOTED);
+      if (!quoted) {
+        match(LINE);
+        continue;
+      }
+      const value =
+        quoted[1]?.replace(/\\([^])/g, (pair, char) => (char === "'" ? "'" : pair)) ??
+        quoted[2]!.replace(/\\([^])/g, (pair, char) => DOUBLE_QUOTE_ESCAPES[char] ?? pair);
+      statements.push({ key, value, start, end: pos });
+      continue;
+    }
+    const valueStart = pos;
+    const value = match(LINE)![0].split(" #", 1)[0]!.trimEnd();
+    statements.push({ key, value, start, end: valueStart + value.length });
+  }
+}
+
+/**
+ * The values of an `.env` text, for the decisions the CLI takes from them (port, URL, backend).
+ * The last statement of a key wins, and a name alone has no value here. `$NAME` stays literal,
+ * where Compose would replace it: never write a value read here back to the file.
+ */
+export function parseEnvFile(text: string): EnvVars {
+  const out: EnvVars = {};
+  for (const { key, value } of envStatements(text)) {
+    if (value !== null) out[key] = value;
   }
   return out;
 }
 
 /**
- * Keys whose `fresh` value must ALWAYS override `existing` — the opposite
- * of the default "existing wins" semantics. These are lockstep knobs,
- * not secrets: preserving an old value across re-installs would defeat
- * the invariant the CLI enforces.
- *
- *   - APPSTRATE_VERSION: lockstep versioning. The Docker image
- *     tag must track the CLI that orchestrates it; otherwise a `bun
- *     upgrade` of the CLI leaves the install pointing at stale images.
+ * `text` with the `remove` keys gone and the `set` keys holding their value: replaced in place
+ * (the last statement, the one Compose reads) or appended. Every other byte stays.
  */
-const OVERRIDE_KEYS: readonly string[] = ["APPSTRATE_VERSION"];
-
-/**
- * Merge an existing `.env` dict with a freshly-generated one, giving
- * precedence to the existing values EXCEPT for a small set of keys
- * (`OVERRIDE_KEYS`) that must track the current CLI.
- *
- * Why existing wins (by default):
- *   - BETTER_AUTH_SECRET: rotating invalidates every cookie session.
- *   - CONNECTION_ENCRYPTION_KEY: rotating bricks every encrypted
- *     credential row in `provider_credentials` (AES-256-GCM auth tag
- *     check fails, tokens can't be decrypted, org is locked out of
- *     every connected service).
- *   - RUN_TOKEN_SECRET / UPLOAD_SIGNING_SECRET / CONNECT_SESSION_SECRET:
- *     rotating invalidates pending runs, signed upload URLs, and
- *     in-flight hosted-connect links.
- *   - POSTGRES_PASSWORD / MINIO_ROOT_PASSWORD: rotating requires a
- *     matching change on the server side too, which is out of scope
- *     for a re-run of `appstrate install`.
- *
- * Keys in `fresh` but not in `existing` are carried over (that's how
- * a tier-1 → tier-3 upgrade picks up the new MINIO_* entries, and how
- * an install without CONNECT_SESSION_SECRET gets one). Keys
- * in `existing` but not in `fresh` are also preserved (user additions
- * like SMTP_HOST stay intact).
- */
-export function mergeEnv(existing: EnvVars, fresh: EnvVars): EnvVars {
-  const merged: EnvVars = { ...fresh, ...existing };
-  for (const key of OVERRIDE_KEYS) {
-    if (key in fresh) merged[key] = fresh[key] as string;
+function editEnvText(text: string, set: EnvVars, remove: readonly string[]): string {
+  const statements = envStatements(text);
+  const edits: { start: number; end: number; body: string }[] = [];
+  for (const { key, start, end } of statements) {
+    if (!remove.includes(key)) continue;
+    const lineStart = text.lastIndexOf("\n", start - 1) + 1;
+    const rest = /^[^\S\n]*(?:#[^\n]*)?(?:\n|$)/.exec(text.slice(end));
+    const aloneOnItsLine = rest && /^\s*(?:export\s+)?$/.test(text.slice(lineStart, start));
+    edits.push(
+      aloneOnItsLine
+        ? { start: lineStart, end: end + rest[0].length, body: "" }
+        : { start, end, body: "" },
+    );
   }
-  return merged;
+  const appended: string[] = [];
+  for (const [key, value] of Object.entries(set)) {
+    const last = statements.findLast((statement) => statement.key === key);
+    if (last) edits.push({ start: last.start, end: last.end, body: envLine(key, value) });
+    else appended.push(`${envLine(key, value)}\n`);
+  }
+
+  let out = text;
+  for (const { start, end, body } of edits.sort((a, b) => b.start - a.start)) {
+    out = out.slice(0, start) + body + out.slice(end);
+  }
+  if (appended.length > 0 && out !== "" && !out.endsWith("\n")) out += "\n";
+  return out + appended.join("");
 }
 
 /**
@@ -298,20 +324,68 @@ function installedSandboxAdapter(existing: EnvVars): string {
   return modules.includes("firecracker") ? "firecracker" : "docker";
 }
 
+export interface EnvUpgradeOptions {
+  /**
+   * The operator named the sandbox backend: its keys take the values of this install. The runner
+   * token in particular must be the one the daemon is paired with. Otherwise the install keeps
+   * the backend it runs, which an `.env` older than `SANDBOX_ADAPTER` does not name.
+   */
+  backendNamed: boolean;
+  /**
+   * A Tier 3 install rewritten to a lower tier: the bucket of the MinIO that is no longer
+   * deployed goes too. The platform receives the whole `.env`, and a leftover `S3_BUCKET` would
+   * point it at AWS instead of the tier's file volume.
+   */
+  leavesBundledMinio: boolean;
+}
+
 /**
- * `mergeEnv` for an upgrade of a Docker-tier install. With `keepInstalledBackend` (no backend
- * named by flag or env) the install keeps the backend it runs: an `.env` written before
- * `SANDBOX_ADAPTER` existed has no such key, and the fresh `docker` would otherwise be added
- * to it whatever the install runs.
+ * The installed `.env` text brought up to date with what a fresh install of this CLI would write.
+ *
+ * A key the file already names keeps its line, whatever `fresh` holds: a new BETTER_AUTH_SECRET
+ * ends every session, a new CONNECTION_ENCRYPTION_KEY makes every stored credential unreadable,
+ * and a new POSTGRES_PASSWORD needs the same change on the server. The exceptions are the keys
+ * the installer owns: `APPSTRATE_VERSION`, since the images must be the ones this CLI
+ * orchestrates, and those of `opts`.
  */
-export function mergeUpgradeEnv(
-  existing: EnvVars,
+export function upgradeEnvText(text: string, fresh: EnvVars, opts: EnvUpgradeOptions): string {
+  const current = parseEnvFile(text);
+  const present = new Set(envStatements(text).map(({ key }) => key));
+  const owned = new Set(["APPSTRATE_VERSION"]);
+  const target = { ...fresh };
+  const remove: string[] = [];
+
+  if (opts.backendNamed) {
+    owned.add("SANDBOX_ADAPTER");
+    if (fresh.SANDBOX_ADAPTER === "firecracker") {
+      owned.add("FIRECRACKER_RUNNER_URL").add("FIRECRACKER_RUNNER_TOKEN");
+      // The plaintext opt-in belongs to the runner URL it was given for.
+      if (fresh.FIRECRACKER_RUNNER_TLS_REQUIRED) owned.add("FIRECRACKER_RUNNER_TLS_REQUIRED");
+      else remove.push("FIRECRACKER_RUNNER_TLS_REQUIRED");
+    }
+  } else if (fresh.SANDBOX_ADAPTER !== undefined) {
+    if (!current.SANDBOX_ADAPTER?.trim()) owned.add("SANDBOX_ADAPTER");
+    target.SANDBOX_ADAPTER = installedSandboxAdapter(current);
+  }
+  if (opts.leavesBundledMinio) remove.push("S3_BUCKET", "S3_REGION");
+
+  const set = Object.fromEntries(
+    Object.entries(target).filter(
+      ([key, value]) => !present.has(key) || (owned.has(key) && current[key] !== value),
+    ),
+  );
+  return editEnvText(text, set, remove);
+}
+
+/** The body to write to `<dir>/.env`: the installed file upgraded, or a new one when there is none. */
+export async function envFileBody(
+  dir: string,
   fresh: EnvVars,
-  opts: { keepInstalledBackend: boolean },
-): EnvVars {
-  const merged = mergeEnv(existing, fresh);
-  if (opts.keepInstalledBackend) merged.SANDBOX_ADAPTER = installedSandboxAdapter(existing);
-  return merged;
+  opts: EnvUpgradeOptions,
+): Promise<string> {
+  const path = join(dir, ".env");
+  if (!(await fileExists(path))) return renderEnvFile(fresh);
+  return upgradeEnvText(await readFile(path, "utf8"), fresh, opts);
 }
 
 /**

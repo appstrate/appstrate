@@ -144,9 +144,7 @@ export async function runConnectLogin(opts: RunConnectLoginOptions): Promise<Cre
         {
           authKey: opts.authKey,
           authType: opts.authType,
-          fields: parsed.outputs,
           authorizedUris: [...opts.authorizedUris],
-          ...(parsed.expiresAt ? { expiresAt: parsed.expiresAt } : {}),
         },
         plan,
       );

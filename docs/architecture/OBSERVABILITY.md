@@ -57,27 +57,11 @@ OTEL_SERVICE_NAME=appstrate-api
 
 ### Docker self-hosting
 
-Compose does **not** auto-forward host env into containers — only vars listed
-under a service's `environment:` reach the process (there is no `env_file:`).
-The OTel vars are wired as **passthroughs** in the `appstrate` service of every
-self-hosting compose file (`docker-compose.yml`, `examples/self-hosting/*.yml`):
-
-```yaml
-# ── Observability (OpenTelemetry, optional) ──
-- OTEL_ENABLED
-- OTEL_EXPORTER_OTLP_ENDPOINT
-- OTEL_SERVICE_NAME
-- OTEL_TRUST_INCOMING_TRACE
-- OTEL_EXPORTER_OTLP_HEADERS
-- OTEL_EXPORTER_OTLP_PROTOCOL
-```
-
-So setting any of them in your `.env` is enough — Compose substitutes the host
-value into the container, and an unset var is simply absent (bare passthrough,
-no YAML default to duplicate — the module applies its own defaults). Don't
-forget step 1: the container's `MODULES` must include
-`@appstrate/module-observability` too. Running the API directly on the host
-(`bun run dev`) reads `.env` natively, no wiring needed.
+The `appstrate` service of every self-hosting compose file (`docker-compose.yml`,
+`examples/self-hosting/*.yml`) receives the whole `.env` through `env_file`, so
+setting any of these variables there is enough. Don't forget step 1: the
+container's `MODULES` must include `@appstrate/module-observability` too. Running
+the API directly on the host (`bun run dev`) reads `.env` natively.
 
 ## Architecture
 

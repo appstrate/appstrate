@@ -13,6 +13,7 @@ import type {
   IntegrationManifestAuth,
   IntegrationManifestView,
 } from "../../hooks/use-integrations";
+import { blockedToolNames, type CatalogRow } from "../../lib/integration-tool-policy";
 
 type ScopeCatalogEntry = NonNullable<IntegrationManifestAuth["scope_catalog"]>[number];
 
@@ -26,7 +27,7 @@ export interface ScopeTarget {
   tools: readonly CatalogTool[];
 }
 
-type CatalogTool = { name: string; description?: string | null };
+type CatalogTool = CatalogRow & { description?: string | null };
 
 /** Every connect requests `required_scopes ∪ requested`: the required ones are a fixed baseline, the rest of `scope_catalog` is the choice. */
 export interface ScopeChoice {
@@ -51,9 +52,7 @@ export function scopeChoiceFor(auth: IntegrationManifestAuth | undefined): Scope
 
 /** The selectable scopes an agent's declaration needs on `authKey`; none if pinned to another auth. */
 export function agentScopes(
-  choice: ScopeChoice,
-  manifest: IntegrationManifestView,
-  authKey: string,
+  { choice, manifest, authKey, tools }: Omit<ScopeTarget, "packageId">,
   entry: Pick<AgentIntegrationEntry, "tools" | "scopes" | "auth_key">,
 ): string[] {
   if (entry.auth_key !== undefined && entry.auth_key !== authKey) return [];
@@ -63,6 +62,7 @@ export function agentScopes(
       authKey,
       agentTools: entry.tools,
       agentScopes: entry.scopes,
+      blockedTools: blockedToolNames(tools),
     }),
   );
   return choice.selectable.filter((e) => required.has(e.value)).map((e) => e.value);
@@ -79,21 +79,25 @@ export interface ToolOption {
 
 /**
  * The catalog tools that need a selectable scope on `authKey`. A tool needing none is always
- * usable, so it is no choice; an `api_upload` companion goes with its `api_call`.
+ * usable, so it is no choice; nor is a blocked one, which nothing can call. An `api_upload` companion goes with its `api_call`.
  */
 export function toolOptions(target: Omit<ScopeTarget, "packageId">): ToolOption[] {
   const { manifest, authKey, choice } = target;
   const selectable = new Set(choice.selectable.map((e) => e.value));
   const companions = new Set(getApiCallConfigs(manifest).map((c) => c.uploadToolName));
   const defaults = readDefaultTools(manifest);
+  const blockedTools = blockedToolNames(target.tools);
   return target.tools
     .filter((tool) => !companions.has(tool.name))
     .map((tool) => ({
       name: tool.name,
       ...(tool.description ? { description: tool.description } : {}),
-      scopes: scopesContributedByTools({ manifest, authKey, agentTools: [tool.name] }).filter((s) =>
-        selectable.has(s),
-      ),
+      scopes: scopesContributedByTools({
+        manifest,
+        authKey,
+        agentTools: [tool.name],
+        blockedTools,
+      }).filter((s) => selectable.has(s)),
       isDefault: defaults === "*" || (defaults?.includes(tool.name) ?? false),
     }))
     .filter((tool) => tool.scopes.length > 0);
@@ -136,7 +140,11 @@ export function initialSelection(target: Omit<ScopeTarget, "packageId">): ScopeS
     .filter((tool) => tool.isDefault)
     .map(toolSource);
   const held = new Set(sources.flatMap((source) => source.scopes));
-  const defaults = defaultConnectionScopes(target.manifest, target.authKey);
+  const defaults = defaultConnectionScopes(
+    target.manifest,
+    target.authKey,
+    blockedToolNames(target.tools),
+  );
   return {
     manual: target.choice.selectable
       .map((e) => e.value)

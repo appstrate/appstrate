@@ -12,6 +12,7 @@ import { db } from "@appstrate/db/client";
 import { runs } from "@appstrate/db/schema";
 import type { RunStatus } from "@appstrate/core/run-status";
 import type { SandboxBackend } from "@appstrate/core/platform-types";
+import { startPeriodicJob, stopPeriodicJobs } from "../../../src/lib/periodic-job.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
@@ -19,8 +20,7 @@ import { seedPackage } from "../../helpers/seed.ts";
 import {
   SANDBOX_RECONCILE_GRACE_MS,
   reconcileSandboxes,
-  startSandboxReconciler,
-  stopSandboxReconciler,
+  sandboxReconcilerJob,
 } from "../../../src/services/orchestrator/sandbox-reconciler.ts";
 
 getTestApp();
@@ -81,7 +81,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  await stopSandboxReconciler();
+  await stopPeriodicJobs(5_000);
 });
 
 describe("reconcileSandboxes", () => {
@@ -149,21 +149,21 @@ describe("reconcileSandboxes", () => {
     expect(backend.stops).toEqual([]);
   });
 
-  it("starts no stop once told not to proceed", async () => {
+  it("starts no stop once its signal is aborted", async () => {
     const id = await seedRun("failed", LONG_AGO);
     const backend = fakeBackend([id]);
 
-    expect(await reconcileSandboxes(backend, { now: NOW, proceed: () => false })).toBe(0);
+    expect(await reconcileSandboxes(backend, { now: NOW, stop: AbortSignal.abort() })).toBe(0);
     expect(backend.stops).toEqual([]);
   });
 });
 
-describe("startSandboxReconciler", () => {
+describe("sandboxReconcilerJob", () => {
   it("runs a pass at once", async () => {
     const id = await seedRun("failed", LONG_AGO);
     const backend = fakeBackend([id]);
 
-    startSandboxReconciler(backend);
+    await startPeriodicJob(sandboxReconcilerJob(backend)!);
     for (let i = 0; i < 100 && backend.stops.length === 0; i++) await Bun.sleep(20);
 
     expect(backend.stops).toEqual([id]);
@@ -173,15 +173,14 @@ describe("startSandboxReconciler", () => {
     const id = await seedRun("failed", LONG_AGO);
     const backend = fakeBackend([id]);
 
-    startSandboxReconciler(backend);
-    await stopSandboxReconciler();
+    await startPeriodicJob(sandboxReconcilerJob(backend)!);
+    await stopPeriodicJobs(5_000);
 
     expect(backend.stops).toEqual([]);
     expect([...backend.running]).toEqual([id]);
   });
 
-  it("is a no-op on an instance with no sandbox backend", async () => {
-    startSandboxReconciler(null);
-    await stopSandboxReconciler();
+  it("is no job on an instance with no sandbox backend", () => {
+    expect(sandboxReconcilerJob(null)).toBeNull();
   });
 });

@@ -137,9 +137,9 @@ export interface SidecarLaunchSpec {
    */
   connectResultKey?: string;
   /**
-   * The run's workspace as the sidecar's gateway (`/workspace/*`) reaches it. Absent = the run has
-   * no workspace and every gateway route answers `409 no_workspace`. Serialised as
-   * {@link SIDECAR_WORKSPACE_ENV}.
+   * The run's workspace, as the sidecar's gateway (`/workspace/*`) reaches it and hands it to the
+   * runners that opted in. Absent = the run has no workspace and every gateway route answers
+   * `409 no_workspace`. Serialised as {@link SIDECAR_WORKSPACE_ENV}.
    */
   workspace?: SidecarWorkspace;
   /**
@@ -163,7 +163,8 @@ export interface SidecarLaunchSpec {
 }
 
 /**
- * Where the gateway reaches the run's workspace.
+ * Where the run's workspace is: what the gateway reads and writes through, and what a runner that
+ * opted in is given (`volume` mounted into its container, or `root` itself).
  *
  * - `docker-archive`: reads and writes through the engine's archive API
  *   (`GET`/`PUT /containers/{id}/archive`) on `container`, a holder container that mounts only
@@ -172,17 +173,20 @@ export interface SidecarLaunchSpec {
  *   but the volume, and to run with a read-only root filesystem. The engine resolves a symlink the
  *   runner planted in the volume inside the volume: a read or a write through one never lands
  *   outside the volume, possibly at another path of it, which the runner could have written anyway.
- * - `local`: a directory of the sidecar's own filesystem (the process adapter and tests).
+ * - `local`: a directory of the sidecar's own filesystem (`/workspace` in the Firecracker guest).
  */
 export type SidecarWorkspace =
   | { kind: "docker-archive"; container: string; volume: string; root: string }
   | { kind: "local"; root: string };
 
+/** A Docker object's name or id: never a path, which a mount flag would read as a host directory. */
+const dockerNameSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]*$/);
+
 export const sidecarWorkspaceSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("docker-archive"),
-    container: z.string().min(1),
-    volume: z.string().min(1),
+    container: dockerNameSchema,
+    volume: dockerNameSchema,
     root: z.string().regex(/^\/[^\0]*$/),
   }),
   z.object({ kind: z.literal("local"), root: z.string().regex(/^\/[^\0]*$/) }),
@@ -503,8 +507,8 @@ export interface IntegrationSpawnSpec {
    * `toolName: "api_call__{authToken}"` per entry (bounded independently of
    * the full {@link ApiCallSpec.authKey}).
    *
-   * Omitted when the integration exposes no api_call tool (or the agent
-   * selected none).
+   * Omitted when the run is granted none: the integration exposes no api_call
+   * tool, the agent selected none, or each is hidden or blocked.
    */
   apiCalls?: readonly ApiCallSpec[];
   /**
@@ -548,13 +552,14 @@ export interface IntegrationSpawnSpec {
    * Names from `manifest.hidden_tools` (AFPS §3.4), which install-time validation already
    * subtracts from the agent's catalog ({@link resolveIntegrationToolCatalog}). The platform
    * applies them again when it exposes the run's tools, against a selection that bypassed it.
+   * The names of the integration's `api_call` / `api_upload` tools join them: a tool its server
+   * lists under one is never exposed.
    */
   hiddenTools?: readonly string[];
   /**
    * Names the space or the organization blocks. Excluded like
    * {@link hiddenTools}, but reported as `blocked_in_space` so the run says who
-   * withheld them. api_call / api_upload blocks never travel here: the platform
-   * removes those capabilities from the spec.
+   * withheld them. A blocked `api_call` is also left out of {@link apiCalls}.
    */
   blockedTools?: readonly string[];
   /**
@@ -644,10 +649,8 @@ export interface IntegrationSpawnSpec {
    * When present, the sidecar's integration runtime adapter mounts the
    * per-run shared workspace (a Docker volume, or a directory of the
    * Firecracker guest) at `mount` inside the runner with the requested
-   * `access` mode. The actual workspace handle (volume name / host
-   * path) travels separately via `WORKSPACE_HANDLE_JSON` on the
-   * sidecar's env so a single workspace can back N opt-in runners
-   * without each spec carrying a redundant copy.
+   * `access` mode. Where the workspace is travels once, in
+   * {@link SidecarLaunchSpec.workspace}, however many runners opt in.
    *
    * Only meaningful for `sourceKind: "local"` — remote MCP servers
    * have no runner to mount into; serverless (`source.kind: "none"`)

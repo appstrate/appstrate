@@ -36,13 +36,13 @@ import {
   defaultDefinitionSelector,
   homeWireForCaller,
   homeWritableForPackages,
-  isPackageReadableInSpace,
   packageAccessSpaces,
   packageDetailSpaces,
   type PackageReach,
 } from "../lib/package-access.ts";
 import { runVisibilityFilter } from "../lib/run-visibility.ts";
 import { detailAvailability } from "../services/package-library.ts";
+import { isPackageReadableInSpace } from "../services/package-placement.ts";
 
 /**
  * The agent's dependency groups, split by who is entitled to them.

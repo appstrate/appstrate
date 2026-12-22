@@ -28,6 +28,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   integrationConnections,
+  integrationToolBlocks,
   spaceIntegrationDefaults,
   integrationPins,
   packages,
@@ -40,6 +41,7 @@ import {
   twoAuthApiIntegrationManifest,
 } from "../../helpers/integration-manifests.ts";
 import { useFakeSandboxBackend } from "../../helpers/fake-sandbox.ts";
+import { insertToolBlocks, policyTarget } from "../../helpers/tool-policy.ts";
 
 const app = getTestApp();
 
@@ -753,6 +755,7 @@ describe("connection-readiness — scopes of an inherited tool selection", () =>
   async function verdictOf(opts: {
     defaultTools?: string[] | "*";
     config?: { tools?: string[] | "*"; scopes?: string[] };
+    blocked?: string[];
   }) {
     const manifest = wildManifest(opts.defaultTools);
     await seedPackage({
@@ -788,7 +791,11 @@ describe("connection-readiness — scopes of an inherited tool selection", () =>
       credentialsEncrypted: encryptCredentialEnvelope({ outputs: { access_token: "live" } }),
       scopesGranted: [],
     });
+    if (opts.blocked) await insertToolBlocks(policyTarget(ctx, WILD), opts.blocked);
+    return readVerdict();
+  }
 
+  async function readVerdict() {
     const readiness = await app.request(`/api/agents/${AGENT}/connection-readiness`, {
       method: "GET",
       headers: authHeaders(ctx),
@@ -824,6 +831,15 @@ describe("connection-readiness — scopes of an inherited tool selection", () =>
 
   it('a written `"*"` requires the scopes of every `tools_policy` entry', async () => {
     expect(await verdictOf({ config: { tools: "*" } })).toEqual(requiresSearchScope);
+  });
+
+  it("requires nothing for a tool the space blocks, then its scope once it is unblocked", async () => {
+    const blocked = await verdictOf({ config: { tools: ["search"] }, blocked: ["search"] });
+    expect(blocked).toMatchObject({ blocksRun: false, code: null, candidate: [["exact", []]] });
+    expect(blocked.launch).not.toBe("missing_integration_connection");
+
+    await db.delete(integrationToolBlocks);
+    expect(await readVerdict()).toEqual(requiresSearchScope);
   });
 
   it('an inherited `"*"` requires them too: same readiness, same candidate, same 409', async () => {

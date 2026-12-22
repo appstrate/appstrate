@@ -47,6 +47,10 @@ export type ToolCatalogEntry = NonNullable<
 export type CatalogRow = Pick<ToolCatalogEntry, "name"> &
   Partial<Pick<ToolCatalogEntry, "status" | "origin">>;
 
+/** The tools of a catalog blocked in its space: they contribute no scope. */
+export const blockedToolNames = (catalog: readonly CatalogRow[]): string[] =>
+  catalog.filter((tool) => tool.status === "blocked").map((tool) => tool.name);
+
 export type ToolDefinition = ToolPolicy["listed"][number]["definition"];
 
 /** One tool awaiting a verdict. */

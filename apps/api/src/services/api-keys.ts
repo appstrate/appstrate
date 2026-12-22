@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { eq, and, isNull, lt, type SQL } from "drizzle-orm";
+import { eq, and, gt, isNull, or, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import {
   apiKeys,
@@ -94,6 +94,14 @@ interface ValidatedApiKey {
   expiresAt: Date | null;
 }
 
+/** Neither revoked nor past its expiry, which no write records. */
+function isLiveApiKey(): SQL {
+  return and(
+    isNull(apiKeys.revokedAt),
+    or(isNull(apiKeys.expiresAt), gt(apiKeys.expiresAt, new Date())),
+  )!;
+}
+
 /** The key `match` names, while in force: neither revoked nor expired, its creator a member. */
 async function loadLiveApiKey(match: SQL | undefined): Promise<ValidatedApiKey | null> {
   const rows = await db
@@ -104,7 +112,6 @@ async function loadLiveApiKey(match: SQL | undefined): Promise<ValidatedApiKey |
       createdBy: apiKeys.createdBy,
       scopes: apiKeys.scopes,
       expiresAt: apiKeys.expiresAt,
-      revokedAt: apiKeys.revokedAt,
       userName: userTable.name,
       userEmail: userTable.email,
       orgSlug: organizations.slug,
@@ -121,17 +128,11 @@ async function loadLiveApiKey(match: SQL | undefined): Promise<ValidatedApiKey |
         eq(organizationMembers.userId, apiKeys.createdBy),
       ),
     )
-    .where(match)
+    .where(and(match, isLiveApiKey()))
     .limit(1);
 
   const row = rows[0];
   if (!row) return null;
-
-  // Check revoked
-  if (row.revokedAt) return null;
-
-  // Check expired (null = never expires)
-  if (row.expiresAt && row.expiresAt < new Date()) return null;
 
   return {
     keyId: row.id,
@@ -215,7 +216,7 @@ export async function createApiKeyRecord(params: {
 }
 
 /**
- * List active (non-revoked) API keys.
+ * List the live API keys: neither revoked nor expired.
  *
  * Session callers typically pass `OrgScope` — admins manage keys org-wide
  * from the dashboard, optionally narrowing via the `spaceId` option.
@@ -226,7 +227,7 @@ export async function listApiKeys(
   scope: OrgScope | SpaceScope,
   opts: { spaceId?: string } = {},
 ): Promise<ApiKeyInfo[]> {
-  const conditions = [eq(apiKeys.orgId, scope.orgId), isNull(apiKeys.revokedAt)];
+  const conditions = [eq(apiKeys.orgId, scope.orgId), isLiveApiKey()];
   const spaceFilter = "spaceId" in scope ? scope.spaceId : (opts.spaceId ?? undefined);
   if (spaceFilter) {
     conditions.push(eq(apiKeys.spaceId, spaceFilter));
@@ -274,7 +275,7 @@ export async function findApiKeySpace(scope: OrgScope, keyId: string): Promise<s
   const [row] = await db
     .select({ spaceId: apiKeys.spaceId })
     .from(apiKeys)
-    .where(and(eq(apiKeys.id, keyId), eq(apiKeys.orgId, scope.orgId), isNull(apiKeys.revokedAt)))
+    .where(and(eq(apiKeys.id, keyId), eq(apiKeys.orgId, scope.orgId), isLiveApiKey()))
     .limit(1);
 
   return row?.spaceId ?? null;
@@ -293,21 +294,10 @@ export async function revokeApiKey(scope: SpaceScope, keyId: string): Promise<bo
         eq(apiKeys.id, keyId),
         eq(apiKeys.orgId, scope.orgId),
         eq(apiKeys.spaceId, scope.spaceId),
-        isNull(apiKeys.revokedAt),
+        isLiveApiKey(),
       ),
     )
     .returning({ id: apiKeys.id });
 
   return rows.length > 0;
-}
-
-/** Auto-revoke expired keys (called at startup). */
-export async function cleanupExpiredKeys(): Promise<number> {
-  const rows = await db
-    .update(apiKeys)
-    .set({ revokedAt: new Date() })
-    .where(and(lt(apiKeys.expiresAt, new Date()), isNull(apiKeys.revokedAt)))
-    .returning({ id: apiKeys.id });
-
-  return rows.length;
 }

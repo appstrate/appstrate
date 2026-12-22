@@ -32,6 +32,10 @@ If you ask “Keep this version of the contract”, an inline run retrieves that
 
 ## Runs that outlast an answer
 
+<Callout type="info" title="Preview">
+  A conversation woken by the runs it launched is not yet in the latest release.
+</Callout>
+
 The assistant waits for a short run before it answers. For long or parallel work it launches the runs without waiting, tells you what is under way and ends its answer. When such a run ends, whatever its status (completed, failed, timed out or cancelled), the assistant starts a new turn on its own: it reads the result and carries on, or gives you the outcome. You do not have to send a message or keep the page open. The run's own line in the conversation shows its status and its files. A run whose outcome the assistant already read during an answer, or that it cancelled itself, starts no turn.
 
 - A run that ends while the assistant is answering waits for the end of that answer. Runs that end close together are told in one turn.

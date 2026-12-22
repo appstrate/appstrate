@@ -557,16 +557,21 @@ export const SPACE_ROLE_ID_REGEX =
  * A reference to one space role on the wire: exactly one of a preset key or the id of an org
  * custom space role. The one shape every read and write of a role uses.
  */
-export const spaceRoleReferenceSchema = z.union([
-  z.object({ preset_role: z.enum(SPACE_ROLE_PRESETS) }).strict(),
-  z
-    .object({
-      custom_role_id: z.string().regex(SPACE_ROLE_ID_REGEX, {
-        message: "Malformed space role id. Expected `srl_` followed by a canonical UUID.",
-      }),
-    })
-    .strict(),
-]);
+export const spaceRoleReferenceSchema = z.union(
+  [
+    z.object({ preset_role: z.enum(SPACE_ROLE_PRESETS) }).strict(),
+    z
+      .object({
+        custom_role_id: z.string().regex(SPACE_ROLE_ID_REGEX, {
+          message: "Malformed space role id. Expected `srl_` followed by a canonical UUID.",
+        }),
+      })
+      .strict(),
+  ],
+  {
+    error: `Expected exactly one of \`preset_role\` (${SPACE_ROLE_PRESETS.join(", ")}) or \`custom_role_id\`.`,
+  },
+);
 
 /** Zod validator for the per-org `settings` JSONB shape, as stored. */
 export const orgSettingsSchema = z.object({

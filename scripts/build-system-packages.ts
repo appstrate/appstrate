@@ -140,7 +140,7 @@ async function main() {
         `released, bump its patch version (the \`version\` field AND the directory name),\n` +
         `then run \`bun run build:system-packages\`. Released versions are immutable: changed\n` +
         `content under the same version is refused at boot\n` +
-        `(apps/api/src/services/system-packages.ts).\n`,
+        `(apps/api/src/services/system-packages-sync.ts).\n`,
     );
     process.exit(1);
   }

@@ -130,7 +130,7 @@ export {
   apiCallSurface,
   type ApiCallSurface,
   apiUploadCallThrough,
-  shapeApiCallResponse,
+  saveApiCallResponse,
 } from "./api-call-files.ts";
 
 export { createConcurrencyGate, type ConcurrencySlot } from "./concurrency-gate.ts";

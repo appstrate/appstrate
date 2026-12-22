@@ -34,7 +34,6 @@ import {
   unshareConnectionsOfOwnersWithoutAccess,
   type ConnectionShare,
 } from "./space-members.ts";
-import { DEFAULT_SPACE_NAME } from "@appstrate/db/provision-org";
 import { hasFullAccess } from "../lib/permissions.ts";
 import { applyAdminPinTransition, type PurgedMemberPin } from "./integration-pins-service.ts";
 import { lockGovernanceEnteringTeam, lockOrgGovernanceKey } from "./governance-levels.ts";
@@ -55,10 +54,10 @@ export const spaceSettingsSchema = z.strictObject({
 
 type SpaceSettings = z.infer<typeof spaceSettingsSchema>;
 
-/** Create a new space for an organization. */
+/** Create a team space. The default one is born with its organization (`provisionOrg`). */
 export async function createSpace(
   orgId: string,
-  params: { name: string; settings?: SpaceSettings; isDefault?: boolean },
+  params: { name: string; settings?: SpaceSettings },
   createdBy?: string,
 ) {
   const id = prefixedId("spc");
@@ -72,7 +71,6 @@ export async function createSpace(
         id,
         orgId,
         name: params.name,
-        isDefault: params.isDefault ?? false,
         settings: params.settings ?? {},
         createdBy: createdBy ?? null,
       })
@@ -80,22 +78,6 @@ export async function createSpace(
 
     return space!;
   });
-}
-
-/**
- * Create the default space for an organization.
- * Returns the existing default if one already exists (idempotent).
- */
-export async function createDefaultSpace(orgId: string, createdBy?: string) {
-  const existing = await db
-    .select()
-    .from(spaces)
-    .where(scopedWhere(spaces, { orgId, extra: [eq(spaces.isDefault, true)] }))
-    .limit(1);
-
-  if (existing[0]) return existing[0];
-
-  return createSpace(orgId, { name: DEFAULT_SPACE_NAME, isDefault: true }, createdBy);
 }
 
 /** Get a single space by ID, verifying org ownership. Throws 404 if not found. */

@@ -5,7 +5,7 @@ import { z } from "zod";
 import { eq, ilike, inArray, or, type SQL } from "drizzle-orm";
 import { runs } from "@appstrate/db/schema";
 import { runStatusValues, type RunStatus } from "@appstrate/core/run-status";
-import { parseListLimit } from "@appstrate/core/list-query";
+import { parseListLimit, parseStrictQuery } from "@appstrate/core/list-query";
 import type { AppEnv } from "../types/index.ts";
 import { invalidRequest } from "./errors.ts";
 import type { EnrichedRun } from "@appstrate/shared-types";
@@ -15,7 +15,6 @@ import {
   packageIdFilter,
   parseFieldSelection,
   parseSpaceIdFilter,
-  parseStrictQuery,
 } from "./list-query.ts";
 import { likeContains } from "./like-pattern.ts";
 

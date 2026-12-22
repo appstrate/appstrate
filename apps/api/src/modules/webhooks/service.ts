@@ -430,15 +430,18 @@ export async function deleteWebhook(
  * Stages the new secret in `secret_next` and opens a dual-signature
  * delivery window. During the window, every delivery is signed with
  * BOTH secrets so consumers can swap to the new value without dropping
- * a single event. After `secret_next_expires_at`, the delivery worker
- * promotes `secret_next` → `secret` inline on the next delivery and the
- * old secret is retired.
+ * a single event. After `secret_next_expires_at`, the next delivery or
+ * rotation promotes `secret_next` → `secret` and the old secret is
+ * retired.
  *
- * Calling rotate while a window is already open replaces the staged
- * secret and resets the deadline — useful when the new secret was
- * leaked before consumers started using it. The old `secret` column is
- * left untouched until promotion, so already-deployed consumers keep
- * verifying.
+ * | Stored state                | Becomes `secret` | Becomes `secret_next` |
+ * | --------------------------- | ---------------- | --------------------- |
+ * | no `secret_next`            | `secret`         | the new secret        |
+ * | `secret_next`, window open  | `secret`         | the new secret        |
+ * | `secret_next`, window over  | `secret_next`    | the new secret        |
+ *
+ * With the window open, the replaced `secret_next` stops signing: rotate
+ * again when the new secret leaked before consumers started using it.
  *
  * `windowSeconds` is bounded to {@link MAX_ROTATION_WINDOW_SECONDS}.
  */
@@ -451,21 +454,6 @@ export async function rotateSecret(
   secretPrevious: string;
   rotationWindowEndsAt: string;
 }> {
-  // Verify the row is in scope; we need the current secret for the
-  // response payload so consumers can keep verifying with it during the
-  // rotation window.
-  const [row] = await db
-    .select({ secret: webhooks.secret })
-    .from(webhooks)
-    .where(
-      scopedWhere(webhooks, {
-        orgId: scope.orgId,
-        extra: [eq(webhooks.id, webhookId), ...scopeExtras(scope)],
-      }),
-    )
-    .limit(1);
-  if (!row) throw notFound(`Webhook '${webhookId}' not found`);
-
   const requested = opts.windowSeconds ?? DEFAULT_ROTATION_WINDOW_SECONDS;
   if (!Number.isFinite(requested) || requested <= 0) {
     throw invalidRequest("windowSeconds must be a positive integer", "windowSeconds");
@@ -473,25 +461,44 @@ export async function rotateSecret(
   const windowSeconds = Math.min(requested, MAX_ROTATION_WINDOW_SECONDS);
 
   const newSecret = generateSecret();
-  const expiresAt = new Date(Date.now() + windowSeconds * 1000);
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + windowSeconds * 1000);
+  const target = scopedWhere(webhooks, {
+    orgId: scope.orgId,
+    extra: [eq(webhooks.id, webhookId), ...scopeExtras(scope)],
+  });
 
-  await db
-    .update(webhooks)
-    .set({
-      secretNext: newSecret,
-      secretNextExpiresAt: expiresAt,
-      updatedAt: new Date(),
-    })
-    .where(
-      scopedWhere(webhooks, {
-        orgId: scope.orgId,
-        extra: [eq(webhooks.id, webhookId), ...scopeExtras(scope)],
-      }),
-    );
+  // Locked: a delivery may promote, and another caller rotate, the row being read.
+  const secretPrevious = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .select({
+        secret: webhooks.secret,
+        secretNext: webhooks.secretNext,
+        secretNextExpiresAt: webhooks.secretNextExpiresAt,
+      })
+      .from(webhooks)
+      .where(target)
+      .limit(1)
+      .for("update");
+    if (!row) throw notFound(`Webhook '${webhookId}' not found`);
+
+    const windowClosed = row.secretNextExpiresAt !== null && row.secretNextExpiresAt <= now;
+    const current = windowClosed && row.secretNext ? row.secretNext : row.secret;
+    await tx
+      .update(webhooks)
+      .set({
+        secret: current,
+        secretNext: newSecret,
+        secretNextExpiresAt: expiresAt,
+        updatedAt: now,
+      })
+      .where(target);
+    return current;
+  });
 
   return {
     secret: newSecret,
-    secretPrevious: row.secret,
+    secretPrevious,
     rotationWindowEndsAt: toISORequired(expiresAt),
   };
 }
@@ -708,9 +715,7 @@ export async function processDelivery(
   }
 
   // Resolve the active secret set + handle inline promotion when the
-  // rotation window has expired. We do not block the delivery on the
-  // promotion update — the worst case is a future delivery doing the
-  // same swap idempotently.
+  // rotation window has expired.
   const now = Date.now();
   let activeSecrets: string[] = [wh.secret];
   if (wh.secretNext && wh.secretNextExpiresAt) {
@@ -718,8 +723,9 @@ export async function processDelivery(
       // Rotation window still open — sign with both.
       activeSecrets = [wh.secret, wh.secretNext];
     } else {
-      // Window expired — promote and continue with the new secret only.
-      await db
+      // Window expired — promote and continue with the new secret only. A rotation since the
+      // read has promoted this secret itself and staged another: matching the value read keeps it.
+      const promoted = await db
         .update(webhooks)
         .set({
           secret: wh.secretNext,
@@ -727,9 +733,12 @@ export async function processDelivery(
           secretNextExpiresAt: null,
           updatedAt: new Date(),
         })
-        .where(eq(webhooks.id, webhookId));
+        .where(and(eq(webhooks.id, webhookId), eq(webhooks.secretNext, wh.secretNext)))
+        .returning({ id: webhooks.id });
       activeSecrets = [wh.secretNext];
-      logger.info("Webhook rotation window closed, secret promoted", { webhookId });
+      if (promoted.length > 0) {
+        logger.info("Webhook rotation window closed, secret promoted", { webhookId });
+      }
     }
   }
 

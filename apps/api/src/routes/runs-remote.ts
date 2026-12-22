@@ -66,7 +66,7 @@ import {
   insertShadowPackage,
   buildShadowLoadedPackage,
   deleteOrphanShadowPackage,
-} from "../services/inline-run.ts";
+} from "../services/inline-shadow-package.ts";
 import { createRun } from "../services/run-creation.ts";
 import { resolveRunnerContext } from "../lib/runner-context.ts";
 import { resolveRegistryAgent } from "../services/registry-run-resolver.ts";

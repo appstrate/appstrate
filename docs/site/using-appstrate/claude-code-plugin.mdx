@@ -50,7 +50,7 @@ The installed files are generated copies. Editing them changes nothing in Appstr
 
 ### Agents
 
-Agent commands take your request in plain words, for example `/mcp__plugin_appstrate_appstrate__run-invoice-extractor extract the totals from ~/Downloads/march-invoice.pdf`. They are prompts of the MCP server, not synced files: the server renders each one when you choose it, so it always launches the agent's latest published version. Claude builds the input from the agent's launch form and launches it with the MCP tool `start_run`.
+Agent commands take your request in plain words, for example `/mcp__plugin_appstrate_appstrate__run-invoice-extractor extract the totals from ~/Downloads/march-invoice.pdf`. They are prompts of the MCP server, not synced files: the server renders each one when you choose it, so it always launches the agent's latest published version. Claude builds the input from the agent's launch form and launches it with the MCP tool `start_run` (Preview).
 
 Only you can choose a command; Claude cannot trigger it on its own, and Claude Code still asks before the metered run starts and shows the exact input. You need the permissions to run agents and read runs in the agent's space, which the `runner` space role includes. The same agent active in two spaces gives two commands, `run-<agent>` and `run-<space>-<agent>`, each launching in its own space. To pass a file, keep it in the session's working directory or start Claude Code with `--add-dir`.
 

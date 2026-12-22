@@ -323,11 +323,11 @@ function ConversationContext({
                 onOpenChange={(call, open) =>
                   dispatch(
                     open
-                      ? { type: "show-item", item: { kind: "call", id: call.toolCallId } }
+                      ? { type: "show-item", item: { kind: "call", id: call.item.callId } }
                       : { type: "close-item" },
                   )
                 }
-                onShowInThread={(call) => onShowInThread({ kind: "call", id: call.toolCallId })}
+                onShowInThread={(call) => onShowInThread({ kind: "call", id: call.item.callId })}
               />
             ) : null}
             {id === "summary" ? (

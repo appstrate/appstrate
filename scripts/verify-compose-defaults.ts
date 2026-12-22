@@ -9,15 +9,11 @@
  * This guard catches the same class of bug
  * at PR time.
  *
- * The table + extraction + analysis live in
- * `apps/cli/src/lib/compose-defaults.ts` so this PR-time guard and the
- * runtime checks (`appstrate doctor` / `appstrate install
- * --upgrade-compose`) share one source of truth and can
- * never disagree about what counts as a duplication.
+ * The table + extraction + analysis live in `apps/cli/src/lib/compose-defaults.ts`; the schema
+ * population is unioned with every discovered module schema.
  *
- * The schema population is unioned with every discovered module schema, and a compose file that
- * passes through SOME of a module's variables must pass through all of them — the block is a
- * hand-maintained copy of the schema, and a name missing from it never reaches the container.
+ * It also holds the shape every compose file an operator runs relies on: the platform service
+ * takes the whole `.env` through `env_file`, so no list of variables has to follow the schema.
  *
  * Usage: bun scripts/verify-compose-defaults.ts
  */
@@ -128,11 +124,12 @@ const COMPOSE_FILES = trackedFiles(COMPOSE_GLOBS, "compose file", "fail");
 /**
  * The repair differs by shape, and printing one instruction for both would
  * send half the readers to the wrong edit: an interpolation still lets the
- * host environment win and is fixed by dropping the `=${VAR:-default}` tail,
- * while a literal pins the value outright and has to go away entirely.
+ * host environment win, while a literal pins the value outright and has to go
+ * away entirely.
  */
 const REPAIR: Record<ComposeDefaultForm, string> = {
-  interpolation: "fix: drop the `=${VAR:-default}` tail, leaving a bare passthrough entry.",
+  interpolation:
+    "fix: delete the line where `env_file` delivers the operator's `.env`; elsewhere keep the name alone.",
   literal: "fix: delete the line — the value is PINNED, so the schema default never applies.",
 };
 
@@ -173,69 +170,37 @@ export function findTableGaps(
   return gaps;
 }
 
-/** One compose file forwarding part of a module's environment and not the rest. */
-interface PassThroughGap {
-  file: string;
-  module: string;
-  declaredIn: string;
-  missing: string[];
-  /** How many it does forward — 0 means the file is out of scope, not a gap. */
-  present: number;
-}
-
-/** Every `- NAME` / `- NAME=…` entry a compose file lists. */
-const COMPOSE_ENV_ENTRY = /^\s*-\s*([A-Z][A-Z0-9_]*)\s*(?:=|$)/gm;
+/**
+ * The compose files that run the platform for an operator. Each one must take the operator's
+ * `.env` whole (Class 4) and name no variable without a value (Class 5).
+ *
+ * A LIST, not a heuristic. "Uses `env_file`" would select the same files today and would stop
+ * selecting one the moment someone removed the line — which is the edit this rule exists to
+ * refuse. A path here is wrong only in the direction that fails loudly: `main` refuses an entry
+ * with no file behind it.
+ */
+export const PLATFORM_COMPOSE_FILES = [
+  "docker-compose.yml",
+  "deploy/docker-compose.yml",
+  "examples/self-hosting/docker-compose.yml",
+  "examples/self-hosting/docker-compose.tier1.yml",
+  "examples/self-hosting/docker-compose.tier2.yml",
+  "examples/self-hosting/docker-compose.tier3.yml",
+] as const;
 
 /**
- * The pass-through gaps in one compose file. Pure, so the test can hold a synthetic compose
- * against a synthetic module schema. Forwarding SOME of a module's variables and not the rest is
- * the gap: the block is a hand-copied list, and a name dropped from it never reaches the
- * container.
- *
- * Forwarding NONE of them is not a gap: either the file does not run the module, or — like
- * `deploy/docker-compose.yml` — it delivers the operator's variables wholesale through `env_file`,
- * because its orchestrator materialises every key an `environment:` block names (Class 5).
+ * Whether one file hands the operator's `.env` to its `appstrate` service. Without it a variable
+ * reaches the container only when `environment:` names it, and one set in `.env` but not listed
+ * is ignored with nothing pointing at the compose file.
  */
-export function findPassThroughGaps(
-  content: string,
-  modules: readonly { id: string; file: string; keys: readonly string[] }[],
-): Omit<PassThroughGap, "file">[] {
-  const forwarded = new Set<string>();
-  for (const match of content.matchAll(COMPOSE_ENV_ENTRY)) forwarded.add(match[1]!);
-
-  const gaps: Omit<PassThroughGap, "file">[] = [];
-  for (const module of modules) {
-    const missing = module.keys.filter((name) => !forwarded.has(name));
-    const present = module.keys.length - missing.length;
-    if (present === 0 || missing.length === 0) continue;
-    gaps.push({ module: module.id, declaredIn: module.file, missing, present });
-  }
-  return gaps;
+export function deliversOperatorEnv(content: string): boolean {
+  const { services } = Bun.YAML.parse(content) as {
+    services: Record<string, { env_file?: string[] } | undefined>;
+  };
+  return services.appstrate?.env_file?.includes(".env") ?? false;
 }
 
-/**
- * Compose files deployed by an orchestrator that MATERIALISES every key an `environment:` block
- * names — a bare `- FOO` is rewritten into `FOO: ''` in the compose it actually runs.
- *
- * Coolify does this, and it is why `deploy/` is in this list. The form this gate prescribes
- * everywhere else — name the variable, omit the value, let the schema's default apply — is not
- * merely unnecessary there, it is UNAVAILABLE: "unset" cannot be expressed.
- *
- * Measured 2026-09-18, after it took production down. `BILLING_RECONCILIATION_BATCH_SIZE` arrived as
- * `''`, `z.coerce.number("")` is 0, the module's own `.min(1)` refused it and the platform
- * crash-looped. Of the 19 bare names in that block, 12 were unsafe: 7 refused to boot and 4 more
- * would have degraded in SILENCE — a zero `BILLING_RECONCILIATION_INTERVAL_SECONDS` pauses metering, a
- * zero `BILLING_RECONCILIATION_REPLAY_WINDOW` disables the scan that keeps usage from going unbilled.
- * The `.min(1)` floor is the only reason any of it was visible at all.
- *
- * A LIST, not a heuristic. "Uses `env_file`" would select the same file today and would stop
- * selecting it the moment someone removed the line — which is the edit this rule exists to
- * refuse, silently un-checking itself as it happened. A path here is wrong only in the direction
- * that fails loudly: it names a file, and the vacuity check below notices when that file is gone.
- */
-export const ORCHESTRATED_COMPOSE_FILES = ["deploy/docker-compose.yml"] as const;
-
-/** A variable named with no value in a file whose orchestrator will materialise it as `''`. */
+/** A variable named with no value in a file that already takes the whole `.env`. */
 export interface BareNameFinding {
   file: string;
   line: number;
@@ -248,11 +213,15 @@ const BARE_ENV_ENTRY = /^\s+- ([A-Z_][A-Z0-9_]*)\s*$/;
 /**
  * Every bare name in one file. Pure, so the test can drive both verdicts on synthetic content.
  *
+ * In a raw run a bare name is redundant with `env_file`. Under Coolify it is harmful: every key
+ * an `environment:` block names is MATERIALISED, a bare `- FOO` becoming `FOO: ''`, so "unset"
+ * cannot be expressed. Measured 2026-09-18 on `deploy/`, after it took production down: a
+ * `BILLING_RECONCILIATION_BATCH_SIZE` that arrived as `''` was coerced to 0 and refused at boot.
+ *
  * The repair is never "give it a value here" — that re-pins a default the schema already owns,
- * which is Class 1. It is `env_file`, which delivers the operator's whole contract at once and
- * leaves `environment:` to the values the compose file itself computes.
+ * which is Class 1.
  */
-export function findMaterialisableBareNames(content: string): Omit<BareNameFinding, "file">[] {
+export function findBareNames(content: string): Omit<BareNameFinding, "file">[] {
   return content
     .split("\n")
     .map((line, index) => ({ line: index + 1, match: BARE_ENV_ENTRY.exec(line) }))
@@ -279,7 +248,7 @@ const SANDBOX_ADAPTER_FALLBACK = /\$\{SANDBOX_ADAPTER:?-([^}]*)\}/g;
  *
  * Not a schema default (the variable has none, so Class 1 never sees it): a sandbox backend is
  * named by the operator or absent, and an instance must never fall back to one its operator did
- * not name. The bare passthrough `${SANDBOX_ADAPTER}` is the only shipped form.
+ * not name.
  */
 export function findSandboxAdapterFallbacks(
   content: string,
@@ -295,17 +264,12 @@ export function findSandboxAdapterFallbacks(
 async function main(): Promise<number> {
   const findings: FileFinding[] = [];
   const gaps: TableGapFinding[] = [];
-  const passThrough: PassThroughGap[] = [];
+  const undelivered: string[] = [];
   const bare: BareNameFinding[] = [];
   const sandboxFallbacks: SandboxFallbackFinding[] = [];
 
   const { keys: platformKeys, defaulted: platformDefaulted } = readSchemaDefaults();
   const moduleEnv = await moduleEnvSchemas(REPO_ROOT);
-  const modules = moduleEnv.schemas.map((module) => ({
-    id: module.id,
-    file: module.file,
-    keys: Object.keys(module.shape),
-  }));
   const schemaKeys = new Set(platformKeys);
   const schemaDefaulted = new Set(platformDefaulted);
   for (const module of moduleEnv.schemas) {
@@ -315,14 +279,12 @@ async function main(): Promise<number> {
     }
   }
 
-  // The orchestrated list is written by hand, so it can name a file that moved. An entry with no
-  // file behind it stops checking silently — the same fail-open the file list itself refuses.
-  const unmatched = ORCHESTRATED_COMPOSE_FILES.filter((file) => !COMPOSE_FILES.includes(file));
+  const unmatched = PLATFORM_COMPOSE_FILES.filter((file) => !COMPOSE_FILES.includes(file));
   if (unmatched.length > 0) {
     console.error(
-      `\x1b[31m✗\x1b[0m verify-compose-defaults: ORCHESTRATED_COMPOSE_FILES names ` +
-        `${unmatched.length} file(s) this gate does not read: ${unmatched.join(", ")}. The bare-name ` +
-        `check over them would pass vacuously. Update the constant, or restore the file.`,
+      `\x1b[31m✗\x1b[0m verify-compose-defaults: PLATFORM_COMPOSE_FILES names ` +
+        `${unmatched.length} file(s) this gate does not read: ${unmatched.join(", ")}. The checks ` +
+        `over them would pass vacuously. Update the constant, or restore the file.`,
     );
     return 1;
   }
@@ -335,14 +297,12 @@ async function main(): Promise<number> {
     for (const gap of findTableGaps(content, schemaDefaulted)) {
       gaps.push({ ...gap, file });
     }
-    for (const gap of findPassThroughGaps(content, modules)) {
-      passThrough.push({ ...gap, file });
-    }
     for (const finding of findSandboxAdapterFallbacks(content)) {
       sandboxFallbacks.push({ ...finding, file });
     }
-    if (ORCHESTRATED_COMPOSE_FILES.includes(file as (typeof ORCHESTRATED_COMPOSE_FILES)[number])) {
-      for (const finding of findMaterialisableBareNames(content)) {
+    if (PLATFORM_COMPOSE_FILES.includes(file as (typeof PLATFORM_COMPOSE_FILES)[number])) {
+      if (!deliversOperatorEnv(content)) undelivered.push(file);
+      for (const finding of findBareNames(content)) {
         bare.push({ ...finding, file });
       }
     }
@@ -351,21 +311,21 @@ async function main(): Promise<number> {
   if (
     findings.length === 0 &&
     gaps.length === 0 &&
-    passThrough.length === 0 &&
+    undelivered.length === 0 &&
     bare.length === 0 &&
     sandboxFallbacks.length === 0
   ) {
     // What was compared, so a reader can tell at a glance which two populations
     // met: the compose files scanned, and the schema vars they were checked
     // against. Not a diagnostic — nothing here is load-bearing for correctness.
-    const moduleKeyCount = modules.reduce((n, m) => n + m.keys.length, 0);
+    const moduleKeyCount = moduleEnv.schemas.reduce((n, m) => n + Object.keys(m.shape).length, 0);
     console.log(
       `\x1b[32m✓\x1b[0m verify-compose-defaults: no duplicated env defaults across ${COMPOSE_FILES.length} compose files ` +
         `(${schemaDefaulted.size} of ${schemaKeys.size} env vars carry a schema default — ` +
-        `${SCHEMA_SOURCE} plus ${moduleKeyCount} var(s) from ${modules.length} module schema(s); ` +
-        `all compose-pinned vars covered by the table, every module pass-through block complete; ` +
-        `no bare name in the ` +
-        `${ORCHESTRATED_COMPOSE_FILES.length} orchestrated file(s); no SANDBOX_ADAPTER fallback).`,
+        `${SCHEMA_SOURCE} plus ${moduleKeyCount} var(s) from ${moduleEnv.schemas.length} module schema(s); ` +
+        `all compose-pinned vars covered by the table; ` +
+        `${PLATFORM_COMPOSE_FILES.length} platform file(s) take the whole .env and name no bare variable; ` +
+        `no SANDBOX_ADAPTER fallback).`,
     );
     return 0;
   }
@@ -375,10 +335,10 @@ async function main(): Promise<number> {
 
   console.error(
     `\x1b[31m✗\x1b[0m verify-compose-defaults: ` +
-      `${findings.length + gaps.length + passThrough.length + bare.length + sandboxFallbacks.length} ` +
+      `${findings.length + gaps.length + undelivered.length + bare.length + sandboxFallbacks.length} ` +
       `issue(s) found (${duplicates.length} duplicates, ${drifts.length} ALLOWLIST drift, ` +
-      `${gaps.length} table gap, ${passThrough.length} incomplete module pass-through, ` +
-      `${bare.length} materialisable bare name, ` +
+      `${gaps.length} table gap, ${undelivered.length} file without env_file, ` +
+      `${bare.length} bare name, ` +
       `${sandboxFallbacks.length} SANDBOX_ADAPTER fallback).\n`,
   );
 
@@ -389,8 +349,8 @@ async function main(): Promise<number> {
         `instance must never fall back to a backend its operator did not name. Unset, the instance\n` +
         `has no sandbox and refuses at launch the runs that need one, naming the variable; a\n` +
         `fallback here would instead start sandboxes on a backend nobody chose.\n` +
-        "Fix: pass it through bare, `- SANDBOX_ADAPTER=${SANDBOX_ADAPTER}`. The installer writes the\n" +
-        `operator's choice to .env.\n`,
+        `Fix: delete the line. The operator's choice, which the installer writes to .env, arrives\n` +
+        `through \`env_file\`.\n`,
     );
     for (const f of sandboxFallbacks) {
       console.error(
@@ -401,18 +361,14 @@ async function main(): Promise<number> {
   }
 
   if (bare.length > 0) {
+    console.error(`\x1b[1m── Class 5: variable named without a value ──\x1b[0m`);
     console.error(
-      `\x1b[1m── Class 5: bare name under an orchestrator that materialises keys ──\x1b[0m`,
-    );
-    console.error(
-      `These files are deployed by an orchestrator that rewrites every key an \`environment:\`\n` +
-        `block NAMES into \`KEY: ''\` in the compose it generates. So a bare entry does not mean\n` +
-        `"unset, let the schema default apply" there — it means "set to the empty string", a state\n` +
-        `the schema never sees during a raw run and is not written to survive. That took production\n` +
-        `down on 2026-09-18; the constant above records the measurement.\n` +
-        `Fix: delete the entry. \`env_file:\` already delivers the operator's variables, which is the\n` +
-        `only form under which "unset" survives. Keep in \`environment:\` only what the compose file\n` +
-        `itself computes: a service hostname, an image ref, a remap of one variable onto another.\n`,
+      `These files already hand the platform the operator's whole \`.env\` through \`env_file:\`, so\n` +
+        `a bare entry adds nothing in a raw run. An orchestrator that rewrites every key an\n` +
+        `\`environment:\` block NAMES into \`KEY: ''\` (Coolify does) turns it into "set to the empty\n` +
+        `string" instead of "unset, let the schema default apply".\n` +
+        `Fix: delete the entry. Keep in \`environment:\` only what the compose file itself computes or\n` +
+        `must force: a service hostname, an image ref, a remap of one variable onto another.\n`,
     );
     for (const b of bare) {
       console.error(`  \x1b[1m${b.file}:${b.line}\x1b[0m  ${b.varName}`);
@@ -420,23 +376,15 @@ async function main(): Promise<number> {
     console.error("");
   }
 
-  if (passThrough.length > 0) {
-    console.error(`\x1b[1m── Class 4: incomplete module env pass-through ──\x1b[0m`);
+  if (undelivered.length > 0) {
+    console.error(`\x1b[1m── Class 4: the operator's .env does not reach the platform ──\x1b[0m`);
     console.error(
-      `These compose files forward SOME of a module's environment variables and not the rest.\n` +
-        `A name absent from the block is not forwarded into the container at all: the module\n` +
-        `reads process.env, sees nothing, and either falls back to a default or refuses to boot —\n` +
-        `with nothing anywhere pointing at the compose file.\n` +
-        `Fix: add the missing names to the same block, or drop the block entirely if that compose\n` +
-        `file is not meant to run the module.\n`,
+      `The \`appstrate\` service of these files has no \`env_file: [.env]\`. A variable the operator\n` +
+        `sets in .env then reaches the container only when \`environment:\` names it, and is ignored\n` +
+        `otherwise, with nothing pointing at the compose file.\n` +
+        `Fix: add it, and to no service that does not run the platform image.\n`,
     );
-    for (const g of passThrough) {
-      console.error(
-        `  \x1b[1m${g.file}\x1b[0m  module \`${g.module}\` (${g.declaredIn}): ` +
-          `${g.present} of ${g.present + g.missing.length} var(s) forwarded`,
-      );
-      console.error(`    \x1b[33m[missing]\x1b[0m ${g.missing.join(", ")}`);
-    }
+    for (const file of undelivered) console.error(`  \x1b[1m${file}\x1b[0m`);
     console.error("");
   }
 

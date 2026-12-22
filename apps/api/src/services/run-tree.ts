@@ -37,6 +37,7 @@ import { cancelRun } from "./run-cancel.ts";
 import type { RunSeat } from "./run-loop/run-gate.ts";
 import type { SharedSandbox } from "./run-loop/shared-sandbox.ts";
 import { apiToolNames } from "./run-loop/tool-sources/exposure.ts";
+import type { launchChildRun } from "./run-tree-launch.ts";
 import type { RunTreeWatch } from "./run-tree-watch.ts";
 
 /** A run's tools per integration: the names it may call, or `"*"` for every tool served. */
@@ -59,6 +60,8 @@ export interface HostedRunTreeScope {
   /** Its seat at the run gate, given back while a `start_run` call waits. */
   seat: Pick<RunSeat, "whileWaiting">;
   children: Pick<RunTreeWatch, "launch" | "cancel">;
+  /** Launches one: the pipeline that launched this run hands it down (`run-pipeline.ts`). */
+  launchChild: typeof launchChildRun;
   /** The sandbox its children share: its own, or the one it was itself launched to share. */
   sandbox?: SharedSandbox;
 }

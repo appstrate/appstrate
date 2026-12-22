@@ -84,7 +84,7 @@ export function ConnectionsTable({
     grants(connection.rowSpaceId, "integrations:configure");
   const columns = useConnectionColumns({
     packageId,
-    manifestOf: (connection) => detailOf.get(connection.rowSpaceId)!.manifest,
+    integrationOf: (connection) => detailOf.get(connection.rowSpaceId)!,
     userId: user?.id,
     isAdminOf,
     spanning,

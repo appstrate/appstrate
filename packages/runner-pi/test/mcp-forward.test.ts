@@ -26,7 +26,6 @@ interface Registered {
 /** The tool the factory registers, over a client answering `result`, with what it saw. */
 function forward(result: CallToolResult, options: Partial<McpToolForwardOptions> = {}) {
   const calls: Array<{ name: string; arguments?: Record<string, unknown> }> = [];
-  const events: Array<{ type: string; [k: string]: unknown }> = [];
   const mcp: McpToolForwardOptions["mcp"] = {
     callTool: async (args) => {
       calls.push(args);
@@ -38,12 +37,10 @@ function forward(result: CallToolResult, options: Partial<McpToolForwardOptions>
   mcpToolForwardFactory({
     mcp,
     tool: { name: "docs__search", inputSchema: { type: "object" } },
-    runId: "run_1",
     workspace,
-    emit: (event) => events.push(event),
     ...options,
   })({ registerTool: (tool: Registered) => (registered = tool) } as never);
-  return { tool: registered!, calls, events };
+  return { tool: registered!, calls };
 }
 
 const text = (value: string): CallToolResult => ({ content: [{ type: "text", text: value }] });
@@ -75,18 +72,14 @@ describe("mcpToolForwardFactory", () => {
     ).toEqual({ q: "aaaaa!" });
   });
 
-  it("forwards a call to the upstream name, between called and completed events", async () => {
-    const { tool, calls, events } = forward(text("found"), { upstreamName: "search" });
+  it("forwards a call to the upstream name", async () => {
+    const { tool, calls } = forward(text("found"), { upstreamName: "search" });
     expect(tool.description).toBe("Integration tool: docs__search");
     expect(await tool.execute("call_1", { q: "x" })).toEqual({
       content: [{ type: "text", text: "found" }],
       details: undefined,
     });
     expect(calls).toEqual([{ name: "search", arguments: { q: "x" } }]);
-    expect(events.map((e) => [e.type, e.tool, e.toolCallId, e.isError])).toEqual([
-      ["integration_tool.called", "docs__search", "call_1", undefined],
-      ["integration_tool.completed", "docs__search", "call_1", false],
-    ]);
   });
 
   it("records the integration tool its host stamped on the descriptor, none without one", () => {
@@ -137,7 +130,7 @@ describe("mcpToolForwardFactory", () => {
       structuredContent: { also: "private text" },
     };
     let reads = 0;
-    const { tool, events } = forward(raw, {
+    const { tool } = forward(raw, {
       mcp: {
         callTool: async () => raw,
         readResource: async () => {
@@ -151,7 +144,6 @@ describe("mcpToolForwardFactory", () => {
     expect(JSON.stringify(result)).toContain("unrestricted");
     expect(JSON.stringify(result)).not.toContain("private");
     expect(reads).toBe(0);
-    expect(events.map((e) => e.type)).not.toContain("resource.spilled");
     expect(await Bun.file(path.join(workspace, "resources/audience-private.txt")).exists()).toBe(
       false,
     );
@@ -169,15 +161,14 @@ describe("mcpToolForwardFactory", () => {
   });
 
   it("ends a call its plan refuses without reaching the server", async () => {
-    const { tool, calls, events } = forward(text("unused"), {
+    const { tool, calls } = forward(text("unused"), {
       plan: async () => ({ error: "no such file" }),
     });
     await expect(tool.execute("call_3", {})).rejects.toThrow("no such file");
     expect(calls).toEqual([]);
-    expect(events.at(-1)).toMatchObject({ type: "integration_tool.completed", isError: true });
   });
 
-  it("completes a call as an error when the server or the plan throws", async () => {
+  it("rethrows what the server or the plan throws", async () => {
     const failing = forward(text("unused"), {
       mcp: {
         callTool: async () => {
@@ -193,12 +184,6 @@ describe("mcpToolForwardFactory", () => {
       },
     });
     await expect(planFailing.tool.execute("call_6", {})).rejects.toThrow("plan broke");
-    for (const { events } of [failing, planFailing]) {
-      expect(events.map((e) => [e.type, e.isError])).toEqual([
-        ["integration_tool.called", undefined],
-        ["integration_tool.completed", true],
-      ]);
-    }
   });
 
   it("sends the plan's arguments and finishes with its result", async () => {

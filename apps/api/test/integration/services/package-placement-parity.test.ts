@@ -46,9 +46,12 @@ import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { OFFERS, seedSpaceKinds } from "../../helpers/offer-reach-fixtures.ts";
 import { seedOrgOffer, seedPackage, seedPackageShare, seedSpace } from "../../helpers/seed.ts";
 import { placedSql } from "../../../src/services/package-activation.ts";
-import { placedSpaceIds } from "../../../src/services/package-placement.ts";
+import {
+  isPackageReadableInSpace,
+  placedSpaceIds,
+} from "../../../src/services/package-placement.ts";
 import type { SpaceKind } from "../../../src/services/space-reach.ts";
-import { isPackageReadableInSpace, placementGrantsRead } from "../../../src/lib/package-access.ts";
+import { placementGrantsRead } from "../../../src/lib/package-access.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 
 getTestApp();

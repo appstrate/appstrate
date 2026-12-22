@@ -39,8 +39,7 @@ export function errorHandler(err: Error, c: Context<AppEnv>, log: Logger = logge
       // `error`, not a level derived from `status`. A cause is only present
       // because a `catch` translated something the server did not expect —
       // that is a server-side event worth an error line even when the status
-      // it produces is a 4xx the client caused (a 400 `delete_failed` whose
-      // cause is a DB constraint violation is the shape).
+      // it produces is a 4xx.
       log.error("Request failed", {
         requestId,
         code: err.code,

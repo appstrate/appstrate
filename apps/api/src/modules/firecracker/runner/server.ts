@@ -23,14 +23,13 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { z } from "zod";
-import type { SandboxStartSpec } from "@appstrate/core/platform-types";
+import { SANDBOX_ID_RE, type SandboxStartSpec } from "@appstrate/core/platform-types";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { parseBearer } from "@appstrate/core/bearer";
 import { logger } from "./logger.ts";
 import {
   RUNNER_PROTOCOL_VERSION,
   RUNNER_ROUTES,
-  SANDBOX_ID_RE,
   SandboxExistsError,
   sandboxControlPrefix,
   startSandboxBodySchema,

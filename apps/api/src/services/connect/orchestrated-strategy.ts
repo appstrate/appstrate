@@ -43,7 +43,7 @@ import type {
   IntegrationConnectStrategy,
 } from "./strategy.ts";
 import { assertFieldsInput, requireNonEmptyCredentials, connectionTarget } from "./strategy.ts";
-import { resolveConnectionVariables } from "./connection-variables.ts";
+import { resolveConnectionVariables, type ConnectionVariables } from "./connection-variables.ts";
 
 /** One connect-tool login run, handed to the {@link ConnectToolExecutor}. */
 export interface ConnectToolExecution {
@@ -58,10 +58,8 @@ export interface ConnectToolExecution {
    * version's), `null` for a system integration or a draft.
    */
   bundleVersion: string | null;
-  /** The auth's login tool (`connectToolName`). */
-  toolName: string;
-  /** Declared injectable outputs (`connect.produces`) — the runner validates against this. */
-  produces?: readonly string[];
+  /** The connection's variables (AFPS §7.12), which its `authorized_uris` render from. */
+  variables: ConnectionVariables;
   /**
    * Transient bootstrap secrets (the submitted credential bag). Installed on
    * the egress path so the tool's `api_call` bodies resolve `{{name}}`
@@ -95,8 +93,7 @@ export class OrchestratedStrategy implements IntegrationConnectStrategy {
       ctx.integrationId,
       ctx.authKey,
     );
-    const toolName = connectToolName(auth);
-    if (toolName === undefined) {
+    if (connectToolName(auth) === undefined) {
       throw invalidRequest(`Auth '${ctx.authKey}' names no connect.tool login tool`);
     }
     const connectMeta = getAppstrateConnectMeta(auth.connect);
@@ -114,8 +111,7 @@ export class OrchestratedStrategy implements IntegrationConnectStrategy {
       authKey: ctx.authKey,
       manifest,
       bundleVersion,
-      toolName,
-      produces: connectMeta?.produces,
+      variables: variables ?? {},
       inputs: credentials,
       inputFields: Object.keys(credentials),
     });

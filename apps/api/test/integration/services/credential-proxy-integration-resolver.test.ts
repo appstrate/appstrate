@@ -747,6 +747,7 @@ describe("credential-proxy integration-resolver", () => {
             scopes_granted: ["read"],
             missing_scopes: [],
             extra_scopes: [],
+            refused_broader: false,
           },
           {
             id: deadId,
@@ -758,6 +759,7 @@ describe("credential-proxy integration-resolver", () => {
             scopes_granted: ["read"],
             missing_scopes: [],
             extra_scopes: [],
+            refused_broader: false,
           },
         ].sort(byId),
       );

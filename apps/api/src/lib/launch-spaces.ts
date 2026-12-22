@@ -6,7 +6,7 @@ import type { Context } from "hono";
 import type { AppEnv } from "../types/index.ts";
 import { credentialReachableSpaces } from "./reachable-spaces.ts";
 import type { Permission } from "./permissions.ts";
-import { isInlineShadowPackageId } from "../services/inline-run.ts";
+import { isInlineShadowPackageId } from "../services/inline-shadow-package.ts";
 import { requiredIntegrationIds } from "../services/integration-connection-resolver.ts";
 import {
   resolveRunIntegrationVersions,

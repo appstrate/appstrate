@@ -20,6 +20,7 @@
  */
 
 import { z } from "zod";
+import { SANDBOX_ID_RE } from "@appstrate/core/platform-types";
 import type { SidecarLaunchSpec } from "@appstrate/core/sidecar-types";
 
 /**
@@ -28,17 +29,6 @@ import type { SidecarLaunchSpec } from "@appstrate/core/sidecar-types";
  * refuses to start against a daemon speaking a different protocol.
  */
 export const RUNNER_PROTOCOL_VERSION = 5;
-
-/**
- * Safe sandbox-identifier charset. A sandbox id reaches the daemon
- * filesystem verbatim — `join(FIRECRACKER_DATA_DIR, id)` at start and
- * `<console-archive>/<id>.log` at teardown — and is a URL path segment of
- * the control relay, so it must START with an alphanumeric and thereafter
- * hold ONLY alphanumerics, `_` and `-`: no `.` (no `..` traversal), no
- * `/`/`\`, no `%`. Run ids (`run_<uuid>`) and connect ids (`connect_<hex>`)
- * fit.
- */
-export const SANDBOX_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{1,127}$/;
 
 /**
  * Thrown by the engine when a sandbox is started for an id that already
@@ -55,6 +45,7 @@ export class SandboxExistsError extends Error {
   }
 }
 
+/** The id reaches the daemon's filesystem verbatim (`<data dir>/<id>`, `<console archive>/<id>.log`). */
 const sandboxIdSchema = z.string().regex(SANDBOX_ID_RE, "sandbox id contains unsafe characters");
 
 /**

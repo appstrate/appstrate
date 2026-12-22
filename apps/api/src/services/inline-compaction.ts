@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Inline-run compaction worker.
+ * Inline-run compaction.
  *
- * Daily BullMQ job that NULLs the manifest+prompt of shadow packages older
+ * Daily job that NULLs the manifest+prompt of shadow packages older
  * than `INLINE_RUN_LIMITS.retention_days` and deletes their runs' transcript
  * entries.
  * Preserves `runs` metadata (id, status, cost, duration, tokens) for
@@ -19,13 +19,12 @@ import { and, eq, lt, notInArray, sql, inArray } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { packages, runs, transcriptEntries } from "@appstrate/db/schema";
 import { activeRunStatusValues } from "@appstrate/core/run-status";
-import { createQueue } from "../infra/queue/index.ts";
-import type { JobQueue } from "../infra/queue/index.ts";
 import { logger } from "../lib/logger.ts";
+import type { PeriodicJob } from "../lib/periodic-job.ts";
 import { getInlineRunLimits } from "./run-limits.ts";
 
 // ---------------------------------------------------------------------------
-// Core compaction — shared by worker, tests, and admin tools
+// Core compaction — shared by the periodic job and tests
 // ---------------------------------------------------------------------------
 
 interface CompactionResult {
@@ -35,7 +34,7 @@ interface CompactionResult {
 
 /**
  * Compact shadow packages older than `retentionDays`. Safe to call outside
- * a BullMQ job context (tests invoke it directly). Idempotent — repeatedly
+ * the periodic job (tests invoke it directly). Idempotent — repeatedly
  * NULLing already-NULLed manifests is cheap and does not re-wake rows.
  */
 export async function compactInlineRuns(retentionDays: number): Promise<CompactionResult> {
@@ -118,55 +117,9 @@ export async function compactInlineRuns(retentionDays: number): Promise<Compacti
   return { compactedPackages: candidateIds.length, deletedTranscriptEntries };
 }
 
-// ---------------------------------------------------------------------------
-// BullMQ worker
-// ---------------------------------------------------------------------------
-
-const QUEUE_NAME = "inline-compaction";
-const JOB_NAME = "compact-shadows";
-const SCHEDULER_ID = "inline-compaction-daily";
-const DAILY_CRON = "0 3 * * *"; // 03:00 UTC daily — off-peak.
-
-interface CompactionJobData {
-  retentionDays: number;
-}
-
-let compactionQueue: JobQueue<CompactionJobData> | null = null;
-
-async function getQueue(): Promise<JobQueue<CompactionJobData>> {
-  if (!compactionQueue) {
-    compactionQueue = await createQueue<CompactionJobData>(QUEUE_NAME);
-  }
-  return compactionQueue;
-}
-
-/** Start the worker + register the daily repeatable scheduler. */
-export async function initInlineCompactionWorker(): Promise<void> {
-  const queue = await getQueue();
-
-  queue.process(
-    async (job) => {
-      const retentionDays = job.data.retentionDays ?? getInlineRunLimits().retention_days;
-      await compactInlineRuns(retentionDays);
-    },
-    { concurrency: 1 },
-  );
-
-  const limits = getInlineRunLimits();
-  await queue.upsertScheduler(
-    SCHEDULER_ID,
-    { pattern: DAILY_CRON, tz: "UTC" },
-    { name: JOB_NAME, data: { retentionDays: limits.retention_days } },
-  );
-
-  logger.info("Inline compaction worker started", {
-    retentionDays: limits.retention_days,
-    cron: DAILY_CRON,
-  });
-}
-
-/** Graceful shutdown — part of the boot.ts shutdown ordering. */
-export async function shutdownInlineCompactionWorker(): Promise<void> {
-  await compactionQueue?.shutdown();
-  compactionQueue = null;
-}
+export const inlineCompactionJob: PeriodicJob = {
+  name: "inline-compaction",
+  schedulerId: "inline-compaction-daily",
+  cron: "0 3 * * *", // 03:00 UTC daily — off-peak.
+  run: () => compactInlineRuns(getInlineRunLimits().retention_days),
+};

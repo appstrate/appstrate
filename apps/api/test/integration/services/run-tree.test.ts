@@ -57,6 +57,7 @@ import { hang } from "../../helpers/scripted-model.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { createFileFromStream } from "../../../src/services/files.ts";
 import { runFilePublisher } from "../../../src/services/run-loop/run-file-publisher.ts";
+import { START_RUN_WARNINGS_PHRASE } from "../../../src/lib/launch-warnings-text.ts";
 import { getModelProvider } from "../../../src/services/model-providers/registry.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import {
@@ -187,6 +188,7 @@ describe("run trees", () => {
         configuration: {},
         seat,
         children,
+        launchChild: launchChildRun,
         ...scope,
       }),
       () => children.close(),
@@ -197,7 +199,7 @@ describe("run trees", () => {
   /** Follows a seeded child as a `start_run` call that did not return its end would. */
   function follow(watch: RunTreeWatch, childId: string) {
     const child = watch.launch();
-    child.launched(childId);
+    child.launched(childId, []);
     child.settle(false);
   }
 
@@ -800,7 +802,7 @@ describe("run trees", () => {
       const child = watch.launch();
       const row = await seedLivingRun({ originRunId: parent.id, rootRunId: parent.id });
       expect(await watch.open()).toEqual([{ runId: null, packageId: null }]);
-      child.launched(row.id);
+      child.launched(row.id, []);
       expect(await watch.open()).toEqual([{ runId: row.id, packageId: agentId }]);
     });
 
@@ -895,7 +897,7 @@ describe("run trees", () => {
       const watch = watches.get(parent.id)!;
       const row = await seedLivingRun({ originRunId: parent.id, rootRunId: parent.id });
       const child = watch.launch();
-      child.launched(row.id);
+      child.launched(row.id, []);
       const next = watch.next(signal());
       const nextRead = async () => {
         await waitUntil("a read", async () => held.length > 0);
@@ -1304,6 +1306,87 @@ describe("run trees", () => {
       });
       const watch = watches.get(parent.id)!;
       expect(await watch.next(new AbortController().signal)).toBeNull();
+    });
+
+    describe("a child that starts without an integration it declares", () => {
+      const NOTES = "@acme/notes";
+      const LEAN = "@runtree/lean";
+      const warned = (payload: Record<string, unknown>) =>
+        (payload.warnings as { field: string; code: string }[]).map(({ field, code }) => [
+          field,
+          code,
+        ]);
+      const field = `integrations.${NOTES}`;
+      let parent: Awaited<ReturnType<typeof hostedParent>>;
+
+      beforeEach(async () => {
+        await seedConnectionTestIntegration(ctx, NOTES);
+        const manifest = { ...inlineAgentManifest([NOTES]), name: LEAN, version: "1.0.0" };
+        await seedAgent({ id: LEAN, orgId: ctx.orgId, createdBy: ctx.user.id });
+        await seedPublishedVersion(LEAN, "1.0.0", { manifest });
+        await activatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, LEAN);
+        parent = await hostedParent(
+          {
+            resolvedIntegrationVersions: { [NOTES]: { version: "1.0.0", source: "version" } },
+            resolvedConnections: { [NOTES]: [] },
+          },
+          { tools: new Map([[NOTES, new Set(["search"])]]) },
+        );
+      });
+
+      const named = { kind: "agent", scope: "@runtree", name: "lean" };
+      const composed = {
+        kind: "inline",
+        manifest: inlineAgentManifest([NOTES]),
+        prompt: "Résume.",
+      };
+
+      it("is returned at once with the launch's warnings, and told of its end with them", async () => {
+        // An inline child is imposed the empty set its parent is bound to.
+        for (const [request, code] of [
+          [named, "not_connected"],
+          [composed, "integration_unbound"],
+        ] as const) {
+          const { structuredContent } = await callStartRun(parent.id, { ...request, wait: false });
+          expect(structuredContent.done).toBe(false);
+          expect(warned(structuredContent)).toEqual([[field, code]]);
+          const childId = structuredContent.id as string;
+          await synthesiseFinalize(childId, { status: "cancelled" });
+          const watch = watches.get(parent.id)!;
+          const ends = await watch.next(new AbortController().signal);
+          expect(ends?.map((end) => [end.runId, end.payload.done])).toEqual([[childId, true]]);
+          expect(warned(ends![0]!.payload)).toEqual([[field, code]]);
+          watch.told(ends!);
+        }
+      });
+
+      it("is returned once waited for with the launch's warnings", async () => {
+        const pending = callStartRun(parent.id, named);
+        await waitUntil("the call to wait", async () => seatWaits.get(parent.id) === 1);
+        const [child] = await childrenOf(parent.id);
+        await synthesiseFinalize(child!.id, { status: "cancelled" });
+        const { structuredContent } = await pending;
+        expect(structuredContent.done).toBe(true);
+        expect(warned(structuredContent)).toEqual([[field, "not_connected"]]);
+      });
+    });
+
+    it("says `warnings: []` for a child that lacks nothing", async () => {
+      const parent = await hostedParent();
+      const result = await callStartRun(parent.id, {
+        kind: "agent",
+        scope: "@runtree",
+        name: "child",
+        wait: false,
+      });
+      expect(result.structuredContent.warnings).toEqual([]);
+    });
+
+    it("describes the launch warnings in the MCP start_run's words", () => {
+      const { description } = buildRunTools(run(), { hosted: true }).find(
+        (tool) => tool.descriptor.name === "start_run",
+      )!.descriptor;
+      expect(description).toContain(START_RUN_WARNINGS_PHRASE);
     });
 
     it("holds the run open while the launch is in flight", async () => {
@@ -1720,6 +1803,7 @@ describe("an inline child's `api_call` limit", () => {
       seat: { whileWaiting: (work) => work() },
       // `launchChildRun` reads no child: only the `start_run` tool does.
       children: {} as HostedRunTreeScope["children"],
+      launchChild: launchChildRun,
     });
     return launchChildRun(
       { runId: parentId, orgId: ctx.orgId, toolCallId: "call_1" },

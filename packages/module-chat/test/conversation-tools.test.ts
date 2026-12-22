@@ -69,15 +69,13 @@ describe("conversationTools", () => {
         ),
       ]),
     );
-    expect(calls.map((c) => [c.toolCallId, c.turn, c.toolName])).toEqual([
+    expect(calls.map((c) => [c.item.callId, c.turn, c.item.name])).toEqual([
       ["c1", 1, "get_me"],
       ["c2", 2, "invoke_operation"],
     ]);
-    expect(calls[1]?.input).toEqual({ operation_id: "createAgent" });
-    expect(calls[1]?.output).toEqual({ status: 201, body: {} });
   });
 
-  it("reads a failure from the error text or the failure payload", () => {
+  it("reads a call as failed on its error flag or its failure payload", () => {
     const { calls } = conversationTools(
       threadOf(
         turn(
@@ -93,12 +91,7 @@ describe("conversationTools", () => {
         ),
       ),
     );
-    expect(calls.map((c) => [c.status, c.error])).toEqual([
-      ["error", "boom"],
-      ["error", "Refusé"],
-    ]);
-    // A failed call has no output: its text is its error.
-    expect(calls[0]?.output).toBeUndefined();
+    expect(calls.map((c) => c.status)).toEqual(["error", "error"]);
   });
 
   it("holds a call with no outcome as cut short once its turn ended", () => {
@@ -133,32 +126,6 @@ describe("conversationTools", () => {
     ]);
   });
 
-  it("reads how long a call ran off its response, absent while it runs", () => {
-    const { calls } = conversationTools(
-      threadOf(
-        [
-          userEntry("u1", "hi"),
-          assistantEntry("a1", [
-            toolCallPart("done", "get_me"),
-            toolCallPart("failed", "call_integration_tool"),
-            toolCallPart("live", "get_me"),
-          ]),
-          toolEntry("t1", [
-            toolResponsePart("done", mcp({ ok: 1 }), { duration_ms: 42 }),
-            failure("failed", "boom", {
-              duration_ms: 7,
-              presentation: { call: "proxied_request", subject: GMAIL },
-            }),
-          ]),
-        ],
-        { running: true },
-      ),
-      { running: true },
-    );
-    expect(calls.map((c) => c.durationMs)).toEqual([42, 7, undefined]);
-    expect("durationMs" in calls[2]!).toBe(false);
-  });
-
   it("keeps the presentation of a call, failed or not", () => {
     const { calls } = conversationTools(
       threadOf(
@@ -179,7 +146,7 @@ describe("conversationTools", () => {
         ),
       ),
     );
-    expect(calls.map((c) => presentationSubject(c.presentation)?.id)).toEqual([
+    expect(calls.map((c) => presentationSubject(c.item.presentation)?.id)).toEqual([
       "@appstrate/gmail",
       "@acme/github",
     ]);
@@ -205,7 +172,7 @@ describe("conversationTools", () => {
       ),
       { running: true },
     );
-    expect(presentationSubject(calls[0]?.presentation)?.id).toBe("@acme/github");
+    expect(presentationSubject(calls[0]?.item.presentation)?.id).toBe("@acme/github");
   });
 
   it("marks a lookup by the server's stamp", () => {

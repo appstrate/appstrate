@@ -11,7 +11,7 @@
 
 import { describe, it, expect, beforeEach } from "bun:test";
 import { eq } from "drizzle-orm";
-import { organizations, spaceMembers, spaceRoles } from "@appstrate/db/schema";
+import { organizations, orgInvitations, spaceMembers, spaceRoles } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { isEmbeddedDb } from "@appstrate/db/client";
 import { db, truncateAll } from "../../helpers/db.ts";
@@ -496,6 +496,9 @@ describe("custom space roles", () => {
       // The control: an invitation naming ANOTHER role does not hold this one.
       const other = await createRole({ key: "unpromised" });
       expect((await del(other.id)).status).toBe(204);
+
+      await db.update(orgInvitations).set({ expiresAt: new Date(Date.now() - 1000) });
+      expect((await del(role.id)).status).toBe(204);
     });
 
     it("409s while the org's personal_space_role names it, and deletes once it does not", async () => {

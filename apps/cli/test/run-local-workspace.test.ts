@@ -118,7 +118,6 @@ describe("local run — an integration that gives the run its workspace", () => 
       integrationResolver: noApiCall,
       runId: "run_test",
       workspace: "/tmp",
-      emit: () => {},
     });
     await built.remoteMcp.close();
 

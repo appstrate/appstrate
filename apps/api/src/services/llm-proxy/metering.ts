@@ -43,7 +43,6 @@ import {
   STREAM_IDLE,
 } from "@appstrate/connect/proxy-primitives";
 import type { BoundModel } from "../org-models.ts";
-import { CACHE_STATUS_MISS, storeResponse } from "./response-cache.ts";
 import { asRecord, LLM_STREAM_IDLE_TIMEOUT_MS } from "./helpers.ts";
 import type { LlmProxyAdapter, LlmProxyPrincipal, UpstreamUsage } from "./types.ts";
 
@@ -520,11 +519,6 @@ interface MeteredForwardOptions {
    */
   swap?: ModelSwap | null;
   /**
-   * Response-cache write for a non-streaming 2xx reply: the forwarded (alias-swapped) body is
-   * stored and {@link CACHE_STATUS_MISS} appended to `Cache-Status` (RFC 9211). `null` → no caching.
-   */
-  cache?: { cacheKey: string; ttlSeconds: number } | null;
-  /**
    * Ledger writer. Defaults to {@link recordProxyUsage} (the single ledger
    * writer); injected by tests that exercise the forwarding branches without a
    * database. Every 2xx branch calls it exactly once — including the ones that
@@ -718,8 +712,8 @@ export async function awaitRunProxyMetering(
  * forwarding terminus, reached through the protocol-adapter core
  * ({@link proxyLlmCall}). Handles the three branches
  * identically (errors verbatim + un-metered; SSE teed + tapped out-of-band;
- * non-streaming JSON buffered + metered), with optional alias-swap and
- * response-cache woven in. Returns the client-facing `Response`.
+ * non-streaming JSON buffered + metered), with optional
+ * alias-swap woven in. Returns the client-facing `Response`.
  *
  * The upstream MUST be the raw fetch Response (its body is consumed here).
  */
@@ -729,7 +723,7 @@ export async function forwardMeteredResponse(
   ctx: MeteredForwardContext,
   options: MeteredForwardOptions,
 ): Promise<Response> {
-  const { swap, cache } = options;
+  const { swap } = options;
 
   const record = options.recordUsage ?? recordProxyUsage;
   const meter = (usage: UpstreamUsage | null): Promise<void> =>
@@ -875,24 +869,7 @@ export async function forwardMeteredResponse(
   }
 
   const headers = buildClientHeaders(upstream.headers, swap);
-  // Rewrite the echoed real id back to the alias BEFORE the body leaves the
-  // server — and before caching, so a replay returns the alias too.
+  // Rewrite the echoed real id back to the alias BEFORE the body leaves the server.
   const clientBody = swap ? swapResponseModelJson(bodyText, swap) : bodyText;
-  if (cache) {
-    void storeResponse({
-      cacheKey: cache.cacheKey,
-      ttlSeconds: cache.ttlSeconds,
-      status: upstream.status,
-      headers,
-      body: clientBody,
-    }).catch((err) => {
-      // Best-effort cache write — a failure must never reject unhandled or
-      // affect the response already being returned to the client.
-      logger.warn("llm-proxy: response cache write failed", {
-        error: getErrorMessage(err),
-      });
-    });
-    headers.append("Cache-Status", CACHE_STATUS_MISS);
-  }
   return new Response(clientBody, { status: upstream.status, headers });
 }

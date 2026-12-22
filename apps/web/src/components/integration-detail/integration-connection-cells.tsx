@@ -58,9 +58,8 @@ import { NO_ACCESS } from "../../lib/reach-axes";
 import { TableRowActions } from "../table-row-actions";
 import { CellEmpty } from "../table-cells";
 import { RelativeTime } from "../relative-time";
-import { ScopeSummaryText } from "../integration-connect/scope-summary-text";
+import { ScopeSummaryText, type GrantSource } from "../integration-connect/scope-summary-text";
 import { formatDateField } from "../../lib/format-date";
-import type { IntegrationManifestView } from "../../hooks/use-integrations";
 import { useStudioPath, useCurrentOrgId, useOrgSlug } from "../../hooks/use-scope";
 
 /**
@@ -169,12 +168,12 @@ export function AccountCell({
 export function ConnectionSubtitle({
   connection,
   method,
-  manifest,
+  integration,
   authKey,
 }: {
   connection: ConnectionRow;
   method: string;
-  manifest: IntegrationManifestView;
+  integration: GrantSource;
   authKey: string;
 }) {
   const { t } = useTranslation("settings");
@@ -187,7 +186,7 @@ export function ConnectionSubtitle({
       {scopes.length > 0 && (
         <>
           {" · "}
-          <ScopeSummaryText manifest={manifest} authKey={authKey} scopes={scopes} />
+          <ScopeSummaryText integration={integration} authKey={authKey} scopes={scopes} />
         </>
       )}
     </p>

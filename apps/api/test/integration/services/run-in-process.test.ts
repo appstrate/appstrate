@@ -108,6 +108,7 @@ import {
 import { openaiCompletionsAdapter } from "../../../src/services/llm-proxy/openai.ts";
 import { DockerSandboxBackend } from "../../../src/services/orchestrator/docker-sandbox-backend.ts";
 import { _setSandboxBackendForTesting } from "../../../src/services/orchestrator/sandbox-backends.ts";
+import { launchChildRun } from "../../../src/services/run-tree-launch.ts";
 
 getTestApp();
 
@@ -364,6 +365,7 @@ function launch(
     context,
     plan,
     payerUserId: null,
+    launchChild: launchChildRun,
     inProcess: { resolveOAuthToken: async () => LONG_LIVED(), ...deps },
     ...rest,
   });
@@ -673,6 +675,7 @@ describe("a cancel landing between the status read and the flip", () => {
       signal: signal.signal,
       start: () => start(signal),
       payerUserId: null,
+      launchChild: launchChildRun,
       deps: {
         createRunner: (options) => {
           built++;

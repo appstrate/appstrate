@@ -25,8 +25,6 @@ afterEach(async () => {
 });
 
 const readDefaults = {
-  runId: "run-test",
-  emit: () => {},
   readResource: async () => ({ contents: [] }),
 };
 
@@ -123,24 +121,6 @@ describe("spillResourcesToWorkspace", () => {
 
     const written = await fs.readFile(path.join(workspace, "resources", "tc2-image.png"));
     expect(new Uint8Array(written)).toEqual(bytes);
-  });
-
-  it("emits a resource.spilled event per materialised file", async () => {
-    const events: Array<{ type: string; [k: string]: unknown }> = [];
-    const result: CallToolResult = {
-      content: [{ type: "resource", resource: { uri: "x://a/b.txt", text: "data" } }],
-    };
-    await spillResourcesToWorkspace(result, {
-      ...readDefaults,
-      workspace,
-      toolCallId: "tc3",
-      runId: "run_x",
-      emit: (e) => events.push(e),
-    });
-    expect(events).toHaveLength(1);
-    expect(events[0]!.type).toBe("resource.spilled");
-    expect(events[0]!.path).toBe("resources/tc3-b.txt");
-    expect(events[0]!.bytes).toBe(4);
   });
 
   it("leaves a resource block inline when it carries neither text nor blob", async () => {
@@ -304,12 +284,10 @@ describe("spillResourcesToWorkspace", () => {
       const result: CallToolResult = {
         content: [{ type: "image", data: PNG_B64, mimeType: "image/jpeg" }],
       };
-      const events: Array<{ type: string; [k: string]: unknown }> = [];
       const out = await spillResourcesToWorkspace(result, {
         ...readDefaults,
         workspace,
         toolCallId: "img2",
-        emit: (e) => events.push(e),
       });
 
       expect(out.content[0]).toEqual({ type: "image", data: PNG_B64, mimeType: "image/png" });
@@ -320,7 +298,6 @@ describe("spillResourcesToWorkspace", () => {
       const written = await fs.readFile(path.join(workspace, "resources", "img2-image-0.png"));
       expect(new Uint8Array(written)).toEqual(PNG_BYTES);
       expect(await fs.readdir(path.join(workspace, "resources"))).toEqual(["img2-image-0.png"]);
-      expect(events.map((e) => e.path)).toEqual(["resources/img2-image-0.png"]);
     });
 
     it("writes an animated PNG but points at it only — Pi's read does not take APNG", async () => {
@@ -433,24 +410,6 @@ describe("spillResourcesToWorkspace", () => {
         toolCallId: "img5",
       });
       expect(out.content).toEqual(result.content);
-    });
-
-    it("emits a resource.spilled event for the image", async () => {
-      const events: Array<{ type: string; [k: string]: unknown }> = [];
-      const result: CallToolResult = {
-        content: [{ type: "image", data: PNG_B64, mimeType: "image/png" }],
-      };
-      await spillResourcesToWorkspace(result, {
-        ...readDefaults,
-        workspace,
-        toolCallId: "img6",
-        runId: "run_x",
-        emit: (e) => events.push(e),
-      });
-      expect(events).toHaveLength(1);
-      expect(events[0]!.type).toBe("resource.spilled");
-      expect(events[0]!.path).toBe("resources/img6-image-0.png");
-      expect(events[0]!.bytes).toBe(PNG_BYTES.byteLength);
     });
 
     describe("one workspace path per spilled block", () => {

@@ -59,7 +59,7 @@ import { getFirecrackerEnv, jailUidRange } from "./runner/host-env.ts";
 import { parsePlatformApiUrl } from "./runner/platform-url.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { pickOperatorSidecarEnv } from "@appstrate/runner-pi";
-import type { SandboxStartSpec } from "@appstrate/core/platform-types";
+import { assertSandboxStartSpec, type SandboxStartSpec } from "@appstrate/core/platform-types";
 import type { SidecarLaunchSpec } from "@appstrate/core/sidecar-types";
 import { logger } from "./runner/logger.ts";
 import { buildBaseSidecarEnv } from "../../services/orchestrator/sidecar-env.ts";
@@ -86,7 +86,7 @@ import {
   MMDS_STORE_LIMIT_BYTES,
   type MmdsPayload,
 } from "./credential-split.ts";
-import { SandboxExistsError, SANDBOX_ID_RE } from "./runner/protocol.ts";
+import { SandboxExistsError } from "./runner/protocol.ts";
 import {
   assertJailerVersionParity,
   buildJailerArgv,
@@ -210,23 +210,6 @@ type BunProcess = ReturnType<typeof Bun.spawn>;
  */
 function scrubMmdsPayload(payload: MmdsPayload): void {
   for (const key of Object.keys(payload.sidecar_env)) payload.sidecar_env[key] = "";
-}
-
-/** A run size as the VM is sized from it: positive safe integers, or nothing. */
-function checkedResources(
-  resources: SandboxStartSpec["resources"],
-): { memoryBytes: number; nanoCpus: number } | null {
-  if (resources === null) return null;
-  const { memoryBytes, nanoCpus } = resources;
-  for (const [name, value] of [
-    ["memoryBytes", memoryBytes],
-    ["nanoCpus", nanoCpus],
-  ] as const) {
-    if (!Number.isSafeInteger(value) || value <= 0) {
-      throw new Error(`Invalid sandbox resources: ${name} must be a positive safe integer.`);
-    }
-  }
-  return { memoryBytes, nanoCpus };
 }
 
 interface VmRecord {
@@ -952,10 +935,9 @@ export class FirecrackerOrchestrator {
    * before the error propagates.
    */
   async startSandbox(spec: SandboxStartSpec): Promise<void> {
-    const resources = checkedResources(spec.resources);
-    if (!Number.isSafeInteger(spec.maxLifetimeSeconds) || spec.maxLifetimeSeconds <= 0) {
-      throw new Error("Invalid sandbox lifetime: maxLifetimeSeconds must be a positive integer.");
-    }
+    // Again behind the daemon's own body schema: the smoke harness drives this engine directly,
+    // and the id reaches the filesystem verbatim.
+    assertSandboxStartSpec(spec);
     // Registered before the first await, so a stop arriving at any point
     // of the start finds it. A second start of the id is a duplicate.
     if (this.startsInFlight.has(spec.id)) throw new SandboxExistsError(spec.id);
@@ -975,7 +957,7 @@ export class FirecrackerOrchestrator {
             `Firecracker sandbox engine: sandbox ${spec.id} was stopped while starting`,
           );
         }
-        await this.boot(vm, spec, resources);
+        await this.boot(vm, spec);
       } catch (err) {
         vm.stopping = true;
         await this.destroyVm(vm, 0, "start-failed");
@@ -1052,16 +1034,6 @@ export class FirecrackerOrchestrator {
         "Firecracker sandbox engine is not initialized (host firewall setup failed or " +
           "never ran) — refusing to start a sandbox without host↔guest isolation. " +
           "Check the boot logs for the initialize() failure.",
-      );
-    }
-    // Defense in depth: the daemon route already rejects an unsafe id
-    // (protocol.ts), but the smoke harness drives this engine directly and
-    // the id reaches the filesystem verbatim (join(dataDir, id) below,
-    // <archive>/<id>.log at teardown).
-    if (!SANDBOX_ID_RE.test(id)) {
-      throw new Error(
-        `Firecracker sandbox engine: id "${id}" is outside the safe identifier ` +
-          `charset — refusing (it reaches the filesystem verbatim)`,
       );
     }
     // One sandbox per id, ever-live. Checked here and reserved below in the
@@ -1418,10 +1390,6 @@ export class FirecrackerOrchestrator {
       port: String(GUEST_CONTROL_PORT),
       runId: spec.id,
       platformApiUrl: this.platformApiUrl(),
-      // The runners that opt into the workspace get the same directory.
-      ...(spec.workspace
-        ? { workspace: { kind: "directory" as const, path: GUEST_WORKSPACE_PATH } }
-        : {}),
     });
     // The sidecar runs INSIDE the guest — its integration runners are
     // guest subprocesses, exactly the process-adapter contract.
@@ -1430,11 +1398,7 @@ export class FirecrackerOrchestrator {
   }
 
   /** Build the config drive, spawn the VMM, broker the credentials, arm the watchdogs. */
-  private async boot(
-    vm: VmRecord,
-    spec: SandboxStartSpec,
-    resources: { memoryBytes: number; nanoCpus: number } | null,
-  ): Promise<void> {
+  private async boot(vm: VmRecord, spec: SandboxStartSpec): Promise<void> {
     const fcEnv = getFirecrackerEnv();
     const sidecarEnv = this.buildSidecarEnv(spec);
     // Credential broker: with FIRECRACKER_CREDENTIAL_BROKER=mmds (default)
@@ -1473,7 +1437,7 @@ export class FirecrackerOrchestrator {
     const configDrivePath = join(vm.runDir, "config.img");
     await this.buildConfigDrive(vm.runDir, configDrivePath, guestConfig);
 
-    const sizing = vmSizing(resources);
+    const sizing = vmSizing(spec.resources);
     const proc = await this.spawnVmm(
       vm,
       configDrivePath,

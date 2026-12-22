@@ -15,11 +15,7 @@ import {
   OBSERVED_TOOLS_MAX_COUNT,
 } from "@appstrate/core/sidecar-types";
 import { db } from "@appstrate/db/client";
-import {
-  integrationToolApprovals,
-  integrationToolBlocks,
-  type ToolDefinition,
-} from "@appstrate/db/schema";
+import { integrationToolApprovals, integrationToolBlocks } from "@appstrate/db/schema";
 import type { Tx } from "../lib/db-helpers.ts";
 import { conflict } from "../lib/errors.ts";
 import type { Actor } from "../lib/actor.ts";
@@ -31,10 +27,13 @@ import {
 import {
   atLevel,
   declaredToolNames,
+  planToolAdmission,
   policyOfRows,
   readToolPolicyRows,
   resolveEffectiveToolCatalog,
+  toolKey,
   toolPolicyQueries,
+  type ListedDefinition,
   type ToolPolicyLevel,
 } from "./integration-tool-catalog.ts";
 import { readToolSnapshots } from "./integration-tool-snapshot-reads.ts";
@@ -52,12 +51,6 @@ export interface ToolPolicyTarget {
 export type OrganizationToolPolicyTarget = ToolPolicyTarget & {
   level: { orgId: string; spaceId: null };
 };
-
-export interface ListedTool {
-  name: string;
-  fingerprint: string;
-  definition: ToolDefinition | null;
-}
 
 /** The organization's approvals of the target's integration. */
 const approvalsOf = ({ level, packageId }: Pick<ToolPolicyTarget, "level" | "packageId">) =>
@@ -97,7 +90,7 @@ async function loadListedTools(target: ToolPolicyTarget) {
       connectionIds: toolSnapshotConnectionIds(manifest, connections),
     });
   }
-  const listed = new Map<string, ListedTool>();
+  const listed = new Map<string, ListedDefinition>();
   for (const snapshot of snapshots) {
     for (const { name, fingerprint, definition } of snapshot.tools) {
       const key = toolKey({ name, fingerprint });
@@ -114,7 +107,7 @@ async function loadListedTools(target: ToolPolicyTarget) {
  * What the level can review: the tools listed, the organization's approvals, the blocks holding
  * there, the organization's rule for the tools nobody decided on yet, and each tool of the catalog
  * those listings make as the level's decisions judge it ({@link resolveEffectiveToolCatalog}),
- * with its newest approval and the block deciding it.
+ * with its newest approval, the block deciding it and whether the `auto` rule would approve it.
  */
 export async function getToolPolicy(target: ToolPolicyTarget) {
   const [{ listed, manifest, snapshots }, rows, admission] = await Promise.all([
@@ -124,11 +117,18 @@ export async function getToolPolicy(target: ToolPolicyTarget) {
   ]);
   const approvals = rows.approvals.map((a) => ({ ...a, approved_at: a.approved_at.toISOString() }));
   const blocks = rows.blocks.map((b) => ({ ...b, blocked_at: b.blocked_at.toISOString() }));
-  const catalog = resolveEffectiveToolCatalog({
-    integration: manifest,
-    policy: policyOfRows(rows, manifest),
-    snapshots,
-  });
+  const policy = policyOfRows(rows, manifest);
+  const catalog = resolveEffectiveToolCatalog({ integration: manifest, policy, snapshots });
+  const admitted = new Set(
+    planToolAdmission({
+      rule: "auto",
+      manifest,
+      approvals: rows.approvals,
+      organizationBlocks: policy.organizationBlocks,
+      tools: [...listed.values()],
+      listedKeys: new Set(listed.keys()),
+    }).approve.map((tool) => tool.name),
+  );
   return {
     tool_admission: admission,
     listed: [...listed.values()],
@@ -140,6 +140,7 @@ export async function getToolPolicy(target: ToolPolicyTarget) {
       const block = blocks.find((b) => b.tool_name === entry.name && b.level === entry.block_level);
       return {
         ...entry,
+        admitted_by_auto: admitted.has(entry.name),
         approval: approval
           ? { approved_by: approval.approved_by, approved_at: approval.approved_at }
           : null,
@@ -152,10 +153,6 @@ export async function getToolPolicy(target: ToolPolicyTarget) {
 }
 
 const namesOf = (tools: readonly { name: string }[]) => [...new Set(tools.map((t) => t.name))];
-
-/** One tool at one definition: what an approval and a listing are keyed by. */
-export const toolKey = ({ name, fingerprint }: { name: string; fingerprint: string }) =>
-  `${name}\u0000${fingerprint}`;
 
 /**
  * Serialises the writers of one level's tool approvals and blocks of one integration for the rest

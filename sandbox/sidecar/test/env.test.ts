@@ -114,6 +114,27 @@ describe("parseSidecarEnv", () => {
     expect(env.givenNamespaces).toBe(true);
   });
 
+  it("refuses every workspace it cannot read, so the sidecar never starts without the run's one", () => {
+    const archive = {
+      kind: "docker-archive",
+      container: "holder",
+      volume: "ws",
+      root: "/workspace",
+    };
+    for (const value of [
+      "",
+      "{not json",
+      "null",
+      JSON.stringify({ kind: "volume", name: "ws" }),
+      // Mounted by name with `docker create -v`, where a path is a bind of the host.
+      JSON.stringify({ ...archive, volume: "/etc" }),
+      JSON.stringify({ ...archive, container: "../holder" }),
+    ]) {
+      const issues = issuesOf({ ...VALID, SIDECAR_WORKSPACE_JSON: value });
+      expect(issues.some((i) => i.startsWith("SIDECAR_WORKSPACE_JSON"))).toBe(true);
+    }
+  });
+
   it("refuses a malformed workspace, run size or namespaces value without echoing it", () => {
     const issues = issuesOf({
       ...VALID,

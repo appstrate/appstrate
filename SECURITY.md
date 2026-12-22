@@ -126,7 +126,7 @@ The OWASP Top 10 for LLM Applications (2025) classifies these under **LLM01 (Pro
 
 ## Architecture Overview
 
-A run's agent loop runs inside the platform API process (`apps/api/src/services/run-launcher/in-process.ts`): it calls the model, and serves the tools that need no sandbox (`{ns}__api_call`, a remote MCP server's tools, the `@appstrate/platform` tools) itself (`apps/api/src/services/run-loop/tool-sources/`). A run gets an isolated, ephemeral sandbox only when its agent declares a local integration; `@appstrate/sandbox`, which gives the model a terminal and files, is one. Under Docker, the sandbox is a dedicated network, a sidecar and one runner container per local integration:
+A run's agent loop runs inside the platform API process (`apps/api/src/services/run-launcher/in-process.ts`): it calls the model, and serves the tools that need no sandbox (`{ns}__api_call`, a remote MCP server's tools, the `@appstrate/platform` tools) itself (`apps/api/src/services/run-loop/tool-sources/`). A run gets an isolated, ephemeral sandbox only when its agent declares a local integration; `@appstrate/sandbox`, which gives the model a terminal and files, is one. A child run works by default in its parent's sandbox ([below](#what-a-run-shares-with-its-child-runs)). Under Docker, the sandbox is a dedicated network, a sidecar and one runner container per local integration:
 
 ```
     Platform API process
@@ -171,7 +171,29 @@ A run's agent loop runs inside the platform API process (`apps/api/src/services/
 
 **What the model's commands can reach:** the runner's own listeners at the sidecar. Every route out of a runner crosses one: a runner whose integration has a connection reaches what that connection's rendered `authorized_uris` allow, and a `network: "proxy"` runner (system packages only; `@appstrate/sandbox` declares it) reaches public destinations through a forward proxy of its own, which refuses every internal address, the platform API included. Under `SANDBOX_EGRESS=closed` that runner gets no forward proxy: only the egress listener with an empty allowlist, which refuses every destination, so the model's commands reach no Internet and only its integrations reach the outside. One residual holds in both modes: runners of one run share its network and can reach each other directly, so a runner can relay through a sibling with a wider allowlist (`docs/architecture/SIDECAR.md` → "Residuals"). The sidecar's control port answers only the per-sandbox `x-appstrate-sidecar-auth` token, which the platform holds and no runner does. Full design: `docs/architecture/SIDECAR.md`.
 
-**What the model's commands cannot reach:** the platform API, the host machine, other run networks, the run token, the model's credential, or a connection's credential, which only the runner of that connection's own local integration receives.
+**What the model's commands cannot reach:** the platform API, the host machine, the network of another sandbox, the run token, the model's credential, or a connection's credential, which only the runner of that connection's own local integration receives.
+
+### What a run shares with its child runs
+
+A run launches child runs with the `start_run` tool of `@appstrate/platform`. Its `workspace` argument decides the sandbox of a child that declares a local integration.
+
+**`workspace: "shared"` (the default).** The child works in the sandbox its parent works in. Nothing isolates the two from each other there:
+
+- **Files.** They share the whole workspace. Each can read, change and delete the other's files. The `.runs/<runId>/` folder where the platform places a child's files only sorts them, it protects nothing.
+- **Machine.** They share the runner containers (or the microVM): processes, memory, CPU and run size.
+- **Network.** They share the sidecar and what it lets out.
+
+So a child that follows an injected instruction can tamper with its parent's work, and the reverse. What stays separate:
+
+- **The model's context.** Each run has its own loop in the platform process.
+- **The tools.** The platform exposes to each run the tools its own agent selects. The sidecar itself does not know that selection.
+- **The records.** Each tool call is recorded on the run that made it, proved by that run's own token.
+- **The credentials.** Sharing starts no runner and adds no credential. The launch is refused (`run_tree_sandbox_mismatch`) unless the sandbox already runs every local integration of the child, at the same version, with the same connections and settings.
+- **Tenants.** A child has its parent's actor, space and organization, so a sandbox never serves two of them.
+
+**`workspace: "separate"`.** The child gets a sandbox of its own: its files, runners, sidecar and network. Use it for a child that reads untrusted content. The launching agent chooses, no instance setting forces it. An administrator can block `start_run` for an organization or a space.
+
+Runs launched any other way (the API, a schedule, the chat, the MCP server) never share a sandbox with the run or conversation that launched them. Full design: `docs/architecture/RUN_TREES.md`, "Shared sandbox".
 
 ---
 
@@ -374,7 +396,7 @@ export const SIDECAR_NANO_CPUS = 500_000_000;
 
 ### Ephemeral containers
 
-A sandbox is created for its run and removed after it. The loop's `finally` closes its tool sources, which flushes the sandbox's call journal and stops the sandbox (`stopSandboxBounded`, `apps/api/src/services/run-loop/sandbox-session.ts`). A sandbox the platform lost does not outlive its run: the sidecar ends itself at the sandbox's lifetime ceiling, the Docker backend enforces the same deadline from the host, the sandbox reconciler stops the sandbox of a finished run, and boot removes what a previous process left.
+A sandbox is created for the run that starts it and removed when that run ends; the child runs still working in it are cancelled first. The loop's `finally` closes its tool sources, which flushes the sandbox's call journal and stops the sandbox (`stopSandboxBounded`, `apps/api/src/services/run-loop/sandbox-session.ts`). A sandbox the platform lost does not outlive its run: the sidecar ends itself at the sandbox's lifetime ceiling, the Docker backend enforces the same deadline from the host, the sandbox reconciler stops the sandbox of a finished run, and boot removes what a previous process left.
 
 ### Container labeling
 
@@ -421,7 +443,7 @@ Internal endpoints (`/internal/*`) take the run token as a bearer: the run id si
 - **Verified before any database read** — a token the platform did not sign is a `401`
 - **Time-bound** — only valid while the run status is `running`
 - **Scope-limited** — only grants access to credentials for services declared in the agent manifest
-- **Single-use per run** — tied to a specific run record in the database
+- **Bound to one run** — signed for one run id, and usable as many times as needed while that run is going
 
 ```typescript
 // lib/verify-run-token.ts

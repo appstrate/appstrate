@@ -11,7 +11,7 @@ import {
   spyOn,
 } from "bun:test";
 import { createHmac } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { eq, type SQL } from "drizzle-orm";
 import { truncateAll, db } from "../../../../../../test/helpers/db.ts";
 import { createTestUser, createTestOrg } from "../../../../../../test/helpers/auth.ts";
 import { seedPackage } from "../../../../../../test/helpers/seed.ts";
@@ -284,6 +284,80 @@ describe("webhooks service", () => {
       // Allow ±5s slack for execution time.
       expect(deadline).toBeGreaterThan(Date.now() + 55_000);
       expect(deadline).toBeLessThan(Date.now() + 65_000);
+    });
+
+    const stored = async (id: string) => {
+      const [row] = await db
+        .select({ secret: webhooks.secret, next: webhooks.secretNext })
+        .from(webhooks)
+        .where(eq(webhooks.id, id));
+      return row;
+    };
+
+    /** A webhook rotated once, its window closed with no delivery since. */
+    async function rotatedWithWindowClosed() {
+      const created = await createWebhook(appLevel());
+      const { secret } = await rotateSecret({ orgId }, created.id);
+      await db
+        .update(webhooks)
+        .set({ secretNextExpiresAt: new Date(Date.now() - 1000) })
+        .where(eq(webhooks.id, created.id));
+      return { id: created.id, inUse: secret };
+    }
+
+    it("replaces the staged secret while the window is open", async () => {
+      const created = await createWebhook(appLevel());
+      await rotateSecret({ orgId }, created.id);
+
+      const again = await rotateSecret({ orgId }, created.id);
+
+      expect(again.secretPrevious).toBe(created.secret);
+      expect(await stored(created.id)).toEqual({ secret: created.secret, next: again.secret });
+    });
+
+    it("keeps signing with the secret receivers use when the last window is closed", async () => {
+      const { id, inUse } = await rotatedWithWindowClosed();
+
+      const again = await rotateSecret({ orgId }, id);
+
+      expect(again.secretPrevious).toBe(inUse);
+      expect(await stored(id)).toEqual({ secret: inUse, next: again.secret });
+    });
+
+    it("survives a delivery that read the closed window before it", async () => {
+      const { id, inUse } = await rotatedWithWindowClosed();
+      const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(
+        (async () => new Response(null, { status: 204 })) as unknown as typeof fetch,
+      );
+      let rotated = "";
+      const update = db.update.bind(db);
+      // The delivery's promotion, held until a rotation has gone through.
+      const updateSpy = spyOn(db, "update").mockImplementationOnce(((table: typeof webhooks) => ({
+        set: (values: object) => ({
+          where: (filter: SQL) => ({
+            returning: async (fields: { id: typeof webhooks.id }) => {
+              rotated = (await rotateSecret({ orgId }, id)).secret;
+              return update(table).set(values).where(filter).returning(fields);
+            },
+          }),
+        }),
+      })) as unknown as typeof db.update);
+      try {
+        await processDelivery(
+          {
+            id: "job_race",
+            name: "deliver",
+            attemptsMade: 0,
+            data: { webhookId: id, eventId: "evt_race", eventType: "run.success", payload: "{}" },
+          },
+          async () => ["93.184.216.34"],
+        );
+      } finally {
+        updateSpy.mockRestore();
+        fetchSpy.mockRestore();
+      }
+      expect(rotated).toStartWith("whsec_");
+      expect(await stored(id)).toEqual({ secret: inUse, next: rotated });
     });
   });
 

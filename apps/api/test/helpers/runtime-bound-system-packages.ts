@@ -3,10 +3,8 @@
 import { join } from "node:path";
 import { isPartOfRun } from "@appstrate/core/integration";
 import { loadSystemPackages, type SystemPackageEntry } from "@appstrate/core/system-packages";
-import {
-  _setSystemPackagesForTesting,
-  syncSystemPackagesToDb,
-} from "../../src/services/system-packages.ts";
+import { _setSystemPackagesForTesting } from "../../src/services/system-packages.ts";
+import { syncSystemPackagesToDb } from "../../src/services/system-packages-sync.ts";
 
 const SYSTEM_PACKAGES_DIR = join(import.meta.dir, "../../../../system-packages");
 

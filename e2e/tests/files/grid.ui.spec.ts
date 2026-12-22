@@ -26,13 +26,10 @@ function file(id: string, name: string, spaceId: string): FileDto {
     packageId: null,
     mime: "image/png",
     size: 68,
-    downloadable: true,
-    previewable: true,
     preview_kind: "image",
     createdAt: "2026-10-16T10:00:00Z",
     expiresAt: "2099-01-01T00:00:00Z",
     capabilities: {
-      visible: true,
       metadata: true,
       preview: true,
       download: true,
@@ -56,7 +53,6 @@ for (const appearance of [
     const opaque = {
       ...file("file_private", "Fichier privé", browserCtx.org.defaultSpaceId),
       capabilities: {
-        visible: true,
         metadata: false,
         preview: false,
         download: false,
@@ -206,7 +202,6 @@ for (const view of ["Vue cartes", "Vue tableau"]) {
     const name = "only-in-b.txt";
     const row = {
       ...file("file_scope_b", name, other.id),
-      previewable: false,
       preview_kind: "none",
       mime: "text/plain",
     };

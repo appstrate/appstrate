@@ -14,7 +14,6 @@ import { unsafeSchema, type ExtensionAPI, type ExtensionFactory } from "./pi-sdk
 import type { Bundle } from "@appstrate/afps-runtime/bundle";
 import { ApiCallFailureError } from "@appstrate/afps-runtime/errors";
 import { apiCallStatusLine } from "@appstrate/mcp-transport";
-import type { RuntimeEventEmitter } from "./runtime-event.ts";
 import { piToolResultOrThrow } from "./pi-tool-result.ts";
 import { registerIntegrationTool } from "./tool-integration.ts";
 import {
@@ -41,7 +40,6 @@ export interface BuildApiCallExtensionFactoryOptions {
   integrationResolver: IntegrationApiCallResolver;
   runId: string;
   workspace: string;
-  emitEvent: RuntimeEventEmitter;
 }
 
 export interface ApiCallExtensions {
@@ -157,47 +155,19 @@ function makeApiCallExtension(
         parameters: unsafeSchema<Record<string, unknown>>(tool.parameters),
         async execute(toolCallId, params, signal) {
           const args = (params ?? {}) as Record<string, unknown>;
-          const startedAt = Date.now();
-          opts.emitEvent({
-            type: "api_call.called",
-            runId: opts.runId,
-            integrationId,
-            toolCallId,
-            timestamp: startedAt,
-          });
           const ctx: AfpsToolContext = {
             runId: opts.runId,
             toolCallId,
             workspace: opts.workspace,
             signal: signal ?? new AbortController().signal,
-            emit(event) {
-              opts.emitEvent(event as { type: string; [k: string]: unknown });
-            },
+            // Required by the AFPS contract; no api_call resolver reports events.
+            emit: () => {},
           };
           let result: Awaited<ReturnType<AfpsTool["execute"]>>;
           try {
             result = await tool.execute(args, ctx);
-            opts.emitEvent({
-              type: "api_call.completed",
-              runId: opts.runId,
-              integrationId,
-              toolCallId,
-              durationMs: Date.now() - startedAt,
-              isError: result.isError === true,
-              timestamp: Date.now(),
-            });
           } catch (err) {
             const code = err instanceof ApiCallFailureError ? err.code : undefined;
-            opts.emitEvent({
-              type: "api_call.failed",
-              runId: opts.runId,
-              integrationId,
-              toolCallId,
-              durationMs: Date.now() - startedAt,
-              error: err instanceof Error ? err.message : String(err),
-              ...(code ? { code } : {}),
-              timestamp: Date.now(),
-            });
             // Pi hands the model a thrown error's message: the sidecar's status line, then the
             // message, joined as `piToolResultOrThrow` joins the sidecar's text blocks.
             if (code) {
@@ -207,8 +177,7 @@ function makeApiCallExtension(
             }
             throw err;
           }
-          // Outside the try: a tool-level `isError` result throws here (Pi's
-          // failure signal) and is not an `api_call.failed` execution error.
+          // A tool-level `isError` result throws here (Pi's failure signal).
           // Pi's AgentToolResult only supports text + image content; AFPS
           // resource entries are coerced into a text stub.
           return piToolResultOrThrow({

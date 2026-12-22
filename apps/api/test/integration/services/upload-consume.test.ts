@@ -409,6 +409,25 @@ describe("cleanupExpiredUploads", () => {
     expect(await storageExists(UPLOAD_BUCKET, storagePath)).toBe(false);
   });
 
+  it("ends after the batch in progress once told to stop", async () => {
+    const ctx = await createTestContext({ orgSlug: "org-gc-stop" });
+    const { orgId, spaceId } = access(ctx);
+    await db.insert(uploads).values(
+      Array.from({ length: 501 }, (_, i) => ({
+        id: `upl_gc_stop_${i}`,
+        orgId,
+        spaceId,
+        storageKey: `${UPLOAD_BUCKET}/${spaceId}/upl_gc_stop_${i}/file.pdf`,
+        name: "file.pdf",
+        mime: "application/pdf",
+        size: 1,
+        expiresAt: new Date(Date.now() - 26 * 60 * 60 * 1000),
+      })),
+    );
+    expect(await cleanupExpiredUploads(AbortSignal.abort())).toBe(500);
+    expect(await cleanupExpiredUploads()).toBe(1);
+  });
+
   it("keeps consumed rows still within the retention window", async () => {
     const ctx = await createTestContext({ orgSlug: "org-gc-recent" });
     const id = "upl_gc_recent_1";

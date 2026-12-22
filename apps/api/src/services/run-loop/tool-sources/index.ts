@@ -47,7 +47,7 @@ import { apiToolSource, runCookieJar, type ApiCallRun } from "./api-source.ts";
 import { platformToolSource } from "./platform-source.ts";
 import { remoteMcpToolSource, type RemoteMcpToolSource } from "./remote-mcp-source.ts";
 import { localToolSource } from "./local-source.ts";
-import { nativeUpstreamSpec } from "./exposure.ts";
+import { nativeUpstreamSpec, noToolExposedError, type StartRefusal } from "./exposure.ts";
 import { presentedSource, readIntegrationIdentities } from "./presentation.ts";
 import type { SandboxSession } from "../sandbox-session.ts";
 
@@ -143,11 +143,26 @@ async function openSources(
   const cookies = runCookieJar();
   let sandbox: Promise<SandboxSession> | undefined;
   const apiSources = new WeakSet<ToolSource>();
+  const servedByApiCall = new Set(
+    input.specs.filter((spec) => spec.apiCalls?.length).map((spec) => spec.integrationId),
+  );
+  /**
+   * The one verdict on an integration, whatever its source: it fails to start when the run gets
+   * nothing callable from it, its `api_call`s counted. Selected tools that are all unavailable
+   * (blocked, not approved, not listed) degrade the run instead, which records each of them.
+   */
+  const refuseStartOf =
+    (spec: IntegrationSpawnSpec): StartRefusal =>
+    ({ definitions, unavailable }) =>
+      definitions.length > 0 || unavailable.length > 0 || servedByApiCall.has(spec.integrationId)
+        ? null
+        : noToolExposedError(spec);
   const openSpec = async (spec: IntegrationSpawnSpec): Promise<OpenedSpec> => {
     const required = input.requiredIntegrationIds.has(spec.integrationId);
     const common = { spec, required, signal: input.signal };
+    const refuseStart = refuseStartOf(spec);
     /** The spec its own server's tools are exposed by: its `api_call` names stay the platform's. */
-    const native = { ...common, spec: nativeUpstreamSpec(spec) };
+    const native = { ...common, spec: nativeUpstreamSpec(spec), refuseStart };
     const opened: OpenedSpec = { hosted: [] };
     if (spec.apiCalls?.length) {
       const source = apiToolSource({
@@ -187,10 +202,14 @@ async function openSources(
       return opened;
     }
     const server = spec.manifest.server;
-    if (spec.sourceKind !== "remote") return opened;
+    if (spec.sourceKind !== "remote") {
+      // Under `"*"`, a missing `api_call` is one the manifest hides: the launch starts nothing for
+      // one the space blocks.
+      const error = spec.toolAllowlist && refuseStart({ definitions: [], unavailable: [] });
+      return error ? { ...opened, failed: { error } } : opened;
+    }
     if (server?.platformEndpoint) {
       const source = platformToolSource({ ...common, run: host });
-      opened.hosted.push({ spec, source });
       // The selected tools the platform's own server cannot expose.
       await recordRunObservedTools({
         run: { id: host.id, orgId: host.orgId, runOrigin: host.runOrigin },
@@ -198,6 +217,9 @@ async function openSources(
         connectionId: spec.connection?.id ?? null,
         unavailable: source.exposure.unavailable,
       });
+      const error = refuseStart(source.exposure);
+      if (error) opened.failed = { error };
+      else opened.hosted.push({ spec, source });
       return opened;
     }
     const [snapshot] = await readToolSnapshots({
@@ -304,7 +326,6 @@ async function openSources(
   const { factories, required } = toolSourceFactories(
     hosted.map((h) => h.source),
     {
-      loopId: host.id,
       verdict: (source, definition) => {
         let judge = verdicts.get(source.integrationId);
         if (!judge) {

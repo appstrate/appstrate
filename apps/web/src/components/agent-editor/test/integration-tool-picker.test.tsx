@@ -107,7 +107,11 @@ describe("IntegrationToolPicker — inferred scopes", () => {
   const WILDCARD_NOTICE = i18n.t("settings:agentEditor.integrations.wildcard.scopesNotice");
 
   /** The picker over an integration whose `search` tool requires `search.read`. */
-  function renderOver(entry: Partial<ResourceEntry>, defaultTools?: string[] | "*"): string {
+  function renderOver(
+    entry: Partial<ResourceEntry>,
+    defaultTools?: string[] | "*",
+    status: "available" | "blocked" = "available",
+  ): string {
     const queryClient = seedDetail(new QueryClient(), {
       manifest: {
         auths: {
@@ -125,7 +129,9 @@ describe("IntegrationToolPicker — inferred scopes", () => {
         tools_policy: { search: { required_scopes: { primary: ["search.read"] } } },
       },
       allow_undeclared_tools: true,
-      tool_catalog: [{ name: "search", policy: { required_scopes: { primary: ["search.read"] } } }],
+      tool_catalog: [
+        { name: "search", status, policy: { required_scopes: { primary: ["search.read"] } } },
+      ],
     });
     return renderPicker(entry, { queryClient });
   }
@@ -133,6 +139,11 @@ describe("IntegrationToolPicker — inferred scopes", () => {
   it("shows the scopes of the tools the agent selects", () => {
     expect(renderOver({ tools: ["search"] })).toContain(INFERRED);
     expect(renderOver({ tools: ["search"] }, "*")).toContain(INFERRED);
+  });
+
+  it("infers no scope from a tool blocked in the space, picked or under the wildcard", () => {
+    expect(renderOver({ tools: ["search"] }, undefined, "blocked")).not.toContain(INFERRED);
+    expect(renderOver({ tools: "*" }, undefined, "blocked")).not.toContain(INFERRED);
   });
 
   it("shows the scopes of tools inherited from `default_tools`, which stay shown as selected", () => {

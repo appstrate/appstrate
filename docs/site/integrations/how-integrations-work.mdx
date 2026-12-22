@@ -88,7 +88,8 @@ Registering your own client uses `POST /api/integrations/{scope}/{name}/auths/{a
 
 `refuse_broader_connections`, on the same request (or on the organization's settings, which a space cannot lift), refuses a run bound to a connection granting more of the integration's catalog scopes than the agent asks, identity scopes aside. It is off by default and needs `integrations:configure` in a space (Preview). On the integration's **Configuration** tab it is **Connections with broader permissions than the agent**: **Allowed** or **Refused**. While they are allowed, the agent's page only names what such a connection grants in addition.
 
-- The run is refused with `409 missing_integration_connection`. The entry for the integration has the code [`excess_scopes`](/api/errors#code-excess-scopes) and names the extra scopes in `extra_scopes`.
+- The run is refused with `409 missing_integration_connection`. The entry for the integration has the code [`excess_scopes`](/api/errors#code-excess-scopes) and names the extra scopes in `extra_scopes`. In the candidate connections of the agent's readiness and of a `must_choose_connection` error, `refused_broader` marks the ones that would be refused.
+- The scopes of a tool the agent selects stay allowed on its connection when the tool is blocked.
 - This holds for an integration the agent does not mark `required` too: a broader connection bound to it refuses the run.
 - Only the scopes of the integration's own `scope_catalog` are compared, on an OAuth auth that declares one. A scope of another service carried by the same token is not seen.
 - Calls outside a run are not judged.
@@ -189,11 +190,11 @@ An agent manifest splits the version from the configuration. Excerpt of the agen
 ```
 
 - Leaving `tools` out uses the integration's `default_tools` (`["api_call"]` for the API integrations, a named list of the server's tools for the shipped MCP-backed ones). An explicit empty list selects nothing.
-- An agent whose integration exposes no callable tool is refused when a version is published or imported, and a run fails at boot if the tool set is empty, rather than letting the model improvise unauthenticated HTTP.
+- An agent whose integration exposes no callable tool is refused when a version is published or imported, rather than letting the model improvise unauthenticated HTTP. In a run, an integration that gives the agent no tool to call fails to start: the run's log says so and the run goes on without it, or stops if the agent marks it `required`.
 - `tools: "*"` (every tool the upstream server advertises) is allowed only when the integration sets `allow_undeclared_tools: true`. Without it, a tool the server lists but the manifest does not declare is unavailable in every space until the organization approves its definition; see [Remote tool approvals](/integrations/remote-tool-approvals).
 - `scopes` adds scopes beyond the inferred ones, and `auth_key` picks one auth when the integration has several.
 
-An integration may ship an `INTEGRATION.md` of usage notes. It is not pasted into the prompt: the run's integrations are listed there with the file's `integration://` URI, and the agent reads it with `read_resource` before its first call to that integration's tools.
+An integration may ship an `INTEGRATION.md` of usage notes. It is not pasted into the prompt: the run's integrations are listed there with the file's `integration://` URI, and the agent reads it with `read_resource` (Preview) before its first call to that integration's tools.
 
 See [Agents](/features/agents) for the rest of the manifest.
 

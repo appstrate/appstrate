@@ -89,6 +89,7 @@ interface AuthSpec {
   /** `_meta["dev.appstrate/oauth"].new_connection_params` — authorize params of a new connection only. */
   newConnectionParams?: Record<string, string>;
   identityClaims?: Record<string, string>;
+  requiredIdentityClaims?: string[];
   // credentials schema (api_key/basic/custom)
   credentialFields?: string[];
   /** `credentials.schema.required` — needed by fields an `authorized_uris` template references. */
@@ -137,6 +138,7 @@ function buildAuth(spec: AuthSpec): Record<string, unknown> {
       },
     };
   }
+  if (spec.requiredIdentityClaims) auth.required_identity_claims = spec.requiredIdentityClaims;
   if (spec.connect) auth.connect = spec.connect;
   auth.delivery =
     spec.delivery ??

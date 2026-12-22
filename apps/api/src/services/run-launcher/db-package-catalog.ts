@@ -7,10 +7,8 @@
  * Backs onto the existing package schema (`packages`, `package_versions`,
  * `package_dist_tags`) and S3/FS storage (via
  * {@link downloadVersionZip}). Used by:
- *   - `routes/runs.ts` — classic run bundle assembly
- *   - `inline-run.ts` — composed with an in-memory catalog, the posted
- *      payload takes precedence (spec §9.5)
- *   - future export/import endpoints
+ *   - `run-package-catalog.ts` — the published packages of a run
+ *   - `../bundle-assembly.ts` — the dependencies of an uploaded `.afps`
  *
  * Scope isolation: every instance is bound to a single org; lookups
  * implicitly filter by `orgId`. System packages (`orgId IS NULL`) are

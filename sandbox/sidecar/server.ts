@@ -129,6 +129,7 @@ function startRunMode(): ReturnType<typeof createApp> {
         callReporter,
         readiness,
         ...(env.givenNamespaces ? { givenNamespaces: true } : {}),
+        ...(env.workspace ? { workspace: env.workspace } : {}),
         ...(env.runnerResources ? { runnerResources: env.runnerResources } : {}),
         ...(env.upstreamProxy ? { upstreamProxy: env.upstreamProxy } : {}),
       },

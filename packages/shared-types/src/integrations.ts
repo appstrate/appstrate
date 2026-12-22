@@ -374,13 +374,14 @@ export interface ConsumingAgentSummary {
 /**
  * One accessible connection annotated for the agent-page picker — adds the
  * scopes the agent's selected tools require that the connection lacks, how its
- * grant fits that selection and the scopes it grants beyond it (`broader` only), and whether the calling actor owns it. Listed
- * least privilege first.
+ * grant fits that selection, the scopes it grants beyond it (`broader` only) and whether the
+ * integration refuses it for them, and whether the calling actor owns it. Listed least privilege first.
  */
 export interface IntegrationCandidate extends AccessibleIntegrationConnection {
   missing_scopes: string[];
   scope_fit: ConnectionScopeFit;
   extra_scopes: string[];
+  refused_broader: boolean;
   is_own: boolean;
 }
 

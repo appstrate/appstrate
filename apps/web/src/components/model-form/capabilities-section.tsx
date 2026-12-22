@@ -3,9 +3,10 @@
 /**
  * Limits and modalities, behind one toggle. Off, a sentence states the
  * fallback chain (row override → catalog → runtime defaults: 128000 context /
- * 16384 output tokens, text-only, no reasoning); on, every field ships and an
- * unticked box means `false`. The host passes `register` props for the numeric
- * fields and setters for the booleans, so this stays unaware of its RHF generic.
+ * 16384 output tokens, text-only, no reasoning); on, every field is on screen
+ * and an unticked box means `false` only once answered (`model-form-payload.ts`).
+ * The host passes `register` props for the numeric fields and setters for the
+ * booleans, so this stays unaware of its RHF generic.
  */
 
 import { useTranslation } from "react-i18next";

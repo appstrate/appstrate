@@ -52,6 +52,7 @@ function candidate(): IntegrationAgentResolution["candidates"][number] {
     missing_scopes: [],
     scope_fit: "unjudged",
     extra_scopes: [],
+    refused_broader: false,
     is_own: true,
     allowed_actions: [],
   };

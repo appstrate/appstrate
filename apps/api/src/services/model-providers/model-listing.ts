@@ -3,20 +3,19 @@
 /**
  * What a credential's provider serves: guarded `GET <baseUrl>/models` requests
  * (`fetchModelListing`, the credential test's transport), parsed from the
- * `{ data: [{ id }] }` body every supported shape answers. Per-entry capability
- * fields some servers publish (vLLM `max_model_len`, Mistral `capabilities`,
- * OpenRouter `context_length` / `architecture` / `supported_parameters`, LM
- * Studio `max_context_length`) are read from the entry in hand as hints.
+ * `{ data: [{ id }] }` body every supported shape answers. The capabilities
+ * some servers publish per entry are read as hints (`readServedModelHints`).
  *
  * A listing that declares a next page is followed to its end, under a page cap,
  * a model cap and a per-page byte budget; a result cut by any of them is
  * returned `truncated` rather than as a complete listing.
  */
 
-import { MODEL_INPUT_MODALITIES, type ModelInputModality } from "@appstrate/core/module";
+import { asRecordOrNull } from "@appstrate/core/safe-json";
 import type { TestResult } from "@appstrate/shared-types";
 import { fetchModelListing, statusFailure, validateKeyByInference } from "../org-models.ts";
 import { getModelProvider } from "./registry.ts";
+import { readServedModelHints, type ServedModelHints } from "./served-model-hints.ts";
 import { readBodyUnder } from "../../lib/capped-body.ts";
 import { logger } from "../../lib/logger.ts";
 
@@ -32,17 +31,6 @@ const MAX_LISTING_PAGES = 10;
  * it streams is bounded by the request timeout in duration, not in bytes.
  */
 const MAX_LISTING_BODY_BYTES = 4 * 1024 * 1024;
-
-/** Context-window fields, in the order the first positive integer wins. */
-const CONTEXT_WINDOW_FIELDS = ["max_model_len", "context_length", "max_context_length"] as const;
-
-/** What a listing entry says about the model, beyond its id. Only the keys it published. */
-export interface ServedModelHints {
-  contextWindow?: number;
-  maxTokens?: number;
-  input?: ModelInputModality[];
-  reasoning?: boolean;
-}
 
 /** One model an endpoint serves. */
 export interface ServedModel {
@@ -75,66 +63,11 @@ interface PageQuery {
  * and therefore truncated rather than complete.
  */
 function nextPage(body: unknown): { more: boolean; query: PageQuery | null } {
-  const container = readRecord(body);
+  const container = asRecordOrNull(body);
   if (container?.has_more !== true) return { more: false, query: null };
   const cursor = container.last_id;
   const usable = typeof cursor === "string" && cursor.length > 0;
   return { more: true, query: usable ? { name: "after_id", value: cursor } : null };
-}
-
-function readRecord(value: unknown): Record<string, unknown> | null {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
-function readPositiveInt(value: unknown): number | null {
-  return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : null;
-}
-
-function readBoolean(value: unknown): boolean | null {
-  return typeof value === "boolean" ? value : null;
-}
-
-function readStringArray(value: unknown): string[] | null {
-  return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : null;
-}
-
-/** Per entry, whatever the container shape. A wrong-typed value leaves its key absent. */
-function sniffHints(entry: Record<string, unknown>): ServedModelHints {
-  const hints: ServedModelHints = {};
-
-  for (const field of CONTEXT_WINDOW_FIELDS) {
-    const contextWindow = readPositiveInt(entry[field]);
-    if (contextWindow !== null) {
-      hints.contextWindow = contextWindow;
-      break;
-    }
-  }
-
-  const maxTokens =
-    readPositiveInt(readRecord(entry.top_provider)?.max_completion_tokens) ??
-    readPositiveInt(entry.max_output_tokens);
-  if (maxTokens !== null) hints.maxTokens = maxTokens;
-
-  const capabilities = readRecord(entry.capabilities);
-  const modalities = readStringArray(readRecord(entry.architecture)?.input_modalities);
-  if (modalities !== null) {
-    const input = MODEL_INPUT_MODALITIES.filter((m) => modalities.includes(m));
-    if (input.length > 0) hints.input = input;
-  } else {
-    const vision = readBoolean(capabilities?.vision);
-    if (vision !== null) hints.input = vision ? ["text", "image"] : ["text"];
-  }
-
-  if (readStringArray(entry.supported_parameters)?.includes("reasoning")) {
-    hints.reasoning = true;
-  } else {
-    const reasoning = readBoolean(capabilities?.reasoning);
-    if (reasoning !== null) hints.reasoning = reasoning;
-  }
-
-  return hints;
 }
 
 /** One page of a listing, and whether {@link MAX_SERVED_MODELS} cut it short. */
@@ -151,7 +84,7 @@ export interface ParsedServedModels {
  * carries `capped` into its own `truncated` verdict.
  */
 export function parseServedModels(body: unknown): ParsedServedModels | null {
-  const container = readRecord(body);
+  const container = asRecordOrNull(body);
   if (container === null) return null;
   const entries = container.data;
   if (!Array.isArray(entries)) return null;
@@ -160,7 +93,7 @@ export function parseServedModels(body: unknown): ParsedServedModels | null {
   const seen = new Set<string>();
   let capped = false;
   for (const entry of entries) {
-    const record = readRecord(entry);
+    const record = asRecordOrNull(entry);
     if (record === null) continue;
     const id = record.id;
     if (typeof id !== "string" || id.length === 0 || seen.has(id)) continue;
@@ -169,7 +102,7 @@ export function parseServedModels(body: unknown): ParsedServedModels | null {
       break;
     }
     seen.add(id);
-    models.push({ id, hints: sniffHints(record) });
+    models.push({ id, hints: readServedModelHints(record) });
   }
   return { models, capped };
 }

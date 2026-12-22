@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * Whether a URL falls on an integration's remote MCP endpoint. A leaf module: it imports nothing,
- * so the run sidecar and the platform can load it without the integration manifest machinery.
- */
+/** Whether a URL falls on an integration's remote MCP endpoint. */
 
 /**
  * Lower-cased path, normalised the way a decoding proxy would before routing: each valid `%XX`

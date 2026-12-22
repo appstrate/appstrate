@@ -575,7 +575,7 @@ function endedRunsText(
     const name = stringOf(run.name) ?? stringOf(run.packageId) ?? stringOf(run.id);
     const status = stringOf(run.status);
     if (!name) return [];
-    return [status ? `${name} · ${t(`run.status.${status}`)}` : name];
+    return [status ? `${name} · ${t(`common:status.${status}`)}` : name];
   });
   return lines.length > 0 ? lines.join(", ") : undefined;
 }

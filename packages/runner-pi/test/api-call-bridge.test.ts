@@ -2,9 +2,8 @@
 
 /**
  * `{ns}__api_call` Pi bridge (the CLI path): a tool-level
- * `isError` result is a Pi tool error reported as `api_call.completed`, while
- * an execution throw is reported as `api_call.failed`. Only the api_call tools
- * the agent's effective selection names are exposed — the platform's rule.
+ * `isError` result and an execution throw are both Pi tool errors. Only the
+ * api_call tools the agent's effective selection names are exposed — the platform's rule.
  */
 
 import { describe, it, expect } from "bun:test";
@@ -83,7 +82,6 @@ async function registered(bundle: ReturnType<typeof bundleWith>, resolved: strin
     },
     runId: "run_test",
     workspace: "/tmp",
-    emitEvent: () => {},
   });
   const definitions: Array<{ name: string }> = [];
   for (const factory of factories) {
@@ -102,7 +100,6 @@ async function registerApiCall(execute: AfpsTool["execute"]) {
 }
 
 async function registerTool(tool: AfpsTool) {
-  const events: Array<{ type: string; [k: string]: unknown }> = [];
   const {
     factories: [factory],
   } = await buildApiCallExtensionFactory({
@@ -110,7 +107,6 @@ async function registerTool(tool: AfpsTool) {
     integrationResolver: { resolve: async () => [tool] },
     runId: "run_test",
     workspace: "/tmp",
-    emitEvent: (event) => events.push(event),
   });
   const registered: Array<{
     execute: (id: string, params: unknown) => Promise<unknown>;
@@ -121,7 +117,6 @@ async function registerTool(tool: AfpsTool) {
     definition: registered[0]!,
     execute: registered[0]!.execute,
     parameters: registered[0]!.parameters,
-    events,
   };
 }
 
@@ -154,7 +149,6 @@ describe("buildApiCallExtensionFactory", () => {
       },
       runId: "run_test",
       workspace: "/tmp",
-      emitEvent: () => {},
     });
     const definitions: Array<{ parameters: unknown }> = [];
     factories[0]!({ registerTool: (t: never) => definitions.push(t) } as never);
@@ -176,8 +170,8 @@ describe("buildApiCallExtensionFactory", () => {
     });
   });
 
-  it("throws an `isError` result as a Pi tool error, reported as completed", async () => {
-    const { execute, events } = await registerApiCall(async (): Promise<ToolResult> => ({
+  it("throws an `isError` result as a Pi tool error", async () => {
+    const { execute } = await registerApiCall(async (): Promise<ToolResult> => ({
       content: [{ type: "text", text: '{"status":404}' }],
       isError: true,
     }));
@@ -185,12 +179,10 @@ describe("buildApiCallExtensionFactory", () => {
     await expect(execute("call-1", { target: "https://api.acme.com/x" })).rejects.toThrow(
       '{"status":404}',
     );
-    expect(events.map((e) => e.type)).toEqual(["api_call.called", "api_call.completed"]);
-    expect(events[1]).toMatchObject({ isError: true });
   });
 
   it("returns a successful result", async () => {
-    const { execute, events } = await registerApiCall(async (): Promise<ToolResult> => ({
+    const { execute } = await registerApiCall(async (): Promise<ToolResult> => ({
       content: [{ type: "text", text: "ok" }],
     }));
 
@@ -198,23 +190,20 @@ describe("buildApiCallExtensionFactory", () => {
       content: [{ type: "text", text: "ok" }],
       details: undefined,
     });
-    expect(events[1]).toMatchObject({ type: "api_call.completed", isError: false });
   });
 
-  it("reports an execution throw as failed", async () => {
-    const { execute, events } = await registerApiCall(async () => {
+  it("rethrows an execution error as it is", async () => {
+    const { execute } = await registerApiCall(async () => {
       throw new Error("socket closed");
     });
 
     await expect(execute("call-1", { target: "https://api.acme.com/x" })).rejects.toThrow(
       "socket closed",
     );
-    expect(events.map((e) => e.type)).toEqual(["api_call.called", "api_call.failed"]);
-    expect(events[1]!.code).toBeUndefined();
   });
 
-  it("leads a coded failure with the sidecar's status line and reports its code", async () => {
-    const { execute, events } = await registerApiCall(async () => {
+  it("leads a coded failure with the sidecar's status line", async () => {
+    const { execute } = await registerApiCall(async () => {
       throw new ApiCallFailureError("blocked_target", "blocked network range");
     });
 
@@ -224,11 +213,6 @@ describe("buildApiCallExtensionFactory", () => {
     expect((thrown as Error).message).toBe(
       "[api_call status=0 code=blocked_target]\nblocked network range",
     );
-    expect(events[1]).toMatchObject({
-      type: "api_call.failed",
-      code: "blocked_target",
-      error: "blocked network range",
-    });
   });
 
   /** The tool a resolver of `@appstrate/afps-runtime` yields, as the bridge registers it. */
@@ -264,12 +248,6 @@ describe("buildApiCallExtensionFactory", () => {
     expect(piAccepts(parameters, args)).toBe(false);
     await expect(execute("call-1", args)).rejects.toThrow("Invalid api_call arguments: method");
     expect(piAccepts(parameters, { ...args, method: "GET" })).toBe(true);
-  });
-
-  it("reports one `api_call.called` per call", async () => {
-    const { execute, events } = await resolverTool(ok);
-    await execute("call-1", { method: "GET", target: "https://api.acme.com/x" });
-    expect(events.map((e) => e.type)).toEqual(["api_call.called", "api_call.completed"]);
   });
 
   it("publishes a target schema Pi accepts for a {{field}} base URL (#1627)", async () => {

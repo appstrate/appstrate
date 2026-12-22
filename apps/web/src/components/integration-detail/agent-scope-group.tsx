@@ -65,7 +65,7 @@ export function AgentScopeGroup({
     const detail = details[index]?.data;
     if (!detail) return undefined;
     const entry = detail.dependencies.integrations.find((i) => i.id === target.packageId);
-    return entry ? agentScopes(target.choice, target.manifest, target.authKey, entry) : [];
+    return entry ? agentScopes(target, entry) : [];
   };
 
   const rows = agents.map((a, index): AgentRow => {

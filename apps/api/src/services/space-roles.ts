@@ -25,6 +25,7 @@ import {
 } from "@appstrate/core/permissions";
 import { isUniqueViolation, type DbOrTx } from "../lib/db-helpers.ts";
 import { conflict, invalidRequest, notFound } from "../lib/errors.ts";
+import { isPendingInvitation } from "./invitations.ts";
 import { prefixedId } from "@appstrate/db/ids";
 import {
   knownSpaceLevelPermissions,
@@ -284,7 +285,7 @@ async function countRoleHolders(orgId: string, id: string, executor: DbOrTx): Pr
     .where(
       and(
         eq(orgInvitations.orgId, orgId),
-        eq(orgInvitations.status, "pending"),
+        isPendingInvitation(),
         // JSONB containment: the assignments array holds an entry naming
         // this role. One predicate for an array of objects, no unnest.
         sql`${orgInvitations.spaceAssignments} @> ${JSON.stringify([{ custom_role_id: id }])}::jsonb`,

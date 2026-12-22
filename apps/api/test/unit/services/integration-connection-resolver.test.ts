@@ -674,6 +674,7 @@ describe("resolveConnections — fallback (cascade layer 6)", () => {
         scopesGranted: [],
         missingScopes: [],
         extraScopes: [],
+        refusedBroader: false,
       },
     ]);
   });
@@ -700,6 +701,7 @@ describe("resolveConnections — fallback (cascade layer 6)", () => {
         scopesGranted: [],
         missingScopes: [],
         extraScopes: [],
+        refusedBroader: false,
       },
     ]);
   });
@@ -741,6 +743,7 @@ describe("resolveConnections — fallback (cascade layer 6)", () => {
         scopesGranted: [],
         missingScopes: [],
         extraScopes: [],
+        refusedBroader: false,
       },
       {
         id: theirsLive.id,
@@ -751,6 +754,7 @@ describe("resolveConnections — fallback (cascade layer 6)", () => {
         scopesGranted: [],
         missingScopes: [],
         extraScopes: [],
+        refusedBroader: false,
       },
       {
         id: mineDead.id,
@@ -761,6 +765,7 @@ describe("resolveConnections — fallback (cascade layer 6)", () => {
         scopesGranted: [],
         missingScopes: [],
         extraScopes: [],
+        refusedBroader: false,
       },
       {
         id: theirsDead.id,
@@ -771,6 +776,7 @@ describe("resolveConnections — fallback (cascade layer 6)", () => {
         scopesGranted: [],
         missingScopes: [],
         extraScopes: [],
+        refusedBroader: false,
       },
     ]);
     // …and the snake_case projection the 409 envelope carries.
@@ -1102,7 +1108,12 @@ describe("rankByLeastPrivilege", () => {
     ];
     return m as unknown as IntegrationManifest;
   }
-  const selection = { manifest: catalogManifest(), agentTools: [], agentScopes: ["read"] };
+  const selection = {
+    manifest: catalogManifest(),
+    agentTools: [],
+    agentScopes: ["read"],
+    blockedTools: [],
+  };
 
   it("orders exact, unjudged, broader, missing, and names each row's fit and gap", () => {
     const missing = conn({ scopesGranted: [] });
@@ -1141,7 +1152,7 @@ describe("rankByLeastPrivilege", () => {
       },
     } as unknown as IntegrationManifest;
     const fit = (scopesGranted: string[], agentScopes: string[], authKey = "oauth") =>
-      rankByLeastPrivilege({ manifest, agentTools: [], agentScopes }, [
+      rankByLeastPrivilege({ manifest, agentTools: [], agentScopes, blockedTools: [] }, [
         conn({ authKey, scopesGranted }),
       ])[0]!.scopeFit;
 
@@ -1177,7 +1188,7 @@ describe("rankByLeastPrivilege", () => {
         },
       } as unknown as IntegrationManifest;
       const [ranked] = rankByLeastPrivilege(
-        { manifest: withEmail, agentTools: [], agentScopes: [READ] },
+        { manifest: withEmail, agentTools: [], agentScopes: [READ], blockedTools: [] },
         [conn({ scopesGranted: ["openid", "email", READ] })],
       );
       expect(ranked).toMatchObject({ scopeFit: "exact", extraScopes: [] });
@@ -1288,7 +1299,10 @@ describe("rankByLeastPrivilege", () => {
           [first, then],
           [then, first],
         ]) {
-          const ranked = rankByLeastPrivilege({ manifest, agentTools: [], agentScopes }, rows);
+          const ranked = rankByLeastPrivilege(
+            { manifest, agentTools: [], agentScopes, blockedTools: [] },
+            rows,
+          );
           expect(ranked.map((r) => r.row.id)).toEqual([first.id, then.id]);
         }
       });
@@ -1318,6 +1332,7 @@ describe("resolveConnections — must_choose candidates carry their scopes", () 
         scopes_granted: ["read", "write"],
         missing_scopes: [],
         extra_scopes: [],
+        refused_broader: false,
       },
       {
         id: narrow.id,
@@ -1328,6 +1343,7 @@ describe("resolveConnections — must_choose candidates carry their scopes", () 
         scopes_granted: ["read"],
         missing_scopes: ["write"],
         extra_scopes: [],
+        refused_broader: false,
       },
     ]);
   });
@@ -1516,12 +1532,14 @@ describe("requirementOf — the selection scopes are inferred from", () => {
   function verdictOf(
     manifest: IntegrationManifest,
     config: { tools?: string[] | "*"; scopes?: string[] } = {},
+    blocked: string[] = [],
   ) {
     const c = conn({ scopesGranted: [] });
     const result = resolveConnections({
       requirements: [requirementOf({ id: INTEG, version: "^1.0.0", ...config }, manifest)],
       accessibleConnections: [c],
       pins: [],
+      blockedTools: new Map([[INTEG, blocked]]),
     });
     const err = result.errors[0];
     if (!err) {
@@ -1552,6 +1570,16 @@ describe("requirementOf — the selection scopes are inferred from", () => {
       code: "insufficient_scopes",
       missing: ["repo", "extra"],
       required: ["repo", "extra"],
+    });
+  });
+
+  it("a tool the space blocks requires none, a scope the agent names stays required", () => {
+    expect(verdictOf(manifestWith(["t1"]), {}, ["t1"])).toBe("bound");
+    expect(verdictOf(manifestWith(), { tools: "*" }, ["t1"])).toBe("bound");
+    expect(verdictOf(manifestWith(["t1"]), { scopes: ["extra"] }, ["t1"])).toEqual({
+      code: "insufficient_scopes",
+      missing: ["extra"],
+      required: ["extra"],
     });
   });
 
@@ -3859,10 +3887,24 @@ describe("resolveConnections — an integration refusing broader connections", (
     expect(translateResolutionError(errors[0]!)).toMatchObject({
       code: "must_choose_connection",
       candidate_connections: [
-        { id: "conn_narrow", extra_scopes: [] },
-        { id: "conn_broad", extra_scopes: ["write"] },
+        { id: "conn_narrow", extra_scopes: [], refused_broader: false },
+        { id: "conn_broad", extra_scopes: ["write"], refused_broader: true },
       ],
     });
+  });
+
+  it("refuses no candidate where broader connections are allowed", () => {
+    const rows = [conn({ scopesGranted: ["read"] }), conn({ scopesGranted: ["read", "write"] })];
+    const { errors } = run([], { accessibleConnections: rows, refusesBroader: undefined });
+    expect(errors[0]!.candidateConnections!.map((c) => c.refusedBroader)).toEqual([false, false]);
+  });
+
+  it("keeps a connection granting the scope of a selected tool blocked since", () => {
+    const m = manifest() as IntegrationManifest & { tools_policy: object };
+    m.tools_policy = { send: { required_scopes: { oauth: ["write"] } } };
+    const requirements = [requiredReq(m, ["send"], ["read"])];
+    const blockedTools = new Map([[INTEG, ["send"]]]);
+    expect(run(["read", "write"], { requirements, blockedTools }).errors).toEqual([]);
   });
 
   it("changes nothing when off, the default", () => {

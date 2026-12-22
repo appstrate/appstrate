@@ -71,11 +71,7 @@ import {
   type ExcludedTool as ExcludedToolListing,
   type ToolDescriptorReduction,
 } from "@appstrate/mcp-transport";
-import {
-  mcpToolForwardFactory,
-  type ExtensionFactory,
-  type RuntimeEventEmitter,
-} from "@appstrate/runner-pi";
+import { mcpToolForwardFactory, type ExtensionFactory } from "@appstrate/runner-pi";
 import { CLI_VERSION } from "../../lib/version.ts";
 
 export interface RemoteMcpExtensions {
@@ -130,11 +126,8 @@ interface BuildRemoteMcpExtensionsOptions {
    * they nor their namespaces are given to a remote integration's tool.
    */
   takenToolNames: ReadonlySet<string>;
-  runId: string;
   /** Workspace root the tools' resources spill under. */
   workspace: string;
-  /** Receives each tool call's `integration_tool.*` and `resource.spilled` events. */
-  emit: RuntimeEventEmitter;
   /** Aborts the connections in flight (the CLI's shutdown signal). */
   signal?: AbortSignal;
   /** Bound on one integration's connection and `tools/list`. Production omits it. */
@@ -230,9 +223,7 @@ export async function buildRemoteMcpExtensions(
             mcp: client,
             tool: exposure.descriptor,
             upstreamName: tool.name,
-            runId: opts.runId,
             workspace: opts.workspace,
-            emit: opts.emit,
           }),
         );
       }

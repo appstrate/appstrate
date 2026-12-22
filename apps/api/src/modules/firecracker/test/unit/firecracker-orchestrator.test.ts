@@ -196,9 +196,7 @@ describe("sandbox id charset guard", () => {
     const orch = readyOrchestrator(exec);
     // Dots are rejected too (SANDBOX_ID_RE admits no `.` — kills `..` traversal).
     for (const bad of ["../escape", "a/b", "run 1", "run\0x", "run.1"]) {
-      await expect(orch.startSandbox(minimalStartSpec(bad))).rejects.toThrow(
-        /safe identifier\s+charset/,
-      );
+      await expect(orch.startSandbox(minimalStartSpec(bad))).rejects.toThrow(/Invalid sandbox id/);
     }
     // Nothing was allocated for the rejected ids.
     expect(reservedIndexes(orch).size).toBe(0);
@@ -386,6 +384,20 @@ describe("shutdown", () => {
     expect(joined).toContain("iptables -C FORWARD -i afc+ -j ACCEPT");
     // The run dir is gone.
     expect(await Bun.file(join(dataDir, "run_1", "state.json")).exists()).toBe(false);
+  });
+});
+
+describe("the workspace handed to the guest's sidecar", () => {
+  it("is the guest's own directory, and absent for a run without one", () => {
+    const orch = readyOrchestrator(fakeExec().exec);
+    const build = Reflect.get(orch, "buildSidecarEnv") as (
+      this: FirecrackerOrchestrator,
+      spec: unknown,
+    ) => Record<string, string>;
+    const env = build.call(orch, { ...minimalStartSpec("run_1"), workspace: true });
+    expect(JSON.parse(env.SIDECAR_WORKSPACE_JSON!)).toEqual({ kind: "local", root: "/workspace" });
+    const without = build.call(orch, minimalStartSpec("run_1"));
+    expect(without.SIDECAR_WORKSPACE_JSON).toBeUndefined();
   });
 });
 

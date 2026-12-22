@@ -19,7 +19,7 @@ const allowAll = { allowsUrl: () => true };
 function source(authorizedUris: string[]): MitmCredentialSource {
   return {
     current: () => ({
-      auths: [{ authKey: "api", authType: "api_key", fields: { api_key: "k" }, authorizedUris }],
+      auths: [{ authKey: "api", authType: "api_key", authorizedUris }],
     }),
     deliveryPlans: () => ({
       api: { headerName: "X-Api-Key", headerPrefix: "", value: "k", allowServerOverride: false },
@@ -96,7 +96,7 @@ describe("MITM listener — injected credential needs a host-bounded allowlist",
     let session = ""; // not acquired yet: the first attempt injects nothing
     const src: MitmCredentialSource = {
       current: () => ({
-        auths: [{ authKey: "s", authType: "custom", fields: {}, authorizedUris: ["https://**"] }],
+        auths: [{ authKey: "s", authType: "custom", authorizedUris: ["https://**"] }],
       }),
       deliveryPlans: () => ({
         s: {
@@ -252,7 +252,6 @@ describe("MITM listener — no value reaches a response or an event", () => {
           {
             authKey: "api",
             authType: "api_key",
-            fields: { api_key: value },
             authorizedUris: ["https://api.example/**"],
           },
         ],

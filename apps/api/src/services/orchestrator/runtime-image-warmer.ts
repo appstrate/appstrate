@@ -44,7 +44,9 @@
 
 import * as docker from "../docker.ts";
 import { logger } from "../../lib/logger.ts";
+import type { PeriodicJob } from "../../lib/periodic-job.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
+import { untilAborted } from "@appstrate/runner-pi";
 
 interface RuntimeImageWarmerDeps {
   /** Image references to keep warm, one pin slot each. */
@@ -62,20 +64,23 @@ interface RuntimeImageWarmerReport {
 }
 
 /**
- * One reconcile pass, driven by {@link startRuntimeImageWarmer}. Exported for
- * tests; never throws — a Docker hiccup must not take down the API, and the
- * next tick retries.
+ * One reconcile pass, driven by {@link runtimeImageWarmerJob}. Exported for
+ * tests; never throws: a failed image is logged and the next pass retries. Once
+ * `stop` is aborted, the pass ends without waiting for the image in progress. Its
+ * pull is left running, not aborted: a run may have joined it (`docker.pullImage`).
  */
 export async function reconcileRuntimeImages(
   deps: RuntimeImageWarmerDeps,
+  stop?: AbortSignal,
 ): Promise<RuntimeImageWarmerReport> {
   const ensureImagePin = deps.ensureImagePin ?? docker.ensureImagePin;
 
   const pinned: string[] = [];
 
   for (const { image, slot } of deps.images) {
+    if (stop?.aborted) break;
     try {
-      const outcome = await ensureImagePin(image, slot);
+      const outcome = await untilAborted(ensureImagePin(image, slot), stop);
       if (outcome === "unchanged") continue;
       pinned.push(slot);
       if (outcome === "created") {
@@ -92,6 +97,7 @@ export async function reconcileRuntimeImages(
         logger.info("runtime image pin replaced — spec drifted", { image, slot, outcome });
       }
     } catch (err) {
+      if (stop?.aborted) break;
       logger.warn("runtime image warm pass failed for image", {
         image,
         slot,
@@ -103,38 +109,21 @@ export async function reconcileRuntimeImages(
   return { pinned };
 }
 
-let warmerTimer: ReturnType<typeof setTimeout> | null = null;
-let stopped = false;
-
 interface RuntimeImageWarmerConfig extends RuntimeImageWarmerDeps {
   /** Sweep cadence in seconds. `0` disables the warmer entirely. */
   readonly intervalSeconds: number;
 }
 
 /**
- * Start the periodic warmer. The first pass runs immediately (a process that
- * just booted may already be racing a prune from before it started), then
- * every `intervalSeconds`.
+ * The first pass runs at start: a process that just booted may already be
+ * racing a prune from before it started. `null` when the interval disables it.
  */
-export function startRuntimeImageWarmer(config: RuntimeImageWarmerConfig): void {
-  if (config.intervalSeconds <= 0) return;
-  stopped = false;
-
-  const tick = (): void => {
-    void reconcileRuntimeImages(config).finally(() => {
-      if (stopped) return;
-      warmerTimer = setTimeout(tick, config.intervalSeconds * 1000);
-    });
+export function runtimeImageWarmerJob(config: RuntimeImageWarmerConfig): PeriodicJob | null {
+  if (config.intervalSeconds <= 0) return null;
+  return {
+    name: "runtime-image-warmer",
+    everyMs: config.intervalSeconds * 1000,
+    runAtStart: true,
+    run: (stop) => reconcileRuntimeImages(config, stop),
   };
-
-  logger.info("runtime image warmer started", { intervalSeconds: config.intervalSeconds });
-  tick();
-}
-
-export function stopRuntimeImageWarmer(): void {
-  stopped = true;
-  if (warmerTimer) {
-    clearTimeout(warmerTimer);
-    warmerTimer = null;
-  }
 }

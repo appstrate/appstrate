@@ -58,6 +58,29 @@ describe("API Keys API", () => {
       expect(body.data[0].name).toBe("Test Key");
     });
 
+    it("leaves an expired key out, and answers its revocation as unknown", async () => {
+      const seed = (name: string, expiresAt: Date) =>
+        seedApiKey({
+          orgId: ctx.orgId,
+          spaceId: ctx.defaultSpaceId,
+          createdBy: ctx.user.id,
+          name,
+          expiresAt,
+        });
+      const expired = await seed("Expired", new Date(Date.now() - 1000));
+      const live = await seed("Live", new Date(Date.now() + 60_000));
+
+      const list = await app.request("/api/api-keys", { headers: authHeaders(ctx) });
+      const { data } = (await list.json()) as { data: { id: string }[] };
+      expect(data.map((key) => key.id)).toEqual([live.id]);
+
+      const revoked = await app.request(`/api/api-keys/${expired.id}`, {
+        method: "DELETE",
+        headers: authHeaders(ctx),
+      });
+      expect(revoked.status).toBe(404);
+    });
+
     it("returns 401 without authentication", async () => {
       const res = await app.request("/api/api-keys");
       expect(res.status).toBe(401);

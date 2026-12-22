@@ -63,6 +63,20 @@ describe("exposeSpecTools — definitions the listing rejected", () => {
     });
     expect(exposure.unavailable).toEqual([]);
   });
+
+  it("names what an unrestricted selection lost once no tool of the integration is left", () => {
+    const every = { toolAllowlist: undefined, hiddenTools: ["hidden"], blockedTools: ["search"] };
+    const opts = { from: "server" as const, unserved: invalid("broken", "hidden") };
+    expect(exposeSpecTools(spec(every), listed, opts)).toMatchObject({
+      definitions: [],
+      unavailable: [
+        { name: "search", reason: "blocked_in_space" },
+        { name: "broken", reason: "invalid_definition" },
+      ],
+    });
+    const apiCalls = [{ authKey: "key", toolName: "api_call", authorizedUris: [] }];
+    expect(exposeSpecTools(spec({ ...every, apiCalls }), listed, opts).unavailable).toEqual([]);
+  });
 });
 
 describe("exposeReportedTools: a sandbox serves every tool of a runner, each run exposes its own", () => {

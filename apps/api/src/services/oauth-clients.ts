@@ -131,6 +131,7 @@ import {
   clientReachesSpaceSql,
   spacesClientsReach,
 } from "./oauth-client-reach.ts";
+import { clientAvailable, resolveSpaceDefault } from "./oauth-client-defaults.ts";
 import {
   assertAccessSpaceIds,
   keepUnnameable,
@@ -386,14 +387,6 @@ function adoptedCredentials(row: IntegrationOAuthClientRow, systemClientRef: str
   };
 }
 
-/** Whether a client serves a connect: an adoption only while the deployment still provides it. */
-function clientAvailable(systemClientRef: string | null, integrationId: string, authKey: string) {
-  return (
-    systemClientRef === null ||
-    resolveSystemClientForAuth(systemClientRef, integrationId, authKey) !== null
-  );
-}
-
 /** Project `rows`, reading their chosen spaces and their integrations' homes, one query each. */
 async function projectClients(
   rows: readonly IntegrationOAuthClientRow[],
@@ -608,24 +601,6 @@ async function readSpaceChoice(
   return row?.clientId ?? null;
 }
 
-/**
- * The one rule of a space's default among the manual clients `reaching` it: the org default when
- * the organization enforces it (the space's stored choice is ignored, and applies again once
- * released), else the space's choice, else the org default (it reaches the space, being among
- * them), else the client reaching it when it is the only one; `null` when several reach it and
- * none is designated.
- */
-function resolveSpaceDefault<
-  C extends { id: string; isDefault: boolean; defaultEnforced: boolean },
->(reaching: readonly C[], choiceId: string | null): { client: C; inherited: boolean } | null {
-  const orgDefault = reaching.find((c) => c.isDefault);
-  if (orgDefault?.defaultEnforced) return { client: orgDefault, inherited: true };
-  const chosen = reaching.find((c) => c.id === choiceId);
-  if (chosen) return { client: chosen, inherited: false };
-  const inherited = orgDefault ?? (reaching.length === 1 ? reaching[0] : null);
-  return inherited ? { client: inherited, inherited: true } : null;
-}
-
 /** A space's default for a connect ({@link resolveSpaceDefault}), and whether manual clients reach it. */
 export async function loadConnectDefaults(
   scope: SpaceScope,
@@ -640,78 +615,6 @@ export async function loadConnectDefaults(
   return {
     spaceDefault: resolved?.client ?? null,
     spaceHasOwnClients: reaching.length > 0,
-  };
-}
-
-/**
- * {@link resolveSpaceDefault} of every space of `spaceIds` for every auth of `packageIds`, in two
- * statements whatever their number: the default client's id, and whether it serves a connect (an
- * adoption of a platform client the deployment no longer provides answers 409
- * `system_client_unavailable`); `null` when the space has none.
- */
-export async function resolveSpaceDefaults(
-  orgId: string,
-  packageIds: readonly string[],
-  spaceIds: readonly string[],
-): Promise<
-  (spaceId: string, packageId: string, authKey: string) => { id: string; available: boolean } | null
-> {
-  if (packageIds.length === 0 || spaceIds.length === 0) return () => null;
-  const [reaching, choices] = await Promise.all([
-    db
-      .select({
-        id: integrationOauthClients.id,
-        isDefault: integrationOauthClients.isDefault,
-        defaultEnforced: integrationOauthClients.defaultEnforced,
-        packageId: integrationOauthClients.integrationId,
-        authKey: integrationOauthClients.authKey,
-        systemClientRef: integrationOauthClients.systemClientRef,
-        spaceId: spaces.id,
-      })
-      .from(integrationOauthClients)
-      .innerJoin(
-        spaces,
-        and(eq(spaces.orgId, integrationOauthClients.orgId), inArray(spaces.id, [...spaceIds])),
-      )
-      .where(
-        and(
-          eq(integrationOauthClients.orgId, orgId),
-          inArray(integrationOauthClients.integrationId, [...packageIds]),
-          eq(integrationOauthClients.autoProvisioned, false),
-          clientReachesSpaceSql(spaces.id),
-        ),
-      )
-      .orderBy(asc(integrationOauthClients.createdAt), asc(integrationOauthClients.id)),
-    db
-      .select({
-        spaceId: spacePackages.spaceId,
-        packageId: spacePackages.packageId,
-        choices: spacePackages.oauthClientDefaults,
-      })
-      .from(spacePackages)
-      .where(
-        and(
-          inArray(spacePackages.spaceId, [...spaceIds]),
-          inArray(spacePackages.packageId, [...packageIds]),
-        ),
-      ),
-  ]);
-  const key = (spaceId: string, packageId: string, authKey: string) =>
-    `${spaceId}\u0000${packageId}\u0000${authKey}`;
-  const bySpaceAuth = Map.groupBy(reaching, (c) => key(c.spaceId, c.packageId, c.authKey));
-  const choiceOf = new Map(
-    choices.map((row) => [`${row.spaceId}\u0000${row.packageId}`, row.choices]),
-  );
-  return (spaceId, packageId, authKey) => {
-    const client = resolveSpaceDefault(
-      bySpaceAuth.get(key(spaceId, packageId, authKey)) ?? [],
-      choiceOf.get(`${spaceId}\u0000${packageId}`)?.[authKey] ?? null,
-    )?.client;
-    if (!client) return null;
-    return {
-      id: client.id,
-      available: clientAvailable(client.systemClientRef, packageId, authKey),
-    };
   };
 }
 

@@ -107,6 +107,8 @@ export interface UpstreamMeta {
    * `error_description` are server-controlled text.
    */
   required_scopes?: string[];
+  /** The platform cut the body at its response size limit. */
+  truncated?: true;
 }
 
 /**

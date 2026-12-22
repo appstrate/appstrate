@@ -16,7 +16,6 @@ import {
 import { runConnectLogin } from "../connect-login.ts";
 import { CONNECT_LOGIN_TOOL_ERROR_PREFIX } from "@appstrate/core/sidecar-types";
 import {
-  coerceExpiresAtToEpochMs,
   createIntegrationCredentialsSource,
   type IntegrationCredentialsWire,
 } from "../integration-credentials-source.ts";
@@ -109,7 +108,7 @@ const DELIVERY_HTTP = {
 } as const;
 
 function emptyWire(): IntegrationCredentialsWire {
-  return { auths: [], deliveryPlans: {}, expiresAtEpochMs: {} };
+  return { auths: [], deliveryPlans: {} };
 }
 
 function makeSource() {
@@ -451,16 +450,13 @@ describe("IntegrationCredentialsSource active-input window", () => {
     expect(source.activeInputs()).toBeNull();
   });
 
-  it("setSessionOutputs replaces auths and records expiry", () => {
+  it("setSessionOutputs installs the auth and its delivery plan", () => {
     const source = makeSource();
-    const expiresAt = "2030-01-01T00:00:00.000Z";
     source.setSessionOutputs(
       {
         authKey: "primary",
         authType: "oauth2",
-        fields: { access_token: "TOK" },
         authorizedUris: ["https://api.example.com/**"],
-        expiresAt,
       },
       {
         headerName: "Authorization",
@@ -473,76 +469,5 @@ describe("IntegrationCredentialsSource active-input window", () => {
     expect(snap.auths.length).toBe(1);
     expect(snap.auths[0]?.authKey).toBe("primary");
     expect(snap.deliveryPlans.primary?.value).toBe("TOK");
-    expect(snap.expiresAtEpochMs.primary).toBe(Date.parse(expiresAt));
-  });
-
-  // F3 regression: `Date.parse(<numeric>)` returns NaN. A login tool that
-  // surfaces `expires_in`-style seconds-from-now via the `expires_at` /
-  // `expiresAt` field would silently drop the expiry signal. `coerceExpiresAtToEpochMs`
-  // disambiguates by magnitude.
-  it("setSessionOutputs coerces a numeric-string expiresAt (seconds-from-now) to an absolute epoch", () => {
-    const source = makeSource();
-    const before = Date.now();
-    source.setSessionOutputs(
-      {
-        authKey: "primary",
-        authType: "oauth2",
-        fields: { access_token: "TOK" },
-        authorizedUris: ["https://api.example.com/**"],
-        // 3600 seconds-from-now (typical OAuth `expires_in`). `Date.parse("3600")`
-        // would have returned NaN; the coercer should treat it as offset.
-        expiresAt: "3600",
-      },
-      {
-        headerName: "Authorization",
-        headerPrefix: "Bearer ",
-        value: "TOK",
-        allowServerOverride: false,
-      },
-    );
-    const snap = source.snapshot();
-    const got = snap.expiresAtEpochMs.primary;
-    expect(typeof got).toBe("number");
-    // Should be roughly `before + 3600s` (allow generous fuzz for test latency).
-    expect(got!).toBeGreaterThanOrEqual(before + 3600 * 1000 - 500);
-    expect(got!).toBeLessThanOrEqual(Date.now() + 3600 * 1000 + 500);
-  });
-});
-
-// F3 — unit coverage for the expiresAt coercer.
-describe("coerceExpiresAtToEpochMs", () => {
-  it("returns null for null/undefined/empty", () => {
-    expect(coerceExpiresAtToEpochMs(null)).toBeNull();
-    expect(coerceExpiresAtToEpochMs(undefined)).toBeNull();
-    expect(coerceExpiresAtToEpochMs("")).toBeNull();
-  });
-
-  it("parses ISO-8601 strings", () => {
-    const iso = "2030-01-01T00:00:00.000Z";
-    expect(coerceExpiresAtToEpochMs(iso)).toBe(Date.parse(iso));
-  });
-
-  it("treats a small numeric value as seconds-from-now", () => {
-    const before = Date.now();
-    const got = coerceExpiresAtToEpochMs(60);
-    expect(got!).toBeGreaterThanOrEqual(before + 60 * 1000 - 500);
-    expect(got!).toBeLessThanOrEqual(Date.now() + 60 * 1000 + 500);
-  });
-
-  it("treats a small numeric string as seconds-from-now", () => {
-    const before = Date.now();
-    const got = coerceExpiresAtToEpochMs("3600");
-    expect(got!).toBeGreaterThanOrEqual(before + 3600 * 1000 - 500);
-    expect(got!).toBeLessThanOrEqual(Date.now() + 3600 * 1000 + 500);
-  });
-
-  it("treats a large numeric value as an absolute epoch in ms", () => {
-    const future = Date.now() + 86_400_000;
-    expect(coerceExpiresAtToEpochMs(future)).toBe(future);
-    expect(coerceExpiresAtToEpochMs(String(future))).toBe(future);
-  });
-
-  it("returns null for malformed strings", () => {
-    expect(coerceExpiresAtToEpochMs("not a date")).toBeNull();
   });
 });

@@ -26,7 +26,6 @@ import { getErrorMessage } from "@appstrate/core/errors";
 import { mcpToolForwardFactory, type McpToolForwardOptions } from "./mcp-forward.ts";
 import type { PiToolResult } from "./pi-tool-result.ts";
 import type { ExtensionFactory } from "./pi-sdk.ts";
-import type { RuntimeEventEmitter } from "./runtime-event.ts";
 import { untilAborted } from "./until-aborted.ts";
 
 /** A tool as a source defines it. */
@@ -96,10 +95,6 @@ export interface ToolSourceFinishContext {
  * result a host may extend with fields of its own; Pi receives it as returned.
  */
 export interface ToolSourceHostOptions<R extends PiToolResult = PiToolResult> {
-  /** The loop the tools serve (a run's id, a chat turn's): `runId` of `integration_tool.*`. */
-  loopId: string;
-  /** Receives `integration_tool.called` and `.completed`. Absent: they are not emitted. */
-  emit?: RuntimeEventEmitter;
   /** Judges a real definition whose fingerprint differs from the announced one. */
   verdict: (source: ToolSource, definition: ToolSourceDefinition) => Promise<ToolDefinitionVerdict>;
   /** Shapes a call's result for the model. */
@@ -292,10 +287,8 @@ function forwardTool<R extends PiToolResult>(
       readResource: () => Promise.reject(new Error("a tool source serves no resource")),
     } as McpToolForwardOptions["mcp"],
     tool: descriptor,
-    runId: opts.loopId,
     // Never read: every call finishes through `finishResult`, which spills nothing.
     workspace: "",
-    emit: opts.emit ?? (() => {}),
     present: (args) => {
       const route = dispatch.route(args);
       if (typeof route === "string" || !route.source.present) return undefined;

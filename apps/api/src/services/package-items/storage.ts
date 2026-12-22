@@ -9,7 +9,7 @@ import { PACKAGE_ITEMS_BUCKET, SYSTEM_STORAGE_NAMESPACE, packageItemKey } from "
 import { getErrorMessage } from "@appstrate/core/errors";
 import { unzipPackageArchive } from "../package-archive.ts";
 
-// Re-exported for the existing import sites (`system-packages.ts` and friends)
+// Re-exported for the existing import sites (`system-packages-sync.ts` and friends)
 // — the constant now lives in the leaf `config.ts` so the deletion outbox and
 // the orphan scanner can derive keys without pulling this module's storage/zip
 // graph.

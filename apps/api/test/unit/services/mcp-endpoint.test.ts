@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from "bun:test";
-import { targetsMcpEndpoint } from "../src/mcp-endpoint.ts";
+import { targetsMcpEndpoint } from "../../../src/services/credential-proxy/mcp-endpoint.ts";
 
 const endpoint = { url: "https://mcp.example.com/v1/mcp", transport: "streamable-http" };
 

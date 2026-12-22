@@ -25,7 +25,6 @@ import {
 import {
   callerMayOffer,
   homeWireForCaller,
-  isPackageReadableInSpace,
   packageAccessSpaces,
   placementAccessSpaces,
 } from "../lib/package-access.ts";
@@ -42,7 +41,11 @@ import { listRuntimeBoundSystemIntegrationIds } from "./system-packages.ts";
 import { sharerView } from "./package-shares.ts";
 import type { AppEnv } from "../types/index.ts";
 import { callerPersonalOwnerId } from "../lib/view-as.ts";
-import { listOfferedPackageIds, reachesHereFor } from "./package-placement.ts";
+import {
+  isPackageReadableInSpace,
+  listOfferedPackageIds,
+  reachesHereFor,
+} from "./package-placement.ts";
 import { isExplicitPlacement } from "./package-org-offers.ts";
 import { reachAccessWire, spaceKind } from "./space-reach.ts";
 import { countDependentAgents } from "./package-items/crud.ts";

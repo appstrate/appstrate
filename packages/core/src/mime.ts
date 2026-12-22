@@ -75,8 +75,8 @@ export function isRasterImageMime(mime: string): boolean {
 
 /**
  * The four ways a file can be previewed in-browser (or null for "not
- * previewable"). Drives BOTH the DTO's `preview_kind`/`previewable` derivation
- * AND the preview route's serving branch — a single source of truth, so the set
+ * previewable"). Drives BOTH the DTO's `preview_kind`/`capabilities.preview`
+ * derivation AND the preview route's serving branch — a single source of truth, so the set
  * of previewable types can never drift between "advertised as previewable" and
  * "actually served". Lives in core because the shell and the chat module ask
  * the same question of a file not yet sent ({@link localPreviewKind}).

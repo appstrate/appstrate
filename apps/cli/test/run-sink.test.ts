@@ -627,11 +627,6 @@ describe("createConsoleSink — human mode, other events", () => {
       runId: RUN_ID,
       actor: "u_1",
     } as RunEvent);
-    await sink.handle({
-      type: "api_call.completed",
-      timestamp: 0,
-      runId: RUN_ID,
-    } as RunEvent);
     expect(streams.stdout).toBe("");
     expect(streams.stderr).toBe("");
   });
