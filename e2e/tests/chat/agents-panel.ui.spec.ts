@@ -87,3 +87,49 @@ test("the agents tab unfolds with the keyboard, opens an agent in place and lead
   await expect(lead).toBeFocused();
   expect(treeReads).toEqual(["veille"]);
 });
+
+test("a running agent keeps its full name beside its sub-agents failed and in flight", async ({
+  authedPage: page,
+  browserCtx,
+  orgOnlyClient,
+}) => {
+  const { orgId, defaultSpaceId } = browserCtx.org;
+  const created = await orgOnlyClient.post(`/orgs/${orgId}/chat/sessions`, { title: "En cours" });
+  expect(created.status()).toBe(201);
+  const { id } = (await created.json()) as { id: string };
+  await mockTranscript(page, orgId, id, CALL);
+  await stubRunTree(page, defaultSpaceId, {
+    status: "running",
+    started_at: new Date().toISOString(),
+    completed_at: null,
+    duration: null,
+    sub_runs: {
+      total: 5,
+      active: 4,
+      failed: 1,
+      cost: 0.1,
+      cost_pricing_status: "priced",
+      tool_call_count: 9,
+    },
+  });
+  await page.goto(addressesOf(browserCtx.org).chat(ALL_SPACES, id));
+  await page.getByRole("button", { name: "Afficher le contexte" }).click();
+
+  const nameIsWhole = async (tab: string) => {
+    const name = page
+      .getByRole("tabpanel", { name: tab })
+      .getByText(/^Veille concurrentielle/)
+      .first();
+    await expect(name).toBeVisible();
+    // Where the name's own text ends, against the box that cuts it: the number after it may be cut.
+    const [end, edge] = await name.evaluate((box) => {
+      const text = document.createRange();
+      text.selectNodeContents(box.firstChild!);
+      return [text.getBoundingClientRect().right, box.getBoundingClientRect().right];
+    });
+    expect(end).toBeLessThanOrEqual(edge + 0.5);
+  };
+  await nameIsWhole("Résumé");
+  await page.getByRole("tab", { name: "Agents" }).click();
+  await nameIsWhole("Agents");
+});

@@ -190,7 +190,7 @@ function AgentLine({
           }
           trailing={
             <>
-              <RunProvenanceBadges run={run} />
+              {run.sub_runs == null ? <RunProvenanceBadges run={run} /> : null}
               <SubRunsPill subRuns={run.sub_runs} noun={SUB_AGENTS} />
               {spanning ? (
                 <span className="text-muted-foreground flex text-xs">
@@ -202,6 +202,12 @@ function AgentLine({
           }
           sub={
             <span id={factsId}>
+              {/* Beside the pill, they would leave a phone's line no room for the name. */}
+              {run.sub_runs != null ? (
+                <span className="mr-1.5 inline-flex gap-1 align-middle empty:hidden">
+                  <RunProvenanceBadges run={run} />
+                </span>
+              ) : null}
               <AgentFacts run={run} />
             </span>
           }
