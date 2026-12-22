@@ -185,6 +185,7 @@ const switchAudits = async () =>
           "integration.refuse_broader_connections.updated",
         ]),
       )
+      .orderBy(auditEvents.id)
   ).map((event) => [event.action, event.after]);
 
 describe("off by default", () => {

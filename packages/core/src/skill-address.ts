@@ -39,14 +39,20 @@ function encodePath(path: string): string {
   return path.split("/").map(encodeURIComponent).join("/");
 }
 
-export function skillFileUri(address: SkillAddress): string {
+/**
+ * The skill directory of an address below its space, ending in `/`:
+ * `<scope>/<package-name>[@draft]/<name>/`. Also where an archive of several
+ * skills holds the files of each.
+ */
+export function skillDirectory(address: Omit<SkillAddress, "spaceId" | "path">): string {
   const scoped = parseScopedName(address.packageId);
   if (!scoped) throw new Error(`Not a scoped package id: ${address.packageId}`);
   const marker = address.definition === "draft" ? DRAFT_MARKER : "";
-  return (
-    `${SKILL_URI_PREFIX}${address.spaceId}/${scoped.scope}/` +
-    `${scoped.name}${marker}/${address.name}/${encodePath(address.path)}`
-  );
+  return `${scoped.scope}/${scoped.name}${marker}/${address.name}/`;
+}
+
+export function skillFileUri(address: SkillAddress): string {
+  return `${SKILL_URI_PREFIX}${address.spaceId}/${skillDirectory(address)}${encodePath(address.path)}`;
 }
 
 /**

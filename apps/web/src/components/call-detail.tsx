@@ -12,13 +12,14 @@ import { Badge } from "@appstrate/ui/components/badge";
 import { Fact, FactGrid } from "@appstrate/ui/components/fact-grid";
 import { ToolCallDetail } from "@appstrate/ui/transcript/tool-response-detail";
 import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
-import { useCallerName } from "../hooks/use-caller-name";
+import { useCaller } from "../hooks/use-caller";
 import type { IntegrationCall } from "../hooks/use-integration-usage";
 import { useTranscriptWords, type ActionReading } from "../hooks/use-run-transcript";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { formatDateField } from "../lib/format-date";
 import { formatDuration } from "../lib/format-duration";
 import { requestText, resultLabel, toolText } from "../lib/integration-calls";
+import { CallerIdentity } from "./caller-identity";
 import { TextSkeleton } from "./loading-skeletons";
 import { ErrorState } from "./page-states";
 import { SpaceNameOf } from "./space-name";
@@ -78,7 +79,7 @@ function CallLines({ calls, more }: { calls: readonly IntegrationCall[]; more: b
 
 function CallFacts({ call }: { call: IntegrationCall }) {
   const { t } = useTranslation(["settings", "common"]);
-  const callerOf = useCallerName();
+  const callerOf = useCaller();
   const spanning = useSpansSpaces();
   const request = requestText(call);
   return (
@@ -86,7 +87,9 @@ function CallFacts({ call }: { call: IntegrationCall }) {
       <Fact label={t("integration.usage.column.result")} className="col-span-2">
         <CallResult call={call} />
       </Fact>
-      <Fact label={t("integration.usage.column.caller")}>{callerOf(call)}</Fact>
+      <Fact label={t("integration.usage.column.caller")}>
+        <CallerIdentity caller={callerOf(call)} wrap />
+      </Fact>
       {call.tool_name !== null && (
         <Fact label={t("integration.usage.column.tool")}>
           <span className="font-mono text-xs">{call.tool_name}</span>

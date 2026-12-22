@@ -6,11 +6,13 @@ import { Link } from "react-router";
 import { KeyRound } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
 import type { UnusedAccess } from "../../hooks/use-integration-usage";
+import { useAgentIdentities, type RunAgentIdentity } from "../../hooks/use-run-agent-identity";
 import { usePackagePagePath } from "../../hooks/use-sheet-opens";
 import { useSpansSpaces } from "../../hooks/use-spans-spaces";
 import { formatDateField } from "../../lib/format-date";
 import { formatNumber } from "../../lib/format-number";
 import { DetailSectionCard } from "../detail-section-card";
+import { PackageIcon } from "../package-icon";
 import { SpaceNameOf } from "../space-name";
 
 type AgentRow = UnusedAccess["agents_without_call"][number] & { tools?: string[] };
@@ -73,6 +75,7 @@ export function UnusedAccessCard({ access }: { access: UnusedAccess }) {
 
 function UnusedList({ title, rows }: { title: string; rows: readonly AgentRow[] }) {
   const { t } = useTranslation("settings");
+  const identities = useAgentIdentities(useSpansSpaces());
   const [unfolded, setUnfolded] = useState(false);
   const shown = unfolded ? rows : rows.slice(0, FOLDED_ROWS);
   const folded = rows.length - shown.length;
@@ -81,7 +84,11 @@ function UnusedList({ title, rows }: { title: string; rows: readonly AgentRow[] 
       <h3 className="text-muted-foreground text-xs font-medium">{title}</h3>
       <ul className="flex flex-col gap-2">
         {shown.map((row) => (
-          <UnusedRow key={`${row.spaceId} ${row.agent_package_id}`} row={row} />
+          <UnusedRow
+            key={`${row.spaceId} ${row.agent_package_id}`}
+            row={row}
+            identity={identities.get(row.agent_package_id)}
+          />
         ))}
       </ul>
       {folded > 0 && (
@@ -99,37 +106,48 @@ function UnusedList({ title, rows }: { title: string; rows: readonly AgentRow[] 
   );
 }
 
-function UnusedRow({ row }: { row: AgentRow }) {
+function UnusedRow({ row, identity }: { row: AgentRow; identity?: RunAgentIdentity }) {
   const { t } = useTranslation("settings");
   const spanning = useSpansSpaces();
   const page = usePackagePagePath()("agent", row.agent_package_id, row.spaceId);
   return (
-    <li className="flex min-w-0 flex-col gap-0.5 text-sm">
-      <span className="flex min-w-0 items-center gap-2">
-        {page ? (
-          <Link to={page} className="truncate font-medium hover:underline" title={row.name}>
-            {row.name}
-          </Link>
-        ) : (
-          <span className="truncate font-medium" title={row.name}>
-            {row.name}
+    <li className="flex min-w-0 gap-2 text-sm">
+      <PackageIcon
+        type="agent"
+        id={row.agent_package_id}
+        name={row.name}
+        icon={identity?.icon}
+        color={identity?.color}
+        size="xs"
+        className="mt-0.5"
+      />
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <span className="flex min-w-0 items-center gap-2">
+          {page ? (
+            <Link to={page} className="truncate font-medium hover:underline" title={row.name}>
+              {row.name}
+            </Link>
+          ) : (
+            <span className="truncate font-medium" title={row.name}>
+              {row.name}
+            </span>
+          )}
+          {spanning && <SpaceNameOf spaceId={row.spaceId} className="text-muted-foreground" />}
+        </span>
+        {/* An agent published yesterday has not been idle since the date in the title. */}
+        {row.version_created_at && (
+          <span className="text-muted-foreground text-xs">
+            {t("integration.usage.unused.version", {
+              date: formatDateField(row.version_created_at, "date"),
+            })}
           </span>
         )}
-        {spanning && <SpaceNameOf spaceId={row.spaceId} className="text-muted-foreground" />}
-      </span>
-      {/* An agent published yesterday has not been idle since the date in the title. */}
-      {row.version_created_at && (
-        <span className="text-muted-foreground text-xs">
-          {t("integration.usage.unused.version", {
-            date: formatDateField(row.version_created_at, "date"),
-          })}
-        </span>
-      )}
-      {row.tools && (
-        <span className="text-muted-foreground font-mono text-xs break-words">
-          {row.tools.join(", ")}
-        </span>
-      )}
+        {row.tools && (
+          <span className="text-muted-foreground font-mono text-xs break-words">
+            {row.tools.join(", ")}
+          </span>
+        )}
+      </div>
     </li>
   );
 }

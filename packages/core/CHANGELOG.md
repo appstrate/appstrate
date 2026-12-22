@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `@appstrate/core/skill-uri` exports `isModelInvocable`: whether a skill's front matter lets the model pick it by itself, which `disable-model-invocation: true` forbids (#2763).
+- `@appstrate/core/skill-uri` exports `SKILL_ARCHIVE_MAX_SKILLS`, the skills one archive request of the package API names at most, and `@appstrate/core/skill-address` exports `skillDirectory`, the directory of a skill below its space, where that archive holds its files.
 - `@appstrate/core/start-run-client` exports `shapeStartRun` (checks a `start_run` call's arguments and shapes its launch as a `StartRunRequest`, sending nothing; `childRun: true` shapes a child run's inline manifest, given neither a default `output` schema nor `@appstrate/platform`, `callerArguments` names the arguments the caller's own tool declares besides), which `launchStartRun` uses, and `takeStartRunWait` (takes `wait` off a call's arguments, refusing anything but a whole number of seconds). `truncateStartRunPayload` takes an optional second argument, how the reader of the payload reads the rest of a result.
 - `projectStartRunPayload` (`@appstrate/core/start-run-client`) gives `result: { message }` from the run's `final_message` when the run has no `result`.
 - `@appstrate/core/start-run-client` exports `START_RUN_CHAT_RESUME`: what a `done:false` result of `start_run` asks of the chat's model.

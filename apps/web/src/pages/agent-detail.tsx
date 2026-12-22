@@ -13,7 +13,6 @@ import { isQueryInFlight } from "../lib/query-state";
 import { TOOLBAR_ACTION } from "../lib/toolbar-button";
 import { CONFIGURATION_TAB } from "../lib/settings-section-href";
 import { PackageDetailSkeleton } from "../components/loading-skeletons";
-import { isOwnedSource } from "../components/package-detail/owned-source";
 import { PackageOwnershipNotice } from "../components/package-detail/package-ownership";
 import { AvailabilityBadge } from "../components/package-detail/availability-card";
 import { AgentActions } from "../components/package-detail/agent-actions";
@@ -161,7 +160,6 @@ function AgentDetailBody({ packageId }: { packageId: string }) {
       {/* Nothing published and the working copy is not this reader's: says why Run is greyed out. */}
       <PackageOwnershipNotice
         type="agent"
-        isOwned={isOwnedSource(detail.source)}
         forkedFrom={detail.forked_from ?? null}
         draftReadOnly={detail.definition === "draft" && !detail.home_writable}
       />

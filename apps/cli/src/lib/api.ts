@@ -103,6 +103,12 @@ export function problemFields(body: unknown): { code?: string; detail?: string }
   };
 }
 
+/** `Retry-After` in seconds (the form the platform sends), as milliseconds. */
+export function retryAfterMs(res: Response): number | undefined {
+  const seconds = Number(res.headers.get("Retry-After"));
+  return Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds * 1000) : undefined;
+}
+
 export class AuthError extends ActionableError {
   constructor(cause: string | Actionable) {
     super(cause);

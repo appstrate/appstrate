@@ -22,9 +22,13 @@ import {
   SKILL_NAME_MAX_LENGTH,
 } from "@appstrate/afps-shared/companion-files";
 import { toSlug } from "@appstrate/core/naming";
+import { SKILL_ARCHIVE_MAX_SKILLS } from "@appstrate/core/skill-uri";
 import { zipArtifact } from "@appstrate/core/zip";
 
 const encoder = new TextEncoder();
+
+/** The route the sync downloads from, `POST`ed the URIs of a batch. */
+export const ARCHIVE_PATH = "/api/packages/skills/served/archive";
 
 /** Same reason: `Space` declares it, nothing in the sync reads it. */
 const SPACE_STAMP = { createdAt: "2026-01-01T00:00:00.000Z" };
@@ -98,8 +102,8 @@ export interface SkillFixture {
   /** Never published: the list, which serves published skills, leaves it out. */
   unpublished?: boolean;
   /**
-   * HTTP status `/archive` answers with for this skill's published files.
-   * Models a transient server-side failure — distinct from `unpublished`, a
+   * HTTP status `/archive` answers with for a batch holding this published
+   * skill. Models a transient server-side failure — distinct from `unpublished`, a
    * definite "there is nothing to sync".
    */
   resolveError?: number;
@@ -116,6 +120,8 @@ export interface SkillServer {
   downloads(): number;
   /** Count of draft `SKILL.md` reads. */
   draftDownloads(): number;
+  /** Count of archive requests, each for a batch of skills. */
+  archiveRequests(): number;
   /** Highest number of requests the stub held open at once. */
   peakInFlight(): number;
 }
@@ -200,6 +206,7 @@ export function createSkillServer(
   const spaceById = new Map(spaces.map((space) => [space.id, space]));
   let downloads = 0;
   let draftDownloads = 0;
+  let archiveRequests = 0;
   let inFlight = 0;
   let peakInFlight = 0;
   let beforeDownload: (() => Promise<void>) | undefined;
@@ -278,22 +285,30 @@ export function createSkillServer(
       });
     }
 
-    const uri = url.searchParams.get("uri") ?? "";
-    if (path === "/api/packages/skills/served/archive") {
+    if (path === ARCHIVE_PATH && init?.method === "POST") {
       await beforeDownload?.();
-      const found = locate(uri, spaceId);
-      if (!found || found.filePath !== "SKILL.md") {
-        return json({ code: "not_found", message: `No skill readable at ${uri}` }, 404);
+      const { uris } = JSON.parse(String(init.body)) as { uris: string[] };
+      if (uris.length === 0 || uris.length > SKILL_ARCHIVE_MAX_SKILLS) {
+        return json({ code: "validation_failed", detail: "uris" }, 400);
       }
-      const { p, draft } = found;
-      if (!draft && p.fixture.resolveError) {
-        return json({ code: "internal_error", message: "read blew up" }, p.fixture.resolveError);
+      archiveRequests += 1;
+      const archive: Record<string, Uint8Array> = {};
+      for (const uri of uris) {
+        const found = locate(uri, spaceId);
+        // A skill not readable at its URI has no file in the archive.
+        if (!found || found.filePath !== "SKILL.md") continue;
+        const { p, draft } = found;
+        if (!draft && p.fixture.resolveError) {
+          return json({ code: "internal_error", detail: "read blew up" }, p.fixture.resolveError);
+        }
+        if (draft) draftDownloads += 1;
+        else downloads += 1;
+        const files = { ...(draft ? p.draft! : p.published).files };
+        if (!draft && p.fixture.corruptDownload) files["SKILL.md"] = encoder.encode("tampered");
+        const directory = uri.slice(`skill://${spaceId}/`.length, -"SKILL.md".length);
+        for (const [file, bytes] of Object.entries(files)) archive[`${directory}${file}`] = bytes;
       }
-      if (draft) draftDownloads += 1;
-      else downloads += 1;
-      const files = { ...(draft ? p.draft! : p.published).files };
-      if (!draft && p.fixture.corruptDownload) files["SKILL.md"] = encoder.encode("tampered");
-      return new Response(new Uint8Array(zipArtifact(files)), {
+      return new Response(new Uint8Array(zipArtifact(archive)), {
         status: 200,
         headers: { "Content-Type": "application/zip" },
       });
@@ -326,6 +341,7 @@ export function createSkillServer(
     },
     downloads: () => downloads,
     draftDownloads: () => draftDownloads,
+    archiveRequests: () => archiveRequests,
     peakInFlight: () => peakInFlight,
   };
 }

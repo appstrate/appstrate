@@ -989,6 +989,10 @@ surface that picks a model uses this component.
   and a named tool link to the rows they count, already filtered; a zero figure and an HTTP request,
   which no filter names, do not. A day of the chart always links, without a call too. The whole
   state is the address (`lib/usage-view.ts`), and a value the page cannot show reads as absent.
+- **Who made a call**: `CallerIdentity` (`components/caller-identity.tsx`) draws what `useCaller`
+  (`hooks/use-caller.tsx`) says of it, in a table, a call's detail and the filter's choices: an
+  agent's own tile, a neutral one for an inline run (faded for a deleted agent), the glyph of a
+  conversation or of an API or MCP client. What launched a run is `RunTrigger`, another question.
 - **An action and its calls**: an action is what an agent asked (a `tool_call` of the run's
   transcript), a call what left for the service (a row of « Appels »); one action makes any number
   of calls. Both open the same detail, `CallDetail` (`components/call-detail.tsx`), in the same

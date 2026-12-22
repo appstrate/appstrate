@@ -17,6 +17,12 @@ export const SKILL_MAX_FILES = 512;
 /** SEP-2640: a server SHOULD NOT serve a skill with more bytes than this, all files together. */
 export const SKILL_MAX_TOTAL_BYTES = 16 * 1024 * 1024;
 
+/**
+ * The skills one archive request of the package API names at most. Together
+ * they hold at most {@link SKILL_MAX_TOTAL_BYTES}, so any one skill fits.
+ */
+export const SKILL_ARCHIVE_MAX_SKILLS = 50;
+
 /** The SEP-2640 `digest` of a served file: `sha256:<hex>` of its bytes, a string as its UTF-8 bytes. */
 export function skillFileDigest(bytes: Uint8Array | string): string {
   return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;

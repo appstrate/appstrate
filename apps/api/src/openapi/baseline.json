@@ -31018,6 +31018,82 @@
             "$ref": "#/components/responses/RateLimited"
           }
         }
+      },
+      "post": {
+        "operationId": "getServedSkillsArchive",
+        "tags": ["Packages"],
+        "summary": "Download every file of several skills as the MCP Skills extension serves them",
+        "description": "One ZIP of the files `GET` returns for each skill of `uris`, those of a skill in the directory `<scope>/<package-name>/<name>/` (`<package-name>@draft` for a draft): the path of its `skill://` URI below the space. A skill the caller may not read in this space, or not served at its URI, has no file in the archive. At most 50 skills, holding 16 MiB together. Changes nothing. Serves `appstrate code sync` and reflects the MCP Skills extension (SEP-2640) of the MCP endpoint: same server function, same entries, same bytes, for the space `X-Space-Id` names. Requires `skills:read` in that space. Rate-limited to 50 requests/minute.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XOrgId"
+          },
+          {
+            "$ref": "#/components/parameters/XSpaceId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["uris"],
+                "properties": {
+                  "uris": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 50,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "description": "`skill://` URIs of the `SKILL.md` of the skills (the `uri` of their entries)."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "ZIP archive of the skills' files",
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "413": {
+            "description": "The skills hold more than 16 MiB together (`payload_too_large`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/PackageArchiveUnreadable"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
       }
     },
     "/api/packages/skills/{scope}/{name}/versions/info": {

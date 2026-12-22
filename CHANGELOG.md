@@ -62,6 +62,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - New organization twins, over every space where the caller holds those permissions: `GET /api/orgs/{orgId}/integrations/calls`, `GET /api/orgs/{orgId}/integrations/{scope}/{name}/usage` and `/unused-access`.
 - **Agents that declare skills send a larger system prompt** (#2763). No data script: the next run of every agent loads the skills its published version declares. Review the agents that declare many or long ones, and mark the skills needed only in some cases `on_demand` in `skills_configuration`, or "À la demande" (On demand) in the agent editor. The manifest field is AFPS §4.5, `@afps-spec/schema` 0.15.0.
 - `warnings` of a launch, a validation and a remote run takes a new `code`, `skills_fill_context`, with `field: "skills"` (#2763).
+- `appstrate code sync` downloads changed skills up to 50 at a time, with the new `POST /api/packages/skills/served/archive` (`uris`, 16 MiB together), instead of one request per skill. Past 50 skills, the rate limit of the route (50 requests a minute) left a first sync incomplete and made a switch to another organization fail every time. A `429` is now waited out once. **Upgrade the instance before the CLI**: this CLI refuses to sync from an instance without the route, and leaves the installed skills as they are. `GET /api/packages/skills/served/archive` is unchanged, so an older CLI keeps working.
 
 ### MCP clients
 

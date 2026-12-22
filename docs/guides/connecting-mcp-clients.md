@@ -332,8 +332,11 @@ settings).
   package API, for the space `X-Space-Id` names and behind `skills:read` there:
   `GET /api/packages/skills/served` (the entries of `skills/list`; with
   `?definition=draft`, the drafts you may read, at their `@draft` URIs) and
-  `GET /api/packages/skills/served/archive?uri=` (a ZIP of every file
-  `resources/read` serves for the skill whose `SKILL.md` is at `uri`).
+  `POST /api/packages/skills/served/archive` with `{ "uris": [...] }` (one ZIP of
+  every file `resources/read` serves for up to 50 skills, 16 MiB together, each
+  in the directory its URI names below the space).
+  `GET /api/packages/skills/served/archive?uri=` returns the files of one skill,
+  at the root of its ZIP.
 
 **Each skill appears twice in Claude Code.** The Claude Code plugin syncs the
 skills to disk (`appstrate code sync`, `/appstrate:<skill>`) and also ships this
