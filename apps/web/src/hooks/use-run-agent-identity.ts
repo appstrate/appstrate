@@ -27,10 +27,7 @@ export function resolveRunAgentIdentity(
   return byPackageId.get(run.packageId) ?? NO_AGENT_IDENTITY;
 }
 
-/**
- * The tiles of the agents the reader can see, by package id. Same `useAgents({ spanning })` query
- * key as `useRunAgentName`: served from cache, not an extra request.
- */
+/** The tiles of the agents the reader can see, by package id. */
 export function useAgentIdentities(spanning = false): ReadonlyMap<string, RunAgentIdentity> {
   const { data: agents } = useAgents({ spanning });
 
@@ -42,6 +39,7 @@ export function useAgentIdentities(spanning = false): ReadonlyMap<string, RunAge
   return byPackageId;
 }
 
+/** Same `useAgents({ spanning })` query key as `useRunAgentName`: served from cache, not an extra request. */
 export function useRunAgentIdentity(spanning = false): (run: EnrichedRun) => RunAgentIdentity {
   const byPackageId = useAgentIdentities(spanning);
   return (run) => resolveRunAgentIdentity(run, byPackageId);

@@ -21,7 +21,7 @@ import { RelativeTime } from "../relative-time";
 import { useSpaceColumn } from "../space-column";
 import { CellText } from "../table-cells";
 
-type Caller = IntegrationUsage["callers"][number];
+type CallerRow = IntegrationUsage["callers"][number];
 type Tool = IntegrationUsage["tools"][number];
 
 /** « Appels » (over a bar, its share of the busiest row's) and « Échecs », in both tables. */
@@ -102,11 +102,11 @@ interface CardProps {
 export function CallersCard({ usage, callsHref }: CardProps) {
   const { t } = useTranslation("settings");
   const spanning = useSpansSpaces();
-  const spaceColumn = useSpaceColumn<Caller>(spanning);
+  const spaceColumn = useSpaceColumn<CallerRow>(spanning);
   const rows = usage?.callers ?? [];
   const callerOf = useCaller();
-  const identityOf = (row: Caller) => callerOf({ ...row, agent_name: row.name }, row.calls);
-  const columns: DataColumn<Caller>[] = [
+  const identityOf = (row: CallerRow) => callerOf({ ...row, agent_name: row.name }, row.calls);
+  const columns: DataColumn<CallerRow>[] = [
     {
       id: "caller",
       header: t("integration.usage.column.caller"),
