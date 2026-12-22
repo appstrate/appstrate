@@ -7,7 +7,6 @@
 
 import type { Context } from "hono";
 import { ApiError } from "@appstrate/core/api-errors";
-import { versionEtag } from "@appstrate/core/etag";
 
 interface IfNoneMatchOptions {
   /**
@@ -34,6 +33,11 @@ export function ifNoneMatchSatisfied(
     .split(",")
     .map((tag) => tag.trim())
     .some((tag) => (tag === "*" ? allowWildcard : strip(tag) === target));
+}
+
+/** The strong `ETag` (RFC 9110 §8.8.3) of a package draft at `version`, its `lock_version`. */
+function versionEtag(version: number): string {
+  return `"${version}"`;
 }
 
 /** Stamp the response with the draft's `ETag`. */

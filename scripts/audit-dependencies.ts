@@ -124,113 +124,16 @@ export interface AcceptedAdvisory {
 }
 
 /**
- * Seeded 2026-09-07 as a day-one baseline, NOT as a clean bill of health.
+ * The fatal advisories this repo lives with today. Anything new has no entry and fails the gate.
  *
- * The gate landed on a lockfile that already carried 38 high/critical
- * advisories. An empty list would have meant a gate red from its first run,
- * which is a gate people learn to ignore; a list with no expiry dates would
- * have meant a permanent amnesty. So every advisory live on the day the gate
- * landed is written down here with the dependency edge that produces it and a
- * date, and **the gate's job from now on is to fail on anything NEW** — a
- * newly published advisory, or a new dependency that drags an old one in, has
- * no entry and stops the build.
- *
- * The dates are the mechanism that keeps this from being an amnesty. The
- * backlog gets worked because the gate goes red on `expires + 1` and somebody
- * has to either upgrade the dependency or write down a reason that is still
- * true. Two tiers, and the split is the reachability finding, not a guess:
- *
- *   - `2026-10-31` — the package is in the PRODUCT dependency tree.
- *   - `2026-12-31` — dev/build tree only, or installed-but-never-imported.
- *
- * Re-measured 2026-09-21 against `main`: `better-auth` 1124302 (account
- * takeover on magic-link / email-OTP sign-in), which the first version of this
- * gate left out on purpose, is gone — `better-auth` is at 1.7.3. The twelve
- * `fast-uri` entries went when the hoisted copy moved 3.1.0 → 3.1.8 in
- * `bun.lock` (a single-line edit: fast-uri has no dependencies, and
- * `bun install` re-resolving it moved unrelated packages too). `nanoid` 1139427
- * no longer matches anything installed.
- *
- * Re-measured 2026-09-30: the nine `brace-expansion` entries went when all
- * three vulnerable copies (1.1.15, 2.1.1, 5.0.5) and the two nested `undici`
- * copies (6.28.0, 7.29.0) were moved to their patched releases by editing
- * those five `bun.lock` entries in place — deleting them instead made
- * `bun install` re-resolve ~350 unrelated packages.
- *
- * Re-measured 2026-11-11 (#2151): the 2026-10-31 product-tree tier expired. `defu`
- * (6.1.4 → 6.1.7), `protobufjs` (7.5.4 → 7.6.6, also clearing the new critical
- * 1244633), `ws` (8.20.0 → 8.22.2), `body-parser`, `systeminformation` and the
- * 6.x/7.x `undici` copies were moved to patched releases inside their consumers'
- * ranges by editing those `bun.lock` entries in place. The `braces` entry was deleted: its
- * advisory no longer matches the installed 3.0.3.
- *
- * The rest are pinned by transitive semver ranges — an exact pin in one case
- * (`js-yaml` below) — and forcing them with root `overrides` is a separate
- * change with its own blast radius: bun applies an override to every copy, so
- * it cannot lift one major without dragging a consumer of another.
+ * Before adding one, try to lift the vulnerable copy: edit its `bun.lock` entry in place to a
+ * patched release inside its consumer's range (or drop a nested entry the hoisted copy satisfies),
+ * then `bun install`. Deleting an entry nothing else satisfies makes `bun install` re-resolve
+ * hundreds of unrelated packages, and a root `overrides` entry applies to EVERY copy, so it cannot
+ * lift one major without dragging a consumer of another. An entry is for what is left: a consumer
+ * that pins the vulnerable version exactly.
  */
 const ACCEPTED_ADVISORIES: AcceptedAdvisory[] = [
-  // ── browserslist ──
-  {
-    id: 1153171,
-    packageName: "browserslist",
-    reason:
-      "Dev tree only — @babel/helper-compilation-targets ← @babel/core ← " +
-      "eslint-plugin-react-hooks. Runs under eslint, never in a shipped bundle.",
-    expires: "2026-12-31",
-  },
-  {
-    id: 1153172,
-    packageName: "browserslist",
-    reason:
-      "Dev tree only — @babel/helper-compilation-targets ← @babel/core ← " +
-      "eslint-plugin-react-hooks. The untrusted browserslist-stats.json the advisory needs is " +
-      "not a file this repo has.",
-    expires: "2026-12-31",
-  },
-
-  // ── ip-address ──
-  {
-    id: 1130722,
-    packageName: "ip-address",
-    reason:
-      "Installed, never loaded — sole consumer is express-rate-limit inside " +
-      "@modelcontextprotocol/sdk, a devDependency of packages/mcp-transport whose v1 client plays " +
-      "a real 2025 MCP client in test/server.test.ts. The platform image installs it too (the " +
-      "root Dockerfile's --filter './packages/*' keeps a member's devDependencies), but no " +
-      "shipped code imports @modelcontextprotocol/sdk.",
-    expires: "2026-12-31",
-  },
-
-  // ── js-yaml — only 4.1.1 is in range; 4.3.2 and 5.2.2 are not ──
-  {
-    id: 1123911,
-    packageName: "js-yaml",
-    reason:
-      "Dev tree only — js-yaml@4.1.1, pinned EXACTLY by @redocly/openapi-core@1.34.15 ← " +
-      "openapi-typescript, and shared with cosmiconfig ← @commitlint/cli. Parses this repo's " +
-      "own OpenAPI spec and commitlint config at build time; CPU DoS only.",
-    expires: "2026-12-31",
-  },
-  {
-    id: 1138115,
-    packageName: "js-yaml",
-    reason:
-      "Dev tree only — js-yaml@4.1.1, pinned EXACTLY by @redocly/openapi-core@1.34.15 ← " +
-      "openapi-typescript, and shared with cosmiconfig ← @commitlint/cli. Parses this repo's " +
-      "own OpenAPI spec and commitlint config at build time; CPU DoS only.",
-    expires: "2026-12-31",
-  },
-  {
-    id: 1193727,
-    packageName: "js-yaml",
-    reason:
-      "Dev tree only — js-yaml@4.1.1, pinned EXACTLY by @redocly/openapi-core@1.34.15 ← " +
-      "openapi-typescript, and shared with cosmiconfig ← @commitlint/cli. Parses this repo's " +
-      "own OpenAPI spec and commitlint config at build time; CPU DoS only.",
-    expires: "2026-12-31",
-  },
-
   // ── dompurify — monaco-editor 0.58.0 pins 3.4.17 EXACTLY ──
   // Retire this entry once monaco-editor > 0.58 bundles DOMPurify >= 3.5.
   {

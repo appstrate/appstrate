@@ -318,11 +318,11 @@ Two consequences worth stating, because they are where this gets uncomfortable:
   setting to its default with no output — issue #513 exactly. It does not
   license keeping the guard, and it does not license MOVING it either. That
   second point cost this rule a wrong turn worth recording: the table was first
-  relocated into the installer's `mergeEnv`, justified as "an operational
+  relocated into the installer's upgrade step, justified as "an operational
   one-off belongs with the operator tooling, like `scripts/migration/`". The
   analogy is false. What disqualifies a drizzle migration under §2 is that it
   is _replayed forever_; a `scripts/migration/` script is run ONCE and is then
-  outside that path. `mergeEnv` runs on every upgrade, forever — so the move
+  outside that path. The installer's step runs on every upgrade, forever — so the move
   went from one permanent path to another and changed nothing but the address.
   A retired env name is the operator's to fix, announced in the release notes.
   What may legitimately stand in its place is a check that names no old
@@ -380,7 +380,10 @@ why.
    raises it deletes every script below the new floor, with its tests, its README
    section, its `PENDING_DATA_SCRIPTS` entry and whatever that entry's
    `removeWhen` names. The release tag that shipped a script is then its record,
-   with its row in the README's Log.
+   with its row in the README's Log. The same PR deletes the tests of the drizzle
+   migrations the new floor already contains, since no supported upgrade runs them on
+   data any more. A case that holds a constraint of today's schema moves to that
+   table's test (`apps/api/test/integration/db/`).
 5. If the old form can still arrive from outside (an env var, a stored token, a
    third-party payload), make it **fail loudly**. Never make it work — unless a
    tool already stands in that path, in which case have the TOOL rewrite the old

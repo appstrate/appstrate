@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The DB half of the two share rules: only a member's connection is shared, and a space-scoped
- * connection is shared into its own space only. Each write goes straight to the tables, so the
- * triggers are what refuse, not the share service: `ics_share_invariants` on a share,
- * `ics_connection_keeps_shares` on a connection that holds shares.
+ * The DB half of the share rules: only a member's connection is shared, a space-scoped connection
+ * is shared into its own space only, and a share stays within one organization and goes with its
+ * space or its connection. Each write goes straight to the tables, so the database is what refuses,
+ * not the share service: `ics_share_invariants` on a share, `ics_connection_keeps_shares` on a
+ * connection that holds shares, the composite FKs on both sides.
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { integrationConnections, integrationConnectionShares } from "@appstrate/db/schema";
+import { integrationConnections, integrationConnectionShares, spaces } from "@appstrate/db/schema";
 import { truncateAll } from "../../helpers/db.ts";
+import { expectDbViolation } from "../../helpers/assertions.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedEndUser, seedSpace } from "../../helpers/seed.ts";
 import { seedConnectionTestIntegration } from "../../helpers/run-connection-fixtures.ts";
@@ -122,6 +124,36 @@ describe("integration_connection_shares — share invariants", () => {
     expect(rows.map((row) => row.spaceId).sort()).toEqual(
       [ctx.defaultSpaceId, otherSpaceId].sort(),
     );
+  });
+
+  it("refuses the same share twice", async () => {
+    const id = await seedConnection({ userId: ctx.user.id }, null);
+    await share(id, otherSpaceId);
+    await expectDbViolation(share(id, otherSpaceId), /integration_connection_shares_pk/);
+  });
+
+  it("refuses a share into another organization's space, whichever organization the row names", async () => {
+    const id = await seedConnection({ userId: ctx.user.id }, null);
+    const foreign = await createTestContext({ orgSlug: "shareinv-foreign" });
+    const shareAs = (orgId: string) =>
+      db
+        .insert(integrationConnectionShares)
+        .values({ connectionId: id, spaceId: foreign.defaultSpaceId, orgId });
+    await expectDbViolation(shareAs(ctx.orgId), /ics_space_org_fk/);
+    await expectDbViolation(shareAs(foreign.orgId), /ics_connection_org_fk/);
+  });
+
+  it("drops a share with its space, and with its connection", async () => {
+    const id = await seedConnection({ userId: ctx.user.id }, null);
+    await share(id, ctx.defaultSpaceId);
+    await share(id, otherSpaceId);
+
+    await db.delete(spaces).where(eq(spaces.id, otherSpaceId));
+    const rows = await db.select().from(integrationConnectionShares);
+    expect(rows.map((row) => row.spaceId)).toEqual([ctx.defaultSpaceId]);
+
+    await db.delete(integrationConnections).where(eq(integrationConnections.id, id));
+    expect(await db.select().from(integrationConnectionShares)).toEqual([]);
   });
 
   it("refuses narrowing a connection shared into another space (ics_space_shares_own)", async () => {
