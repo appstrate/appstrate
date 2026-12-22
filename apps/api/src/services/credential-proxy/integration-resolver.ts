@@ -266,6 +266,17 @@ export async function resolveIntegrationProxyCredentials(
       });
     }
   }
+  // Before the switch: a dead connection's reselection may throw, and nothing else records the provider's reason.
+  if (outcome?.status === "dead" || outcome?.status === "retry") {
+    logger.warn("credential-proxy: integration credential not refreshed before the call", {
+      integrationId: input.integrationId,
+      authKey: connection.authKey,
+      connectionId: connection.id,
+      outcome: outcome.status,
+      cause: outcome.cause,
+      detail: outcome.detail,
+    });
+  }
   switch (outcome?.status) {
     case "refreshed":
       // The 401 path names the credential the call carried: the one just written.

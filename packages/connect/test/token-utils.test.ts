@@ -193,6 +193,21 @@ describe("classifyTokenErrorBody", () => {
     expect(result.errorDescription).toBe("token [redacted] is bad");
   });
 
+  // Microsoft puts the only precise reason of an `invalid_grant` at the start of a long description.
+  it("keeps a leading AADSTS code through the redaction and the length cap", () => {
+    const { errorDescription } = classifyTokenErrorBody({
+      error: "invalid_grant",
+      error_description:
+        "AADSTS700082: The refresh token has expired due to inactivity. The token was issued on " +
+        "2026-01-01T00:00:00.0000000Z and was inactive for 90.00:00:00. " +
+        "Trace ID: 00000000-0000-0000-0000-000000000001 " +
+        "Correlation ID: 00000000-0000-0000-0000-000000000002 Timestamp: 2026-04-01 00:00:00Z",
+    });
+    expect(errorDescription).toStartWith("AADSTS700082: The refresh token has expired");
+    expect(errorDescription).toEndWith("…");
+    expect(errorDescription).toHaveLength(201);
+  });
+
   it("classifies a body with no string error as 'transient' with no code", () => {
     expect(classifyTokenErrorBody({})).toEqual({ kind: "transient" });
     expect(classifyTokenErrorBody({ error: 42 }).error).toBeUndefined();

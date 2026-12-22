@@ -1042,6 +1042,62 @@ describe("proxyCall — the pre-check refreshes an expiring credential before it
     expect(row!.needsReconnection).toBe(true);
   });
 
+  /** The fields of each line the pre-check logged for a refresh that did not happen. */
+  async function refusalsLogged(fakeFetch: typeof fetch): Promise<unknown[]> {
+    const warn = spyOn(logger, "warn");
+    try {
+      await call(fakeFetch).catch(() => {});
+      return warn.mock.calls
+        .filter(([message]) => message.endsWith("not refreshed before the call"))
+        .map(([, fields]) => fields);
+    } finally {
+      warn.mockRestore();
+    }
+  }
+
+  it("logs once why the provider refused, without the token it echoes, when the connection is flagged", async () => {
+    await setupExpired();
+    const echoed = "0.AXoA1234567890abcdefABCDEF_echoed-refresh-token";
+    mockServer.setTokenStatus(400);
+    mockServer.setTokenResponse({
+      error: "invalid_grant",
+      error_description: `AADSTS50173: The provided grant ${echoed} has expired due to it being revoked.`,
+    });
+
+    const refusals = await refusalsLogged(wire().fakeFetch);
+
+    const [row] = await db.select().from(integrationConnections);
+    expect(refusals).toEqual([
+      {
+        integrationId: packageId,
+        authKey: row!.authKey,
+        connectionId: row!.id,
+        outcome: "dead",
+        cause: "refresh_token_revoked",
+        detail: expect.stringContaining(
+          "invalid_grant — AADSTS50173: The provided grant [redacted] has expired",
+        ),
+      },
+    ]);
+    expect(JSON.stringify(refusals)).not.toContain(echoed);
+  });
+
+  it("logs why the refresh failed when the stored credential is served instead", async () => {
+    await setupExpired();
+    mockServer.setTokenStatus(503);
+    mockServer.setTokenResponse({ error: "temporarily_unavailable" });
+
+    const refusals = await refusalsLogged(wire().fakeFetch);
+
+    expect(refusals).toEqual([
+      expect.objectContaining({
+        outcome: "retry",
+        cause: "upstream_transient",
+        detail: expect.stringContaining("HTTP 503"),
+      }),
+    ]);
+  });
+
   it("serves the stored credential when the exchange fails transiently", async () => {
     await setupExpired();
     mockServer.setTokenStatus(503);
