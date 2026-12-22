@@ -227,3 +227,37 @@ describe("serializeFetchResponse: a body the credential proxy cut", () => {
     },
   );
 });
+
+describe("serializeFetchResponse: an error body written to a file", () => {
+  const error = JSON.stringify({ error: "x".repeat(300) });
+  const fileBody = async (
+    init: ResponseInit,
+    ctx: { streaming?: boolean; responseMode: { toFile?: string; maxInlineBytes?: number } },
+  ) => {
+    const workspace = mkdtempSync(join(tmpdir(), "http-call-error-"));
+    try {
+      const { body } = await serializeFetchResponse(new Response(error, init), {
+        workspace,
+        toolCallId: "t1",
+        ...ctx,
+      });
+      if (body.kind !== "file") throw new Error(`expected a file, got ${body.kind}`);
+      expect(readFileSync(join(workspace, body.path), "utf8")).toBe(error);
+      return body;
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  };
+  const json = { "content-type": "application/json" };
+
+  it.each([
+    ["streamed to the file asked for", { streaming: true, responseMode: { toFile: "r.json" } }],
+    ["buffered to the file asked for", { responseMode: { toFile: "r.json" } }],
+    ["spilled past the inline limit", { responseMode: { maxInlineBytes: 10 } }],
+  ])("shows its start beside the file, %s", async (_, ctx) => {
+    expect((await fileBody({ status: 422, headers: json }, ctx)).excerpt).toBe(error);
+    expect(await fileBody({ status: 200, headers: json }, ctx)).not.toHaveProperty("excerpt");
+    const binary = { status: 500, headers: { "content-type": "image/png" } };
+    expect(await fileBody(binary, ctx)).not.toHaveProperty("excerpt");
+  });
+});

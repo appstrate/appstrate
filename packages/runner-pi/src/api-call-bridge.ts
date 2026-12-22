@@ -171,7 +171,7 @@ function makeApiCallExtension(
             // Pi hands the model a thrown error's message: the sidecar's status line, then the
             // message, joined as `piToolResultOrThrow` joins the sidecar's text blocks.
             if (code) {
-              throw new Error(`${apiCallStatusLine(0, code)}\n${(err as Error).message}`, {
+              throw new Error(`${apiCallStatusLine(0, { code })}\n${(err as Error).message}`, {
                 cause: err,
               });
             }
