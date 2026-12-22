@@ -78,7 +78,7 @@ export function RunSnapshotInspector({
   /** The runs below it (`useRunInTree`). */
   below: RunsBelow | null;
   /** The runs its transcript says it launched through MCP; `null` when it could not be read. */
-  mcpLaunches: number | null;
+  mcpLaunches: readonly string[] | null;
   structuredOutput: Record<string, unknown> | null;
   /** The transcript is still being read: what is counted from it is not known yet. */
   journalLoading: boolean;

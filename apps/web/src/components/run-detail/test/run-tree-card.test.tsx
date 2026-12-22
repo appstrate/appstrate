@@ -20,6 +20,7 @@ await i18n.changeLanguage("fr");
 const GRANTS = ["runs:read", "agents:read"];
 const SPACES = [testSpace("spc_a", GRANTS), testSpace("spc_b", GRANTS)];
 const MCP_TITLE = "Runs lancés par MCP";
+const OTHER_TITLE = "Autres runs lancés par ce run";
 
 const at = (seconds: number) => new Date(Date.UTC(2026, 6, 1, 10) + seconds * 1000).toISOString();
 /** A run that took from `start` to `end`, in seconds. */
@@ -63,12 +64,12 @@ const isEnabled = (query: { options: object }) =>
 function card({
   of = VEILLE,
   below = BELOW,
-  mcpLaunches = 0,
+  mcpLaunches = [],
   queryClient = memberSpaceClient(SPACES),
 }: {
   of?: EnrichedRun;
   below?: RunsBelow | null;
-  mcpLaunches?: number | null;
+  mcpLaunches?: readonly string[] | null;
   queryClient?: QueryClient;
 } = {}) {
   const html = renderInSpace(<RunTreeCard run={of} below={below} mcpLaunches={mcpLaunches} />, {
@@ -91,14 +92,15 @@ function card({
 
 /** The card once the list of runs launched through MCP answered. */
 function withMcp(runs: EnrichedRun[], options: Parameters<typeof card>[0] = {}, total?: number) {
-  const { mcp, queryClient } = card({ mcpLaunches: runs.length, ...options });
+  const mcpLaunches = runs.map(({ id }) => id);
+  const { mcp, queryClient } = card({ mcpLaunches, ...options });
   queryClient.setQueryData(mcp.queryKey, {
     object: "list",
     data: runs,
     total: total ?? runs.length,
     hasMore: false,
   });
-  return card({ mcpLaunches: runs.length, ...options, queryClient });
+  return card({ mcpLaunches, ...options, queryClient });
 }
 
 describe("the execution tree", () => {
@@ -216,23 +218,39 @@ describe("the runs launched through MCP", () => {
   });
 
   it("are asked for only when the transcript records some, or cannot say", () => {
-    expect(isEnabled(card({ mcpLaunches: 0 }).mcp)).toBe(false);
-    expect(isEnabled(card({ mcpLaunches: 2 }).mcp)).toBe(true);
+    expect(isEnabled(card({ mcpLaunches: [] }).mcp)).toBe(false);
+    expect(isEnabled(card({ mcpLaunches: ["x", "y"] }).mcp)).toBe(true);
     const unsaid = card({ mcpLaunches: null });
     expect(isEnabled(unsaid.mcp)).toBe(true);
     expect(unsaid.html).not.toContain(MCP_TITLE);
     expect(withMcp([], { mcpLaunches: null, below: null }).html).toBe("");
   });
 
+  it("are not said to be MCP's beside a sub-run of a tree that lost its root", () => {
+    // Deleting the root nulls their `root_run_id`: the read cannot tell the two apart.
+    const former = { of: { ...VEILLE, sub_runs: null }, below: null };
+    const native = run("Tarifs", 20, 60);
+    for (const { html, lines } of [
+      withMcp([relance, native], { ...former, mcpLaunches: ["Relance"] }),
+      withMcp([relance, native], { ...former, mcpLaunches: null }),
+      withMcp([relance], { ...former, mcpLaunches: ["Relance"] }, 2),
+    ]) {
+      expect(html).not.toContain(MCP_TITLE);
+      expect(html).toContain(OTHER_TITLE);
+      expect(lines.length).toBeGreaterThan(1);
+    }
+    expect(withMcp([relance], former).html).toContain(MCP_TITLE);
+  });
+
   it("say a failed read and the ones they leave out", () => {
-    const { mcp, queryClient } = card({ mcpLaunches: 1, below: null });
+    const { mcp, queryClient } = card({ mcpLaunches: ["x"], below: null });
     queryClient.setQueryDefaults(mcp.queryKey, { retryOnMount: false });
     mcp.setState({
       status: "error",
       fetchStatus: "idle",
       error: new ApiError("internal", "x", 500),
     });
-    const failed = card({ mcpLaunches: 1, below: null, queryClient });
+    const failed = card({ mcpLaunches: ["x"], below: null, queryClient });
     expect(failed.text).toContain("Ces runs n’ont pas pu être chargés.");
     expect(failed.text).toContain("Réessayer");
     expect(withMcp([relance], {}, 140).text).toContain(

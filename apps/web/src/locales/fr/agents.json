@@ -562,6 +562,7 @@
   "run.tree.timeline": "Chronologie",
   "run.tree.cost": "Coût",
   "run.mcpRuns.title": "Runs lancés par MCP",
+  "run.mcpRuns.otherTitle": "Autres runs lancés par ce run",
   "run.mcpRuns.truncated": "{{shown}} runs affichés sur {{total}}, les plus récents.",
   "run.mcpRuns.error": "Ces runs n’ont pas pu être chargés.",
   "run.overview.activity": "Activité",

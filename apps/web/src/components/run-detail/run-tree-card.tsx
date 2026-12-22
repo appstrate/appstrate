@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** The runs a run launched: its tree on one timeline, and apart, those it launched through MCP. */
+/** The runs a run launched: its tree on one timeline, and apart, the roots among them. */
 
 import { createContext, useContext, useId, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -50,7 +50,7 @@ export function RunTreeCard({
   run: EnrichedRun;
   below: RunsBelow | null;
   /** As {@link useMcpRuns} takes it. */
-  mcpLaunches: number | null;
+  mcpLaunches: readonly string[] | null;
   className?: string;
 }) {
   const { t } = useTranslation("agents");
@@ -58,12 +58,17 @@ export function RunTreeCard({
   const mcpBelow: RunsBelow & { total: number } = {
     rows: (mcp.data?.runs ?? []).map((launched) => ({ run: launched, level: 0 })),
     total: mcp.data?.total ?? 0,
-    loading: isQueryInFlight(mcp) ? Math.min(mcpLaunches ?? 0, MCP_RUNS_LIMIT) : 0,
+    loading: isQueryInFlight(mcp) ? Math.min(mcpLaunches?.length ?? 0, MCP_RUNS_LIMIT) : 0,
     failure:
       !mcp.data && mcp.error ? { error: mcp.error, retry: () => void mcp.refetch() } : undefined,
   };
-  const throughMcp = mcpBelow.rows.length > 0 || mcpBelow.loading > 0 || mcpBelow.failure;
-  if (!below && !throughMcp) return null;
+  const apart = mcpBelow.rows.length > 0 || mcpBelow.loading > 0 || mcpBelow.failure;
+  // The sub-runs of a run whose tree lost its root are listed too: nothing on their rows says so.
+  const allMcp =
+    mcpLaunches !== null &&
+    mcpBelow.total <= mcpLaunches.length &&
+    mcpBelow.rows.every((row) => mcpLaunches.includes(row.run.id));
+  if (!below && !apart) return null;
 
   return (
     <DetailSectionCard
@@ -76,7 +81,7 @@ export function RunTreeCard({
     >
       <div {...INTEGRATED_TABLE_SURFACE} className="-mt-px max-h-[36rem] overflow-y-auto">
         <TreeTable run={run} below={below} />
-        {throughMcp && <McpRuns run={run} {...mcpBelow} />}
+        {apart && <RunsApart run={run} {...mcpBelow} allMcp={allMcp} />}
       </div>
     </DetailSectionCard>
   );
@@ -289,26 +294,28 @@ function TreeTable({ run, below }: { run: EnrichedRun; below: RunsBelow | null }
 }
 
 /** Roots of trees of their own, outside this one's count and total: each says what its tree cost. */
-function McpRuns({
+function RunsApart({
   run,
   rows,
   total,
   loading,
   failure,
-}: RunsBelow & { run: EnrichedRun; total: number }) {
+  allMcp,
+}: RunsBelow & { run: EnrichedRun; total: number; allMcp: boolean }) {
   const { t } = useTranslation("agents");
   const titleId = useId();
+  const title = t(allMcp ? "run.mcpRuns.title" : "run.mcpRuns.otherTitle");
   const runHref = useRunPageLink();
   const cells = useRunCells(run, rows);
 
   return (
     <section aria-labelledby={titleId} className="border-t">
       <h3 id={titleId} className="px-3 pt-4 pb-3 text-sm font-semibold">
-        {t("run.mcpRuns.title")}
+        {title}
       </h3>
       <DataTable
         tableId="run-mcp-runs"
-        label={t("run.mcpRuns.title")}
+        label={title}
         columns={[
           cells.agent(({ run: launched }) => (
             <>

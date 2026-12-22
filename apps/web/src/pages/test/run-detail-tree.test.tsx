@@ -170,7 +170,7 @@ describe("useRunInTree", () => {
   function inTree(
     shown: EnrichedRun,
     tree?: EnrichedRun[],
-    launches: Parameters<typeof useRunInTree>[1] = { subRuns: 0, mcpRuns: 0 },
+    launches: Parameters<typeof useRunInTree>[1] = { subRuns: 0, mcpRuns: [] },
     /** The rows were just read: nothing reads them again. */
     { fresh = false, root }: { fresh?: boolean; root?: EnrichedRun } = {},
   ) {
@@ -194,8 +194,10 @@ describe("useRunInTree", () => {
   it("goes by the transcript for a run in flight, whose row does not follow its launches", () => {
     const live = run("root", { status: "running" });
     expect(inTree(live).below).toBeNull();
-    expect(inTree(live, undefined, { subRuns: 0, mcpRuns: 2 }).below).toBeNull();
-    expect(inTree(live, undefined, { subRuns: 2, mcpRuns: 0 }).below).toMatchObject({ loading: 1 });
+    expect(inTree(live, undefined, { subRuns: 0, mcpRuns: ["x", "y"] }).below).toBeNull();
+    expect(inTree(live, undefined, { subRuns: 2, mcpRuns: [] }).below).toMatchObject({
+      loading: 1,
+    });
     const read = inTree(live, [sub("a", "root", { status: "running", cost: null })]);
     expect(read.run.sub_runs).toMatchObject({ total: 1, active: 1, cost: null });
   });

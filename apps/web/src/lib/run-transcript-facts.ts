@@ -5,7 +5,11 @@
  * structured output it recorded, the runs it launched. Pure.
  */
 
-import { runLaunchedStepDataSchema, type PublicTranscriptEntry } from "@appstrate/core/transcript";
+import {
+  runLaunchedStepDataSchema,
+  type PublicTranscriptEntry,
+  type RunLaunchedStepData,
+} from "@appstrate/core/transcript";
 import { platformToolName } from "@appstrate/core/integration";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 
@@ -66,12 +70,12 @@ export function transcriptOutput(
 
 const NATIVE_LAUNCH = platformToolName("start_run");
 
-/** The runs a run launched, counted by where they went. */
+/** The runs a run launched, by where they went. */
 export interface RunLaunches {
-  /** Below it in its tree. */
+  /** How many went below it in its tree. */
   subRuns: number;
-  /** Roots of trees of their own. */
-  mcpRuns: number;
+  /** The ids of those that are roots of trees of their own. */
+  mcpRuns: string[];
 }
 
 /**
@@ -80,7 +84,7 @@ export interface RunLaunches {
  */
 export function runLaunches(entries: readonly PublicTranscriptEntry[]): RunLaunches {
   const nativeCalls = new Set<string>();
-  const launchedBy: string[] = [];
+  const launches: RunLaunchedStepData[] = [];
   for (const entry of entries) {
     if (entry.kind === "message") {
       for (const part of entry.parts) {
@@ -88,9 +92,11 @@ export function runLaunches(entries: readonly PublicTranscriptEntry[]): RunLaunc
       }
     } else if (entry.type === "run_launched") {
       const launch = runLaunchedStepDataSchema.safeParse(entry.data);
-      if (launch.success) launchedBy.push(launch.data.tool_call_id);
+      if (launch.success) launches.push(launch.data);
     }
   }
-  const subRuns = launchedBy.filter((callId) => nativeCalls.has(callId)).length;
-  return { subRuns, mcpRuns: launchedBy.length - subRuns };
+  const mcpRuns = launches
+    .filter((launch) => !nativeCalls.has(launch.tool_call_id))
+    .map((launch) => launch.runId);
+  return { subRuns: launches.length - mcpRuns.length, mcpRuns };
 }

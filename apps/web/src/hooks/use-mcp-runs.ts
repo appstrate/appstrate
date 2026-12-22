@@ -8,11 +8,11 @@ import { useCurrentOrgId } from "./use-scope";
 export const MCP_RUNS_LIMIT = 100;
 
 /**
- * The runs `runId` launched by calling the Appstrate MCP server: roots of trees of their own, which
- * may be in another space. `launched`: how many its transcript records (none: no read; `null`: it
- * cannot say).
+ * The runs `runId` launched that are roots: by calling the Appstrate MCP server, in any space, and,
+ * once its tree lost its root, by the platform's own `start_run` too. `launched`: the ones its
+ * transcript records as MCP launches (none: no read; `null`: it cannot say).
  */
-export function useMcpRuns(runId: string, launched: number | null) {
+export function useMcpRuns(runId: string, launched: readonly string[] | null) {
   const orgId = useCurrentOrgId();
   return $api.useQuery(
     "get",
@@ -29,7 +29,7 @@ export function useMcpRuns(runId: string, launched: number | null) {
       },
     },
     {
-      enabled: !!orgId && launched !== 0,
+      enabled: !!orgId && launched?.length !== 0,
       // The list schema types a row as optional-keyed; every field `TreeRun` holds is asked for.
       select: ({ data, total }) => ({ runs: data as TreeRun[], total }),
     },

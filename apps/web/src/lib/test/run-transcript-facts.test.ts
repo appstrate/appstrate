@@ -130,11 +130,11 @@ describe("runLaunches", () => {
         call("c3", "start_run"),
         launch("c3", "run_inline"),
       ]),
-    ).toEqual({ subRuns: 1, mcpRuns: 2 });
+    ).toEqual({ subRuns: 1, mcpRuns: ["run_mcp", "run_inline"] });
   });
 
   it("counts a launch whose call is not in the transcript with the MCP ones, which are asked for", () => {
-    expect(runLaunches([launch("gone", "run_x")])).toEqual({ subRuns: 0, mcpRuns: 1 });
+    expect(runLaunches([launch("gone", "run_x")])).toEqual({ subRuns: 0, mcpRuns: ["run_x"] });
   });
 
   it("counts neither a call that launched nothing nor the ends told to the run", () => {
@@ -146,10 +146,10 @@ describe("runLaunches", () => {
       level: "info",
       data: {},
     };
-    expect(runLaunches([])).toEqual({ subRuns: 0, mcpRuns: 0 });
+    expect(runLaunches([])).toEqual({ subRuns: 0, mcpRuns: [] });
     expect(runLaunches([call("c1", "appstrate_platform__start_run"), ended])).toEqual({
       subRuns: 0,
-      mcpRuns: 0,
+      mcpRuns: [],
     });
   });
 });
