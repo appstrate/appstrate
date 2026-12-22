@@ -94,6 +94,7 @@ describe("run + schedule GET routes — read permission", () => {
       { label: "GET /api/runs", path: "/api/runs" },
       { label: "GET /api/runs/:id", path: `/api/runs/${runId}` },
       { label: "GET /api/runs/:id/transcript", path: `/api/runs/${runId}/transcript` },
+      { label: "GET /api/runs/:id/progress", path: `/api/runs/${runId}/progress` },
       {
         label: "GET /api/agents/:scope/:name/runs",
         path: `/api/agents/${encodeURIComponent("@testorg")}/read-guard-agent/runs`,

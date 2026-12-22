@@ -135,5 +135,5 @@ export {
 
 export { createConcurrencyGate, type ConcurrencySlot } from "./concurrency-gate.ts";
 
-export type { ChildRunEnd, ChildRunPort, OpenRun } from "./child-runs.ts";
+export type { ChildRunAlert, ChildRunEnd, ChildRunPort, OpenRun } from "./child-runs.ts";
 export { untilAborted } from "./until-aborted.ts";

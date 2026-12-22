@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `TEXT_SHAPED_MEDIA_TYPES` (`@appstrate/core/mime`) gains `application/x-sql`.
 - `@appstrate/core/run-status` exports `CANCELLED_BY_USER`: the `error` of a run a member cancelled, which tells it from a child run its parent run cancelled.
 - `TRANSCRIPT_STEP_TYPES` (`@appstrate/core/transcript`) gains `child_run_ended`: runs the run launched with `start_run` ended, and its model was told.
+- `TRANSCRIPT_STEP_TYPES` gains `child_run_alert`: a run the run launched still runs, and its model was told that it is silent or almost out of time (#2775). A `Record` keyed on the step types needs the new key.
 - `@appstrate/core/transcript` exports `RUNS_ENDED_REASON`: the `reason` of the `reprompt` step a chat turn opens on when the platform starts it because runs the conversation launched ended.
 - `@appstrate/core/sidecar-types` exports `SIDECAR_CALLING_RUN_HEADER`, which names the run a request to the sidecar's `/mcp` or `/calls/flush` is made for, by that run's token, when several runs share the sandbox, and `SIDECAR_TOOL_RESULT_MAX_BYTES` (2 MiB), what one tool result weighs at most on the sidecar's `/mcp`.
 - `integrationCallRecordSchema` (`@appstrate/core/sidecar-types`) accepts what a local MCP server's call was, `tool` (`name`, `error`), and the outcome `cancelled`, a call its caller stopped. `observedToolNameSchema` refuses a name holding a NUL character, which Postgres cannot store.

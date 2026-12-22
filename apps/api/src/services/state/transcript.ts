@@ -295,8 +295,8 @@ const LAST_ASSISTANT_TEXT_SCAN = 20;
 
 /**
  * The last text of the run's last turn: what a run that never called `output` last told its
- * reader. A child run's end starts a turn, so what the run said before it (that it waits) is no
- * answer. `null` when that turn carries no text.
+ * reader. What tells it of a child run (its end, an alert) starts a turn, so what the run said
+ * before it (that it waits) is no answer. `null` when that turn carries no text.
  */
 async function readLastAssistantText(scope: OrgScope, runId: string): Promise<string | null> {
   const rows = await db
@@ -313,7 +313,7 @@ async function readLastAssistantText(scope: OrgScope, runId: string): Promise<st
           ),
           and(
             eq(transcriptEntries.kind, "step"),
-            sql`(${transcriptEntries.entry} ->> 'type') = 'child_run_ended'`,
+            sql`(${transcriptEntries.entry} ->> 'type') IN ('child_run_ended', 'child_run_alert')`,
           ),
         ),
       ),

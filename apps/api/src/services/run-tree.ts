@@ -48,6 +48,8 @@ type ApiAccessHoldings = ReadonlyMap<string, ApiAccess>;
 
 /** What a hosted run gives a child, held in memory while its loop runs. */
 export interface HostedRunTreeScope {
+  /** Epoch milliseconds at which the run's loop started. */
+  launchedAt: number;
   /** Epoch milliseconds at which the run's own loop times out. */
   deadlineAt: number;
   /** Its launch's payer, its children's too; the row names one only when their connection serves. */
@@ -75,9 +77,11 @@ export function holdsTool(held: ToolHoldings, integrationId: string, tool: strin
 }
 
 const hostedScopes = new Map<string, HostedRunTreeScope>();
+const hostedListeners = new Map<string, () => void>();
 
 export function holdRunTreeScope(runId: string, scope: HostedRunTreeScope): () => void {
   hostedScopes.set(runId, scope);
+  hostedListeners.get(runId)?.();
   return () => {
     if (hostedScopes.get(runId) === scope) hostedScopes.delete(runId);
   };
@@ -91,6 +95,26 @@ export function hostedRunTreeScope(runId: string): HostedRunTreeScope {
     "run_tree_parent_not_hosted",
     "Only a run the platform executes launches child runs; this run executes elsewhere.",
   );
+}
+
+/**
+ * Calls `listener` once the loop of `runId` runs in this process, now if it does: a child waits for
+ * its slot first. One listener per run, its parent's watch.
+ */
+export function onRunHosted(runId: string, listener: () => void): () => void {
+  hostedListeners.set(runId, listener);
+  if (hostedScopes.has(runId)) listener();
+  return () => hostedListeners.delete(runId);
+}
+
+/** When the loop of `runId` started; `undefined` when this process does not host it. */
+export const hostedSince = (runId: string): number | undefined =>
+  hostedScopes.get(runId)?.launchedAt;
+
+/** The seconds a run has left; `undefined` when this process does not host it. */
+export function hostedSecondsLeft(runId: string): number | undefined {
+  const scope = hostedScopes.get(runId);
+  return scope && secondsLeft(Infinity, scope.deadlineAt);
 }
 
 export function bundleSkills(bundle: Bundle): Set<string> {
@@ -410,6 +434,22 @@ export function childDeadline(parentDeadlineAt: number, now: number = Date.now()
       "This run has no time left to give a child run: it is about to time out, and a child run " +
       `ends ${PARENT_CONCLUSION_MS / 1000} seconds before its parent at the latest.`,
   });
+}
+
+/** A child's timeout is in whole seconds, counted from its start: its deadline is a little off. */
+const DEADLINE_ROUNDING_MS = 2_000;
+
+/**
+ * When a child has a tenth of its own time left. `undefined` when it ends by the deadline its parent
+ * gives any child, of which the parent needs no telling, or when either is not hosted here.
+ */
+export function childDeadlineAlertAt(childId: string, parentId: string): number | undefined {
+  const child = hostedScopes.get(childId);
+  const parent = hostedScopes.get(parentId);
+  if (!child || !parent) return undefined;
+  const given = parent.deadlineAt - PARENT_CONCLUSION_MS;
+  if (child.deadlineAt > given - DEADLINE_ROUNDING_MS) return undefined;
+  return child.deadlineAt - (child.deadlineAt - child.launchedAt) / 10;
 }
 
 export function secondsLeft(

@@ -13,7 +13,8 @@
  *   it from `./files/`. The launch authorised each file against the launcher's access; the run
  *   reads only its copy;
  * - when it can launch runs, `appstrate://run-result/…`: the whole result of a run it launched,
- *   which the model received cut; and `appfile://…`: a text file one of its descendants published.
+ *   which the model received cut, or where that run stands until it ends; and `appfile://…`: a
+ *   text file one of its descendants published.
  *
  * Nothing here touches the host's file system.
  */
@@ -46,8 +47,9 @@ interface RunResources {
   /** The input files it reads by URI: `plan.files` without a sandbox, none with one. */
   files: readonly FileReference[];
   /**
-   * The whole result of a run it launched, by run id, throwing why there is none to read; null for
-   * a run it did not launch. Absent for a run that can launch none.
+   * The whole result of a run it launched, by run id, or where that run stands while it runs,
+   * throwing why there is neither to read; null for a run it did not launch. Absent for a run that
+   * can launch none.
    */
   readChildResult?: (runId: string) => Promise<string | null>;
   /**
@@ -59,7 +61,7 @@ interface RunResources {
 
 const RUN_RESULT_URI_PREFIX = "appstrate://run-result/";
 
-/** Where a run reads the whole result of a run it launched. */
+/** Where a run reads the whole result of a run it launched, and until it ends where it stands. */
 export const runResultUri = (runId: string) => `${RUN_RESULT_URI_PREFIX}${runId}`;
 
 const RUN_INPUT_URI_PREFIX = "appstrate://run-input/";
@@ -110,7 +112,10 @@ export function describeRunResources(resources: RunResources): string {
       ? ["a file the run was launched with (`appstrate://run-input/…`)"]
       : []),
     ...(resources.readChildResult
-      ? ["a child run's result you received cut, in whole (`appstrate://run-result/…`)"]
+      ? [
+          "a child run's result you received cut, in whole, or where that child stands while it " +
+            "runs (`appstrate://run-result/…`)",
+        ]
       : []),
     ...(resources.readChildFile
       ? ["a text file published by a child run, or by a run launched below it (`appfile://…`)"]

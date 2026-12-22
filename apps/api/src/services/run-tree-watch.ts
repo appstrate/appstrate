@@ -9,6 +9,9 @@
  * `cancel_run` call, or never launched. An end is observed as a waiting `start_run` call observes
  * one, with `waitForRunTerminal`. Deeper descendants are read from the tree's rows, wherever they
  * run.
+ *
+ * A followed child is alerted about at most once while it runs: when it has gone silent, or when
+ * its own time is nearly over. One timer per watch, armed for the next moment either can be true.
  */
 
 import { inArray } from "drizzle-orm";
@@ -20,6 +23,7 @@ import { getErrorMessage } from "@appstrate/core/errors";
 import { withLaunchWarnings } from "@appstrate/core/start-run-client";
 import {
   untilAborted,
+  type ChildRunAlert,
   type ChildRunEnd,
   type ChildRunPort,
   type OpenRun,
@@ -28,7 +32,8 @@ import type { ResolutionFieldError } from "../lib/errors.ts";
 import { logger } from "../lib/logger.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import { waitForRunTerminal } from "./run-wait.ts";
-import { descendantIds } from "./run-tree.ts";
+import { childDeadlineAlertAt, descendantIds, hostedSince, onRunHosted } from "./run-tree.ts";
+import { readChildProgress } from "./run-progress.ts";
 import { readChildRun } from "./run-tree-tools.ts";
 import type { RunSeat } from "./run-loop/run-gate.ts";
 
@@ -38,6 +43,13 @@ const WAIT_BOUND_MS = 2 ** 31 - 1;
 /** A failed read is tried again for some 15 s, then its failure is told. */
 const READ_MAX_ATTEMPTS = 6;
 const READ_BACKOFF = { baseMs: 500, capMs: 8_000 };
+
+/**
+ * How long a running child may record nothing before its parent is alerted. A transcript grows only
+ * once a message or a tool result is complete, so one long answer or one long command is a silence
+ * too: a shorter limit would have the parent judge sound work, and it is alerted only once.
+ */
+const SILENCE_MS = 5 * 60_000;
 
 export interface ChildLaunch {
   launched(runId: string, warnings: ResolutionFieldError[]): void;
@@ -62,6 +74,10 @@ interface Child {
   /** What its launch warned of; absent on a child found by its row, its launch having failed. */
   warnings?: ResolutionFieldError[];
   end?: ChildRunEnd;
+  /** When to look next whether it needs an alert; absent while it waits for its slot. */
+  lookAt?: number;
+  /** Its one alert, `told` once the model received it. */
+  alert?: { news: ChildRunAlert; told: boolean };
 }
 
 interface TreeMember {
@@ -72,15 +88,24 @@ interface TreeMember {
 }
 
 interface WatchOptions {
-  /** Injection seams for tests: a database read, and the wait between two attempts. */
+  /**
+   * Injection seams for tests: a database read, the wait between two attempts, and the timer that
+   * calls `ring` once in `ms`, unless what it returns is called first.
+   */
   read?: <T>(query: () => Promise<T>) => Promise<T>;
   sleep?: (ms: number) => Promise<void>;
+  alarm?: (ms: number, ring: () => void) => () => void;
 }
+
+const systemAlarm: NonNullable<WatchOptions["alarm"]> = (ms, ring) => {
+  const timer = setTimeout(ring, ms);
+  return () => clearTimeout(timer);
+};
 
 export function watchRunTree(
   run: { id: string } & SpaceScope,
   seat: Pick<RunSeat, "whileWaiting">,
-  { read = (query) => query(), sleep = Bun.sleep }: WatchOptions = {},
+  { read = (query) => query(), sleep = Bun.sleep, alarm = systemAlarm }: WatchOptions = {},
 ): RunTreeWatch {
   const scope: SpaceScope = { orgId: run.orgId, spaceId: run.spaceId };
   const closing = new AbortController();
@@ -100,7 +125,7 @@ export function watchRunTree(
     nextChange = Promise.withResolvers<void>();
   };
 
-  const endReady = (): void => {
+  const newsReady = (): void => {
     for (const listener of [...listeners]) listener();
     changed();
   };
@@ -129,8 +154,82 @@ export function watchRunTree(
     }
   };
 
+  let disarm = (): void => {};
+  const arm = (): void => {
+    disarm();
+    const next = Math.min(...[...children].map(({ lookAt }) => lookAt ?? Infinity));
+    if (closing.signal.aborted || next === Infinity) return;
+    disarm = alarm(Math.min(Math.max(next - Date.now(), 0), WAIT_BOUND_MS), () => {
+      const due = [...children].filter(
+        ({ lookAt }) => lookAt !== undefined && lookAt <= Date.now(),
+      );
+      for (const child of due) {
+        child.lookAt = undefined;
+        void look(child, child.runId!);
+      }
+      arm();
+    });
+  };
+
+  /** Alerts about a followed child that needs it, or says when to look again. */
+  const look = async (child: Child, runId: string): Promise<void> => {
+    const deadlineAlertAt = childDeadlineAlertAt(runId, run.id) ?? Infinity;
+    const nextLook = await retried(() => readChildProgress(scope, runId))
+      .then((progress) => {
+        // Its end, its cancel or the watch's close came first: there is nothing to say of it.
+        if (closing.signal.aborted || child.end || !children.has(child)) return undefined;
+        const now = Date.now();
+        const [self, ...below] = progress?.runs ?? [];
+        // Its end is on its way, or its start.
+        if (self?.status !== "running") return now + SILENCE_MS;
+        const living = below.filter(({ status }) => ACTIVE_RUN_STATUSES.has(status));
+        // The end of a run it waited for counts: it is told of it a moment later.
+        const quietSince = Math.max(
+          hostedSince(runId) ?? now,
+          ...[self.last_activity_at, ...below.map((ended) => ended.completed_at)].map((at) =>
+            at ? Date.parse(at) : 0,
+          ),
+        );
+        const late = now >= deadlineAlertAt;
+        // A run that waits for its own children records nothing: they are its own to watch.
+        if (!late && living.length > 0) return Math.min(now + SILENCE_MS, deadlineAlertAt);
+        if (!late && now < quietSince + SILENCE_MS) {
+          return Math.min(quietSince + SILENCE_MS, deadlineAlertAt);
+        }
+        const news: ChildRunAlert = {
+          runId,
+          packageId: self.packageId,
+          name: self.agent_name,
+          status: self.status,
+          reason: late ? "deadline" : "silent",
+          seconds: late ? (self.remaining_seconds ?? 0) : (now - quietSince) / 1000,
+          progress: [self, ...living],
+        };
+        child.alert = { news, told: false };
+        newsReady();
+        return undefined;
+      })
+      .catch((err) => {
+        logger.warn("run tree: reading where a child run stands failed", {
+          runId,
+          parentRunId: run.id,
+          error: getErrorMessage(err),
+        });
+        return Date.now() + SILENCE_MS;
+      });
+    child.lookAt = nextLook;
+    arm();
+  };
+
   const follow = async (child: Child, runId: string): Promise<void> => {
     known.add(runId);
+    const unhook = onRunHosted(runId, () => {
+      child.lookAt = Math.min(
+        (hostedSince(runId) ?? Date.now()) + SILENCE_MS,
+        childDeadlineAlertAt(runId, run.id) ?? Infinity,
+      );
+      arm();
+    });
     const end = await readEnd(runId).catch((err): ChildRunEnd => {
       const error = `The run ended, but its result could not be read: ${getErrorMessage(err)}`;
       logger.warn("run tree: reading a child run's end failed", {
@@ -141,10 +240,12 @@ export function watchRunTree(
       const payload = { id: runId, done: true, error };
       return { runId, packageId: null, name: null, status: null, payload };
     });
+    unhook();
+    child.lookAt = undefined;
     if (!end || closing.signal.aborted) return;
     const { warnings } = child;
     child.end = warnings ? { ...end, payload: withLaunchWarnings(end.payload, { warnings }) } : end;
-    endReady();
+    newsReady();
   };
 
   const descendants = async (): Promise<TreeMember[]> => {
@@ -189,10 +290,15 @@ export function watchRunTree(
     };
   };
 
-  const ends = (): ChildRunEnd[] => {
-    const cancelling = new Set([...cancels].map(({ runId }) => runId));
-    return [...children].flatMap(({ end }) => (end && !cancelling.has(end.runId) ? [end] : []));
+  /** The children whose cancel is not under way: that one's return tells what became of it. */
+  const tellable = (): Child[] => {
+    const cancelling = new Set<string | null>([...cancels].map(({ runId }) => runId));
+    return [...children].filter(({ runId }) => !cancelling.has(runId));
   };
+  const ends = (): ChildRunEnd[] => tellable().flatMap(({ end }) => (end ? [end] : []));
+  const alerts = (): ChildRunAlert[] =>
+    tellable().flatMap(({ end, alert }) => (alert && !alert.told && !end ? [alert.news] : []));
+  const hasNews = (): boolean => ends().length > 0 || alerts().length > 0;
 
   /** Resolves on `change`, when `signal` aborts, or when one of `others` ends. */
   const untilChange = async (
@@ -210,7 +316,7 @@ export function watchRunTree(
   };
 
   return {
-    onEnd(listener) {
+    onNews(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
@@ -220,25 +326,28 @@ export function watchRunTree(
         if (child.end && delivered.includes(child.end)) children.delete(child);
       }
     },
+    alerts,
+    alerted(delivered) {
+      for (const { alert } of children) if (alert?.news === delivered) alert.told = true;
+    },
     open: async () => (await readOpen()).open,
     async next(signal) {
       const stop = AbortSignal.any([signal, closing.signal]);
       if (stop.aborted) return null;
-      if (ends().length === 0) {
+      if (!hasNews()) {
         if ((await readOpen()).open.length === 0) return null;
         // One wait for the whole batch of changes: the run's slot serves the others until an end
-        // is ready or nothing is left to wait for.
+        // or an alert is ready, or nothing is left to wait for.
         await seat.whileWaiting(async () => {
           while (!stop.aborted) {
             const change = nextChange.promise;
             const { open, others } = await readOpen();
-            if (ends().length > 0 || open.length === 0) return;
+            if (hasNews() || open.length === 0) return;
             await untilChange(change, stop, others);
           }
         }, stop);
       }
-      const ready = ends();
-      return stop.aborted || ready.length === 0 ? null : ready;
+      return stop.aborted || !hasNews() ? null : ends();
     },
     launch() {
       launchedAny = true;
@@ -269,13 +378,14 @@ export function watchRunTree(
           known.add(runId);
           for (const child of children) if (child.runId === runId) children.delete(child);
         }
-        // An end held back meanwhile is told, unless this cancel caused it.
-        endReady();
+        // An end or an alert held back meanwhile is told, unless this cancel closed the run.
+        newsReady();
       }
       return closed;
     },
     close() {
       closing.abort();
+      disarm();
       listeners.clear();
     },
   };

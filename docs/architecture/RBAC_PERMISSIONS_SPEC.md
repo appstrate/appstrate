@@ -809,6 +809,8 @@ The three predicates stay in their modules (`callerMayOffer`, `accessChangeRefus
 
 A run's transcript is the run's record, and it follows the run's read rule: `runs:read` serves the runs the caller launched, `runs:read-all` the space's (`GET /api/runs/{id}/transcript`, `GET /api/realtime/transcript?runId=`, and the MCP follow, which all ask `runTranscriptWithheld`, `services/state/transcript.ts`, for what to leave out).
 
+`GET /api/runs/{id}/progress` quotes a transcript's `log` lines and names the tool being called, for the run and the runs below it. It follows the same read rule, asked of each run listed, and withholds nothing more: it carries no message.
+
 Two messages of it carry the agent's definition, and are served on top of that rule only to a reader of the agent's content:
 
 - `system` is the platform's instructions (identity, environment, communication contract, the skills and integrations catalogs, deliverables, output format and schema);

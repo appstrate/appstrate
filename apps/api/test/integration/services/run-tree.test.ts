@@ -21,6 +21,7 @@ import {
   runs,
   spacePackages,
   storageDeletionJobs,
+  transcriptEntries,
 } from "@appstrate/db/schema";
 import type { TerminalRunStatus } from "@appstrate/core/run-status";
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
@@ -159,6 +160,22 @@ describe("run trees", () => {
   const watches = new Map<string, RunTreeWatch>();
   const seatWaits = new Map<string, number>();
 
+  /** What a loop holds of its run, no child launched. */
+  const hostedScope = (scope: Partial<HostedRunTreeScope>): HostedRunTreeScope => ({
+    launchedAt: Date.now(),
+    deadlineAt: Date.now() + 600_000,
+    payerUserId: null,
+    skills: new Set(),
+    agentSkills: new Map(),
+    tools: new Map(),
+    apiAccess: new Map(),
+    configuration: {},
+    seat: { whileWaiting: (work) => work() },
+    children: {} as HostedRunTreeScope["children"],
+    launchChild: launchChildRun,
+    ...scope,
+  });
+
   /** A seeded run hosted as its loop would host it. */
   async function hostedParent(
     overrides: RunOverrides = {},
@@ -178,21 +195,8 @@ describe("run trees", () => {
       options,
     );
     watches.set(parent.id, children);
-    releases.push(
-      holdRunTreeScope(parent.id, {
-        deadlineAt: Date.now() + 600_000,
-        payerUserId: null,
-        skills: new Set(),
-        agentSkills: new Map(),
-        tools: new Map(),
-        apiAccess: new Map(),
-        configuration: {},
-        seat,
-        children,
-        launchChild: launchChildRun,
-        ...scope,
-      }),
-      () => children.close(),
+    releases.push(holdRunTreeScope(parent.id, hostedScope({ seat, children, ...scope })), () =>
+      children.close(),
     );
     return parent;
   }
@@ -822,7 +826,7 @@ describe("run trees", () => {
         agentName: "Count the invoices",
       });
       let heard = 0;
-      watch.onEnd(() => (heard += 1));
+      watch.onNews(() => (heard += 1));
       follow(watch, child.id);
       const fileId = await seedOutputFile(child.id);
       await db
@@ -929,7 +933,7 @@ describe("run trees", () => {
       const watch = watches.get(parent.id)!;
       const child = await seedLivingRun({ originRunId: parent.id, rootRunId: parent.id });
       follow(watch, child.id);
-      const heard = new Promise<void>((resolve) => watch.onEnd(resolve));
+      const heard = new Promise<void>((resolve) => watch.onNews(resolve));
       down = true;
       await endRun(child.id);
       await heard;
@@ -1107,6 +1111,216 @@ describe("run trees", () => {
     });
   });
 
+  describe("the alerts a parent is told", () => {
+    const minutes = (count: number) => count * 60_000;
+    const settled = () => Bun.sleep(150);
+
+    /** A parent, its watch, and the timer the watch armed last. */
+    async function watchedParent(options: Parameters<typeof watchRunTree>[2] = {}) {
+      const timer: { armed: { ms: number; ring: () => void } | null } = { armed: null };
+      const alarm = (ms: number, ring: () => void) => {
+        const armed = { ms, ring };
+        timer.armed = armed;
+        return () => {
+          if (timer.armed === armed) timer.armed = null;
+        };
+      };
+      const parent = await hostedParent({}, {}, { alarm, ...options });
+      const watch = watches.get(parent.id)!;
+      let heard = 0;
+      watch.onNews(() => (heard += 1));
+      const ring = async () => {
+        const { armed } = timer;
+        timer.armed = null;
+        armed!.ring();
+        await settled();
+      };
+      return { parent, watch, timer, ring, heard: () => heard };
+    }
+
+    /** A living child of `parentId`, whose loop started `age` ms ago with `left` ms to run. */
+    async function hostedChild(parentId: string, { age = 0, left = minutes(9.8) } = {}) {
+      const child = await seedLivingRun({
+        originRunId: parentId,
+        rootRunId: parentId,
+        agentName: "Audit billing",
+      });
+      const now = Date.now();
+      const host = () =>
+        releases.push(
+          holdRunTreeScope(
+            child.id,
+            hostedScope({ launchedAt: now - age, deadlineAt: now + left }),
+          ),
+        );
+      return { child, host };
+    }
+
+    async function recordAt(runId: string, at: number) {
+      const id = await appendTranscriptEntry(
+        { orgId: ctx.orgId },
+        { runId },
+        transcriptStep("log", "info", { message: "Reading the invoices." }),
+      );
+      await db
+        .update(transcriptEntries)
+        .set({ createdAt: new Date(at) })
+        .where(eq(transcriptEntries.id, id));
+    }
+
+    it("alerts once about a child silent for five minutes, which stays open", async () => {
+      const { parent, watch, timer, ring, heard } = await watchedParent();
+      const { child, host } = await hostedChild(parent.id, { age: minutes(7) });
+      await recordAt(child.id, Date.now() - minutes(6));
+      host();
+      follow(watch, child.id);
+      expect(timer.armed!.ms).toBe(0);
+      const next = watch.next(new AbortController().signal);
+      await ring();
+      expect(await next).toEqual([]);
+      expect(heard()).toBe(1);
+      const [alert, ...more] = watch.alerts();
+      expect(more).toEqual([]);
+      expect(alert).toMatchObject({
+        runId: child.id,
+        name: "Audit billing",
+        packageId: agentId,
+        status: "running",
+        reason: "silent",
+        progress: [{ id: child.id, log: [{ message: "Reading the invoices." }] }],
+      });
+      expect(alert!.seconds).toBeWithin(360, 380);
+      expect(alert!.progress[0]).toHaveProperty("remaining_seconds");
+
+      watch.alerted(alert!);
+      expect(watch.alerts()).toEqual([]);
+      // Never looked at again, and its end is told as any other.
+      expect(timer.armed).toBeNull();
+      const end = watch.next(new AbortController().signal);
+      await endRun(child.id);
+      expect((await end)?.map(({ runId }) => runId)).toEqual([child.id]);
+    });
+
+    it("counts the silence from the last entry, or from the start of the loop", async () => {
+      const { parent, watch, timer, ring } = await watchedParent();
+      const { child, host } = await hostedChild(parent.id, { age: minutes(5) });
+      await recordAt(child.id, Date.now() - minutes(2));
+      host();
+      follow(watch, child.id);
+      await ring();
+      expect(watch.alerts()).toEqual([]);
+      expect(timer.armed!.ms).toBeWithin(minutes(2.9), minutes(3) + 1);
+    });
+
+    it("looks at no child before its loop starts", async () => {
+      const { parent, watch, timer } = await watchedParent();
+      const { child, host } = await hostedChild(parent.id);
+      follow(watch, child.id);
+      expect(timer.armed).toBeNull();
+      host();
+      expect(timer.armed!.ms).toBeWithin(minutes(4.9), minutes(5) + 1);
+    });
+
+    it("does not take for silence the wait of a child for its own children", async () => {
+      const { parent, watch, timer, ring } = await watchedParent();
+      const { child, host } = await hostedChild(parent.id, { age: minutes(6) });
+      await seedLivingRun({ originRunId: child.id, rootRunId: parent.id });
+      host();
+      follow(watch, child.id);
+      await ring();
+      expect(watch.alerts()).toEqual([]);
+      expect(timer.armed!.ms).toBeWithin(minutes(4.9), minutes(5) + 1);
+    });
+
+    it("counts the silence from the end of the last run the child waited for", async () => {
+      const { parent, watch, timer, ring } = await watchedParent();
+      const { child, host } = await hostedChild(parent.id, { age: minutes(8) });
+      await seedLivingRun({
+        originRunId: child.id,
+        rootRunId: parent.id,
+        status: "success",
+        completedAt: new Date(Date.now() - minutes(1)),
+      });
+      host();
+      follow(watch, child.id);
+      await ring();
+      expect(watch.alerts()).toEqual([]);
+      expect(timer.armed!.ms).toBeWithin(minutes(3.9), minutes(4) + 1);
+    });
+
+    it("alerts when a tenth of the child's own time is left, unless its parent's bounds it", async () => {
+      const { parent, watch, timer, ring } = await watchedParent();
+      const bounded = await hostedChild(parent.id, { left: 589_000 });
+      bounded.host();
+      follow(watch, bounded.child.id);
+      expect(timer.armed!.ms).toBeWithin(minutes(4.9), minutes(5) + 1);
+
+      const own = await hostedChild(parent.id, { left: 100_000 });
+      own.host();
+      follow(watch, own.child.id);
+      expect(timer.armed!.ms).toBeWithin(89_000, 90_001);
+
+      const late = await hostedChild(parent.id, { age: 95_000, left: 5_000 });
+      await recordAt(late.child.id, Date.now());
+      late.host();
+      follow(watch, late.child.id);
+      await ring();
+      expect(watch.alerts()).toMatchObject([{ runId: late.child.id, reason: "deadline" }]);
+      expect(watch.alerts()[0]!.seconds).toBeWithin(3, 6);
+    });
+
+    it("alerts of no child that ended, was cancelled, or whose watch closed meanwhile", async () => {
+      for (const over of ["ended", "cancelled", "closed"] as const) {
+        const { watch, parent, timer, heard } = await watchedParent();
+        const { child, host } = await hostedChild(parent.id, { age: minutes(6) });
+        host();
+        follow(watch, child.id);
+        timer.armed!.ring();
+        if (over === "ended") await endRun(child.id);
+        if (over === "cancelled") {
+          await watch.cancel(child.id, async () => {
+            await settled();
+            // Under way: nothing is said of the run until it is known what became of it.
+            expect(watch.alerts()).toEqual([]);
+            return true;
+          });
+        }
+        if (over === "closed") watch.close();
+        await settled();
+        expect({ over, alerts: watch.alerts() }).toEqual({ over, alerts: [] });
+        if (over === "closed") expect([heard(), timer.armed]).toEqual([0, null]);
+      }
+    });
+
+    it("an alert not told yet leaves with the end of its run", async () => {
+      const { parent, watch, ring } = await watchedParent();
+      const { child, host } = await hostedChild(parent.id, { age: minutes(6) });
+      host();
+      follow(watch, child.id);
+      await ring();
+      expect(watch.alerts()).toHaveLength(1);
+      await endRun(child.id);
+      await waitUntil("the end", async () => watch.ends().length === 1);
+      expect(watch.alerts()).toEqual([]);
+    });
+
+    it("a failed look is no alert and no end: the child is looked at again", async () => {
+      let down = false;
+      const { parent, watch, timer, ring } = await watchedParent({
+        read: (query) => (down ? Promise.reject(new Error("connection refused")) : query()),
+        sleep: async () => {},
+      });
+      const { child, host } = await hostedChild(parent.id, { age: minutes(6) });
+      host();
+      follow(watch, child.id);
+      down = true;
+      await ring();
+      expect([watch.alerts(), watch.ends()]).toEqual([[], []]);
+      expect(timer.armed!.ms).toBeWithin(minutes(4.9), minutes(5) + 1);
+      down = false;
+    });
+  });
+
   describe("cancel_run", () => {
     function cancel(callerId: string, runId: string) {
       return cancelDescendantRun(
@@ -1150,7 +1364,7 @@ describe("run trees", () => {
       const watch = watches.get(parent.id)!;
       const child = await seedLivingRun({ originRunId: parent.id, rootRunId: parent.id });
       const heard: string[] = [];
-      watch.onEnd(() => heard.push(...watch.ends().map((end) => end.runId)));
+      watch.onNews(() => heard.push(...watch.ends().map((end) => end.runId)));
       follow(watch, child.id);
       return { parent, watch, child, heard };
     }
@@ -1300,6 +1514,7 @@ describe("run trees", () => {
         wait: false,
       });
       expect(result.isError).toBeUndefined();
+      const { message } = result.structuredContent;
       expect(result.structuredContent).toMatchObject({
         status: "pending",
         done: false,
@@ -1307,6 +1522,9 @@ describe("run trees", () => {
       });
       const child = await rowOf(result.structuredContent.id as string);
       expect(child).toMatchObject({ originRunId: parent.id, originToolCallId: "call_tool" });
+      expect(message).toContain(
+        `\`read_resource\` with the uri \`appstrate://run-result/${child.id}\``,
+      );
     });
 
     it("tells the parent when a child launched without waiting ends", async () => {
@@ -1482,7 +1700,7 @@ describe("run trees", () => {
       await call.catch(() => {});
       const [child] = await watch.open();
       expect(child?.runId).toStartWith("run_");
-      const heard = new Promise<void>((resolve) => watch.onEnd(resolve));
+      const heard = new Promise<void>((resolve) => watch.onNews(resolve));
       await synthesiseFinalize(child!.runId!, { status: "cancelled" });
       await heard;
       expect(watch.ends().map((end) => end.runId)).toEqual([child!.runId!]);
@@ -1575,6 +1793,13 @@ describe("run trees", () => {
       expect(await childRunResult(ctx.orgId, { id: talking.id, result: null })).toEqual({
         message: "All done.",
       });
+      // An alert starts one too.
+      await appendTranscriptEntry(
+        { orgId: ctx.orgId },
+        { runId: talking.id },
+        transcriptStep("child_run_alert", "warn", { message: "silent", reason: "silent", run: {} }),
+      );
+      expect(await childRunResult(ctx.orgId, { id: talking.id, result: null })).toBeUndefined();
 
       const silent = await seedLivingRun({ status: "failed" });
       expect(await childRunResult(ctx.orgId, { id: silent.id, result: null })).toBeUndefined();
@@ -1604,6 +1829,44 @@ describe("run trees", () => {
     expect(await readChildResultText(ctx.orgId, parent.id, "run_unknown")).toBeNull();
   });
 
+  it("a living child's address says where it stands, marked as no result", async () => {
+    const parent = await seedLivingRun();
+    const tree = { rootRunId: parent.id };
+    const child = await seedLivingRun({ originRunId: parent.id, ...tree, agentName: "Audit" });
+    const grandchild = await seedLivingRun({ originRunId: child.id, ...tree });
+    await appendTranscriptEntry(
+      { orgId: ctx.orgId },
+      { runId: child.id },
+      transcriptStep("log", "info", { message: "Two services read out of five." }),
+    );
+    releases.push(holdRunTreeScope(child.id, hostedScope({ deadlineAt: Date.now() + 120_500 })));
+    const text = (await readChildResultText(ctx.orgId, parent.id, child.id))!;
+    const standing = JSON.parse(text);
+    expect(standing).toMatchObject({
+      id: child.id,
+      status: "running",
+      done: false,
+      runs: [
+        {
+          id: child.id,
+          agent_name: "Audit",
+          log: [{ level: "info", message: "Two services read out of five." }],
+        },
+        { id: grandchild.id, origin_run_id: child.id },
+      ],
+      omitted_runs: 0,
+    });
+    expect(standing.message).toContain("a message brings it to you when it ends");
+    expect(standing.message).toContain("does not make it come sooner");
+    // Known for the run this process hosts, and said of no other.
+    expect(standing.runs[0].remaining_seconds).toBeWithin(115, 121);
+    expect(standing.runs[1]).not.toHaveProperty("remaining_seconds");
+
+    await endRun(child.id, { result: { output: { n: 1 } } });
+    const result = JSON.parse((await readChildResultText(ctx.orgId, parent.id, child.id))!);
+    expect(result).toEqual({ output: { n: 1 } });
+  });
+
   it("a descendant with no result to give says why, and what to do instead", async () => {
     const parent = await seedLivingRun();
     const tree = { rootRunId: parent.id };
@@ -1615,10 +1878,6 @@ describe("run trees", () => {
         () => "",
         (err: Error) => err.message,
       );
-    const living = await answer(child.id);
-    expect(living).toContain("is still running");
-    expect(living).toContain("End your turn with one short sentence and no tool call");
-    expect(living).toContain("a message brings you its result");
     expect(await answer(grandchild.id)).toContain("launched by one of your child runs");
     expect(await answer(silent.id)).toContain("ended `failed` and delivered no result");
   });
@@ -1857,6 +2116,7 @@ describe("an inline child's `api_call` limit", () => {
       { integrationId: CRM, toolAllowlist: ["api_call"], apiCalls: [apiCall] },
     ] as unknown as IntegrationSpawnSpec[];
     release = holdRunTreeScope(parentId, {
+      launchedAt: Date.now(),
       deadlineAt: Date.now() + 600_000,
       payerUserId: null,
       skills: new Set(),

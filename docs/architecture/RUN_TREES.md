@@ -187,8 +187,9 @@ read the same way at the `appfile://` URI its result lists (`readChildFile`, `ru
 Descent authorises it, with no `files:read` asked; any other file is "not found", an input of the
 child included. A file that is not text, or over 16 MiB, is refused in words that say which run can
 open it. With `wait: false` the call returns the launch (`id`, `packageId`,
-`status`, `done: false`) and a `message` saying how to wait. Read while the child runs, that URI
-answers that its end will be told (`readChildResultText`). The prompt tells a child with no `output`
+`status`, `done: false`) and a `message` saying how to wait and that this URI says where the child
+stands. Read while the child runs, it answers that (`done: false`, see [Progress](#progress)), never
+an error (`readChildResultText`). The prompt tells a child with no `output`
 tool that its last message is its result, as it tells a run a conversation launched (`launchedBy`),
 and a run that launches runs how it waits (`renderEnding`,
 `@appstrate/afps-runtime` `platform-prompt.ts`). Every text that tells a run to wait names what to
@@ -197,6 +198,30 @@ with nothing to write calls a tool instead.
 
 A launched run receives nothing more: `start_run`'s description, the chat's prompt and its wake-up
 message say to launch a run that needs another's result only after that result has come.
+
+## Progress
+
+`readRunProgress` (`services/run-progress.ts`) says where a run and the runs below it stand: a flat
+list, the run first, then its descendants in launch order. Each carries its status, its times, its
+last five `log` lines cut to 300 characters, when its transcript last grew, and the tool a living run
+is calling (the first call of its last assistant message with no response). At most
+`RUN_PROGRESS_MAX_RUNS` runs are listed, more than a tree may have alive: every living one, then the
+last to have ended; `omitted_runs` counts the rest. Three queries, whatever the size of the tree: the
+rows, the lines, the activity, the last two as one probe per run of the `(run_id, id)` index.
+
+`last_heartbeat_at` is not in it: the pump beats for as long as the process hosts the loop, so it says
+nothing of the agent. Nor is any message text, tool argument or tool response, so there is nothing for
+`runTranscriptWithheld` to take out.
+
+- **`GET /api/runs/{id}/progress`** (`getRunProgress`) follows the read rule of `GET /api/runs/{id}`,
+  passed to the query and asked of every run listed: a descendant the caller may not read is neither
+  listed nor counted. It has no `/api/orgs/{orgId}` twin, as the transcript has none: the chat names
+  the run's space in its call.
+- **The parent** reads it at the child's `appstrate://run-result/<run id>` address
+  (`readChildProgress`), authorised by descent, with each run's `remaining_seconds`. That one comes
+  from the scope the process holds (`HostedRunTreeScope.deadlineAt`): no row stores a run's deadline,
+  so the route does not serve it.
+- **The alert** below carries the same entries.
 
 ## Notices and the waiting parent
 
@@ -235,6 +260,19 @@ The runner gets the children through a port (`ChildRunPort`, `@appstrate/runner-
   open, or, when none is, to finish the task now. The ends of the notices queued before it count as
   told: Pi delivers them first, and what it does not deliver is taken back with this one. A result
   and an `error` are each bounded at `RUN_RESULT_INLINE_MAX_BYTES`.
+- **Alerts.** A followed child still running is alerted about at most once, for the first of two
+  reasons. `silent`: it is `running`, no run below it is alive, and nothing was recorded in its
+  transcript for `SILENCE_MS`, counted from the start of its loop or the end of the last run it
+  waited for when that is later.
+  `deadline`: less than a tenth of its own time is left, and it ends before the deadline its parent
+  gives any child (`childDeadlineAlertAt`): the parent knows its own. One timer per watch, armed for
+  the next moment either can be true; a child waiting for its slot arms none (`onRunHosted`). A look
+  that cannot be read is logged and taken again after `SILENCE_MS`, and is never an end.
+- **Telling an alert.** It takes the path of an end, steered live or in a wake-up turn, and is
+  recorded as a `child_run_alert` step (level `warn`: `message`, `reason`, `run`). It closes nothing:
+  the child stays open and its end is told as any other. It is held back while the child's cancel is
+  under way, and leaves with the child's end, taken back from Pi's queue if it was still there. A
+  child a waiting `start_run` call will return is not alerted about: the parent is inside that call.
 - **`output`** is refused while a run is open, naming them (`outputRefusal`). Such a refusal does
   not count toward the tool's refusal limit; as many of them in a row, with no other call succeeding
   and no end told in between, fail the run.
@@ -243,13 +281,14 @@ The runner gets the children through a port (`ChildRunPort`, `@appstrate/runner-
   A deadline warning is steered into any streaming turn, a wake-up turn included; past the first
   one's mark, each wake-up notice states the time left.
 - **Final answer.** Without `output`, a run's answer is the last text after the last
-  `child_run_ended` step (`readFinalMessage`): what it said before waiting is not one.
+  `child_run_ended` or `child_run_alert` step (`readFinalMessage`): what it said before waiting is
+  not one.
 
 ## Run gate seat
 
 A waiting parent gives its run-gate slot back (`RunSeat.whileWaiting`,
 `services/run-loop/run-gate.ts`): inside a waiting `start_run` call, and settled between turns until
-an end is ready or nothing is left to wait for. When the last of its concurrent waits ends it takes
+an end or an alert is ready, or nothing is left to wait for. When the last of its concurrent waits ends it takes
 a slot back through `RunGate.reacquire`, a priority acquire of the same gate
 (`createConcurrencyGate`'s `priority`), queued ahead of every run not yet started, before its next
 model request. The loops reading a model stream never exceed `RUN_LOOP_MAX_CONCURRENCY`, and a gate
