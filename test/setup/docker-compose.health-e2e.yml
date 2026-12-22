@@ -1,4 +1,15 @@
+# How soon Compose sees a dependency ready; the production 10 s only suits a
+# long-lived deployment.
+x-fast-probe: &fast-probe
+  healthcheck:
+    interval: 1s
+    retries: 60
+
 services:
+  appstrate-postgres: *fast-probe
+  appstrate-redis: *fast-probe
+  appstrate-minio: *fast-probe
+
   # Reuse the platform image as a local, already-present stand-in for the two
   # images the Docker backend verifies at boot. These one-shot services
   # inherit `entrypoint: ["true"]` from the production compose file.
@@ -10,6 +21,11 @@ services:
 
   appstrate:
     image: "${HEALTH_E2E_IMAGE:-appstrate-health-e2e:local}"
+    # The interval alone: the test, the start period and the retries stay the
+    # image's own, which is what this e2e is about (the script asserts the
+    # image's interval separately).
+    healthcheck:
+      interval: 3s
     # Replaces the checkout's own `.env`, which CI does not have and which must
     # not reach this container locally.
     env_file: !override
