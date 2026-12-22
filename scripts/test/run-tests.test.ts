@@ -9,7 +9,7 @@
 
 import { describe, it, expect } from "bun:test";
 import { join } from "node:path";
-import { collectFiles, deal, parseArgs } from "../run-tests.ts";
+import { collectFiles, deal, markerOf, parseArgs } from "../run-tests.ts";
 
 const REPO_ROOT = join(import.meta.dir, "..", "..");
 
@@ -27,6 +27,13 @@ describe("deal", () => {
     expect(deal([...files].reverse(), 3, weight)).toEqual(deal(files, 3, weight));
   });
 
+  it("keeps the files dealt together in one bin", () => {
+    const together = new Set(["f03.test.ts", "f17.test.ts", "f31.test.ts"]);
+    const bins = deal(files, 6, weight, together);
+    expect(bins.flat().sort()).toEqual([...files].sort());
+    expect(bins.filter((bin) => bin.some((file) => together.has(file)))).toHaveLength(1);
+  });
+
   it("balances the load within the heaviest single file", () => {
     const loads = deal(files, 4, weight).map((bin) => bin.reduce((sum, f) => sum + weight(f), 0));
     expect(Math.max(...loads) - Math.min(...loads)).toBeLessThanOrEqual(7);
@@ -40,13 +47,13 @@ describe("deal", () => {
  */
 const RUN_ELSEWHERE = ["apps/cli/", "scripts/test/lint.test.ts"];
 
-/** The `run-tests.ts` arguments a `test.yml` job passes, partition set to 1. */
+/** The arguments of the `run-tests.ts` call that runs a `test.yml` job's slice, partition set to 1. */
 async function workflowArgs(job: string): Promise<string[]> {
   const workflow = Bun.YAML.parse(
     await Bun.file(join(REPO_ROOT, ".github/workflows/test.yml")).text(),
   ) as { jobs: Record<string, { steps: { run?: string }[] }> };
   const runs = workflow.jobs[job]!.steps.map((step) => step.run ?? "");
-  const invocations = runs.filter((run) => run.includes("scripts/run-tests.ts"));
+  const invocations = runs.filter((run) => /scripts\/run-tests\.ts[^]*--partition/.test(run));
   expect(invocations).toHaveLength(1);
   const joined = invocations[0]!.replaceAll("\\\n", " ");
   const command = joined.replaceAll("${{ matrix.partition }}", "1");
@@ -83,6 +90,26 @@ describe("the CI jobs over the real file list", () => {
     expect(unrun).toEqual([]);
     expect(twice).toEqual([]);
     expect([...unit, ...integration].filter((file) => !all.includes(file))).toEqual([]);
+  });
+});
+
+/** How a test file gates itself on Docker (`apps/api/test/helpers/tier.ts`, or by hand). */
+const DOCKER_GATE = /\bdescribeRequiresDocker\b|\bdockerTestsEnabled\b|process\.env\.TEST_DOCKER\b/;
+
+describe("the `@run-tests docker` marker", () => {
+  // Without it the file lands in any process, where no engine answers.
+  it("is on every test file gated on the Docker engine", async () => {
+    const gated: string[] = [];
+    const unmarked: string[] = [];
+    for (const file of await collectFiles(parseArgs([]))) {
+      // This file names the gates to look for them.
+      if (file === "scripts/test/run-tests.test.ts") continue;
+      if (!DOCKER_GATE.test(await Bun.file(join(REPO_ROOT, file)).text())) continue;
+      gated.push(file);
+      if ((await markerOf(file)) !== "docker") unmarked.push(file);
+    }
+    expect(gated.length).toBeGreaterThan(0);
+    expect(unmarked).toEqual([]);
   });
 });
 

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Appstrate
 
+// @run-tests docker — its last suite runs an agent in a real sandbox.
+
 /**
  * Every run executes its loop in this process (`run-launcher/in-process.ts`). These tests drive
  * `executeAgentInBackground` end to end — a real Pi session, real ingestion, real finalize —

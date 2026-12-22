@@ -16,7 +16,7 @@ import { join } from "node:path";
 
 const OWNED_BY_PID = /^apst-(\d+)$/;
 
-function isAlive(pid: number): boolean {
+export function isAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;

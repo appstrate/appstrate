@@ -16,13 +16,16 @@
  * Docker Engine API suite alone), so a plain `bun test` on a dev machine skips
  * them by default. Enable them locally with `TEST_DOCKER=1` (or the root
  * `bun run test:docker` script). CI always runs them — GitHub Actions sets
- * `CI=true` automatically. tier0 never runs them (no DinD is provisioned).
+ * `CI=true` automatically. tier0 never runs them (no DinD is provisioned). A
+ * file that uses the guard carries the `@run-tests docker` marker
+ * (`scripts/run-tests.ts`).
  *
  * Resource presence is read from `process.env` (the preload mutates it before
  * any test imports run), matching how `apps/api/src/infra/mode.ts` decides
  * which adapter to load at runtime.
  */
 import { describe } from "bun:test";
+import { dockerTestsEnabled } from "../../../../test/setup/services.ts";
 
 /** True when running the fast in-memory tier (no external services). */
 const isTier0 = process.env.TEST_TIER === "0";
@@ -36,7 +39,7 @@ const hasS3 = !!process.env.S3_BUCKET;
 const hasExternalDb = !!process.env.DATABASE_URL;
 // Docker (DinD) is only provisioned by the tier3 preload, and the tests that
 // exercise it are slow — opt-in locally (TEST_DOCKER=1), always on in CI.
-const hasDocker = !isTier0 && (process.env.TEST_DOCKER === "1" || process.env.CI === "true");
+const hasDocker = !isTier0 && dockerTestsEnabled;
 
 // Third-party CI systems often set `CI=1` (or another truthy value) where
 // GitHub Actions sets `CI=true` — under those, DinD tests silently skip and

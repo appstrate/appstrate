@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+// @run-tests docker — starts real sandboxes on the engine.
+
 /**
  * The Docker sandbox backend against a real Docker engine: the one
  * `services/docker.ts` talks to (`DOCKER_SOCKET`). The test process plays the

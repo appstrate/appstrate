@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+// @run-tests docker — drives the engine through `services/docker.ts`.
+
 import { expect, it, afterEach } from "bun:test";
 import { describeRequiresDocker } from "../../helpers/tier.ts";
 import {
@@ -28,7 +30,7 @@ import { DockerContainerDisappearedError } from "../../../src/services/docker-er
 
 // ─── Constants ──────────────────────────────────────────────
 
-const DOCKER_URL = "http://localhost:2375";
+const DOCKER_URL = process.env.DOCKER_SOCKET!;
 const IMAGE = "alpine:3.20";
 const TIMEOUT = 15_000;
 
