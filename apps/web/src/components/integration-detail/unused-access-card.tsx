@@ -5,8 +5,8 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { KeyRound } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
-import { useAgentLinkInSpace } from "../../hooks/use-can-reach";
 import type { UnusedAccess } from "../../hooks/use-integration-usage";
+import { usePackagePagePath } from "../../hooks/use-sheet-opens";
 import { useSpansSpaces } from "../../hooks/use-spans-spaces";
 import { formatDateField } from "../../lib/format-date";
 import { formatNumber } from "../../lib/format-number";
@@ -28,7 +28,6 @@ export function UnusedAccessCard({ access }: { access: UnusedAccess }) {
   const spanning = useSpansSpaces();
   const { agents_without_call: agents, agents_with_unused_tools: tools } = access;
   if (!access.calls_recorded_since || agents.length + tools.length === 0) return null;
-  const toolsSince = access.tools_recorded_since;
   return (
     <DetailSectionCard
       title={t("integration.usage.unused.title", {
@@ -47,13 +46,12 @@ export function UnusedAccessCard({ access }: { access: UnusedAccess }) {
           rows={agents}
         />
       )}
-      {toolsSince && tools.length > 0 && (
+      {tools.length > 0 && (
         <UnusedList
           title={t(
             spanning
               ? "integration.usage.unused.toolsAcross"
               : "integration.usage.unused.toolsHere",
-            { date: formatDateField(toolsSince, "date") },
           )}
           rows={tools}
         />
@@ -94,7 +92,7 @@ function UnusedList({ title, rows }: { title: string; rows: readonly AgentRow[] 
           className="-ml-3 self-start"
           onClick={() => setUnfolded(true)}
         >
-          {t("integration.usage.unused.more", { count: folded })}
+          {t("integration.usage.unused.more", { count: folded, value: formatNumber(folded) })}
         </Button>
       )}
     </section>
@@ -102,8 +100,9 @@ function UnusedList({ title, rows }: { title: string; rows: readonly AgentRow[] 
 }
 
 function UnusedRow({ row }: { row: AgentRow }) {
+  const { t } = useTranslation("settings");
   const spanning = useSpansSpaces();
-  const page = useAgentLinkInSpace()(row.agent_package_id, row.spaceId);
+  const page = usePackagePagePath()("agent", row.agent_package_id, row.spaceId);
   return (
     <li className="flex min-w-0 flex-col gap-0.5 text-sm">
       <span className="flex min-w-0 items-center gap-2">
@@ -118,6 +117,14 @@ function UnusedRow({ row }: { row: AgentRow }) {
         )}
         {spanning && <SpaceNameOf spaceId={row.spaceId} className="text-muted-foreground" />}
       </span>
+      {/* An agent published yesterday has not been idle since the date in the title. */}
+      {row.version_created_at && (
+        <span className="text-muted-foreground text-xs">
+          {t("integration.usage.unused.version", {
+            date: formatDateField(row.version_created_at, "date"),
+          })}
+        </span>
+      )}
       {row.tools && (
         <span className="text-muted-foreground font-mono text-xs break-words">
           {row.tools.join(", ")}

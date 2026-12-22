@@ -3,17 +3,12 @@
 /**
  * The journal of a local MCP server the sidecar does not front with a MITM listener: one row per
  * `tools/call` it forwards (`journalToolCalls`), host NULL, the tool named, outcome `200` for any
- * answer of the server, a failed one flagged on the tool, and a failure code when there is none.
+ * answer of the server, a failed one flagged on the tool, and why when there is none. How a call's end
+ * is read is `toolCallEnd`'s, tested in `packages/mcp-transport`.
  */
 
 import { describe, expect, it } from "bun:test";
-import {
-  isMcpProtocolError,
-  wrapClient,
-  type AppstrateMcpClient,
-  type CallToolResult,
-} from "@appstrate/mcp-transport";
-import { createInProcessPair } from "@appstrate/mcp-transport/testing";
+import type { AppstrateMcpClient, CallToolResult } from "@appstrate/mcp-transport";
 import { journalToolCalls } from "../integrations-boot.ts";
 import { recordingJournal } from "./helpers/call-journal.ts";
 
@@ -23,12 +18,6 @@ function clientAnswering(answer: () => Promise<CallToolResult>): AppstrateMcpCli
     listTools: async () => ({ tools: [], excluded: [] }),
   } as unknown as AppstrateMcpClient;
 }
-
-const timeoutError = () => {
-  const cause = new Error("The operation timed out.");
-  cause.name = "TimeoutError";
-  return new Error("fetch failed", { cause });
-};
 
 describe("journalToolCalls", () => {
   it("journals a result and a tool error as 200, with no host", async () => {
@@ -61,66 +50,28 @@ describe("journalToolCalls", () => {
     ]);
   });
 
-  it("journals a JSON-RPC error answer as 200 and rethrows it", async () => {
+  it("journals why a call got no answer, and rethrows its error", async () => {
     const { journal, calls } = recordingJournal();
-    const pair = await createInProcessPair([]);
-    const client = journalToolCalls(wrapClient(pair.client, pair), journal);
-    try {
-      const error = await client.callTool({ name: "a", arguments: {} }).catch((e: unknown) => e);
-      expect(isMcpProtocolError(error)).toBe(true);
-      expect(calls.map((c) => [c.outcome, c.tool])).toEqual([["200", { name: "a", error: true }]]);
-    } finally {
-      await client.close();
-    }
-  });
-
-  it("journals a result the client refuses as answered, the tool failed", async () => {
-    const { journal, calls } = recordingJournal();
-    const pair = await createInProcessPair([
-      {
-        descriptor: { name: "a", inputSchema: { type: "object" } },
-        handler: async () => ({ content: "not a list" }) as unknown as CallToolResult,
-      },
-    ]);
-    const client = journalToolCalls(wrapClient(pair.client, pair), journal);
-    try {
-      await expect(client.callTool({ name: "a", arguments: {} })).rejects.toBeDefined();
-      expect(calls.map((c) => [c.outcome, c.tool])).toEqual([["200", { name: "a", error: true }]]);
-    } finally {
-      await client.close();
-    }
-  });
-
-  it("journals no answer as upstream_timeout or upstream_unreachable", async () => {
-    const { journal, calls } = recordingJournal();
-    const pair = await createInProcessPair([
-      {
-        descriptor: { name: "hang", inputSchema: { type: "object" } },
-        handler: () => new Promise(() => {}),
-      },
-    ]);
-    const sdk = journalToolCalls(wrapClient(pair.client, pair, 20), journal);
-    const failures = [timeoutError(), new Error("runner gone")];
-    const fake = journalToolCalls(
+    const failure = new Error("runner gone");
+    const client = journalToolCalls(
       clientAnswering(async () => {
-        throw failures.shift()!;
+        throw failure;
       }),
       journal,
     );
-    await expect(sdk.callTool({ name: "hang", arguments: {} })).rejects.toBeDefined();
-    const closed = sdk.callTool({ name: "hang", arguments: {} }, { timeoutMs: 60_000 });
-    await sdk.close();
-    await expect(closed).rejects.toBeDefined();
-    for (let i = 0; i < 2; i++) {
-      await expect(fake.callTool({ name: "a", arguments: {} })).rejects.toBeDefined();
+    for (const signal of [
+      undefined,
+      AbortSignal.abort(new DOMException("too late", "TimeoutError")),
+      AbortSignal.abort(),
+    ]) {
+      const call = client.callTool({ name: "a", arguments: {} }, signal && { signal });
+      expect(await call.catch((err: unknown) => err)).toBe(failure);
     }
-    expect(calls.map((c) => c.outcome)).toEqual([
-      "upstream_timeout",
-      "upstream_unreachable",
-      "upstream_timeout",
-      "upstream_unreachable",
+    expect(calls.map((c) => [c.outcome, c.tool!.error])).toEqual([
+      ["upstream_unreachable", null],
+      ["upstream_timeout", null],
+      ["cancelled", null],
     ]);
-    expect(calls.map((c) => c.tool!.error)).toEqual([null, null, null, null]);
   });
 
   it("journals nothing for a listing", async () => {

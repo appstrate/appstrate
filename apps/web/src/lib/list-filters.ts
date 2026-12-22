@@ -16,7 +16,7 @@ export function readerFiltered(filters: readonly FilterSpec[]): boolean {
   );
 }
 
-/** The reader's toggle of the filter row, and the filters it was made under (`activeFilters`). */
+/** The filter row left open or shut, and the filters it was under then (`activeFilters`). */
 export interface RowChoice {
   open: boolean;
   under: string;
@@ -29,10 +29,10 @@ export function activeFilters(filters: readonly FilterSpec[]): string {
 }
 
 /**
- * Whether a toolbar's filter row is showing. The reader's own toggle (`choice`) wins, a row they
- * shut until something else is filtered from outside it (a day picked on a chart). Without one it
- * is open while something is active, or a filter carries a screen default, ticked or not: the row
- * must not vanish when the reader unticks it.
+ * Whether a toolbar's filter row is showing. `choice` wins, a row the reader shut until something
+ * else is filtered from outside it (a day picked on a chart). Without one it is open while
+ * something is active, or a filter carries a screen default, ticked or not: the row must not
+ * vanish when the reader unticks it.
  */
 export function filterRowOpen(choice: RowChoice | null, filters: readonly FilterSpec[]): boolean {
   const active = activeFilters(filters);

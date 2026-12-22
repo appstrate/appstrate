@@ -32,6 +32,7 @@ import {
   ResultSchema,
 } from "@modelcontextprotocol/core";
 import { createCache } from "@appstrate/core/cache";
+import { findCause } from "@appstrate/core/error-cause";
 import type { SkillEntry, SkillResource } from "@appstrate/core/skill-uri";
 import { z } from "zod";
 import { readToolListPage, type ExcludedTool, type ToolListPage } from "./tool-list.ts";
@@ -371,11 +372,39 @@ export function invalidResultOf(err: unknown): string | undefined {
 }
 
 /**
- * Whether a `tools/call` that threw `err` was answered: with a JSON-RPC error, or with a result the
- * client refuses. Any other failure (a timeout, a transport fault, an HTTP refusal) read no answer.
+ * How a call its `signal` ended reads in a call journal: past its deadline, or `cancelled` by its
+ * caller (a client gone, a run over); `undefined` while the signal stands.
  */
-export function isAnsweredCallError(err: unknown): boolean {
-  return isMcpProtocolError(err) || invalidResultOf(err) !== undefined;
+export function stoppedOutcome(
+  signal: AbortSignal | undefined,
+): "upstream_timeout" | "cancelled" | undefined {
+  if (!signal?.aborted) return undefined;
+  // The reason itself, not its causes: a run ended by some other call's timeout stopped this one.
+  const reason = signal.reason as { name?: unknown } | null | undefined;
+  return reason?.name === "TimeoutError" ? "upstream_timeout" : "cancelled";
+}
+
+/** How a `tools/call` ended, as a call journal records it. */
+export type ToolCallEnd =
+  /** Answered; `error` when the tool failed: `isError`, a JSON-RPC error, a malformed result. */
+  | { error: boolean }
+  /** No answer was read: why when the call itself tells, and what ended it. */
+  | { error: null; outcome: "upstream_timeout" | "cancelled" | undefined; cause: unknown };
+
+/** The end of `work`, a `tools/call` bound by `signal`; never rejects. */
+export async function toolCallEnd(
+  work: Promise<CallToolResult>,
+  signal: AbortSignal | undefined,
+): Promise<ToolCallEnd> {
+  try {
+    return { error: (await work).isError === true };
+  } catch (err) {
+    if (isMcpProtocolError(err) || invalidResultOf(err) !== undefined) return { error: true };
+    const stopped = stoppedOutcome(signal);
+    if (stopped) return { error: null, outcome: stopped, cause: signal!.reason };
+    const timedOut = isRequestTimeout(err) || findCause(err, (e) => e.name === "TimeoutError");
+    return { error: null, outcome: timedOut ? "upstream_timeout" : undefined, cause: err };
+  }
 }
 
 /** The HTTP status a refused connect or call carries, from the SDK's data or its message. */

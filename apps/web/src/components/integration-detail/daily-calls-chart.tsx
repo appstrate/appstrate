@@ -6,7 +6,7 @@
  * line above the plot, and its accessible name says the same: the chart's text alternative.
  */
 
-import { useState, type KeyboardEvent } from "react";
+import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Link, type To } from "react-router";
@@ -16,7 +16,6 @@ import {
   barSegments,
   dayAtKey,
   scaleTop,
-  standoutDay,
   sumCalls,
   tickIndexes,
   type DailyCalls,
@@ -25,7 +24,7 @@ import { formatDay } from "../../lib/format-date";
 import { formatNumber } from "../../lib/format-number";
 import { SkeletonLine } from "../skeleton-line";
 
-const SUCCEEDED = "bg-primary";
+const NOT_FAILED = "bg-primary";
 const FAILED = "bg-destructive";
 const PLOT_HEIGHT = "h-40";
 const COMPACT_HEIGHT = "h-18";
@@ -62,7 +61,7 @@ export function DailyCallsChart({
   days: readonly DailyCalls[];
   /** Where a day leads: its calls. */
   dayHref: (date: string) => To;
-  /** Above the list of these calls: lower, and read as their count rather than for its worst day. */
+  /** Above the list of these calls: lower. */
   compact?: boolean;
   /** The day the list is narrowed to. */
   chosenDay?: string;
@@ -74,14 +73,20 @@ export function DailyCallsChart({
   const chosen = days.findIndex((day) => day.date === chosenDay);
   const [hovered, setHovered] = useState<number | null>(null);
   const [focused, setFocused] = useState<number | null>(null);
-  const [tabStop, setTabStop] = useState(chosen < 0 ? last : chosen);
+  const tabStop = focused ?? (chosen < 0 ? last : chosen);
   const active = hovered ?? focused;
-  const read = days[active ?? chosen];
-  const worst = compact ? null : standoutDay(days);
+  // Moving over the chart renders it for each day crossed: ninety dates are not worded again.
+  const labels = useMemo(
+    () => days.map((day) => dayText(t, day, failedOnly)),
+    [t, days, failedOnly],
+  );
   const top = scaleTop(Math.max(...days.map((day) => day.calls)));
+  // A finger covers several days: its first tap reads the one it hit, the second opens it.
+  const tapReads = useRef(false);
 
   const onKeyDown = (e: KeyboardEvent<HTMLOListElement>) => {
-    const target = dayAtKey(e, focused ?? tabStop, last);
+    tapReads.current = false;
+    const target = dayAtKey(e, tabStop, last);
     if (target === null) return;
     e.preventDefault();
     (e.currentTarget.children[target]?.firstElementChild as HTMLElement | null)?.focus();
@@ -91,22 +96,16 @@ export function DailyCallsChart({
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <p className="min-h-5 text-sm tabular-nums" data-testid="daily-calls-readout">
-          {read
-            ? dayText(t, read, failedOnly)
-            : worst
-              ? t("integration.usage.chart.worst", {
-                  day: formatDay(worst.date, "long"),
-                  figures: figuresText(t, worst, failedOnly),
-                })
-              : t("integration.usage.chart.total", {
-                  figures: figuresText(t, sumCalls(days), failedOnly),
-                })}
+          {labels[active ?? chosen] ??
+            t("integration.usage.chart.total", {
+              figures: figuresText(t, sumCalls(days), failedOnly),
+            })}
         </p>
         <ul className="text-muted-foreground flex items-center gap-4 text-xs">
           {!failedOnly && (
             <li className="flex items-center gap-1.5">
-              <span aria-hidden className={cn("size-2 rounded-[2px]", SUCCEEDED)} />
-              {t("integration.usage.chart.succeeded")}
+              <span aria-hidden className={cn("size-2 rounded-[2px]", NOT_FAILED)} />
+              {t("integration.usage.chart.notFailed")}
             </li>
           )}
           <li className="flex items-center gap-1.5">
@@ -146,17 +145,23 @@ export function DailyCallsChart({
                 <Link
                   to={dayHref(day.date)}
                   tabIndex={index === tabStop ? 0 : -1}
-                  aria-label={dayText(t, day, failedOnly)}
+                  aria-label={labels[index]}
                   aria-current={index === chosen || undefined}
-                  onFocus={() => {
-                    setFocused(index);
-                    setTabStop(index);
-                  }}
+                  onFocus={() => setFocused(index)}
                   onBlur={() => setFocused(null)}
+                  onPointerDown={(e) => {
+                    tapReads.current = e.pointerType === "touch" && index !== focused;
+                  }}
+                  onClick={(e) => {
+                    if (!tapReads.current) return;
+                    tapReads.current = false;
+                    e.preventDefault();
+                    e.currentTarget.focus();
+                  }}
                   className={cn(
                     "focus-visible:outline-ring block h-full px-[0.5px] focus-visible:outline-2 sm:px-px",
                     (index === active || index === chosen) && "bg-muted",
-                    chosen >= 0 && index !== chosen && "opacity-40",
+                    index === chosen && "outline-foreground outline-1",
                   )}
                 >
                   <DayBar day={day} top={top} />
@@ -204,7 +209,7 @@ function DayBar({ day, top }: { day: DailyCalls; top: number }) {
       )}
       {succeeded > 0 && (
         <span
-          className={cn("min-h-px", SUCCEEDED, failed === 0 && "rounded-t-[3px]")}
+          className={cn("min-h-px", NOT_FAILED, failed === 0 && "rounded-t-[3px]")}
           style={{ height: `${succeeded}%` }}
         />
       )}

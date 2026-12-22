@@ -293,6 +293,8 @@ export function ListToolbar({
   const [choice, setChoice] = useState<RowChoice | null>(null);
   const open = filterRowOpen(choice, filters);
   const choose = (next: boolean) => setChoice({ open: next, under: activeFilters(filters) });
+  // A row the filters opened is shut by the reader alone, never by the last filter going.
+  if (open && !choice?.open && readerFiltered(filters)) choose(true);
 
   return (
     <div className="@container/bar mb-3 flex flex-col gap-2">
@@ -331,17 +333,7 @@ export function ListToolbar({
       {open && filters.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           {filters.map((filter) => (
-            <FacetedFilter
-              key={filter.id}
-              filter={{
-                ...filter,
-                // Taking the last value off in the row does not shut it under the reader's hand.
-                onChange: (values) => {
-                  choose(true);
-                  filter.onChange(values);
-                },
-              }}
-            />
+            <FacetedFilter key={filter.id} filter={filter} />
           ))}
           {readerFiltered(filters) && onReset && (
             <Button variant="ghost" size="sm" className="h-8 gap-1.5 px-2.5" onClick={onReset}>

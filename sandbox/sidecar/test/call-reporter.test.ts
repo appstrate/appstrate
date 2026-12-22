@@ -398,11 +398,11 @@ describe("connectionCallJournal", () => {
         tool,
       });
     }
-    expect(records.map((r) => [r.mcp_method, r.tool_name, r.tool_error])).toEqual([
-      ["tools/call", "echo", true],
-      ["tools/call", "echo", undefined],
-      ["tools/call", undefined, false],
-      ["tools/call", undefined, false],
+    expect(records.map((r) => r.tool)).toEqual([
+      { name: "echo", error: true },
+      { name: "echo" },
+      { error: false },
+      { error: false },
     ]);
     expect(integrationCallsBodySchema.safeParse({ calls: records }).success).toBe(true);
   });

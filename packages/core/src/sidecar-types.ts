@@ -1038,16 +1038,23 @@ export const integrationCallRecordSchema = z
       .nullable(),
     /**
      * The upstream's HTTP status, or the sidecar's failure code after dispatch. Any three-digit
-     * status an upstream answers (some answer outside 1xx-5xx, e.g. 999).
+     * status an upstream answers (some answer outside 1xx-5xx, e.g. 999). `cancelled`: the caller
+     * stopped the call, which is no failure.
      */
-    outcome: z.union([z.string().regex(/^[0-9]{3}$/), z.enum(DISPATCHED_FAILURE_CODES)]),
+    outcome: z.union([
+      z.string().regex(/^[0-9]{3}$/),
+      z.enum([...DISPATCHED_FAILURE_CODES, "cancelled"]),
+    ]),
     duration_ms: z.int().min(0).max(2_147_483_647),
-    /** Set on a local MCP server's operation, the one MCP exchange a sidecar journals. */
-    mcp_method: z.literal("tools/call").optional(),
-    /** The tool as its server names it; absent when the name is out of bounds. */
-    tool_name: observedToolNameSchema.optional(),
-    /** Whether the tool failed (`isError`, a JSON-RPC error); absent when the server gave no answer. */
-    tool_error: z.boolean().optional(),
+    /** Set on a local MCP server's `tools/call`, the one MCP exchange a sidecar journals. */
+    tool: z
+      .strictObject({
+        /** The tool as its server names it; absent when the name is out of bounds. */
+        name: observedToolNameSchema.optional(),
+        /** Whether the tool failed (`isError`, a JSON-RPC error); absent without an answer. */
+        error: z.boolean().optional(),
+      })
+      .optional(),
     /** Set only on a record that ends the connection's rejection streak. */
     credential_revision: credentialRevisionSchema.optional(),
     /** Set only on a 403 `insufficient_scope` through a connection: the scopes the challenge named. */
@@ -1069,15 +1076,6 @@ export const integrationCallRecordSchema = z
       message:
         "`required_scopes` names a step-up demand: only on a 403 outcome through a connection.",
       path: ["required_scopes"],
-    },
-  )
-  .refine(
-    (call) =>
-      call.mcp_method === "tools/call" ||
-      (call.tool_name === undefined && call.tool_error === undefined),
-    {
-      message: "`tool_name` and `tool_error` describe a tool call: only with its `mcp_method`.",
-      path: ["mcp_method"],
     },
   );
 export type IntegrationCallRecord = z.infer<typeof integrationCallRecordSchema>;

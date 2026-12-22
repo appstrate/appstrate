@@ -13,6 +13,7 @@ import type { Context } from "hono";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { connectionCalls, integrationConnections } from "@appstrate/db/schema";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { actorFromIds, issuingChatSessionId, type Actor } from "../../lib/actor.ts";
 import { logger } from "../../lib/logger.ts";
@@ -59,6 +60,8 @@ export interface ConnectionCall {
   durationMs: number;
   /** Absent for a plain HTTP call. */
   mcp?: JournaledMcpMessage;
+  /** The model's tool call the call was made for, set only with a `runId`; absent when not known. */
+  toolCallId?: string | null;
   /** The platform request that made the call; NULL for a call a run's sidecar reported. */
   requestId: string | null;
   /** When the call started. */
@@ -143,6 +146,8 @@ export async function insertConnectionCalls(rows: readonly ConnectionCall[]): Pr
           mcpMethod: row.mcp?.method ?? null,
           toolName: row.mcp?.tool?.name ?? null,
           toolError: row.mcp?.tool?.error ?? null,
+          // As the transcript stores it, so the two ids match.
+          toolCallId: toPgSafe(row.toolCallId ?? null),
           requestId: row.requestId,
           calledAt: row.calledAt,
           callId: row.callId ?? Bun.randomUUIDv7(),

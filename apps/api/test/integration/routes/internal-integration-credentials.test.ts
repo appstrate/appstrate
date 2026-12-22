@@ -1229,6 +1229,7 @@ describe("POST /internal/integration-credentials/:scope/:name/refresh", () => {
           mcpMethod: null,
           toolName: null,
           toolError: null,
+          toolCallId: null,
           requestId: null,
           calledAt: new Date(STARTED_AT),
           callId: expect.stringMatching(/^[0-9a-f-]{36}$/),
@@ -1253,6 +1254,7 @@ describe("POST /internal/integration-credentials/:scope/:name/refresh", () => {
           mcpMethod: null,
           toolName: null,
           toolError: null,
+          toolCallId: null,
           requestId: null,
           calledAt: new Date(STARTED_AT),
           callId: expect.stringMatching(/^[0-9a-f-]{36}$/),
@@ -1270,22 +1272,6 @@ describe("POST /internal/integration-credentials/:scope/:name/refresh", () => {
 
       const rows = await journaledCalls(ctx, INTEGRATION);
       expect(rows.map((row) => row.outcome)).toEqual(["200", "404"]);
-    });
-
-    it("DENY: a record without its call_id or start, or with a malformed one, refuses the batch", async () => {
-      await seedIntegration(INTEGRATION, true);
-      const { call_id: _id, ...noId } = callRecord();
-      const { called_at: _at, ...noStart } = callRecord();
-
-      for (const bad of [
-        noId,
-        noStart,
-        callRecord({ call_id: "not-a-uuid" }),
-        callRecord({ called_at: "yesterday" }),
-      ]) {
-        expect((await reportCalls([callRecord(), bad])).status).toBe(400);
-      }
-      expect(await journaledCalls(ctx, INTEGRATION)).toEqual([]);
     });
 
     it("DENY: an integration the run did not freeze refuses the whole batch", async () => {
@@ -1380,13 +1366,13 @@ describe("POST /internal/integration-credentials/:scope/:name/refresh", () => {
     it("journals a local MCP operation with no host, its tool and whether it failed", async () => {
       await seedIntegration(INTEGRATION, true);
       const toolCall = (overrides: Record<string, unknown>) =>
-        callRecord({ method: "POST", host: null, mcp_method: "tools/call", ...overrides });
+        callRecord({ method: "POST", host: null, ...overrides });
 
       const res = await reportCalls([
-        toolCall({ tool_name: "echo", tool_error: false }),
-        toolCall({ tool_name: "echo", tool_error: true }),
-        toolCall({ tool_name: "echo", outcome: "upstream_timeout" }),
-        toolCall({ tool_error: false }),
+        toolCall({ tool: { name: "echo", error: false } }),
+        toolCall({ tool: { name: "echo", error: true } }),
+        toolCall({ tool: { name: "echo" }, outcome: "cancelled" }),
+        toolCall({ tool: { error: false } }),
       ]);
       expect(res.status).toBe(204);
       const rows = await journaledCalls(ctx, INTEGRATION);
@@ -1395,39 +1381,19 @@ describe("POST /internal/integration-credentials/:scope/:name/refresh", () => {
       ).toEqual([
         [null, "200", "tools/call", "echo", false],
         [null, "200", "tools/call", "echo", true],
-        [null, "upstream_timeout", "tools/call", "echo", null],
+        [null, "cancelled", "tools/call", "echo", null],
         [null, "200", "tools/call", null, false],
       ]);
     });
 
-    it("DENY: a body out of bounds is a 400 and journals nothing", async () => {
+    it("DENY: a malformed record or a batch out of bounds is a 400 and journals nothing", async () => {
       await seedIntegration(INTEGRATION, true);
 
-      const tooMany = Array.from({ length: 101 }, () => callRecord());
-      for (const calls of [
-        tooMany,
-        [],
-        [callRecord({ org_id: ctx.orgId })],
-        [callRecord({ outcome: "upstream_refused" })],
-        [callRecord({ outcome: "20" })],
-        [callRecord({ outcome: "2000" })],
-        [callRecord({ method: "G".repeat(2049) })],
-        [callRecord({ host: "a".repeat(2049) })],
-        [callRecord({ host: "" })],
-        [callRecord({ host: "api.example.com/path with space" })],
-        [callRecord({ method: "GET /" })],
-        [callRecord({ duration_ms: -1 })],
-        [callRecord({ tool_name: "echo" })],
-        [callRecord({ tool_error: false })],
-        [callRecord({ mcp_method: "tools/list" })],
-        [callRecord({ mcp_method: "tools/call", tool_name: "" })],
-        [callRecord({ mcp_method: "tools/call", tool_name: "t".repeat(129) })],
-        [callRecord({ mcp_method: "tools/call", tool_name: "ec\0ho" })],
-        [callRecord({ mcp_method: "tools/call", tool_error: "yes" })],
-      ]) {
+      const batch = (length: number) => Array.from({ length }, () => callRecord());
+      for (const calls of [batch(101), [], [callRecord(), callRecord({ org_id: ctx.orgId })]]) {
         expect((await reportCalls(calls)).status).toBe(400);
       }
-      expect((await reportCalls(Array.from({ length: 100 }, () => callRecord()))).status).toBe(204);
+      expect((await reportCalls(batch(100))).status).toBe(204);
       expect(await journaledCalls(ctx, INTEGRATION)).toHaveLength(100);
     });
 

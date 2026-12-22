@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
+import type { ComponentProps } from "react";
+import type { Link } from "react-router";
 import i18n, { i18nReady } from "../../../i18n.ts";
 import { render } from "../../../test/render.tsx";
+import { findElement } from "../../../test/testid-walker.tsx";
 import { DailyCallsChart } from "../daily-calls-chart.tsx";
 
 await i18nReady;
@@ -28,25 +31,54 @@ describe("DailyCallsChart", () => {
     expect(count(html, 'tabindex="-1"')).toBe(2);
   });
 
-  it("opens on the day whose failures stand out, else on the period's total", () => {
+  it("reads the period's total until a day is hovered or focused", () => {
     expect(readout(render(<DailyCallsChart days={DAYS} dayHref={dayHref} />))).toBe(
-      "Le plus d’échecs : mercredi 9 décembre, 26 appels, dont 11 en échec",
-    );
-    expect(readout(render(<DailyCallsChart days={[DAYS[0]!, DAYS[2]!]} dayHref={dayHref} />))).toBe(
-      "Sur la période : 40 appels, dont 1 en échec",
+      "Sur la période : 66 appels, dont 12 en échec",
     );
   });
 
-  it("stacks the failures over the rest, on the axis' scale and never under 3 px", () => {
+  it("reads a day at the first tap of a finger, and opens it at the second", () => {
+    /** Whether each tap on 9 December opened its calls, and the line above the plot after them. */
+    const taps = (pointers: string[]) => {
+      const opened: boolean[] = [];
+      function Probe() {
+        const tree = DailyCallsChart({ days: DAYS, dayHref });
+        const pointerType = pointers[opened.length];
+        if (pointerType) {
+          const link = findElement<ComponentProps<typeof Link>>(
+            tree,
+            (el) => el.props.to === dayHref("2026-12-09"),
+          )!.props;
+          let opens = true;
+          link.onPointerDown!({ pointerType } as never);
+          link.onClick!({
+            preventDefault: () => (opens = false),
+            currentTarget: { focus: () => link.onFocus!({} as never) },
+          } as never);
+          opened.push(opens);
+        }
+        return tree;
+      }
+      return { line: readout(render(<Probe />)), opened };
+    };
+    expect(taps(["touch"])).toEqual({
+      line: "mercredi 9 décembre : 26 appels, dont 11 en échec",
+      opened: [false],
+    });
+    expect(taps(["touch", "touch"]).opened).toEqual([false, true]);
+    expect(taps(["mouse"]).opened).toEqual([true]);
+  });
+
+  it("draws each day's share of the axis, and no bar without a call", () => {
     const html = render(<DailyCallsChart days={DAYS} dayHref={dayHref} />);
     // 40 calls: the axis goes to 40.
     expect(html).toContain(">40</span><span>20</span><span>0</span>");
-    expect(html).toContain(
-      'min-h-[3px] shrink-0 rounded-t-[3px] bg-destructive" style="height:2.5%"',
+    const heights = [...html.matchAll(/style="height:([\d.]+)%"/g)].map(([, share]) =>
+      Math.round(Number(share)),
     );
-    expect(html).toContain('min-h-px bg-primary" style="height:97.5%"');
-    // A day without a call draws no bar.
-    expect(count(html, 'style="height:')).toBe(4);
+    expect(heights).toEqual([3, 98, 28, 38]);
+    // One failure among forty calls stays visible.
+    expect(html).toMatch(/min-h-\[3px\] [^"]*bg-destructive" style="height:2\.5%"/);
   });
 
   it("leads each day to its calls", () => {
@@ -55,15 +87,13 @@ describe("DailyCallsChart", () => {
     expect(html).toContain('href="/calls?day=2026-12-09"');
   });
 
-  it("reads as the list's count over the list: the period's total, or the chosen day's", () => {
-    const over = (chosenDay?: string) =>
-      render(<DailyCallsChart compact days={DAYS} dayHref={dayHref} chosenDay={chosenDay} />);
-    expect(readout(over())).toBe("Sur la période : 66 appels, dont 12 en échec");
-    const html = over("2026-12-09");
+  it("reads the chosen day, marks it and stops the Tab key on it", () => {
+    const html = render(
+      <DailyCallsChart compact days={DAYS} dayHref={dayHref} chosenDay="2026-12-09" />,
+    );
     expect(readout(html)).toBe("mercredi 9 décembre : 26 appels, dont 11 en échec");
     expect(html).toMatch(/<a [^>]*9 décembre[^>]*aria-current="true"/);
     expect(count(html, "aria-current")).toBe(1);
-    // The Tab stop is the chosen day.
     expect(html).toMatch(/tabindex="0"[^>]*9 décembre/);
   });
 
@@ -78,7 +108,6 @@ describe("DailyCallsChart", () => {
     );
     expect(readout(html)).toBe("Sur la période : 12 échecs");
     expect(html).toContain('aria-label="mardi 8 décembre : 1 échec"');
-    expect(html).not.toContain("bg-primary");
-    expect(html).not.toContain("Réussis");
+    expect(html).not.toContain("Sans échec");
   });
 });

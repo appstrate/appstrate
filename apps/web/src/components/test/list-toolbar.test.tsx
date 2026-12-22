@@ -11,6 +11,7 @@
  */
 
 import { describe, it, expect } from "bun:test";
+import { useState } from "react";
 import { KeysetListFooter, ListFooter, ListToolbar, type FilterSpec } from "../list-toolbar.tsx";
 import { activeFilters, filterRowOpen, readerFiltered } from "../../lib/list-filters.ts";
 import { pickValue, toggleValue } from "../../lib/toggle-value.ts";
@@ -145,6 +146,18 @@ describe("the reset", () => {
     const html = render(<ListToolbar filters={filters({ status: ["failed"] })} />);
     expect(html).not.toContain("Réinitialiser");
   });
+});
+
+it("keeps the row a filtered link opened once « Réinitialiser » empties it", () => {
+  function Probe() {
+    const [values, setValues] = useState(["failed"]);
+    const tree = ListToolbar({ filters: filters({ status: values }), onReset: () => {} });
+    if (values.length > 0) setValues([]);
+    return tree;
+  }
+  const html = render(<Probe />);
+  expect(html).toContain('aria-expanded="true"');
+  expect(html).not.toContain("Réinitialiser");
 });
 
 describe("a filter set from outside the bar", () => {

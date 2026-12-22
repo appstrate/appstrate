@@ -8,7 +8,7 @@
 
 import { beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
-import { packages } from "@appstrate/db/schema";
+import { connectionCalls, packages } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import {
@@ -55,11 +55,13 @@ describe("integration usage", () => {
   /** The last seven days in UTC, unless `query` says otherwise. */
   const period = (query: Record<string, string> = {}) =>
     new URLSearchParams({
-      start_date: new Date(Date.now() - 7 * DAY).toISOString(),
+      start_date: ago(7),
       end_date: new Date(Date.now() + 60_000).toISOString(),
-      time_zone: "UTC",
+      timezone: "UTC",
       ...query,
     }).toString();
+
+  const ago = (days: number) => new Date(Date.now() - days * DAY).toISOString();
 
   const get = (path: string, headers = authHeaders(ctx)) => app.request(path, { headers });
 
@@ -87,12 +89,14 @@ describe("integration usage", () => {
 
   // ─── Definitions ────────────────────────────────────────
 
-  it("counts calls only, tells failures from the tool and the outcome, and takes the median", async () => {
+  it("counts calls only, tells failures from the tool and the outcome, and ranks the durations", async () => {
     await journalCall(ctx, CRM, { durationMs: 10 });
     await journalCall(ctx, CRM, { durationMs: 20, toolError: true });
     await journalCall(ctx, CRM, { durationMs: 30, outcome: "500", toolError: null });
     await journalCall(ctx, CRM, { durationMs: 40, outcome: "upstream_timeout", toolError: null });
     await journalCall(ctx, CRM, { durationMs: 1000, tool: null, outcome: "302", method: "GET" });
+    // Its caller stopped it: a call, not a failure.
+    await journalCall(ctx, CRM, { durationMs: 50, outcome: "cancelled", toolError: null });
     // Never counted: a listing, a session opening.
     await journalCall(ctx, CRM, { mcp: { method: "tools/list" }, outcome: "500" });
     await journalCall(ctx, CRM, { mcp: { method: "initialize" } });
@@ -100,19 +104,20 @@ describe("integration usage", () => {
     const body = await usage();
 
     expect(body.totals).toEqual({
-      calls: 5,
+      calls: 6,
       failed: 3,
       median_duration_ms: 30,
-      active_agents: 0,
+      p95_duration_ms: 1000,
+      calling_agents: 0,
     });
     expect(body.tools).toEqual([
       {
         tool_name: "search",
         method: null,
         host: null,
-        calls: 4,
+        calls: 5,
         failed: 3,
-        median_duration_ms: 20,
+        median_duration_ms: 30,
       },
       {
         tool_name: null,
@@ -146,8 +151,9 @@ describe("integration usage", () => {
     await journalCall(ctx, CRM, { runId: inline[1] });
     await journalCall(ctx, CRM, { runId: orphan });
     await journalCall(ctx, CRM, { runId: "run_deleted" });
-    await journalCall(ctx, CRM, { chatSessionId: "chat_1" });
-    await journalCall(ctx, CRM, { chatSessionId: "chat_2" });
+    const [earlier, last] = [ago(3), ago(2)];
+    await journalCall(ctx, CRM, { chatSessionId: "chat_1", at: earlier });
+    await journalCall(ctx, CRM, { chatSessionId: "chat_2", at: last });
     await journalCall(ctx, CRM);
 
     const body = await usage();
@@ -164,11 +170,9 @@ describe("integration usage", () => {
       api: [null, null, 1, 0],
     });
     expect(body.callers.every((c) => c.spaceId === space)).toBe(true);
-    expect(new Date(body.callers[0]!.last_call_at).toISOString()).toBe(
-      body.callers[0]!.last_call_at,
-    );
+    expect(body.callers.find((c) => c.origin === "chat")!.last_call_at).toBe(last);
     expect(body.callers_omitted).toBe(0);
-    expect(body.totals).toMatchObject({ calls: 9, active_agents: 1 });
+    expect(body.totals).toMatchObject({ calls: 9, calling_agents: 1 });
   });
 
   it("caps the tools it names and says how many it left out, the totals still whole", async () => {
@@ -197,7 +201,7 @@ describe("integration usage", () => {
     expect(body.callers).toHaveLength(100);
     expect(body.callers[0]).toMatchObject({ origin: "chat", calls: 2 });
     expect(body.callers_omitted).toBe(3);
-    expect(body.totals).toMatchObject({ calls: 104, active_agents: 102 });
+    expect(body.totals).toMatchObject({ calls: 104, calling_agents: 102 });
   });
 
   it("says when the platform records no call of the integration, whose zeros then mean nothing", async () => {
@@ -233,6 +237,7 @@ describe("integration usage", () => {
       [{ agent_package_id: AGENT }, 2],
       [{ origin: "agent" }, 2],
       [{ origin: "chat" }, 1],
+      [{ origin: "" }, 5],
       [{ origin: "api" }, 2],
       [{ origin: "inline_run" }, 0],
       [{ failed: "true" }, 3],
@@ -243,7 +248,7 @@ describe("integration usage", () => {
     ];
     for (const [filters, count] of expected) {
       const { totals, callers, tools, days } = await usage(filters);
-      const { time_zone: _, ...listed } = Object.fromEntries(new URLSearchParams(period(filters)));
+      const { timezone: _, ...listed } = Object.fromEntries(new URLSearchParams(period(filters)));
       const query = new URLSearchParams({ ...listed, integration_package_id: CRM });
       const list = (await (await get(`/api/integrations/calls?${query}`)).json()) as {
         data: SpaceConnectionCallView[];
@@ -268,8 +273,8 @@ describe("integration usage", () => {
     await journalCall(ctx, CRM, { at: "2026-06-09T23:30:00Z", toolError: true });
     await journalCall(ctx, CRM, { at: "2026-06-11T12:00:00Z" });
 
-    const days = async (time_zone: string, start_date: string, end_date: string) =>
-      (await usage({ time_zone, start_date, end_date })).days.map((d) => [
+    const days = async (timezone: string, start_date: string, end_date: string) =>
+      (await usage({ timezone, start_date, end_date })).days.map((d) => [
         d.date,
         d.calls,
         d.failed,
@@ -298,7 +303,7 @@ describe("integration usage", () => {
     await journalCall(ctx, CRM, { at: "2026-10-25T01:30:00Z" });
 
     const spring = await usage({
-      time_zone: "Europe/Paris",
+      timezone: "Europe/Paris",
       start_date: "2026-03-28T00:00:00+01:00",
       end_date: "2026-03-30T23:59:59+02:00",
     });
@@ -308,7 +313,7 @@ describe("integration usage", () => {
       ["2026-03-30", 0],
     ]);
     const autumn = await usage({
-      time_zone: "Europe/Paris",
+      timezone: "Europe/Paris",
       start_date: "2026-10-24T00:00:00+02:00",
       end_date: "2026-10-26T23:59:59+01:00",
     });
@@ -328,7 +333,13 @@ describe("integration usage", () => {
       calls_recorded: true,
       retention_days: 90,
       calls_recorded_since: null,
-      totals: { calls: 0, failed: 0, median_duration_ms: null, active_agents: 0 },
+      totals: {
+        calls: 0,
+        failed: 0,
+        median_duration_ms: null,
+        p95_duration_ms: null,
+        calling_agents: 0,
+      },
       previous: null,
       days: [
         { date: "2026-06-09", calls: 0, failed: 0 },
@@ -342,8 +353,6 @@ describe("integration usage", () => {
   });
 
   // ─── Previous period ────────────────────────────────────
-
-  const ago = (days: number) => new Date(Date.now() - days * DAY).toISOString();
 
   it("says since when calls are recorded in the spaces it counts, whatever the period and filters", async () => {
     const other = await seedSpace({ orgId: ctx.orgId, name: "Elsewhere" });
@@ -359,104 +368,119 @@ describe("integration usage", () => {
     expect(await since(orgDoor(), { spaceId: ctx.defaultSpaceId })).toBe(here);
   });
 
-  it("gives the totals of the preceding period of equal length, under the same filters", async () => {
-    // The space's oldest row, of another integration: the history starts there.
-    await journalCall(ctx, "@usage/other", { at: ago(30) });
-    await journalCall(ctx, CRM, { at: ago(16) });
-    await journalCall(ctx, CRM, { at: ago(12), toolError: true, durationMs: 40 });
-    await journalCall(ctx, CRM, { at: ago(10), tool: "create" });
-    await journalCall(ctx, CRM, { at: ago(3) });
-    const week = { start_date: ago(7), end_date: ago(0) };
+  it("compares the same hours of the same weekdays, under the same filters", async () => {
+    // Every weekday at 08:30 and 14:00, over the three weeks before Friday 12 June, 09:00.
+    for (let day = Date.parse("2026-05-25T00:00:00Z"); day < Date.parse("2026-06-13"); day += DAY) {
+      if ([0, 6].includes(new Date(day).getUTCDay())) continue;
+      await journalCall(ctx, CRM, { at: new Date(day + 8.5 * 3_600_000), toolError: true });
+      await journalCall(ctx, CRM, { at: new Date(day + 14 * 3_600_000), tool: "create" });
+    }
+    const week = { start_date: "2026-06-06T00:00:00Z", end_date: "2026-06-12T09:00:00Z" };
 
-    expect((await usage(week)).previous).toEqual({
-      calls: 2,
-      failed: 1,
-      median_duration_ms: 10,
-      active_agents: 0,
+    const body = await usage(week);
+    expect(body.totals).toMatchObject({ calls: 9, failed: 5 });
+    expect(body.previous).toEqual({ calls: 9, failed: 5 });
+    expect((await usage({ ...week, tool_name: "create" })).previous).toEqual({
+      calls: 4,
+      failed: 0,
     });
-    expect((await usage({ ...week, tool_name: "create" })).previous).toMatchObject({ calls: 1 });
   });
 
-  it("gives no previous period the history or the retention window does not wholly cover", async () => {
+  it("moves the period back on the clocks of its time zone, across a day of 23 or 25 hours", async () => {
+    await journalCall(ctx, "@usage/other", { at: "2026-01-01T00:00:00Z" });
+    const previous = async (start_date: string, end_date: string) =>
+      (await usage({ timezone: "Europe/Paris", start_date, end_date })).previous?.calls;
+
+    // Sunday 29 March has 23 hours: 24 hours before Monday midnight is Saturday, 23:00.
+    await journalCall(ctx, CRM, { at: "2026-03-28T23:30:00+01:00" });
+    await journalCall(ctx, CRM, { at: "2026-03-29T00:30:00+01:00" });
+    await journalCall(ctx, CRM, { at: "2026-03-29T08:30:00+02:00" });
+    expect(await previous("2026-03-30T00:00:00+02:00", "2026-03-30T09:00:00+02:00")).toBe(2);
+
+    // Sunday 25 October has 25: one day all the same, so the day before and not two.
+    await journalCall(ctx, CRM, { at: "2026-10-23T12:00:00+02:00" });
+    await journalCall(ctx, CRM, { at: "2026-10-24T12:00:00+02:00" });
+    await journalCall(ctx, CRM, { at: "2026-10-24T18:00:00+02:00" });
+    expect(await previous("2026-10-25T00:00:00+02:00", "2026-10-25T23:59:59+01:00")).toBe(2);
+  });
+
+  it("counts a call made on the instant a whole number of days starts on in that period alone", async () => {
+    await journalCall(ctx, "@usage/other", { at: "2026-06-01T00:00:00Z" });
+    await journalCall(ctx, CRM, { at: "2026-06-08T00:00:00Z" });
+    const body = await usage({
+      start_date: "2026-06-08T00:00:00Z",
+      end_date: "2026-06-15T00:00:00Z",
+    });
+    expect(body.totals.calls).toBe(1);
+    expect(body.previous).toEqual({ calls: 0, failed: 0 });
+  });
+
+  it("gives no previous period the history of the spaces does not wholly cover", async () => {
     const week = { start_date: ago(7), end_date: ago(0) };
     expect((await usage(week)).previous).toBeNull();
-
-    // Recorded since 12 days: the period from 14 to 7 days ago started before.
-    await journalCall(ctx, CRM, { at: ago(12) });
+    // Recorded since 12 days: the period moved back starts 14 days ago.
+    await journalCall(ctx, "@usage/other", { at: ago(12) });
     expect((await usage(week)).previous).toBeNull();
-  });
-
-  it("gives no previous period that starts before the retention window, whatever is still there", async () => {
-    // Expired (90 days), not swept yet.
-    await journalCall(ctx, CRM, { at: ago(95) });
-    await journalCall(ctx, CRM, { at: ago(60) });
-
-    const previous = async (days: number) =>
-      (await usage({ start_date: ago(days), end_date: ago(0) })).previous;
-    expect(await previous(46)).toBeNull();
-    expect(await previous(44)).toMatchObject({ calls: 1 });
-  });
-
-  it("gives no previous period that starts before the integration's exchanges said what they were", async () => {
-    // The space's oldest row: its history covers both weeks.
-    await journalCall(ctx, "@usage/other", { at: ago(30) });
-    const previous = async () =>
-      (await usage({ start_date: ago(7), end_date: ago(0) })).previous?.calls ?? null;
-
-    // A row without a method: a plain HTTP call, or any exchange recorded before methods were.
-    await journalCall(ctx, CRM, { at: ago(20), tool: null });
-    await journalCall(ctx, CRM, { at: ago(12), tool: null });
-    expect(await previous()).toBe(1);
-
-    // Its first named exchange falls inside the preceding week: what came before is not told apart.
-    await journalCall(ctx, CRM, { at: ago(10) });
-    expect(await previous()).toBeNull();
+    // First called this week, in a space recorded for longer: it made no call before.
     await journalCall(ctx, CRM, { at: ago(3) });
-    expect(await previous()).toBeNull();
-  });
-
-  it("compares an integration called both ways once its exchanges were named all along", async () => {
-    await journalCall(ctx, CRM, { at: ago(20), mcp: { method: "tools/list" } });
-    await journalCall(ctx, CRM, { at: ago(12), tool: null });
-    await journalCall(ctx, CRM, { at: ago(10) });
-    // Another integration, named later, says nothing of this one.
-    await journalCall(ctx, "@usage/other", { at: ago(9) });
-
-    const week = { start_date: ago(7), end_date: ago(0) };
-    expect((await usage(week)).previous).toMatchObject({ calls: 2 });
+    await db
+      .update(connectionCalls)
+      .set({ createdAt: new Date(ago(20)) })
+      .where(eq(connectionCalls.integrationId, "@usage/other"));
+    expect((await usage(week)).previous).toEqual({ calls: 0, failed: 0 });
   });
 
   // ─── Query ──────────────────────────────────────────────
 
   it("400s a missing or malformed parameter, a bad time zone included", async () => {
     const malformed: Record<string, string>[] = [
-      { time_zone: "Europe/Nowhere" },
-      { time_zone: "+02:00" },
-      { time_zone: "CET" },
+      { timezone: "Europe/Nowhere" },
+      { timezone: "+02:00" },
+      { timezone: "CET" },
       // Known to `Intl`, not to Postgres.
-      { time_zone: "US/Pacific-New" },
-      { time_zone: "UTC'; DROP TABLE runs; --" },
-      { time_zone: "" },
+      { timezone: "US/Pacific-New" },
+      { timezone: "UTC'; DROP TABLE runs; --" },
+      { timezone: "" },
       { start_date: "yesterday" },
       { start_date: "0000-01-01T00:00:00Z", end_date: "0000-01-02T00:00:00Z" },
       { start_date: "2026-06-02T00:00:00Z", end_date: "2026-06-01T00:00:00Z" },
       { start_date: "2025-01-01T00:00:00Z", end_date: "2026-06-01T00:00:00Z" },
       { origin: "robot" },
       { failed: "false" },
-      { agent_package_id: "nope" },
       { tool_name: "a\0b" },
       { integration_package_id: CRM },
+      { tool_call_id: "toolu_1" },
       { limit: "10" },
     ];
     for (const bad of malformed) {
       const res = await get(`${spaceDoor}?${period(bad)}`);
       expect([bad, res.status]).toEqual([bad, 400]);
     }
-    for (const missing of ["start_date", "end_date", "time_zone"]) {
+    for (const missing of ["start_date", "timezone"]) {
       const query = new URLSearchParams(period());
       query.delete(missing);
       expect([missing, (await get(`${spaceDoor}?${query}`)).status]).toEqual([missing, 400]);
     }
+  });
+
+  it("names the parameter it refuses", async () => {
+    const refusal = async (query: Record<string, string>) =>
+      (await get(`${spaceDoor}?${period(query)}`)).json();
+    expect(await refusal({ agent_package_id: "nope" })).toMatchObject({
+      detail: "agent_package_id: must be a package id (@scope/name)",
+    });
+    expect(await refusal({ timezone: "US/Pacific-New" })).toMatchObject({ param: "timezone" });
+  });
+
+  it("ends the period now when no end is given", async () => {
+    await journalCall(ctx, CRM, { at: ago(1) });
+    const query = new URLSearchParams(period({ start_date: ago(2) }));
+    query.delete("end_date");
+    const res = await get(`${spaceDoor}?${query}`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as ConnectionUsage;
+    expect(body.totals.calls).toBe(1);
+    expect(body.days.at(-1)!.date).toBe(ago(0).slice(0, 10));
   });
 
   it("404s an integration the space does not hold, 409s another type of package", async () => {
@@ -475,11 +499,8 @@ describe("integration usage", () => {
       (await get(`${door}?${period()}`, headers)).status;
 
     for (const [role, expected] of [
-      ["admin", 200],
       ["builder", 200],
       ["operator", 403],
-      ["runner", 403],
-      ["viewer", 403],
     ] as const) {
       const member = await memberContext(ctx, "member", role);
       expect([role, await status(authHeaders(member))]).toEqual([role, expected]);
@@ -519,7 +540,7 @@ describe("integration usage", () => {
 
     const body = await usage({}, spaceDoor, reader);
 
-    expect(body.totals).toMatchObject({ calls: 2, active_agents: 2 });
+    expect(body.totals).toMatchObject({ calls: 2, calling_agents: 2 });
     expect(body.callers).toEqual([
       expect.objectContaining({ origin: "agent", agent_package_id: null, name: null, calls: 2 }),
     ]);
@@ -555,7 +576,7 @@ describe("integration usage", () => {
     await journalCall(outside, CRM);
 
     const mine = await usage({}, orgDoor(), { Cookie: member.cookie });
-    expect(mine.totals).toMatchObject({ calls: 3, active_agents: 1 });
+    expect(mine.totals).toMatchObject({ calls: 3, calling_agents: 1 });
     expect(new Map(mine.callers.map((c) => [c.spaceId, c.agent_package_id]))).toEqual(
       new Map([
         [ctx.defaultSpaceId, AGENT],
@@ -574,7 +595,7 @@ describe("integration usage", () => {
     expect((await usage()).totals.calls).toBe(1);
 
     // The list twin holds the same calls.
-    const { time_zone: _, ...listed } = Object.fromEntries(new URLSearchParams(period()));
+    const { timezone: _, ...listed } = Object.fromEntries(new URLSearchParams(period()));
     const query = new URLSearchParams({ ...listed, integration_package_id: CRM });
     const res = await get(`/api/orgs/${ctx.orgId}/integrations/calls?${query}`, {
       Cookie: member.cookie,

@@ -22,13 +22,14 @@ import {
   runs,
   type ConnectionCallRow,
 } from "@appstrate/db/schema";
+import { toPgSafe } from "@appstrate/db/pg-safe";
 import { INLINE_SHADOW_SCOPE } from "@appstrate/core/naming";
-import { getEnv } from "@appstrate/env";
 import type { ListEnvelope } from "@appstrate/shared-types";
 import { actorFilter, type Actor } from "../lib/actor.ts";
 import type { CallOrigin } from "../lib/call-origin.ts";
 import type { ConnectionPrincipal } from "../lib/connection-principal.ts";
 import type { SpaceGrant } from "../lib/permissions.ts";
+import { canReadEveryRun } from "../lib/run-visibility.ts";
 import { listResponse } from "@appstrate/core/list-query";
 import type { SpaceScope } from "../lib/scope.ts";
 import { meConnectionAuthorityFilter, sharedInto, withinSpaces } from "./connection-reach.ts";
@@ -53,12 +54,14 @@ export interface ConnectionCallView {
   host: string | null;
   outcome: string;
   duration_ms: number;
-  /** The JSON-RPC method of an MCP exchange; NULL for a plain HTTP call, or when not recorded. */
+  /** The JSON-RPC method of an MCP exchange; NULL for a plain HTTP call. */
   mcp_method: string | null;
   /** The upstream tool of a `tools/call`. */
   tool_name: string | null;
   /** Whether the tool of a `tools/call` failed; NULL when its server gave no answer. */
   tool_error: boolean | null;
+  /** The action of the run (`runId`) the call was made for, as its transcript names it. */
+  tool_call_id: string | null;
   /** The platform request that made the call; NULL for a call a run's sidecar reported. */
   request_id: string | null;
   /** When the call started; NULL when not recorded. */
@@ -95,6 +98,8 @@ export interface ConnectionCallFilters {
 export interface SpaceCallFilters extends ConnectionCallFilters {
   /** Lists {@link isCall} rows only: an integration's calls, as its usage counts them. */
   integrationId?: string;
+  /** Names one action within its run only: read with `runId`. */
+  toolCallId?: string;
   toolName?: string;
   /** Matches nothing in a space whose agents the reader may not see called ({@link namesCallers}). */
   agentId?: string;
@@ -137,25 +142,24 @@ function toView(row: ConnectionCallRow): ConnectionCallView {
     mcp_method: row.mcpMethod,
     tool_name: row.toolName,
     tool_error: row.toolError,
+    tool_call_id: row.toolCallId,
     request_id: row.requestId,
     called_at: row.calledAt?.toISOString() ?? null,
     call_id: row.callId,
   };
 }
 
-/** The oldest a row may be: the daily sweep deletes the older ones, and no read counts on them. */
-export function callsKeptSince(retentionDays = getEnv().CONNECTION_CALLS_RETENTION_DAYS): Date {
-  return new Date(Date.now() - retentionDays * 86_400_000);
-}
-
-/** A row of no MCP exchange, or a `tools/call`: never a tool listing nor a session opening. */
+/** A plain HTTP call (no MCP method) or a `tools/call`: never a tool listing nor a session opening. */
 export function isCall(): SQL {
   return sql`(${connectionCalls.mcpMethod} IS NULL OR ${connectionCalls.mcpMethod} = 'tools/call')`;
 }
 
-/** The tool failed, or the exchange did not end on a 1xx-3xx status (`outcome` also holds codes). */
+/**
+ * The tool failed, or the exchange ended on neither a 1xx-3xx status (`outcome` also holds codes)
+ * nor its caller's own decision to stop it.
+ */
 export function callFailed(): SQL<boolean> {
-  return sql<boolean>`(${connectionCalls.toolError} IS TRUE OR ${connectionCalls.outcome} !~ '^[1-3][0-9]{2}$')`;
+  return sql<boolean>`(${connectionCalls.toolError} IS TRUE OR ${connectionCalls.outcome} !~ '^([1-3][0-9]{2}|cancelled)$')`;
 }
 
 /** The run a call belongs to: joined by every query that reads {@link callOrigin}. */
@@ -179,7 +183,7 @@ export function callOrigin(): SQL<CallOrigin> {
 
 /** The spaces where the reader reads every run, and so already sees who ran which agent. */
 function namedSpaces(reader: CallReader): string[] {
-  return reader.grants.filter((g) => g.permissions.has("runs:read-all")).map((g) => g.spaceId);
+  return reader.grants.filter((g) => canReadEveryRun(g.permissions)).map((g) => g.spaceId);
 }
 
 /** The call was made where `reader` may be told which agent and which person made it. */
@@ -209,6 +213,7 @@ export function spaceCallFilter(reader: CallReader, filters: SpaceCallFilters): 
     filters.integrationId
       ? and(eq(connectionCalls.integrationId, filters.integrationId), isCall())
       : undefined,
+    filters.toolCallId ? eq(connectionCalls.toolCallId, toPgSafe(filters.toolCallId)) : undefined,
     filters.toolName ? eq(connectionCalls.toolName, filters.toolName) : undefined,
     filters.agentId ? and(eq(runs.packageId, filters.agentId), namesCallers(reader)) : undefined,
     filters.origin ? eq(callOrigin(), filters.origin) : undefined,

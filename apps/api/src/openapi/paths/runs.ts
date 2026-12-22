@@ -1137,6 +1137,14 @@ const canonicalRunsPaths = {
             "Return only the entries after this entry id. Anything but a non-negative integer is a 400.",
         },
         {
+          name: "tool_call_id",
+          in: "query",
+          required: false,
+          schema: { type: "string" },
+          description:
+            "Return only the entries holding this tool call: the assistant message with its `tool_call` part and the tool message with its `tool_call_response`, each whole. An id the run does not hold gives an empty list.",
+        },
+        {
           name: "limit",
           in: "query",
           required: false,

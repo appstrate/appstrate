@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useCallback, useMemo } from "react";
+import { isSpaceId } from "../lib/addresses";
 import { sheetOpens } from "../lib/sheet-reach";
 import { useCanReach } from "./use-can-reach";
 import { useCatalogueLibrary } from "./use-library";
@@ -25,13 +26,21 @@ export function useSheetOpens(): { opens: (packageId: string) => boolean; settle
   return { opens, settled: isSuccess };
 }
 
-/** `null` where the page does not open for the reader: the caller then draws no link. */
-export function usePackagePagePath(): (type: string, packageId: string) => string | null {
+/**
+ * In the page's own scope, or in `spaceId` (a row's, which « Tous les espaces » may repeat per
+ * space). `null` where the page does not open for the reader: the caller then draws no link.
+ */
+export function usePackagePagePath(): (
+  type: string,
+  packageId: string,
+  spaceId?: string,
+) => string | null {
   const address = usePackageAddress();
   const canReach = useCanReach();
   return useCallback(
-    (type, packageId) => {
-      const page = address(type, packageId);
+    (type, packageId, spaceId) => {
+      if (spaceId !== undefined && !isSpaceId(spaceId)) return null;
+      const page = address(type, packageId, spaceId);
       return canReach(page) ? page : null;
     },
     [address, canReach],

@@ -9,26 +9,28 @@ import { ArrowUpRight, ChartColumn } from "lucide-react";
 import { cn } from "@appstrate/ui/cn";
 import { Button } from "@appstrate/ui/components/button";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
-import { useAgentLinkInSpace, useReachableSpaceLink } from "../../hooks/use-can-reach";
+import { useNowTick } from "@appstrate/ui/use-now-tick";
 import {
-  useFilteredUsage,
   useIntegrationCalls,
+  useIntegrationUsage,
   type IntegrationCall,
   type IntegrationUsage,
 } from "../../hooks/use-integration-usage";
-import { useStudioPath } from "../../hooks/use-scope";
+import { useCallerName } from "../../hooks/use-caller-name";
+import { usePackagePagePath } from "../../hooks/use-sheet-opens";
 import { useSpansSpaces } from "../../hooks/use-spans-spaces";
-import { runRest } from "../../lib/addresses";
+import { useUrlModal } from "../../hooks/use-url-modal";
 import { agentChoices, isPackageId } from "../../lib/agent-filter";
 import { formatDateField, formatDay, formatRelativeTime } from "../../lib/format-date";
 import { formatDuration } from "../../lib/format-duration";
-import { CALLER_LABELS, CALLERS_LABELS, resultLabel, toolText } from "../../lib/integration-calls";
+import { CALLER_LABELS, toolText } from "../../lib/integration-calls";
 import { isQueryInFlight } from "../../lib/query-state";
 import { spaceLabel } from "../../lib/space-label";
 import { SPACE_PARAM } from "../../lib/space-filter";
 import { TOOLBAR_ACTION } from "../../lib/toolbar-button";
-import { dayOfRange, type UsageRange } from "../../lib/usage-period";
+import type { UsageRange } from "../../lib/usage-period";
 import {
+  CALL_PARAM,
   callFilters,
   isNarrowed,
   NO_FILTER,
@@ -37,6 +39,7 @@ import {
 } from "../../lib/usage-view";
 import { useColumnVisibility } from "../../stores/column-visibility-store";
 import type { useSpacesFor } from "../../hooks/use-space-action";
+import { CallResult } from "../call-detail";
 import { DataTable, type DataColumn } from "../data-table";
 import { DetailSectionCard } from "../detail-section-card";
 import { KeysetListFooter, ListToolbar, type FilterSpec } from "../list-toolbar";
@@ -45,21 +48,24 @@ import { ErrorState, NoMatchState } from "../page-states";
 import { useSpaceColumn } from "../space-column";
 import { SpaceTile } from "../space-name";
 import { CellText } from "../table-cells";
+import { CallPanel } from "./call-panel";
 import { DailyCallsChart, DailyCallsChartSkeleton } from "./daily-calls-chart";
 
 export function CallJournal({
   packageId,
   range,
+  callsRange,
   usage,
   spaces,
   view,
   hrefOf,
   change,
-  now,
   empty,
 }: {
   packageId: string;
   range: UsageRange;
+  /** The chosen day's, else the period's. */
+  callsRange: UsageRange;
   /** The whole period's, which names what there is to filter on; undefined until it is read. */
   usage: IntegrationUsage | undefined;
   /** The spaces the calls may come from. */
@@ -67,18 +73,13 @@ export function CallJournal({
   view: UsageView;
   hrefOf: (patch: Partial<UsageView>) => string;
   change: (patch: Partial<UsageView>) => void;
-  now: number;
   /** For a period without a call. */
   empty: ReactNode;
 }) {
   const { t } = useTranslation("settings");
   const filters = callFilters(view);
-  const counted = useFilteredUsage(packageId, range, filters);
-  const calls = useIntegrationCalls(
-    packageId,
-    (view.day && dayOfRange(view.day, range)) || range,
-    filters,
-  );
+  const counted = useIntegrationUsage(packageId, range, filters);
+  const calls = useIntegrationCalls(packageId, callsRange, filters);
   const rows = useMemo(() => calls.data?.pages.flatMap((page) => page.data) ?? [], [calls.data]);
   // Offline, a paused read has no answer either: it is still awaited.
   const waiting = isQueryInFlight(calls);
@@ -89,47 +90,43 @@ export function CallJournal({
     ? counted.data?.days.find((day) => day.date === view.day)?.calls
     : counted.data?.totals.calls;
 
-  const { columns, menu } = useColumnVisibility("integration-calls", useCallColumns(now));
+  const { columns, menu } = useColumnVisibility("integration-calls", useCallColumns());
   const callerOf = useCallerName();
-  const linkInSpace = useReachableSpaceLink();
-  const studio = useStudioPath();
+  const panel = useUrlModal(CALL_PARAM);
 
   return (
-    <div className="flex flex-col gap-4">
-      {/* The toolbar brings its own margin. */}
-      <div className="-mb-3">
-        <ListToolbar
-          filters={useCallFilterSpecs({
-            usage,
-            days: (counted.data ?? usage)?.days,
-            spaces,
-            view,
-            change,
-          })}
-          onReset={reset}
-          columns={menu}
-          actions={<AgentLink view={view} />}
-        />
-      </div>
+    <div>
+      <ListToolbar
+        filters={useCallFilterSpecs({
+          // Unread, the period leaves its filters to what the narrowed calls hold.
+          usage: usage ?? counted.data,
+          days: (counted.data ?? usage)?.days,
+          spaces,
+          view,
+          change,
+        })}
+        onReset={reset}
+        columns={menu}
+        actions={<AgentLink view={view} />}
+      />
       <DetailSectionCard title={t("integration.usage.chart.title")} icon={ChartColumn}>
-        {counted.error ? (
-          <ErrorState error={counted.error} compact />
-        ) : counted.data ? (
+        {counted.data ? (
           <DailyCallsChart
-            key={view.period}
             compact
             days={counted.data.days}
             chosenDay={view.day}
             failedOnly={view.failed}
             dayHref={(date) => hrefOf({ day: date === view.day ? undefined : date })}
           />
+        ) : counted.error ? (
+          <ErrorState error={counted.error} compact />
         ) : (
           <Waiting>
             <DailyCallsChartSkeleton compact />
           </Waiting>
         )}
       </DetailSectionCard>
-      <div>
+      <div className="mt-4">
         <div
           aria-busy={calls.isPlaceholderData || undefined}
           className={cn("transition-opacity", calls.isPlaceholderData && "opacity-60")}
@@ -140,13 +137,9 @@ export function CallJournal({
             columns={columns}
             rows={rows}
             rowKey={(call) => String(call.id)}
-            rowHref={(call) =>
-              call.runId && call.agent_package_id
-                ? linkInSpace(studio(runRest(call.agent_package_id, call.runId)), call.spaceId)
-                : undefined
-            }
+            rowAction={(call) => panel.open(String(call.id))}
             rowLabel={(call) =>
-              t("integration.usage.journal.run", {
+              t("integration.usage.journal.open", {
                 name: callerOf(call),
                 date: formatDateField(call.createdAt, "seconds"),
               })
@@ -175,6 +168,7 @@ export function CallJournal({
           ready={!waiting && !failed}
         />
       </div>
+      <CallPanel packageId={packageId} rows={rows} />
     </div>
   );
 }
@@ -182,36 +176,33 @@ export function CallJournal({
 /** `narrowed`: the address holds a filter, so the filter row is open. */
 export function CallJournalSkeleton({ narrowed }: { narrowed: boolean }) {
   const { t } = useTranslation("settings");
-  const { columns } = useColumnVisibility("integration-calls", useCallColumns(0));
+  const { columns } = useColumnVisibility("integration-calls", useCallColumns());
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-2">
+    <div>
+      <div className="mb-3 flex flex-col gap-2">
         <Skeleton className="h-8 w-52 max-w-full" />
         {narrowed && <Skeleton data-testid="filter-row-skeleton" className="h-8 w-96 max-w-full" />}
       </div>
       <DetailSectionCard title={t("integration.usage.chart.title")} icon={ChartColumn}>
         <DailyCallsChartSkeleton compact />
       </DetailSectionCard>
-      <DataTable
-        tableId="integration-calls"
-        label={t("integration.usage.view.calls")}
-        columns={columns}
-        rows={[]}
-        rowKey={(call) => String(call.id)}
-        isLoading
-      />
+      <div className="mt-4">
+        <DataTable
+          tableId="integration-calls"
+          label={t("integration.usage.view.calls")}
+          columns={columns}
+          rows={[]}
+          rowKey={(call) => String(call.id)}
+          isLoading
+        />
+      </div>
     </div>
   );
 }
 
-function useCallerName() {
+function useCallColumns(): DataColumn<IntegrationCall>[] {
   const { t } = useTranslation("settings");
-  return (call: IntegrationCall) =>
-    call.agent_name ?? call.agent_package_id ?? t(CALLER_LABELS[call.origin]);
-}
-
-function useCallColumns(now: number): DataColumn<IntegrationCall>[] {
-  const { t } = useTranslation("settings");
+  const now = useNowTick();
   const callerOf = useCallerName();
   const spaceColumn = useSpaceColumn<IntegrationCall>(useSpansSpaces());
   return [
@@ -229,8 +220,8 @@ function useCallColumns(now: number): DataColumn<IntegrationCall>[] {
       ),
     },
     {
-      id: "origin",
-      header: t("integration.usage.column.origin"),
+      id: "caller",
+      header: t("integration.usage.column.caller"),
       width: 150,
       elastic: true,
       cell: (call) => <CellText title={callerOf(call)}>{callerOf(call)}</CellText>,
@@ -276,35 +267,14 @@ function useCallColumns(now: number): DataColumn<IntegrationCall>[] {
   ];
 }
 
-function CallResult({ call }: { call: IntegrationCall }) {
-  const { t } = useTranslation("settings");
-  const label = resultLabel(call);
-  const text = label ? t(label, { status: call.outcome }) : call.outcome;
-  return (
-    <span
-      className="relative z-10 flex min-w-0 items-center gap-2 text-xs"
-      title={text.includes(call.outcome) ? text : `${text} (${call.outcome})`}
-    >
-      <span
-        aria-hidden
-        className={cn(
-          "size-1.5 shrink-0 rounded-full",
-          call.failed ? "bg-destructive" : "bg-primary",
-        )}
-      />
-      <span className="truncate">{text}</span>
-    </span>
-  );
-}
-
 /** The page of the one agent the calls are narrowed to. */
 function AgentLink({ view: { caller, spaces } }: { view: UsageView }) {
   const { t } = useTranslation("settings");
-  const agentLink = useAgentLinkInSpace();
+  const pagePath = usePackagePagePath();
   const page =
-    caller && isPackageId(caller)
-      ? agentLink(caller, spaces.length === 1 ? spaces[0] : undefined)
-      : undefined;
+    caller &&
+    isPackageId(caller) &&
+    pagePath("agent", caller, spaces.length === 1 ? spaces[0] : undefined);
   if (!page) return null;
   return (
     <Button variant="outline" size="sm" className={TOOLBAR_ACTION} render={<Link to={page} />}>
@@ -346,7 +316,10 @@ function useCallFilterSpecs({
       [...agents].map(([id, name]) => ({ id, display_name: name, icon: null, color: null })),
       chosenAgent,
     ).map(({ id, label }) => ({ value: id, label })),
-    ...[...origins].map((origin) => ({ value: origin, label: t(CALLERS_LABELS[origin]) })),
+    ...[...origins].map((origin) => ({
+      value: origin,
+      label: t(CALLER_LABELS[origin], { count: 2 }),
+    })),
   ];
 
   return [

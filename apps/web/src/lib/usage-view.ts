@@ -4,16 +4,18 @@
 
 import type { IntegrationUsage } from "../hooks/use-integration-usage";
 import { isPackageId } from "./agent-filter";
+import { CALLER_LABELS } from "./integration-calls";
 import { readList } from "./list-params";
 import { SPACE_PARAM } from "./space-filter";
-import { dayOfRange, USAGE_PERIODS, usageRange, type UsagePeriod } from "./usage-period";
+import { dayOfPeriod, USAGE_PERIODS, type UsagePeriod } from "./usage-period";
 
 export type CallOrigin = IntegrationUsage["callers"][number]["origin"];
 
-const ORIGINS: readonly CallOrigin[] = ["agent", "inline_run", "deleted_agent", "chat", "api"];
 const DEFAULT_PERIOD: UsagePeriod = "30d";
-/** The API's own bound (`observedToolNameSchema`, whose module is not one for the browser). */
-const TOOL_NAME_MAX = 128;
+/** The names the API takes (`observedToolNameSchema`, whose module is not one for the browser). */
+const isToolName = (name: string) => name !== "" && name.length <= 128 && !name.includes("\0");
+/** The call open in the panel over the list: a change of view leaves it behind. */
+export const CALL_PARAM = "call";
 
 export interface UsageView {
   /** The filters below belong to the calls: the summary has the period alone. */
@@ -37,11 +39,10 @@ export const NO_FILTER = {
   failed: false,
 } satisfies Partial<UsageView>;
 
-const isOrigin = (value: string): value is CallOrigin =>
-  (ORIGINS as readonly string[]).includes(value);
+const isOrigin = (value: string): value is CallOrigin => Object.keys(CALLER_LABELS).includes(value);
 
 const dayIn = (day: string | null | undefined, period: UsagePeriod, now: number, zone: string) =>
-  day && dayOfRange(day, usageRange(period, now, zone)) ? day : undefined;
+  day && dayOfPeriod(day, period, now, zone) ? day : undefined;
 
 /** `view` after a change; a day the new period does not hold goes, and a space not `offered`. */
 export function changeUsageView(
@@ -74,7 +75,7 @@ export function readUsageView(
     view: "calls",
     period,
     day: dayIn(params.get("day"), period, now, timeZone),
-    tool: tool && tool.length <= TOOL_NAME_MAX ? tool : undefined,
+    tool: tool !== null && isToolName(tool) ? tool : undefined,
     caller: caller && (isPackageId(caller) || isOrigin(caller)) ? caller : undefined,
     spaces: [...new Set(readList(params.get(SPACE_PARAM), offered))],
     failed: params.get("failed") === "true",
@@ -84,6 +85,7 @@ export function readUsageView(
 /** The address of `view` on the page open at `params`, whose other panels keep theirs. */
 export function usageHref(params: URLSearchParams, view: UsageView): string {
   const next = new URLSearchParams(params);
+  next.delete(CALL_PARAM);
   const calls = view.view === "calls";
   const own = {
     view: calls && "calls",

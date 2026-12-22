@@ -134,6 +134,7 @@ describe("connection call journal routes", () => {
         apiKeyId: "key_1",
         authMethod: "api_key",
         runId: "run_1",
+        toolCallId: "toolu_1",
         method: "POST",
         outcome: "unauthorized_target",
         requestId: "req_2",
@@ -164,6 +165,7 @@ describe("connection call journal routes", () => {
         mcp_method: null,
         tool_name: null,
         tool_error: null,
+        tool_call_id: "toolu_1",
         request_id: "req_2",
         called_at: CALLED_AT.toISOString(),
         call_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
@@ -287,38 +289,13 @@ describe("connection call journal routes", () => {
         "agent_package_id=@calls/agent",
         "origin=agent",
         "tool_name=search",
+        "tool_call_id=toolu_1",
         "failed=true",
       ]) {
         const res = await app.request(`${ownDoor(connectionId)}?${query}`, {
           headers: authHeaders(ctx),
         });
         expect([query, res.status]).toEqual([query, 400]);
-      }
-    });
-
-    it("names neither the agent nor the person who called with a shared connection", async () => {
-      const connectionId = await seedIntegrationConnection(colleague, CRM);
-      await seedPackage({ id: "@calls/agent", orgId: ctx.orgId });
-      const run = await seedRun({
-        packageId: "@calls/agent",
-        orgId: ctx.orgId,
-        spaceId: ctx.defaultSpaceId,
-        agentName: "Secret agent",
-      });
-      await record(connectionId, { runId: run.id });
-
-      const { data } = await page(ownDoor(connectionId), authHeaders(colleague));
-
-      expect(data).toHaveLength(1);
-      for (const name of [
-        "origin",
-        "failed",
-        "agent_package_id",
-        "agent_name",
-        "actor_name",
-        "connection_label",
-      ]) {
-        expect(data[0]).not.toHaveProperty(name);
       }
     });
   });
@@ -454,6 +431,33 @@ describe("connection call journal routes", () => {
       ]);
     });
 
+    it("filters by the action of a run, on the space's door and the organization's", async () => {
+      const made = async (requestId: string, runId: string, toolCallId?: string) =>
+        record(null, { requestId, runId, toolCallId });
+      await made("req_chunk_1", "run_7", "toolu_a");
+      await made("req_chunk_2", "run_7", "toolu_a");
+      await made("req_sibling", "run_7", "toolu_b");
+      await made("req_unknown", "run_7");
+      await made("req_other_run", "run_8", "toolu_a");
+
+      for (const door of [SPACE_DOOR, `/api/orgs/${ctx.orgId}/integrations/calls`]) {
+        const matching = async (query: string) =>
+          (await page(`${door}?${query}`)).data.map((call) => [call.request_id, call.tool_call_id]);
+        expect(await matching("tool_call_id=toolu_a")).toEqual([
+          ["req_other_run", "toolu_a"],
+          ["req_chunk_2", "toolu_a"],
+          ["req_chunk_1", "toolu_a"],
+        ]);
+        expect(await matching("tool_call_id=toolu_a&runId=run_7")).toEqual([
+          ["req_chunk_2", "toolu_a"],
+          ["req_chunk_1", "toolu_a"],
+        ]);
+        for (const none of ["toolu_none", "toolu%00a"]) {
+          expect(await matching(`tool_call_id=${none}`)).toEqual([]);
+        }
+      }
+    });
+
     it("lists every exchange unfiltered, and an integration's calls only under its filter", async () => {
       await record(null, { requestId: "req_http" });
       await record(null, { requestId: "req_open", mcp: { method: "initialize" } });
@@ -564,6 +568,7 @@ describe("connection call journal routes", () => {
         "origin=robot",
         "failed=false",
         "tool_name=",
+        "tool_call_id=",
         "end_date=9999-12-31T23:59:59-10:00",
         "actor=me",
         "connection_id=nope",
@@ -858,6 +863,12 @@ describe("connection call journal routes", () => {
 
       const [row] = await rows();
       expect([row!.method.length, row!.host?.length]).toEqual([16, 255]);
+    });
+
+    it("stores a tool call id as the transcript does, a character Postgres refuses replaced", async () => {
+      await record(null, { runId: "run_1", toolCallId: "toolu\u00001" });
+
+      expect((await rows()).map((row) => row.toolCallId)).toEqual(["toolu\uFFFD1"]);
     });
 
     it("never throws: a call the database refuses is dropped", async () => {

@@ -6,7 +6,7 @@
  * configures integrations.
  */
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { useLocation, useNavigate } from "react-router";
@@ -15,6 +15,7 @@ import { cn } from "@appstrate/ui/cn";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@appstrate/ui/components/toggle-group";
+import { useNowTick } from "@appstrate/ui/use-now-tick";
 import {
   useIntegrationUnusedAccess,
   useIntegrationUsage,
@@ -27,6 +28,7 @@ import { formatDateField, formatDay } from "../../lib/format-date";
 import { formatDuration } from "../../lib/format-duration";
 import { failureRate, formatNumber, formatPercent } from "../../lib/format-number";
 import {
+  dayOfPeriod,
   readerTimeZone,
   usageRange,
   USAGE_PERIOD_DAYS,
@@ -108,17 +110,22 @@ function useUsageView(spaces: CountedSpaces) {
   const offered = spaces.length > 1 ? spaces.map((space) => space.id) : [];
   const location = useLocation();
   const navigate = useNavigate();
-  // Held while the tab is open: the bounds it gives are in the reads' keys.
-  const [now] = useState(() => Date.now());
+  const now = useNowTick();
   const timeZone = readerTimeZone();
   const params = new URLSearchParams(location.search);
   const view = readUsageView(params, offered, now, timeZone);
   const hrefOf = (patch: Partial<UsageView>) =>
     usageHref(params, changeUsageView(view, patch, offered, now, timeZone));
+  const range = usageRange(view.period, now, timeZone);
   return {
     view,
-    now,
-    range: usageRange(view.period, now, timeZone),
+    range,
+    /** The chosen day's, else the period's. */
+    callsRange: (view.day && dayOfPeriod(view.day, view.period, now, timeZone)) || range,
+    dates: {
+      from: formatDay(range.start, "short", timeZone),
+      to: formatDay(new Date(now), "short", timeZone),
+    },
     hrefOf,
     change: (patch: Partial<UsageView>) => void navigate(hrefOf(patch), { state: location.state }),
   };
@@ -144,13 +151,8 @@ function UsagePanel({
   countsAgents: boolean;
 }) {
   const { t } = useTranslation("settings");
-  const { view, now, range, hrefOf, change } = useUsageView(spaces);
+  const { view, range, callsRange, dates, hrefOf, change } = useUsageView(spaces);
   const usage = useIntegrationUsage(packageId, range);
-  const access = useIntegrationUnusedAccess(packageId, readsAccess);
-  const dates = {
-    from: formatDay(range.start, "short", range.timeZone),
-    to: formatDay(range.end, "short", range.timeZone),
-  };
   const history = historyText(t, usage.data, view.period, range);
   const empty = (
     <EmptyState
@@ -178,10 +180,6 @@ function UsagePanel({
     top.current?.scrollIntoView({ block: "nearest" });
     if (document.activeElement === document.body) top.current?.focus({ preventScroll: true });
   }, [view.view]);
-  const views = [
-    { value: "summary" as const, label: t("integration.usage.view.summary") },
-    { value: "calls" as const, label: t("integration.usage.view.calls") },
-  ];
 
   if (usage.data?.calls_recorded === false)
     return (
@@ -194,7 +192,7 @@ function UsagePanel({
       <div
         ref={top}
         role="group"
-        aria-label={views.find(({ value }) => value === view.view)?.label}
+        aria-label={t("integration.usage.view.controls")}
         tabIndex={-1}
         className="focus-visible:outline-ring flex scroll-mt-80 flex-col gap-2 outline-offset-4"
       >
@@ -202,7 +200,10 @@ function UsagePanel({
           <CollectionTabs<UsageView["view"]>
             value={view.view}
             label={t("integration.usage.view.label")}
-            options={views}
+            options={[
+              { value: "summary", label: t("integration.usage.view.summary") },
+              { value: "calls", label: t("integration.usage.view.calls") },
+            ]}
             hrefOf={(next) => hrefOf({ view: next })}
           />
           <PeriodControl period={view.period} onChange={(period) => change({ period })} />
@@ -227,20 +228,19 @@ function UsagePanel({
         <CallJournal
           packageId={packageId}
           range={range}
+          callsRange={callsRange}
           usage={usage.data}
           spaces={spaces}
           view={view}
           hrefOf={hrefOf}
           change={change}
-          now={now}
           empty={empty}
         />
       ) : (
         <UsageSummary
+          packageId={packageId}
           usage={usage}
-          access={access}
-          period={view.period}
-          now={now}
+          readsAccess={readsAccess}
           countsAgents={countsAgents}
           callsHref={(filter) => hrefOf({ view: "calls", ...filter })}
           empty={empty}
@@ -251,36 +251,27 @@ function UsagePanel({
 }
 
 function UsageSummary({
+  packageId,
   usage: { data: usage, error },
-  access,
-  period,
-  now,
+  readsAccess,
   countsAgents,
   callsHref,
   empty,
 }: {
+  packageId: string;
   usage: ReturnType<typeof useIntegrationUsage>;
-  access: ReturnType<typeof useIntegrationUnusedAccess>;
-  period: UsagePeriod;
-  now: number;
+  readsAccess: boolean;
   countsAgents: boolean;
   callsHref: CallsHref;
   empty: ReactNode;
 }) {
   const { t } = useTranslation("settings");
+  const access = useIntegrationUnusedAccess(packageId, readsAccess);
   return (
     <>
-      {error ? (
-        <ErrorState error={error} />
-      ) : !usage ? (
-        <Waiting className="flex flex-col gap-6">
-          <UsageBody usage={undefined} period={period} now={now} callsHref={callsHref} />
-        </Waiting>
-      ) : (
+      {usage ? (
         <UsageBody
           usage={usage}
-          period={period}
-          now={now}
           callsHref={callsHref}
           declaring={
             countsAgents
@@ -291,13 +282,21 @@ function UsageSummary({
           }
           empty={empty}
         />
-      )}
-      {access.error ? (
-        <DetailSectionCard title={t("integration.usage.unused.unread")}>
-          <ErrorState error={access.error} compact />
-        </DetailSectionCard>
+      ) : error ? (
+        <ErrorState error={error} />
       ) : (
-        access.data && <UnusedAccessCard access={access.data} />
+        <Waiting className="flex flex-col gap-6">
+          <UsageBody usage={undefined} callsHref={callsHref} />
+        </Waiting>
+      )}
+      {access.data ? (
+        <UnusedAccessCard access={access.data} />
+      ) : (
+        access.error && (
+          <DetailSectionCard title={t("integration.usage.unused.unread")}>
+            <ErrorState error={access.error} compact />
+          </DetailSectionCard>
+        )
       )}
     </>
   );
@@ -313,7 +312,11 @@ function historyText(
   if (!usage?.calls_recorded_since) return null;
   const date = formatDateField(usage.calls_recorded_since, "date");
   if (usage.retention_days < USAGE_PERIOD_DAYS[period])
-    return t("integration.usage.kept", { count: usage.retention_days, date });
+    return t("integration.usage.kept", {
+      count: usage.retention_days,
+      value: formatNumber(usage.retention_days),
+      date,
+    });
   return new Date(usage.calls_recorded_since) > range.start
     ? t("integration.usage.recordedSince", { date })
     : null;
@@ -358,15 +361,11 @@ type CallsHref = (filter: Partial<UsageView>) => string;
 /** The figures, then the chart and the tables, or `empty` in their place; `usage` undefined draws it all loading. */
 function UsageBody({
   usage,
-  period,
-  now,
   callsHref,
   declaring,
   empty,
 }: {
   usage: IntegrationUsage | undefined;
-  period: UsagePeriod;
-  now: number;
   callsHref: CallsHref;
   declaring?: number | "pending";
   empty?: ReactNode;
@@ -382,11 +381,7 @@ function UsageBody({
         <>
           <DetailSectionCard title={t("integration.usage.chart.title")} icon={ChartColumn}>
             {usage ? (
-              <DailyCallsChart
-                key={period}
-                days={usage.days}
-                dayHref={(day) => callsHref({ day })}
-              />
+              <DailyCallsChart days={usage.days} dayHref={(day) => callsHref({ day })} />
             ) : (
               <DailyCallsChartSkeleton />
             )}
@@ -401,13 +396,47 @@ function UsageBody({
                   : "@min-[1050px]:grid-cols-2",
               )}
             >
-              <CallersCard usage={usage} callsHref={callsHref} now={now} />
+              <CallersCard usage={usage} callsHref={callsHref} />
               <ToolsCard usage={usage} callsHref={callsHref} />
             </div>
           </div>
         </>
       )}
     </>
+  );
+}
+
+/** Loading while `value` is undefined. */
+function Figure({
+  label,
+  value,
+  detail,
+  href,
+}: {
+  label: string;
+  value: string | undefined;
+  detail: ReactNode;
+  href?: string | undefined;
+}) {
+  return (
+    <OperationalStat
+      label={label}
+      // From the top: a detail that wraps would shift its figure out of line with the others.
+      className="bg-card [&>*]:justify-start"
+      target={href === undefined ? undefined : { to: href }}
+      value={
+        <>
+          {value ?? <SkeletonLine className="w-10" />}
+          <span className="text-muted-foreground block text-xs font-normal">
+            {value === undefined || detail === "pending" ? (
+              <SkeletonLine className="w-24" />
+            ) : (
+              detail
+            )}
+          </span>
+        </>
+      }
+    />
   );
 }
 
@@ -421,91 +450,42 @@ function UsageFigures({
   declaring?: number | "pending";
 }) {
   const { t } = useTranslation("settings");
-  const waiting = {
-    value: <SkeletonLine className="w-10" />,
-    detail: <SkeletonLine className="w-24" />,
-  };
   const totals = usage?.totals;
-  const figures: {
-    id: string;
-    label: string;
-    value: ReactNode;
-    detail?: ReactNode;
-    href?: string;
-  }[] = [
-    {
-      id: "calls",
-      label: t("integration.usage.figure.calls"),
-      ...(totals
-        ? {
-            value: formatNumber(totals.calls),
-            detail: changeText(t, totals.calls, usage.previous?.calls),
-            href: totals.calls ? callsHref({}) : undefined,
-          }
-        : waiting),
-    },
-    {
-      id: "failures",
-      label: t("integration.usage.figure.failureRate"),
-      ...(totals
-        ? {
-            value: totals.calls ? failureRate(totals) : "—",
-            detail: totals.calls
-              ? t("integration.usage.failures", {
-                  count: totals.failed,
-                  value: formatNumber(totals.failed),
-                })
-              : undefined,
-            href: totals.failed ? callsHref({ failed: true }) : undefined,
-          }
-        : waiting),
-    },
-    {
-      id: "agents",
-      label: t("integration.usage.figure.activeAgents"),
-      ...(totals
-        ? {
-            value: formatNumber(totals.active_agents),
-            // Two facts, never « 4 sur 3 »: an agent that called may no longer declare it.
-            detail:
-              declaring === "pending"
-                ? waiting.detail
-                : declaring !== undefined &&
-                  t("integration.usage.declaring", {
-                    count: declaring,
-                    value: formatNumber(declaring),
-                  }),
-          }
-        : waiting),
-    },
-    {
-      id: "duration",
-      label: t("integration.usage.figure.medianDuration"),
-      ...(totals
-        ? {
-            value:
-              totals.median_duration_ms === null ? "—" : formatDuration(totals.median_duration_ms),
-          }
-        : { value: waiting.value }),
-    },
-  ];
   return (
     <dl className="bg-border grid grid-cols-2 gap-px overflow-hidden rounded-lg border lg:grid-cols-4">
-      {figures.map(({ id, label, value, detail, href }) => (
-        <OperationalStat
-          key={id}
-          label={label}
-          // From the top: a detail that wraps would shift its figure out of line with the others.
-          className="bg-card [&>*]:justify-start"
-          target={href === undefined ? undefined : { to: href }}
-          value={
-            <>
-              {value}
-              <span className="text-muted-foreground block text-xs font-normal">{detail}</span>
-            </>
-          }
-        />
-      ))}
+      <Figure
+        label={t("integration.usage.figure.calls")}
+        value={totals && formatNumber(totals.calls)}
+        detail={totals && changeText(t, totals.calls, usage.previous?.calls)}
+        href={totals?.calls ? callsHref({}) : undefined}
+      />
+      <Figure
+        label={t("integration.usage.figure.failureRate")}
+        value={totals && (totals.calls ? failureRate(totals) : "—")}
+        detail={totals?.calls ? failuresText(t, totals.failed, usage?.previous) : undefined}
+        href={totals?.failed ? callsHref({ failed: true }) : undefined}
+      />
+      <Figure
+        label={t("integration.usage.figure.callingAgents")}
+        value={totals && formatNumber(totals.calling_agents)}
+        // Two facts, never « 4 sur 3 »: an agent that called may no longer declare it.
+        detail={
+          typeof declaring === "number"
+            ? t("integration.usage.declaring", { count: declaring, value: formatNumber(declaring) })
+            : declaring
+        }
+      />
+      <Figure
+        label={t("integration.usage.figure.medianDuration")}
+        value={
+          totals &&
+          (totals.median_duration_ms === null ? "—" : formatDuration(totals.median_duration_ms))
+        }
+        detail={
+          typeof totals?.p95_duration_ms === "number" &&
+          t("integration.usage.p95", { duration: formatDuration(totals.p95_duration_ms) })
+        }
+      />
     </dl>
   );
 }
@@ -520,9 +500,21 @@ function changeText(t: TFunction, calls: number, before: number | undefined): st
       });
 }
 
+/** « 12 échecs · 3 % sur la période précédente », the rate where that period had calls. */
+function failuresText(
+  t: TFunction,
+  failed: number,
+  previous: IntegrationUsage["previous"] | undefined,
+): string {
+  const failures = t("integration.usage.failures", { count: failed, value: formatNumber(failed) });
+  return previous?.calls
+    ? t("integration.usage.failuresBefore", { failures, rate: failureRate(previous) })
+    : failures;
+}
+
 /** The tab while the page loads, in the shape of the view its address opens on. */
 export function IntegrationUsageSkeleton() {
-  const { view, now, hrefOf } = useUsageView(useSpacesFor(NEED).targets);
+  const { view, hrefOf } = useUsageView(useSpacesFor(NEED).targets);
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -533,7 +525,7 @@ export function IntegrationUsageSkeleton() {
       {view.view === "calls" ? (
         <CallJournalSkeleton narrowed={isNarrowed(view)} />
       ) : (
-        <UsageBody usage={undefined} period={view.period} now={now} callsHref={hrefOf} />
+        <UsageBody usage={undefined} callsHref={hrefOf} />
       )}
     </div>
   );

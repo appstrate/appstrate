@@ -3,20 +3,24 @@
 /** A run list whose background refetch failed keeps the runs it already shows. */
 
 import { describe, it, expect } from "bun:test";
-import { QueryClient } from "@tanstack/react-query";
+import type { QueryClient } from "@tanstack/react-query";
 import type { EnrichedRun, ListEnvelope } from "@appstrate/shared-types";
 import commonFr from "../../locales/fr/common.json";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { paginatedRunsKeys } from "../../lib/query-keys.ts";
-import { TEST_ORG, renderInSpace } from "../../test/space-context.ts";
+import { installSpaStorage } from "../../test/fake-storage.ts";
+import { memberSpaceClient, renderInSpace, testSpace, TEST_ORG } from "../../test/space-context.ts";
 import { RunList } from "../run-list.tsx";
 import { makeRun } from "../../test/run-fixture.ts";
 
+installSpaStorage();
 await i18nReady;
 await i18n.changeLanguage("fr");
 
 const PACKAGE_ID = "@acme/reporter";
 const RUN_HREF = `/o/acme/s/spc_a/agents/${PACKAGE_ID}/runs/run_1`;
+
+const readerClient = () => memberSpaceClient([testSpace("spc_a", ["agents:read", "runs:read"])]);
 
 /** The agent's Runs tab, in the space `spc_a` of the test organization. */
 const renderList = (queryClient: QueryClient) =>
@@ -28,7 +32,7 @@ const renderList = (queryClient: QueryClient) =>
 
 /** The cache entry `RunList` reads for an agent's first page, left failed by its last fetch. */
 function failedQuery(data: ListEnvelope<EnrichedRun> | undefined): QueryClient {
-  const queryClient = new QueryClient();
+  const queryClient = readerClient();
   const key = paginatedRunsKeys.list(
     TEST_ORG.id,
     "spc_a",
@@ -43,6 +47,7 @@ function failedQuery(data: ListEnvelope<EnrichedRun> | undefined): QueryClient {
     undefined,
     25,
   );
+  queryClient.setDefaultOptions({ queries: { retryOnMount: false } });
   if (data) queryClient.setQueryData(key, { pages: [data], pageParams: [undefined] });
   const query = queryClient.getQueryCache().build(queryClient, { queryKey: key });
   query.setState({ status: "error", error: new Error("refetch failed"), fetchFailureCount: 1 });
@@ -86,7 +91,7 @@ describe("RunList inside one agent", () => {
 
 describe("RunList narrowed by the runs page's filters", () => {
   it("reads the list of the chosen agent and period", () => {
-    const queryClient = new QueryClient();
+    const queryClient = readerClient();
     const key = paginatedRunsKeys.list(
       TEST_ORG.id,
       "spc_a",

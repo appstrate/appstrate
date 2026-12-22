@@ -11,7 +11,8 @@ export const USAGE_PERIOD_DAYS: Record<UsagePeriod, number> = { "7d": 7, "30d": 
 
 export interface UsageRange {
   start: Date;
-  end: Date;
+  /** A chosen day's last instant; a period runs up to now. */
+  end?: Date;
   /** The zone the API cuts the days in. */
   timeZone: string;
 }
@@ -32,30 +33,38 @@ export function readerTimeZone(
   }
 }
 
-/** From midnight of the first day, in `timeZone` (`readerTimeZone`), to `now`. */
+/**
+ * From midnight of the first day, in `timeZone` (`readerTimeZone`): the same all day long, since the
+ * reads are cached under it.
+ */
 export function usageRange(period: UsagePeriod, now: number, timeZone: string): UsageRange {
-  const end = new Date(now);
+  const today = new Date(now);
   const back = USAGE_PERIOD_DAYS[period] - 1;
   const start =
     timeZone === "UTC"
-      ? midnight(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate() - back, timeZone)
-      : midnight(end.getFullYear(), end.getMonth(), end.getDate() - back, timeZone);
-  return { start, end, timeZone };
+      ? midnight(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - back, timeZone)
+      : midnight(today.getFullYear(), today.getMonth(), today.getDate() - back, timeZone);
+  return { start, timeZone };
 }
 
 function midnight(year: number, month: number, day: number, timeZone: string): Date {
   return timeZone === "UTC" ? new Date(Date.UTC(year, month, day)) : new Date(year, month, day);
 }
 
-/** The part of `range` on calendar day `date` (`YYYY-MM-DD`); `null` outside it, or for no such date. */
-export function dayOfRange(date: string, range: UsageRange): UsageRange | null {
+/** The whole of calendar day `date` (`YYYY-MM-DD`); `null` outside the period, or for no such date. */
+export function dayOfPeriod(
+  date: string,
+  period: UsagePeriod,
+  now: number,
+  timeZone: string,
+): UsageRange | null {
   const [year, month, day] = date.split("-").map(Number);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !year || !month || !day) return null;
   // The 31st of February rolls over to March.
   if (new Date(Date.UTC(year, month - 1, day)).getUTCDate() !== day) return null;
-  const start = midnight(year, month - 1, day, range.timeZone);
-  if (start < range.start || start > range.end) return null;
+  const start = midnight(year, month - 1, day, timeZone);
+  if (start < usageRange(period, now, timeZone).start || start.getTime() > now) return null;
   // The API takes both bounds in.
-  const last = midnight(year, month - 1, day + 1, range.timeZone).getTime() - 1;
-  return { ...range, start, end: new Date(Math.min(last, range.end.getTime())) };
+  const end = new Date(midnight(year, month - 1, day + 1, timeZone).getTime() - 1);
+  return { start, end, timeZone };
 }

@@ -47,7 +47,7 @@ import {
 import { connectionOf, RUN_LOOP_AUTH_METHOD, type ApiCallRun } from "./api-source.ts";
 import { exposeSpecTools, upstreamTool, type SpecExposure, type UpstreamTool } from "./exposure.ts";
 
-/** The model's tool call an exchange belongs to: what a run it launches records as its origin. */
+/** The model's tool call an exchange belongs to: journaled on its call, the origin of a run it launches. */
 const toolCallOfExchange = new AsyncLocalStorage<string | null>();
 
 /**
@@ -123,6 +123,7 @@ export function remoteMcpToolSource(input: {
       requestId: null,
     },
     runId: run.id,
+    toolCallId: () => toolCallOfExchange.getStore() ?? null,
   };
   // A server asking for a credential is answered after what the run lacks: a connection to
   // make (an optional one served without), or an authentication the integration never declared.
@@ -175,10 +176,6 @@ export function remoteMcpToolSource(input: {
           deadline,
           connectionId: spec.connection.id,
           run: platformRunSelection({ ...scope, runId: run.id, integrationId }),
-          launchOrigin: () => ({
-            runId: run.id,
-            toolCallId: toolCallOfExchange.getStore() ?? null,
-          }),
         })
       : directMcpOperation({
           ...base,

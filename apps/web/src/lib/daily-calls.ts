@@ -42,22 +42,6 @@ export function sumCalls(days: readonly DailyCalls[]): Pick<DailyCalls, "calls" 
   );
 }
 
-const NOTABLE_FAILURES = 3;
-
-/**
- * The day with the most failures (the latest of equals) when it stands out: several, at twice the
- * period's own failure rate or more. An integration failing evenly has no such day.
- */
-export function standoutDay(days: readonly DailyCalls[]): DailyCalls | null {
-  const total = sumCalls(days);
-  const worst = days.reduce<DailyCalls | null>(
-    (found, day) => (day.failed >= (found?.failed ?? 1) ? day : found),
-    null,
-  );
-  if (!worst || worst.failed < NOTABLE_FAILURES) return null;
-  return worst.failed / worst.calls >= (2 * total.failed) / total.calls ? worst : null;
-}
-
 /** Where an arrow, Home or End leads from day `index`; `null` for any other key, or a browser's shortcut. */
 export function dayAtKey(
   { key, altKey, ctrlKey, metaKey }: Pick<KeyboardEvent, "key" | "altKey" | "ctrlKey" | "metaKey">,

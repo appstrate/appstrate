@@ -44,6 +44,11 @@ describe("the address of the usage", () => {
     expect(href({ ...FULL, view: "summary" }, search)).toBe("?toolStatus=new&period=90d#usage");
   });
 
+  it("leaves the open call behind", () => {
+    expect(href(FULL, "call=7")).toBe(href(FULL));
+    expect(href(SUMMARY, "call=7")).toBe("#usage");
+  });
+
   it("reads a value the page cannot show as absent", () => {
     const wrong = [
       "period=1y",
@@ -54,6 +59,7 @@ describe("the address of the usage", () => {
       "day=2026-12-22",
       "tool=",
       `tool=${"x".repeat(129)}`,
+      "tool=a%00b",
       "caller=robot",
       "space=spc_c,nope",
       "failed=false",

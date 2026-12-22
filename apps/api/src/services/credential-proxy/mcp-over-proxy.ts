@@ -12,13 +12,13 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import {
   httpStatusOf,
   invalidResultOf,
-  isAnsweredCallError,
   isRequestTimeout,
   jsonRpcErrorOf,
-  mcpRequestOf,
+  mcpMethodOf,
+  toolCallEnd,
   type AppstrateMcpClient,
   type AppstrateTool,
-  type McpRequest,
+  type CallToolResult,
 } from "@appstrate/mcp-transport";
 import { untilAborted } from "@appstrate/runner-pi";
 import { getErrorMessage } from "@appstrate/core/errors";
@@ -30,7 +30,6 @@ import {
   requiredScopesFromChallenge,
 } from "@appstrate/core/www-authenticate";
 import { templateHost } from "@appstrate/afps-runtime/resolvers";
-import type { LaunchOrigin } from "@appstrate/core/module";
 import type { Actor } from "../../lib/actor.ts";
 import { credentialMember, type CredentialStatus } from "../../lib/credential-status-header.ts";
 import { findCause } from "@appstrate/core/error-cause";
@@ -70,6 +69,11 @@ interface McpOperationInput {
    * journaled as it ends ({@link operationJournal}).
    */
   runId?: string;
+  /**
+   * The model's tool call that run is serving, read as an exchange or a `callTool` starts: journaled
+   * on the call, and the origin of a run it launches through this instance's own MCP endpoint.
+   */
+  toolCallId?: () => string | null;
 }
 
 type ProxiedMcpOperationInput = McpOperationInput & {
@@ -77,11 +81,6 @@ type ProxiedMcpOperationInput = McpOperationInput & {
   actor: Actor;
   /** The connection, as a `connection_id` names it; the proxy selects one when omitted. */
   connectionId?: string;
-  /**
-   * What an exchange launches, read when it is sent: given, an exchange with this instance's own
-   * MCP endpoint is served in-process and carries it (`own-mcp-endpoint.ts`).
-   */
-  launchOrigin?: () => LaunchOrigin;
 } & (
     | {
         reach: ProxyReach;
@@ -173,74 +172,16 @@ export async function listToolPages(
   };
 }
 
-/** One `callTool` of a client, one row however many times the client sends it. */
-interface ToolCall {
-  exchanges: FollowedExchange[];
-  ended: Promise<EndedToolCall>;
-}
-
-/** What the caller of a `callTool` got, and when. */
-interface EndedToolCall {
-  calledAt: Date;
-  durationMs: number;
-  /** Whether the tool failed; `null` when no answer was read. */
-  toolError: boolean | null;
-  /** Set when no answer was read; else the outcome is the status the answer came in. */
-  unanswered?: string;
-}
-
-/** The `callTool` an exchange is sent for: several share one session, each its own row. */
-const toolCallInFlight = new AsyncLocalStorage<ToolCall>();
-
 /**
- * `client`, each `callTool` journaled once with what its caller gets: an exchange's status says
- * nothing of the answer, which an event stream carries after its headers.
- */
-export function journalToolCalls(client: AppstrateMcpClient): AppstrateMcpClient {
-  return {
-    ...client,
-    async callTool(args, options) {
-      const { promise: ended, resolve } = Promise.withResolvers<EndedToolCall>();
-      const call: ToolCall = { exchanges: [], ended };
-      const started = Date.now();
-      const end = (toolError: boolean | null, unanswered?: string) =>
-        resolve({
-          calledAt: new Date(started),
-          durationMs: Date.now() - started,
-          toolError,
-          ...(unanswered !== undefined ? { unanswered } : {}),
-        });
-      try {
-        const result = await toolCallInFlight.run(call, () => client.callTool(args, options));
-        end(result.isError === true);
-        return result;
-      } catch (err) {
-        const cut = options?.signal?.aborted ? options.signal : undefined;
-        if (cut) end(null, failureOutcome(cut.reason) ?? "upstream_unreachable");
-        else if (isAnsweredCallError(err)) end(true);
-        else {
-          // An HTTP refusal says why in its status; a 2xx no answer was read from says nothing.
-          const last = call.exchanges.at(-1)?.reached?.outcome;
-          const refused = last !== undefined && !/^2\d\d$/.test(last) ? last : undefined;
-          end(null, failureOutcome(err) ?? refused ?? "bad_gateway");
-        }
-        throw err;
-      }
-    },
-  };
-}
-
-/**
- * How a call that failed with `err` ended, in the codes {@link mcpServerFailure} answers its
- * caller, a refused credential by its status; `undefined` for an error that says nothing of it.
+ * The code a failure reads as in the journal, the one {@link mcpServerFailure} answers, a refused
+ * credential by its status; `undefined` for an error that is none of the operation's own.
  */
 function failureOutcome(err: unknown): string | undefined {
   if (err instanceof ApiError || err instanceof ProxyCallError) return err.code;
   if (err instanceof McpCredentialRejectedError) return String(err.status);
-  if (findCause(err, (e) => e instanceof McpExchangeTooLargeError)) {
-    return "upstream_response_too_large";
-  }
-  return isRequestTimeout(err) || isTimeout(err) ? "upstream_timeout" : undefined;
+  return findCause(err, (e) => e instanceof McpExchangeTooLargeError)
+    ? "upstream_response_too_large"
+    : undefined;
 }
 
 /**
@@ -257,113 +198,151 @@ interface JournaledExchange {
   mcp?: JournaledMcpMessage;
 }
 
-/** An exchange being sent, as the journal follows it. */
-interface FollowedExchange {
-  request: McpRequest | undefined;
-  /** Journaled by the call or the page it is, not as the session's. */
-  own: boolean;
+/** One `callTool` of a client, one row however many times the client sends it. */
+interface ToolCall {
+  name: string;
+  /** The model's tool call it serves, in a run. */
+  toolCallId: string | null;
+  started: number;
+  /** Each settles with its exchange, never rejecting. */
+  exchanges: Promise<void>[];
+  /** The last exchange that reached the server. */
   reached?: JournaledExchange;
-  done: Promise<void>;
 }
 
-interface JournalEntry {
-  reached(connectionId: string | null, outcome: string): void;
-  ended(): void;
-}
+/** The `callTool` an exchange is sent for: several share one session, each its own row. */
+const toolCallInFlight = new AsyncLocalStorage<ToolCall>();
 
-function journaledMessage(request: McpRequest, toolError: boolean | null): JournaledMcpMessage {
-  const { method, toolName } = request;
-  if (method !== "tools/call") return { method };
-  const name = observedToolNameSchema.safeParse(toolName).data ?? null;
-  return { method, tool: { name, error: toolError } };
-}
-
-/** The row of a tool call: its last exchange that reached the server, none when none did. */
-async function toolCallRow(call: ToolCall): Promise<JournaledExchange | undefined> {
-  const { calledAt, durationMs, toolError, unanswered } = await call.ended;
-  await Promise.all(call.exchanges.map((exchange) => exchange.done));
-  const last = call.exchanges.findLast((exchange) => exchange.reached);
-  if (!last?.reached) return undefined;
-  return {
-    ...last.reached,
-    calledAt,
-    durationMs,
-    outcome: unanswered ?? last.reached.outcome,
-    mcp: journaledMessage(last.request!, toolError),
-  };
-}
+type Reached = (connectionId: string | null, outcome: string) => void;
 
 /**
- * The journal rows of an operation. A tool call is one row, on every path ({@link toolCallRow}).
- * What else its session exchanged is one row when it carried no call: the last `tools/list` page
- * that reached the server, else the last exchange that did, whatever its outcome; none when nothing
- * reached it (a catalog served from cache, a refusal before dispatch). In a run, whose session stays
- * open for its length, each page is a row as it ends. A row is registered with the audit drain as
- * its first exchange is sent, so a shutdown waits for what outlives its request.
+ * The journal rows of an operation. A tool call is one row, on every path. What else its session
+ * exchanged is one row when it carried no call: the last `tools/list` page that reached the server,
+ * else the last exchange that did, whatever its outcome; none when nothing reached it (a catalog
+ * served from cache, a refusal before dispatch). In a run, whose session stays open for its length,
+ * each page is a row of its own. A row is registered with the audit drain before it is due, so a
+ * shutdown waits for what outlives its request.
  */
-function operationJournal(input: McpOperationInput) {
+function operationJournal(input: McpOperationInput, failed: AbortSignal) {
   const { actor, runId } = input;
-  const exchanges: FollowedExchange[] = [];
   const { promise: released, resolve: release } = Promise.withResolvers<void>();
+  const inFlight = new Set<Promise<void>>();
+  /** The session's row, unless a call or a page already is one. */
+  let session: JournaledExchange | undefined;
+  let journaled = false;
   let settled = false;
-  const write = async (row: Promise<JournaledExchange | undefined>) => {
-    const journaled = await row;
-    if (!journaled) return;
+
+  const write = async (row: JournaledExchange | undefined, toolCallId: string | null = null) => {
+    if (!row) return;
     // A run's user may be deleted since; outside a run every caller is someone.
     if (!actor) return void (runId !== undefined && warnRunCallsNotJournaled(runId, 1));
     await recordConnectionCalls([
       {
         ...input.caller,
-        ...journaled,
+        ...row,
         orgId: input.scope.orgId,
         spaceId: input.scope.spaceId,
         integrationId: input.integrationId,
         actor,
         runId: runId ?? null,
+        toolCallId,
       },
     ]);
   };
-  const sessionRow = async () => {
+  const writeSession = async () => {
     await released;
-    await Promise.all(exchanges.map((exchange) => exchange.done));
-    const reached = exchanges.filter((exchange) => exchange.reached);
-    if (reached.some((exchange) => exchange.own)) return undefined;
-    return (reached.findLast((exchange) => exchange.request?.operation) ?? reached.at(-1))?.reached;
+    await Promise.all(inFlight);
+    if (!journaled) await write(session);
   };
+  /** The last exchange's row, with what the caller got: an event stream answers after its status. */
+  const writeCall = async (
+    call: ToolCall,
+    work: Promise<CallToolResult>,
+    signal: AbortSignal | undefined,
+  ) => {
+    const end = await toolCallEnd(work, signal);
+    const durationMs = Date.now() - call.started;
+    await Promise.all(call.exchanges);
+    if (!call.reached) return;
+    let { outcome } = call.reached;
+    if (end.error === null) {
+      // The operation failing stops its calls too: that is no choice of the caller's.
+      const stopped = end.cause === failed.reason ? undefined : end.outcome;
+      // An HTTP refusal says why in its status; a 2xx no answer was read from says nothing.
+      const status = outcome.startsWith("2") ? "bad_gateway" : outcome;
+      outcome = stopped ?? failureOutcome(end.cause) ?? status;
+    }
+    const name = observedToolNameSchema.safeParse(call.name).data ?? null;
+    await write(
+      {
+        ...call.reached,
+        calledAt: new Date(call.started),
+        durationMs,
+        outcome,
+        mcp: { method: "tools/call", tool: { name, error: end.error } },
+      },
+      call.toolCallId,
+    );
+  };
+
+  // In a run, at its end only: the drain would otherwise wait for the run's session itself.
+  if (runId === undefined) void trackAudit(writeSession());
   return {
-    /** `null` once settled: an exchange then (the session's close) is none of the operation's. */
-    dispatch(method: string, target: string, request?: McpRequest): JournalEntry | null {
-      if (settled) return null;
+    /** `client`, each `callTool` journaled as its caller gets it. */
+    toolCalls: (client: AppstrateMcpClient): AppstrateMcpClient => ({
+      ...client,
+      callTool(args, options) {
+        const call: ToolCall = {
+          name: args.name,
+          toolCallId: input.toolCallId?.() ?? null,
+          started: Date.now(),
+          exchanges: [],
+        };
+        const work = toolCallInFlight.run(call, () => client.callTool(args, options));
+        void trackAudit(writeCall(call, work, options?.signal));
+        return work;
+      },
+    }),
+    /** `send`, journaled once it calls `reached`. */
+    exchange(
+      method: string,
+      target: string,
+      mcpMethod: string | undefined,
+      send: (reached: Reached) => Promise<Response>,
+    ): Promise<Response> {
+      // The session's close is no exchange of the operation.
+      if (settled) return send(() => {});
       const started = Date.now();
-      const { promise: done, resolve: ended } = Promise.withResolvers<void>();
-      const call = request?.method === "tools/call" ? toolCallInFlight.getStore() : undefined;
-      const page = !call && runId !== undefined && request?.operation === true;
-      const exchange: FollowedExchange = { request, own: !!call || page, done };
-      if (exchanges.push(exchange) === 1 && runId === undefined)
-        void trackAudit(write(sessionRow()));
-      if (page) void trackAudit(write(done.then(() => exchange.reached)));
-      if (call && call.exchanges.push(exchange) === 1) void trackAudit(write(toolCallRow(call)));
-      return {
-        reached: (connectionId, outcome) => {
-          exchange.reached = {
-            connectionId,
-            method,
-            host: templateHost(target),
-            outcome,
-            durationMs: Date.now() - started,
-            calledAt: new Date(started),
-            ...(request ? { mcp: journaledMessage(request, null) } : {}),
-          };
-        },
-        ended,
-      };
+      const call = mcpMethod === "tools/call" ? toolCallInFlight.getStore() : undefined;
+      const listing = mcpMethod === "tools/list";
+      const page = listing && runId !== undefined;
+      let row: JournaledExchange | undefined;
+      const work = send((connectionId, outcome) => {
+        row = {
+          connectionId,
+          method,
+          host: templateHost(target),
+          outcome,
+          durationMs: Date.now() - started,
+          calledAt: new Date(started),
+          ...(mcpMethod !== undefined ? { mcp: { method: mcpMethod } } : {}),
+        };
+        if (call) call.reached = row;
+        if (call || page) journaled = true;
+        else if (listing || session?.mcp?.method !== "tools/list") session = row;
+      });
+      const ended = () => void inFlight.delete(done);
+      const done: Promise<void> = work.then(ended, ended);
+      inFlight.add(done);
+      call?.exchanges.push(done);
+      if (page) void trackAudit(done.then(() => write(row)));
+      return work;
     },
     settle(): void {
       if (settled) return;
       settled = true;
       release();
-      // Registered now only: the drain would otherwise wait for the run's session itself.
-      if (runId !== undefined) void trackAudit(write(sessionRow()));
+      if (runId !== undefined) void trackAudit(writeSession());
     },
   };
 }
@@ -379,6 +358,8 @@ export interface McpOperation {
    */
   guard<T>(work: Promise<T>): Promise<T>;
   settle(): void;
+  /** `client`, each tool call journaled as its caller gets it. */
+  journaled(client: AppstrateMcpClient): AppstrateMcpClient;
   /** The HTTP status of the last exchange the server answered, if any did. */
   receivedStatus(): number | undefined;
 }
@@ -391,7 +372,7 @@ interface Exchange {
   /** The request's own signal joined to the operation's. */
   signal: AbortSignal;
   /** Journals the exchange as having reached the server. */
-  reached(connectionId: string | null, outcome: string): void;
+  reached: Reached;
   /** Fails the whole operation (see {@link McpOperation.guard}). */
   fail(err: Error): void;
 }
@@ -409,7 +390,7 @@ function mcpOperation(
   const failed = new AbortController();
   const signal = AbortSignal.any([input.deadline, failed.signal]);
   const fail = (err: Error) => failed.abort(err);
-  const journal = operationJournal(input);
+  const journal = operationJournal(input, failed.signal);
   let receivedStatus: number | undefined;
 
   const fetchImpl = (async (target: Parameters<typeof fetch>[0], init?: RequestInit) => {
@@ -417,22 +398,18 @@ function mcpOperation(
     signal.throwIfAborted();
     const method = init?.method ?? "POST";
     const href = target instanceof Request ? target.url : String(target);
-    // Nothing between the entry's registration and the `finally` that ends it can throw.
-    const entry = journal.dispatch(method, href, mcpRequestOf(init?.body));
-    try {
-      const res = await transport({
+    const res = await journal.exchange(method, href, mcpMethodOf(init?.body), (reached) =>
+      transport({
         method,
         href,
         init,
         signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal,
-        reached: (connectionId, outcome) => entry?.reached(connectionId, outcome),
+        reached,
         fail,
-      });
-      receivedStatus = res.status;
-      return res;
-    } finally {
-      entry?.ended();
-    }
+      }),
+    );
+    receivedStatus = res.status;
+    return res;
   }) as typeof fetch;
 
   return {
@@ -446,6 +423,7 @@ function mcpOperation(
       }
     },
     settle: journal.settle,
+    journaled: journal.toolCalls,
     receivedStatus: () => receivedStatus,
   };
 }
@@ -457,8 +435,15 @@ function mcpOperation(
 export function proxiedMcpOperation(input: ProxiedMcpOperationInput): McpOperation {
   return mcpOperation(input, async ({ method, href, init, signal, reached, fail }) => {
     const maxResponseBytes = exchangeBound();
+    const { runId, toolCallId } = input;
+    // A run's exchange with this instance's own MCP endpoint is served in-process and carries what
+    // it launches from (`own-mcp-endpoint.ts`).
     const inProcess =
-      input.launchOrigin && inProcessOwnOrgMcpFetch(href, input.scope.orgId, input.launchOrigin);
+      runId !== undefined &&
+      inProcessOwnOrgMcpFetch(href, input.scope.orgId, () => ({
+        runId,
+        toolCallId: toolCallId?.() ?? null,
+      }));
     let result;
     try {
       result = await proxyCall({

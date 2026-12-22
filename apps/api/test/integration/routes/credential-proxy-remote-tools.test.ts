@@ -406,7 +406,7 @@ describe("the typed tools of a remote MCP integration", () => {
     return rows.map((row) => [row.outcome, row.mcpMethod, row.toolName, row.toolError]);
   };
 
-  it("journals the operation's own exchange over a later one of its session", async () => {
+  it("journals a listing over a later exchange of its session", async () => {
     await seedProxyIntegration(ctx, remote());
     const connectionId = await seedProxyConnection(ctx, ID, "api_key", { token: TOKEN });
     const operation = proxiedMcpOperation({
@@ -432,10 +432,7 @@ describe("the typed tools of a remote MCP integration", () => {
         },
         body: JSON.stringify({ jsonrpc: "2.0", ...message }),
       });
-    expect(
-      (await post({ id: 1, method: "tools/call", params: { name: "search", arguments: {} } }))
-        .status,
-    ).toBe(200);
+    expect((await post({ id: 1, method: "tools/list" })).status).toBe(200);
     // A notification sent afterwards, before the operation settles: answered 202.
     const late = await post({ method: "notifications/cancelled", params: { requestId: 1 } });
     expect(late.status).toBe(202);
@@ -1922,7 +1919,27 @@ describe("the typed tools of a remote MCP integration", () => {
       });
     }
 
-    it("journals a call its client left mid-stream as unanswered, for the time it took", async () => {
+    it("journals a call the server refused over HTTP with its status", async () => {
+      const down = startFakeMcpServer({
+        tools: ["search"],
+        bearer: TOKEN,
+        callResponse: () => new Response("down", { status: 500 }),
+      });
+      try {
+        await seedProxyIntegration(
+          ctx,
+          remote({ url: down.url, authorizedUris: [`${down.origin}/**`] }),
+        );
+        const connectionId = await seedProxyConnection(ctx, ID, "api_key", { token: TOKEN });
+        const res = await post("call", { integration_package_id: ID, name: "search" });
+        expect(res.status).toBe(502);
+        expect(await journaledTools(connectionId)).toEqual([["500", "tools/call", "search", null]]);
+      } finally {
+        down.stop();
+      }
+    });
+
+    it("journals a call its client left mid-stream as cancelled, for the time it took", async () => {
       const slow = startBreakingEventStreamRelay(server.url, { afterMs: 5_000 });
       try {
         await seedProxyIntegration(
@@ -1939,7 +1956,7 @@ describe("the typed tools of a remote MCP integration", () => {
         client.abort();
         await pending;
         expect(await journaledTools(connectionId)).toEqual([
-          ["upstream_unreachable", "tools/call", "search", null],
+          ["cancelled", "tools/call", "search", null],
         ]);
         const [row] = await db
           .select()

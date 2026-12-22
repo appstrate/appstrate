@@ -124,11 +124,18 @@ export function useSheetPath(): (
 }
 
 /** Total over any string (a notification's payload): an unknown type reads as an agent. Asks no reach. */
-export function usePackageAddress(): (type: string, packageId: string) => string {
+export function usePackageAddress(): (
+  type: string,
+  packageId: string,
+  space?: StudioSpace,
+) => string {
   const studio = useStudioPath();
   return useCallback(
-    (type, packageId) =>
-      studio(packageRest(type === "integration" || type === "skill" ? type : "agent", packageId)),
+    (type, packageId, space) =>
+      studio(
+        packageRest(type === "integration" || type === "skill" ? type : "agent", packageId),
+        space,
+      ),
     [studio],
   );
 }

@@ -18,14 +18,7 @@ import {
 } from "./use-scope";
 import { routeVerdict, type RoutePath } from "../lib/route-access";
 import { routeOf } from "../lib/route-match";
-import {
-  ALL_SPACES,
-  isSpaceId,
-  packageRest,
-  readAddress,
-  studioPath,
-  type StudioRest,
-} from "../lib/addresses";
+import { ALL_SPACES, readAddress, studioPath, type StudioRest } from "../lib/addresses";
 import { lastOpenedOrg } from "../lib/onboarding-entry";
 import { lastScopeOf, scopeMemoryStore } from "../stores/scope-memory-store";
 import { homeOf, type Home } from "../lib/home-route";
@@ -100,23 +93,6 @@ export function useReachableSpaceLink(): (
       return canReach(link) ? link : undefined;
     },
     [spaceLink, canReach],
-  );
-}
-
-/**
- * An agent's page in the space a row speaks of, « Tous les espaces » included, where the same agent
- * may have a row per space, or in the page's own scope; none where the reader cannot open it there.
- */
-export function useAgentLinkInSpace(): (packageId: string, spaceId?: string) => string | undefined {
-  const studio = useStudioPath();
-  const canReach = useCanReach();
-  return useCallback(
-    (packageId, spaceId) => {
-      if (spaceId !== undefined && !isSpaceId(spaceId)) return undefined;
-      const link = studio(packageRest("agent", packageId), spaceId);
-      return canReach(link) ? link : undefined;
-    },
-    [studio, canReach],
   );
 }
 

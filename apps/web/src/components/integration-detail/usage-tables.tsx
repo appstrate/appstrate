@@ -8,14 +8,14 @@ import { ArrowUpRight, Users, Wrench } from "lucide-react";
 import { Progress } from "@appstrate/ui/components/progress";
 import type { IntegrationUsage } from "../../hooks/use-integration-usage";
 import { useSpansSpaces } from "../../hooks/use-spans-spaces";
-import { formatDateField, formatRelativeTime } from "../../lib/format-date";
 import { formatDuration } from "../../lib/format-duration";
 import { failureRate, formatNumber } from "../../lib/format-number";
-import { CALLERS_LABELS, toolText } from "../../lib/integration-calls";
+import { CALLER_LABELS, toolText } from "../../lib/integration-calls";
 import { INTEGRATED_TABLE_SURFACE } from "../../lib/table-surface";
 import type { UsageView } from "../../lib/usage-view";
 import { DataTable, type DataColumn } from "../data-table";
 import { DetailSectionCard } from "../detail-section-card";
+import { RelativeTime } from "../relative-time";
 import { useSpaceColumn } from "../space-column";
 import { CellText } from "../table-cells";
 
@@ -97,11 +97,12 @@ interface CardProps {
 }
 
 /** One row per caller and, across spaces, per space: an agent called from two of them has two. */
-export function CallersCard({ usage, callsHref, now }: CardProps & { now: number }) {
+export function CallersCard({ usage, callsHref }: CardProps) {
   const { t } = useTranslation("settings");
   const spaceColumn = useSpaceColumn<Caller>(useSpansSpaces());
   const rows = usage?.callers ?? [];
-  const nameOf = (row: Caller) => row.name ?? row.agent_package_id ?? t(CALLERS_LABELS[row.origin]);
+  const nameOf = (row: Caller) =>
+    row.name ?? row.agent_package_id ?? t(CALLER_LABELS[row.origin], { count: row.calls });
   const columns: DataColumn<Caller>[] = [
     {
       id: "caller",
@@ -122,9 +123,10 @@ export function CallersCard({ usage, callsHref, now }: CardProps & { now: number
       width: 128,
       align: "end",
       cell: (row) => (
-        <CellText title={formatDateField(row.last_call_at)}>
-          {formatRelativeTime(row.last_call_at, now, "short")}
-        </CellText>
+        <RelativeTime
+          value={row.last_call_at}
+          className="text-muted-foreground relative z-10 truncate text-xs"
+        />
       ),
     },
   ];

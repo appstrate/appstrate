@@ -19,14 +19,23 @@ export const FILE_BY_ID_REACH =
 /** {@link FILE_BY_ID_REACH} for a door that reads the file: the grant it asks there. */
 export const FILE_BY_ID_READ = `${FILE_BY_ID_REACH} Reading it needs \`files:read\` in the file's space.`;
 
+/** A list filter taking one package id (`packageIdFilter`, `lib/list-query.ts`). */
+export function packageIdQueryParameter(name: string, description: string) {
+  return {
+    name,
+    in: "query" as const,
+    required: false,
+    schema: { type: "string", pattern: scopedNameRegex.source },
+    description: `${description} A value that is not a package id is rejected with \`400\`; an empty value reads as absent.`,
+  };
+}
+
 /** The `packageId` filter of a list (runs, schedules): `rows` names what it returns, `empty` its empty answer. */
 export function packageIdFilterParameter(rows: string, empty: "page" | "list") {
-  return {
-    name: "packageId",
-    in: "query" as const,
-    schema: { type: "string", pattern: scopedNameRegex.source },
-    description: `Return only the ${rows} of this agent (\`@scope/name\`). A package the caller cannot read yields an empty ${empty}, not a refusal. A value that is not a package id is rejected with \`400\`; an empty value reads as absent.`,
-  };
+  return packageIdQueryParameter(
+    "packageId",
+    `Return only the ${rows} of this agent (\`@scope/name\`). A package the caller cannot read yields an empty ${empty}, not a refusal.`,
+  );
 }
 
 /** The `spaceId` filter of a list spanning spaces: `rows` names what it returns, `empty` its answer when no picked space is reached. */

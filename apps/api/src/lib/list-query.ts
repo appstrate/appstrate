@@ -53,16 +53,26 @@ export const closedSet = <const T extends readonly [string, ...string[]]>(values
   z.preprocess((value) => (value === "" ? undefined : value), z.enum(values).optional());
 
 /**
- * The `packageId` filter of a list (runs, schedules): one package id. An empty
- * value reads as absent, as on the closed sets.
+ * A list filter taking one package id. An empty value reads as absent, as on
+ * the closed sets.
  */
 export const packageIdFilter = z.preprocess(
   (value) => (value === "" ? undefined : value),
-  z
-    .string()
-    .regex(scopedNameRegex, { error: "packageId must be a package id (@scope/name)" })
-    .optional(),
+  z.string().regex(scopedNameRegex, { error: "must be a package id (@scope/name)" }).optional(),
 );
+
+const YEAR_1 = Date.parse("0001-01-01T00:00:00Z");
+const YEAR_10000 = Date.parse("9999-12-31T23:59:59.999Z") + 1;
+
+/**
+ * A date bound of a list: ISO 8601 with an offset. Postgres reads no year before 1 nor past 9999 in
+ * the form a `Date` is bound in, and the offset can move a value there.
+ */
+export const instant = z.iso
+  .datetime({ offset: true })
+  .refine((value) => !(Date.parse(value) < YEAR_1 || Date.parse(value) >= YEAR_10000), {
+    error: "must fall within the years 0001 to 9999",
+  });
 
 /** More ids than a reader can tick: the UI sends what was ticked, the bound keeps the `IN` list small. */
 const MAX_SPACE_IDS = 100;

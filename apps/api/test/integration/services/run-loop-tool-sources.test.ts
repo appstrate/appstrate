@@ -33,7 +33,7 @@ import { localWorkspacePort, type WorkspacePort } from "@appstrate/runner-pi";
 import { actorFromIds } from "../../../src/lib/actor.ts";
 import { ApiError } from "../../../src/lib/errors.ts";
 import { logger } from "../../../src/lib/logger.ts";
-import { drainAudits } from "../../../src/services/audit.ts";
+import { drainAudits, pendingAuditCount } from "../../../src/services/audit.ts";
 import { recordToolSnapshot } from "../../../src/services/integration-tool-snapshots.ts";
 import {
   openRunToolSources,
@@ -348,12 +348,22 @@ describe("remote MCP tool source", () => {
 
     await drainAudits(5_000);
     const journaled = await db
-      .select({ outcome: connectionCalls.outcome, runId: connectionCalls.runId })
+      .select({
+        outcome: connectionCalls.outcome,
+        runId: connectionCalls.runId,
+        mcpMethod: connectionCalls.mcpMethod,
+        toolCallId: connectionCalls.toolCallId,
+      })
       .from(connectionCalls)
-      .where(eq(connectionCalls.connectionId, connectionId));
-    // The listing page and the two calls, each the run's.
-    expect(journaled).toHaveLength(3);
-    expect(journaled.every((row) => row.runId === host.id && row.outcome === "200")).toBe(true);
+      .where(eq(connectionCalls.connectionId, connectionId))
+      .orderBy(asc(connectionCalls.toolCallId));
+    // The two calls, each for the model's own, and the listing page (NULLs last), for none.
+    const ofRun = { outcome: "200", runId: host.id };
+    expect(journaled).toEqual([
+      { ...ofRun, mcpMethod: "tools/call", toolCallId: "c1" },
+      { ...ofRun, mcpMethod: "tools/call", toolCallId: "c2" },
+      { ...ofRun, mcpMethod: "tools/list", toolCallId: null },
+    ]);
 
     expect(await unavailableOf(host.id)).toHaveLength(3);
     const snapshots = await db
@@ -495,8 +505,14 @@ describe("remote MCP tool source: start-up, deadline and close", () => {
       .select()
       .from(connectionCalls)
       .where(eq(connectionCalls.connectionId, connectionId))
-      .orderBy(asc(connectionCalls.toolName));
-    return rows.map((row) => [row.outcome, row.mcpMethod, row.toolName, row.toolError]);
+      .orderBy(asc(connectionCalls.toolCallId));
+    return rows.map((row) => [
+      row.toolCallId,
+      row.outcome,
+      row.mcpMethod,
+      row.toolName,
+      row.toolError,
+    ]);
   };
 
   it("journals calls in flight together on one session, each with its own tool's verdict", async () => {
@@ -511,12 +527,14 @@ describe("remote MCP tool source: start-up, deadline and close", () => {
       await Promise.allSettled(names.map((name, i) => tools.get(name)!.execute(`c${i}`, {})));
       expect(held.count()).toBe(4);
       expect(await journaledTools()).toEqual([
-        ["200", "tools/call", "other", true],
-        ["200", "tools/call", "other", true],
-        ["200", "tools/call", "search", false],
-        ["200", "tools/call", "search", false],
-        ["200", "tools/list", null, null],
+        ["c0", "200", "tools/call", "other", true],
+        ["c1", "200", "tools/call", "search", false],
+        ["c2", "200", "tools/call", "search", false],
+        ["c3", "200", "tools/call", "other", true],
+        [null, "200", "tools/list", null, null],
       ]);
+      // The session is still open: a shutdown does not wait for it.
+      expect(pendingAuditCount()).toBe(0);
       await sources.close();
     } finally {
       server.setTools(serverOptions.tools!);
@@ -588,33 +606,40 @@ describe("remote MCP tool source: start-up, deadline and close", () => {
       ]);
       // The refused exchange, the listing and the second one.
       expect(rows[0]!.durationMs).toBeGreaterThanOrEqual(170);
+      // Each for its own model call; the tools listed again within the first one for none.
+      expect(rows.map((row) => row.toolCallId).sort()).toEqual(["c1", "c2", "c3"]);
+      const listings = await db
+        .select({ toolCallId: connectionCalls.toolCallId })
+        .from(connectionCalls)
+        .where(eq(connectionCalls.mcpMethod, "tools/list"));
+      expect(listings.length).toBeGreaterThan(1);
+      expect(listings.every((row) => row.toolCallId === null)).toBe(true);
     } finally {
       modern.stop();
     }
   });
 
-  for (const { answer, code, timesOut, start } of UNREADABLE_TOOL_ANSWERS) {
-    it(`journals a call answered with ${answer} once, as ${code}`, async () => {
-      const other = start("search");
-      try {
-        const { sources, tool } = await openDirect(other.url, "search");
-        const signal = timesOut ? AbortSignal.timeout(300) : undefined;
-        await expect(tool.execute("c1", {}, signal)).rejects.toThrow();
-        expect((await callRows()).map((row) => [row.outcome, row.toolName, row.toolError])).toEqual(
-          [[code, "search", null]],
-        );
-        await sources.close();
-      } finally {
-        other.stop();
-      }
-    });
-  }
+  it("journals a call past its own deadline as a timeout, not as cancelled", async () => {
+    const { code, start } = UNREADABLE_TOOL_ANSWERS.find((answer) => answer.timesOut)!;
+    const other = start("search");
+    try {
+      const { sources, tool } = await openDirect(other.url, "search");
+      await expect(tool.execute("c1", {}, AbortSignal.timeout(300))).rejects.toThrow();
+      expect((await callRows()).map((row) => [row.outcome, row.toolName, row.toolError])).toEqual([
+        [code, "search", null],
+      ]);
+      await sources.close();
+    } finally {
+      other.stop();
+    }
+  });
 
-  for (const [cut, relayed] of [
-    ["before its answer", false],
-    ["while its answer streams", true],
+  // A stop, a cancel from another instance and a shutdown abort the run bare; its timeout names one.
+  for (const [cut, relayed, reason] of [
+    ["before its answer", false, undefined],
+    ["while its answer streams", true, new Error("Run timed out after 60s")],
   ] as const) {
-    it(`journals a call the run cuts ${cut} as unanswered, its tool named and no verdict`, async () => {
+    it(`journals a call the run cuts ${cut} as cancelled, its tool named and no verdict`, async () => {
       const run = new AbortController();
       const upstream = startFakeMcpServer({
         tools: ["search"],
@@ -630,11 +655,11 @@ describe("remote MCP tool source: start-up, deadline and close", () => {
         const failed = tool.execute("c1", {}).catch((e: unknown) => e);
         while (!upstream.requests.some((r) => r.body.includes('"tools/call"'))) await Bun.sleep(5);
         await Bun.sleep(50);
-        run.abort(new Error("run stopped"));
+        run.abort(reason);
         expect(await failed).toBeInstanceOf(Error);
         // The drain the shutdown runs waits for the row: nothing else does.
         expect((await callRows()).map((row) => [row.outcome, row.toolName, row.toolError])).toEqual(
-          [["upstream_unreachable", "search", null]],
+          [["cancelled", "search", null]],
         );
         await sources.close();
       } finally {
@@ -1231,12 +1256,14 @@ describe("api_call tool source", () => {
         mcpMethod: connectionCalls.mcpMethod,
         toolName: connectionCalls.toolName,
         toolError: connectionCalls.toolError,
+        toolCallId: connectionCalls.toolCallId,
       })
       .from(connectionCalls)
       .where(eq(connectionCalls.connectionId, spec.connection!.id));
     // A plain HTTP call is no MCP exchange, whatever body it posts.
+    const noExchange = { mcpMethod: null, toolName: null, toolError: null };
     expect(journaled).toEqual([
-      { runId: host.id, outcome: "200", mcpMethod: null, toolName: null, toolError: null },
+      { runId: host.id, outcome: "200", toolCallId: "c1", ...noExchange },
     ]);
   });
 
@@ -1330,6 +1357,32 @@ describe("api_call tool source", () => {
       .where(eq(connectionCalls.connectionId, spec.connection!.id));
     expect(journaled.map((row) => row.outcome)).toEqual([failed.message.split(":")[0]!]);
   });
+
+  for (const [stage, path, reason, outcome] of [
+    ["before its response", "/hold", undefined, "cancelled"],
+    ["while its body streams", "/large-then-hang", undefined, "cancelled"],
+    ["at its deadline", "/hold", new DOMException("late", "TimeoutError"), "upstream_timeout"],
+  ] as const) {
+    it(`journals a call stopped ${stage} as ${outcome}`, async () => {
+      const { spec } = await seedRest();
+      await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
+      const { tools } = await open([spec]);
+      holdUpstream = new Promise((resolve) => (releaseUpstream = resolve));
+      const caller = new AbortController();
+      const target = `http://127.0.0.1:${upstream.port}${path}`;
+      const failed = tools
+        .get("rest__api_call")!
+        .execute("c1", { method: "GET", target }, caller.signal)
+        .catch((e: unknown) => e);
+      while (received.length === 0) await Bun.sleep(5);
+      await Bun.sleep(50);
+      caller.abort(reason);
+      expect(await failed).toBeInstanceOf(Error);
+      await drainAudits(5_000);
+      const rows = await db.select().from(connectionCalls);
+      expect(rows.map((row) => row.outcome)).toEqual([outcome]);
+    });
+  }
 
   it("refuses a run with no actor its call, as a tool error, before the credential goes out", async () => {
     const { spec } = await seedRest();
@@ -2111,13 +2164,13 @@ describe("api_upload tool source", () => {
     expect(seen.map((r) => r.method)).toEqual(["POST", "PATCH", "PATCH", "PATCH"]);
     expect(seen.every((r) => r.authorization === `Bearer ${TOKEN}`)).toBe(true);
     expect(seen.reduce((n, r) => n + r.size, 0)).toBe(FILE_BYTES.byteLength);
-    // Each chunk is one journaled call of the run's connection.
+    // Each chunk is one journaled call of the run's connection, for the one action.
     await drainAudits(5_000);
     const journaled = await db
-      .select({ runId: connectionCalls.runId })
+      .select({ toolCallId: connectionCalls.toolCallId })
       .from(connectionCalls)
       .where(eq(connectionCalls.connectionId, spec.connection!.id));
-    expect(journaled).toHaveLength(4);
+    expect(journaled).toEqual(Array(4).fill({ toolCallId: "u1" }));
     await sources.close();
   });
 

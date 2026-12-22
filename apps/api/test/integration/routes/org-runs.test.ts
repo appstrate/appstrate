@@ -263,8 +263,8 @@ describe("GET /api/orgs/{orgId}/runs", () => {
     );
   });
 
-  it("requires a full RFC 3339 timestamp including an offset", async () => {
-    for (const value of ["2026", "2026-06-01", "2026-06-01T13:00:00"]) {
+  it("requires a full RFC 3339 timestamp including an offset, in a year Postgres reads", async () => {
+    for (const value of ["2026", "2026-06-01", "2026-06-01T13:00:00", "0000-01-01T00:00:00Z"]) {
       const res = await app.request(path(`?start_date=${value}`), { headers: session(member) });
       expect(res.status).toBe(400);
     }

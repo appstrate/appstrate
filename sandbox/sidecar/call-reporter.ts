@@ -219,8 +219,10 @@ export function connectionCallJournal(
         ? requiredScopesFromChallenge(status, call.challenge ?? null)
         : undefined;
     // One record out of bounds refuses its whole batch: such a name is left out, the call kept.
-    const toolName = observedToolNameSchema.safeParse(call.tool?.name).data;
-    const toolError = call.tool?.error ?? undefined;
+    const tool = call.tool && {
+      name: observedToolNameSchema.safeParse(call.tool.name).data,
+      error: call.tool.error ?? undefined,
+    };
     reporter.report(
       {
         call_id: Bun.randomUUIDv7(),
@@ -231,9 +233,7 @@ export function connectionCallJournal(
         host: call.host,
         outcome: call.outcome,
         duration_ms: Math.max(0, Math.round(call.durationMs)),
-        ...(call.tool ? { mcp_method: "tools/call" } : {}),
-        ...(toolName !== undefined ? { tool_name: toolName } : {}),
-        ...(toolError !== undefined ? { tool_error: toolError } : {}),
+        tool,
         ...(revision !== undefined ? { credential_revision: revision } : {}),
         ...(requiredScopes ? { required_scopes: requiredScopes } : {}),
       },

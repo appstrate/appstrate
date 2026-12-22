@@ -13,14 +13,15 @@ import { getEnv } from "@appstrate/env";
 import { createQueue } from "../infra/queue/index.ts";
 import type { JobQueue } from "../infra/queue/index.ts";
 import { logger } from "../lib/logger.ts";
-import { callsKeptSince } from "./connection-calls.ts";
 
 /** Rows one pass of the sweep reads, and so the most one DELETE removes. */
 export const SWEEP_BATCH_SIZE = 5_000;
 
 /**
- * Deletes the rows recorded more than `retentionDays` ago and returns how many. No index leads on
- * `created_at`: the sweep walks the primary key from its start, one autocommitted batch at a time.
+ * Deletes the rows recorded more than `CONNECTION_CALLS_RETENTION_DAYS` ago and returns how many.
+ * The window is read here, not carried by the job: Redis holds the next one, built with the value of
+ * the process that scheduled it. No index leads on `created_at`: the sweep walks the primary key
+ * from its start, one autocommitted batch at a time.
  *
  * Invariant: `created_at` follows `id`, up to the overlap of concurrent inserts, so a whole batch
  * with no expired row means none lies beyond it. Inside a batch the order does not matter: each row
@@ -28,11 +29,9 @@ export const SWEEP_BATCH_SIZE = 5_000;
  * taken before the walk, committed after) is met again by the next sweep, as is what `stop`,
  * read between two batches, leaves.
  */
-export async function sweepExpiredConnectionCalls(
-  retentionDays: number,
-  stop?: AbortSignal,
-): Promise<number> {
-  const cutoff = callsKeptSince(retentionDays);
+export async function sweepExpiredConnectionCalls(stop?: AbortSignal): Promise<number> {
+  const retentionDays = getEnv().CONNECTION_CALLS_RETENTION_DAYS;
+  const cutoff = new Date(Date.now() - retentionDays * 86_400_000);
   let deleted = 0;
   let afterId = 0;
 
@@ -94,9 +93,7 @@ export async function initConnectionCallsRetentionWorker(): Promise<void> {
 
   queue.process(
     async () => {
-      // Read here, not carried by the job: Redis holds the next job, built with the value of the
-      // process that scheduled it.
-      await sweepExpiredConnectionCalls(getEnv().CONNECTION_CALLS_RETENTION_DAYS, stop.signal);
+      await sweepExpiredConnectionCalls(stop.signal);
     },
     { concurrency: 1 },
   );

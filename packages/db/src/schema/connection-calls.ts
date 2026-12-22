@@ -44,17 +44,22 @@ import {
  *
  * `host` comes from the target as the caller wrote it, before substitution: a `{{field}}`
  * placeholder is stored as written, so the row never holds a decrypted credential value; NULL for
- * an operation of a local MCP server. `outcome` is the upstream's HTTP status as a string, or the
- * proxy's (or sidecar's) own failure code when it answered itself after dispatch.
+ * an operation of a local MCP server. `outcome` is the upstream's HTTP status as a string, the
+ * proxy's (or sidecar's) own failure code when it answered itself after dispatch, or `cancelled`
+ * when the caller stopped the call, which is no failure.
  *
  * `mcp_method` is the JSON-RPC method an MCP exchange carried (`tools/call`, `tools/list`,
- * `initialize`…), NULL for a plain HTTP call. A `tools/call` also carries `tool_name`, the tool as
- * its server names it (NULL when the name is out of bounds), and `tool_error`: true when the server
- * answered with an `isError` result or a JSON-RPC error, false for a clean result, NULL when no
- * answer was read; `outcome` then says why, even past a `200` whose event stream carried none. One
- * tool call is one row, however many times its client sends it. A failed tool keeps the status its
- * answer came in: a `200` with `tool_error`. The three are NULL on a row recorded before migration
- * 0141.
+ * `initialize`…), NULL when the row records none: a plain HTTP call. A `tools/call`, one row however
+ * many times its client sends it, also carries `tool_name`, the tool as its server names it (NULL
+ * when none in bounds was recorded), and `tool_error`: whether the answer was an `isError` result or
+ * a JSON-RPC error, beside the status it came in (a `200`), NULL when no answer was read, `outcome`
+ * then saying why.
+ *
+ * `tool_call_id` is the action of the run (`run_id`) the call was made for: the model's tool call id,
+ * as its transcript names it (`transcript_entries`, which alone holds the arguments and the
+ * response). NULL when not known: a call outside a run (`connection_calls_tool_call_in_run`), a call
+ * reported by a sidecar, a remote runner's call through the HTTP proxy, a row recorded before
+ * migration 0141.
  */
 export const connectionCalls = pgTable(
   "connection_calls",
@@ -79,6 +84,7 @@ export const connectionCalls = pgTable(
     mcpMethod: text("mcp_method"),
     toolName: text("tool_name"),
     toolError: boolean("tool_error"),
+    toolCallId: text("tool_call_id"),
     requestId: text("request_id"),
     calledAt: timestamp("called_at", { withTimezone: true }),
     callId: uuid("call_id"),
@@ -120,5 +126,6 @@ export const connectionCalls = pgTable(
       "connection_calls_tool_on_tools_call",
       sql`(tool_name IS NULL AND tool_error IS NULL) OR mcp_method IS NOT DISTINCT FROM 'tools/call'`,
     ),
+    check("connection_calls_tool_call_in_run", sql`tool_call_id IS NULL OR run_id IS NOT NULL`),
   ],
 );

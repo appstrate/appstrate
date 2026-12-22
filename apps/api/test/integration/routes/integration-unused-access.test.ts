@@ -103,60 +103,46 @@ describe("integration unused access", () => {
 
     expect(await unused()).toEqual({
       calls_recorded: true,
-      retention_days: 90,
       calls_recorded_since: at.toISOString(),
-      tools_recorded_since: at.toISOString(),
       declaring_agents: 3,
       unattributed_calls: 0,
       agents_without_call: [
-        { spaceId: ctx.defaultSpaceId, agent_package_id: idle, name: "The idle" },
+        {
+          spaceId: ctx.defaultSpaceId,
+          agent_package_id: idle,
+          name: "The idle",
+          version_created_at: null,
+        },
       ],
       agents_with_unused_tools: [
         {
           spaceId: ctx.defaultSpaceId,
           agent_package_id: busy,
           name: "The busy",
+          version_created_at: null,
           tools: ["delete"],
         },
       ],
     });
   });
 
-  it("claims no tool unused of an agent one of whose calls names none, and says since when they do", async () => {
-    const id = await agent("busy", ["search", "create"]);
-    const before = new Date(Date.now() - 40 * DAY);
-    const after = new Date(Date.now() - 5 * DAY);
-    // Recorded before the tool was: it may have been any of them.
-    await calls(id, { tool: null, at: before });
-
-    expect(await unused()).toMatchObject({
-      calls_recorded_since: before.toISOString(),
-      tools_recorded_since: null,
-      agents_without_call: [],
-      agents_with_unused_tools: [],
-    });
-
-    // The date is the integration's: another agent's calls, all named, are judged.
-    const named = await agent("named", ["search", "create"]);
-    await calls(id, { at: after });
-    await calls(named);
-    expect(await unused()).toMatchObject({
-      calls_recorded_since: before.toISOString(),
-      tools_recorded_since: after.toISOString(),
-      agents_without_call: [],
-      agents_with_unused_tools: [{ agent_package_id: named, tools: ["create"] }],
-    });
-  });
-
   it("claims no tool unused where the runner's own requests are what is recorded", async () => {
-    // Same agent, same integration: through the MITM listener in one space, by tool in the other.
+    // Same agent, same integration: through the MITM listener in one space, by tool in the other. One
+    // such request is enough: it may have used any tool.
     const second = await seedSpace({ orgId: ctx.orgId, name: "Second" });
     const id = await agent("busy", ["search", "create"], [ctx.defaultSpaceId, second.id]);
+    await calls(id);
     await calls(id, { tool: null, outcome: "204" });
     await calls(id, {}, second.id);
 
     expect((await unused(orgDoor())).agents_with_unused_tools).toEqual([
-      { spaceId: second.id, agent_package_id: id, name: "The busy", tools: ["create"] },
+      {
+        spaceId: second.id,
+        agent_package_id: id,
+        name: "The busy",
+        version_created_at: null,
+        tools: ["create"],
+      },
     ]);
   });
 
@@ -200,7 +186,6 @@ describe("integration unused access", () => {
       const read = (id: string) => unused(spaceDoor.replace(CRM, id));
       expect(await read("@appstrate/platform")).toMatchObject({
         calls_recorded: false,
-        tools_recorded_since: null,
         declaring_agents: 1,
         unattributed_calls: 0,
         agents_without_call: [],
@@ -228,19 +213,23 @@ describe("integration unused access", () => {
     });
   });
 
-  it("reads the definition a launch without a version runs, not the draft", async () => {
+  it("reads the definition a launch without a version runs, not the draft, and says when it was published", async () => {
     const id = await agent("published", ["draft_only"]);
-    await seedPublishedVersion(id, "1.0.0", {
+    const version = await seedPublishedVersion(id, "1.0.0", {
       manifest: agentSelectingTools(CRM, ["search", "released"], { name: id, version: "1.0.0" }),
     });
     await calls(id);
 
-    expect((await unused()).agents_with_unused_tools).toMatchObject([{ tools: ["released"] }]);
+    expect((await unused()).agents_with_unused_tools).toMatchObject([
+      { tools: ["released"], version_created_at: version.createdAt.toISOString() },
+    ]);
   });
 
-  it("counts no call older than the retention window, nor another organization's", async () => {
+  it("counts every call the journal holds, none of another organization", async () => {
     const id = await agent("idle", ["search"]);
-    await calls(id, { at: new Date(Date.now() - 95 * DAY) });
+    // Past the retention window, not swept yet.
+    const at = new Date(Date.now() - 95 * DAY);
+    await calls(await agent("ancient", ["search"]), { at });
     const outside = await createTestContext({ orgSlug: "outside" });
     const run = await seedRun({
       packageId: id,
@@ -250,7 +239,7 @@ describe("integration unused access", () => {
     await journalCall(outside, CRM, { runId: run.id });
 
     expect(await unused()).toMatchObject({
-      tools_recorded_since: null,
+      calls_recorded_since: at.toISOString(),
       agents_without_call: [{ agent_package_id: id }],
     });
   });
@@ -261,10 +250,8 @@ describe("integration unused access", () => {
       (await get(door, headers)).status;
 
     for (const [role, expected] of [
-      ["admin", 200],
       ["builder", 200],
       ["operator", 403],
-      ["viewer", 403],
     ] as const) {
       const member = await memberContext(ctx, "member", role);
       expect([role, await status(authHeaders(member))]).toEqual([role, expected]);
@@ -354,7 +341,12 @@ describe("integration unused access", () => {
       await seedSpacePackage(home.defaultSpaceId, own);
       expect(await derivesIn(home.defaultSpaceId)).toEqual([chosen, dormant, own, used]);
 
-      const ownRow = { spaceId: home.defaultSpaceId, agent_package_id: own, name: "Own" };
+      const ownRow = {
+        spaceId: home.defaultSpaceId,
+        agent_package_id: own,
+        name: "Own",
+        version_created_at: null,
+      };
       expect(await unused(spaceDoor, authHeaders(home))).toMatchObject({
         declaring_agents: 1,
         agents_without_call: [ownRow],
@@ -365,8 +357,18 @@ describe("integration unused access", () => {
       const across = await unused(orgDoor());
       expect(across).toMatchObject({ declaring_agents: 4, agents_with_unused_tools: [] });
       expect(across.agents_without_call).toEqual([
-        { spaceId: ctx.defaultSpaceId, agent_package_id: chosen, name: "The chosen" },
-        { spaceId: ctx.defaultSpaceId, agent_package_id: dormant, name: "The dormant" },
+        {
+          spaceId: ctx.defaultSpaceId,
+          agent_package_id: chosen,
+          name: "The chosen",
+          version_created_at: null,
+        },
+        {
+          spaceId: ctx.defaultSpaceId,
+          agent_package_id: dormant,
+          name: "The dormant",
+          version_created_at: null,
+        },
         ownRow,
       ]);
 

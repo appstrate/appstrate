@@ -6,14 +6,14 @@
  * The caller judges the permissions those routes ask.
  */
 
-import { hashKey, useInfiniteQuery, type QueryKey } from "@tanstack/react-query";
+import { useInfiniteQuery, type QueryKey } from "@tanstack/react-query";
 import { keysetPaging, pagedQueryKey } from "@appstrate/ui/keyset-paging";
 import { $api, client, type paths } from "../api/client";
 import type { CallFilters } from "../lib/usage-view";
 import { splitPackageRef } from "../lib/package-paths";
 import { scopeHeader } from "../lib/scoping-headers";
 import type { UsageRange } from "../lib/usage-period";
-import { useListScope } from "./use-org-scope";
+import { useListScope, useSpaceReadScope } from "./use-org-scope";
 import { useSpansSpaces } from "./use-spans-spaces";
 
 type Answer<Path extends "usage" | "unused-access"> =
@@ -25,8 +25,10 @@ export type IntegrationCall =
   paths["/api/integrations/calls"]["get"]["responses"][200]["content"]["application/json"]["data"][number];
 
 const CALLS_PAGE_SIZE = 50;
+/** The most a page holds: an action's calls are read in one. */
+const ACTION_CALLS_MAX = 200;
 
-function useUsageScope(packageId: string, enabled: boolean) {
+function useUsageScope(packageId: string, enabled = true) {
   const spanning = useSpansSpaces();
   const scope = useListScope(spanning, true);
   return {
@@ -41,40 +43,18 @@ function useUsageScope(packageId: string, enabled: boolean) {
   };
 }
 
-/** Whether two pages of calls differ by their period or their filters alone. */
-export function sameJournal(previous: QueryKey, current: QueryKey): boolean {
-  const read = (key: QueryKey) => {
-    const { params } = key[key.length - 1] as {
-      params: { query: { integration_package_id: string } };
-    };
-    const { query, ...where } = params;
-    return hashKey([...key.slice(0, -1), where, query.integration_package_id]);
-  };
-  return read(previous) === read(current);
-}
-
-const bounds = (range: UsageRange) => ({
-  start_date: range.start.toISOString(),
-  end_date: range.end.toISOString(),
+const bounds = ({ start, end }: UsageRange) => ({
+  start_date: start.toISOString(),
+  end_date: end?.toISOString(),
 });
 
-export function useIntegrationUsage(packageId: string, range: UsageRange) {
-  return useUsageRead(packageId, range, {}, true);
-}
-
-/** Under `filters`; with none it sends nothing and shares the period's own read, which the tab holds. */
-export function useFilteredUsage(packageId: string, range: UsageRange, filters: CallFilters) {
-  return useUsageRead(packageId, range, filters, Object.keys(filters).length > 0);
-}
-
-function useUsageRead(
+export function useIntegrationUsage(
   packageId: string,
   range: UsageRange,
-  filters: CallFilters,
-  enabled: boolean,
+  filters: CallFilters = {},
 ) {
-  const scope = useUsageScope(packageId, enabled);
-  const query = { ...bounds(range), time_zone: range.timeZone, ...filters };
+  const scope = useUsageScope(packageId);
+  const query = { ...bounds(range), timezone: range.timeZone, ...filters };
   const here = $api.useQuery(
     "get",
     "/api/integrations/{packageId}/usage",
@@ -92,9 +72,10 @@ function useUsageRead(
 
 /** The calls the usage counts, newest first, under the same period and filters. */
 export function useIntegrationCalls(packageId: string, range: UsageRange, filters: CallFilters) {
-  const { spanning, here, across, readsHere, readsAcross } = useUsageScope(packageId, true);
+  const { spanning, here, across, readsHere, readsAcross } = useUsageScope(packageId);
   const { header } = here;
   const { orgId } = across.path;
+  const journal = JSON.stringify([orgId, header, packageId]);
   const query = {
     integration_package_id: packageId,
     ...bounds(range),
@@ -118,10 +99,60 @@ export function useIntegrationCalls(packageId: string, range: UsageRange, filter
     },
     ...keysetPaging,
     // Rows stay on screen (`isPlaceholderData`) while another period or filter is read.
-    placeholderData: (previous, query) =>
-      query && sameJournal(query.queryKey, queryKey) ? previous : undefined,
+    meta: { journal },
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.meta?.journal === journal ? previous : undefined,
     enabled: readsHere || readsAcross,
   });
+}
+
+/**
+ * One recorded call by its id, whatever the period and filters around it: `null` when the journal
+ * no longer holds it. No route reads one call, but the ids are the list's cursor.
+ */
+export function useIntegrationCall(packageId: string, id: number | null) {
+  const scope = useUsageScope(packageId, id !== null);
+  const query = {
+    integration_package_id: packageId,
+    startingAfter: String((id ?? 0) + 1),
+    limit: 1,
+  };
+  const select = ({ data }: { data: IntegrationCall[] }) =>
+    data.find((call) => call.id === id) ?? null;
+  const here = $api.useQuery(
+    "get",
+    "/api/integrations/calls",
+    { params: { header: scope.here.header, query } },
+    { enabled: scope.readsHere, select },
+  );
+  const across = $api.useQuery(
+    "get",
+    "/api/orgs/{orgId}/integrations/calls",
+    { params: { path: { orgId: scope.across.path.orgId }, query } },
+    { enabled: scope.readsAcross, select },
+  );
+  return scope.spanning ? across : here;
+}
+
+/** The calls an action of a run made, newest first, for a reader who configures integrations there. */
+export function useActionCalls(
+  run: { id: string; spaceId: string },
+  toolCallId: string,
+  /** A call is recorded when it ends: there is nothing to read of an action still running. */
+  answered: boolean,
+) {
+  const { header, enabled } = useSpaceReadScope("integrations:configure", run.spaceId);
+  return $api.useQuery(
+    "get",
+    "/api/integrations/calls",
+    {
+      params: {
+        header,
+        query: { runId: run.id, tool_call_id: toolCallId, limit: ACTION_CALLS_MAX },
+      },
+    },
+    { enabled: enabled && answered, select: (page) => page.data },
+  );
 }
 
 export function useIntegrationUnusedAccess(packageId: string, enabled: boolean) {

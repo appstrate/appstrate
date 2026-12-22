@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import { barSegments, dayAtKey, scaleTop, standoutDay, tickIndexes } from "../daily-calls.ts";
-
-const day = (date: string, calls: number, failed = 0) => ({ date, calls, failed });
+import { barSegments, dayAtKey, scaleTop, tickIndexes } from "../daily-calls.ts";
 
 describe("scaleTop", () => {
   it("is round, holds the busiest day, and has a whole half", () => {
@@ -19,7 +17,10 @@ describe("scaleTop", () => {
 
 describe("barSegments", () => {
   it("splits a day's bar between its succeeded and its failed calls", () => {
-    expect(barSegments(day("2026-12-09", 20, 5), 40)).toEqual({ succeeded: 37.5, failed: 12.5 });
+    expect(barSegments({ date: "2026-12-09", calls: 20, failed: 5 }, 40)).toEqual({
+      succeeded: 37.5,
+      failed: 12.5,
+    });
   });
 });
 
@@ -29,19 +30,6 @@ describe("tickIndexes", () => {
     expect(tickIndexes(30)).toEqual([0, 10, 19, 29]);
     expect(tickIndexes(90)).toEqual([0, 30, 59, 89]);
     expect(tickIndexes(1)).toEqual([0]);
-  });
-});
-
-describe("standoutDay", () => {
-  it("names the day whose failures stand out", () => {
-    const worst = day("2026-12-09", 26, 11);
-    expect(standoutDay([day("2026-12-08", 40, 1), worst, day("2026-12-10", 38)])).toEqual(worst);
-  });
-
-  it("names none when failures are few, spread evenly, or absent", () => {
-    expect(standoutDay([day("2026-12-08", 40), day("2026-12-09", 2, 2)])).toBeNull();
-    expect(standoutDay([day("2026-12-08", 10, 5), day("2026-12-09", 12, 6)])).toBeNull();
-    expect(standoutDay([day("2026-12-08", 0), day("2026-12-09", 12)])).toBeNull();
   });
 });
 

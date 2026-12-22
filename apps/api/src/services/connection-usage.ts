@@ -5,9 +5,9 @@
  * definitions: the usage of a period, and the access no recorded call has used.
  */
 
-import { and, asc, eq, gte, inArray, isNotNull, lt, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, eq, inArray, lt, sql, type SQL } from "drizzle-orm";
 import { db, toRows } from "@appstrate/db/client";
-import { connectionCalls, runs, spaces } from "@appstrate/db/schema";
+import { connectionCalls, packageVersions, runs, spaces } from "@appstrate/db/schema";
 import { parseManifestIntegrations } from "@appstrate/core/dependencies";
 import { isRuntimeBoundIntegration } from "@appstrate/core/integration";
 import { observedToolNameSchema } from "@appstrate/core/sidecar-types";
@@ -17,12 +17,11 @@ import { isUnknownTimeZone } from "../lib/db-helpers.ts";
 import { invalidRequest } from "../lib/errors.ts";
 import { getPackageDisplayName } from "../lib/package-helpers.ts";
 import type { SpacesScope } from "../lib/scope.ts";
-import { selectorlessLaunchManifests } from "./agent-version-resolver.ts";
+import { selectorlessLaunchManifests, selectorlessVersionId } from "./agent-version-resolver.ts";
 import {
   callFailed,
   callOrigin,
   callRun,
-  callsKeptSince,
   isCall,
   namesCallers,
   spaceCallFilter,
@@ -44,40 +43,38 @@ function recordsCalls(integrationId: string): boolean {
   return !isRuntimeBoundIntegration(getSystemPackages().get(integrationId)?.manifest);
 }
 
-export interface UsageTotals {
+interface CallFigures {
   calls: number;
   failed: number;
-  /** NULL without a call. */
-  median_duration_ms: number | null;
-  /** The agents still existing that made a call. */
-  active_agents: number;
 }
 
-export interface UsageDay {
+interface UsageTotals extends CallFigures {
+  /** The durations are NULL without a call. */
+  median_duration_ms: number | null;
+  p95_duration_ms: number | null;
+  /** The agents still existing that made a call. */
+  calling_agents: number;
+}
+
+interface UsageDay extends CallFigures {
   /** Calendar day in the requested time zone (`YYYY-MM-DD`). */
   date: string;
-  calls: number;
-  failed: number;
 }
 
-export interface UsageCaller {
+interface UsageCaller extends CallFigures {
   spaceId: string;
   origin: CallOrigin;
   /** Set for `agent` only, and only where the reader reads every run of the space. */
   agent_package_id: string | null;
   name: string | null;
-  calls: number;
-  failed: number;
   last_call_at: string;
 }
 
-export interface UsageTool {
+interface UsageTool extends CallFigures {
   /** NULL for the calls that name no tool, told apart by `method` and `host`. */
   tool_name: string | null;
   method: string | null;
   host: string | null;
-  calls: number;
-  failed: number;
   median_duration_ms: number;
 }
 
@@ -89,8 +86,8 @@ export interface ConnectionUsage {
   /** The oldest row kept for the spaces read, any integration; NULL when none is. */
   calls_recorded_since: string | null;
   totals: UsageTotals;
-  /** NULL when the journal does not cover the whole preceding period, recorded as this one is. */
-  previous: UsageTotals | null;
+  /** {@link readPreviousFigures} */
+  previous: CallFigures | null;
   days: UsageDay[];
   callers: UsageCaller[];
   callers_omitted: number;
@@ -98,41 +95,19 @@ export interface ConnectionUsage {
   tools_omitted: number;
 }
 
-export interface UsagePeriod {
+interface UsagePeriod {
   start: Date;
   end: Date;
-  /** An IANA name both `Intl` and Postgres read. */
-  timeZone: string;
+  timezone: string;
 }
 
 type UsageFilters = Omit<SpaceCallFilters, "startDate" | "endDate" | "integrationId"> & {
   integrationId: string;
 };
 
-const TOTALS = sql`SELECT json_build_object(
-  'calls', count(*),
-  'failed', count(*) FILTER (WHERE failed),
-  'median_duration_ms', percentile_disc(0.5) WITHIN GROUP (ORDER BY duration_ms),
-  'active_agents', count(DISTINCT package_id) FILTER (WHERE origin = 'agent')) FROM calls`;
-
-/** The calls of `filter`, as the CTE every figure of one answer is read from. */
-function callsWhere(reader: CallReader, filter: SQL, timeZone: string): SQL {
-  return sql`WITH calls AS (
-    SELECT ${connectionCalls.id} AS id,
-      ${connectionCalls.spaceId} AS space_id,
-      ${callOrigin()} AS origin,
-      ${runs.packageId} AS package_id,
-      ${namesCallers(reader)} AS named,
-      (${connectionCalls.createdAt} AT TIME ZONE ${timeZone}::text)::date AS day,
-      ${connectionCalls.toolName} AS tool_name,
-      CASE WHEN ${connectionCalls.toolName} IS NULL THEN ${connectionCalls.method} END AS method,
-      CASE WHEN ${connectionCalls.toolName} IS NULL THEN ${connectionCalls.host} END AS host,
-      ${callFailed()} AS failed,
-      ${connectionCalls.durationMs} AS duration_ms,
-      ${connectionCalls.createdAt} AS created_at
-    FROM ${connectionCalls} LEFT JOIN ${runs} ON ${callRun()}
-    WHERE ${filter})`;
-}
+/** `at` as the clocks of `timezone` show it. */
+const localTime = (at: Date, timezone: string) =>
+  sql`(${at.toISOString()}::timestamptz AT TIME ZONE ${timezone}::text)`;
 
 /**
  * One scan of the period feeds the totals, the days, the callers and the tools. An agent goes by the
@@ -141,21 +116,37 @@ function callsWhere(reader: CallReader, filter: SQL, timeZone: string): SQL {
 export async function readConnectionUsage(
   reader: CallReader,
   filters: UsageFilters,
-  { start, end, timeZone }: UsagePeriod,
+  period: UsagePeriod,
 ): Promise<ConnectionUsage> {
-  const localDay = (at: Date) =>
-    sql`(${at.toISOString()}::timestamptz AT TIME ZONE ${timeZone}::text)::date::timestamp`;
+  const { start, end, timezone } = period;
+  const localDay = (at: Date) => sql`${localTime(at, timezone)}::date::timestamp`;
   const recording = recordedSince({
     orgId: reader.orgId,
     spaceIds: reader.grants.map((g) => g.spaceId),
   });
   const [result, since, previous] = await Promise.all([
-    db.execute(sql`${callsWhere(
-      reader,
-      spaceCallFilter(reader, { ...filters, startDate: start, endDate: end }),
-      timeZone,
-    )}
-    SELECT (${TOTALS}) AS totals,
+    db.execute(sql`WITH calls AS (
+      SELECT ${connectionCalls.id} AS id,
+        ${connectionCalls.spaceId} AS space_id,
+        ${callOrigin()} AS origin,
+        ${runs.packageId} AS package_id,
+        ${namesCallers(reader)} AS named,
+        (${connectionCalls.createdAt} AT TIME ZONE ${timezone}::text)::date AS day,
+        ${connectionCalls.toolName} AS tool_name,
+        CASE WHEN ${connectionCalls.toolName} IS NULL THEN ${connectionCalls.method} END AS method,
+        CASE WHEN ${connectionCalls.toolName} IS NULL THEN ${connectionCalls.host} END AS host,
+        ${callFailed()} AS failed,
+        ${connectionCalls.durationMs} AS duration_ms,
+        ${connectionCalls.createdAt} AS created_at
+      FROM ${connectionCalls} LEFT JOIN ${runs} ON ${callRun()}
+      WHERE ${spaceCallFilter(reader, { ...filters, startDate: start, endDate: end })})
+    SELECT (SELECT json_build_object(
+        'calls', count(*),
+        'failed', count(*) FILTER (WHERE failed),
+        'median_duration_ms', percentile_disc(0.5) WITHIN GROUP (ORDER BY duration_ms),
+        'p95_duration_ms', percentile_disc(0.95) WITHIN GROUP (ORDER BY duration_ms),
+        'calling_agents', count(DISTINCT package_id) FILTER (WHERE origin = 'agent'))
+        FROM calls) AS totals,
       (SELECT json_agg(d) FROM (
         SELECT period.day::date::text AS date, count(calls.day) AS calls,
           count(*) FILTER (WHERE failed) AS failed
@@ -182,10 +173,10 @@ export async function readConnectionUsage(
         FROM calls GROUP BY 1, 2, 3 ORDER BY calls DESC, 1, 2, 3
         LIMIT ${MAX_ROWS}) t) AS tools`),
     recording,
-    recording.then((since) => readPreviousTotals(reader, filters, start, end, since)),
+    recording.then((since) => readPreviousFigures(reader, filters, period, since)),
   ]).catch((err: unknown) => {
     if (isUnknownTimeZone(err))
-      throw invalidRequest(`Unknown time zone '${timeZone}'.`, "time_zone");
+      throw invalidRequest(`Unknown time zone '${timezone}'.`, "timezone");
     throw err;
   });
   const [row] = toRows<{
@@ -217,45 +208,48 @@ function omitted(rows: { found: number }[] | null): number {
 }
 
 /**
- * The totals of the period of equal length that ends where this one starts. NULL when it is not
- * wholly inside the retention window and the recorded history, where fewer calls would only mean
- * fewer rows kept, or when it starts before the integration's first exchange recorded with its
- * method: until then a listing counts as a call and a failed tool as a success. An integration
- * called over HTTP alone has no such exchange, and always was recorded the same way.
+ * The figures of the period moved back by the fewest whole days that cover it, so that the same
+ * hours are compared, on the same weekdays when it spans a week. The shift is made on local times:
+ * a day may last 23 or 25 hours. NULL when the journal does not reach back to its start.
  */
-async function readPreviousTotals(
+async function readPreviousFigures(
   reader: CallReader,
   filters: UsageFilters,
-  start: Date,
-  end: Date,
+  { start, end, timezone }: UsagePeriod,
   since: Date | null,
-): Promise<UsageTotals | null> {
-  const previousStart = new Date(2 * start.getTime() - end.getTime());
-  if (previousStart < callsKeptSince() || !since || previousStart < since) return null;
-  const namedSince = await recordedSince(
-    { orgId: reader.orgId, spaceIds: reader.grants.map((g) => g.spaceId) },
-    filters.integrationId,
+): Promise<CallFigures | null> {
+  if (!since) return null;
+  const [from, to] = [localTime(start, timezone), localTime(end, timezone)];
+  const days = sql`greatest(1, ceil(extract(epoch FROM ${to} - ${from}) / 86400))::int`;
+  const movedBack = (local: SQL) =>
+    sql`(extract(epoch FROM (${local} - make_interval(days => ${days})) AT TIME ZONE ${timezone}::text) * 1000)::float8`;
+  const [moved] = toRows<{ start: number; end: number }>(
+    await db.execute(sql`SELECT ${movedBack(from)} AS start, ${movedBack(to)} AS end`),
   );
-  if (namedSince && previousStart < namedSince) return null;
-  const filter = and(
-    spaceCallFilter(reader, { ...filters, startDate: previousStart }),
-    lt(connectionCalls.createdAt, start),
-  )!;
-  const [row] = toRows<{ totals: UsageTotals }>(
-    await db.execute(sql`${callsWhere(reader, filter, "UTC")} SELECT (${TOTALS}) AS totals`),
-  );
-  return row!.totals;
+  const startDate = new Date(moved!.start);
+  if (startDate < since) return null;
+  const [figures] = await db
+    .select({
+      calls: count(),
+      failed: sql<number>`count(*) FILTER (WHERE ${callFailed()})`.mapWith(Number),
+    })
+    .from(connectionCalls)
+    .leftJoin(runs, callRun())
+    .where(
+      and(
+        spaceCallFilter(reader, { ...filters, startDate, endDate: new Date(moved!.end) }),
+        // Moved back by its exact length, a period would end on the instant this one starts on.
+        lt(connectionCalls.createdAt, start),
+      ),
+    );
+  return figures!;
 }
 
 /**
- * When the oldest row still kept for these spaces was written, or, with `exchangesOf`, the oldest of
- * that integration recorded with its MCP method; NULL when none is. One probe per space, each
- * stating its space as a range for the reason `lastConnectionCallAt` gives.
+ * When the oldest row still kept for these spaces was written; NULL when none is. One probe per
+ * space, each stating its space as a range for the reason `lastConnectionCallAt` gives.
  */
-async function recordedSince(
-  { orgId, spaceIds }: SpacesScope,
-  exchangesOf?: string,
-): Promise<Date | null> {
+async function recordedSince({ orgId, spaceIds }: SpacesScope): Promise<Date | null> {
   const oldest = db
     .select({ createdAt: connectionCalls.createdAt })
     .from(connectionCalls)
@@ -263,18 +257,9 @@ async function recordedSince(
       and(
         sql`${connectionCalls.spaceId} BETWEEN ${spaces.id} AND ${spaces.id}`,
         eq(connectionCalls.orgId, orgId),
-        exchangesOf
-          ? and(
-              eq(connectionCalls.integrationId, exchangesOf),
-              isNotNull(connectionCalls.mcpMethod),
-            )
-          : undefined,
       ),
     )
-    .orderBy(
-      asc(connectionCalls.spaceId),
-      asc(exchangesOf ? connectionCalls.createdAt : connectionCalls.id),
-    )
+    .orderBy(asc(connectionCalls.spaceId), asc(connectionCalls.id))
     .limit(1)
     .as("oldest_call");
   const [row] = await db
@@ -287,34 +272,30 @@ async function recordedSince(
   return row?.since ?? null;
 }
 
+interface UnusedAgent {
+  spaceId: string;
+  agent_package_id: string;
+  name: string;
+  /** When the version judged was published; NULL for a draft or a platform agent. */
+  version_created_at: string | null;
+}
+
 export interface UnusedAccess {
   /** {@link recordsCalls}: when false, the two lists are empty and say nothing. */
   calls_recorded: boolean;
-  /** The window the answer covers: how long the journal keeps a call. */
-  retention_days: number;
   /** The oldest row kept for the spaces read; NULL when no call was ever recorded there. */
   calls_recorded_since: string | null;
-  /**
-   * The integration's oldest MCP exchange recorded with its method: from then on a tool call carries
-   * its tool. NULL when none is.
-   */
-  tools_recorded_since: string | null;
   /** The distinct agents judged: active in the spaces read, not by derivation alone, declaring it. */
   declaring_agents: number;
   /** The kept calls of runs since deleted: an agent of either list may have made them. */
   unattributed_calls: number;
-  agents_without_call: { spaceId: string; agent_package_id: string; name: string }[];
+  agents_without_call: UnusedAgent[];
   /**
    * Agents that did call it, with the tools they select and no recorded call named. One whose calls
-   * do not all name their tool is left out: recorded before tools were, or request by request
-   * (a local server behind the MITM listener, `api_call`), it may have used any of them.
+   * do not all name their tool is left out: recorded request by request (a local server behind the
+   * MITM listener, `api_call`), it may have used any of them.
    */
-  agents_with_unused_tools: {
-    spaceId: string;
-    agent_package_id: string;
-    name: string;
-    tools: string[];
-  }[];
+  agents_with_unused_tools: (UnusedAgent & { tools: string[] })[];
 }
 
 /**
@@ -346,14 +327,9 @@ export async function readUnusedAccess(
         spaceId: connectionCalls.spaceId,
         agentId: runs.packageId,
         toolName: connectionCalls.toolName,
-        calls: sql<number>`count(*) FILTER (WHERE ${isCall()})`.mapWith(Number),
         unattributed:
-          sql<number>`count(*) FILTER (WHERE ${isCall()} AND ${connectionCalls.runId} IS NOT NULL AND ${runs.id} IS NULL)`.mapWith(
+          sql<number>`count(*) FILTER (WHERE ${connectionCalls.runId} IS NOT NULL AND ${runs.id} IS NULL)`.mapWith(
             Number,
-          ),
-        namedSince:
-          sql<Date | null>`min(${connectionCalls.createdAt}) FILTER (WHERE ${connectionCalls.mcpMethod} IS NOT NULL)`.mapWith(
-            connectionCalls.createdAt,
           ),
       })
       .from(connectionCalls)
@@ -363,22 +339,33 @@ export async function readUnusedAccess(
           eq(connectionCalls.orgId, orgId),
           inArray(connectionCalls.spaceId, [...spaceIds]),
           eq(connectionCalls.integrationId, integrationId),
-          gte(connectionCalls.createdAt, callsKeptSince()),
+          isCall(),
         ),
       )
       .groupBy(connectionCalls.spaceId, runs.packageId, connectionCalls.toolName),
   ]);
-  const manifests = await selectorlessLaunchManifests(agents);
+  const versionIds = agents.map(selectorlessVersionId);
+  const [manifests, versions] = await Promise.all([
+    selectorlessLaunchManifests(agents),
+    db
+      .select({ id: packageVersions.id, createdAt: packageVersions.createdAt })
+      .from(packageVersions)
+      .where(
+        inArray(
+          packageVersions.id,
+          versionIds.filter((id) => id !== null),
+        ),
+      ),
+  ]);
+  const publishedAt = new Map(versions.map((v) => [v.id, v.createdAt.toISOString()]));
   const recorded = recordsCalls(integrationId);
 
-  let toolsSince: Date | null = null;
   let unattributed = 0;
   const toolsUsed = new Map<string, Set<string | null>>();
   const keyOf = (spaceId: string, agentId: string) => `${spaceId} ${agentId}`;
   for (const row of used) {
-    if (row.namedSince && (!toolsSince || row.namedSince < toolsSince)) toolsSince = row.namedSince;
     unattributed += row.unattributed;
-    if (!row.agentId || !row.calls) continue;
+    if (!row.agentId) continue;
     const key = keyOf(row.spaceId, row.agentId);
     toolsUsed.set(key, (toolsUsed.get(key) ?? new Set()).add(row.toolName));
   }
@@ -393,12 +380,18 @@ export async function readUnusedAccess(
     if (!recorded) continue;
     const selected = namedSelection(entry.tools);
     for (const spaceId of agent.spaceIds) {
-      const row = { spaceId, agent_package_id: agent.id, name: getPackageDisplayName(agent) };
+      const row = {
+        spaceId,
+        agent_package_id: agent.id,
+        name: getPackageDisplayName(agent),
+        version_created_at: publishedAt.get(versionIds[i]!) ?? null,
+      };
       const called = toolsUsed.get(keyOf(spaceId, agent.id));
       if (!called) {
         withoutCall.push(row);
         continue;
       }
+      // A plain HTTP call names no tool: it may have used any of them.
       if (called.has(null)) continue;
       const tools = selected.filter((name) => !called.has(name));
       if (tools.length) withUnusedTools.push({ ...row, tools });
@@ -406,9 +399,7 @@ export async function readUnusedAccess(
   }
   return {
     calls_recorded: recorded,
-    retention_days: getEnv().CONNECTION_CALLS_RETENTION_DAYS,
     calls_recorded_since: since?.toISOString() ?? null,
-    tools_recorded_since: toolsSince?.toISOString() ?? null,
     declaring_agents: declaring,
     unattributed_calls: unattributed,
     agents_without_call: withoutCall,

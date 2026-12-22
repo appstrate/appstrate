@@ -5,9 +5,9 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, setSystemTime } from "bun:test";
 import type { ReactElement } from "react";
 import { onlineManager } from "@tanstack/react-query";
-import { pagedQueryKey } from "@appstrate/ui/keyset-paging";
 import type { IntegrationCall, IntegrationUsage } from "../../../hooks/use-integration-usage.ts";
 import { installSpaStorage } from "../../../test/fake-storage.ts";
+import { API_CALL, CALL } from "../../../test/integration-call-fixture.ts";
 
 installSpaStorage({
   location: { pathname: "/", origin: "http://localhost", search: "" },
@@ -16,8 +16,7 @@ installSpaStorage({
 
 const { default: i18n, i18nReady } = await import("../../../i18n.ts");
 const { ApiError } = await import("../../../api/errors.ts");
-const { sameJournal } = await import("../../../hooks/use-integration-usage.ts");
-const { memberSpaceClient, renderInSpace, testSpace, TEST_ORG } =
+const { memberSpaceClient, renderInSpace, testSpace } =
   await import("../../../test/space-context.ts");
 const { CallJournalSkeleton } = await import("../call-journal.tsx");
 const { useColumnVisibility } = await import("../../../stores/column-visibility-store.ts");
@@ -34,43 +33,17 @@ afterEach(() => onlineManager.setOnline(true));
 const ID = "@acme/crm";
 const READS = ["integrations:read", "integrations:configure", "agents:read", "runs:read"];
 
-const CALL: IntegrationCall = {
-  id: 7,
-  createdAt: "2026-12-21T14:00:05.000Z",
-  spaceId: "spc_a",
-  connection_id: "c1",
-  integration_package_id: ID,
-  owner_type: "user",
-  owner_id: "u_1",
-  actor_type: "user",
-  actor_id: "u_1",
-  apiKeyId: null,
-  auth_method: "run_token",
-  runId: "run_1",
-  chat_session_id: null,
-  method: "POST",
-  host: "crm.acme.test",
-  outcome: "200",
-  duration_ms: 340,
-  mcp_method: "tools/call",
-  tool_name: "list_deals",
-  tool_error: false,
-  request_id: null,
-  called_at: null,
-  call_id: null,
-  origin: "agent",
-  failed: false,
-  agent_package_id: "@acme/triage",
-  agent_name: "Triage",
-  actor_name: null,
-  connection_label: "Compte ventes",
-};
-
 const usageOf = (calls: number, failed = 0): IntegrationUsage => ({
   calls_recorded: true,
   retention_days: 90,
   calls_recorded_since: "2026-09-23T10:00:00.000Z",
-  totals: { calls, failed, median_duration_ms: 180, active_agents: 1 },
+  totals: {
+    calls,
+    failed,
+    median_duration_ms: 180,
+    p95_duration_ms: 940,
+    calling_agents: 1,
+  },
   previous: null,
   days: [
     { date: "2026-12-20", calls: calls - 1, failed },
@@ -108,6 +81,8 @@ function renderCalls({
   fails,
   paused = false,
   placedIn = ["spc_a", "spc_b"],
+  packageId = ID,
+  spaceId = "spc_a",
 }: {
   search?: string;
   spanning?: boolean;
@@ -117,16 +92,19 @@ function renderCalls({
   /** The second page, loaded. */
   next?: IntegrationCall[];
   usage?: (query: Query) => IntegrationUsage | undefined;
-  /** The one read that failed: the list, or its count under the filters. */
-  fails?: "calls" | "count";
+  /** The one read that failed: the list, its count under the filters, or the whole period's. */
+  fails?: "calls" | "count" | "period";
   /** Offline: a read without an answer is paused, not fetching. */
   paused?: boolean;
   placedIn?: string[];
+  packageId?: `@${string}/${string}`;
+  spaceId?: string;
 }) {
-  const node = <IntegrationUsageTab packageId={ID} active placedIn={placedIn} />;
+  const node = <IntegrationUsageTab packageId={packageId} active placedIn={placedIn} />;
   const options = {
     spanning,
-    rest: `integrations/${ID}` as const,
+    spaceId,
+    rest: `integrations/${packageId}` as const,
     search: `?view=calls${search && `&${search}`}#usage`,
   };
   const client = () => memberSpaceClient([testSpace("spc_a", grants), testSpace("spc_b", grants)]);
@@ -137,16 +115,16 @@ function renderCalls({
     .getQueryCache()
     .getAll()
     .filter((read) => /\/(usage|calls)$/.test(String(read.queryKey[1])))
-    // The other door's reads are in the cache too, disabled.
-    .filter((read) => String(read.queryKey[1]).startsWith("/api/orgs/") === spanning)
+    // What is not asked for (the other door, a call when none is open) is in the cache too, disabled.
+    .filter((read) => (read.options as { enabled?: boolean }).enabled !== false)
     .map((read) => {
       const { params } = read.queryKey[read.queryKey.length - 1] as { params: { query: Query } };
-      return { key: read.queryKey, path: String(read.queryKey[1]), query: params.query };
+      return { read, key: read.queryKey, path: String(read.queryKey[1]), query: params.query };
     });
   const answered = client();
   if (fails) answered.setDefaultOptions({ queries: { retryOnMount: false } });
   for (const { key, path, query } of asked) {
-    const failed = path.endsWith("/calls") ? "calls" : query.failed ? "count" : undefined;
+    const failed = path.endsWith("/calls") ? "calls" : query.failed ? "count" : "period";
     if (fails && fails === failed)
       answered
         .getQueryCache()
@@ -157,6 +135,7 @@ function renderCalls({
           errorUpdateCount: 1,
         });
     else if (!path.endsWith("/calls")) answered.setQueryData(key, usage(query));
+    else if (query.limit === 1) continue;
     else if (calls)
       answered.setQueryData(key, {
         pages: [
@@ -173,9 +152,11 @@ function renderCalls({
   );
   return {
     html,
+    client: answered,
     row: html.slice(html.indexOf("<tbody")).slice(0, html.indexOf("</tbody>")),
     usageQueries: asked.filter((r) => r.path.endsWith("/usage")).map((r) => r.query),
-    list: asked.find((r) => r.path.endsWith("/calls")),
+    list: asked.find((r) => r.path.endsWith("/calls") && r.query.limit !== 1),
+    one: asked.filter((r) => r.query.limit === 1).map(({ path, query }) => ({ path, query })),
   };
 }
 
@@ -195,8 +176,9 @@ describe("what the calls ask for", () => {
       integration_package_id: ID,
       limit: 50,
       start_date: usageQueries[0]!.start_date,
-      end_date: NOW.toISOString(),
     });
+    // The period is open: the server counts up to the moment it answers.
+    expect([list?.query.end_date, usageQueries[0]!.end_date]).toEqual([undefined, undefined]);
     const day = renderCalls({ search: "day=2026-12-20" });
     expect(day.usageQueries).toEqual(usageQueries);
     const from = new Date(2026, 11, 20);
@@ -204,6 +186,21 @@ describe("what the calls ask for", () => {
       start_date: from.toISOString(),
       end_date: new Date(new Date(2026, 11, 21).getTime() - 1).toISOString(),
     });
+  });
+
+  it("the same later in the day, so that coming back finds its answers", () => {
+    const keys = (search: string) => {
+      const client = renderCalls({ search }).client;
+      return client
+        .getQueryCache()
+        .getAll()
+        .map((read) => read.queryHash);
+    };
+    const searches = ["", "failed=true", "day=2026-12-21"];
+    const before = searches.map(keys);
+    setSystemTime(new Date(NOW.getTime() + 60_000));
+    expect(searches.map(keys)).toEqual(before);
+    setSystemTime(NOW);
   });
 
   it("the same filters of the list and of its count", () => {
@@ -227,20 +224,21 @@ describe("what the calls ask for", () => {
 });
 
 describe("the rows", () => {
-  it("say when, who, what and how it ended, and lead to the run", () => {
+  it("say when, who, what and how it ended, and open on their detail", () => {
     const { row } = renderCalls({});
     expect(row).toContain(`${new Date(CALL.createdAt).toLocaleTimeString("fr")}`);
     expect(row).toContain("Triage");
     expect(row).toContain("list_deals");
     expect(row).toContain("Réussi");
     expect(row).toContain('title="Réussi (200)"');
+    expect(row).toContain("bg-success/20");
     expect(row).toContain("Compte ventes");
-    expect(row).toContain('href="/o/acme/s/spc_a/agents/@acme/triage/runs/run_1"');
+    expect(row).toMatch(/<button type="button" aria-label="Détail de l’appel : Triage, [^"]+"/);
     expect(row).not.toContain("Atelier");
     expect(renderCalls({ spanning: true }).row).toContain("Atelier");
   });
 
-  it("name a conversation and a request, link neither, and show an unknown outcome as it is", () => {
+  it("name a conversation, who held it and a request, and show no machine code", () => {
     const { row } = renderCalls({
       calls: [
         {
@@ -250,6 +248,7 @@ describe("the rows", () => {
           origin: "chat",
           agent_package_id: null,
           agent_name: null,
+          actor_name: "Marie",
           tool_name: null,
           mcp_method: null,
           method: "GET",
@@ -259,12 +258,59 @@ describe("the rows", () => {
         },
       ],
     });
-    expect(row).toContain("Conversation");
+    expect(row).toContain("Conversation · Marie");
     expect(row).toContain("GET crm.acme.test");
-    expect(row).toContain(">some_new_code</span>");
+    expect(row).toContain(">Échec</div>");
+    expect(row).not.toContain("some_new_code");
     expect(row).toContain("—");
-    expect(row).not.toContain("<a ");
     expect(row).not.toContain("chat_1");
+  });
+
+  it("open the same way whatever made the call, none leading elsewhere", () => {
+    const noAgent = { agent_package_id: null, agent_name: null, tool_call_id: null };
+    const calls = [
+      CALL,
+      API_CALL,
+      { ...API_CALL, origin: "chat" as const, chat_session_id: "chat_1" },
+      { ...CALL, ...noAgent, origin: "deleted_agent" as const },
+      { ...CALL, ...noAgent, origin: "inline_run" as const },
+    ].map((call, i) => ({ ...call, id: 10 - i }));
+    const { row } = renderCalls({ calls });
+    expect(row.split('aria-label="Détail de l’appel : ').length - 1).toBe(calls.length);
+    expect(row).not.toContain("<a ");
+  });
+});
+
+describe("a call", () => {
+  it("its caller stopped is no failure, nor a success", () => {
+    const { row } = renderCalls({ calls: [{ ...CALL, outcome: "cancelled" }] });
+    expect(row).toContain(">Interrompu</div>");
+    expect(row).toContain("bg-muted text-muted-foreground");
+    expect(row).not.toContain("bg-success/20");
+  });
+
+  it("names no one after a deleted agent, whose name it would read as", () => {
+    const deleted = { ...CALL, origin: "deleted_agent" as const, actor_name: "Marie" };
+    const calls = [{ ...deleted, agent_name: null, agent_package_id: null }];
+    expect(renderCalls({ calls }).row).toContain(">Agent supprimé<");
+  });
+});
+
+describe("the open call", () => {
+  it("is asked for by itself, so that the list may drop its row", () => {
+    const query = { integration_package_id: ID, startingAfter: "8", limit: 1 };
+    // Outside the period and the filters too.
+    expect(renderCalls({ search: "call=7&failed=true&period=7d" }).one).toEqual([
+      { path: "/api/integrations/calls", query },
+    ]);
+    expect(renderCalls({ search: "call=7", spanning: true }).one).toEqual([
+      { path: "/api/orgs/{orgId}/integrations/calls", query },
+    ]);
+  });
+
+  it("asks for nothing without one, or on what is no call's id", () => {
+    for (const search of ["", "call=", "call=0", "call=abc", "call=1e3"])
+      expect([search, renderCalls({ search }).one]).toEqual([search, []]);
   });
 });
 
@@ -314,6 +360,13 @@ describe("a read without an answer", () => {
     expect(html).toContain("1 chargé<");
   });
 
+  it("offers what the narrowed calls hold when the period itself was not read", () => {
+    const { html } = renderCalls({ search: "failed=true", fails: "period" });
+    expect(html).toMatch(/<\/svg>Outil</);
+    expect(html).toMatch(/<\/svg>Appelant</);
+    expect(html).not.toContain(error);
+  });
+
   it("waits offline rather than say there is no call", () => {
     const { html } = renderCalls({ calls: null, paused: true });
     expect(html).not.toContain("Aucun appel");
@@ -351,20 +404,18 @@ describe("the filters", () => {
   });
 });
 
-describe("sameJournal", () => {
-  const key = (query: object, spaceId = "spc_a") =>
-    pagedQueryKey("/api/integrations/calls", {
-      params: {
-        header: { "X-Org-Id": TEST_ORG.id, "X-Space-Id": spaceId },
-        query: { integration_package_id: ID, ...query },
-      },
-    });
-
-  it("keeps the rows while a filter or the period changes, never another integration's or space's", () => {
-    expect(sameJournal(key({}), key({ failed: "true", start_date: "x" }))).toBe(true);
-    expect(sameJournal(key({}), key({ integration_package_id: "@acme/mail" }))).toBe(false);
-    expect(sameJournal(key({}), key({}, "spc_b"))).toBe(false);
-  });
+it("keeps the rows while a filter or the period changes, never another journal's", () => {
+  const list = (options: Parameters<typeof renderCalls>[0]) => renderCalls(options).list!.read;
+  const keeps = (from: Parameters<typeof renderCalls>[0]) => {
+    const { placeholderData } = list({}).options as {
+      placeholderData: (rows: string, previous: unknown) => string | undefined;
+    };
+    return placeholderData("rows", list(from)) === "rows";
+  };
+  expect(keeps({ search: "failed=true&period=7d" })).toBe(true);
+  expect(keeps({ packageId: "@acme/mail" })).toBe(false);
+  expect(keeps({ spaceId: "spc_b" })).toBe(false);
+  expect(keeps({ spanning: true })).toBe(false);
 });
 
 it("narrows to a space the integration was withdrawn from", () => {

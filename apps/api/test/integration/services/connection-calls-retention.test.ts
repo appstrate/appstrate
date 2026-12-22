@@ -10,13 +10,14 @@ import { asc } from "drizzle-orm";
 import { connectionCalls } from "@appstrate/db/schema";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext } from "../../helpers/auth.ts";
+import { withEnv } from "../../helpers/env.ts";
 import {
   SWEEP_BATCH_SIZE,
   sweepExpiredConnectionCalls,
 } from "../../../src/services/connection-calls-retention.ts";
 import { deleteOrganization } from "../../../src/services/organizations.ts";
 
-const RETENTION_DAYS = 90;
+// Ages either side of the default window, 90 days.
 const EXPIRED = 91;
 const RECENT = 89;
 
@@ -55,33 +56,20 @@ describe("sweepExpiredConnectionCalls", () => {
     await truncateAll();
   });
 
-  it("deletes the expired rows and keeps the recent ones", async () => {
-    await seedCalls([400, EXPIRED, RECENT, 1]);
-
-    expect(await sweepExpiredConnectionCalls(RETENTION_DAYS)).toBe(2);
-    expect(await agesLeft()).toEqual([RECENT, 1]);
-  });
-
-  it("applies the window it is given", async () => {
+  it("applies the window the instance sets", async () => {
     await seedCalls([EXPIRED, 31, 29]);
 
-    expect(await sweepExpiredConnectionCalls(30)).toBe(2);
+    await withEnv({ CONNECTION_CALLS_RETENTION_DAYS: "30" }, async () => {
+      expect(await sweepExpiredConnectionCalls()).toBe(2);
+    });
     expect(await agesLeft()).toEqual([29]);
   });
 
   it("deletes nothing from an empty journal, nor from one with no expired row", async () => {
-    expect(await sweepExpiredConnectionCalls(RETENTION_DAYS)).toBe(0);
+    expect(await sweepExpiredConnectionCalls()).toBe(0);
 
     await seedCalls([RECENT, 1]);
-    expect(await sweepExpiredConnectionCalls(RETENTION_DAYS)).toBe(0);
-    expect(await agesLeft()).toEqual([RECENT, 1]);
-  });
-
-  it("goes on past the first batch, and past one that expired whole", async () => {
-    const expired = SWEEP_BATCH_SIZE + 3;
-    await seedCalls([...Array<number>(expired).fill(EXPIRED), RECENT, 1]);
-
-    expect(await sweepExpiredConnectionCalls(RETENTION_DAYS)).toBe(expired);
+    expect(await sweepExpiredConnectionCalls()).toBe(0);
     expect(await agesLeft()).toEqual([RECENT, 1]);
   });
 
@@ -89,19 +77,19 @@ describe("sweepExpiredConnectionCalls", () => {
     await seedCalls(Array<number>(SWEEP_BATCH_SIZE + 3).fill(EXPIRED));
     const stop = new AbortController();
 
-    const sweep = sweepExpiredConnectionCalls(RETENTION_DAYS, stop.signal);
+    const sweep = sweepExpiredConnectionCalls(stop.signal);
     stop.abort();
     expect(await sweep).toBe(SWEEP_BATCH_SIZE);
     expect(await agesLeft()).toEqual([EXPIRED, EXPIRED, EXPIRED]);
 
-    expect(await sweepExpiredConnectionCalls(RETENTION_DAYS, stop.signal)).toBe(0);
-    expect(await sweepExpiredConnectionCalls(RETENTION_DAYS)).toBe(3);
+    expect(await sweepExpiredConnectionCalls(stop.signal)).toBe(0);
+    expect(await sweepExpiredConnectionCalls()).toBe(3);
   });
 
   it("judges each row on its own date where ids and dates disagree around the boundary", async () => {
     await seedCalls([EXPIRED, RECENT, EXPIRED, RECENT, 1, EXPIRED, 1]);
 
-    expect(await sweepExpiredConnectionCalls(RETENTION_DAYS)).toBe(3);
+    expect(await sweepExpiredConnectionCalls()).toBe(3);
     expect(await agesLeft()).toEqual([RECENT, RECENT, 1, 1]);
   });
 
@@ -109,14 +97,14 @@ describe("sweepExpiredConnectionCalls", () => {
     // The first batch keeps one row and the expired ones resume in the second.
     await seedCalls([RECENT, ...Array<number>(SWEEP_BATCH_SIZE).fill(EXPIRED), RECENT]);
 
-    expect(await sweepExpiredConnectionCalls(RETENTION_DAYS)).toBe(SWEEP_BATCH_SIZE);
+    expect(await sweepExpiredConnectionCalls()).toBe(SWEEP_BATCH_SIZE);
     expect(await agesLeft()).toEqual([RECENT, RECENT]);
   });
 
   it("reads no further than the first batch with nothing expired", async () => {
     await seedCalls([...Array<number>(SWEEP_BATCH_SIZE).fill(RECENT), EXPIRED]);
 
-    expect(await sweepExpiredConnectionCalls(RETENTION_DAYS)).toBe(0);
+    expect(await sweepExpiredConnectionCalls()).toBe(0);
   });
 
   it("keeps a deleted organization's rows until their window closes", async () => {
@@ -126,7 +114,7 @@ describe("sweepExpiredConnectionCalls", () => {
     await deleteOrganization(ctx.orgId);
     expect(await agesLeft()).toEqual([EXPIRED, RECENT]);
 
-    expect(await sweepExpiredConnectionCalls(RETENTION_DAYS)).toBe(1);
+    expect(await sweepExpiredConnectionCalls()).toBe(1);
     expect(await agesLeft()).toEqual([RECENT]);
   });
 });

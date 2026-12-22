@@ -63,7 +63,6 @@ import { assertActiveOutsideRun, noConnectionMessage } from "./integration-resol
 import {
   directMcpOperation,
   isCredentialRejection,
-  journalToolCalls,
   listToolPages,
   mcpServerFailure,
   proxiedMcpOperation,
@@ -324,7 +323,7 @@ export async function openMcpClient(
   url: string,
   operation: McpOperation,
 ): Promise<AppstrateMcpClient> {
-  return journalToolCalls(
+  return operation.journaled(
     await createMcpHttpClient(url, { fetch: operation.fetch, signal: operation.signal }),
   );
 }

@@ -66,6 +66,8 @@ export interface FakeMcpServerOptions {
   sse?: boolean;
   /** Answers every `tools/call` with this JSON-RPC error instead of calling the tool. */
   callError?: { code: number; message: string };
+  /** What answers every `tools/call`, MCP or not. */
+  callResponse?: () => Response;
   /**
    * Holds each request of `method` until `until` settles, calling `arrived` as it is received:
    * a test orders exchanges by what the server saw, never by a clock.
@@ -145,6 +147,7 @@ export function startFakeMcpServer(opts: FakeMcpServerOptions = {}): FakeMcpServ
         });
       }
       const call = body ? (JSON.parse(body) as { id?: unknown; method?: string }) : {};
+      if (opts.callResponse && call.method === "tools/call") return opts.callResponse();
       if (opts.callError && call.method === "tools/call") {
         return Response.json({ jsonrpc: "2.0", id: call.id, error: opts.callError });
       }
@@ -212,33 +215,13 @@ export const UNREADABLE_TOOL_ANSWERS: UnreadableToolAnswer[] = [
   {
     answer: "a page that is not MCP",
     code: "bad_gateway",
-    start: (tool, bearer) => {
-      const upstream = startFakeMcpServer({ tools: [tool], ...(bearer ? { bearer } : {}) });
-      const http = Bun.serve({
-        hostname: "127.0.0.1",
-        port: 0,
-        async fetch(req) {
-          const body = await req.text();
-          if (body.includes('"tools/call"')) {
-            return new Response("<html></html>", { headers: { "Content-Type": "text/html" } });
-          }
-          return fetch(upstream.url, {
-            method: req.method,
-            headers: req.headers,
-            ...(body ? { body } : {}),
-          });
-        },
-      });
-      const origin = `http://127.0.0.1:${http.port}`;
-      return {
-        url: `${origin}/mcp`,
-        origin,
-        stop: () => {
-          http.stop(true);
-          upstream.stop();
-        },
-      };
-    },
+    start: (tool, bearer) =>
+      startFakeMcpServer({
+        tools: [tool],
+        callResponse: () =>
+          new Response("<html></html>", { headers: { "Content-Type": "text/html" } }),
+        ...(bearer ? { bearer } : {}),
+      }),
   },
 ];
 

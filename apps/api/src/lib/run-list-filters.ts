@@ -11,6 +11,7 @@ import { invalidRequest } from "./errors.ts";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import {
   closedSet,
+  instant,
   packageIdFilter,
   parseFieldSelection,
   parseSpaceIdFilter,
@@ -190,8 +191,8 @@ const runListQuerySchema = z
     // Checked by `parseRunListFilters`.
     status: z.string().optional(),
     q: z.string().optional(),
-    start_date: z.iso.datetime({ offset: true }).optional(),
-    end_date: z.iso.datetime({ offset: true }).optional(),
+    start_date: instant.optional(),
+    end_date: instant.optional(),
     chat_session_id: z.string().optional(),
     space_kind: closedSet(SPACE_KINDS),
     // Checked by `parseSpaceIdFilter`.
