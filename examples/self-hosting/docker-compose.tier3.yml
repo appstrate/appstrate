@@ -365,6 +365,7 @@ services:
       # Run limits (validated by apps/api/src/services/run-limits.ts).
       - PLATFORM_RUN_LIMITS
       - INLINE_RUN_LIMITS
+      - CONNECTION_CALLS_RETENTION_DAYS
       - LLM_PROXY_LIMITS
       - CREDENTIAL_PROXY_LIMITS
       - REMOTE_RUN_REPLAY_WINDOW_SECONDS

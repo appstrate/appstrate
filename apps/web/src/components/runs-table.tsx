@@ -4,9 +4,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { DataTable, type DataColumn } from "./data-table";
-import { runRest } from "../lib/addresses";
-import { useSpaceLink } from "../hooks/use-current-space";
-import { useStudioPath } from "../hooks/use-scope";
+import { useRunPageLink } from "../hooks/use-run-page-href";
 
 export function RunsTable({
   runs,
@@ -33,8 +31,7 @@ export function RunsTable({
   banner?: ReactNode;
 }) {
   const { t } = useTranslation(["agents"]);
-  const linkInSpace = useSpaceLink();
-  const studio = useStudioPath();
+  const runHref = useRunPageLink();
 
   return (
     <DataTable
@@ -51,13 +48,8 @@ export function RunsTable({
       empty={empty}
       banner={banner}
       rowKey={(run) => run.id}
-      // A deleted agent has no agent page, so `/o/:org/s/:space/agents/:packageId/runs/:id`
-      // would 404: that row stays static rather than leading nowhere.
-      rowHref={(run) =>
-        run.packageId == null
-          ? undefined
-          : linkInSpace(studio(runRest(run.packageId, run.id)), run.spaceId)
-      }
+      // A run whose page would 404 (a deleted agent's) stays static rather than leading nowhere.
+      rowHref={runHref}
       rowLabel={(run) =>
         t("runs.rowLabel", { number: run.runNumber ?? "?", agent: agentName(run) })
       }

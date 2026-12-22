@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, describe, expect, it } from "bun:test";
-import type { IntegrationCallRecord } from "@appstrate/core/sidecar-types";
+import {
+  integrationCallsBodySchema,
+  type IntegrationCallRecord,
+} from "@appstrate/core/sidecar-types";
 import { connectionCallJournal, createCallReporter, type CallReporter } from "../call-reporter.ts";
 import { _setLogSinkForTesting } from "../logger.ts";
 import { createTestApp } from "./helpers/authed-app.ts";
@@ -369,6 +372,39 @@ describe("connectionCallJournal", () => {
         duration_ms: 4,
       },
     ]);
+  });
+
+  it("names a local server's tool, and leaves out a name the platform would refuse the batch for", () => {
+    const { reporter, records } = recordingCallReporter();
+    const journal = connectionCallJournal(reporter, {
+      integrationId: "@test/integ",
+      connectionId: null,
+      source: null,
+    });
+    const tools = [
+      { name: "echo", error: true },
+      { name: "echo", error: null },
+      { name: "t".repeat(129), error: false },
+      { name: "ec\0ho", error: false },
+    ];
+    for (const tool of tools) {
+      journal({
+        method: "POST",
+        host: null,
+        outcome: "200",
+        durationMs: 1,
+        startedAtMs: 0,
+        credential: null,
+        tool,
+      });
+    }
+    expect(records.map((r) => r.tool)).toEqual([
+      { name: "echo", error: true },
+      { name: "echo" },
+      { error: false },
+      { error: false },
+    ]);
+    expect(integrationCallsBodySchema.safeParse({ calls: records }).success).toBe(true);
   });
 
   it("carries the scopes a 403 insufficient_scope challenge names, and only that", () => {

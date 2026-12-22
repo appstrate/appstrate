@@ -21,6 +21,7 @@ import { CardList } from "./card-list";
 import { PackageCardSkeleton } from "./package-card";
 import { AgentOverviewSkeleton } from "./agent-detail/agent-overview-tab";
 import { IntegrationOverviewSkeleton } from "./package-detail/integration-overview";
+import { IntegrationUsageSkeleton } from "./integration-detail/usage-tab";
 import { SkillOverviewSkeleton } from "./skill-detail/skill-overview";
 import { ScheduleOverviewSkeleton } from "./schedule-overview-skeleton";
 import { RunOverviewSkeleton } from "./run-detail/run-snapshot-inspector";
@@ -379,7 +380,7 @@ function useCachedPackageName(type: PackageType, packageId: string | undefined) 
   )?.name;
 }
 
-const PACKAGE_TAB_COUNT: Record<PackageType, number> = { agent: 4, integration: 3, skill: 1 };
+const PACKAGE_TAB_COUNT: Record<PackageType, number> = { agent: 4, integration: 4, skill: 1 };
 /**
  * The controls at a package page's bar end: an agent's « Lancer » and an integration's one deed in
  * the space, then the « Actions » every type has.
@@ -429,6 +430,8 @@ export function PackageDetailSkeleton({ type }: { type: PackageType }) {
             sectionHeader={type === "integration" && tab === "connections"}
             twoLine={type === "integration" && tab === "connections"}
           />
+        ) : type === "integration" && tab === "usage" ? (
+          <IntegrationUsageSkeleton />
         ) : type === "agent" ? (
           <AgentOverviewSkeleton />
         ) : type === "skill" ? (

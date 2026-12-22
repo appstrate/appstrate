@@ -232,15 +232,26 @@ function ownedBy(scope: OrgScope, owner: TranscriptReadOwner) {
   ];
 }
 
-/** The entries of `owner` after position `afterId`, in order, at most `limit`. */
+/** The messages holding the tool call `id`, or its response. The entry of a step has no `parts`. */
+function holdsToolCall(id: string): SQL {
+  const holds = (type: "tool_call" | "tool_call_response") =>
+    sql`${transcriptEntries.entry} @> ${JSON.stringify({ parts: [{ type, id: toPgSafe(id) }] })}::jsonb`;
+  return or(holds("tool_call"), holds("tool_call_response"))!;
+}
+
+/**
+ * The entries of `owner` after position `afterId`, in order, at most `limit`; with `toolCallId`,
+ * only those holding that tool call ({@link holdsToolCall}).
+ */
 export async function listTranscriptEntries(
   scope: OrgScope,
   owner: TranscriptReadOwner,
-  page: { afterId?: number | undefined; limit: number },
+  page: { afterId?: number | undefined; limit: number; toolCallId?: string | undefined },
   withheld: TranscriptWithheld = NOTHING_WITHHELD,
 ): Promise<TranscriptEntry[]> {
   const filters: (SQL | undefined)[] = [...ownedBy(scope, owner), withheldFilter(withheld)];
   if (page.afterId !== undefined) filters.push(gt(transcriptEntries.id, page.afterId));
+  if (page.toolCallId !== undefined) filters.push(holdsToolCall(page.toolCallId));
   const rows = await db
     .select({
       id: transcriptEntries.id,

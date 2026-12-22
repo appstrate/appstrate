@@ -66,6 +66,8 @@ export interface FakeMcpServerOptions {
   sse?: boolean;
   /** Answers every `tools/call` with this JSON-RPC error instead of calling the tool. */
   callError?: { code: number; message: string };
+  /** What answers every `tools/call`, MCP or not. */
+  callResponse?: () => Response;
   /**
    * Holds each request of `method` until `until` settles, calling `arrived` as it is received:
    * a test orders exchanges by what the server saw, never by a clock.
@@ -145,6 +147,7 @@ export function startFakeMcpServer(opts: FakeMcpServerOptions = {}): FakeMcpServ
         });
       }
       const call = body ? (JSON.parse(body) as { id?: unknown; method?: string }) : {};
+      if (opts.callResponse && call.method === "tools/call") return opts.callResponse();
       if (opts.callError && call.method === "tools/call") {
         return Response.json({ jsonrpc: "2.0", id: call.id, error: opts.callError });
       }
@@ -169,6 +172,73 @@ export function startFakeMcpServer(opts: FakeMcpServerOptions = {}): FakeMcpServ
     reverseTools: () => void tools.reverse(),
     setTools: (next) => void tools.splice(0, tools.length, ...next.map(build)),
     stop: () => http.stop(true),
+  };
+}
+
+/** A server whose answer to a `tools/call` cannot be read: how, and the code its caller gets. */
+export interface UnreadableToolAnswer {
+  answer: string;
+  code: string;
+  /** Under a call deadline of 300 ms when set. */
+  timesOut?: boolean;
+  start(tool: string, bearer?: string): { url: string; origin: string; stop(): void };
+}
+
+/**
+ * Every way a `tools/call` answered `200` fails after its headers: the exchange's status says
+ * nothing of it, on any door.
+ */
+export const UNREADABLE_TOOL_ANSWERS: UnreadableToolAnswer[] = [
+  {
+    answer: "an event stream past the deadline",
+    code: "upstream_timeout",
+    timesOut: true,
+    start: (tool, bearer) => relayed(tool, bearer, { afterMs: 3_000 }),
+  },
+  {
+    answer: "an event stream broken before its result",
+    code: "upstream_unreachable",
+    start: (tool, bearer) => relayed(tool, bearer, {}),
+  },
+  ...[true, false].map((sse) => ({
+    answer: `${sse ? "an event stream" : "a JSON body"} over the exchange bound`,
+    code: "upstream_response_too_large",
+    start: (tool: string, bearer?: string) => {
+      const text = "x".repeat(3 * 1024 * 1024);
+      return startFakeMcpServer({
+        tools: [{ name: tool, result: { content: [{ type: "text", text }] } }],
+        sse,
+        ...(bearer ? { bearer } : {}),
+      });
+    },
+  })),
+  {
+    answer: "a page that is not MCP",
+    code: "bad_gateway",
+    start: (tool, bearer) =>
+      startFakeMcpServer({
+        tools: [tool],
+        callResponse: () =>
+          new Response("<html></html>", { headers: { "Content-Type": "text/html" } }),
+        ...(bearer ? { bearer } : {}),
+      }),
+  },
+];
+
+function relayed(
+  tool: string,
+  bearer: string | undefined,
+  opts: Parameters<typeof startBreakingEventStreamRelay>[1],
+) {
+  const upstream = startFakeMcpServer({ tools: [tool], ...(bearer ? { bearer } : {}) });
+  const relay = startBreakingEventStreamRelay(upstream.url, opts);
+  return {
+    url: relay.url,
+    origin: relay.origin,
+    stop: () => {
+      relay.stop();
+      upstream.stop();
+    },
   };
 }
 

@@ -206,6 +206,67 @@ describe("transcript store", () => {
     expect(await idsOf()).toContain(String(userId));
   });
 
+  it("lists the two messages holding a tool call, whole, among what the reader is given", async () => {
+    const scope = { orgId: ctx.orgId };
+    const calls = (...ids: string[]): TranscriptEntryBody => ({
+      kind: "message",
+      role: "assistant",
+      parts: [
+        { type: "text", content: "looking" },
+        // An argument that looks like a part is none.
+        ...ids.map((id) => ({
+          type: "tool_call" as const,
+          id,
+          name: "docs__search",
+          arguments: { parts: [{ type: "tool_call", id: "toolu_quoted" }] },
+        })),
+      ],
+      finish_reason: "tool_call",
+    });
+    const answers = (id: string): TranscriptEntryBody => ({
+      kind: "message",
+      role: "tool",
+      parts: [{ type: "tool_call_response", id, response: "found", is_error: false }],
+    });
+    const launched = transcriptStep("run_launched", "info", { tool_call_id: "toolu_a" });
+    // No role withheld holds a tool call today: the filter composes with the rule all the same.
+    const withheldCall = {
+      kind: "message",
+      role: "user",
+      parts: [{ type: "tool_call", id: "toolu_a", name: "x", arguments: {} }],
+    } as unknown as TranscriptEntryBody;
+    const ids = await appendTranscriptEntries(scope, { runId }, [
+      withheldCall,
+      calls("toolu_a", "toolu_b"),
+      launched,
+      answers("toolu_b"),
+      answers("toolu_a"),
+      calls("toolu_c"),
+    ]);
+    const otherRun = await seedRunIn(ctx);
+    await appendTranscriptEntries(scope, { runId: otherRun }, [calls("toolu_other")]);
+
+    const holding = (toolCallId: string, page: { afterId?: number; limit?: number } = {}) =>
+      listTranscriptEntries(
+        scope,
+        { runId },
+        { limit: 10, ...page, toolCallId },
+        new Set(["system", "user"]),
+      );
+    expect(await holding("toolu_a")).toEqual([
+      { ...calls("toolu_a", "toolu_b"), id: String(ids[1]), turn_id: runId },
+      { ...answers("toolu_a"), id: String(ids[4]), turn_id: runId },
+    ]);
+    expect((await holding("toolu_a", { limit: 1 })).map((e) => e.id)).toEqual([String(ids[1])]);
+    expect((await holding("toolu_a", { afterId: ids[1]! })).map((e) => e.id)).toEqual([
+      String(ids[4]),
+    ]);
+    // Unknown, quoted in an argument, or another run's.
+    for (const id of ["toolu_none", "toolu_quoted", "toolu_other"]) {
+      expect([id, await holding(id)]).toEqual([id, []]);
+    }
+  });
+
   it("leaves out a compaction's summary with the task it restates", async () => {
     const scope = { orgId: ctx.orgId };
     const compaction: TranscriptEntryBody = {

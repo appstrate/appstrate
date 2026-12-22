@@ -63,6 +63,7 @@ import {
 } from "../../helpers/integration-manifests.ts";
 import {
   startBreakingEventStreamRelay,
+  UNREADABLE_TOOL_ANSWERS,
   startFakeMcpServer,
   type FakeMcpServer,
   type FakeMcpServerOptions,
@@ -181,6 +182,7 @@ describe("the typed tools of a remote MCP integration", () => {
     body: unknown,
     key = apiKey,
     extraHeaders: Record<string, string> = {},
+    signal?: AbortSignal,
   ) =>
     getTestApp().request(`/api/credential-proxy/tools/${path}`, {
       method: "POST",
@@ -192,6 +194,7 @@ describe("the typed tools of a remote MCP integration", () => {
         "Content-Type": "application/json",
       },
       body: JSON.stringify(body),
+      ...(signal ? { signal } : {}),
     });
 
   beforeEach(async () => {
@@ -379,6 +382,7 @@ describe("the typed tools of a remote MCP integration", () => {
       .from(connectionCalls)
       .where(eq(connectionCalls.connectionId, connectionId));
     expect(rows.map((row) => row.outcome)).toEqual(["200"]);
+    expect(rows[0]).toMatchObject({ mcpMethod: "tools/list", toolName: null, toolError: null });
   });
 
   /** The outcomes journaled for `connectionId`, once every pending write landed. */
@@ -391,7 +395,18 @@ describe("the typed tools of a remote MCP integration", () => {
     return rows.map((row) => row.outcome);
   };
 
-  it("journals the operation's own exchange over a later one of its session", async () => {
+  /** As {@link journaled}, with what each exchange was. */
+  const journaledTools = async (connectionId: string) => {
+    await drainAudits(5_000);
+    const rows = await db
+      .select()
+      .from(connectionCalls)
+      .where(eq(connectionCalls.connectionId, connectionId))
+      .orderBy(connectionCalls.id);
+    return rows.map((row) => [row.outcome, row.mcpMethod, row.toolName, row.toolError]);
+  };
+
+  it("journals a listing over a later exchange of its session", async () => {
     await seedProxyIntegration(ctx, remote());
     const connectionId = await seedProxyConnection(ctx, ID, "api_key", { token: TOKEN });
     const operation = proxiedMcpOperation({
@@ -417,10 +432,7 @@ describe("the typed tools of a remote MCP integration", () => {
         },
         body: JSON.stringify({ jsonrpc: "2.0", ...message }),
       });
-    expect(
-      (await post({ id: 1, method: "tools/call", params: { name: "search", arguments: {} } }))
-        .status,
-    ).toBe(200);
+    expect((await post({ id: 1, method: "tools/list" })).status).toBe(200);
     // A notification sent afterwards, before the operation settles: answered 202.
     const late = await post({ method: "notifications/cancelled", params: { requestId: 1 } });
     expect(late.status).toBe(202);
@@ -766,8 +778,31 @@ describe("the typed tools of a remote MCP integration", () => {
       runId: null,
       chatSessionId: null,
       method: "POST",
+      mcpMethod: "tools/call",
+      toolName: "search",
+      toolError: false,
     });
   });
+
+  const failures: [string, FakeMcpServerOptions, number][] = [
+    [
+      "an isError result",
+      { tools: [{ name: "search", result: { isError: true, content: [] } }] },
+      200,
+    ],
+    ["a JSON-RPC error", { tools: ["search"], callError: { code: -32603, message: "boom" } }, 502],
+  ];
+  for (const [answer, failing, status] of failures) {
+    it(`journals a tool answering with ${answer} as failed, on a 200 exchange`, async () => {
+      await withServer(failing, async (other) => {
+        await seedProxyIntegration(ctx, on(other, { tools_policy: { search: {} } }));
+        const connectionId = await seedProxyConnection(ctx, ID, "api_key", { token: TOKEN });
+        const res = await post("call", { integration_package_id: ID, name: "search" });
+        expect(res.status).toBe(status);
+        expect(await journaledTools(connectionId)).toEqual([["200", "tools/call", "search", true]]);
+      });
+    });
+  }
 
   describe("a credential bounded to the server's endpoint exactly (as discovery proposes it)", () => {
     it("lists and calls the tools of the server it names, a query included", async () => {
@@ -1673,7 +1708,9 @@ describe("the typed tools of a remote MCP integration", () => {
           expect(res.headers.get("proxy-status")).toBe("appstrate; error=http_response_timeout");
           expect(((await res.json()) as { code: string }).code).toBe("upstream_timeout");
           // The handshake answered 200: the row is the tools/call's.
-          expect(await journaled(connectionId)).toEqual(["upstream_timeout"]);
+          expect(await journaledTools(connectionId)).toEqual([
+            ["upstream_timeout", "tools/call", "search", null],
+          ]);
         },
       );
     });
@@ -1714,87 +1751,107 @@ describe("the typed tools of a remote MCP integration", () => {
       });
     });
 
-    it("answers at the deadline while an exchange is still in flight, journaling it once it ends", async () => {
-      // A token endpoint that holds its answer until released: the proxy's forced refresh after a
-      // 401 is still in flight when the operation's deadline passes, whatever the machine's speed.
-      let refreshes = 0;
-      const held = Promise.withResolvers<void>();
-      const tokenServer = Bun.serve({
-        hostname: "127.0.0.1",
-        port: 0,
-        async fetch() {
-          refreshes += 1;
-          await held.promise;
-          return Response.json({
-            access_token: "still-wrong",
-            token_type: "Bearer",
-            expires_in: 3600,
-          });
-        },
-      });
-      try {
-        await withServer({ tools: ["search"] }, async (other) => {
-          const manifest = on(other, { tools_policy: { search: {} } });
-          await seedProxyIntegration(ctx, {
-            ...manifest,
-            auths: {
-              oauth: {
-                ...bearerOauthAuth([`${other.origin}/**`]),
-                token_endpoint: `http://127.0.0.1:${tokenServer.port}/token`,
-              },
-            },
-          } as unknown as IntegrationManifest);
-          const [client] = await db
-            .insert(integrationOauthClients)
-            .values({
-              orgId: ctx.orgId,
-              allTeamSpaces: false,
-              integrationId: ID,
-              authKey: "oauth",
-              clientId: "client_abc",
-              clientSecretEncrypted: encryptCredentials({ client_secret: "secret_xyz" }),
-            })
-            .returning({ id: integrationOauthClients.id });
-          const [connection] = await db
-            .insert(integrationConnections)
-            .values({
-              integrationId: ID,
-              authKey: "oauth",
-              accountId: "acct-1",
-              label: "acct-1",
-              orgId: ctx.orgId,
-              spaceId: ctx.defaultSpaceId,
-              userId: ctx.user.id,
-              credentialsEncrypted: encryptCredentialEnvelope({
-                outputs: { access_token: "stale", refresh_token: "rt-1" },
-              }),
-              scopesGranted: [],
-              clientRef: client!.id,
-              expiresAt: new Date(Date.now() + 3_600_000),
-            })
-            .returning({ id: integrationConnections.id });
-          // Long enough for the 401 to reach the refresh on a loaded machine.
-          _setRemoteToolTimeoutsForTesting({ callMs: 1_000 });
-
-          // The answer arrives while the refresh is held: at the deadline, not once the exchange ends.
-          const res = await post("call", { integration_package_id: ID, name: "search" });
-          expect(res.status).toBe(504);
-          expect(refreshes).toBe(1);
-          // The exchange outlives the answer: its row is written once it ends.
-          const rows = () =>
-            db
-              .select()
-              .from(connectionCalls)
-              .where(eq(connectionCalls.connectionId, connection!.id));
-          expect(await rows()).toHaveLength(0);
-          held.resolve();
-          expect((await journaled(connection!.id)).length).toBe(1);
+    for (const [refused, row] of [
+      // The exchange that ended last is the row, as it ended.
+      ["session's opening", ["401", "server/discover", null, null]],
+      // The call's row says what its caller got, not how the exchange it gave up on ended.
+      ["tool call", ["upstream_timeout", "tools/call", "search", null]],
+    ] as const) {
+      it(`answers at the deadline while the ${refused} is still in flight, journaling it once it ends`, async () => {
+        // A token endpoint that holds its answer until released: the proxy's forced refresh after a
+        // 401 is still in flight when the operation's deadline passes, whatever the machine's speed.
+        let refreshes = 0;
+        const held = Promise.withResolvers<void>();
+        const tokenServer = Bun.serve({
+          hostname: "127.0.0.1",
+          port: 0,
+          async fetch() {
+            refreshes += 1;
+            await held.promise;
+            return Response.json({
+              access_token: "still-wrong",
+              token_type: "Bearer",
+              expires_in: 3600,
+            });
+          },
         });
-      } finally {
-        held.resolve();
-        tokenServer.stop(true);
-      }
-    });
+        try {
+          const options: FakeMcpServerOptions = { tools: ["search"], bearer: TOKEN };
+          if (refused === "tool call") {
+            // The token the connection holds is refused from the `tools/call` on.
+            options.bearer = "stale";
+            options.hold = {
+              method: "tools/call",
+              arrived: () => void (options.bearer = TOKEN),
+              until: Promise.resolve(),
+            };
+          }
+          const other = startFakeMcpServer(options);
+          try {
+            const manifest = on(other, { tools_policy: { search: {} } });
+            await seedProxyIntegration(ctx, {
+              ...manifest,
+              auths: {
+                oauth: {
+                  ...bearerOauthAuth([`${other.origin}/**`]),
+                  token_endpoint: `http://127.0.0.1:${tokenServer.port}/token`,
+                },
+              },
+            } as unknown as IntegrationManifest);
+            const [client] = await db
+              .insert(integrationOauthClients)
+              .values({
+                orgId: ctx.orgId,
+                allTeamSpaces: false,
+                integrationId: ID,
+                authKey: "oauth",
+                clientId: "client_abc",
+                clientSecretEncrypted: encryptCredentials({ client_secret: "secret_xyz" }),
+              })
+              .returning({ id: integrationOauthClients.id });
+            const [connection] = await db
+              .insert(integrationConnections)
+              .values({
+                integrationId: ID,
+                authKey: "oauth",
+                accountId: "acct-1",
+                label: "acct-1",
+                orgId: ctx.orgId,
+                spaceId: ctx.defaultSpaceId,
+                userId: ctx.user.id,
+                credentialsEncrypted: encryptCredentialEnvelope({
+                  outputs: { access_token: "stale", refresh_token: "rt-1" },
+                }),
+                scopesGranted: [],
+                clientRef: client!.id,
+                expiresAt: new Date(Date.now() + 3_600_000),
+              })
+              .returning({ id: integrationConnections.id });
+            // Long enough for the 401 to reach the refresh on a loaded machine.
+            _setRemoteToolTimeoutsForTesting({ callMs: 1_000 });
+
+            // The answer arrives while the refresh is held: at the deadline, not once the exchange ends.
+            const res = await post("call", { integration_package_id: ID, name: "search" });
+            expect(res.status).toBe(504);
+            expect(refreshes).toBe(1);
+            // The exchange outlives the answer: its row is written once it ends.
+            const rows = () =>
+              db
+                .select()
+                .from(connectionCalls)
+                .where(eq(connectionCalls.connectionId, connection!.id));
+            expect(await rows()).toHaveLength(0);
+            held.resolve();
+            expect(await journaledTools(connection!.id)).toEqual([[...row]]);
+          } finally {
+            other.stop();
+          }
+        } finally {
+          held.resolve();
+          tokenServer.stop(true);
+        }
+      });
+    }
 
     it("lets a call proceed when an answered exchange's event stream breaks after its result", async () => {
       // The tool runs for 300 ms; `initialize`, answered in an event stream, is cut 50 ms later.
@@ -1838,6 +1895,78 @@ describe("the typed tools of a remote MCP integration", () => {
         expect(Date.now() - started).toBeLessThan(2_000);
       } finally {
         relay.stop();
+      }
+    });
+
+    for (const { answer, code, timesOut, start } of UNREADABLE_TOOL_ANSWERS) {
+      it(`journals a call answered with ${answer} as its caller gets it: ${code}`, async () => {
+        _setRemoteToolTimeoutsForTesting({ callMs: timesOut ? 300 : 20_000 });
+        const other = start("search", TOKEN);
+        try {
+          await seedProxyIntegration(
+            ctx,
+            remote({ url: other.url, authorizedUris: [`${other.origin}/**`] }),
+          );
+          const connectionId = await seedProxyConnection(ctx, ID, "api_key", { token: TOKEN });
+          const res = await post("call", { integration_package_id: ID, name: "search" });
+          expect(((await res.json()) as { code: string }).code).toBe(code);
+          expect(await journaledTools(connectionId)).toEqual([
+            [code, "tools/call", "search", null],
+          ]);
+        } finally {
+          other.stop();
+        }
+      });
+    }
+
+    it("journals a call the server refused over HTTP with its status", async () => {
+      const down = startFakeMcpServer({
+        tools: ["search"],
+        bearer: TOKEN,
+        callResponse: () => new Response("down", { status: 500 }),
+      });
+      try {
+        await seedProxyIntegration(
+          ctx,
+          remote({ url: down.url, authorizedUris: [`${down.origin}/**`] }),
+        );
+        const connectionId = await seedProxyConnection(ctx, ID, "api_key", { token: TOKEN });
+        const res = await post("call", { integration_package_id: ID, name: "search" });
+        expect(res.status).toBe(502);
+        expect(await journaledTools(connectionId)).toEqual([["500", "tools/call", "search", null]]);
+      } finally {
+        down.stop();
+      }
+    });
+
+    it("journals a call its client left mid-stream as cancelled, for the time it took", async () => {
+      const slow = startBreakingEventStreamRelay(server.url, { afterMs: 5_000 });
+      try {
+        await seedProxyIntegration(
+          ctx,
+          remote({ url: slow.url, authorizedUris: [`${slow.origin}/**`] }),
+        );
+        const connectionId = await seedProxyConnection(ctx, ID, "api_key", { token: TOKEN });
+        const client = new AbortController();
+        const pending = Promise.resolve(
+          post("call", { integration_package_id: ID, name: "search" }, apiKey, {}, client.signal),
+        ).catch(() => null);
+        while (!server.requests.some((r) => r.body.includes('"tools/call"'))) await Bun.sleep(5);
+        await Bun.sleep(200);
+        client.abort();
+        await pending;
+        expect(await journaledTools(connectionId)).toEqual([
+          ["cancelled", "tools/call", "search", null],
+        ]);
+        const [row] = await db
+          .select()
+          .from(connectionCalls)
+          .where(eq(connectionCalls.connectionId, connectionId));
+        // Its headers came at once; the call lasted until its client left.
+        expect(row!.durationMs).toBeGreaterThanOrEqual(150);
+        expect(row!.durationMs).toBeLessThan(4_000);
+      } finally {
+        slow.stop();
       }
     });
 

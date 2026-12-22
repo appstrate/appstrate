@@ -40,5 +40,6 @@ const snapshot = () => now;
  * one interval, stopped when the last one unmounts.
  */
 export function useNowTick(): number {
-  return useSyncExternalStore(subscribe, snapshot, snapshot);
+  // A server render subscribes to nothing, so nothing keeps the stored value fresh there.
+  return useSyncExternalStore(subscribe, snapshot, floored);
 }

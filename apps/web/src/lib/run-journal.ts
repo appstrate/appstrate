@@ -9,6 +9,9 @@ import type { TranscriptStatus } from "@appstrate/ui/transcript/use-transcript";
 /** The search parameter naming the Journal's entry: a link or a reload scrolls to it and opens it. */
 export const ENTRY_PARAM = "entry";
 
+/** Qualifies {@link ENTRY_PARAM}: which of the entry's actions, by its tool call id. */
+export const ACTION_PARAM = "action";
+
 /** The search parameter a run's overview opens the Journal on (`?journalFilter=errors`). */
 export const JOURNAL_FILTER_PARAM = "journalFilter";
 
@@ -37,13 +40,13 @@ export function transcriptIsWhole(status: TranscriptStatus): boolean {
   return status === "ready";
 }
 
-/** The address of entry `entryId` on the run page `href` (its Journal tab, the entry named). */
-export function entryLink(href: string, entryId: string): string {
-  const url = new URL(href);
-  url.searchParams.set(ENTRY_PARAM, entryId);
-  url.searchParams.delete(JOURNAL_FILTER_PARAM);
-  url.hash = "journal";
-  return url.toString();
+/** The Journal of the run page at `path`, open on entry `entryId`, or on its action `toolCallId`. */
+export function entryLink(path: string, entryId: string, toolCallId?: string): string {
+  const params = new URLSearchParams({
+    [ENTRY_PARAM]: entryId,
+    ...(toolCallId !== undefined && { [ACTION_PARAM]: toolCallId }),
+  });
+  return `${path}?${params}#journal`;
 }
 
 /**

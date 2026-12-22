@@ -354,6 +354,7 @@ describe("bootIntegrations — the journal of a local runner's tools/call", () =
             method: "POST",
             host: null,
             outcome: "200",
+            tool: { name: "echo", error: false },
           }),
           expect.objectContaining({ host: null, outcome: "200" }),
         ]);

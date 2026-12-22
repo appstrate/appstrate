@@ -190,6 +190,15 @@ export function isInvalidTextRepresentation(err: unknown): boolean {
   );
 }
 
+/** True when Postgres refused a parameter's value as an unknown time zone (`22023`, which others raise too). */
+export function isUnknownTimeZone(err: unknown): boolean {
+  return someCause(
+    err,
+    (e) =>
+      e.code === "22023" && typeof e.message === "string" && e.message.startsWith("time zone "),
+  );
+}
+
 /** True when a DB error is Postgres `23505` (unique_violation). */
 export function isUniqueViolation(err: unknown, constraint?: string): boolean {
   return someCause(

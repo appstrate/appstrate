@@ -3,7 +3,7 @@
 import { formatRelativeTime as formatRelativeTimeIn } from "@appstrate/core/format";
 import i18n from "../i18n";
 
-type DateGranularity = "date" | "datetime";
+type DateGranularity = "date" | "datetime" | "seconds";
 
 /**
  * Uses the active i18n language. null/undefined → em-dash.
@@ -24,9 +24,10 @@ export function formatDateField(
       month: "2-digit",
       year: "numeric",
     };
-    if (granularity === "datetime") {
+    if (granularity !== "date") {
       options.hour = "2-digit";
       options.minute = "2-digit";
+      if (granularity === "seconds") options.second = "2-digit";
       if (timeZone) {
         options.timeZone = timeZone;
         options.timeZoneName = "short";
@@ -36,6 +37,25 @@ export function formatDateField(
   } catch {
     return String(dateStr);
   }
+}
+
+const DAY_STYLES = {
+  short: { day: "numeric", month: "short" },
+  long: { weekday: "long", day: "numeric", month: "long" },
+} as const satisfies Record<string, Intl.DateTimeFormatOptions>;
+
+/**
+ * A day in words: « 22 nov. », or « mardi 9 décembre » when `long`. A calendar date
+ * (`YYYY-MM-DD`) parses as midnight UTC, so it is read in `UTC` or the day before would show.
+ */
+export function formatDay(
+  day: string | Date,
+  style: keyof typeof DAY_STYLES,
+  timeZone = "UTC",
+): string {
+  return new Intl.DateTimeFormat(i18n.language, { ...DAY_STYLES[style], timeZone }).format(
+    new Date(day),
+  );
 }
 
 /** `formatRelativeTime` of `@appstrate/core/format` on an ISO date, in the interface's language. */

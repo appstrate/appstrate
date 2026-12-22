@@ -7,6 +7,7 @@ import {
   timestamp,
   bigserial,
   integer,
+  boolean,
   uuid,
   index,
   uniqueIndex,
@@ -43,8 +44,22 @@ import {
  *
  * `host` comes from the target as the caller wrote it, before substitution: a `{{field}}`
  * placeholder is stored as written, so the row never holds a decrypted credential value; NULL for
- * an operation of a local MCP server. `outcome` is the upstream's HTTP status as a string, or the
- * proxy's (or sidecar's) own failure code when it answered itself after dispatch.
+ * an operation of a local MCP server. `outcome` is the upstream's HTTP status as a string, the
+ * proxy's (or sidecar's) own failure code when it answered itself after dispatch, or `cancelled`
+ * when the caller stopped the call, which is no failure.
+ *
+ * `mcp_method` is the JSON-RPC method an MCP exchange carried (`tools/call`, `tools/list`,
+ * `initialize`…), NULL when the row records none: a plain HTTP call. A `tools/call`, one row however
+ * many times its client sends it, also carries `tool_name`, the tool as its server names it (NULL
+ * when none in bounds was recorded), and `tool_error`: whether the answer was an `isError` result or
+ * a JSON-RPC error, beside the status it came in (a `200`), NULL when no answer was read, `outcome`
+ * then saying why.
+ *
+ * `tool_call_id` is the action of the run (`run_id`) the call was made for: the model's tool call id,
+ * as its transcript names it (`transcript_entries`, which alone holds the arguments and the
+ * response). NULL when not known: a call outside a run (`connection_calls_tool_call_in_run`), a call
+ * reported by a sidecar, a remote runner's call through the HTTP proxy, a row recorded before
+ * migration 0142.
  */
 export const connectionCalls = pgTable(
   "connection_calls",
@@ -66,6 +81,10 @@ export const connectionCalls = pgTable(
     host: text("host"),
     outcome: text("outcome").notNull(),
     durationMs: integer("duration_ms").notNull(),
+    mcpMethod: text("mcp_method"),
+    toolName: text("tool_name"),
+    toolError: boolean("tool_error"),
+    toolCallId: text("tool_call_id"),
     requestId: text("request_id"),
     calledAt: timestamp("called_at", { withTimezone: true }),
     callId: uuid("call_id"),
@@ -74,6 +93,12 @@ export const connectionCalls = pgTable(
   (table) => [
     // The reads page on `id DESC`: a space's calls, one connection's, conversation's or run's.
     index("idx_connection_calls_space_id").on(table.spaceId, table.id),
+    // The reads of one integration span a period instead, for its totals.
+    index("idx_connection_calls_integration").on(
+      table.spaceId,
+      table.integrationId,
+      table.createdAt,
+    ),
     index("idx_connection_calls_connection_id").on(table.connectionId, table.id),
     index("idx_connection_calls_chat_session_id")
       .on(table.chatSessionId, table.id)
@@ -96,5 +121,11 @@ export const connectionCalls = pgTable(
       "connection_calls_owner_type_valid",
       sql`owner_type IS NULL OR owner_type IN ('user', 'end_user')`,
     ),
+    // `IS NOT DISTINCT FROM`: with a NULL `mcp_method`, `=` is NULL, which a CHECK lets through.
+    check(
+      "connection_calls_tool_on_tools_call",
+      sql`(tool_name IS NULL AND tool_error IS NULL) OR mcp_method IS NOT DISTINCT FROM 'tools/call'`,
+    ),
+    check("connection_calls_tool_call_in_run", sql`tool_call_id IS NULL OR run_id IS NOT NULL`),
   ],
 );

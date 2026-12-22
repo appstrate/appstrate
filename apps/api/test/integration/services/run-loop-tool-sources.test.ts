@@ -12,7 +12,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import {
   connectionCalls,
@@ -36,7 +36,7 @@ import { proxyCall } from "../../../src/services/credential-proxy/core.ts";
 import { platformRunSelection } from "../../../src/services/credential-proxy/integration-resolver.ts";
 import { ApiError } from "../../../src/lib/errors.ts";
 import { logger } from "../../../src/lib/logger.ts";
-import { drainAudits } from "../../../src/services/audit.ts";
+import { drainAudits, pendingAuditCount } from "../../../src/services/audit.ts";
 import { recordToolSnapshot } from "../../../src/services/integration-tool-snapshots.ts";
 import {
   openRunToolSources,
@@ -73,7 +73,9 @@ import { allowLoopbackOAuthEgress } from "../../helpers/strict-authorization-ser
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { resolveIntegrationSpawns } from "../../helpers/spawn-resolver.ts";
 import {
+  startBreakingEventStreamRelay,
   startFakeMcpServer,
+  UNREADABLE_TOOL_ANSWERS,
   type FakeMcpServer,
   type FakeMcpServerOptions,
 } from "../../helpers/fake-mcp-server.ts";
@@ -349,12 +351,22 @@ describe("remote MCP tool source", () => {
 
     await drainAudits(5_000);
     const journaled = await db
-      .select({ outcome: connectionCalls.outcome, runId: connectionCalls.runId })
+      .select({
+        outcome: connectionCalls.outcome,
+        runId: connectionCalls.runId,
+        mcpMethod: connectionCalls.mcpMethod,
+        toolCallId: connectionCalls.toolCallId,
+      })
       .from(connectionCalls)
-      .where(eq(connectionCalls.connectionId, connectionId));
-    // The listing page and the two calls, each the run's.
-    expect(journaled).toHaveLength(3);
-    expect(journaled.every((row) => row.runId === host.id && row.outcome === "200")).toBe(true);
+      .where(eq(connectionCalls.connectionId, connectionId))
+      .orderBy(asc(connectionCalls.toolCallId));
+    // The two calls, each for the model's own, and the listing page (NULLs last), for none.
+    const ofRun = { outcome: "200", runId: host.id };
+    expect(journaled).toEqual([
+      { ...ofRun, mcpMethod: "tools/call", toolCallId: "c1" },
+      { ...ofRun, mcpMethod: "tools/call", toolCallId: "c2" },
+      { ...ofRun, mcpMethod: "tools/list", toolCallId: null },
+    ]);
 
     expect(await unavailableOf(host.id)).toHaveLength(3);
     const snapshots = await db
@@ -515,6 +527,176 @@ describe("remote MCP tool source: start-up, deadline and close", () => {
     expect(await journalOf(connectionId)).toEqual([{ outcome: "401" }]);
     await sources.close();
   });
+
+  const journaledTools = async () => {
+    await drainAudits(5_000);
+    const rows = await db
+      .select()
+      .from(connectionCalls)
+      .where(eq(connectionCalls.connectionId, connectionId))
+      .orderBy(asc(connectionCalls.toolCallId));
+    return rows.map((row) => [
+      row.toolCallId,
+      row.outcome,
+      row.mcpMethod,
+      row.toolName,
+      row.toolError,
+    ]);
+  };
+
+  it("journals calls in flight together on one session, each with its own tool's verdict", async () => {
+    await seedRunFor([ID]);
+    server.setTools(["search", { name: "other", result: { isError: true, content: [] } }]);
+    try {
+      const { sources, tools } = await open([
+        remoteSpec({ toolAllowlist: ["search", "other"], hiddenTools: [], blockedTools: [] }),
+      ]);
+      const held = holdAnswers("tools/call", 4);
+      const names = ["docs__other", "docs__search", "docs__search", "docs__other"];
+      await Promise.allSettled(names.map((name, i) => tools.get(name)!.execute(`c${i}`, {})));
+      expect(held.count()).toBe(4);
+      expect(await journaledTools()).toEqual([
+        ["c0", "200", "tools/call", "other", true],
+        ["c1", "200", "tools/call", "search", false],
+        ["c2", "200", "tools/call", "search", false],
+        ["c3", "200", "tools/call", "other", true],
+        [null, "200", "tools/list", null, null],
+      ]);
+      // The session is still open: a shutdown does not wait for it.
+      expect(pendingAuditCount()).toBe(0);
+      await sources.close();
+    } finally {
+      server.setTools(serverOptions.tools!);
+    }
+  });
+
+  /** Opens the one tool `name` of an integration that authenticates nothing, served at `url`. */
+  const openDirect = async (url: string, name: string, signal?: AbortSignal) => {
+    const DIRECT = "@acme/direct";
+    await seedProxyIntegration(
+      ctx,
+      remoteIntegrationManifest({ name: DIRECT, url, tools_policy: { [name]: {} } }),
+    );
+    await seedRunFor([DIRECT], "platform", {});
+    const { sources, tools } = await open(
+      [
+        remoteSpec({
+          integrationId: DIRECT,
+          namespace: "direct",
+          connection: undefined,
+          manifest: { name: DIRECT, version: "1.0.0", server: { url } },
+          toolAllowlist: [name],
+          hiddenTools: [],
+          blockedTools: [],
+        }),
+      ],
+      signal ? { signal } : {},
+    );
+    return { sources, tool: tools.get(`direct__${name}`)! };
+  };
+  /** The `tools/call` rows, oldest first. */
+  const callRows = async () => {
+    await drainAudits(5_000);
+    return db
+      .select()
+      .from(connectionCalls)
+      .where(eq(connectionCalls.mcpMethod, "tools/call"))
+      .orderBy(asc(connectionCalls.id));
+  };
+
+  it("journals a call the client sent again once: its last outcome, the time of the whole call", async () => {
+    const regional = (region: Record<string, string>) => ({
+      name: "regional",
+      inputSchema: { type: "object" as const, properties: { region } },
+    });
+    const options: FakeMcpServerOptions = {
+      tools: [regional({ type: "string" })],
+      era: "modern",
+    };
+    const modern = startFakeMcpServer(options);
+    try {
+      const { sources, tool } = await openDirect(modern.url, "regional");
+      // The server now wants `region` in a header the client's stale definition omits: it refuses
+      // the call, which the client sends again once it has listed the tools anew.
+      modern.setTools([regional({ type: "string", "x-mcp-header": "Region" })]);
+      options.delayMs = 60;
+      await tool.execute("c1", { region: "eu" });
+      const sent = modern.requests.filter((r) => r.body.includes('"tools/call"'));
+      expect(sent).toHaveLength(2);
+      delete options.delayMs;
+      // The same call again, twice at once: calls of their own.
+      await Promise.all(["c2", "c3"].map((id) => tool.execute(id, { region: "eu" })));
+      await sources.close();
+      const rows = await callRows();
+      expect(rows.map((row) => [row.outcome, row.toolName, row.toolError])).toEqual([
+        ["200", "regional", false],
+        ["200", "regional", false],
+        ["200", "regional", false],
+      ]);
+      // The refused exchange, the listing and the second one.
+      expect(rows[0]!.durationMs).toBeGreaterThanOrEqual(170);
+      // Each for its own model call; the tools listed again within the first one for none.
+      expect(rows.map((row) => row.toolCallId).sort()).toEqual(["c1", "c2", "c3"]);
+      const listings = await db
+        .select({ toolCallId: connectionCalls.toolCallId })
+        .from(connectionCalls)
+        .where(eq(connectionCalls.mcpMethod, "tools/list"));
+      expect(listings.length).toBeGreaterThan(1);
+      expect(listings.every((row) => row.toolCallId === null)).toBe(true);
+    } finally {
+      modern.stop();
+    }
+  });
+
+  it("journals a call past its own deadline as a timeout, not as cancelled", async () => {
+    const { code, start } = UNREADABLE_TOOL_ANSWERS.find((answer) => answer.timesOut)!;
+    const other = start("search");
+    try {
+      const { sources, tool } = await openDirect(other.url, "search");
+      await expect(tool.execute("c1", {}, AbortSignal.timeout(300))).rejects.toThrow();
+      expect((await callRows()).map((row) => [row.outcome, row.toolName, row.toolError])).toEqual([
+        [code, "search", null],
+      ]);
+      await sources.close();
+    } finally {
+      other.stop();
+    }
+  });
+
+  // A stop, a cancel from another instance and a shutdown abort the run bare; its timeout names one.
+  for (const [cut, relayed, reason] of [
+    ["before its answer", false, undefined],
+    ["while its answer streams", true, new Error("Run timed out after 60s")],
+  ] as const) {
+    it(`journals a call the run cuts ${cut} as cancelled, its tool named and no verdict`, async () => {
+      const run = new AbortController();
+      const upstream = startFakeMcpServer({
+        tools: ["search"],
+        ...(relayed ? {} : { delayMs: 2_000, delayedMethod: "tools/call" }),
+      });
+      const relay = startBreakingEventStreamRelay(upstream.url, { afterMs: 5_000 });
+      try {
+        const { sources, tool } = await openDirect(
+          relayed ? relay.url : upstream.url,
+          "search",
+          run.signal,
+        );
+        const failed = tool.execute("c1", {}).catch((e: unknown) => e);
+        while (!upstream.requests.some((r) => r.body.includes('"tools/call"'))) await Bun.sleep(5);
+        await Bun.sleep(50);
+        run.abort(reason);
+        expect(await failed).toBeInstanceOf(Error);
+        // The drain the shutdown runs waits for the row: nothing else does.
+        expect((await callRows()).map((row) => [row.outcome, row.toolName, row.toolError])).toEqual(
+          [["cancelled", "search", null]],
+        );
+        await sources.close();
+      } finally {
+        relay.stop();
+        upstream.stop();
+      }
+    });
+  }
 
   it("stops a handshake past the connect deadline: nothing more goes out with the credential", async () => {
     await seedRunFor([ID]);
@@ -1117,10 +1299,21 @@ describe("api_call tool source", () => {
     expect(received).toEqual([{ authorization: `Bearer ${TOKEN}`, body: '{"a":1}' }]);
     await drainAudits(5_000);
     const journaled = await db
-      .select({ runId: connectionCalls.runId, outcome: connectionCalls.outcome })
+      .select({
+        runId: connectionCalls.runId,
+        outcome: connectionCalls.outcome,
+        mcpMethod: connectionCalls.mcpMethod,
+        toolName: connectionCalls.toolName,
+        toolError: connectionCalls.toolError,
+        toolCallId: connectionCalls.toolCallId,
+      })
       .from(connectionCalls)
       .where(eq(connectionCalls.connectionId, spec.connection!.id));
-    expect(journaled).toEqual([{ runId: host.id, outcome: "200" }]);
+    // A plain HTTP call is no MCP exchange, whatever body it posts.
+    const noExchange = { mcpMethod: null, toolName: null, toolError: null };
+    expect(journaled).toEqual([
+      { runId: host.id, outcome: "200", toolCallId: "c1", ...noExchange },
+    ]);
   });
 
   const limited = (
@@ -1271,6 +1464,32 @@ describe("api_call tool source", () => {
       .where(eq(connectionCalls.connectionId, spec.connection!.id));
     expect(journaled.map((row) => row.outcome)).toEqual([failed.message.split(":")[0]!]);
   });
+
+  for (const [stage, path, reason, outcome] of [
+    ["before its response", "/hold", undefined, "cancelled"],
+    ["while its body streams", "/large-then-hang", undefined, "cancelled"],
+    ["at its deadline", "/hold", new DOMException("late", "TimeoutError"), "upstream_timeout"],
+  ] as const) {
+    it(`journals a call stopped ${stage} as ${outcome}`, async () => {
+      const { spec } = await seedRest();
+      await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
+      const { tools } = await open([spec]);
+      holdUpstream = new Promise((resolve) => (releaseUpstream = resolve));
+      const caller = new AbortController();
+      const target = `http://127.0.0.1:${upstream.port}${path}`;
+      const failed = tools
+        .get("rest__api_call")!
+        .execute("c1", { method: "GET", target }, caller.signal)
+        .catch((e: unknown) => e);
+      while (received.length === 0) await Bun.sleep(5);
+      await Bun.sleep(50);
+      caller.abort(reason);
+      expect(await failed).toBeInstanceOf(Error);
+      await drainAudits(5_000);
+      const rows = await db.select().from(connectionCalls);
+      expect(rows.map((row) => row.outcome)).toEqual([outcome]);
+    });
+  }
 
   it("refuses a run with no actor its call, as a tool error, before the credential goes out", async () => {
     const { spec } = await seedRest();
@@ -2148,13 +2367,13 @@ describe("api_upload tool source", () => {
     expect(seen.map((r) => r.method)).toEqual(["POST", "PATCH", "PATCH", "PATCH"]);
     expect(seen.every((r) => r.authorization === `Bearer ${TOKEN}`)).toBe(true);
     expect(seen.reduce((n, r) => n + r.size, 0)).toBe(FILE_BYTES.byteLength);
-    // Each chunk is one journaled call of the run's connection.
+    // Each chunk is one journaled call of the run's connection, for the one action.
     await drainAudits(5_000);
     const journaled = await db
-      .select({ runId: connectionCalls.runId })
+      .select({ toolCallId: connectionCalls.toolCallId })
       .from(connectionCalls)
       .where(eq(connectionCalls.connectionId, spec.connection!.id));
-    expect(journaled).toHaveLength(4);
+    expect(journaled).toEqual(Array(4).fill({ toolCallId: "u1" }));
     await sources.close();
   });
 

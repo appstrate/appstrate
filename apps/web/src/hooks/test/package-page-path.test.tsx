@@ -63,4 +63,10 @@ describe("usePackagePagePath", () => {
       "/o/acme/s/all/skills/@acme/notes",
     );
   });
+
+  it("leads to the page in a row's space, none where that space does not open it", () => {
+    const path = pagePath(["agents:read"], { spanning: true });
+    expect(path("agent", "@acme/reporter", "spc_a")).toBe("/o/acme/s/spc_a/agents/@acme/reporter");
+    expect(path("agent", "@acme/reporter", "spc_z")).toBeNull();
+  });
 });

@@ -1072,6 +1072,9 @@ describe("POST /api/credential-proxy/proxy — X-Run-Id binds the run's set", ()
       method: "GET",
       host: "gmail.googleapis.com",
       outcome: "200",
+      mcpMethod: null,
+      toolName: null,
+      toolError: null,
       requestId: res.headers.get("Request-Id"),
     });
   });

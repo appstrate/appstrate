@@ -7,8 +7,8 @@ import { CallLine, CallName, CallStep } from "./call-step.tsx";
 import { SubjectGlyph, type AgentGlyph } from "./subject-glyph.tsx";
 import { presentationSubject } from "./tool-presentation.ts";
 import { httpStatusOf, outcomePayloadOf } from "./tool-result.ts";
-import { ToolResponseDetail } from "./tool-response-detail.tsx";
-import { toolCallOutcome, toolCallText, type ToolCallItem } from "./transcript-rows.ts";
+import { ToolCallDetail } from "./tool-response-detail.tsx";
+import { toolCallText, type ToolCallItem } from "./transcript-rows.ts";
 import { useTranscriptText } from "./transcript-text.ts";
 
 export interface ToolCallLineProps {
@@ -42,7 +42,6 @@ export function ToolCallLine({
   const shown = toolCallText(item, t);
   const subject = presentationSubject(item.presentation);
   const duration = item.response?.duration_ms;
-  const { output, error } = toolCallOutcome(item);
   const status =
     item.state === "error" && item.response
       ? httpStatusOf(
@@ -104,17 +103,7 @@ export function ToolCallLine({
       open={open}
       onOpenChange={onOpenChange}
     >
-      <ToolResponseDetail
-        input={item.arguments}
-        output={output}
-        error={
-          error ?? (item.state === "interrupted" ? t("transcript.tool.interrupted") : undefined)
-        }
-        metadata={{
-          tool_call_id: item.callId,
-          ...(duration === undefined ? {} : { duration_ms: duration }),
-        }}
-      />
+      <ToolCallDetail item={item} />
     </CallStep>
   );
 }

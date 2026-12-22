@@ -2166,6 +2166,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/integrations/{packageId}/unused-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The access to an integration no recorded call has used
+         * @description Over everything the journal keeps: the agents active in the space whose definition (the one a launch without a version runs) declares the integration and that never called it, and the tools the others select and never called. A personal space is judged on the agents homed there and the platform's: one it only gets from its owner's teams is judged in the team's space, where the access is given. Also requires `agents:read`: which tools an agent selects is its content. Rate-limited to 60/min. Requires `integrations:configure`, a session-only permission: no API key reads it.
+         */
+        get: operations["getIntegrationUnusedAccess"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/integrations/{packageId}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What an integration's calls in the current space add up to
+         * @description What the calls made to the integration over a period add up to: totals, the calls and failures of an earlier comparable period, one entry per day, the callers and the tools. Counts the rows `GET /api/integrations/calls?integration_package_id=…` lists under the same filters: plain HTTP calls and `tools/call` exchanges. Rate-limited to 60/min. Requires `integrations:configure`, a session-only permission: no API key reads it.
+         */
+        get: operations["getIntegrationUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/library": {
         parameters: {
             query?: never;
@@ -4086,6 +4126,66 @@ export interface paths {
          * @description One file's metadata, in whichever space of the organization holds it — `GET /api/files/{id}` without `X-Space-Id`, with the same body (a freshly minted `preview_url` included), judged in the file's own space: it needs `files:read` there, and on top of it access is inherited from the file's container (the files of every run there where the caller holds `runs:read-all`, otherwise the files of the runs they launched, plus their own chat and container-less files). The file carries its `spaceId`; its content, deletion and keep go to `/api/files/{id}/…` in that space. 404, the same as for an unknown id, for a file in a space the caller does not reach or does not read files in. A space the caller holds no role in (a `closed` space not joined, a `private` space they are not a member of) contributes nothing, and a credential pinned to a space (a space API key, a space-bound MCP token) reaches that space only. No `X-Space-Id`: the organization is the path's. An end-user is refused with `403`.
          */
         get: operations["getOrgFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{orgId}/integrations/calls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The credential proxy's calls made across the organization's spaces
+         * @description Read-only: the calls of `GET /api/integrations/calls` in every space of the organization where the caller holds `integrations:configure`, in one page, each row naming its `spaceId`. Names follow the caller's role in the row's space. A caller who holds it in no space gets an empty page. Newest first by `id`, the order rows were recorded in (a run's sidecar reports its calls in batches, so it can differ slightly from `called_at`), keyset-paginated on `id`: the `Link` header names the next page. An unknown query parameter is a 400, never an ignored filter. Rate-limited to 60/min. A space the caller holds no role in (a `closed` space not joined, a `private` space they are not a member of) contributes nothing, and a credential pinned to a space (a space API key, a space-bound MCP token) reaches that space only. No `X-Space-Id`: the organization is the path's. An end-user is refused with `403`.
+         */
+        get: operations["listOrgConnectionCalls"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{orgId}/integrations/{scope}/{name}/unused-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The unused access to an integration across the organization's spaces
+         * @description Over everything the journal keeps: the agents active in the space whose definition (the one a launch without a version runs) declares the integration and that never called it, and the tools the others select and never called. A personal space is judged on the agents homed there and the platform's: one it only gets from its owner's teams is judged in the team's space, where the access is given. Also requires `agents:read`: which tools an agent selects is its content. Rate-limited to 60/min. Reads the spaces where the caller holds `integrations:configure` and `agents:read`, judging an agent in each space it is active in; `404` when none of them has the integration. A space the caller holds no role in (a `closed` space not joined, a `private` space they are not a member of) contributes nothing, and a credential pinned to a space (a space API key, a space-bound MCP token) reaches that space only. No `X-Space-Id`: the organization is the path's. An end-user is refused with `403`.
+         */
+        get: operations["getOrgIntegrationUnusedAccess"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{orgId}/integrations/{scope}/{name}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What an integration's calls add up to across the organization's spaces
+         * @description What the calls made to the integration over a period add up to: totals, the calls and failures of an earlier comparable period, one entry per day, the callers and the tools. Counts the rows `GET /api/integrations/calls?integration_package_id=…` lists under the same filters: plain HTTP calls and `tools/call` exchanges. Rate-limited to 60/min. Sums the spaces where the caller holds `integrations:configure`; `404` when none of them has the integration. A space the caller holds no role in (a `closed` space not joined, a `private` space they are not a member of) contributes nothing, and a credential pinned to a space (a space API key, a space-bound MCP token) reaches that space only. No `X-Space-Id`: the organization is the path's. An end-user is refused with `403`.
+         */
+        get: operations["getOrgIntegrationUsage"];
         put?: never;
         post?: never;
         delete?: never;
@@ -16121,8 +16221,22 @@ export interface operations {
     listConnectionCalls: {
         parameters: {
             query?: {
+                /** @description Only the CALLS of this integration (`@scope/name`): its plain HTTP calls and its `tools/call` exchanges, the rows `GET /api/integrations/{packageId}/usage` counts. Its other MCP exchanges (`tools/list`, `initialize`, …) are left out; without this filter every row is listed. A value that is not a package id is rejected with `400`; an empty value reads as absent. */
+                integration_package_id?: string;
+                /** @description Only the calls made for this action of a run (the rows' `tool_call_id`). The id is the model's and names an action within its run only: give `runId` too. */
+                tool_call_id?: string;
                 /** @description Only the calls made with this connection. */
                 connection_id?: string;
+                /** @description Only the calls of this tool. */
+                tool_name?: string;
+                /** @description Only the calls the runs of this agent (`@scope/name`) made. Matches nothing in a space where the caller does not hold `runs:read-all`. A value that is not a package id is rejected with `400`; an empty value reads as absent. */
+                agent_package_id?: string;
+                /** @description Only the calls that came from this kind of caller (the rows' `origin`). */
+                origin?: "agent" | "inline_run" | "deleted_agent" | "chat" | "api";
+                /** @description Only the failed calls (the rows' `failed`). */
+                failed?: "true";
+                /** @description Narrow the calls to those of these spaces, comma-separated on the wire (`spaceId=spc_a,spc_b`). It only narrows, never widens: a space the caller does not reach matches nothing, so when none is reached the answer holds no call. A value that is not a space id, or more than 100 ids, is rejected with `400`. Omit (or send an empty value) for every reached space. */
+                spaceId?: string[];
                 /** @description Only the calls this principal made. */
                 actor_id?: string;
                 /** @description Only the calls that declared this run. */
@@ -16158,7 +16272,7 @@ export interface operations {
                     "application/json": {
                         /** @enum {string} */
                         object: "list";
-                        data: {
+                        data: ({
                             /** @description Monotonic row id; the pagination cursor. */
                             id: number;
                             /**
@@ -16193,15 +16307,24 @@ export interface operations {
                             auth_method: string;
                             /** @description The run whose sidecar made the call, or the run the call declared (`X-Run-Id`), if any. */
                             runId: string | null;
-                            /** @description The chat conversation that issued the call, if any. Null when the call declared a run (at most one of `runId` and `chat_session_id` is set), and on calls recorded before the conversation was journaled. */
+                            /** @description The chat conversation that issued the call, if any. Null when the call declared a run (at most one of `runId` and `chat_session_id` is set). */
                             chat_session_id: string | null;
                             /** @description The call's HTTP method. */
                             method: string;
                             /** @description The target's host as the caller wrote it, before substitution: a `{{field}}` placeholder is kept as written, never its value. `<templated>` or `<unparseable>` when the target names no readable host. Null for a `tools/call` of a local MCP server a run's sidecar answered without seeing its upstream requests (an env- or files-delivery integration, or one with no credential). */
                             host: string | null;
-                            /** @description The upstream's HTTP status (`200`, `404`, …), or the proxy's own problem code when the proxy answered itself (`unauthorized_target`, `upstream_timeout`, …). */
+                            /** @description The upstream's HTTP status (`200`, `404`, …), or the proxy's own problem code when the proxy answered itself (`unauthorized_target`, `upstream_timeout`, …). `cancelled`: the caller stopped the call. For a `tools/call` it is the outcome its caller got: a tool that failed answers `200` and `tool_error` says so, and a `200` whose answer never came is the code of what stopped it (`upstream_timeout`, `upstream_unreachable`, `upstream_response_too_large`, `bad_gateway`). */
                             outcome: string;
+                            /** @description How long the call took. For a `tools/call`, the whole call, whatever the client sent again. */
                             duration_ms: number;
+                            /** @description The JSON-RPC method of an MCP exchange (`tools/call`, `tools/list`, `initialize`, …). Null for a plain HTTP call. */
+                            mcp_method: string | null;
+                            /** @description The tool a `tools/call` named, as its server names it. Null on any other call, and when the name is out of bounds. */
+                            tool_name: string | null;
+                            /** @description Whether the tool of a `tools/call` failed: true when its server answered with an `isError` result or a JSON-RPC error, false for a clean result. Null on any other call, and when no answer was read (`outcome` says why). */
+                            tool_error: boolean | null;
+                            /** @description The action of the run `runId` the call was made for: the `id` its `tool_call` and `tool_call_response` parts carry in the run's transcript, which `GET /api/runs/{id}/transcript?tool_call_id=` reads. One action can make several calls. Null when not known: a call outside a run, one a run's sidecar or a remote runner made. */
+                            tool_call_id: string | null;
                             /** @description The `Request-Id` of the platform request that made the call; null for a call reported by a run's sidecar. */
                             request_id: string | null;
                             /**
@@ -16214,7 +16337,20 @@ export interface operations {
                              * @description The call's identity (UUID). Null when not recorded.
                              */
                             call_id: string | null;
-                        }[];
+                        } & {
+                            /** @description What the call came from: `agent`, a run of an agent; `inline_run`; `deleted_agent`, a run whose agent or whose own row no longer exists; `chat`, a conversation; `api`, an API or MCP client. */
+                            origin: "agent" | "inline_run" | "deleted_agent" | "chat" | "api";
+                            /** @description `tool_error` is true, or `outcome` is neither a 1xx-3xx status nor `cancelled`: what every usage read counts as a failure. */
+                            failed: boolean;
+                            /** @description The package of the run that made the call: its agent, or the inline run's own. Null for a deleted agent and for a call made outside a run. Null where the caller does not hold `runs:read-all` in the call's space, which is what shows who ran which agent there. */
+                            agent_package_id: string | null;
+                            /** @description The agent's name when the run started, kept once the agent is deleted. Null where the caller does not hold `runs:read-all` in the call's space, which is what shows who ran which agent there. */
+                            agent_name: string | null;
+                            /** @description The name of `actor_id`, null when it has none or is gone. Null where the caller does not hold `runs:read-all` in the call's space, which is what shows who ran which agent there. */
+                            actor_name: string | null;
+                            /** @description The connection's label, when it is the caller's own or shared into the call's space. Null for another member's private connection, a deleted one, or none. */
+                            connection_label: string | null;
+                        })[];
                         hasMore: boolean;
                     };
                 };
@@ -19443,6 +19579,296 @@ export interface operations {
             };
         };
     };
+    getIntegrationUnusedAccess: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+                /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
+                "X-Space-Id"?: components["parameters"]["XSpaceId"];
+            };
+            path: {
+                /** @description Integration package id (e.g. `@official/gmail`). */
+                packageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The access no recorded call has used. */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "calls_recorded": true,
+                     *       "calls_recorded_since": "2026-09-23T03:11:09.114Z",
+                     *       "declaring_agents": 3,
+                     *       "unattributed_calls": 0,
+                     *       "agents_without_call": [
+                     *         {
+                     *           "spaceId": "spc_1a2b3c",
+                     *           "agent_package_id": "@acme/digest",
+                     *           "name": "Digest",
+                     *           "version_created_at": "2026-11-02T10:15:00.000Z"
+                     *         }
+                     *       ],
+                     *       "agents_with_unused_tools": [
+                     *         {
+                     *           "spaceId": "spc_1a2b3c",
+                     *           "agent_package_id": "@acme/triage",
+                     *           "name": "Triage",
+                     *           "version_created_at": null,
+                     *           "tools": [
+                     *             "delete_issue"
+                     *           ]
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": {
+                        /** @description Whether the platform records the calls of this integration. False for one whose tools run inside the platform (`@appstrate/platform`): both lists are then empty, and no agent is judged. */
+                        calls_recorded: boolean;
+                        /**
+                         * Format: date-time
+                         * @description The oldest call kept for the spaces read, any integration; null when none is. The answer covers nothing before it.
+                         */
+                        calls_recorded_since: string | null;
+                        /** @description The distinct agents active in the spaces read that declare the integration, those a personal space only gets from its owner's teams left out. */
+                        declaring_agents: number;
+                        /** @description The calls kept whose run was deleted, so whose agent is no longer known: an agent listed below may have made them. */
+                        unattributed_calls: number;
+                        /** @description Of those, by space, the ones with no recorded call to the integration. */
+                        agents_without_call: {
+                            spaceId: string;
+                            agent_package_id: string;
+                            /** @description The agent's display name. */
+                            name: string;
+                            /**
+                             * Format: date-time
+                             * @description When the version judged was published; null for an agent never published, judged on its draft.
+                             */
+                            version_created_at: string | null;
+                        }[];
+                        /** @description The ones that did call it, with the tools they select by name and never called. Only an agent whose recorded calls in the space all carry their tool is judged: not one with a call recorded as plain HTTP (`api_call`, `api_upload`, the requests of a local server the platform injects a credential into). An agent that takes all the tools (`*`) or names none is not listed, nor are `api_call` and `api_upload`. */
+                        agents_with_unused_tools: {
+                            spaceId: string;
+                            agent_package_id: string;
+                            /** @description The agent's display name. */
+                            name: string;
+                            /**
+                             * Format: date-time
+                             * @description When the version judged was published; null for an agent never published, judged on its draft.
+                             */
+                            version_created_at: string | null;
+                            tools: string[];
+                        }[];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    getIntegrationUsage: {
+        parameters: {
+            query: {
+                /** @description Start of the period, inclusive (`createdAt` of the calls; ISO 8601 with an offset). */
+                start_date: string;
+                /** @description End of the period, inclusive, at most 366 days after `start_date`; now when omitted. */
+                end_date?: string;
+                /**
+                 * @description The time zone the days are cut in: an IANA `Area/Location` name or `UTC`. An offset (`+02:00`), an abbreviation (`CET`) or a name the database does not know is a 400.
+                 * @example Europe/Paris
+                 */
+                timezone: string;
+                /** @description Only the calls made with this connection. */
+                connection_id?: string;
+                /** @description Only the calls of this tool. */
+                tool_name?: string;
+                /** @description Only the calls the runs of this agent (`@scope/name`) made. Matches nothing in a space where the caller does not hold `runs:read-all`. A value that is not a package id is rejected with `400`; an empty value reads as absent. */
+                agent_package_id?: string;
+                /** @description Only the calls that came from this kind of caller (the rows' `origin`). */
+                origin?: "agent" | "inline_run" | "deleted_agent" | "chat" | "api";
+                /** @description Only the failed calls (the rows' `failed`). */
+                failed?: "true";
+                /** @description Narrow the calls to those of these spaces, comma-separated on the wire (`spaceId=spc_a,spc_b`). It only narrows, never widens: a space the caller does not reach matches nothing, so when none is reached the answer holds no call. A value that is not a space id, or more than 100 ids, is rejected with `400`. Omit (or send an empty value) for every reached space. */
+                spaceId?: string[];
+                /** @description Only the calls this principal made. */
+                actor_id?: string;
+                /** @description Only the calls that declared this run. */
+                runId?: string;
+            };
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+                /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
+                "X-Space-Id"?: components["parameters"]["XSpaceId"];
+            };
+            path: {
+                /** @description Integration package id (e.g. `@official/gmail`). */
+                packageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The integration's usage over the period. */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "calls_recorded": true,
+                     *       "calls_recorded_since": "2026-09-23T03:11:09.114Z",
+                     *       "totals": {
+                     *         "calls": 42,
+                     *         "failed": 3,
+                     *         "median_duration_ms": 180,
+                     *         "p95_duration_ms": 940,
+                     *         "calling_agents": 1
+                     *       },
+                     *       "previous": {
+                     *         "calls": 30,
+                     *         "failed": 3
+                     *       },
+                     *       "days": [
+                     *         {
+                     *           "date": "2026-12-20",
+                     *           "calls": 0,
+                     *           "failed": 0
+                     *         },
+                     *         {
+                     *           "date": "2026-12-21",
+                     *           "calls": 42,
+                     *           "failed": 3
+                     *         }
+                     *       ],
+                     *       "callers": [
+                     *         {
+                     *           "spaceId": "spc_1a2b3c",
+                     *           "origin": "agent",
+                     *           "agent_package_id": "@acme/triage",
+                     *           "name": "Triage",
+                     *           "calls": 40,
+                     *           "failed": 3,
+                     *           "last_call_at": "2026-12-21T16:04:11.532Z"
+                     *         },
+                     *         {
+                     *           "spaceId": "spc_1a2b3c",
+                     *           "origin": "chat",
+                     *           "agent_package_id": null,
+                     *           "name": null,
+                     *           "calls": 2,
+                     *           "failed": 0,
+                     *           "last_call_at": "2026-12-21T09:12:40.010Z"
+                     *         }
+                     *       ],
+                     *       "callers_omitted": 0,
+                     *       "tools": [
+                     *         {
+                     *           "tool_name": "search_issues",
+                     *           "method": null,
+                     *           "host": null,
+                     *           "calls": 42,
+                     *           "failed": 3,
+                     *           "median_duration_ms": 180
+                     *         }
+                     *       ],
+                     *       "tools_omitted": 0
+                     *     }
+                     */
+                    "application/json": {
+                        /** @description Whether the platform records the calls of this integration. False for one whose tools run inside the platform (`@appstrate/platform`): every figure is then empty, whatever it was called. */
+                        calls_recorded: boolean;
+                        /**
+                         * Format: date-time
+                         * @description The oldest call kept for the spaces read, any integration; null when none is. The answer covers nothing before it.
+                         */
+                        calls_recorded_since: string | null;
+                        totals: {
+                            /** @description Plain HTTP calls and `tools/call` exchanges. */
+                            calls: number;
+                            /** @description How many of `calls` failed (the `failed` of the calls list). */
+                            failed: number;
+                            /** @description Null without a call. */
+                            median_duration_ms: number | null;
+                            /** @description The duration 95 % of the calls did not exceed; null without a call. */
+                            p95_duration_ms: number | null;
+                            /** @description How many distinct agents made a call. An agent that no longer declares the integration counts; a deleted one does not. */
+                            calling_agents: number;
+                        };
+                        /** @description The same period moved back by the smallest whole number of days that covers it, in `timezone` (7 days for a period from midnight six days ago to now), under the same filters: the same hours are compared. Null when it starts before `calls_recorded_since`. */
+                        previous: {
+                            /** @description Plain HTTP calls and `tools/call` exchanges. */
+                            calls: number;
+                            /** @description How many of `calls` failed (the `failed` of the calls list). */
+                            failed: number;
+                        } | null;
+                        /** @description Every calendar day of the period in `timezone`, in order, empty ones included. */
+                        days: {
+                            /** Format: date */
+                            date: string;
+                            /** @description Plain HTTP calls and `tools/call` exchanges. */
+                            calls: number;
+                            /** @description How many of `calls` failed (the `failed` of the calls list). */
+                            failed: number;
+                        }[];
+                        /** @description Who made the calls in each space, the most calls first. Each agent is one caller; so are all inline runs together, all runs of deleted agents, all conversations, and all API and MCP clients. The agents the caller may not be told about are one, unnamed. */
+                        callers: {
+                            spaceId: string;
+                            /** @description What the call came from: `agent`, a run of an agent; `inline_run`; `deleted_agent`, a run whose agent or whose own row no longer exists; `chat`, a conversation; `api`, an API or MCP client. */
+                            origin: "agent" | "inline_run" | "deleted_agent" | "chat" | "api";
+                            /** @description Set for the origin `agent` only. Null where the caller does not hold `runs:read-all` in the call's space, which is what shows who ran which agent there. */
+                            agent_package_id: string | null;
+                            /** @description The agent's name, as its last calling run carries it; null with its id. */
+                            name: string | null;
+                            /** @description Plain HTTP calls and `tools/call` exchanges. */
+                            calls: number;
+                            /** @description How many of `calls` failed (the `failed` of the calls list). */
+                            failed: number;
+                            /** Format: date-time */
+                            last_call_at: string;
+                        }[];
+                        /** @description How many callers the list leaves out: it holds the 100 most called. */
+                        callers_omitted: number;
+                        /** @description What was called, the most calls first: each tool by name, and the calls that name none (plain HTTP) by `method` and `host`. */
+                        tools: {
+                            tool_name: string | null;
+                            /** @description Null when `tool_name` is set. */
+                            method: string | null;
+                            /** @description Null when `tool_name` is set, or when the call names no host. */
+                            host: string | null;
+                            /** @description Plain HTTP calls and `tools/call` exchanges. */
+                            calls: number;
+                            /** @description How many of `calls` failed (the `failed` of the calls list). */
+                            failed: number;
+                            median_duration_ms: number;
+                        }[];
+                        /** @description How many tools the list leaves out: it holds the 100 most called. */
+                        tools_omitted: number;
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
     getLibrary: {
         parameters: {
             query?: never;
@@ -21046,15 +21472,24 @@ export interface operations {
                             auth_method: string;
                             /** @description The run whose sidecar made the call, or the run the call declared (`X-Run-Id`), if any. */
                             runId: string | null;
-                            /** @description The chat conversation that issued the call, if any. Null when the call declared a run (at most one of `runId` and `chat_session_id` is set), and on calls recorded before the conversation was journaled. */
+                            /** @description The chat conversation that issued the call, if any. Null when the call declared a run (at most one of `runId` and `chat_session_id` is set). */
                             chat_session_id: string | null;
                             /** @description The call's HTTP method. */
                             method: string;
                             /** @description The target's host as the caller wrote it, before substitution: a `{{field}}` placeholder is kept as written, never its value. `<templated>` or `<unparseable>` when the target names no readable host. Null for a `tools/call` of a local MCP server a run's sidecar answered without seeing its upstream requests (an env- or files-delivery integration, or one with no credential). */
                             host: string | null;
-                            /** @description The upstream's HTTP status (`200`, `404`, …), or the proxy's own problem code when the proxy answered itself (`unauthorized_target`, `upstream_timeout`, …). */
+                            /** @description The upstream's HTTP status (`200`, `404`, …), or the proxy's own problem code when the proxy answered itself (`unauthorized_target`, `upstream_timeout`, …). `cancelled`: the caller stopped the call. For a `tools/call` it is the outcome its caller got: a tool that failed answers `200` and `tool_error` says so, and a `200` whose answer never came is the code of what stopped it (`upstream_timeout`, `upstream_unreachable`, `upstream_response_too_large`, `bad_gateway`). */
                             outcome: string;
+                            /** @description How long the call took. For a `tools/call`, the whole call, whatever the client sent again. */
                             duration_ms: number;
+                            /** @description The JSON-RPC method of an MCP exchange (`tools/call`, `tools/list`, `initialize`, …). Null for a plain HTTP call. */
+                            mcp_method: string | null;
+                            /** @description The tool a `tools/call` named, as its server names it. Null on any other call, and when the name is out of bounds. */
+                            tool_name: string | null;
+                            /** @description Whether the tool of a `tools/call` failed: true when its server answered with an `isError` result or a JSON-RPC error, false for a clean result. Null on any other call, and when no answer was read (`outcome` says why). */
+                            tool_error: boolean | null;
+                            /** @description The action of the run `runId` the call was made for: the `id` its `tool_call` and `tool_call_response` parts carry in the run's transcript, which `GET /api/runs/{id}/transcript?tool_call_id=` reads. One action can make several calls. Null when not known: a call outside a run, one a run's sidecar or a remote runner made. */
+                            tool_call_id: string | null;
                             /** @description The `Request-Id` of the platform request that made the call; null for a call reported by a run's sidecar. */
                             request_id: string | null;
                             /**
@@ -27856,6 +28291,435 @@ export interface operations {
             429: components["responses"]["RateLimited"];
         };
     };
+    listOrgConnectionCalls: {
+        parameters: {
+            query?: {
+                /** @description Only the CALLS of this integration (`@scope/name`): its plain HTTP calls and its `tools/call` exchanges, the rows `GET /api/integrations/{packageId}/usage` counts. Its other MCP exchanges (`tools/list`, `initialize`, …) are left out; without this filter every row is listed. A value that is not a package id is rejected with `400`; an empty value reads as absent. */
+                integration_package_id?: string;
+                /** @description Only the calls made for this action of a run (the rows' `tool_call_id`). The id is the model's and names an action within its run only: give `runId` too. */
+                tool_call_id?: string;
+                /** @description Only the calls made with this connection. */
+                connection_id?: string;
+                /** @description Only the calls of this tool. */
+                tool_name?: string;
+                /** @description Only the calls the runs of this agent (`@scope/name`) made. Matches nothing in a space where the caller does not hold `runs:read-all`. A value that is not a package id is rejected with `400`; an empty value reads as absent. */
+                agent_package_id?: string;
+                /** @description Only the calls that came from this kind of caller (the rows' `origin`). */
+                origin?: "agent" | "inline_run" | "deleted_agent" | "chat" | "api";
+                /** @description Only the failed calls (the rows' `failed`). */
+                failed?: "true";
+                /** @description Narrow the calls to those of these spaces, comma-separated on the wire (`spaceId=spc_a,spc_b`). It only narrows, never widens: a space the caller does not reach matches nothing, so when none is reached the answer holds no call. A value that is not a space id, or more than 100 ids, is rejected with `400`. Omit (or send an empty value) for every reached space. */
+                spaceId?: string[];
+                /** @description Only the calls this principal made. */
+                actor_id?: string;
+                /** @description Only the calls that declared this run. */
+                runId?: string;
+                /** @description Only the calls recorded at or after this instant (`createdAt`; ISO 8601 with an offset). */
+                start_date?: string;
+                /** @description Only the calls recorded at or before this instant (`createdAt`; ISO 8601 with an offset). */
+                end_date?: string;
+                limit?: number;
+                /** @description Cursor: the `id` of the last call of the previous page. Follow the RFC 5988 `Link: <…>; rel="next"` response header instead of building it by hand. */
+                startingAfter?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Organization ID. */
+                orgId: components["parameters"]["OrgIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of calls, newest first. */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    Link: components["headers"]["Link"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        object: "list";
+                        data: ({
+                            /** @description Monotonic row id; the pagination cursor. */
+                            id: number;
+                            /**
+                             * Format: date-time
+                             * @description When the row was written. For a call a run's sidecar reported this is later than the call: read `called_at`.
+                             */
+                            createdAt: string;
+                            /** @description The space the call was made in. */
+                            spaceId: string;
+                            /**
+                             * Format: uuid
+                             * @description The connection the call used; null when the integration binds none (unauthenticated, AFPS §7.2), and then `owner_type` and `owner_id` are null too.
+                             */
+                            connection_id: string | null;
+                            /** @description The integration (`@scope/name`). */
+                            integration_package_id: string;
+                            /**
+                             * @description The connection's owner when the call was made; null when it was gone by then, or when the call used no connection.
+                             * @enum {string|null}
+                             */
+                            owner_type: "user" | "end_user" | null;
+                            owner_id: string | null;
+                            /**
+                             * @description Who acted. Under an API key, the principal acting through it.
+                             * @enum {string}
+                             */
+                            actor_type: "user" | "end_user";
+                            actor_id: string;
+                            /** @description The API key the actor acted through, if any. */
+                            apiKeyId: string | null;
+                            /** @description How the caller authenticated, as the platform's authentication strategies name it: `api_key`, `session`, an OAuth token kind (`oauth2-instance`, `oauth2-dashboard`, `oauth2-end-user`), `chat-loopback` for the chat's own calls; `run_token` for a call a platform run's sidecar made. An open set: a module may add strategies, so a client treats an unknown value as opaque. */
+                            auth_method: string;
+                            /** @description The run whose sidecar made the call, or the run the call declared (`X-Run-Id`), if any. */
+                            runId: string | null;
+                            /** @description The chat conversation that issued the call, if any. Null when the call declared a run (at most one of `runId` and `chat_session_id` is set). */
+                            chat_session_id: string | null;
+                            /** @description The call's HTTP method. */
+                            method: string;
+                            /** @description The target's host as the caller wrote it, before substitution: a `{{field}}` placeholder is kept as written, never its value. `<templated>` or `<unparseable>` when the target names no readable host. Null for a `tools/call` of a local MCP server a run's sidecar answered without seeing its upstream requests (an env- or files-delivery integration, or one with no credential). */
+                            host: string | null;
+                            /** @description The upstream's HTTP status (`200`, `404`, …), or the proxy's own problem code when the proxy answered itself (`unauthorized_target`, `upstream_timeout`, …). `cancelled`: the caller stopped the call. For a `tools/call` it is the outcome its caller got: a tool that failed answers `200` and `tool_error` says so, and a `200` whose answer never came is the code of what stopped it (`upstream_timeout`, `upstream_unreachable`, `upstream_response_too_large`, `bad_gateway`). */
+                            outcome: string;
+                            /** @description How long the call took. For a `tools/call`, the whole call, whatever the client sent again. */
+                            duration_ms: number;
+                            /** @description The JSON-RPC method of an MCP exchange (`tools/call`, `tools/list`, `initialize`, …). Null for a plain HTTP call. */
+                            mcp_method: string | null;
+                            /** @description The tool a `tools/call` named, as its server names it. Null on any other call, and when the name is out of bounds. */
+                            tool_name: string | null;
+                            /** @description Whether the tool of a `tools/call` failed: true when its server answered with an `isError` result or a JSON-RPC error, false for a clean result. Null on any other call, and when no answer was read (`outcome` says why). */
+                            tool_error: boolean | null;
+                            /** @description The action of the run `runId` the call was made for: the `id` its `tool_call` and `tool_call_response` parts carry in the run's transcript, which `GET /api/runs/{id}/transcript?tool_call_id=` reads. One action can make several calls. Null when not known: a call outside a run, one a run's sidecar or a remote runner made. */
+                            tool_call_id: string | null;
+                            /** @description The `Request-Id` of the platform request that made the call; null for a call reported by a run's sidecar. */
+                            request_id: string | null;
+                            /**
+                             * Format: date-time
+                             * @description When the call started. Null when not recorded.
+                             */
+                            called_at: string | null;
+                            /**
+                             * Format: uuid
+                             * @description The call's identity (UUID). Null when not recorded.
+                             */
+                            call_id: string | null;
+                        } & {
+                            /** @description What the call came from: `agent`, a run of an agent; `inline_run`; `deleted_agent`, a run whose agent or whose own row no longer exists; `chat`, a conversation; `api`, an API or MCP client. */
+                            origin: "agent" | "inline_run" | "deleted_agent" | "chat" | "api";
+                            /** @description `tool_error` is true, or `outcome` is neither a 1xx-3xx status nor `cancelled`: what every usage read counts as a failure. */
+                            failed: boolean;
+                            /** @description The package of the run that made the call: its agent, or the inline run's own. Null for a deleted agent and for a call made outside a run. Null where the caller does not hold `runs:read-all` in the call's space, which is what shows who ran which agent there. */
+                            agent_package_id: string | null;
+                            /** @description The agent's name when the run started, kept once the agent is deleted. Null where the caller does not hold `runs:read-all` in the call's space, which is what shows who ran which agent there. */
+                            agent_name: string | null;
+                            /** @description The name of `actor_id`, null when it has none or is gone. Null where the caller does not hold `runs:read-all` in the call's space, which is what shows who ran which agent there. */
+                            actor_name: string | null;
+                            /** @description The connection's label, when it is the caller's own or shared into the call's space. Null for another member's private connection, a deleted one, or none. */
+                            connection_label: string | null;
+                        })[];
+                        hasMore: boolean;
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    getOrgIntegrationUnusedAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization ID. */
+                orgId: components["parameters"]["OrgIdPath"];
+                /** @description Package scope (e.g. @myorg) */
+                scope: components["parameters"]["PackageScope"];
+                /** @description Package name */
+                name: components["parameters"]["PackageName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The access no recorded call has used. */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "calls_recorded": true,
+                     *       "calls_recorded_since": "2026-09-23T03:11:09.114Z",
+                     *       "declaring_agents": 3,
+                     *       "unattributed_calls": 0,
+                     *       "agents_without_call": [
+                     *         {
+                     *           "spaceId": "spc_1a2b3c",
+                     *           "agent_package_id": "@acme/digest",
+                     *           "name": "Digest",
+                     *           "version_created_at": "2026-11-02T10:15:00.000Z"
+                     *         }
+                     *       ],
+                     *       "agents_with_unused_tools": [
+                     *         {
+                     *           "spaceId": "spc_1a2b3c",
+                     *           "agent_package_id": "@acme/triage",
+                     *           "name": "Triage",
+                     *           "version_created_at": null,
+                     *           "tools": [
+                     *             "delete_issue"
+                     *           ]
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": {
+                        /** @description Whether the platform records the calls of this integration. False for one whose tools run inside the platform (`@appstrate/platform`): both lists are then empty, and no agent is judged. */
+                        calls_recorded: boolean;
+                        /**
+                         * Format: date-time
+                         * @description The oldest call kept for the spaces read, any integration; null when none is. The answer covers nothing before it.
+                         */
+                        calls_recorded_since: string | null;
+                        /** @description The distinct agents active in the spaces read that declare the integration, those a personal space only gets from its owner's teams left out. */
+                        declaring_agents: number;
+                        /** @description The calls kept whose run was deleted, so whose agent is no longer known: an agent listed below may have made them. */
+                        unattributed_calls: number;
+                        /** @description Of those, by space, the ones with no recorded call to the integration. */
+                        agents_without_call: {
+                            spaceId: string;
+                            agent_package_id: string;
+                            /** @description The agent's display name. */
+                            name: string;
+                            /**
+                             * Format: date-time
+                             * @description When the version judged was published; null for an agent never published, judged on its draft.
+                             */
+                            version_created_at: string | null;
+                        }[];
+                        /** @description The ones that did call it, with the tools they select by name and never called. Only an agent whose recorded calls in the space all carry their tool is judged: not one with a call recorded as plain HTTP (`api_call`, `api_upload`, the requests of a local server the platform injects a credential into). An agent that takes all the tools (`*`) or names none is not listed, nor are `api_call` and `api_upload`. */
+                        agents_with_unused_tools: {
+                            spaceId: string;
+                            agent_package_id: string;
+                            /** @description The agent's display name. */
+                            name: string;
+                            /**
+                             * Format: date-time
+                             * @description When the version judged was published; null for an agent never published, judged on its draft.
+                             */
+                            version_created_at: string | null;
+                            tools: string[];
+                        }[];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    getOrgIntegrationUsage: {
+        parameters: {
+            query: {
+                /** @description Start of the period, inclusive (`createdAt` of the calls; ISO 8601 with an offset). */
+                start_date: string;
+                /** @description End of the period, inclusive, at most 366 days after `start_date`; now when omitted. */
+                end_date?: string;
+                /**
+                 * @description The time zone the days are cut in: an IANA `Area/Location` name or `UTC`. An offset (`+02:00`), an abbreviation (`CET`) or a name the database does not know is a 400.
+                 * @example Europe/Paris
+                 */
+                timezone: string;
+                /** @description Only the calls made with this connection. */
+                connection_id?: string;
+                /** @description Only the calls of this tool. */
+                tool_name?: string;
+                /** @description Only the calls the runs of this agent (`@scope/name`) made. Matches nothing in a space where the caller does not hold `runs:read-all`. A value that is not a package id is rejected with `400`; an empty value reads as absent. */
+                agent_package_id?: string;
+                /** @description Only the calls that came from this kind of caller (the rows' `origin`). */
+                origin?: "agent" | "inline_run" | "deleted_agent" | "chat" | "api";
+                /** @description Only the failed calls (the rows' `failed`). */
+                failed?: "true";
+                /** @description Narrow the calls to those of these spaces, comma-separated on the wire (`spaceId=spc_a,spc_b`). It only narrows, never widens: a space the caller does not reach matches nothing, so when none is reached the answer holds no call. A value that is not a space id, or more than 100 ids, is rejected with `400`. Omit (or send an empty value) for every reached space. */
+                spaceId?: string[];
+                /** @description Only the calls this principal made. */
+                actor_id?: string;
+                /** @description Only the calls that declared this run. */
+                runId?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Organization ID. */
+                orgId: components["parameters"]["OrgIdPath"];
+                /** @description Package scope (e.g. @myorg) */
+                scope: components["parameters"]["PackageScope"];
+                /** @description Package name */
+                name: components["parameters"]["PackageName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The integration's usage over the period. */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "calls_recorded": true,
+                     *       "calls_recorded_since": "2026-09-23T03:11:09.114Z",
+                     *       "totals": {
+                     *         "calls": 42,
+                     *         "failed": 3,
+                     *         "median_duration_ms": 180,
+                     *         "p95_duration_ms": 940,
+                     *         "calling_agents": 1
+                     *       },
+                     *       "previous": {
+                     *         "calls": 30,
+                     *         "failed": 3
+                     *       },
+                     *       "days": [
+                     *         {
+                     *           "date": "2026-12-20",
+                     *           "calls": 0,
+                     *           "failed": 0
+                     *         },
+                     *         {
+                     *           "date": "2026-12-21",
+                     *           "calls": 42,
+                     *           "failed": 3
+                     *         }
+                     *       ],
+                     *       "callers": [
+                     *         {
+                     *           "spaceId": "spc_1a2b3c",
+                     *           "origin": "agent",
+                     *           "agent_package_id": "@acme/triage",
+                     *           "name": "Triage",
+                     *           "calls": 40,
+                     *           "failed": 3,
+                     *           "last_call_at": "2026-12-21T16:04:11.532Z"
+                     *         },
+                     *         {
+                     *           "spaceId": "spc_1a2b3c",
+                     *           "origin": "chat",
+                     *           "agent_package_id": null,
+                     *           "name": null,
+                     *           "calls": 2,
+                     *           "failed": 0,
+                     *           "last_call_at": "2026-12-21T09:12:40.010Z"
+                     *         }
+                     *       ],
+                     *       "callers_omitted": 0,
+                     *       "tools": [
+                     *         {
+                     *           "tool_name": "search_issues",
+                     *           "method": null,
+                     *           "host": null,
+                     *           "calls": 42,
+                     *           "failed": 3,
+                     *           "median_duration_ms": 180
+                     *         }
+                     *       ],
+                     *       "tools_omitted": 0
+                     *     }
+                     */
+                    "application/json": {
+                        /** @description Whether the platform records the calls of this integration. False for one whose tools run inside the platform (`@appstrate/platform`): every figure is then empty, whatever it was called. */
+                        calls_recorded: boolean;
+                        /**
+                         * Format: date-time
+                         * @description The oldest call kept for the spaces read, any integration; null when none is. The answer covers nothing before it.
+                         */
+                        calls_recorded_since: string | null;
+                        totals: {
+                            /** @description Plain HTTP calls and `tools/call` exchanges. */
+                            calls: number;
+                            /** @description How many of `calls` failed (the `failed` of the calls list). */
+                            failed: number;
+                            /** @description Null without a call. */
+                            median_duration_ms: number | null;
+                            /** @description The duration 95 % of the calls did not exceed; null without a call. */
+                            p95_duration_ms: number | null;
+                            /** @description How many distinct agents made a call. An agent that no longer declares the integration counts; a deleted one does not. */
+                            calling_agents: number;
+                        };
+                        /** @description The same period moved back by the smallest whole number of days that covers it, in `timezone` (7 days for a period from midnight six days ago to now), under the same filters: the same hours are compared. Null when it starts before `calls_recorded_since`. */
+                        previous: {
+                            /** @description Plain HTTP calls and `tools/call` exchanges. */
+                            calls: number;
+                            /** @description How many of `calls` failed (the `failed` of the calls list). */
+                            failed: number;
+                        } | null;
+                        /** @description Every calendar day of the period in `timezone`, in order, empty ones included. */
+                        days: {
+                            /** Format: date */
+                            date: string;
+                            /** @description Plain HTTP calls and `tools/call` exchanges. */
+                            calls: number;
+                            /** @description How many of `calls` failed (the `failed` of the calls list). */
+                            failed: number;
+                        }[];
+                        /** @description Who made the calls in each space, the most calls first. Each agent is one caller; so are all inline runs together, all runs of deleted agents, all conversations, and all API and MCP clients. The agents the caller may not be told about are one, unnamed. */
+                        callers: {
+                            spaceId: string;
+                            /** @description What the call came from: `agent`, a run of an agent; `inline_run`; `deleted_agent`, a run whose agent or whose own row no longer exists; `chat`, a conversation; `api`, an API or MCP client. */
+                            origin: "agent" | "inline_run" | "deleted_agent" | "chat" | "api";
+                            /** @description Set for the origin `agent` only. Null where the caller does not hold `runs:read-all` in the call's space, which is what shows who ran which agent there. */
+                            agent_package_id: string | null;
+                            /** @description The agent's name, as its last calling run carries it; null with its id. */
+                            name: string | null;
+                            /** @description Plain HTTP calls and `tools/call` exchanges. */
+                            calls: number;
+                            /** @description How many of `calls` failed (the `failed` of the calls list). */
+                            failed: number;
+                            /** Format: date-time */
+                            last_call_at: string;
+                        }[];
+                        /** @description How many callers the list leaves out: it holds the 100 most called. */
+                        callers_omitted: number;
+                        /** @description What was called, the most calls first: each tool by name, and the calls that name none (plain HTTP) by `method` and `host`. */
+                        tools: {
+                            tool_name: string | null;
+                            /** @description Null when `tool_name` is set. */
+                            method: string | null;
+                            /** @description Null when `tool_name` is set, or when the call names no host. */
+                            host: string | null;
+                            /** @description Plain HTTP calls and `tools/call` exchanges. */
+                            calls: number;
+                            /** @description How many of `calls` failed (the `failed` of the calls list). */
+                            failed: number;
+                            median_duration_ms: number;
+                        }[];
+                        /** @description How many tools the list leaves out: it holds the 100 most called. */
+                        tools_omitted: number;
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
     cancelInvitation: {
         parameters: {
             query?: never;
@@ -29006,7 +29870,7 @@ export interface operations {
                 chat_session_id?: string;
                 /** @description Narrow the list to the runs of team spaces (`team`) or of personal spaces (`personal`) among the spaces the caller reaches. It only narrows, never widens: when no reached space matches, the page is empty (`total: 0`). Omit (or send an empty value) for every reached space. Any value outside the enum is rejected with `400`. */
                 space_kind?: "team" | "personal";
-                /** @description Narrow the list to the runs of these spaces, comma-separated on the wire (`spaceId=spc_a,spc_b`). It only narrows, never widens: a space the caller does not reach matches nothing, so when none is reached the page is empty (`total: 0`). Composes with `space_kind`. A value that is not a space id, or more than 100 ids, is rejected with `400`. Omit (or send an empty value) for every reached space. */
+                /** @description Narrow the runs to those of these spaces, comma-separated on the wire (`spaceId=spc_a,spc_b`). It only narrows, never widens: a space the caller does not reach matches nothing, so when none is reached the page is empty (`total: 0`). Composes with `space_kind`. A value that is not a space id, or more than 100 ids, is rejected with `400`. Omit (or send an empty value) for every reached space. */
                 spaceId?: string[];
                 /** @description Return only the runs of this agent (`@scope/name`). A package the caller cannot read yields an empty page, not a refusal. A value that is not a package id is rejected with `400`; an empty value reads as absent. */
                 packageId?: string;
@@ -32495,7 +33359,7 @@ export interface operations {
                 chat_session_id?: string;
                 /** @description Narrow the list to the runs of team spaces (`team`) or of personal spaces (`personal`) among the spaces the caller reaches. It only narrows, never widens: when no reached space matches, the page is empty (`total: 0`). Omit (or send an empty value) for every reached space. Any value outside the enum is rejected with `400`. */
                 space_kind?: "team" | "personal";
-                /** @description Narrow the list to the runs of these spaces, comma-separated on the wire (`spaceId=spc_a,spc_b`). It only narrows, never widens: a space the caller does not reach matches nothing, so when none is reached the page is empty (`total: 0`). Composes with `space_kind`. A value that is not a space id, or more than 100 ids, is rejected with `400`. Omit (or send an empty value) for every reached space. */
+                /** @description Narrow the runs to those of these spaces, comma-separated on the wire (`spaceId=spc_a,spc_b`). It only narrows, never widens: a space the caller does not reach matches nothing, so when none is reached the page is empty (`total: 0`). Composes with `space_kind`. A value that is not a space id, or more than 100 ids, is rejected with `400`. Omit (or send an empty value) for every reached space. */
                 spaceId?: string[];
                 /** @description Return only the runs of this agent (`@scope/name`). A package the caller cannot read yields an empty page, not a refusal. A value that is not a package id is rejected with `400`; an empty value reads as absent. */
                 packageId?: string;
@@ -33795,6 +34659,8 @@ export interface operations {
             query?: {
                 /** @description Return only the entries after this entry id. Anything but a non-negative integer is a 400. */
                 after?: string;
+                /** @description Return only the entries holding this tool call: the assistant message with its `tool_call` part and the tool message with its `tool_call_response`, each whole. An id the run does not hold gives an empty list. */
+                tool_call_id?: string;
                 /** @description Maximum number of entries to return. Defaults to 200. */
                 limit?: number;
             };
@@ -36356,9 +37222,16 @@ export interface operations {
                         method: string;
                         /** @description The target's host as the caller wrote it, before any credential substitution: a `{{field}}` placeholder stays as written. Stored truncated to 255 characters. `null` for a `tools/call` of a local MCP server with no MITM listener (env- or files-delivery, or no credential), whose upstream requests the sidecar does not see. */
                         host: string | null;
-                        /** @description The upstream's HTTP status (any three digits: some upstreams answer outside 1xx-5xx), or the failure code of a call that was sent and got no response: `unauthorized_target`, `blocked_target`, `upstream_unresolvable`, `upstream_unreachable`, `upstream_timeout`. */
+                        /** @description The upstream's HTTP status (any three digits: some upstreams answer outside 1xx-5xx), or the failure code of a call that was sent and got no response: `unauthorized_target`, `blocked_target`, `upstream_unresolvable`, `upstream_unreachable`, `upstream_timeout`. `cancelled`: the caller stopped the call. */
                         outcome: string;
                         duration_ms: number;
+                        /** @description Set on a local MCP server's `tools/call`, the one MCP exchange a sidecar journals. */
+                        tool?: {
+                            /** @description The tool as its server names it, without a NUL character; absent when the name is out of bounds. */
+                            name?: string;
+                            /** @description Whether the server answered with an `isError` result or a JSON-RPC error; absent when it gave no answer. */
+                            error?: boolean;
+                        };
                         /** @description Set on a 2xx answered with the injected credential when it ends a rejection streak the sidecar knows of: the `credential_revision` of that credential. Only with a non-null `connection_id` and a 2xx `outcome`. */
                         credential_revision?: string;
                         /** @description Set on a `403` answered through a connection whose `WWW-Authenticate` challenge is `insufficient_scope` and names scopes: the valid scope tokens it named. The platform records them as the connection's step-up demand (`requested_scopes`, minus what it holds) when it is an OAuth2 connection the run's actor still reaches, and stamps the run's `metadata.scope_requests[]` with the connection's whole standing demand. Only with a non-null `connection_id` and a `403` `outcome`. */

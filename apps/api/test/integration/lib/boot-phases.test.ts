@@ -21,6 +21,7 @@ import { shutdownInlineCompactionWorker } from "../../../src/services/inline-com
 import { stopRunWatchdog } from "../../../src/services/run-watchdog.ts";
 import { stopRuntimeImageWarmer } from "../../../src/services/orchestrator/runtime-image-warmer.ts";
 import { stopSandboxReconciler } from "../../../src/services/orchestrator/sandbox-reconciler.ts";
+import { shutdownConnectionCallsRetentionWorker } from "../../../src/services/connection-calls-retention.ts";
 import { shutdownPersonalSpaceSweeperWorker } from "../../../src/services/personal-space-sweeper.ts";
 import { shutdownPairingCleanupWorker } from "../../../src/services/model-providers/pairing-cleanup-worker.ts";
 import { stopUploadGc } from "../../../src/services/uploads.ts";
@@ -47,6 +48,7 @@ describe("boot phases after the port is bound", () => {
       shutdownScheduleWorker(),
       shutdownInlineCompactionWorker(),
       stopRunWatchdog(),
+      shutdownConnectionCallsRetentionWorker(),
       shutdownPersonalSpaceSweeperWorker(),
       shutdownPairingCleanupWorker(),
     ]);

@@ -318,9 +318,14 @@ export function offeredRemoteToolNames(
 /** A failed operation, with the HTTP status of the last exchange its server answered. */
 type OperationFailure = (err: unknown, receivedStatus: number | undefined) => unknown;
 
-/** An MCP client over `operation`'s exchanges. */
-export function openMcpClient(url: string, operation: McpOperation): Promise<AppstrateMcpClient> {
-  return createMcpHttpClient(url, { fetch: operation.fetch, signal: operation.signal });
+/** An MCP client over `operation`'s exchanges, each tool call journaled as its caller gets it. */
+export async function openMcpClient(
+  url: string,
+  operation: McpOperation,
+): Promise<AppstrateMcpClient> {
+  return operation.journaled(
+    await createMcpHttpClient(url, { fetch: operation.fetch, signal: operation.signal }),
+  );
 }
 
 /**

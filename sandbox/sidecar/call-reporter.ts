@@ -13,6 +13,7 @@
 import {
   CALL_JOURNAL_DRAIN_DEADLINE_MS,
   INTEGRATION_CALLS_MAX_PER_BATCH,
+  observedToolNameSchema,
   type IntegrationCallRecord,
 } from "@appstrate/core/sidecar-types";
 import { requiredScopesFromChallenge } from "@appstrate/core/www-authenticate";
@@ -183,6 +184,8 @@ export interface DispatchedCall {
   credential: { revision: string | undefined } | null;
   /** The response's `WWW-Authenticate` header, when it answered with one. */
   challenge?: string | null;
+  /** The tool of a local MCP server's `tools/call`; `error` is `null` when it gave no answer. */
+  tool?: { name: string; error: boolean | null };
 }
 
 export type CallJournal = (call: DispatchedCall) => void;
@@ -215,6 +218,11 @@ export function connectionCallJournal(
       call.credential && binding.connectionId && status === 403
         ? requiredScopesFromChallenge(status, call.challenge ?? null)
         : undefined;
+    // One record out of bounds refuses its whole batch: such a name is left out, the call kept.
+    const tool = call.tool && {
+      name: observedToolNameSchema.safeParse(call.tool.name).data,
+      error: call.tool.error ?? undefined,
+    };
     reporter.report(
       {
         call_id: Bun.randomUUIDv7(),
@@ -225,6 +233,7 @@ export function connectionCallJournal(
         host: call.host,
         outcome: call.outcome,
         duration_ms: Math.max(0, Math.round(call.durationMs)),
+        tool,
         ...(revision !== undefined ? { credential_revision: revision } : {}),
         ...(requiredScopes ? { required_scopes: requiredScopes } : {}),
       },

@@ -2,9 +2,9 @@
 
 /**
  * The reads spanning the spaces of one organization — runs, schedules, files,
- * the package indexes, an agent's memory and the caller's notifications, and
- * one run, schedule, file or notification found in whichever space holds it:
- * read-only. Each is its single-space twin with one grant per space it admits.
+ * the package indexes, an agent's memory, the integrations' calls and the
+ * caller's notifications, and one run, schedule, file or notification found in
+ * whichever space holds it: read-only. Each is its single-space twin with one grant per space it admits.
  */
 
 import { Hono, type Context } from "hono";
@@ -20,7 +20,8 @@ import { requireOrgPathMembership } from "../middleware/org-path-context.ts";
 import { rateLimit } from "../middleware/rate-limit.ts";
 import { requireAnyCeiling } from "../middleware/require-permission.ts";
 import { reachAcrossSpaces, readableSpacesAcross } from "../lib/reachable-spaces.ts";
-import type { Permission, SpaceGrant } from "../lib/permissions.ts";
+import { readsAgentContent, type Permission, type SpaceGrant } from "../lib/permissions.ts";
+import { notFound } from "../lib/errors.ts";
 import { parseEmptyQuery } from "../lib/list-query.ts";
 import { fileAccessWithGrants } from "../lib/file-access.ts";
 import type { SpacesScope } from "../lib/scope.ts";
@@ -32,6 +33,11 @@ import { packagePlacementsInSpaces } from "../services/space-packages.ts";
 import { agentNotFound } from "../middleware/guards.ts";
 import { SCOPED_PACKAGE_ROUTE } from "./scoped-package-route.ts";
 import { respondPackageIndex } from "./packages.ts";
+import {
+  respondConnectionUsage,
+  respondSpaceConnectionCalls,
+  respondUnusedAccess,
+} from "./connection-calls-handler.ts";
 import {
   NOTIFICATION_FEED_CEILING,
   respondNotification,
@@ -99,6 +105,29 @@ const withEmptyQuery =
     return list(c, orgId, grants);
   };
 
+/**
+ * The handlers of one integration's figures across spaces. They count every space of the reach,
+ * the ones that no longer place the integration included, as the calls list does; a 404 when none
+ * of them places it.
+ */
+function readIntegrationAcrossSpaces(
+  respond: typeof respondConnectionUsage,
+  admits: (grant: SpaceGrant) => boolean = () => true,
+) {
+  return readAcrossSpaces(["integrations:configure"], async (c, orgId, reached) => {
+    const packageId = `${c.req.param("scope")}/${c.req.param("name")}`;
+    const grants = reached.filter(admits);
+    const placements = await packagePlacementsInSpaces(
+      orgId,
+      packageId,
+      grants.map((g) => g.spaceId),
+      "integration",
+    );
+    if (!placements.length) throw notFound(`Integration '${packageId}' not found`);
+    return respond(c, orgId, grants, packageId);
+  });
+}
+
 export function createCrossSpaceReadsRouter() {
   const router = new Hono<AppEnv>();
 
@@ -138,6 +167,23 @@ export function createCrossSpaceReadsRouter() {
         grants.filter((g) => ids.has(g.spaceId)),
       );
     }),
+  );
+
+  // Rate-limited as their single-space twins.
+  router.get(
+    "/:orgId/integrations/calls",
+    rateLimit(60),
+    ...readAcrossSpaces(["integrations:configure"], respondSpaceConnectionCalls),
+  );
+  router.get(
+    `/:orgId/integrations/${SCOPED_PACKAGE_ROUTE}/usage`,
+    rateLimit(60),
+    ...readIntegrationAcrossSpaces(respondConnectionUsage),
+  );
+  router.get(
+    `/:orgId/integrations/${SCOPED_PACKAGE_ROUTE}/unused-access`,
+    rateLimit(60),
+    ...readIntegrationAcrossSpaces(respondUnusedAccess, (g) => readsAgentContent(g.permissions)),
   );
 
   router.get("/:orgId/notifications", ...readOwnAcrossSpaces(respondNotificationList));

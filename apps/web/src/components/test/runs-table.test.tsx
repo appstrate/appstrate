@@ -14,10 +14,13 @@ import agentsFr from "../../locales/fr/agents.json";
 import { RunsTable } from "../runs-table.tsx";
 import { useRunColumns } from "../run-columns.tsx";
 import i18n, { i18nReady } from "../../i18n.ts";
+import { installSpaStorage } from "../../test/fake-storage.ts";
 import { render } from "../../test/render.tsx";
 import { makeRun, STARTED_AT } from "../../test/run-fixture.ts";
+import { memberSpaceClient, renderInSpace, testSpace } from "../../test/space-context.ts";
 import { formatDateField } from "../../lib/format-date.ts";
 
+installSpaStorage();
 await i18nReady;
 await i18n.changeLanguage("fr");
 
@@ -42,9 +45,11 @@ function Harness({
   return <RunsTable runs={runs} columns={columns} agentName={agentName} empty={null} {...props} />;
 }
 
-function table(runs = [makeRun()], props = {}) {
-  return render(<Harness runs={runs} {...props} />, {
-    initialEntries: ["/o/acme/s/spc_a/runs"],
+function table(runs = [makeRun()], props = {}, grants = ["agents:read", "runs:read"]) {
+  return renderInSpace(<Harness runs={runs} {...props} />, {
+    spanning: false,
+    queryClient: memberSpaceClient([testSpace("spc_a", grants)]),
+    rest: "runs",
   });
 }
 
@@ -119,6 +124,10 @@ describe("the row's link", () => {
     const status = html.match(/<td[^>]*data-column="status"[^>]*>[\s\S]*?<\/td>/)?.[0] ?? "";
     expect(status).not.toContain('aria-label="Run #42');
   });
+});
+
+it("stays static where the run's page does not open for the reader", () => {
+  expect(table([makeRun()], {}, [])).not.toContain("<a ");
 });
 
 describe("inside one agent", () => {

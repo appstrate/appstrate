@@ -277,6 +277,23 @@ For headless use, connect accounts to an [end-user](/features/end-users); the fa
 
 Every layer yields connections the actor can still reach. A pinned or default connection that was deleted or unshared fails the run (`pinned_connection_unavailable`) instead of silently falling back to another account.
 
+## See how an integration is used
+
+<Callout type="info" title="Preview">
+  The Usage tab is not yet in the latest release.
+</Callout>
+
+The **Usage** tab of an integration's page adds up the calls recorded for it over the last 7, 30 or 90 days, for whoever holds `integrations:configure` in the space:
+
+- the number of calls and the failure rate, each beside the same days of the preceding period, the number of agents that called it, and the duration (median, and the one 95 % of the calls stay under);
+- the calls per day, succeeded and failed, in your time zone;
+- who calls (agents, deleted ones included, inline runs, chat conversations, API and MCP clients) and which tools, or which hosts for plain HTTP calls;
+- the active agents and the allowed tools with no recorded call, with the date of the agent's version: one published yesterday has had no time to call. A call counts in the space it is made from: a member running a team's agent from their personal space is counted there, so no recorded call in a space does not mean that nobody uses the access. This part also needs `agents:read`.
+
+Pick the number of calls, the failure rate, a day, a caller or a tool to open the **Calls** view on the calls it counts, newest first: the date, the caller, the tool, the result, the duration and the connection. A call its caller stopped, such as a cancelled run's, reads as interrupted and is not a failure. A click on a row opens the detail of the call on the right: its result, caller, connection, duration and request, then, when an agent's action in a run is known to have made it, the arguments and the response of that action, with a link to it in the run's Journal. For a call made any other way, or one a sandboxed integration made itself, the detail stops at the call, with a link to its run when it has one. A chat conversation is named, not linked, since it is private to its author. Filter by day, result, tool and caller (and by space under **All spaces**); the page's address keeps the filters, so you can share it.
+
+Under **All spaces**, the tab adds up every space where you hold `integrations:configure`. Calls are kept 90 days, unless the instance sets another length (`CONNECTION_CALLS_RETENTION_DAYS`). The same data comes from `GET /api/integrations/{packageId}/usage`, `GET /api/integrations/{packageId}/unused-access` and `GET /api/integrations/calls`, and for every space at once from their twins under `/api/orgs/{orgId}/integrations/`.
+
 ## Where to go next
 
 <Cards>

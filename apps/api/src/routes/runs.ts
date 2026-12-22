@@ -582,8 +582,10 @@ export function createRunsRouter() {
     assertRunVisible(c, exec);
 
     const withheld = await runTranscriptWithheld(scope, runId, callerPermissions(c));
+    // Empty reads as absent, as `after` does.
+    const toolCallId = c.req.query("tool_call_id") || undefined;
     return respondTranscriptPage(c, getPublicAppOrigin(), (page) =>
-      listTranscriptEntries({ orgId: scope.orgId }, { runId }, page, withheld),
+      listTranscriptEntries({ orgId: scope.orgId }, { runId }, { ...page, toolCallId }, withheld),
     );
   });
 
