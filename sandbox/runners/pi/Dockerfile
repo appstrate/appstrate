@@ -9,8 +9,10 @@
 # never runs the agent loop.
 #
 # The entrypoint is `bun --no-install`: Bun installs nothing at run time,
-# every import resolves against the archive and against `/node_modules` here (Bun walks up from the importing file, so a server under
-# `/bundle` finds `/node_modules`).
+# every import resolves against the archive, then against the SDK's `/opt/pi/node_modules`. Bun walks
+# up from the real path of the importing file, so `/bundle`, where the sidecar copies the server, is
+# a link to `/opt/pi/bundle`. The SDK is not at `/node_modules`, which would serve too: npm walks up
+# from the workspace the same way, and `npm install` there would take `/` for its project.
 #
 # Spawned by the sidecar (`sandbox/sidecar/integration-runtime-adapter-docker.ts`)
 # like every runner: `docker create`, `docker cp` of the bundle into `/bundle`,
@@ -76,15 +78,16 @@ RUN /tmp/agent-tools.sh 1001 && \
     rm /tmp/agent-tools.sh && \
     addgroup -g 1001 runner && \
     adduser -D -u 1001 -G runner -s /bin/bash runner && \
-    mkdir -p /bundle /workspace && \
-    chown runner:runner /bundle /workspace
+    mkdir -p /opt/pi/bundle /workspace && \
+    chown runner:runner /opt/pi/bundle /workspace && \
+    ln -s /opt/pi/bundle /bundle
 
 # The venv first on `PATH`, so `python3` and `pip` resolve to it in every process the runner
 # spawns; `VIRTUAL_ENV` is the signal pip, poetry and uv read to know they are inside one.
 ENV VIRTUAL_ENV=/opt/agent-venv \
     PATH="/opt/agent-venv/bin:${PATH}"
 
-COPY --from=sdk /opt/pi/node_modules /node_modules
+COPY --from=sdk /opt/pi/node_modules /opt/pi/node_modules
 
 USER runner:runner
 WORKDIR /bundle

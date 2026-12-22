@@ -375,6 +375,32 @@ describe.skipIf(!RUN)("@appstrate/sandbox through the sidecar container (docker)
     expect(out).toContain("venv=/opt/agent-venv pip=/opt/agent-venv/bin/pip");
   });
 
+  it("carries Node.js and npm: `node` is not Bun, npm's project is the workspace, and npm goes through the forward proxy", async () => {
+    const out = await bash(
+      [
+        "node -p process.versions.bun",
+        "npm --version",
+        "npx --version",
+        // A `node_modules` in a parent of the workspace would be npm's project instead.
+        "npm prefix",
+        // The proxy refuses a private address: its 403 shows npm asked it.
+        "npm view left-pad --registry http://10.0.0.1/ 2>&1 | grep -o -m1 E403",
+      ].join(" && "),
+    );
+    expect(out.trim().split("\n")).toEqual([
+      "undefined",
+      expect.stringMatching(/^\d+\./),
+      expect.stringMatching(/^\d+\./),
+      "/workspace",
+      "E403",
+    ]);
+  });
+
+  it("opens a process substitution and the standard streams by their /dev paths", async () => {
+    const out = await bash("cat <(echo in) && echo out > >(cat) && echo piped | cat /dev/stdin");
+    expect(out.trim().split("\n").sort()).toEqual(["in", "out", "piped"]);
+  });
+
   it("carries the GNU tools and jq: the options busybox refuses are accepted", async () => {
     const out = await bash(
       [
