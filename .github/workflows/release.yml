@@ -77,17 +77,13 @@ jobs:
     needs: verify-version
     runs-on: ubuntu-latest
     # 90, not 30. These are multi-arch builds (`linux/amd64,linux/arm64`) whose
-    # `linux/arm64` half runs under QEMU emulation on an amd64 runner, and the
-    # only thing that normally keeps them short is the `type=gha` layer cache.
-    # That cache is a single repo-wide 10 GB LRU shared with every other
-    # workflow, so an ordinary run of Test/Firecracker/preview between two
-    # releases can evict it. A warm build of the `appstrate` image takes ~7-9
-    # min (beta.41: 6m44, beta.42: 8m41); the cold build that follows an
-    # eviction emulates the whole web bundle on arm64 and blew past 30 min,
-    # which cancelled v1.0.0-beta.43 mid-flight and burnt the tag (release.yml
-    # has no `workflow_dispatch`, so a cancelled release costs a version bump).
-    # The ceiling exists to catch a genuinely hung build, not to bound a cold
-    # cache — keep it well above the cold-build cost.
+    # `linux/arm64` half runs under QEMU emulation on an amd64 runner, always
+    # from cold: no `type=gha` layer cache, which a tag writes under its own ref,
+    # where no later release reads it. The `appstrate` image spent 178 s of its
+    # 487 s writing one (beta.77, whose arm64 steps were already all cold). A
+    # ceiling of 30 min once cancelled v1.0.0-beta.43 mid-flight and burnt the
+    # tag (release.yml has no `workflow_dispatch`, so a cancelled release costs a
+    # version bump): this one exists to catch a genuinely hung build.
     timeout-minutes: 90
     strategy:
       matrix:
@@ -219,8 +215,6 @@ jobs:
             GIT_SHA=${{ github.sha }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
 
   # ─── CLI single-binary builds (per-target, native runners) ────────────────
   #

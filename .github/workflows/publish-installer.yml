@@ -87,8 +87,7 @@ jobs:
         # job timeouts, is verify-version (10) -> build-and-push or
         # firecracker-artifacts (90 each, and `release` waits for both) ->
         # release (5) = 105 min. Observed runs took 13-21 min (beta.59-66),
-        # but a cold multi-arch image build (the GHA cache is shared with
-        # preview.yml on every push to main) is exactly what those 90-minute
+        # but a slow multi-arch image build is exactly what those 90-minute
         # ceilings exist for; giving up before release.yml itself would mean
         # a hand-dispatched re-publish on the slowest releases.
         if: github.event_name == 'push'
