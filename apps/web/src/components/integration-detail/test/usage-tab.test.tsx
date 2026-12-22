@@ -33,6 +33,7 @@ const ID = "@acme/crm";
 const READS = ["integrations:read", "integrations:configure", "agents:read"];
 
 const USAGE: IntegrationUsage = {
+  calls_recorded: true,
   totals: { calls: 1200, failed: 30, median_duration_ms: 180, active_agents: 4 },
   previous: { calls: 1000, failed: 0, median_duration_ms: 200, active_agents: 1 },
   days: [
@@ -91,10 +92,12 @@ const NO_CALL: IntegrationUsage = {
 };
 
 const ACCESS: UnusedAccess = {
+  calls_recorded: true,
   retention_days: 90,
   calls_recorded_since: "2026-09-23T10:00:00.000Z",
   tools_recorded_since: "2026-12-10T10:00:00.000Z",
   declaring_agents: 3,
+  unattributed_calls: 0,
   agents_without_call: [{ spaceId: "spc_a", agent_package_id: "@acme/digest", name: "Digest" }],
   agents_with_unused_tools: [
     { spaceId: "spc_a", agent_package_id: "@acme/triage", name: "Triage", tools: ["delete_deal"] },
@@ -111,6 +114,7 @@ interface Case {
   active?: boolean;
   placedIn?: string[];
   usageError?: Error;
+  view?: "summary" | "calls";
 }
 
 function renderTab({
@@ -122,6 +126,7 @@ function renderTab({
   active = true,
   placedIn = ["spc_a", "spc_b"],
   usageError,
+  view = "summary",
 }: Case) {
   const qc = memberSpaceClient([testSpace("spc_a", grants[0]), testSpace("spc_b", grants[1])]);
   const range = usageRange(period, NOW.getTime(), readerTimeZone());
@@ -166,7 +171,7 @@ function renderTab({
       spanning,
       queryClient: qc,
       rest: `integrations/${ID}`,
-      search: `${period === "30d" ? "" : `?period=${period}`}#usage`,
+      search: `${view === "calls" ? "?view=calls" : period === "30d" ? "" : `?period=${period}`}#usage`,
     },
   );
   const reads = qc
@@ -350,6 +355,22 @@ describe("the access without a call", () => {
     ).not.toContain("Accès sans appel");
   });
 
+  it("counts beside the lists the calls whose agent is no longer known", () => {
+    const read = (unattributed_calls: number, access: Partial<UnusedAccess> = {}) =>
+      plain(renderTab({ usage: USAGE, access: { ...ACCESS, unattributed_calls, ...access } }).html);
+    expect(read(1200)).toContain(
+      "1 200 appels viennent d’exécutions supprimées : leur agent n’est plus connu.",
+    );
+    expect(read(1)).toContain(
+      "1 appel vient d’une exécution supprimée : son agent n’est plus connu.",
+    );
+    expect(read(0)).not.toContain("supprimée");
+    // With no list it weakens nothing.
+    expect(read(12, { agents_without_call: [], agents_with_unused_tools: [] })).not.toContain(
+      "supprimée",
+    );
+  });
+
   it("folds a long list", () => {
     const agents = Array.from({ length: 8 }, (_, i) => ({
       spaceId: "spc_a",
@@ -375,9 +396,9 @@ describe("the period", () => {
   it("says since when, where recording began inside it or less is kept", () => {
     const recent = { ...ACCESS, calls_recorded_since: "2026-12-02T10:00:00.000Z" };
     expect(renderTab({ usage: USAGE, access: recent }).html).toContain(
-      "Les appels sont enregistrés depuis le 02/12/2026.",
+      "L’historique des appels commence le 02/12/2026.",
     );
-    expect(renderTab({ usage: USAGE, access: ACCESS }).html).not.toContain("sont enregistrés");
+    expect(renderTab({ usage: USAGE, access: ACCESS }).html).not.toContain("commence le");
     expect(
       renderTab({ usage: USAGE, period: "90d", access: { ...recent, retention_days: 30 } }).html,
     ).toContain("Les appels sont conservés 30 jours : ceux comptés ici partent du 02/12/2026.");
@@ -388,12 +409,26 @@ describe("the states", () => {
   it("draws one empty state in place of the chart and the tables, the period kept", () => {
     const { html } = renderTab({ usage: NO_CALL, access: ACCESS });
     expect(html).toContain("Aucun appel enregistré du 22 nov. au 21 déc.");
-    expect(html).toContain("Les appels sont enregistrés depuis le 23/09/2026.");
+    expect(html).toContain("L’historique des appels commence le 23/09/2026.");
     expect(html).toContain('aria-label="Période"');
     expect(html).not.toContain("Appels par jour");
     expect(html).not.toContain("Qui appelle");
     // Not known is a dash, never 0: the failure rate and the duration.
     expect(html.split("—").length - 1).toBe(2);
+  });
+
+  it("says the calls are not recorded, in either view, in place of zeros", () => {
+    const usage = { ...NO_CALL, calls_recorded: false };
+    const access = { ...ACCESS, calls_recorded: false };
+    for (const view of ["summary", "calls"] as const) {
+      const { html } = renderTab({ usage, access, view });
+      expect(html).toContain("Les appels de cette intégration ne sont pas enregistrés");
+      expect(html).not.toContain('aria-label="Période"');
+      expect(html).not.toContain("Aucun appel");
+      expect(html).not.toContain("Accès sans appel");
+      expect(html).not.toContain("<dl");
+      expect(html).not.toContain("<table");
+    }
   });
 
   it("draws the failure, the period kept", () => {

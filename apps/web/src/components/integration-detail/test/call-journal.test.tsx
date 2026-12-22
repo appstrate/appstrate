@@ -61,6 +61,7 @@ const CALL: IntegrationCall = {
 };
 
 const usageOf = (calls: number, failed = 0): IntegrationUsage => ({
+  calls_recorded: true,
   totals: { calls, failed, median_duration_ms: 180, active_agents: 1 },
   previous: null,
   days: [

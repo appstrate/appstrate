@@ -16273,14 +16273,15 @@ export interface operations {
                             method: string;
                             /** @description The target's host as the caller wrote it, before substitution: a `{{field}}` placeholder is kept as written, never its value. `<templated>` or `<unparseable>` when the target names no readable host. Null for a `tools/call` of a local MCP server a run's sidecar answered without seeing its upstream requests (an env- or files-delivery integration, or one with no credential). */
                             host: string | null;
-                            /** @description The upstream's HTTP status (`200`, `404`, …), or the proxy's own problem code when the proxy answered itself (`unauthorized_target`, `upstream_timeout`, …). It is the exchange's: a tool that failed answers `200`, and `tool_error` says so. */
+                            /** @description The upstream's HTTP status (`200`, `404`, …), or the proxy's own problem code when the proxy answered itself (`unauthorized_target`, `upstream_timeout`, …). For a `tools/call` it is the outcome its caller got: a tool that failed answers `200` and `tool_error` says so, and a `200` whose answer never came is the code of what stopped it (`upstream_timeout`, `upstream_unreachable`, `upstream_response_too_large`, `bad_gateway`). */
                             outcome: string;
+                            /** @description How long the call took. For a `tools/call`, the whole call, whatever the client sent again. */
                             duration_ms: number;
                             /** @description The JSON-RPC method of an MCP exchange (`tools/call`, `tools/list`, `initialize`, …). Null for a plain HTTP call, and on calls recorded before the method was journaled. */
                             mcp_method: string | null;
                             /** @description The tool a `tools/call` named, as its server names it. Null on any other call, and when the name is out of bounds. */
                             tool_name: string | null;
-                            /** @description Whether the tool of a `tools/call` failed: true when its server answered with an `isError` result or a JSON-RPC error, false for a clean result. Null on any other call, when no answer was read (`outcome` says why), and on an exchange the client sent again, whose later row carries the answer. */
+                            /** @description Whether the tool of a `tools/call` failed: true when its server answered with an `isError` result or a JSON-RPC error, false for a clean result. Null on any other call, and when no answer was read (`outcome` says why). */
                             tool_error: boolean | null;
                             /** @description The `Request-Id` of the platform request that made the call; null for a call reported by a run's sidecar. */
                             request_id: string | null;
@@ -19556,10 +19557,12 @@ export interface operations {
                 content: {
                     /**
                      * @example {
+                     *       "calls_recorded": true,
                      *       "retention_days": 90,
                      *       "calls_recorded_since": "2026-09-23T03:11:09.114Z",
                      *       "tools_recorded_since": "2026-12-10T08:00:12.900Z",
                      *       "declaring_agents": 3,
+                     *       "unattributed_calls": 0,
                      *       "agents_without_call": [
                      *         {
                      *           "spaceId": "spc_1a2b3c",
@@ -19580,20 +19583,24 @@ export interface operations {
                      *     }
                      */
                     "application/json": {
+                        /** @description Whether the platform records the calls of this integration. False for one whose tools run inside the platform (`@appstrate/platform`): both lists are then empty, and no agent is judged. */
+                        calls_recorded: boolean;
                         /** @description How long a call is kept: the answer looks no further back. */
                         retention_days: number;
                         /**
                          * Format: date-time
-                         * @description The oldest call kept for the spaces read, any integration; null when none is. Later than `retention_days` ago, the history is shorter than the window.
+                         * @description The oldest call kept for the spaces read, any integration; null when none is. Later than `retention_days` ago, either recording began then or these spaces made no call before.
                          */
                         calls_recorded_since: string | null;
                         /**
                          * Format: date-time
-                         * @description Since when the calls of this integration carry their tool: `agents_with_unused_tools` claims nothing about earlier ones. Null when none does, and then no tool is listed.
+                         * @description Since when the MCP exchanges of this integration are recorded with their method, and its tool calls with their tool; null when none is.
                          */
                         tools_recorded_since: string | null;
                         /** @description The distinct agents active in the spaces read that declare the integration, those a personal space only gets from its owner's teams left out. */
                         declaring_agents: number;
+                        /** @description The calls kept whose run was deleted, so whose agent is no longer known: an agent listed below may have made them. */
+                        unattributed_calls: number;
                         /** @description Of those, by space, the ones with no recorded call to the integration. */
                         agents_without_call: {
                             spaceId: string;
@@ -19601,7 +19608,7 @@ export interface operations {
                             /** @description The agent's display name. */
                             name: string;
                         }[];
-                        /** @description The ones that did call it, with the tools they select by name and never called. An agent that takes all the tools (`*`) or names none is not listed, nor are `api_call` and `api_upload`, whose calls are recorded as plain HTTP. */
+                        /** @description The ones that did call it, with the tools they select by name and never called. Only an agent whose recorded calls in the space all carry their tool is judged: not one with a call from before tools were recorded, or recorded as plain HTTP (`api_call`, `api_upload`, the requests of a local server the platform injects a credential into). An agent that takes all the tools (`*`) or names none is not listed, nor are `api_call` and `api_upload`. */
                         agents_with_unused_tools: {
                             spaceId: string;
                             agent_package_id: string;
@@ -19627,7 +19634,7 @@ export interface operations {
                 /** @description End of the period, inclusive, at most 366 days after `start_date`. */
                 end_date: string;
                 /**
-                 * @description The time zone the days are cut in: an IANA `Area/Location` name or `UTC`. An offset (`+02:00`) or an abbreviation (`CET`) is a 400.
+                 * @description The time zone the days are cut in: an IANA `Area/Location` name or `UTC`. An offset (`+02:00`), an abbreviation (`CET`) or a name the database does not know is a 400.
                  * @example Europe/Paris
                  */
                 time_zone: string;
@@ -19672,6 +19679,7 @@ export interface operations {
                 content: {
                     /**
                      * @example {
+                     *       "calls_recorded": true,
                      *       "totals": {
                      *         "calls": 42,
                      *         "failed": 3,
@@ -19731,19 +19739,24 @@ export interface operations {
                      *     }
                      */
                     "application/json": {
+                        /** @description Whether the platform records the calls of this integration. False for one whose tools run inside the platform (`@appstrate/platform`): every figure is then empty, whatever it was called. */
+                        calls_recorded: boolean;
+                        /** @description The whole period. The part of it recorded before `mcp_method` and `tool_error` were journaled counts more calls and fewer failures than it had. */
                         totals: {
+                            /** @description Plain HTTP calls and `tools/call` exchanges. Those recorded before the method was journaled (`mcp_method` null) all count, listings and session openings included. */
                             calls: number;
-                            /** @description How many of `calls` failed. */
+                            /** @description How many of `calls` failed. A tool's own failure is unknown, and not counted, on a call recorded before `tool_error` was journaled. */
                             failed: number;
                             /** @description Null without a call. */
                             median_duration_ms: number | null;
                             /** @description How many distinct agents made a call. An agent that no longer declares the integration counts; a deleted one does not. */
                             active_agents: number;
                         };
-                        /** @description The totals of the period of equal length that ends at `start_date`, under the same filters. Null when it is not wholly inside the retention window (`CONNECTION_CALLS_RETENTION_DAYS`) and the recorded history of the spaces read. */
+                        /** @description The totals of the period of equal length that ends at `start_date`, under the same filters. Null when it is not wholly inside the retention window (`CONNECTION_CALLS_RETENTION_DAYS`) and the recorded history of the spaces read, or when it starts before the integration's first exchange recorded with its `mcp_method`: the two periods would not count the same things. An integration called over plain HTTP alone has none, and is compared. */
                         previous: {
+                            /** @description Plain HTTP calls and `tools/call` exchanges. Those recorded before the method was journaled (`mcp_method` null) all count, listings and session openings included. */
                             calls: number;
-                            /** @description How many of `calls` failed. */
+                            /** @description How many of `calls` failed. A tool's own failure is unknown, and not counted, on a call recorded before `tool_error` was journaled. */
                             failed: number;
                             /** @description Null without a call. */
                             median_duration_ms: number | null;
@@ -19754,8 +19767,9 @@ export interface operations {
                         days: {
                             /** Format: date */
                             date: string;
+                            /** @description Plain HTTP calls and `tools/call` exchanges. Those recorded before the method was journaled (`mcp_method` null) all count, listings and session openings included. */
                             calls: number;
-                            /** @description How many of `calls` failed. */
+                            /** @description How many of `calls` failed. A tool's own failure is unknown, and not counted, on a call recorded before `tool_error` was journaled. */
                             failed: number;
                         }[];
                         /** @description Who made the calls in each space, the most calls first. Each agent is one caller; so are all inline runs together, all runs of deleted agents, all conversations, and all API and MCP clients. The agents the caller may not be told about are one, unnamed. */
@@ -19767,8 +19781,9 @@ export interface operations {
                             agent_package_id: string | null;
                             /** @description The agent's name, as its last calling run carries it; null with its id. */
                             name: string | null;
+                            /** @description Plain HTTP calls and `tools/call` exchanges. Those recorded before the method was journaled (`mcp_method` null) all count, listings and session openings included. */
                             calls: number;
-                            /** @description How many of `calls` failed. */
+                            /** @description How many of `calls` failed. A tool's own failure is unknown, and not counted, on a call recorded before `tool_error` was journaled. */
                             failed: number;
                             /** Format: date-time */
                             last_call_at: string;
@@ -19782,8 +19797,9 @@ export interface operations {
                             method: string | null;
                             /** @description Null when `tool_name` is set, or when the call names no host. */
                             host: string | null;
+                            /** @description Plain HTTP calls and `tools/call` exchanges. Those recorded before the method was journaled (`mcp_method` null) all count, listings and session openings included. */
                             calls: number;
-                            /** @description How many of `calls` failed. */
+                            /** @description How many of `calls` failed. A tool's own failure is unknown, and not counted, on a call recorded before `tool_error` was journaled. */
                             failed: number;
                             median_duration_ms: number;
                         }[];
@@ -21408,14 +21424,15 @@ export interface operations {
                             method: string;
                             /** @description The target's host as the caller wrote it, before substitution: a `{{field}}` placeholder is kept as written, never its value. `<templated>` or `<unparseable>` when the target names no readable host. Null for a `tools/call` of a local MCP server a run's sidecar answered without seeing its upstream requests (an env- or files-delivery integration, or one with no credential). */
                             host: string | null;
-                            /** @description The upstream's HTTP status (`200`, `404`, …), or the proxy's own problem code when the proxy answered itself (`unauthorized_target`, `upstream_timeout`, …). It is the exchange's: a tool that failed answers `200`, and `tool_error` says so. */
+                            /** @description The upstream's HTTP status (`200`, `404`, …), or the proxy's own problem code when the proxy answered itself (`unauthorized_target`, `upstream_timeout`, …). For a `tools/call` it is the outcome its caller got: a tool that failed answers `200` and `tool_error` says so, and a `200` whose answer never came is the code of what stopped it (`upstream_timeout`, `upstream_unreachable`, `upstream_response_too_large`, `bad_gateway`). */
                             outcome: string;
+                            /** @description How long the call took. For a `tools/call`, the whole call, whatever the client sent again. */
                             duration_ms: number;
                             /** @description The JSON-RPC method of an MCP exchange (`tools/call`, `tools/list`, `initialize`, …). Null for a plain HTTP call, and on calls recorded before the method was journaled. */
                             mcp_method: string | null;
                             /** @description The tool a `tools/call` named, as its server names it. Null on any other call, and when the name is out of bounds. */
                             tool_name: string | null;
-                            /** @description Whether the tool of a `tools/call` failed: true when its server answered with an `isError` result or a JSON-RPC error, false for a clean result. Null on any other call, when no answer was read (`outcome` says why), and on an exchange the client sent again, whose later row carries the answer. */
+                            /** @description Whether the tool of a `tools/call` failed: true when its server answered with an `isError` result or a JSON-RPC error, false for a clean result. Null on any other call, and when no answer was read (`outcome` says why). */
                             tool_error: boolean | null;
                             /** @description The `Request-Id` of the platform request that made the call; null for a call reported by a run's sidecar. */
                             request_id: string | null;
@@ -28280,14 +28297,15 @@ export interface operations {
                             method: string;
                             /** @description The target's host as the caller wrote it, before substitution: a `{{field}}` placeholder is kept as written, never its value. `<templated>` or `<unparseable>` when the target names no readable host. Null for a `tools/call` of a local MCP server a run's sidecar answered without seeing its upstream requests (an env- or files-delivery integration, or one with no credential). */
                             host: string | null;
-                            /** @description The upstream's HTTP status (`200`, `404`, …), or the proxy's own problem code when the proxy answered itself (`unauthorized_target`, `upstream_timeout`, …). It is the exchange's: a tool that failed answers `200`, and `tool_error` says so. */
+                            /** @description The upstream's HTTP status (`200`, `404`, …), or the proxy's own problem code when the proxy answered itself (`unauthorized_target`, `upstream_timeout`, …). For a `tools/call` it is the outcome its caller got: a tool that failed answers `200` and `tool_error` says so, and a `200` whose answer never came is the code of what stopped it (`upstream_timeout`, `upstream_unreachable`, `upstream_response_too_large`, `bad_gateway`). */
                             outcome: string;
+                            /** @description How long the call took. For a `tools/call`, the whole call, whatever the client sent again. */
                             duration_ms: number;
                             /** @description The JSON-RPC method of an MCP exchange (`tools/call`, `tools/list`, `initialize`, …). Null for a plain HTTP call, and on calls recorded before the method was journaled. */
                             mcp_method: string | null;
                             /** @description The tool a `tools/call` named, as its server names it. Null on any other call, and when the name is out of bounds. */
                             tool_name: string | null;
-                            /** @description Whether the tool of a `tools/call` failed: true when its server answered with an `isError` result or a JSON-RPC error, false for a clean result. Null on any other call, when no answer was read (`outcome` says why), and on an exchange the client sent again, whose later row carries the answer. */
+                            /** @description Whether the tool of a `tools/call` failed: true when its server answered with an `isError` result or a JSON-RPC error, false for a clean result. Null on any other call, and when no answer was read (`outcome` says why). */
                             tool_error: boolean | null;
                             /** @description The `Request-Id` of the platform request that made the call; null for a call reported by a run's sidecar. */
                             request_id: string | null;
@@ -28351,10 +28369,12 @@ export interface operations {
                 content: {
                     /**
                      * @example {
+                     *       "calls_recorded": true,
                      *       "retention_days": 90,
                      *       "calls_recorded_since": "2026-09-23T03:11:09.114Z",
                      *       "tools_recorded_since": "2026-12-10T08:00:12.900Z",
                      *       "declaring_agents": 3,
+                     *       "unattributed_calls": 0,
                      *       "agents_without_call": [
                      *         {
                      *           "spaceId": "spc_1a2b3c",
@@ -28375,20 +28395,24 @@ export interface operations {
                      *     }
                      */
                     "application/json": {
+                        /** @description Whether the platform records the calls of this integration. False for one whose tools run inside the platform (`@appstrate/platform`): both lists are then empty, and no agent is judged. */
+                        calls_recorded: boolean;
                         /** @description How long a call is kept: the answer looks no further back. */
                         retention_days: number;
                         /**
                          * Format: date-time
-                         * @description The oldest call kept for the spaces read, any integration; null when none is. Later than `retention_days` ago, the history is shorter than the window.
+                         * @description The oldest call kept for the spaces read, any integration; null when none is. Later than `retention_days` ago, either recording began then or these spaces made no call before.
                          */
                         calls_recorded_since: string | null;
                         /**
                          * Format: date-time
-                         * @description Since when the calls of this integration carry their tool: `agents_with_unused_tools` claims nothing about earlier ones. Null when none does, and then no tool is listed.
+                         * @description Since when the MCP exchanges of this integration are recorded with their method, and its tool calls with their tool; null when none is.
                          */
                         tools_recorded_since: string | null;
                         /** @description The distinct agents active in the spaces read that declare the integration, those a personal space only gets from its owner's teams left out. */
                         declaring_agents: number;
+                        /** @description The calls kept whose run was deleted, so whose agent is no longer known: an agent listed below may have made them. */
+                        unattributed_calls: number;
                         /** @description Of those, by space, the ones with no recorded call to the integration. */
                         agents_without_call: {
                             spaceId: string;
@@ -28396,7 +28420,7 @@ export interface operations {
                             /** @description The agent's display name. */
                             name: string;
                         }[];
-                        /** @description The ones that did call it, with the tools they select by name and never called. An agent that takes all the tools (`*`) or names none is not listed, nor are `api_call` and `api_upload`, whose calls are recorded as plain HTTP. */
+                        /** @description The ones that did call it, with the tools they select by name and never called. Only an agent whose recorded calls in the space all carry their tool is judged: not one with a call from before tools were recorded, or recorded as plain HTTP (`api_call`, `api_upload`, the requests of a local server the platform injects a credential into). An agent that takes all the tools (`*`) or names none is not listed, nor are `api_call` and `api_upload`. */
                         agents_with_unused_tools: {
                             spaceId: string;
                             agent_package_id: string;
@@ -28422,7 +28446,7 @@ export interface operations {
                 /** @description End of the period, inclusive, at most 366 days after `start_date`. */
                 end_date: string;
                 /**
-                 * @description The time zone the days are cut in: an IANA `Area/Location` name or `UTC`. An offset (`+02:00`) or an abbreviation (`CET`) is a 400.
+                 * @description The time zone the days are cut in: an IANA `Area/Location` name or `UTC`. An offset (`+02:00`), an abbreviation (`CET`) or a name the database does not know is a 400.
                  * @example Europe/Paris
                  */
                 time_zone: string;
@@ -28466,6 +28490,7 @@ export interface operations {
                 content: {
                     /**
                      * @example {
+                     *       "calls_recorded": true,
                      *       "totals": {
                      *         "calls": 42,
                      *         "failed": 3,
@@ -28525,19 +28550,24 @@ export interface operations {
                      *     }
                      */
                     "application/json": {
+                        /** @description Whether the platform records the calls of this integration. False for one whose tools run inside the platform (`@appstrate/platform`): every figure is then empty, whatever it was called. */
+                        calls_recorded: boolean;
+                        /** @description The whole period. The part of it recorded before `mcp_method` and `tool_error` were journaled counts more calls and fewer failures than it had. */
                         totals: {
+                            /** @description Plain HTTP calls and `tools/call` exchanges. Those recorded before the method was journaled (`mcp_method` null) all count, listings and session openings included. */
                             calls: number;
-                            /** @description How many of `calls` failed. */
+                            /** @description How many of `calls` failed. A tool's own failure is unknown, and not counted, on a call recorded before `tool_error` was journaled. */
                             failed: number;
                             /** @description Null without a call. */
                             median_duration_ms: number | null;
                             /** @description How many distinct agents made a call. An agent that no longer declares the integration counts; a deleted one does not. */
                             active_agents: number;
                         };
-                        /** @description The totals of the period of equal length that ends at `start_date`, under the same filters. Null when it is not wholly inside the retention window (`CONNECTION_CALLS_RETENTION_DAYS`) and the recorded history of the spaces read. */
+                        /** @description The totals of the period of equal length that ends at `start_date`, under the same filters. Null when it is not wholly inside the retention window (`CONNECTION_CALLS_RETENTION_DAYS`) and the recorded history of the spaces read, or when it starts before the integration's first exchange recorded with its `mcp_method`: the two periods would not count the same things. An integration called over plain HTTP alone has none, and is compared. */
                         previous: {
+                            /** @description Plain HTTP calls and `tools/call` exchanges. Those recorded before the method was journaled (`mcp_method` null) all count, listings and session openings included. */
                             calls: number;
-                            /** @description How many of `calls` failed. */
+                            /** @description How many of `calls` failed. A tool's own failure is unknown, and not counted, on a call recorded before `tool_error` was journaled. */
                             failed: number;
                             /** @description Null without a call. */
                             median_duration_ms: number | null;
@@ -28548,8 +28578,9 @@ export interface operations {
                         days: {
                             /** Format: date */
                             date: string;
+                            /** @description Plain HTTP calls and `tools/call` exchanges. Those recorded before the method was journaled (`mcp_method` null) all count, listings and session openings included. */
                             calls: number;
-                            /** @description How many of `calls` failed. */
+                            /** @description How many of `calls` failed. A tool's own failure is unknown, and not counted, on a call recorded before `tool_error` was journaled. */
                             failed: number;
                         }[];
                         /** @description Who made the calls in each space, the most calls first. Each agent is one caller; so are all inline runs together, all runs of deleted agents, all conversations, and all API and MCP clients. The agents the caller may not be told about are one, unnamed. */
@@ -28561,8 +28592,9 @@ export interface operations {
                             agent_package_id: string | null;
                             /** @description The agent's name, as its last calling run carries it; null with its id. */
                             name: string | null;
+                            /** @description Plain HTTP calls and `tools/call` exchanges. Those recorded before the method was journaled (`mcp_method` null) all count, listings and session openings included. */
                             calls: number;
-                            /** @description How many of `calls` failed. */
+                            /** @description How many of `calls` failed. A tool's own failure is unknown, and not counted, on a call recorded before `tool_error` was journaled. */
                             failed: number;
                             /** Format: date-time */
                             last_call_at: string;
@@ -28576,8 +28608,9 @@ export interface operations {
                             method: string | null;
                             /** @description Null when `tool_name` is set, or when the call names no host. */
                             host: string | null;
+                            /** @description Plain HTTP calls and `tools/call` exchanges. Those recorded before the method was journaled (`mcp_method` null) all count, listings and session openings included. */
                             calls: number;
-                            /** @description How many of `calls` failed. */
+                            /** @description How many of `calls` failed. A tool's own failure is unknown, and not counted, on a call recorded before `tool_error` was journaled. */
                             failed: number;
                             median_duration_ms: number;
                         }[];

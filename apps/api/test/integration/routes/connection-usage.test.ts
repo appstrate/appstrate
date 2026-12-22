@@ -29,6 +29,7 @@ import {
   seedUnreachableSpace,
 } from "../../helpers/seed.ts";
 import { journalCall } from "../../helpers/journal-calls.ts";
+import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import type { ConnectionUsage } from "../../../src/services/connection-usage.ts";
 import type { SpaceConnectionCallView } from "../../../src/services/connection-calls.ts";
 
@@ -182,6 +183,37 @@ describe("integration usage", () => {
     expect(body.totals.calls).toBe(104);
   });
 
+  it("caps the callers it names and says how many it left out, the totals still whole", async () => {
+    for (let i = 0; i < 102; i++) {
+      const packageId = `@usage/agent-${i}`;
+      await seedPackage({ id: packageId, orgId: ctx.orgId });
+      await journalCall(ctx, CRM, { runId: await runOf(ctx.defaultSpaceId, { packageId }) });
+    }
+    await journalCall(ctx, CRM, { chatSessionId: "chat_1" });
+    await journalCall(ctx, CRM, { chatSessionId: "chat_1" });
+
+    const body = await usage();
+
+    expect(body.callers).toHaveLength(100);
+    expect(body.callers[0]).toMatchObject({ origin: "chat", calls: 2 });
+    expect(body.callers_omitted).toBe(3);
+    expect(body.totals).toMatchObject({ calls: 104, active_agents: 102 });
+  });
+
+  it("says when the platform records no call of the integration, whose zeros then mean nothing", async () => {
+    const restore = await installRuntimeBoundSystemPackages();
+    try {
+      const recorded = async (id: string) =>
+        (await usage({}, spaceDoor.replace(CRM, id))).calls_recorded;
+      expect(await recorded("@appstrate/platform")).toBe(false);
+      // Part of the run too, but its sidecar journals each tool call.
+      expect(await recorded("@appstrate/sandbox")).toBe(true);
+      expect(await recorded(CRM)).toBe(true);
+    } finally {
+      restore();
+    }
+  });
+
   // ─── The list agrees ────────────────────────────────────
 
   it("totals what the calls list holds, under every filter", async () => {
@@ -293,6 +325,7 @@ describe("integration usage", () => {
       end_date: "2026-06-10T00:00:00Z",
     });
     expect(body).toEqual({
+      calls_recorded: true,
       totals: { calls: 0, failed: 0, median_duration_ms: null, active_agents: 0 },
       previous: null,
       days: [
@@ -348,6 +381,35 @@ describe("integration usage", () => {
     expect(await previous(44)).toMatchObject({ calls: 1 });
   });
 
+  it("gives no previous period that starts before the integration's exchanges said what they were", async () => {
+    // The space's oldest row: its history covers both weeks.
+    await journalCall(ctx, "@usage/other", { at: ago(30) });
+    const previous = async () =>
+      (await usage({ start_date: ago(7), end_date: ago(0) })).previous?.calls ?? null;
+
+    // A row without a method: a plain HTTP call, or any exchange recorded before methods were.
+    await journalCall(ctx, CRM, { at: ago(20), tool: null });
+    await journalCall(ctx, CRM, { at: ago(12), tool: null });
+    expect(await previous()).toBe(1);
+
+    // Its first named exchange falls inside the preceding week: what came before is not told apart.
+    await journalCall(ctx, CRM, { at: ago(10) });
+    expect(await previous()).toBeNull();
+    await journalCall(ctx, CRM, { at: ago(3) });
+    expect(await previous()).toBeNull();
+  });
+
+  it("compares an integration called both ways once its exchanges were named all along", async () => {
+    await journalCall(ctx, CRM, { at: ago(20), mcp: { method: "tools/list" } });
+    await journalCall(ctx, CRM, { at: ago(12), tool: null });
+    await journalCall(ctx, CRM, { at: ago(10) });
+    // Another integration, named later, says nothing of this one.
+    await journalCall(ctx, "@usage/other", { at: ago(9) });
+
+    const week = { start_date: ago(7), end_date: ago(0) };
+    expect((await usage(week)).previous).toMatchObject({ calls: 2 });
+  });
+
   // ─── Query ──────────────────────────────────────────────
 
   it("400s a missing or malformed parameter, a bad time zone included", async () => {
@@ -355,6 +417,8 @@ describe("integration usage", () => {
       { time_zone: "Europe/Nowhere" },
       { time_zone: "+02:00" },
       { time_zone: "CET" },
+      // Known to `Intl`, not to Postgres.
+      { time_zone: "US/Pacific-New" },
       { time_zone: "UTC'; DROP TABLE runs; --" },
       { time_zone: "" },
       { start_date: "yesterday" },

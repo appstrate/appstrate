@@ -164,6 +164,12 @@ function UsagePanel({
     if (view.view === "calls") top.current?.scrollIntoView({ block: "nearest" });
   }, [view.view]);
 
+  if (usage.data?.calls_recorded === false)
+    return (
+      <div className="bg-card rounded-lg border" data-testid="integration-usage">
+        <EmptyState icon={ChartColumn} message={t("integration.usage.notRecorded")} />
+      </div>
+    );
   return (
     <div className="flex flex-col gap-6" data-testid="integration-usage">
       <div ref={top} className="flex scroll-mt-80 flex-col gap-2">
@@ -276,7 +282,7 @@ function UsageSummary({
   );
 }
 
-/** Why the period holds less than its length: the operator keeps less, or recording began inside it. */
+/** Why the period holds less than its length: the operator keeps less, or the history starts inside it. */
 function historyText(
   t: TFunction,
   access: UnusedAccess | undefined,

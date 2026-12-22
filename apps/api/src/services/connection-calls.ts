@@ -23,6 +23,7 @@ import {
   type ConnectionCallRow,
 } from "@appstrate/db/schema";
 import { INLINE_SHADOW_SCOPE } from "@appstrate/core/naming";
+import { getEnv } from "@appstrate/env";
 import type { ListEnvelope } from "@appstrate/shared-types";
 import { actorFilter, type Actor } from "../lib/actor.ts";
 import type { CallOrigin } from "../lib/call-origin.ts";
@@ -140,6 +141,11 @@ function toView(row: ConnectionCallRow): ConnectionCallView {
     called_at: row.calledAt?.toISOString() ?? null,
     call_id: row.callId,
   };
+}
+
+/** The oldest a row may be: the daily sweep deletes the older ones, and no read counts on them. */
+export function callsKeptSince(retentionDays = getEnv().CONNECTION_CALLS_RETENTION_DAYS): Date {
+  return new Date(Date.now() - retentionDays * 86_400_000);
 }
 
 /** A row of no MCP exchange, or a `tools/call`: never a tool listing nor a session opening. */

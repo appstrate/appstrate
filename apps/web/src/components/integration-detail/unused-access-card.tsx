@@ -9,6 +9,7 @@ import { useAgentLinkInSpace } from "../../hooks/use-can-reach";
 import type { UnusedAccess } from "../../hooks/use-integration-usage";
 import { useSpansSpaces } from "../../hooks/use-spans-spaces";
 import { formatDateField } from "../../lib/format-date";
+import { formatNumber } from "../../lib/format-number";
 import { DetailSectionCard } from "../detail-section-card";
 import { SpaceNameOf } from "../space-name";
 
@@ -57,9 +58,17 @@ export function UnusedAccessCard({ access }: { access: UnusedAccess }) {
           rows={tools}
         />
       )}
-      <p className="text-muted-foreground px-4 py-3 text-xs">
-        {t("integration.usage.unused.elsewhere")}
-      </p>
+      <div className="text-muted-foreground flex flex-col gap-1 px-4 py-3 text-xs">
+        {access.unattributed_calls > 0 && (
+          <p>
+            {t("integration.usage.unused.unattributed", {
+              count: access.unattributed_calls,
+              value: formatNumber(access.unattributed_calls),
+            })}
+          </p>
+        )}
+        <p>{t("integration.usage.unused.elsewhere")}</p>
+      </div>
     </DetailSectionCard>
   );
 }

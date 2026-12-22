@@ -7,8 +7,10 @@
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
+import { eq } from "drizzle-orm";
+import { packages } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
-import { truncateAll } from "../../helpers/db.ts";
+import { db, truncateAll } from "../../helpers/db.ts";
 import {
   authHeaders,
   createTestContext,
@@ -29,6 +31,7 @@ import {
 } from "../../helpers/seed.ts";
 import { agentSelectingTools } from "../../helpers/integration-manifests.ts";
 import { journalCall } from "../../helpers/journal-calls.ts";
+import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import type { UnusedAccess } from "../../../src/services/connection-usage.ts";
 import { listActivePackages } from "../../../src/services/space-packages.ts";
 
@@ -99,10 +102,12 @@ describe("integration unused access", () => {
     await calls(idle, { mcp: { method: "tools/list" } });
 
     expect(await unused()).toEqual({
+      calls_recorded: true,
       retention_days: 90,
       calls_recorded_since: at.toISOString(),
       tools_recorded_since: at.toISOString(),
       declaring_agents: 3,
+      unattributed_calls: 0,
       agents_without_call: [
         { spaceId: ctx.defaultSpaceId, agent_package_id: idle, name: "The idle" },
       ],
@@ -117,7 +122,7 @@ describe("integration unused access", () => {
     });
   });
 
-  it("claims no tool unused before tool names were recorded, and says since when they are", async () => {
+  it("claims no tool unused of an agent one of whose calls names none, and says since when they do", async () => {
     const id = await agent("busy", ["search", "create"]);
     const before = new Date(Date.now() - 40 * DAY);
     const after = new Date(Date.now() - 5 * DAY);
@@ -131,12 +136,83 @@ describe("integration unused access", () => {
       agents_with_unused_tools: [],
     });
 
+    // The date is the integration's: another agent's calls, all named, are judged.
+    const named = await agent("named", ["search", "create"]);
     await calls(id, { at: after });
+    await calls(named);
     expect(await unused()).toMatchObject({
       calls_recorded_since: before.toISOString(),
       tools_recorded_since: after.toISOString(),
-      agents_with_unused_tools: [{ agent_package_id: id, tools: ["create"] }],
+      agents_without_call: [],
+      agents_with_unused_tools: [{ agent_package_id: named, tools: ["create"] }],
     });
+  });
+
+  it("claims no tool unused where the runner's own requests are what is recorded", async () => {
+    // Same agent, same integration: through the MITM listener in one space, by tool in the other.
+    const second = await seedSpace({ orgId: ctx.orgId, name: "Second" });
+    const id = await agent("busy", ["search", "create"], [ctx.defaultSpaceId, second.id]);
+    await calls(id, { tool: null, outcome: "204" });
+    await calls(id, {}, second.id);
+
+    expect((await unused(orgDoor())).agents_with_unused_tools).toEqual([
+      { spaceId: second.id, agent_package_id: id, name: "The busy", tools: ["create"] },
+    ]);
+  });
+
+  it("counts the calls of deleted runs, whose agent is no longer known", async () => {
+    const id = await agent("busy", ["search"]);
+    const run = await seedRun({
+      packageId: id,
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      status: "success",
+    });
+    await journalCall(ctx, CRM, { runId: run.id });
+    await journalCall(ctx, CRM, { runId: run.id, mcp: { method: "tools/list" } });
+    // No run at all, and one of a deleted agent: neither hides an agent of the list.
+    await journalCall(ctx, CRM);
+    await seedPackage({ id: "@unused/gone", orgId: ctx.orgId });
+    await calls("@unused/gone");
+    await db.delete(packages).where(eq(packages.id, "@unused/gone"));
+    expect(await unused()).toMatchObject({ unattributed_calls: 0, agents_without_call: [] });
+
+    const res = await app.request(`/api/agents/${id}/runs`, {
+      method: "DELETE",
+      headers: authHeaders(ctx),
+    });
+    expect(res.status).toBe(200);
+
+    expect(await unused()).toMatchObject({
+      unattributed_calls: 1,
+      agents_without_call: [{ agent_package_id: id }],
+    });
+  });
+
+  it("claims nothing on an integration whose calls the platform does not record", async () => {
+    const restore = await installRuntimeBoundSystemPackages();
+    try {
+      for (const integration of ["platform", "sandbox"])
+        await agent(`uses-${integration}`, ["log"], undefined, `@appstrate/${integration}`);
+      // The space's history alone would make every agent look idle.
+      await calls(await agent("busy", ["search"]));
+
+      const read = (id: string) => unused(spaceDoor.replace(CRM, id));
+      expect(await read("@appstrate/platform")).toMatchObject({
+        calls_recorded: false,
+        tools_recorded_since: null,
+        declaring_agents: 1,
+        unattributed_calls: 0,
+        agents_without_call: [],
+        agents_with_unused_tools: [],
+      });
+      expect(await read("@appstrate/sandbox")).toMatchObject({
+        calls_recorded: true,
+        agents_without_call: [{ agent_package_id: "@unused/uses-sandbox" }],
+      });
+    } finally {
+      restore();
+    }
   });
 
   it("invents no list for a wildcard, nor claims a tool the journal never names", async () => {

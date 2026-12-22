@@ -16,9 +16,8 @@ import { packageIdParam } from "./integrations.ts";
 const connectionCallSchema = {
   type: "object",
   description:
-    "One call or MCP operation the credential proxy dispatched (so it may have reached its " +
-    "upstream) outside a run or for a remote run, with or without a " +
-    "connection's credential. The journal outlives what it describes: every id is a plain value " +
+    "One call or MCP operation dispatched to an integration (so it may have reached its upstream), " +
+    "in a run or outside one, with or without a connection's credential. The journal outlives what it describes: every id is a plain value " +
     "and may name a connection, space, run, key or principal that no longer exists.",
   required: [
     "id",
@@ -114,10 +113,17 @@ const connectionCallSchema = {
       type: "string",
       description:
         "The upstream's HTTP status (`200`, `404`, …), or the proxy's own problem code when the " +
-        "proxy answered itself (`unauthorized_target`, `upstream_timeout`, …). It is the exchange's: " +
-        "a tool that failed answers `200`, and `tool_error` says so.",
+        "proxy answered itself (`unauthorized_target`, `upstream_timeout`, …). For a `tools/call` it " +
+        "is the outcome its caller got: a tool that failed answers `200` and `tool_error` says so, " +
+        "and a `200` whose answer never came is the code of what stopped it (`upstream_timeout`, " +
+        "`upstream_unreachable`, `upstream_response_too_large`, `bad_gateway`).",
     },
-    duration_ms: { type: "integer", minimum: 0 },
+    duration_ms: {
+      type: "integer",
+      minimum: 0,
+      description:
+        "How long the call took. For a `tools/call`, the whole call, whatever the client sent again.",
+    },
     mcp_method: {
       type: ["string", "null"],
       description:
@@ -135,8 +141,7 @@ const connectionCallSchema = {
       description:
         "Whether the tool of a `tools/call` failed: true when its server answered with an " +
         "`isError` result or a JSON-RPC error, false for a clean result. Null on any other call, " +
-        "when no answer was read (`outcome` says why), and on an exchange the client sent again, " +
-        "whose later row carries the answer.",
+        "and when no answer was read (`outcome` says why).",
     },
     request_id: {
       type: ["string", "null"],
@@ -328,14 +333,34 @@ const periodParameters = [
     example: "Europe/Paris",
     description:
       "The time zone the days are cut in: an IANA `Area/Location` name or `UTC`. An offset " +
-      "(`+02:00`) or an abbreviation (`CET`) is a 400.",
+      "(`+02:00`), an abbreviation (`CET`) or a name the database does not know is a 400.",
   },
 ];
 
 const callFiguresProperties = {
-  calls: { type: "integer", minimum: 0 },
-  failed: { type: "integer", minimum: 0, description: "How many of `calls` failed." },
+  calls: {
+    type: "integer",
+    minimum: 0,
+    description:
+      "Plain HTTP calls and `tools/call` exchanges. Those recorded before the method was journaled " +
+      "(`mcp_method` null) all count, listings and session openings included.",
+  },
+  failed: {
+    type: "integer",
+    minimum: 0,
+    description:
+      "How many of `calls` failed. A tool's own failure is unknown, and not counted, on a call " +
+      "recorded before `tool_error` was journaled.",
+  },
 } as const;
+
+const callsRecordedSchema = (empty: string) =>
+  ({
+    type: "boolean",
+    description:
+      "Whether the platform records the calls of this integration. False for one whose tools run " +
+      `inside the platform (\`@appstrate/platform\`): ${empty}`,
+  }) as const;
 
 const usageTotalsProperties = {
   ...callFiguresProperties,
@@ -359,9 +384,26 @@ const omittedSchema = (what: string) =>
 
 const usageSchema = {
   type: "object",
-  required: ["totals", "previous", "days", "callers", "callers_omitted", "tools", "tools_omitted"],
+  required: [
+    "calls_recorded",
+    "totals",
+    "previous",
+    "days",
+    "callers",
+    "callers_omitted",
+    "tools",
+    "tools_omitted",
+  ],
   properties: {
-    totals: { type: "object", required: usageTotalsRequired, properties: usageTotalsProperties },
+    calls_recorded: callsRecordedSchema("every figure is then empty, whatever it was called."),
+    totals: {
+      type: "object",
+      required: usageTotalsRequired,
+      properties: usageTotalsProperties,
+      description:
+        "The whole period. The part of it recorded before `mcp_method` and `tool_error` were " +
+        "journaled counts more calls and fewer failures than it had.",
+    },
     previous: {
       type: ["object", "null"],
       required: usageTotalsRequired,
@@ -369,7 +411,10 @@ const usageSchema = {
       description:
         "The totals of the period of equal length that ends at `start_date`, under the same " +
         "filters. Null when it is not wholly inside the retention window " +
-        "(`CONNECTION_CALLS_RETENTION_DAYS`) and the recorded history of the spaces read.",
+        "(`CONNECTION_CALLS_RETENTION_DAYS`) and the recorded history of the spaces read, or when it " +
+        "starts before the integration's first exchange recorded with its `mcp_method`: the two " +
+        "periods would not count the same things. An integration called over plain HTTP alone has " +
+        "none, and is compared.",
     },
     days: {
       type: "array",
@@ -448,14 +493,17 @@ const unusedAgentProperties = {
 const unusedAccessSchema = {
   type: "object",
   required: [
+    "calls_recorded",
     "retention_days",
     "calls_recorded_since",
     "tools_recorded_since",
     "declaring_agents",
+    "unattributed_calls",
     "agents_without_call",
     "agents_with_unused_tools",
   ],
   properties: {
+    calls_recorded: callsRecordedSchema("both lists are then empty, and no agent is judged."),
     retention_days: {
       type: "integer",
       minimum: 1,
@@ -466,14 +514,14 @@ const unusedAccessSchema = {
       format: "date-time",
       description:
         "The oldest call kept for the spaces read, any integration; null when none is. Later than " +
-        "`retention_days` ago, the history is shorter than the window.",
+        "`retention_days` ago, either recording began then or these spaces made no call before.",
     },
     tools_recorded_since: {
       type: ["string", "null"],
       format: "date-time",
       description:
-        "Since when the calls of this integration carry their tool: `agents_with_unused_tools` " +
-        "claims nothing about earlier ones. Null when none does, and then no tool is listed.",
+        "Since when the MCP exchanges of this integration are recorded with their method, and its " +
+        "tool calls with their tool; null when none is.",
     },
     declaring_agents: {
       type: "integer",
@@ -481,6 +529,13 @@ const unusedAccessSchema = {
       description:
         "The distinct agents active in the spaces read that declare the integration, those a " +
         "personal space only gets from its owner's teams left out.",
+    },
+    unattributed_calls: {
+      type: "integer",
+      minimum: 0,
+      description:
+        "The calls kept whose run was deleted, so whose agent is no longer known: an agent listed " +
+        "below may have made them.",
     },
     agents_without_call: {
       type: "array",
@@ -494,9 +549,11 @@ const unusedAccessSchema = {
     agents_with_unused_tools: {
       type: "array",
       description:
-        "The ones that did call it, with the tools they select by name and never called. An agent " +
-        "that takes all the tools (`*`) or names none is not listed, nor are `api_call` and " +
-        "`api_upload`, whose calls are recorded as plain HTTP.",
+        "The ones that did call it, with the tools they select by name and never called. Only an " +
+        "agent whose recorded calls in the space all carry their tool is judged: not one with a " +
+        "call from before tools were recorded, or recorded as plain HTTP (`api_call`, `api_upload`, " +
+        "the requests of a local server the platform injects a credential into). An agent that " +
+        "takes all the tools (`*`) or names none is not listed, nor are `api_call` and `api_upload`.",
       items: {
         type: "object",
         required: ["spaceId", "agent_package_id", "name", "tools"],
@@ -524,6 +581,7 @@ const figuresResponses = <Schema, Example>(description: string, schema: Schema, 
   }) as const;
 
 const usageResponses = figuresResponses("The integration's usage over the period.", usageSchema, {
+  calls_recorded: true,
   totals: { calls: 42, failed: 3, median_duration_ms: 180, active_agents: 1 },
   previous: { calls: 30, failed: 3, median_duration_ms: 210, active_agents: 1 },
   days: [
@@ -568,10 +626,12 @@ const unusedAccessResponses = figuresResponses(
   "The access no recorded call has used.",
   unusedAccessSchema,
   {
+    calls_recorded: true,
     retention_days: 90,
     calls_recorded_since: "2026-09-23T03:11:09.114Z",
     tools_recorded_since: "2026-12-10T08:00:12.900Z",
     declaring_agents: 3,
+    unattributed_calls: 0,
     agents_without_call: [
       { spaceId: "spc_1a2b3c", agent_package_id: "@acme/digest", name: "Digest" },
     ],

@@ -5,13 +5,16 @@
  * definitions: the usage of a period, and the access no recorded call has used.
  */
 
-import { and, asc, eq, gte, inArray, lt, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNotNull, lt, sql, type SQL } from "drizzle-orm";
 import { db, toRows } from "@appstrate/db/client";
 import { connectionCalls, runs, spaces } from "@appstrate/db/schema";
 import { parseManifestIntegrations } from "@appstrate/core/dependencies";
+import { isRuntimeBoundIntegration } from "@appstrate/core/integration";
 import { observedToolNameSchema } from "@appstrate/core/sidecar-types";
 import { getEnv } from "@appstrate/env";
 import type { CallOrigin } from "../lib/call-origin.ts";
+import { isUnknownTimeZone } from "../lib/db-helpers.ts";
+import { invalidRequest } from "../lib/errors.ts";
 import { getPackageDisplayName } from "../lib/package-helpers.ts";
 import type { SpacesScope } from "../lib/scope.ts";
 import { selectorlessLaunchManifests } from "./agent-version-resolver.ts";
@@ -19,6 +22,7 @@ import {
   callFailed,
   callOrigin,
   callRun,
+  callsKeptSince,
   isCall,
   namesCallers,
   spaceCallFilter,
@@ -27,9 +31,18 @@ import {
 } from "./connection-calls.ts";
 import { isReservedBody } from "./credential-proxy/integration-tools.ts";
 import { listActivePackages } from "./space-packages.ts";
+import { getSystemPackages } from "./system-packages.ts";
 
 /** Callers and tools one answer names, the most called first; the answer counts the others. */
 const MAX_ROWS = 100;
+
+/**
+ * The tools of an integration bound to the runtime run inside the platform and leave no journal row:
+ * no call there means nothing. Every other one's calls are recorded, the sandbox's included.
+ */
+function recordsCalls(integrationId: string): boolean {
+  return !isRuntimeBoundIntegration(getSystemPackages().get(integrationId)?.manifest);
+}
 
 export interface UsageTotals {
   calls: number;
@@ -69,8 +82,10 @@ export interface UsageTool {
 }
 
 export interface ConnectionUsage {
+  /** {@link recordsCalls}: when false, the figures are empty and say nothing. */
+  calls_recorded: boolean;
   totals: UsageTotals;
-  /** NULL when the journal does not cover the whole preceding period. */
+  /** NULL when the journal does not cover the whole preceding period, recorded as this one is. */
   previous: UsageTotals | null;
   days: UsageDay[];
   callers: UsageCaller[];
@@ -159,7 +174,11 @@ export async function readConnectionUsage(
         FROM calls GROUP BY 1, 2, 3 ORDER BY calls DESC, 1, 2, 3
         LIMIT ${MAX_ROWS}) t) AS tools`),
     readPreviousTotals(reader, filters, start, end),
-  ]);
+  ]).catch((err: unknown) => {
+    if (isUnknownTimeZone(err))
+      throw invalidRequest(`Unknown time zone '${timeZone}'.`, "time_zone");
+    throw err;
+  });
   const [row] = toRows<{
     totals: UsageTotals;
     days: UsageDay[];
@@ -168,6 +187,7 @@ export async function readConnectionUsage(
   }>(result);
   const { totals, days, callers, tools } = row!;
   return {
+    calls_recorded: recordsCalls(filters.integrationId),
     totals,
     previous,
     days,
@@ -187,8 +207,10 @@ function omitted(rows: { found: number }[] | null): number {
 
 /**
  * The totals of the period of equal length that ends where this one starts. NULL when it is not
- * wholly inside the retention window and the recorded history: fewer calls would then only mean
- * fewer rows kept.
+ * wholly inside the retention window and the recorded history, where fewer calls would only mean
+ * fewer rows kept, or when it starts before the integration's first exchange recorded with its
+ * method: until then a listing counts as a call and a failed tool as a success. An integration
+ * called over HTTP alone has no such exchange, and always was recorded the same way.
  */
 async function readPreviousTotals(
   reader: CallReader,
@@ -197,9 +219,14 @@ async function readPreviousTotals(
   end: Date,
 ): Promise<UsageTotals | null> {
   const previousStart = new Date(2 * start.getTime() - end.getTime());
-  if (previousStart < retentionStart()) return null;
-  const since = await recordedSince(readerScope(reader));
+  if (previousStart < callsKeptSince()) return null;
+  const scope = { orgId: reader.orgId, spaceIds: reader.grants.map((g) => g.spaceId) };
+  const [since, namedSince] = await Promise.all([
+    recordedSince(scope),
+    recordedSince(scope, filters.integrationId),
+  ]);
   if (!since || previousStart < since) return null;
+  if (namedSince && previousStart < namedSince) return null;
   const filter = and(
     spaceCallFilter(reader, { ...filters, startDate: previousStart }),
     lt(connectionCalls.createdAt, start),
@@ -210,19 +237,15 @@ async function readPreviousTotals(
   return row!.totals;
 }
 
-function readerScope(reader: CallReader): SpacesScope {
-  return { orgId: reader.orgId, spaceIds: reader.grants.map((g) => g.spaceId) };
-}
-
-function retentionStart(): Date {
-  return new Date(Date.now() - getEnv().CONNECTION_CALLS_RETENTION_DAYS * 86_400_000);
-}
-
 /**
- * When the oldest row still kept for these spaces was written; NULL when none is. One probe per
- * space, each stating its space as a range for the reason `lastConnectionCallAt` gives.
+ * When the oldest row still kept for these spaces was written, or, with `exchangesOf`, the oldest of
+ * that integration recorded with its MCP method; NULL when none is. One probe per space, each
+ * stating its space as a range for the reason `lastConnectionCallAt` gives.
  */
-async function recordedSince({ orgId, spaceIds }: SpacesScope): Promise<Date | null> {
+async function recordedSince(
+  { orgId, spaceIds }: SpacesScope,
+  exchangesOf?: string,
+): Promise<Date | null> {
   const oldest = db
     .select({ createdAt: connectionCalls.createdAt })
     .from(connectionCalls)
@@ -230,9 +253,18 @@ async function recordedSince({ orgId, spaceIds }: SpacesScope): Promise<Date | n
       and(
         sql`${connectionCalls.spaceId} BETWEEN ${spaces.id} AND ${spaces.id}`,
         eq(connectionCalls.orgId, orgId),
+        exchangesOf
+          ? and(
+              eq(connectionCalls.integrationId, exchangesOf),
+              isNotNull(connectionCalls.mcpMethod),
+            )
+          : undefined,
       ),
     )
-    .orderBy(asc(connectionCalls.spaceId), asc(connectionCalls.id))
+    .orderBy(
+      asc(connectionCalls.spaceId),
+      asc(exchangesOf ? connectionCalls.createdAt : connectionCalls.id),
+    )
     .limit(1)
     .as("oldest_call");
   const [row] = await db
@@ -246,19 +278,27 @@ async function recordedSince({ orgId, spaceIds }: SpacesScope): Promise<Date | n
 }
 
 export interface UnusedAccess {
+  /** {@link recordsCalls}: when false, the two lists are empty and say nothing. */
+  calls_recorded: boolean;
   /** The window the answer covers: how long the journal keeps a call. */
   retention_days: number;
   /** The oldest row kept for the spaces read; NULL when no call was ever recorded there. */
   calls_recorded_since: string | null;
   /**
    * The integration's oldest MCP exchange recorded with its method: from then on a tool call carries
-   * its tool. NULL when none is, and then no tool is called unused.
+   * its tool. NULL when none is.
    */
   tools_recorded_since: string | null;
   /** The distinct agents judged: active in the spaces read, not by derivation alone, declaring it. */
   declaring_agents: number;
+  /** The kept calls of runs since deleted: an agent of either list may have made them. */
+  unattributed_calls: number;
   agents_without_call: { spaceId: string; agent_package_id: string; name: string }[];
-  /** Agents that did call it, with the tools they select and no recorded call named. */
+  /**
+   * Agents that did call it, with the tools they select and no recorded call named. One whose calls
+   * do not all name their tool is left out: recorded before tools were, or request by request
+   * (a local server behind the MITM listener, `api_call`), it may have used any of them.
+   */
   agents_with_unused_tools: {
     spaceId: string;
     agent_package_id: string;
@@ -297,6 +337,10 @@ export async function readUnusedAccess(
         agentId: runs.packageId,
         toolName: connectionCalls.toolName,
         calls: sql<number>`count(*) FILTER (WHERE ${isCall()})`.mapWith(Number),
+        unattributed:
+          sql<number>`count(*) FILTER (WHERE ${isCall()} AND ${connectionCalls.runId} IS NOT NULL AND ${runs.id} IS NULL)`.mapWith(
+            Number,
+          ),
         namedSince:
           sql<Date | null>`min(${connectionCalls.createdAt}) FILTER (WHERE ${connectionCalls.mcpMethod} IS NOT NULL)`.mapWith(
             connectionCalls.createdAt,
@@ -309,18 +353,21 @@ export async function readUnusedAccess(
           eq(connectionCalls.orgId, orgId),
           inArray(connectionCalls.spaceId, [...spaceIds]),
           eq(connectionCalls.integrationId, integrationId),
-          gte(connectionCalls.createdAt, retentionStart()),
+          gte(connectionCalls.createdAt, callsKeptSince()),
         ),
       )
       .groupBy(connectionCalls.spaceId, runs.packageId, connectionCalls.toolName),
   ]);
   const manifests = await selectorlessLaunchManifests(agents);
+  const recorded = recordsCalls(integrationId);
 
   let toolsSince: Date | null = null;
+  let unattributed = 0;
   const toolsUsed = new Map<string, Set<string | null>>();
   const keyOf = (spaceId: string, agentId: string) => `${spaceId} ${agentId}`;
   for (const row of used) {
     if (row.namedSince && (!toolsSince || row.namedSince < toolsSince)) toolsSince = row.namedSince;
+    unattributed += row.unattributed;
     if (!row.agentId || !row.calls) continue;
     const key = keyOf(row.spaceId, row.agentId);
     toolsUsed.set(key, (toolsUsed.get(key) ?? new Set()).add(row.toolName));
@@ -333,7 +380,8 @@ export async function readUnusedAccess(
     const entry = parseManifestIntegrations(manifests[i]!).find((e) => e.id === integrationId);
     if (!entry) continue;
     declaring += 1;
-    const selected = toolsSince ? namedSelection(entry.tools) : [];
+    if (!recorded) continue;
+    const selected = namedSelection(entry.tools);
     for (const spaceId of agent.spaceIds) {
       const row = { spaceId, agent_package_id: agent.id, name: getPackageDisplayName(agent) };
       const called = toolsUsed.get(keyOf(spaceId, agent.id));
@@ -341,15 +389,18 @@ export async function readUnusedAccess(
         withoutCall.push(row);
         continue;
       }
+      if (called.has(null)) continue;
       const tools = selected.filter((name) => !called.has(name));
       if (tools.length) withUnusedTools.push({ ...row, tools });
     }
   }
   return {
+    calls_recorded: recorded,
     retention_days: getEnv().CONNECTION_CALLS_RETENTION_DAYS,
     calls_recorded_since: since?.toISOString() ?? null,
     tools_recorded_since: toolsSince?.toISOString() ?? null,
     declaring_agents: declaring,
+    unattributed_calls: unattributed,
     agents_without_call: withoutCall,
     agents_with_unused_tools: withUnusedTools,
   };

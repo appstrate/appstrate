@@ -13,6 +13,7 @@ import { getEnv } from "@appstrate/env";
 import { createQueue } from "../infra/queue/index.ts";
 import type { JobQueue } from "../infra/queue/index.ts";
 import { logger } from "../lib/logger.ts";
+import { callsKeptSince } from "./connection-calls.ts";
 
 /** Rows one pass of the sweep reads, and so the most one DELETE removes. */
 export const SWEEP_BATCH_SIZE = 5_000;
@@ -31,7 +32,7 @@ export async function sweepExpiredConnectionCalls(
   retentionDays: number,
   stop?: AbortSignal,
 ): Promise<number> {
-  const cutoff = new Date(Date.now() - retentionDays * 86_400_000);
+  const cutoff = callsKeptSince(retentionDays);
   let deleted = 0;
   let afterId = 0;
 
