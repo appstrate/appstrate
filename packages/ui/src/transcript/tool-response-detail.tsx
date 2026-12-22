@@ -44,7 +44,7 @@ export function ToolResponseDetail({
   metadata,
 }: {
   input: unknown;
-  /** Unwrapped (`unwrapMcpResult`). */
+  /** As `toolOutputOf` reads it. */
   output: unknown;
   error?: string | undefined;
   metadata?: Record<string, unknown> | undefined;
