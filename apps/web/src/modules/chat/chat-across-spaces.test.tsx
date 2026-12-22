@@ -30,7 +30,9 @@ const crumbTitle = await import("./chat-crumb-title.ts");
 const { fetchSessionsPage, sessionQueryKey, sessionsQueryKey } =
   await import("../../../../../packages/module-chat/src/ui/sessions.ts");
 const { ApiError } = await import("../../api/errors.ts");
-const { ConversationFiles, ShownFile } = await import("./conversation-sidebar.tsx");
+const { FilePage } = await import("./conversation-sidebar.tsx");
+const { ConversationFiles } = await import("./conversation-files-tab.tsx");
+const { ConversationAgentPage } = await import("./conversation-agent-page.tsx");
 const { ConversationAgents } = await import("./conversation-agents-tab.tsx");
 const { useConversationTabs } = await import("./use-conversation-tabs.ts");
 const { useChatCan, useChatTransport } = await import("./use-chat-runtime.ts");
@@ -47,13 +49,8 @@ const space = (id: string, permissions: string[]) => testSpace(id, permissions, 
 /** The label of a conversation's own skeleton (`conversation.loading`). */
 const THREAD_LOADING = "Chargement…";
 
-/** The Agents list's props past its conversation: every line folded. */
-const AGENTS_PROPS = {
-  open: null,
-  missing: false,
-  dispatch: () => {},
-  onShowInThread: () => {},
-};
+const noop = () => {};
+const NAV = { back: { label: "Fichiers", onClick: noop } };
 
 /** `node` with « Tous les espaces » chosen and, when `spaces` is given, the space listing answered. */
 function renderOverview(
@@ -236,7 +233,7 @@ describe("the conversation panel", () => {
 
   it("reads the runs of every space without polling: the organization stream refreshes them", () => {
     const { queryClient } = renderOverview(
-      <ConversationAgents conversationId="chs_1" active {...AGENTS_PROPS} />,
+      <ConversationAgents conversationId="chs_1" active dispatch={noop} />,
       spaces,
     );
     const query = queryClient
@@ -246,19 +243,19 @@ describe("the conversation panel", () => {
     expect((query!.options as { refetchInterval?: unknown }).refetchInterval).toBeUndefined();
   });
 
-  /** The panel's list once its query answered with `rows`, under `spaces`. */
-  function listed(
+  /** What the panel draws once the query of `path` answered with `data`, under `spaces`. */
+  function answered(
     node: React.ReactElement,
     spaces: ReturnType<typeof space>[],
     path: string,
-    rows: unknown[],
+    data: unknown,
   ): string {
     const { queryClient } = renderOverview(node, spaces);
     const query = queryClient
       .getQueryCache()
       .getAll()
       .find((q) => JSON.stringify(q.queryKey).includes(`"${path}"`));
-    queryClient.setQueryData(query!.queryKey, { object: "list", hasMore: false, data: rows });
+    queryClient.setQueryData(query!.queryKey, data);
     return renderInSpace(<SidebarProvider>{node}</SidebarProvider>, {
       queryClient,
       spanning: true,
@@ -276,16 +273,17 @@ describe("the conversation panel", () => {
       testSpace("spc_a", ["chat:read", permission]),
       testSpace("spc_b", ["chat:read"]),
     ];
-    const runList = <ConversationAgents conversationId="chs_1" active {...AGENTS_PROPS} />;
-    const fileList = <ConversationFiles conversationId="chs_1" active onSelect={() => {}} />;
+    const runList = <ConversationAgents conversationId="chs_1" active dispatch={noop} />;
+    const fileList = <ConversationFiles conversationId="chs_1" active dispatch={noop} />;
     // The row is drawn either way; only its space's name depends on how many spaces admit the list.
     const cases: [React.ReactElement, string, string, unknown[], string][] = [
       [runList, "runs:read", "/api/orgs/{orgId}/runs", runs, "#42"],
       [fileList, "files:read", "/api/orgs/{orgId}/files", files, "b.md"],
     ];
     for (const [list, permission, path, rows, row] of cases) {
-      const several = listed(list, both(permission), path, rows);
-      const single = listed(list, one(permission), path, rows);
+      const data = { object: "list", hasMore: false, total: rows.length, data: rows };
+      const several = answered(list, both(permission), path, data);
+      const single = answered(list, one(permission), path, data);
       expect(several).toContain(row);
       expect(single).toContain(row);
       expect(several).toContain("Studio");
@@ -296,19 +294,19 @@ describe("the conversation panel", () => {
   function Tabs() {
     return (
       <p>
-        {useConversationTabs("agents")
+        {useConversationTabs(null, "chs_1", true)
           .tabs.map(({ id }) => id)
           .join(",")}
       </p>
     );
   }
 
-  it("lists the agents and files tabs where some space admits them, beside Summary, Tools and Info", () => {
-    expect(renderOverview(<Tabs />, spaces).html).toContain("<p>summary,agents,tools,info</p>");
+  it("lists the agents and files tabs where some space admits them, before Conversation", () => {
+    expect(renderOverview(<Tabs />, spaces).html).toContain("<p>agents,conversation</p>");
     const files = [space("spc_a", ["chat:read"]), space("spc_b", ["chat:read", "files:read"])];
-    expect(renderOverview(<Tabs />, files).html).toContain("<p>summary,files,tools,info</p>");
+    expect(renderOverview(<Tabs />, files).html).toContain("<p>files,conversation</p>");
     expect(renderOverview(<Tabs />, [space("spc_a", ["chat:read"])]).html).toContain(
-      "<p>summary,tools,info</p>",
+      "<p>conversation</p>",
     );
   });
 
@@ -316,24 +314,24 @@ describe("the conversation panel", () => {
     const chatOnly = [
       testSpace("spc_a", ["chat:read", "runs:read", "files:read"], "spc_a", { studio: false }),
     ];
-    expect(renderOverview(<Tabs />, chatOnly).html).toContain(
-      "<p>summary,agents,files,tools,info</p>",
-    );
+    expect(renderOverview(<Tabs />, chatOnly).html).toContain("<p>agents,files,conversation</p>");
   });
 
   it("opens an agent of a space without the Studio with no way to its page: a Studio screen", () => {
-    const runs = [makeRun({ id: "run_a", spaceId: "spc_a", packageId: "@acme/reporter" })];
+    const run = makeRun({ id: "run_a", spaceId: "spc_a", packageId: "@acme/reporter" });
     const html = (studio: boolean) =>
-      listed(
-        <ConversationAgents
-          conversationId="chs_1"
+      answered(
+        <ConversationAgentPage
+          id="run_a"
           active
-          {...AGENTS_PROPS}
-          open={{ id: "run_a", above: [] }}
+          nav={NAV}
+          missing={false}
+          onShowInThread={noop}
+          dispatch={noop}
         />,
         [testSpace("spc_a", ["chat:read", "runs:read"], "spc_a", { studio })],
-        "/api/orgs/{orgId}/runs",
-        runs,
+        "/api/orgs/{orgId}/runs/{id}",
+        run,
       );
     expect(html(false)).toContain("#42");
     expect(html(false)).not.toContain("/runs/run_a");
@@ -430,11 +428,7 @@ describe("a file of another space in the context panel", () => {
 
   it("is read in its own space, not the working one", () => {
     const { queryClient } = renderOverview(
-      <ShownFile
-        file={{ id: "file_1", name: "a.md", spaceId: "spc_b" }}
-        from="thread"
-        onClose={() => {}}
-      />,
+      <FilePage file={{ id: "file_1", name: "a.md", spaceId: "spc_b" }} nav={NAV} />,
       spaces,
     );
     const [query] = queryClient.getQueryCache().findAll({ queryKey: ["get", "/api/files/{id}"] });
@@ -444,11 +438,7 @@ describe("a file of another space in the context panel", () => {
 
   it("is read in the working space when it is that space's", () => {
     const { queryClient } = renderOverview(
-      <ShownFile
-        file={{ id: "file_1", name: "a.md", spaceId: "spc_a" }}
-        from="thread"
-        onClose={() => {}}
-      />,
+      <FilePage file={{ id: "file_1", name: "a.md", spaceId: "spc_a" }} nav={NAV} />,
       spaces,
     );
     const [query] = queryClient.getQueryCache().findAll({ queryKey: ["get", "/api/files/{id}"] });
@@ -463,10 +453,10 @@ describe("a file of another space in the context panel", () => {
       { params: { path: { orgId: "org_1", id: "file_1" } } },
     ];
     const shown = () =>
-      renderInSpace(
-        <ShownFile file={{ id: "file_1", name: "le rapport" }} from="thread" onClose={() => {}} />,
-        { queryClient, spanning: false },
-      );
+      renderInSpace(<FilePage file={{ id: "file_1", name: "le rapport" }} nav={NAV} />, {
+        queryClient,
+        spanning: false,
+      });
     expect(shown()).toContain("le rapport");
     expect(queryClient.getQueryState(key)).toBeDefined();
     queryClient.setQueryData(key, {

@@ -91,7 +91,7 @@ export type CostedRun = Pick<EnrichedRun, "status" | "cost" | "cost_pricing_stat
 /** Worst first, as the ledger aggregates them. */
 const WORST_PRICING = ["unpriced", "partial", "priced"] as const satisfies RunPricingStatus[];
 
-export const worstPricing = (statuses: readonly (RunPricingStatus | null | undefined)[]) =>
+const worstPricing = (statuses: readonly (RunPricingStatus | null | undefined)[]) =>
   WORST_PRICING.find((status) => statuses.includes(status)) ?? null;
 
 /**

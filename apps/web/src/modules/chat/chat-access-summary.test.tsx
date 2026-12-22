@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The Info tab's access summary (`renderToStaticMarkup` has no DOM).
+ * The access page's summary (`renderToStaticMarkup` has no DOM).
  *
  * Two properties are worth pinning here, and both are about NOT lying:
  *
@@ -174,13 +174,13 @@ describe("the chat access summary", () => {
       seedSpaces: true,
       spaceRole: { preset_role: "operator", name: "operator" },
     });
-    expect(html).toContain(i18n.t("chat:access.roleLine", { org, space }));
+    expect(html).toContain(i18n.t("chat:context.access.roleLine", { org, space }));
   });
 
   it("judges the spaces the chat acts in, not the working space", () => {
     // The working space grants no chat permission; another one does, so the assistant can act.
-    const runAgents = i18n.t("chat:access.capability.runAgents");
-    const granted = i18n.t("chat:access.granted");
+    const runAgents = i18n.t("chat:context.access.capability.runAgents");
+    const granted = i18n.t("chat:context.access.granted");
     const acting = {
       ...spaceFixture({ preset_role: "operator", name: "operator" }),
       id: "spc_b",
@@ -199,9 +199,9 @@ describe("the chat access summary", () => {
 
   it("judges a limited conversation in its origin space alone", () => {
     // `spc_b` grants running agents; the origin space, where the chat acts too, does not.
-    const runAgents = i18n.t("chat:access.capability.runAgents");
-    const callApi = i18n.t("chat:access.capability.callApi");
-    const granted = i18n.t("chat:access.granted");
+    const runAgents = i18n.t("chat:context.access.capability.runAgents");
+    const callApi = i18n.t("chat:context.access.capability.callApi");
+    const granted = i18n.t("chat:context.access.granted");
     const chatPermissions = ["chat:write", "chat:read", "mcp:read", "mcp:invoke"];
     const origin = {
       ...spaceFixture({ preset_role: "operator", name: "operator" }),
@@ -252,7 +252,7 @@ describe("the chat access summary", () => {
         }).matchAll(/<li[^>]*>(.*?)<\/li>/g),
       ].map((m) => m[1]!);
     const row = (items: string[], key: string) =>
-      items.find((li) => li.includes(i18n.t(`chat:access.capability.${key}`)))!;
+      items.find((li) => li.includes(i18n.t(`chat:context.access.capability.${key}`)))!;
 
     const across = rows(true);
     // One space grants running agents, both browse files: the stack's tooltip names them.
@@ -261,7 +261,7 @@ describe("the chat access summary", () => {
     expect(row(across, "browseFiles")).toContain('aria-label="Studio, Coffre"');
     // A row no acting space grants reads refused, with no tiles.
     expect(row(across, "schedule")).not.toContain("space-tile-stack");
-    expect(row(across, "schedule")).toContain(i18n.t("chat:access.denied"));
+    expect(row(across, "schedule")).toContain(i18n.t("chat:context.access.denied"));
 
     // With a space selected the section is unchanged.
     expect(rows(false).some((li) => li.includes("space-tile-stack"))).toBe(false);
@@ -274,8 +274,8 @@ describe("the chat access summary", () => {
 
   it("lists the capabilities under the caller's role once permissions are known", () => {
     const html = summary({ seedSpaces: true, spaceRole: null });
-    expect(html).toContain(i18n.t("chat:access.capability.runAgents"));
-    expect(html).not.toContain(i18n.t("chat:access.previewing"));
+    expect(html).toContain(i18n.t("chat:context.access.capability.runAgents"));
+    expect(html).not.toContain(i18n.t("chat:context.access.previewing"));
   });
 });
 
@@ -285,14 +285,14 @@ describe("the capability list", () => {
   const capabilities = [
     {
       id: "a",
-      labelKey: "access.capability.runAgents",
+      labelKey: "context.access.capability.runAgents",
       held: () => true,
       verdict: "granted",
       spaceIds: ["spc_a"],
     },
     {
       id: "b",
-      labelKey: "access.capability.schedule",
+      labelKey: "context.access.capability.schedule",
       held: () => false,
       verdict: "denied",
       spaceIds: [],
@@ -307,10 +307,10 @@ describe("the capability list", () => {
     const items = [...html.matchAll(/<li[^>]*>(.*?)<\/li>/g)].map((m) => m[1]!);
     expect(items).toHaveLength(2);
 
-    const run = i18n.t("chat:access.capability.runAgents");
-    const schedule = i18n.t("chat:access.capability.schedule");
-    const granted = i18n.t("chat:access.granted");
-    const denied = i18n.t("chat:access.denied");
+    const run = i18n.t("chat:context.access.capability.runAgents");
+    const schedule = i18n.t("chat:context.access.capability.schedule");
+    const granted = i18n.t("chat:context.access.granted");
+    const denied = i18n.t("chat:context.access.denied");
 
     expect(items[0]).toContain(run);
     expect(items[0]).toContain(granted);

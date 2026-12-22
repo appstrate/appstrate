@@ -95,6 +95,12 @@ describe("handleSSEMessage", () => {
     expect(keys).not.toContain(JSON.stringify(["agents", ORG]));
   });
 
+  it("refreshes what a conversation's panel reads of its runs, whatever the frame's space", () => {
+    for (const path of ["runs", "runs/summary", "runs/{id}"]) {
+      expect(broadRunKeys(ORG, "spc_b")).toContainEqual(["get", `/api/orgs/{orgId}/${path}`]);
+    }
+  });
+
   it("refreshes a schedule's caches in the frame's space and across spaces", () => {
     const { qc, broad, invalidated } = harness();
 

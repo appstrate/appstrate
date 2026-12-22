@@ -14,6 +14,7 @@
     "./unread": "./src/ui/use-sessions.ts",
     "./conversation-stats": "./src/ui/conversation-stats.ts",
     "./conversation-tools": "./src/ui/conversation-tools.ts",
+    "./session-groups": "./src/ui/session-groups.ts",
     "./live-conversation": "./src/ui/live-conversation.ts",
     "./stored-conversation": "./src/ui/stored-conversation.ts",
     "./chat-thread": "./src/ui/chat-thread.ts",

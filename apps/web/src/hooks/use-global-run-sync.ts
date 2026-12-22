@@ -207,8 +207,10 @@ export function patchRunDetail(
 /** Typed reads no key can narrow by space: the space rides a header filled when the request leaves, or the read spans spaces. */
 const ORG_WIDE_RUN_READS = [
   ["get", "/api/runs"],
-  // The conversation panel's runs, every space's: one list per conversation.
+  // The conversation panel's runs, every space's: its list, what they add up to, the one it opens.
   ["get", "/api/orgs/{orgId}/runs"],
+  ["get", "/api/orgs/{orgId}/runs/summary"],
+  ["get", "/api/orgs/{orgId}/runs/{id}"],
 ] as const;
 
 /**

@@ -46,7 +46,10 @@ function Harness({
   unfolded?: string[];
   oneAgent?: boolean;
 }) {
-  const unfolding = useUnfoldedRuns(runs, { enabled: !!unfolded, initial: unfolded });
+  const unfolding = useUnfoldedRuns(runs, { enabled: !!unfolded });
+  // No DOM to click in: the rows asked for are unfolded as the harness renders.
+  const folded = unfolded?.find((id) => !unfolding?.isUnfolded(id));
+  if (folded) unfolding?.toggle(folded);
   const columns = useRunColumns({ agentName, agentIdentity, oneAgent, unfolding });
   return (
     <RunsTable

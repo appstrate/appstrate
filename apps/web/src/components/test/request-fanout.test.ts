@@ -365,6 +365,8 @@ describe("run cache reconciliation on reconnect", () => {
       '["packages","agents","org_1"]',
       '["get","/api/runs"]',
       '["get","/api/orgs/{orgId}/runs"]',
+      '["get","/api/orgs/{orgId}/runs/summary"]',
+      '["get","/api/orgs/{orgId}/runs/{id}"]',
       '["run-tree"]',
     ]);
     for (const key of broadRunKeys("org_1", "spc_1")) {
