@@ -115,15 +115,30 @@ export interface UpstreamMeta {
  * The line that tells the model an `api_call`'s status, its failure code when it has one, and
  * the scopes the upstream asked for, as a quoted space-separated list (RFC 6750): a scope token
  * holds no space, quote or backslash, so the quotes bound the list. `location` is where an
- * unfollowed redirect points, as the upstream wrote it.
+ * unfollowed redirect points, as the upstream wrote it; `retryAfter`, the seconds it asks to wait.
  */
 export function apiCallStatusLine(
   status: number,
-  code?: string,
-  requiredScopes?: readonly string[],
-  location?: string,
+  {
+    code,
+    requiredScopes,
+    location,
+    retryAfter,
+  }: {
+    code?: string;
+    requiredScopes?: readonly string[];
+    location?: string;
+    retryAfter?: number;
+  } = {},
 ): string {
-  return `[api_call status=${status}${code ? ` code=${code}` : ""}${requiredScopes?.length ? ` required_scopes="${requiredScopes.join(" ")}"` : ""}${location ? ` location=${JSON.stringify(location)}` : ""}]`;
+  const fields = [
+    `status=${status}`,
+    ...(code ? [`code=${code}`] : []),
+    ...(requiredScopes?.length ? [`required_scopes="${requiredScopes.join(" ")}"`] : []),
+    ...(location ? [`location=${JSON.stringify(location)}`] : []),
+    ...(retryAfter !== undefined ? [`retry_after=${retryAfter}`] : []),
+  ];
+  return `[api_call ${fields.join(" ")}]`;
 }
 
 /**

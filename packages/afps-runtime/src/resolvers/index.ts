@@ -86,6 +86,7 @@ export {
   MAX_REQUEST_BODY_SIZE,
   MAX_STREAMED_BODY_SIZE,
   STREAMING_THRESHOLD,
+  errorExcerpt,
   makeApiCallTool,
   API_CALL_BODY_FROM_FILE_RULE,
   inlineApiCallRequestJsonSchema,

@@ -1264,6 +1264,12 @@ describe("api_call tool source", () => {
         if (url.pathname === "/missing-named") {
           return Response.json({ error: "no such item" }, { status: 404 });
         }
+        if (url.pathname === "/throttled") {
+          return Response.json(
+            { error: "slow down" },
+            { status: 429, headers: { "retry-after": "30" } },
+          );
+        }
         if (url.pathname === "/missing-page") {
           return new Response("x".repeat(100_000), {
             status: 404,
@@ -1647,6 +1653,13 @@ describe("api_call tool source", () => {
       expect(rest).toEqual([]);
     });
 
+    it("names the wait a throttling upstream asks for", async () => {
+      expect(await textsOf("/throttled")).toEqual([
+        "[api_call status=429 retry_after=30]",
+        '{"error":"slow down"}',
+      ]);
+    });
+
     it("gives the `Location` of a redirect returned unfollowed", async () => {
       expect(await textsOf("/logs")).toEqual([`[api_call status=302 location="${SIGNED_URL}"]`]);
     });
@@ -1699,6 +1712,22 @@ describe("api_call tool source", () => {
           expect(new Uint8Array(readFileSync(join(dir, "out/body")))).toEqual(bytes);
         });
       }
+
+      it("shows the error and the wait of a refused call written to a file", async () => {
+        const texts = await saved("/throttled", "out/items.json");
+        const body = '{"error":"slow down"}';
+        expect(texts.map((text) => JSON.parse(text))).toEqual([
+          {
+            kind: "file",
+            path: "out/items.json",
+            size: body.length,
+            status: 429,
+            retry_after: 30,
+            excerpt: body,
+          },
+        ]);
+        expect(readFileSync(join(dir, "out/items.json"), "utf8")).toBe(body);
+      });
 
       it("says a text was cut beside the file, never in it", async () => {
         await cutting(async () => {

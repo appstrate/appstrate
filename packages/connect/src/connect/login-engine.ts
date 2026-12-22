@@ -36,6 +36,7 @@
  */
 
 import { matchesAuthorizedUriSpec } from "@appstrate/afps-shared/authorized-uris";
+import { retryAfterSeconds } from "@appstrate/core/retry-after";
 import {
   RequestTemplateError,
   substituteRequest,
@@ -564,19 +565,6 @@ function failedStatusReason(status: number, login: LoginRequestSpec): LoginError
   if (NOT_A_LOGIN_STATUSES.has(status)) return "unexpected_status";
   const judged = (login.success_criteria?.length ?? 0) > 0;
   return judged || REFUSAL_STATUSES.has(status) ? "rejected" : "unexpected_status";
-}
-
-const RETRY_AFTER_MAX_SECONDS = 86_400;
-
-/** RFC 9110 §10.2.3 `Retry-After` (delay-seconds or IMF-fixdate) in whole seconds, at most a day. */
-function retryAfterSeconds(header: string | null, now: number): number | undefined {
-  const value = header?.trim() ?? "";
-  const seconds = /^\d+$/.test(value)
-    ? Number(value)
-    : /^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(value)
-      ? Math.max(0, Math.ceil((Date.parse(value) - now) / 1000))
-      : NaN;
-  return Number.isNaN(seconds) ? undefined : Math.min(seconds, RETRY_AFTER_MAX_SECONDS);
 }
 
 /**

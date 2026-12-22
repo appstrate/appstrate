@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `@appstrate/core/retry-after` exports `retryAfterSeconds`: a `Retry-After` header, delay-seconds or HTTP-date, in whole seconds, at most a day.
 - `@appstrate/core/skill-uri` exports `isModelInvocable`: whether a skill's front matter lets the model pick it by itself, which `disable-model-invocation: true` forbids (#2763).
 - `@appstrate/core/integration` exports `apiCallGrant`: what a tool selection gets of an `api_call`/`api_upload` pair once names are blocked or hidden (`call`, `upload`, and the `lost` names). `selectedApiCallConfigs`, `hiddenToolNames` and `scopesContributedByTools` read it.
 - `@appstrate/core/list-query` exports `parseStrictQuery`: a request's query read through a strict Zod object, an unknown parameter or an invalid value being one 400 `invalid_request` naming it.
