@@ -15,7 +15,9 @@
 #   - poppler-utils    `pdftotext` & co: PDF text extraction
 #   - file, zip        file-type detection and archive creation: the two commands agents most
 #                      often reach for and miss (busybox ships `unzip` but neither of these)
-#   - ripgrep, fd      the Pi SDK's search tools call them
+#   - ripgrep, fd      the Pi SDK's search tools call them, and the platform prompt names them
+#   - grep             GNU grep: busybox's refuses `--include` and `--exclude-dir`, so a search
+#                      written for it finds nothing once its errors are discarded
 #
 # Python isolation via a virtualenv, `/opt/agent-venv`, which the image puts first on `PATH` and
 # names in `VIRTUAL_ENV` (an `ENV` line in the Dockerfile: a script cannot set the image's
@@ -60,6 +62,7 @@ apk add --no-cache \
     fd \
     file \
     git \
+    grep \
     openssh-client \
     poppler-utils \
     py3-pip \

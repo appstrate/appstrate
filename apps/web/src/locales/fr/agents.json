@@ -1136,6 +1136,8 @@
   "launchWarnings.cause.other_other": "L'agent est informé qu'elles sont indisponibles.",
   "launchWarnings.skillsContext": "Les skills chargés au démarrage prennent plus d'un quart du contexte du modèle",
   "launchWarnings.skillsContextCause": "Passez à « À la demande » ceux qui ne servent que dans certains cas.",
+  "launchWarnings.timeoutCapped": "Le timeout de l'agent dépasse le plafond de l'instance",
+  "launchWarnings.timeoutCappedCause": "Ses runs s'arrêtent à ce plafond, avant la durée déclarée.",
   "launchWarnings.skillScripts_one": "Le skill {{names}} ne peut pas exécuter ses scripts",
   "launchWarnings.skillScripts_other": "Les skills {{names}} ne peuvent pas exécuter leurs scripts",
   "launchWarnings.skillScriptsCause_one": "Cet agent s'exécute sans sandbox : déclarez l'intégration Sandbox pour que le skill puisse lancer ses scripts.",

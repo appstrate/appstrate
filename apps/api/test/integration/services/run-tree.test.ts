@@ -553,6 +553,24 @@ describe("run trees", () => {
       expect(await refusalCode(launch(parent.id, inline()))).toBe("run_tree_deadline_passed");
       expect(await childrenOf(parent.id)).toEqual([]);
     });
+
+    it("gives an inline child the time its parent has left, unless it states a timeout", async () => {
+      const parent = await hostedParent({}, { deadlineAt: Date.now() + 600_000 });
+      const timeoutOf = async (manifest: Record<string, unknown>) => {
+        const { runId } = await launch(parent.id, inline(manifest));
+        const [row] = await db
+          .select({ manifest: packages.draftManifest })
+          .from(packages)
+          .where(eq(packages.id, (await rowOf(runId)).packageId!));
+        return (row!.manifest as { timeout?: number }).timeout;
+      };
+      const { timeout: _timeout, ...untimed } = inlineAgentManifest();
+      const given = await timeoutOf(untimed);
+      // Its parent's 600 s, less the 10 s its parent keeps to conclude.
+      expect(given).toBeLessThanOrEqual(590);
+      expect(given).toBeGreaterThan(560);
+      expect(await timeoutOf({ ...untimed, timeout: 45 })).toBe(45);
+    });
   });
 
   describe("an inline child's scope", () => {
@@ -592,6 +610,10 @@ describe("run trees", () => {
       expect(await refusalCode(launch(parent.id, inline(platformChild(["log", "note"]))))).toBe(
         "run_tree_tool_not_held",
       );
+
+      // Named without its tools, the integration comes with the parent's, not with its defaults.
+      const { integrations_configuration: _tools, ...named } = platformChild([]);
+      expect((await launch(parent.id, inline(named))).runId).toBeString();
 
       const older = await hostedParent(
         { resolvedIntegrationVersions: { [PLATFORM]: { version: "1.0.0", source: "version" } } },

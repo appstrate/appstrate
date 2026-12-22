@@ -58,11 +58,13 @@ import {
 } from "./inline-run.ts";
 import { recordAudit } from "./audit.ts";
 import { checkRunTreeRateLimit } from "./org-run-rate-limit.ts";
-import { getInlineRunLimits } from "./run-limits.ts";
+import { getInlineRunLimits, getPlatformRunLimits } from "./run-limits.ts";
 import {
+  childDeadline,
   descendantIds,
   hostedRunTreeScope,
   inheritDependencies,
+  secondsLeft,
   undeclaredByParent,
   type RunTreeLaunch,
   type RunTreeScope,
@@ -449,13 +451,20 @@ async function launchInlineChild(
     new Set(drafts.map(([id]) => id)),
   );
   // What the child inherits of its parent's working copies, it runs as its parent does.
-  const inherited =
-    completed === request.manifest
-      ? []
-      : [...dependencyIds(completed, "integrations"), ...dependencyIds(completed, "skills")];
+  const inherited = (["integrations", "skills"] as const).flatMap((kind) => {
+    const named = dependencyIds(request.manifest, kind);
+    return dependencyIds(completed, kind).filter((id) => !named.includes(id));
+  });
   const dependencyOverrides = Object.fromEntries(drafts.filter(([id]) => inherited.includes(id)));
   const body: InlineRunBody = {
-    manifest: imposeApiAccess(completed, parentScope),
+    manifest: {
+      // A child that states no `timeout` has all the time its parent has left to give.
+      timeout: secondsLeft(
+        getPlatformRunLimits().timeout_ceiling_seconds,
+        childDeadline(parent.hosted.deadlineAt),
+      ),
+      ...imposeApiAccess(completed, parentScope),
+    },
     prompt: request.prompt,
     ...(request.input ? { input: request.input } : {}),
     connection_overrides: imposedConnections(completed, parentScope, connectionOverrides),

@@ -208,17 +208,17 @@ describe("skill_scripts_need_sandbox at the launch doors", () => {
     dependencies: { skills: { [SKILL]: "^1.0.0" }, integrations: {} },
   };
 
-  async function seedPublishedAgent(): Promise<void> {
+  async function seedPublishedAgent(published = manifest): Promise<void> {
     await seedSkill({ "scripts/go.sh": "echo go" });
     await seedPackage({
       id: AGENT,
       orgId: ctx.orgId,
       homeSpaceId: ctx.defaultSpaceId,
       createdBy: ctx.user.id,
-      draftManifest: manifest,
+      draftManifest: published,
       draftContent: "Do the task.",
     });
-    await seedPublishedVersion(AGENT, "1.0.0", { manifest, content: "Do the task." });
+    await seedPublishedVersion(AGENT, "1.0.0", { manifest: published, content: "Do the task." });
     await activatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, AGENT);
   }
 
@@ -237,6 +237,28 @@ describe("skill_scripts_need_sandbox at the launch doors", () => {
     );
     expect(res.status).toBe(201);
     expect(await codes(res)).toContain("skill_scripts_need_sandbox");
+  });
+
+  it("says a timeout above the ceiling is capped, on an agent and on an inline run", async () => {
+    await seedPublishedAgent({ ...manifest, timeout: 7200 });
+    await seedDefaultModel();
+    const launch = (path: string, body: unknown) =>
+      withRefusingProvider(async () =>
+        app.request(path, {
+          method: "POST",
+          headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      );
+    const prompt = "Do the task.";
+    for (const res of [
+      await launch(`/api/agents/${AGENT}/run`, { input: {} }),
+      await launch("/api/runs/inline", { manifest: { ...manifest, timeout: 7200 }, prompt }),
+    ]) {
+      expect(await codes(res)).toContain("timeout_capped");
+    }
+    const within = await launch("/api/runs/inline", { manifest, prompt });
+    expect(await codes(within)).not.toContain("timeout_capped");
   });
 
   it("says nothing on a run a remote runner executes with its own tools", async () => {

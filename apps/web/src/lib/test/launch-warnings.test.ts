@@ -22,6 +22,7 @@ import {
   noneChosenBy,
   skillScriptsToast,
   skillsContextToast,
+  timeoutToast,
   warnedIntegrationIds,
   type LaunchWarning,
 } from "../launch-warnings.ts";
@@ -421,5 +422,18 @@ describe("skillsContextToast", () => {
 
   it("says nothing without that warning", () => {
     expect(skillsContextToast([warning("@acme/gmail")])).toBeNull();
+  });
+});
+
+describe("timeoutToast", () => {
+  it("says the runs end before the agent's timeout, and only when they do", async () => {
+    await i18n.changeLanguage("fr");
+    const capped: LaunchWarning = { field: "timeout", code: "timeout_capped", message: "x" };
+    expect(timeoutToast([warning("@acme/gmail"), capped])).toEqual({
+      message: "Le timeout de l'agent dépasse le plafond de l'instance",
+      description: "Ses runs s'arrêtent à ce plafond, avant la durée déclarée.",
+    });
+    expect(warnedIntegrationIds([capped])).toEqual([]);
+    expect(timeoutToast([warning("@acme/gmail")])).toBeNull();
   });
 });

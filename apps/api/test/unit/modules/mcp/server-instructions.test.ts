@@ -193,6 +193,7 @@ describe("MCP server instructions — connect bullet", () => {
       expect(bullet).toMatch(/on `field: skills.<id>`/);
       expect(bullet).toMatch(/declaring `@appstrate\/sandbox` gives it one/);
       expect(bullet).toMatch(/`skills_fill_context` on `field: skills`.*`on_demand: true`/);
+      expect(bullet).toMatch(/`timeout_capped` on `field: timeout`.*no value lifts it/);
     }
   });
 

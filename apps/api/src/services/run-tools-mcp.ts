@@ -438,11 +438,13 @@ const RUN_TOOLS: RunTool[] = [
       "In the shared workspace nothing is locked: give children running side by side paths of their " +
       'own, or `workspace: "separate"`. What they write under `./outputs/` is published when the run ' +
       "that owns the workspace ends.\n\n" +
+      "An inline child has the time this run has left, unless `manifest.timeout` (in seconds) gives " +
+      "it less, and always has `publish_file`, which no manifest declares.\n\n" +
       "To give an inline child less, name what it holds of this run's in `manifest.dependencies`, " +
       'as objects: `{"integrations": {"@scope/name": "^1.0.0"}, "skills": {}}`. It then holds those ' +
-      "only. " +
-      '`manifest.integrations_configuration["@scope/name"].tools` lists the only tools it holds of ' +
-      "one, without the prefix your own tool names carry; a child launches runs only when " +
+      "only, with this run's tools of each. " +
+      '`manifest.integrations_configuration["@scope/name"].tools` narrows them to those it lists, ' +
+      "without the prefix your own tool names carry; a child launches runs only when " +
       "`start_run` is listed there. For a structured result, set `manifest.output.schema`: it gives " +
       "the child its `output` tool and makes it return that shape. Without it the child has no " +
       "`output` tool, and its last message is its result.",

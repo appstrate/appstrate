@@ -306,13 +306,30 @@ function parseWithSchema(
   if (!result.success) {
     const issues = result.error.issues.map((issue): ManifestIssue => ({
       path: issue.path.join("."),
-      message: issue.message,
+      message: issue.message + dependencyValueHint(issue.path),
     }));
     const errors = issues.map((issue) => `${issue.path}: ${issue.message}`);
     return { valid: false, errors, issues };
   }
 
   return { valid: true, errors: [], manifest: result.data };
+}
+
+/** Where a manifest configures the packages each `dependencies` table names. */
+const DEPENDENCY_CONFIGURATION: Readonly<Record<string, string>> = {
+  integrations: "integrations_configuration",
+  skills: "skills_configuration",
+};
+
+/** For an issue on a dependency's value, a range alone: where the rest an author puts there goes. */
+function dependencyValueHint([root, kind, id, ...rest]: readonly PropertyKey[]): string {
+  const configuration = DEPENDENCY_CONFIGURATION[String(kind)];
+  if (root !== "dependencies" || !configuration || id === undefined || rest.length > 0) return "";
+  const options = kind === "integrations" ? " (`tools`, `scopes`, `required`)" : "";
+  return (
+    `. \`dependencies.${String(kind)}\` maps a package id to its version range alone, such as ` +
+    `"^1.0.0"; its options${options} go in \`${configuration}["<package id>"]\``
+  );
 }
 
 /**

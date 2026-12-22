@@ -169,8 +169,13 @@ export function largeResultFinisher(
         const kept = budget.blobStore.read(uri);
         if (!kept) throw new Error(`${uri} is not kept by this loop`);
         return {
+          // The store keeps text only; `ignoreBOM` keeps the BOM of one that has it.
           contents: [
-            { uri, mimeType: kept.mimeType, blob: Buffer.from(kept.bytes).toString("base64") },
+            {
+              uri,
+              mimeType: kept.mimeType,
+              text: new TextDecoder("utf-8", { ignoreBOM: true }).decode(kept.bytes),
+            },
           ],
         };
       },

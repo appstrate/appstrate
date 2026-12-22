@@ -129,7 +129,10 @@ describe("full persona invariants", () => {
 
   it("gives work on common material to one lead run, whose children share its workspace", () => {
     expect(FULL).toContain("ONE lead run");
-    expect(FULL).toContain("a subset of its parent's integrations, tools and skills");
+    expect(FULL).toContain("launch each child with a `display_name` and a `prompt` alone");
+    expect(FULL).toContain("read each child's report whole");
+    expect(FULL).toContain("check at its source every finding it puts forward");
+    expect(FULL).toContain("a run that declares none has 300 seconds");
     expect(FULL).toContain("hand back paths, never contents");
     expect(FULL).toContain('{"tools": ["log", "start_run", "cancel_run"]}');
   });

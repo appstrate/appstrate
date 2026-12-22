@@ -12,6 +12,7 @@ import {
   isRunSizeAllowed,
   resolveAgentResources,
   resolveRunTimeout,
+  timeoutLaunchWarnings,
   runIsSized,
   DEFAULT_RUN_SIZE,
   DEFAULT_RUN_TIMEOUT_SECONDS,
@@ -91,6 +92,19 @@ describe("run-limits registry", () => {
  */
 describe("resolveRunTimeout", () => {
   const CEILING = 900;
+
+  it("warns a launch whose timeout it caps, and no other", () => {
+    expect(timeoutLaunchWarnings({ timeout: 3600 })).toEqual([
+      {
+        field: "timeout",
+        code: "timeout_capped",
+        message:
+          "The agent's timeout (3600 s) is above this deployment's ceiling: the run ends after 900 s at the latest.",
+      },
+    ]);
+    expect(timeoutLaunchWarnings({ timeout: CEILING })).toEqual([]);
+    expect(timeoutLaunchWarnings({})).toEqual([]);
+  });
 
   beforeEach(() => {
     _setRunLimitsForTesting({ timeout_ceiling_seconds: CEILING }, {});

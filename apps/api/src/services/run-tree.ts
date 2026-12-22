@@ -194,11 +194,12 @@ const SELECTED_ONLY: ReadonlySet<string> = new Set(["start_run", "cancel_run"]);
 
 /**
  * An inline child whose manifest names no dependency holds what its parent holds (its integrations,
- * their tools, its skills), except `start_run` and `cancel_run`; one that names any holds those
- * only. It takes the rest of its parent's `integrations_configuration` with them (`scopes`, not
- * `required`: what the parent cannot run without, its child may), where a field its own sets wins:
- * such a child selects `start_run` there. A skill its parent does not load whole is `on_demand` in
- * the child, unless its own `skills_configuration` says otherwise. `drafts`: the parent's dependencies resolved to their
+ * their tools, its skills); one that names any holds those only. Either way it uses an integration
+ * as its parent does: it takes its tools, except `start_run` and `cancel_run`, and the rest of its
+ * `integrations_configuration` (`scopes`, not `required`: what the parent cannot run without, its
+ * child may), where a field its own sets wins: such a child selects `start_run` there. A skill it
+ * inherits that its parent does not load whole is `on_demand`, unless its own
+ * `skills_configuration` says otherwise. `drafts`: the parent's dependencies resolved to their
  * working copy.
  */
 export function inheritDependencies(
@@ -209,23 +210,27 @@ export function inheritDependencies(
 ): Record<string, unknown> {
   const own = manifest.integrations_configuration ?? {};
   const ownSkills = manifest.skills_configuration ?? {};
-  if (!namesNoDependency(manifest.dependencies) || !isPlainObject(own) || !isPlainObject(ownSkills))
-    return manifest;
+  if (!isPlainObject(own) || !isPlainObject(ownSkills)) return manifest;
+  const inheritsAll = namesNoDependency(manifest.dependencies);
+  const named = asRecord(asRecord(manifest.dependencies).integrations);
+  if (!inheritsAll && Object.keys(named).length === 0) return manifest;
 
   const integrations: Record<string, string> = {};
   const configuration: Record<string, unknown> = { ...own };
   for (const [id, held] of parent.tools) {
+    if (!inheritsAll && !Object.hasOwn(named, id)) continue;
     const tools =
       held === "*"
         ? TOOLS_WILDCARD
         : [...held].filter((name) => id !== PLATFORM_INTEGRATION_ID || !SELECTED_ONLY.has(name));
-    if (tools.length === 0 && !Object.hasOwn(own, id)) continue;
+    if (inheritsAll && tools.length === 0 && !Object.hasOwn(own, id)) continue;
     // No version: the definition the platform ships, or a draft.
     integrations[id] = parent.integrationVersions[id]?.version ?? "*";
     const selected = own[id] ?? {};
     const { required: _required, ...inherited } = asRecord(parent.configuration[id]);
     configuration[id] = isPlainObject(selected) ? { ...inherited, tools, ...selected } : selected;
   }
+  if (!inheritsAll) return { ...manifest, integrations_configuration: configuration };
   const skills = Object.fromEntries(
     [...parent.agentSkills].map(([id, { version }]) => [id, drafts.has(id) ? "*" : version]),
   );
@@ -327,9 +332,11 @@ export function childScopeRefusal(parent: RunTreeScope, child: RunTreeScope): Ap
         code: "run_tree_tool_not_held",
         title: "Forbidden",
         detail:
-          missing === "*"
-            ? `The child run selects every tool of '${id}', which this run does not hold. List in ${key} only tools this run holds.`
-            : `The child run selects the tool '${missing}' of '${id}', which this run does not hold: a child run holds only its parent's tools. Change ${key}, whose default is the integration's \`default_tools\`.`,
+          held === undefined
+            ? `The child run uses the integration '${id}', which this run started without: a child run holds only what its parent holds. Remove it from \`manifest.dependencies.integrations\`.`
+            : missing === "*"
+              ? `The child run selects every tool of '${id}', which this run does not hold. List in ${key} only tools this run holds.`
+              : `The child run selects the tool '${missing}' of '${id}', which this run does not hold: a child run holds only its parent's tools. Remove it from ${key}, or leave ${key} out to give the child this run's tools.`,
       });
     }
   }

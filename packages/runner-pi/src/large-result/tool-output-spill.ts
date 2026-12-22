@@ -19,7 +19,7 @@ export interface ToolOutputBudgetDeps {
   blobStore: BlobStore;
 }
 
-// ≈ 900 chars: well above the agent-side workspace pointer (~200 chars) that would replace it.
+// ≈ 900 chars: about what the workspace pointer that would replace it takes.
 const ALWAYS_INLINE_TOKENS = 256;
 
 interface ResourceLinkBlock {

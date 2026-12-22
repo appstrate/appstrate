@@ -19,9 +19,10 @@ import type {
   SandboxResourceCapabilities,
   WorkloadResources,
 } from "@appstrate/core/platform-types";
+import type { RunLaunchWarningCode } from "@appstrate/core/integration";
 import { RUN_SIZES, type RunSize } from "@appstrate/db/schema";
 import { runnerGrants } from "./runner-grants.ts";
-import { invalidRequest } from "../lib/errors.ts";
+import { invalidRequest, type ResolutionFieldError } from "../lib/errors.ts";
 import { logger } from "../lib/logger.ts";
 import { formatZodIssues } from "../lib/zod-format.ts";
 
@@ -175,6 +176,21 @@ export function resolveRunTimeout(
     effectiveSeconds: Math.min(declaredSeconds, ceiling),
     capped: declaredSeconds > ceiling,
   };
+}
+
+const TIMEOUT_CAPPED: RunLaunchWarningCode = "timeout_capped";
+
+/** The launch warning of a run whose agent asks for more time than the deployment allows. */
+export function timeoutLaunchWarnings(manifest: { timeout?: unknown }): ResolutionFieldError[] {
+  const { declaredSeconds, effectiveSeconds, capped } = resolveRunTimeout(manifest.timeout);
+  if (!capped) return [];
+  return [
+    {
+      field: "timeout",
+      code: TIMEOUT_CAPPED,
+      message: `The agent's timeout (${declaredSeconds} s) is above this deployment's ceiling: the run ends after ${effectiveSeconds} s at the latest.`,
+    },
+  ];
 }
 
 // ---------------------------------------------------------------------------

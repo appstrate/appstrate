@@ -50,7 +50,7 @@ import {
   type IntegrationManifestCache,
 } from "./integration-service.ts";
 import { buildShadowLoadedPackage, generateShadowPackageId } from "./inline-shadow-package.ts";
-import { getInlineRunLimits } from "./run-limits.ts";
+import { getInlineRunLimits, timeoutLaunchWarnings } from "./run-limits.ts";
 import { validateAgentReadiness, collectAgentReadiness } from "./agent-readiness.ts";
 import { skillScriptWarnings } from "./skill-launch-warnings.ts";
 import { VERSION_SELECTOR_DRAFT } from "./agent-version-resolver.ts";
@@ -114,7 +114,7 @@ export async function runInlinePreflight(params: {
   noServeWithoutConnection?: boolean;
   /**
    * The run executes on a remote runner (`POST /api/runs/remote`), which has a workspace of its
-   * own: no `skill_scripts_need_sandbox`.
+   * own and applies no timeout: no `skill_scripts_need_sandbox`, no `timeout_capped`.
    */
   remoteRunner?: true;
 }): Promise<InlineRunPreflightResult> {
@@ -317,6 +317,7 @@ export async function runInlinePreflight(params: {
     if (!params.remoteRunner) {
       warnings = [
         ...warnings,
+        ...timeoutLaunchWarnings(manifest),
         ...(await skillScriptWarnings({
           agentManifest: manifest as Record<string, unknown>,
           orgId,

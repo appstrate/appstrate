@@ -24,6 +24,8 @@ const RUN_LAUNCH_WARNING_MEANINGS: Record<RunLaunchWarningCode, string> = {
     "cannot run",
   skills_fill_context:
     "the skills loaded in its system prompt take more than a quarter of its model's context window",
+  timeout_capped:
+    "its `timeout` is above this deployment's ceiling, so it ends earlier, after the time `message` gives",
 };
 
 /** The launch warnings about the run itself rather than an integration, each with its meaning. */

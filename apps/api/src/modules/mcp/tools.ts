@@ -1930,8 +1930,9 @@ const INLINE_ONLY_START_RUN_PROPERTIES: Record<string, object> = {
       dependencies: {
         type: "object",
         description:
-          "Exact AFPS dependencies override. `integrations` maps each `@scope/name` to its " +
-          "version: take both from `get_me` (`integration_package_id`, `version`).",
+          "Exact AFPS dependencies override. `integrations` maps each `@scope/name` to a version " +
+          "range: one your instructions already show, as it stands, else `version` from `get_me` " +
+          "(`integration_package_id`, `version`).",
         additionalProperties: true,
       },
       integrations_configuration: {

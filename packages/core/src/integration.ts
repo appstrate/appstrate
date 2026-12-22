@@ -2197,6 +2197,28 @@ export interface AgentIntegrationScopeError {
   message: string;
 }
 
+/** The tools of the run itself, which `@appstrate/runner-pi` registers: no manifest selects them. */
+const RUN_OWN_TOOLS: ReadonlySet<string> = new Set(["output", "publish_file", "read_resource"]);
+
+const LISTED_TOOLS_MAX = 40;
+
+function unknownToolMessage(tool: string, integrationId: string, exposed: ReadonlySet<string>) {
+  const refused = `Tool "${tool}" is not exposed by integration ${integrationId}`;
+  if (RUN_OWN_TOOLS.has(tool)) {
+    return (
+      `${refused}: it belongs to the run itself and is never selected, so remove it (every run ` +
+      "has `publish_file` and `read_resource`, and `output` when its manifest sets `output.schema`)"
+    );
+  }
+  const names = [...exposed].sort();
+  if (names.length === 0) return `${refused}, which exposes none`;
+  const more = names.length - LISTED_TOOLS_MAX;
+  return (
+    `${refused}, which exposes: ${names.slice(0, LISTED_TOOLS_MAX).join(", ")}` +
+    (more > 0 ? ` and ${more} more` : "")
+  );
+}
+
 /**
  * Validate an agent's tool/scope selection against the integration's
  * effective tool catalog and scope_catalog. Returns an array of structured
@@ -2263,7 +2285,7 @@ export function validateAgentIntegrationScopes(
         errors.push({
           field: `integrations_configuration.${selection.id}.tools`,
           code: "unknown_tool",
-          message: `Tool "${tool}" is not exposed by integration ${selection.id}`,
+          message: unknownToolMessage(tool, selection.id, allowed),
         });
       }
     }
@@ -2586,11 +2608,13 @@ export type ConnectionResolutionWarningCode = (typeof CONNECTION_RESOLUTION_WARN
  * same `warnings[]`. `skill_scripts_need_sandbox` (`field: skills.<id>`): a skill of the agent
  * ships scripts and no declared integration gives the run a workspace ({@link providesWorkspace})
  * to execute them in. `skills_fill_context` (`field: skills`): the skills loaded whole in the
- * system prompt take more than a quarter of the model's context window.
+ * system prompt take more than a quarter of the model's context window. `timeout_capped`
+ * (`field: timeout`): the agent's timeout exceeds the deployment's ceiling, which the run gets.
  */
 export const RUN_LAUNCH_WARNING_CODES = [
   "skill_scripts_need_sandbox",
   "skills_fill_context",
+  "timeout_capped",
 ] as const;
 
 export type RunLaunchWarningCode = (typeof RUN_LAUNCH_WARNING_CODES)[number];
