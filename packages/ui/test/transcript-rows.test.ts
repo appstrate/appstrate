@@ -427,6 +427,21 @@ describe("filters, search, counts, text", () => {
     });
   });
 
+  it("says of which child run an alert is, and why", () => {
+    const alert = (data: Record<string, unknown>) =>
+      stepText(step("1", "child_run_alert", "warn", data) as StepItem["step"], t);
+    const run = { id: "run_a", packageId: "@acme/summary", name: "Audit", status: "running" };
+    expect(alert({ message: "A child run…", reason: "silent", run })).toEqual({
+      label: "transcript.step.child_run_alert",
+      detail: "Audit · transcript.step.child_run_alert.silent",
+    });
+    expect(alert({ reason: "deadline", run: { ...run, name: null } }).detail).toBe(
+      "@acme/summary · transcript.step.child_run_alert.deadline",
+    );
+    // A reason this version does not know names the run alone.
+    expect(alert({ reason: "later", run }).detail).toBe("Audit");
+  });
+
   it("says which runs woke a conversation, a `reprompt` with no such reason staying one", () => {
     const woken = step("1", "reprompt", "info", {
       text: "A run you launched ended…",

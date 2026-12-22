@@ -454,6 +454,28 @@ describe("a file of another space in the context panel", () => {
     const [query] = queryClient.getQueryCache().findAll({ queryKey: ["get", "/api/files/{id}"] });
     expect(JSON.stringify(query!.queryKey)).toContain('"X-Space-Id":"spc_a"');
   });
+
+  it("is found by the organization when its space is unknown, and takes its own name once read", () => {
+    const queryClient = memberSpaceClient(spaces);
+    const key = [
+      "get",
+      "/api/orgs/{orgId}/files/{id}",
+      { params: { path: { orgId: "org_1", id: "file_1" } } },
+    ];
+    const shown = () =>
+      renderInSpace(
+        <ShownFile file={{ id: "file_1", name: "le rapport" }} from="thread" onClose={() => {}} />,
+        { queryClient, spanning: false },
+      );
+    expect(shown()).toContain("le rapport");
+    expect(queryClient.getQueryState(key)).toBeDefined();
+    queryClient.setQueryData(key, {
+      ...fileFixture({ name: "report.zip", spaceId: "spc_b" }),
+      mime: "application/zip",
+    });
+    expect(shown()).toContain("report.zip");
+    expect(shown()).not.toContain("le rapport");
+  });
 });
 
 describe("the stream's chat channel", () => {

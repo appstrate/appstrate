@@ -595,15 +595,27 @@ const STEP_LABEL_KEYS: Record<string, string> = {
   file_published: "transcript.step.file_published",
   log: "transcript.step.log",
   runtime_ready: "transcript.step.runtime_ready",
+  child_run_alert: "transcript.step.child_run_alert",
 };
 
-/** Each run that ended, by its name (else its agent's id, else its own) with its status. */
+/** What a `child_run_alert` says of its run, by its `reason`. */
+const ALERT_REASON_KEYS: Record<string, string> = {
+  silent: "transcript.step.child_run_alert.silent",
+  deadline: "transcript.step.child_run_alert.deadline",
+};
+
+/** A run as a step names it: its name, else its agent's id, else its own. */
+function runName(run: Record<string, unknown>): string | undefined {
+  return stringOf(run.name) ?? stringOf(run.packageId) ?? stringOf(run.id);
+}
+
+/** Each run that ended, by its name ({@link runName}) with its status. */
 function endedRunsText(
   runs: readonly Record<string, unknown>[],
   t: TranscriptTranslate,
 ): string | undefined {
   const lines = runs.flatMap((run) => {
-    const name = stringOf(run.name) ?? stringOf(run.packageId) ?? stringOf(run.id);
+    const name = runName(run);
     const status = stringOf(run.status);
     if (!name) return [];
     return [status ? `${name} · ${t(`common:status.${status}`)}` : name];
@@ -645,6 +657,12 @@ export function stepText(
           : code;
       const message = stringOf(data.message);
       detail = category && message ? `${category} · ${message}` : (message ?? category);
+      break;
+    }
+    case "child_run_alert": {
+      const reason = ALERT_REASON_KEYS[stringOf(data.reason) ?? ""];
+      const parts = [runName(asRecordOrNull(data.run) ?? {}), reason && t(reason)];
+      detail = parts.filter(Boolean).join(" · ") || undefined;
       break;
     }
     case "compaction":

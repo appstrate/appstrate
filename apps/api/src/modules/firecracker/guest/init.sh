@@ -54,6 +54,15 @@ mount -t devtmpfs devtmpfs /dev     2>/dev/null || true
 mkdir -p /dev/pts /dev/shm
 mount -t devpts   devpts   /dev/pts 2>/dev/null || true
 mount -t tmpfs -o nosuid,nodev tmpfs /dev/shm 2>/dev/null || true
+# devtmpfs holds the kernel's device nodes only; these links are userspace's to
+# create. bash opens `<(...)` and `>(...)` by a /dev/fd path. /proc/self is the
+# opening process itself, whose own entry hidepid=2 never hides, so they serve
+# every uid and show none of another's descriptors. Without them the shell is
+# degraded and nothing less isolated: a failure is logged, the boot goes on.
+for link in fd=fd stdin=fd/0 stdout=fd/1 stderr=fd/2; do
+  [ -e "/dev/${link%%=*}" ] || ln -s "/proc/self/${link#*=}" "/dev/${link%%=*}" \
+    || log "could not create /dev/${link%%=*}"
+done
 
 # --- Kernel hardening for a shared /tmp --------------------------------------
 # Runners run model-chosen commands on uids of one shared namespace: no uid

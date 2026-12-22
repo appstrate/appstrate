@@ -127,6 +127,16 @@ describe("guest supervisor", () => {
     );
   });
 
+  it("links /dev/fd and the standard streams once /proc and /dev are mounted, never halting the boot", async () => {
+    const init = await read("guest", "init.sh");
+    const start = init.indexOf("for link in fd=fd stdin=fd/0 stdout=fd/1 stderr=fd/2; do");
+    expect(start).toBeGreaterThan(init.indexOf("mount -t proc "));
+    expect(start).toBeGreaterThan(init.indexOf("mount -t devtmpfs"));
+    const loop = init.slice(start, init.indexOf("done", start));
+    expect(loop).toContain("|| log");
+    expect(loop).not.toContain("vm_exit");
+  });
+
   it("strips setuid, setgid and file capabilities from the rootfs, failing the build on error, and asserts the result", async () => {
     const dockerfile = await read("scripts", "Dockerfile.rootfs");
     const strip =

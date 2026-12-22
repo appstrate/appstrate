@@ -16,6 +16,7 @@ const app = getTestApp();
 /** `[path, a query it answers 200 to]`. */
 const LISTS: Array<(ctx: TestContext, runId: string) => [string, string]> = [
   (_, runId) => [`/api/runs/${runId}/transcript`, "limit=5&after=0&tool_call_id=call_1"],
+  (_, runId) => [`/api/runs/${runId}/progress`, ""],
   () => ["/api/files", "limit=5"],
   (ctx) => [`/api/orgs/${ctx.orgId}/files`, "limit=5"],
   () => ["/api/integrations/calls", "limit=5"],

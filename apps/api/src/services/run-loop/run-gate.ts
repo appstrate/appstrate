@@ -236,6 +236,8 @@ export function createRunGate(options: RunGateOptions): RunGate {
 export interface RunSeat {
   /** Of concurrent waits, the first to start gives the slot back, the last to end takes one. */
   whileWaiting<T>(work: () => Promise<T>, signal: AbortSignal): Promise<T>;
+  /** Epoch milliseconds at which the slot held now was taken; `undefined` while it holds none. */
+  heldSince(): number | undefined;
   release(): void;
 }
 
@@ -244,7 +246,7 @@ export function createRunSeat(
   slot: ConcurrencySlot,
   signal: AbortSignal,
 ): RunSeat {
-  let held: ConcurrencySlot | null = slot;
+  let held: { slot: ConcurrencySlot; since: number } | null = { slot, since: Date.now() };
   let waits = 0;
   let released = false;
   // The take-back in flight: a wait starting meanwhile cancels it.
@@ -255,7 +257,7 @@ export function createRunSeat(
       if (waits === 1) {
         regain?.abort();
         regain = null;
-        held?.release();
+        held?.slot.release();
         held = null;
       }
       try {
@@ -270,7 +272,7 @@ export function createRunSeat(
               AbortSignal.any([signal, waitSignal, controller.signal]),
             );
             if (regain === controller && !released) {
-              held = taken;
+              held = { slot: taken, since: Date.now() };
               regain = null;
             } else taken.release();
           } catch {
@@ -279,10 +281,11 @@ export function createRunSeat(
         }
       }
     },
+    heldSince: () => held?.since,
     release() {
       released = true;
       regain?.abort();
-      held?.release();
+      held?.slot.release();
       held = null;
     },
   };

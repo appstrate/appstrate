@@ -717,8 +717,8 @@ function renderRemoteSandboxEnvironment(sections: string[], opts: PlatformPrompt
     );
     sections.push(
       (closed
-        ? "- **Shell tools**: `rg`, `fd`, `jq`, `file`, `zip` and `unzip` are installed. "
-        : "- **Shell tools**: `rg`, `fd`, `jq`, `file`, `zip`, `unzip`, `git` and `curl` are installed. ") +
+        ? "- **Shell tools**: `rg`, `fd`, `jq`, `file`, `zip`, `unzip` and `node` are installed. "
+        : "- **Shell tools**: `rg`, `fd`, `jq`, `file`, `zip`, `unzip`, `git`, `curl`, `node`, `npm` and `npx` are installed. ") +
         "`grep`, `sed`, `find` and `date` are the GNU ones. " +
         "Prefer `rg` to search in files and `fd` to find them. A search that failed looks like one " +
         "that found nothing: never discard its errors. " +

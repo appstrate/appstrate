@@ -126,6 +126,15 @@ curl "https://your-instance/api/runs/run_0194.../transcript?limit=200" \
 
 A run's transcript is what happened, in order: the system instructions its model was given (one `system` message, first), the message that launched it (its task: the run's input, files and memory, then the agent's prompt), each assistant message (its text, its reasoning and its tool calls), each tool response, and the steps the run recorded (warnings, errors, the output, published files). The response is a list envelope of entries, each with an `id`. `after=<id>` returns the entries after that one and is the cursor for tailing. `limit` defaults to 200 (at most 1000) and, when more follow, `hasMore` is `true` and a `Link: rel="next"` header points at the next page. The route is limited to 120 requests per minute. A reasoning part never carries the provider's signature. To follow a run as it goes, open its [transcript stream](/features/realtime#transcript-stream) instead: it also carries the message being written.
 
+## Progress
+
+```bash
+curl "https://your-instance/api/runs/run_0194.../progress" \
+  -H "Authorization: Bearer apst_your_key"
+```
+
+Preview. In one small answer, where a run stands and where every run it launched stands ([child runs](/features/tools#child-runs), and theirs): `runs` lists the run first, then the others in launch order, each with its `status`, `elapsed_seconds`, last five `log` lines (cut to 300 characters), `last_activity_at` (when its transcript last grew) and `calling_tool` (the tool whose response it waits for). At most 25 runs are listed, every living one first; `omitted_runs` counts the others. Only runs you may read are listed. It returns at once and does not wait for the end of a run. The route is limited to 120 requests per minute.
+
 ## The runs list
 
 The **Runs** page lists the runs of the space you are in, or of every space you reach. It starts on the roots (Preview): the runs that are not a [child run](/features/tools#child-runs) of another. A root that launched child runs says how many runs are below it, at every depth, and how many of them failed or are still going, and its cost includes theirs. The arrow before its name unfolds them in place, one level at a time.

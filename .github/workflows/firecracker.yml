@@ -8,8 +8,9 @@ name: Firecracker smoke
 # expose KVM, so this runs on ubuntu-latest.
 #
 # This list tracks the runtime-relevant source and manifest inputs consumed by
-# sandbox/runners/pi/Dockerfile (the image the rootfs is built on),
-# sandbox/sidecar/Dockerfile and Dockerfile.rootfs, plus the shared
+# sandbox/runners/pi/Dockerfile (the image the rootfs is built on, with the
+# tools its agent-tools.sh installs), sandbox/sidecar/Dockerfile and
+# Dockerfile.rootfs, plus the shared
 # orchestrator helpers imported by the Firecracker engine. The sidecar
 # Dockerfile copies every workspace manifest so Bun can walk the lockfile, but
 # its filtered build graph depends on the manifests listed below;
@@ -39,6 +40,7 @@ on:
       - "packages/runner-pi/src/**"
       - "packages/runner-pi/package.json"
       - "sandbox/runners/pi/Dockerfile"
+      - "sandbox/runners/pi/agent-tools.sh"
       - "sandbox/sidecar/*.ts"
       - "sandbox/sidecar/package.json"
       - "sandbox/sidecar/Dockerfile"
@@ -69,6 +71,7 @@ on:
       - "packages/runner-pi/src/**"
       - "packages/runner-pi/package.json"
       - "sandbox/runners/pi/Dockerfile"
+      - "sandbox/runners/pi/agent-tools.sh"
       - "sandbox/sidecar/*.ts"
       - "sandbox/sidecar/package.json"
       - "sandbox/sidecar/Dockerfile"

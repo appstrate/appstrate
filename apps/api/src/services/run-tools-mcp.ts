@@ -192,7 +192,9 @@ const RUN_TOOLS: RunTool[] = [
     name: "log",
     title: "Log progress",
     description:
-      "Send a progress message to the user. Write naturally — the user reads these in real time.",
+      "Log one line at each step of the work, in the same turn as the step's first tool calls: what " +
+      "starts, and what the step before found. The user reads the lines live, and the run or " +
+      "conversation that launched this one reads them to know where it stands.",
     args: z.object({
       level: z
         .enum(["info", "warn", "error"])

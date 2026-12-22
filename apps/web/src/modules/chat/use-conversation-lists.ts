@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { EnrichedRun } from "@appstrate/shared-types";
+import type { UseConversationFiles } from "@appstrate/module-chat/ui";
 import { $api } from "../../api/client";
 import { useCurrentOrgId } from "../../hooks/use-scope";
-import { useFiles } from "../../hooks/use-files";
+import { useFiles, type FileDto } from "../../hooks/use-files";
 import { useAdmittingSpaces } from "../../hooks/use-spans-spaces";
 import { useRunAgentIdentity } from "../../hooks/use-run-agent-identity";
 import { useRunAgentName } from "../../hooks/use-run-agent-name";
@@ -58,23 +59,34 @@ export function useConversationAgentNames(shown: boolean) {
   };
 }
 
+/** One array, so a list not yet read keeps its identity across renders. */
+const NO_FILES: FileDto[] = [];
+
 /** The files of a conversation, in every space the reader reads files in, newest first. */
 export function useConversationFiles(conversationId: string | null, active: boolean) {
   const admitting = useAdmittingSpaces("files", "chat");
+  const canRead = admitting.length > 0;
   const query = useFiles({
     spanning: true,
     contextChatSessionId: conversationId ?? undefined,
     limit: 100,
-    enabled: active && !!conversationId,
+    enabled: canRead && active && !!conversationId,
   });
   return {
     query,
-    files: query.data?.data ?? [],
+    canRead,
+    files: query.data?.data ?? NO_FILES,
     hasMore: query.data?.hasMore ?? false,
     // Each row names its space once there are several.
     named: admitting.length > 1,
   };
 }
+
+/** {@link useConversationFiles} as the chat's replies read it: the panel's list, under its key. */
+export const useReplyFiles: UseConversationFiles = (conversationId, active) => {
+  const { canRead, files } = useConversationFiles(conversationId, active);
+  return canRead ? files : null;
+};
 
 /**
  * The integrations a conversation reached, from the call journal: its own calls and its runs'.
