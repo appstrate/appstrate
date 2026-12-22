@@ -734,7 +734,13 @@ describe("0074 — conversations converted, run logs kept", () => {
     // The chat's replay reads the converted history: the summary, then the launch on.
     const bodies = entries.map(({ turnId: _turn, ...entry }) => entry as TranscriptEntry);
     const checkpoint = resolveSummaryCheckpoint(bodies);
-    expect(checkpoint).toEqual({ startIndex: 10, text: "Résumé", tokensBefore: 5000 });
+    expect(checkpoint).toEqual({
+      startIndex: 10,
+      stepIndex: 12,
+      text: "Résumé",
+      tokensBefore: 5000,
+      tokensAfter: 0,
+    });
     const options = {
       estimateTokens: () => 10,
       baseTokens: 0,
