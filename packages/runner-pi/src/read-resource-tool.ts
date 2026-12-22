@@ -20,14 +20,14 @@ import {
   readChunk,
   type ResourceText,
 } from "./large-result/reader.ts";
-import { parseBlobUri } from "./large-result/blob-store.ts";
+import { isBlobUri, parseBlobUri } from "./large-result/blob-store.ts";
 import {
   budgetMcpToolResult,
   spillTextIfOverBudget,
   type ToolOutputBudgetDeps,
 } from "./large-result/tool-output-spill.ts";
 import { withApiCallStatusLine } from "./api-call-files.ts";
-import { callToolResultToPi } from "./mcp-forward.ts";
+import { callToolResultToPi, mcpContentToPi } from "./mcp-forward.ts";
 import { spillResourcesToWorkspace } from "./resource-spill.ts";
 import type { WorkspacePort } from "./workspace-port.ts";
 import { unsafeSchema, type ExtensionAPI, type ExtensionFactory } from "./pi-sdk.ts";
@@ -71,6 +71,10 @@ const notServed = (uri: string, hasWorkspace: boolean): string =>
     ? "The files of your workspace are read with the tools of that workspace."
     : "You have no workspace: there is no file here to read another way.");
 
+const linkExpired = (uri: string): string =>
+  `${uri} is no longer available: a large tool result is kept only during the turn or run that ` +
+  "produced it. Call the tool that produced it again for a new link.";
+
 export function readResourceToolFactory(options: ReadResourceToolOptions): ExtensionFactory {
   return (pi: ExtensionAPI) => {
     pi.registerTool({
@@ -98,6 +102,7 @@ export function readResourceToolFactory(options: ReadResourceToolOptions): Exten
         const request = parseChunkRequest(args);
         const source = await options.resolve(uri, signal);
         if (!source) {
+          if (isBlobUri(uri)) throw new Error(linkExpired(uri));
           if (!("render" in options)) throw new Error(notServed(uri, options.hasWorkspace));
           if (isChunkRequested(request)) {
             throw new ChunkRequestError(
@@ -188,11 +193,14 @@ export function linkLargeToolResult(
   budget: ToolOutputBudgetDeps,
   source: string,
 ): CallToolResult {
-  const budgeted = budgetMcpToolResult(result, budget, source);
+  const budgeted = budgetMcpToolResult(
+    result.isError ? { ...result, content: result.content.map(textOfResource) } : result,
+    budget,
+    source,
+  );
   const content = budgeted.content.map((block) => {
     if (block.type === "resource" && "blob" in block.resource) return binaryNotice(block.resource);
     if (
-      !budgeted.isError &&
       block.type === "resource" &&
       "text" in block.resource &&
       typeof block.resource.text === "string"
@@ -209,6 +217,12 @@ export function linkLargeToolResult(
 }
 
 type ContentBlock = CallToolResult["content"][number];
+
+/** An embedded text resource as a text block, so that an error is cut as one text. */
+function textOfResource(block: ContentBlock): ContentBlock {
+  if (block.type !== "resource" || !("text" in block.resource)) return block;
+  return mcpContentToPi([block], { images: "pointer", resources: "pointer" })[0]!;
+}
 
 /**
  * An embedded binary resource, named by its media type and size: this loop has no workspace to keep

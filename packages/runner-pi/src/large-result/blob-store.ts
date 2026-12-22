@@ -19,6 +19,11 @@ const BLOB_URI_PREFIX = "appstrate://tool-output/";
 const BLOB_URI =
   /^appstrate:\/\/tool-output\/([A-Za-z0-9_-]{1,64})\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/;
 
+/** Whether `uri` names a kept result: one this process never minted, or a mistyped one, included. */
+export function isBlobUri(uri: string): boolean {
+  return uri.startsWith(BLOB_URI_PREFIX);
+}
+
 export function parseBlobUri(uri: string): { runId: string; id: string } | null {
   const match = BLOB_URI.exec(uri);
   return match && { runId: match[1]!, id: match[2]! };

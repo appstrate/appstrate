@@ -192,7 +192,7 @@ export function extractRunFiles(result: unknown): ChatRunFile[] {
  * One page of `GET /api/files?runId=…&purpose=agent_output`, narrowed to what
  * this run PRODUCED.
  */
-export interface ProducedFileList {
+interface ProducedFileList {
   /** The rows on this page that this run produced. */
   files: ChatRunFile[];
   /**

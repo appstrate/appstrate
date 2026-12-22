@@ -7,12 +7,12 @@
  * runs': a burst of runs cannot crowd the chat out of it, nor the chat the runs.
  *
  * A turn's links live as long as the turn. The next turn rebuilds its session from the stored
- * conversation, which holds the link notice but never the bytes, so a link read there answers
- * {@link expiredLinkMessage}. Nothing is written at rest.
+ * conversation, which holds the link notice but never the bytes, so `read_resource` answers there
+ * that the link is no longer available. Nothing is written at rest.
  */
 
 import type { CallToolResult } from "@appstrate/mcp-transport";
-import { createLargeResultStore, parseBlobUri } from "@appstrate/runner-pi/large-result";
+import { createLargeResultStore } from "@appstrate/runner-pi/large-result";
 import { linkLargeToolResult } from "@appstrate/runner-pi/read-resource-tool";
 import { piChatMaxConcurrency } from "./concurrency.ts";
 
@@ -50,14 +50,6 @@ export function chatLargeResultStore(): LargeResultStore {
   return store;
 }
 
-/** What `read_resource` answers for a link this turn does not hold. */
-export function expiredLinkMessage(uri: string): string {
-  return (
-    `${uri} is no longer available: a large tool result is kept only during the turn that ` +
-    `produced it. Call the tool that produced it again for a new link.`
-  );
-}
-
 /** A tool result through the budget-and-link step. */
 export interface LinkedToolResult {
   /** The result as the model reads it: text kept for the turn is replaced by a link notice. */
@@ -77,9 +69,8 @@ export interface TurnLargeResults {
    */
   link(result: CallToolResult, source: string): LinkedToolResult;
   /**
-   * The text behind a link of this turn; `null` for a URI that is no link. A link this turn
-   * does not hold (a previous turn's, another caller's, one evicted) throws
-   * {@link expiredLinkMessage}: it is never handed to another reader.
+   * The text behind a link of this turn; `null` for any other URI, a link this turn does not
+   * hold included (a previous turn's, another caller's, one evicted).
    */
   resolve(uri: string): KeptText | null;
   /** Drop the turn's links. Idempotent. */
@@ -114,12 +105,7 @@ export function openTurnLargeResults(
         links: deps.blobStore.list().flatMap((blob) => (held.has(blob.uri) ? [] : [blob.uri])),
       };
     },
-    resolve(uri) {
-      if (!parseBlobUri(uri)) return null;
-      const text = kept.read(owner, uri);
-      if (!text) throw new Error(expiredLinkMessage(uri));
-      return text;
-    },
+    resolve: (uri) => kept.read(owner, uri),
     release() {
       if (released) return;
       released = true;
