@@ -28,17 +28,25 @@ readonly COMPOSE_FILE="test/setup/docker-compose.health-e2e.yml"
 readonly E2E_EE="${HEALTH_E2E_EE:-0}"
 
 export HEALTH_E2E_IMAGE="$E2E_IMAGE"
-export POSTGRES_USER=e2e
-export POSTGRES_PASSWORD=e2e-postgres-password
-export MINIO_ROOT_USER=e2e-minio
-export MINIO_ROOT_PASSWORD=e2e-minio-password
-export BETTER_AUTH_SECRET=e2e-auth-secret-that-is-at-least-32-characters
-export CONNECTION_ENCRYPTION_KEY=Y2FzgQmlgIRocYT1VUWM+73fQ5zOTPB8sHJxTh1x4qI=
-export UPLOAD_SIGNING_SECRET=e2e-upload-signing-secret
-export RUN_TOKEN_SECRET=e2e-run-token-secret
-export CONNECT_SESSION_SECRET=e2e-connect-session-secret
-export APP_URL="http://127.0.0.1:${E2E_PORT}"
-export PORT="$E2E_PORT"
+
+# The operator's `.env` of this run, delivered the way docker-compose.yml delivers
+# one: interpolated by Compose and handed whole to the platform container.
+HEALTH_E2E_ENV_FILE=$(mktemp "${TMPDIR:-/tmp}/appstrate-health-e2e.XXXXXX")
+readonly HEALTH_E2E_ENV_FILE
+export HEALTH_E2E_ENV_FILE
+cat >"$HEALTH_E2E_ENV_FILE" <<EOF
+POSTGRES_USER=e2e
+POSTGRES_PASSWORD=e2e-postgres-password
+MINIO_ROOT_USER=e2e-minio
+MINIO_ROOT_PASSWORD=e2e-minio-password
+BETTER_AUTH_SECRET=e2e-auth-secret-that-is-at-least-32-characters
+CONNECTION_ENCRYPTION_KEY=Y2FzgQmlgIRocYT1VUWM+73fQ5zOTPB8sHJxTh1x4qI=
+UPLOAD_SIGNING_SECRET=e2e-upload-signing-secret
+RUN_TOKEN_SECRET=e2e-run-token-secret
+CONNECT_SESSION_SECRET=e2e-connect-session-secret
+APP_URL=http://127.0.0.1:${E2E_PORT}
+PORT=${E2E_PORT}
+EOF
 
 if [ "$E2E_EE" = "1" ]; then
   # Derived from the schema, never restated: pinning the other members here
@@ -48,23 +56,34 @@ if [ "$E2E_EE" = "1" ]; then
     import { envSchema } from "./packages/env/src/index.ts";
     console.log(envSchema.shape.MODULES.parse(undefined));
   ')
-  export MODULES="${default_modules},@appstrate/module-billing"
   # `Module loaded` and `billing sweeper started` are info-level.
   export HEALTH_E2E_LOG_LEVEL=info
   # No database variable of its own: the module reads DATABASE_URL, which
   # docker-compose.yml already points at the platform database.
-
-  # Never called — nothing in this e2e reaches Stripe. They exist because the
-  # module's own Zod schema refuses to initialize without them.
-  export STRIPE_SECRET_KEY=sk_test_health_e2e
-  export STRIPE_WEBHOOK_SECRET=whsec_test_health_e2e
-  export STRIPE_PRICE_ID_STARTER=price_test_starter
-  export STRIPE_PRICE_ID_PRO=price_test_pro
+  #
+  # The STRIPE_* values are never called — nothing in this e2e reaches Stripe.
+  # They exist because the module's own Zod schema refuses to initialize without
+  # them.
+  cat >>"$HEALTH_E2E_ENV_FILE" <<EOF
+MODULES=${default_modules},@appstrate/module-billing
+STRIPE_SECRET_KEY=sk_test_health_e2e
+STRIPE_WEBHOOK_SECRET=whsec_test_health_e2e
+STRIPE_PRICE_ID_STARTER=price_test_starter
+STRIPE_PRICE_ID_PRO=price_test_pro
+EOF
 fi
+
+# Exported too: a variable of the calling shell wins over the file when Compose
+# interpolates, so a developer's own `.env` in it must not leak in.
+set -a
+# shellcheck source=/dev/null
+. "$HEALTH_E2E_ENV_FILE"
+set +a
 
 compose() {
   docker compose \
     --project-name "$E2E_PROJECT" \
+    --env-file "$HEALTH_E2E_ENV_FILE" \
     -f docker-compose.yml \
     -f "$COMPOSE_FILE" \
     "$@"
@@ -73,7 +92,7 @@ compose() {
 cleanup() {
   compose down --volumes --remove-orphans >/dev/null 2>&1 || true
 }
-trap cleanup EXIT
+trap 'cleanup; rm -f "$HEALTH_E2E_ENV_FILE"' EXIT
 
 wait_for_health_body() {
   local expected="$1"

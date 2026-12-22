@@ -20,11 +20,11 @@ import { describe, it, expect } from "bun:test";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  findMaterialisableBareNames,
-  findPassThroughGaps,
+  deliversOperatorEnv,
+  findBareNames,
   findSandboxAdapterFallbacks,
   findTableGaps,
-  ORCHESTRATED_COMPOSE_FILES,
+  PLATFORM_COMPOSE_FILES,
   readSchemaDefaults,
   suppliesValue,
 } from "../verify-compose-defaults.ts";
@@ -281,14 +281,32 @@ describe("verify-compose-defaults as a process", () => {
     }
   });
 
-  it("fails when a compose file gives SANDBOX_ADAPTER a fallback, saying why", () => {
+  it("fails when a platform compose file lists variables instead of taking the whole .env", () => {
     const original = readFileSync(COMPOSE, "utf-8");
-    const passthrough = "- SANDBOX_ADAPTER=${SANDBOX_ADAPTER}";
-    expect(original).toContain(passthrough);
+    const envFile = "    env_file:\n      - .env\n    environment:\n";
+    expect(original).toContain(envFile);
     try {
       writeFileSync(
         COMPOSE,
-        original.replace(passthrough, "- SANDBOX_ADAPTER=${SANDBOX_ADAPTER:-docker}"),
+        original.replace(envFile, "    environment:\n      - FILE_MAX_BYTES\n"),
+      );
+      const { code, output } = runGate();
+      expect(code).not.toBe(0);
+      expect(output).toContain("the operator's .env does not reach the platform");
+      expect(output).toContain("variable named without a value");
+    } finally {
+      writeFileSync(COMPOSE, original);
+    }
+  });
+
+  it("fails when a compose file gives SANDBOX_ADAPTER a fallback, saying why", () => {
+    const original = readFileSync(COMPOSE, "utf-8");
+    const anchor = "      - PORT=3000\n";
+    expect(original).toContain(anchor);
+    try {
+      writeFileSync(
+        COMPOSE,
+        original.replace(anchor, `${anchor}      - SANDBOX_ADAPTER=\${SANDBOX_ADAPTER:-docker}\n`),
       );
       const { code, output } = runGate();
       expect(code).not.toBe(0);
@@ -327,82 +345,23 @@ describe("findSandboxAdapterFallbacks", () => {
     expect(findSandboxAdapterFallbacks(content)).toEqual([]);
   });
 
-  it("finds none in the tracked compose files", () => {
+  it("finds none in the platform compose files", () => {
     const root = join(import.meta.dir, "..", "..");
-    const files = [
-      "docker-compose.yml",
-      "deploy/docker-compose.yml",
-      "examples/self-hosting/docker-compose.yml",
-      "examples/self-hosting/docker-compose.tier1.yml",
-      "examples/self-hosting/docker-compose.tier2.yml",
-      "examples/self-hosting/docker-compose.tier3.yml",
-    ];
-    for (const file of files) {
+    for (const file of PLATFORM_COMPOSE_FILES) {
       expect(findSandboxAdapterFallbacks(readFileSync(join(root, file), "utf-8"))).toEqual([]);
     }
   });
 });
 
-/**
- * The module env pass-through block: `docker-compose.yml` lists the module's variables by hand,
- * and a key added to the schema but forgotten there never reaches the container.
- */
-describe("findPassThroughGaps", () => {
-  const MODULE = [
-    { id: "billing", file: "packages/module-billing/src/env.ts", keys: ["ALPHA", "BETA", "GAMMA"] },
-  ];
-  const compose = (names: string[]): string =>
-    ["services:", "  api:", "    environment:", ...names.map((n) => `      - ${n}`)].join("\n");
-
-  it("POSITIVE CONTROL: reports the names a partial block omits", () => {
-    const gaps = findPassThroughGaps(compose(["APP_URL", "ALPHA", "GAMMA"]), MODULE);
-    expect(gaps).toEqual([
-      {
-        module: "billing",
-        declaredIn: "packages/module-billing/src/env.ts",
-        missing: ["BETA"],
-        present: 2,
-      },
-    ]);
-  });
-
-  it("NEGATIVE CONTROL: a complete block is not a gap", () => {
-    expect(findPassThroughGaps(compose(["ALPHA", "BETA", "GAMMA"]), MODULE)).toEqual([]);
-  });
-
-  it("leaves a file that forwards NONE of them alone", () => {
-    // The self-hosting templates do not run the module, so the block is not demanded there.
-    expect(findPassThroughGaps(compose(["APP_URL", "DATABASE_URL"]), MODULE)).toEqual([]);
-  });
-
-  it("counts a `- NAME=${VAR}` entry as forwarded, the other spelling of the same thing", () => {
-    const content = compose(["ALPHA", "BETA"]) + "\n      - GAMMA=${GAMMA:-1}\n";
-    expect(findPassThroughGaps(content, MODULE)).toEqual([]);
-  });
-});
-
-/**
- * The class that exists because of one production outage: `deploy/docker-compose.yml` runs under
- * an orchestrator that MATERIALISES every key an `environment:` block names — a bare `- FOO`
- * becomes `FOO: ''` in the compose it generates. So the form this gate prescribes everywhere else,
- * "name the variable and let the schema default apply", is not merely unnecessary there: it is
- * unavailable.
- *
- * 2026-09-18, measured. `BILLING_RECONCILIATION_BATCH_SIZE` arrived as `''`, `z.coerce.number("")` is
- * 0, the module's `.min(1)` refused it, the platform crash-looped. Seven of that block's bare
- * names would have refused to boot and four more would have degraded in SILENCE — a zero
- * interval pauses metering, a zero replay window disables the scan that keeps usage from going
- * unbilled.
- */
 const composeWith = (body: string): string =>
   ["services:", "  appstrate:", "    image: ghcr.io/appstrate/appstrate:1.0.0", body].join("\n");
 
-describe("findMaterialisableBareNames", () => {
+describe("findBareNames", () => {
   it("names a bare entry and its line", () => {
     const content = composeWith(
       ["    environment:", "      - PORT=3000", "      - LOG_LEVEL"].join("\n"),
     );
-    expect(findMaterialisableBareNames(content)).toEqual([{ line: 6, varName: "LOG_LEVEL" }]);
+    expect(findBareNames(content)).toEqual([{ line: 6, varName: "LOG_LEVEL" }]);
   });
 
   it("says nothing about entries that carry a value — the other half", () => {
@@ -414,44 +373,51 @@ describe("findMaterialisableBareNames", () => {
         "      - REDIS_URL=redis://appstrate-redis:6379",
       ].join("\n"),
     );
-    expect(findMaterialisableBareNames(content)).toEqual([]);
+    expect(findBareNames(content)).toEqual([]);
   });
 
   it("ignores a service name, which is also a bare list entry", () => {
-    expect(
-      findMaterialisableBareNames(composeWith("    depends_on:\n      - appstrate-redis")),
-    ).toEqual([]);
+    expect(findBareNames(composeWith("    depends_on:\n      - appstrate-redis"))).toEqual([]);
   });
 });
 
-describe("the orchestrated files themselves", () => {
-  it("names at least one file, and every one of them is tracked", () => {
-    // The list is hand-written, so its whole failure mode is naming a file that
-    // moved: the check over it then passes on nothing at all.
-    expect(ORCHESTRATED_COMPOSE_FILES.length).toBeGreaterThan(0);
-    for (const file of ORCHESTRATED_COMPOSE_FILES) {
-      expect(readFileSync(join(import.meta.dir, "..", "..", file), "utf-8").length).toBeGreaterThan(
-        0,
-      );
-    }
-  });
+describe("the platform compose files themselves", () => {
+  const root = join(import.meta.dir, "..", "..");
 
-  it("carries no bare name today, and would say so if one came back", () => {
-    for (const file of ORCHESTRATED_COMPOSE_FILES) {
-      const content = readFileSync(join(import.meta.dir, "..", "..", file), "utf-8");
-      expect(findMaterialisableBareNames(content)).toEqual([]);
+  it("carry no bare name, and would say so if one came back", () => {
+    for (const file of PLATFORM_COMPOSE_FILES) {
+      const content = readFileSync(join(root, file), "utf-8");
+      expect(findBareNames(content)).toEqual([]);
 
       // The assertion above passes on an empty list, which is also what it would
       // say about a file it failed to read. Prove the predicate fires.
       const poisoned = content.replace("    environment:", "    environment:\n      - LOG_LEVEL");
-      expect(findMaterialisableBareNames(poisoned)).toHaveLength(1);
+      expect(findBareNames(poisoned)).toHaveLength(1);
     }
   });
 
-  it("delivers operator variables through env_file instead", () => {
-    for (const file of ORCHESTRATED_COMPOSE_FILES) {
-      expect(readFileSync(join(import.meta.dir, "..", "..", file), "utf-8")).toContain("env_file:");
+  it("hand the operator's .env to `appstrate`, and to no service of another image", () => {
+    for (const file of PLATFORM_COMPOSE_FILES) {
+      const content = readFileSync(join(root, file), "utf-8");
+      expect(deliversOperatorEnv(content)).toBe(true);
+      const { services } = Bun.YAML.parse(content) as {
+        services: Record<string, { image: string; env_file?: string[] }>;
+      };
+      const others = Object.values(services)
+        .filter((service) => service.env_file)
+        .filter((service) => !service.image.startsWith("ghcr.io/appstrate/appstrate:"));
+      expect(others).toEqual([]);
     }
+  });
+
+  it("reports an `appstrate` service that lost its env_file", () => {
+    const content = readFileSync(join(root, "docker-compose.yml"), "utf-8");
+    expect(deliversOperatorEnv(content.replace("      - .env\n", "      - other.env\n"))).toBe(
+      false,
+    );
+    expect(
+      deliversOperatorEnv("services:\n  appstrate:\n    image: x\n    # env_file: [.env]\n"),
+    ).toBe(false);
   });
 });
 
@@ -474,13 +440,13 @@ describe("deploy/docker-compose.yml's MODULES", () => {
 
   it("is neither a pinned default nor a bare name to the other classes", () => {
     expect(extractComposeDefaults(content).map((m) => m.varName)).not.toContain("MODULES");
-    expect(findMaterialisableBareNames(content).map((f) => f.varName)).not.toContain("MODULES");
+    expect(findBareNames(content).map((f) => f.varName)).not.toContain("MODULES");
 
     // Both assertions above also pass on a reader that matched nothing. Prove each one fires, on
     // a default and on a bare name.
     const defaulted = content.replace("${MODULES:?}", "${MODULES:-oidc}");
     expect(extractComposeDefaults(defaulted).map((m) => m.varName)).toContain("MODULES");
     const bare = content.replace("- MODULES=${MODULES:?}", "- MODULES");
-    expect(findMaterialisableBareNames(bare).map((f) => f.varName)).toContain("MODULES");
+    expect(findBareNames(bare).map((f) => f.varName)).toContain("MODULES");
   });
 });

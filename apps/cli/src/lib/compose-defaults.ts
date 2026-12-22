@@ -2,23 +2,14 @@
 
 /**
  * Shared knowledge about env defaults that the self-hosting compose
- * files MUST NOT re-declare, plus the pure analysis + repair routines
- * that operate on a compose file's text.
+ * files MUST NOT re-declare, plus the pure analysis that operates on a
+ * compose file's text.
  *
- * Two consumers:
- *   1. `scripts/verify-compose-defaults.ts` — PR-time guard that fails
- *      CI when a tracked compose template mirrors a code default (the
- *      `MODULES` drift class), in either of the two shapes a
- *      compose file can pin a value: the `${VAR:-default}` fallback and
- *      the literal `VAR: value` / `- VAR=value` assignment.
- *   2. `apps/cli` — the runtime side: `appstrate doctor`
- *      flags an operator's *on-disk* `docker-compose.yml` when it still
- *      carries stale duplicated defaults, and `appstrate install
- *      --upgrade-compose` surgically strips them.
- *
- * Keeping the table + extraction in one module means the CI guard and
- * the runtime check can never disagree about what counts as a
- * duplication.
+ * Two consumers: `scripts/verify-compose-defaults.ts`, the PR-time guard
+ * that fails CI when a tracked compose file mirrors a code default (in either
+ * of the two shapes a compose file can pin a value: the `${VAR:-default}`
+ * fallback and the literal `VAR: value` / `- VAR=value` assignment), and
+ * `install/secrets.ts`, which extends the default `MODULES`.
  *
  * ─── Why a hand-maintained table (not parsed from the Zod schema) ────
  *
@@ -108,13 +99,9 @@ export const CODE_DEFAULTS: Record<string, string> = {
   // doesn't usually reference them with a default.
   PGLITE_DATA_DIR: "./data/pglite",
   FS_STORAGE_PATH: "./data/storage",
-  // `NODE_ENV` defaults to `development`; compose-driven prod usually
-  // sets it explicitly via `.env`, no default-mirroring expected.
   NODE_ENV: "development",
   API_BODY_LIMIT_BYTES: "10485760",
   SMTP_PORT: "587",
-  LLM_PROXY_CACHE_MODE: "off",
-  LLM_PROXY_CACHE_MAX_AGE: "3600",
   PLATFORM_RUN_LIMITS: "{}",
   INLINE_RUN_LIMITS: "{}",
   LLM_PROXY_LIMITS: "{}",
@@ -170,8 +157,7 @@ export const ALLOWLIST: Record<string, { yamlDefault: string; reason: string }> 
  *     the host environment cannot override it at all.
  *
  * They are not the same defect and must not read the same in an error
- * message. An interpolation is repaired by shortening the line to a bare
- * passthrough; a literal is repaired by deleting it outright.
+ * message.
  */
 export type ComposeDefaultForm = "interpolation" | "literal";
 
@@ -181,8 +167,6 @@ interface ComposeDefaultMatch {
   varName: string;
   /** The default, as compose will read it (quotes and comment stripped). */
   yamlDefault: string;
-  /** The full source line the match was found on (verbatim). */
-  raw: string;
   form: ComposeDefaultForm;
 }
 
@@ -263,7 +247,6 @@ export function extractComposeDefaults(content: string): ComposeDefaultMatch[] {
         line: i + 1,
         varName,
         yamlDefault: yamlDefault ?? "",
-        raw: line,
         form: "interpolation",
       });
     }
@@ -280,7 +263,6 @@ export function extractComposeDefaults(content: string): ComposeDefaultMatch[] {
       line: i + 1,
       varName,
       yamlDefault: unquoteYamlScalar(rawValue),
-      raw: line,
       form: "literal",
     });
   }
@@ -296,7 +278,6 @@ export interface ComposeDuplicateFinding {
   varName: string;
   yamlDefault: string;
   codeDefault: string;
-  raw: string;
   form: ComposeDefaultForm;
 }
 
@@ -306,7 +287,6 @@ export interface ComposeAllowlistDriftFinding {
   varName: string;
   yamlDefault: string;
   expectedYamlDefault: string;
-  raw: string;
   form: ComposeDefaultForm;
 }
 
@@ -324,7 +304,7 @@ export type ComposeFinding = ComposeDuplicateFinding | ComposeAllowlistDriftFind
  *   - `allowlist-drift` — an intentional override whose recorded
  *                         yamlDefault no longer matches the file.
  *
- * Pure: no filesystem, no globals. Callers (CI guard, doctor) wrap it.
+ * Pure: no filesystem, no globals.
  */
 export function analyzeComposeDefaults(content: string): ComposeFinding[] {
   const findings: ComposeFinding[] = [];
@@ -350,7 +330,6 @@ export function analyzeComposeDefaults(content: string): ComposeFinding[] {
           varName: match.varName,
           yamlDefault: match.yamlDefault,
           expectedYamlDefault: allowed.yamlDefault,
-          raw: match.raw,
           form: match.form,
         });
       }
@@ -364,118 +343,10 @@ export function analyzeComposeDefaults(content: string): ComposeFinding[] {
         varName: match.varName,
         yamlDefault: match.yamlDefault,
         codeDefault,
-        raw: match.raw,
         form: match.form,
       });
     }
   }
 
   return findings;
-}
-
-// ─── In-place repair (`appstrate install --upgrade-compose`) ─────────
-
-/** A duplicated-default line that was rewritten to a bare passthrough. */
-export interface ComposeFixApplied {
-  line: number;
-  varName: string;
-  before: string;
-  after: string;
-}
-
-/** A finding that could not be auto-fixed — operator must act by hand. */
-export interface ComposeFixRefused {
-  line: number;
-  varName: string;
-  reason: string;
-  raw: string;
-}
-
-interface ComposeFixResult {
-  /** True when at least one line was rewritten. */
-  changed: boolean;
-  /** The repaired file content (identical to input when `changed` is false). */
-  newContent: string;
-  applied: ComposeFixApplied[];
-  refused: ComposeFixRefused[];
-}
-
-// A duplicated default in the shipped templates always lives as a YAML
-// *sequence* entry — `      - VAR=${VAR:-default}`. The fix is to drop
-// the `=${VAR:-default}` so the entry becomes a bare passthrough
-// (`      - VAR`), letting the Zod schema's default win at boot. This
-// regex is deliberately strict: it only matches that exact shape so we
-// never mangle a mapping entry, an inline-interpolation, or a line that
-// also carries a trailing comment.
-function listEntryPattern(varName: string): RegExp {
-  const v = escapeRegExp(varName);
-  return new RegExp(`^(\\s*-\\s*)${v}=\\$\\{${v}:-[^}]*\\}\\s*$`);
-}
-
-function escapeRegExp(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-/**
- * Strip stale duplicated env defaults from a compose file's text,
- * preserving every other line verbatim (operator-added services,
- * volumes, comments are untouched — the rewrite only ever shortens the
- * specific `- VAR=${VAR:-default}` lines that mirror a code default).
- *
- * `allowlist-drift` findings are intentionally LEFT ALONE: a divergent
- * intentional-override default may be the operator's own deliberate
- * choice, not drift — they surface in `appstrate doctor` for a
- * human to judge, but are never auto-edited here.
- *
- * Any duplicated-default occurrence that is NOT in the canonical
- * sequence-entry shape (a hand-written mapping form, or two defaults on
- * one line) is reported as `refused` rather than guessed at — the
- * caller prints it for manual follow-up.
- *
- * Pure + idempotent: re-running on the result yields zero changes.
- */
-export function rewriteStaleComposeDefaults(content: string): ComposeFixResult {
-  const findings = analyzeComposeDefaults(content);
-  const duplicates = findings.filter((f): f is ComposeDuplicateFinding => f.kind === "duplicate");
-
-  if (duplicates.length === 0) {
-    return { changed: false, newContent: content, applied: [], refused: [] };
-  }
-
-  const lines = content.split("\n");
-  const applied: ComposeFixApplied[] = [];
-  const refused: ComposeFixRefused[] = [];
-
-  for (const dup of duplicates) {
-    const idx = dup.line - 1;
-    const original = lines[idx];
-    if (original === undefined) continue; // unreachable — line came from this content
-    const m = listEntryPattern(dup.varName).exec(original);
-    if (!m) {
-      refused.push({
-        line: dup.line,
-        varName: dup.varName,
-        reason:
-          dup.form === "literal"
-            ? "the value is pinned as a literal, not a `${VAR:-default}` fallback — " +
-              "the repair is to DELETE the line so the schema default applies, and " +
-              "removing an operator's line is not an edit this rewriter will guess at"
-            : "duplicated default is not a bare `- VAR=${VAR:-default}` sequence entry " +
-              "(mapping form, inline interpolation, or trailing comment) — edit by hand",
-        raw: original,
-      });
-      continue;
-    }
-    const prefix = m[1] ?? "";
-    const after = `${prefix}${dup.varName}`;
-    lines[idx] = after;
-    applied.push({ line: dup.line, varName: dup.varName, before: original, after });
-  }
-
-  return {
-    changed: applied.length > 0,
-    newContent: applied.length > 0 ? lines.join("\n") : content,
-    applied,
-    refused,
-  };
 }

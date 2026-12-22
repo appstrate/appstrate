@@ -105,9 +105,15 @@ export type BillingEnv = z.infer<typeof billingEnvSchema>;
 
 let _env: BillingEnv | null = null;
 
+/**
+ * An empty value reads as unset, as in the platform's own env: `z.coerce.number("")` is 0, which
+ * would pause metering or disable the replay window instead of applying the default.
+ */
 export function getBillingEnv(): BillingEnv {
   if (!_env) {
-    _env = billingEnvSchema.parse(process.env);
+    _env = billingEnvSchema.parse(
+      Object.fromEntries(Object.entries(process.env).filter(([, value]) => value !== "")),
+    );
   }
   return _env;
 }

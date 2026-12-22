@@ -86,7 +86,7 @@ OTEL_SERVICE_NAME=appstrate-api
 
 With the module loaded and no endpoint, everything stays a no-op. Without the module, the variables are inert. The four variables the module reads are `OTEL_ENABLED`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME` (the `service.name` of every span and metric, `appstrate-api` by default) and `OTEL_TRUST_INCOMING_TRACE`. They are listed in [Environment Variables](/self-hosting/environment-variables). The exporters also honor the standard OTLP variables such as `OTEL_EXPORTER_OTLP_HEADERS` and `OTEL_EXPORTER_OTLP_PROTOCOL`, so any OTLP/HTTP backend works: an OpenTelemetry Collector, Grafana Alloy, or a hosted service.
 
-On Docker Compose, remember that the container only receives the variables its `environment:` list names (see [Docker Compose](/self-hosting/docker-compose#compose-forwards-only-what-it-lists)). The shipped Compose files already pass through the four `OTEL_*` variables above plus `OTEL_EXPORTER_OTLP_HEADERS` and `OTEL_EXPORTER_OTLP_PROTOCOL`, so setting them in `.env` is enough. `MODULES` is passed through too.
+On Docker Compose, set these variables and `MODULES` in `.env`, then run `docker compose up -d`: the platform container receives the whole file (see [Docker Compose](/self-hosting/docker-compose#what-the-platform-container-receives)).
 
 To check that it worked, look for the boot log line `OpenTelemetry observability enabled`, which names the service and the endpoint. A misconfiguration never stops the platform: the boot logs `OpenTelemetry init failed` at `error` level and continues without telemetry.
 

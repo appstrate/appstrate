@@ -43,6 +43,28 @@ describe("env", () => {
       expect(first).toBe(second);
     });
 
+    it("reads an empty variable as unset, so the default applies", () => {
+      const defaults = {
+        BILLING_RECONCILIATION_INTERVAL_SECONDS: 300,
+        BILLING_RECONCILIATION_BATCH_SIZE: 100,
+        BILLING_RECONCILIATION_REPLAY_WINDOW: 200,
+        BILLING_RECONCILIATION_MAX_GAP_SECONDS: 86400,
+      };
+      const names = Object.keys(defaults);
+      const saved = names.map((name) => [name, process.env[name]] as const);
+      for (const name of names) process.env[name] = "";
+      _resetBillingEnvForTests();
+      try {
+        expect(getBillingEnv()).toMatchObject(defaults);
+      } finally {
+        for (const [name, value] of saved) {
+          if (value === undefined) delete process.env[name];
+          else process.env[name] = value;
+        }
+        _resetBillingEnvForTests();
+      }
+    });
+
     it("has non-empty string values for all fields", () => {
       const env = getBillingEnv();
       expect(env.STRIPE_SECRET_KEY.length).toBeGreaterThan(0);
