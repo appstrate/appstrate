@@ -52,6 +52,7 @@ import {
   waitForRunPipelineSettled,
   waitUntil,
 } from "../../helpers/run-connection-fixtures.ts";
+import { hang } from "../../helpers/scripted-model.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { createFileFromStream } from "../../../src/services/files.ts";
 import { getModelProvider } from "../../../src/services/model-providers/registry.ts";
@@ -94,10 +95,15 @@ const PLATFORM = "@appstrate/platform";
 
 type RunOverrides = Partial<Parameters<typeof seedRun>[0]>;
 
+/** Ends a run at its first model request, without a retry. */
+const noModel = () => Response.json({ error: { message: "no model here" } }, { status: 400 });
+
 describe("run trees", () => {
   let ctx: TestContext;
   let restoreSystemPackages: () => void;
   let agentId: string;
+  let transport: ReturnType<typeof setInProcessRunTransport>;
+  let endLaunched: () => void;
   const releases: Array<() => void> = [];
 
   beforeEach(async () => {
@@ -109,6 +115,14 @@ describe("run trees", () => {
     await seedAgent({ id: agentId, orgId: ctx.orgId, createdBy: ctx.user.id });
     await seedPublishedVersion(agentId, "1.0.0");
     await activatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, agentId);
+    // What a test launches lives until it is cancelled or the test ends.
+    const { promise: over, resolve } = Promise.withResolvers<void>();
+    endLaunched = resolve;
+    transport = setInProcessRunTransport({
+      provider: inProcessRunTransport().provider,
+      platform: ((request: Request) =>
+        Promise.race([over.then(noModel), hang(request.signal)])) as unknown as typeof fetch,
+    });
   });
 
   afterEach(async () => {
@@ -118,7 +132,9 @@ describe("run trees", () => {
       .update(runs)
       .set({ status: "success", sinkClosedAt: new Date() })
       .where(inArray(runs.status, ["pending", "running"]));
+    endLaunched();
     await waitForRunPipelineSettled();
+    setInProcessRunTransport(transport);
     restoreSystemPackages();
     initRunLimits();
   });
@@ -603,6 +619,7 @@ describe("run trees", () => {
         const bound = (await rowOf(runId)).resolvedConnections?.[NOTES];
         expect(bound?.map((connection) => connection.connectionId)).toEqual([mine]);
         await endRun(parent.id);
+        endLaunched();
         await waitForRunPipelineSettled();
       } finally {
         sandbox.close();
@@ -1521,7 +1538,7 @@ describe("an inline child's `api_call` limit", () => {
           access: hostedRunTreeScope(child!.id).apiAccess.get(CRM),
           methods: schema?.properties.method.enum,
         });
-        return Response.json({ error: { message: "no model here" } }, { status: 400 });
+        return noModel();
       }) as unknown as typeof fetch,
     });
   });
