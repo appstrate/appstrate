@@ -1175,7 +1175,7 @@ describe("api_call tool source", () => {
   /** Off the integration's `authorized_uris`: a redirect there comes back unfollowed. */
   const SIGNED_URL = "https://blob.example.com/log.txt?sig=abc";
   let upstream: ReturnType<typeof Bun.serve>;
-  const received: { authorization: string | null; body: string }[] = [];
+  const received: { authorization: string | null; contentType: string | null; body: string }[] = [];
   /** The Cookie header of each call to `/items`, `null` when none. */
   const cookiesSent: (string | null)[] = [];
   let inFlight = 0;
@@ -1189,7 +1189,11 @@ describe("api_call tool source", () => {
       port: 0,
       hostname: "127.0.0.1",
       fetch: async (req) => {
-        received.push({ authorization: req.headers.get("authorization"), body: await req.text() });
+        received.push({
+          authorization: req.headers.get("authorization"),
+          contentType: req.headers.get("content-type"),
+          body: await req.text(),
+        });
         const url = new URL(req.url);
         if (url.pathname === "/login") {
           // A session cookie, as an upstream that authenticates a session would set it.
@@ -1296,7 +1300,9 @@ describe("api_call tool source", () => {
     });
     expect(JSON.stringify(result)).toContain("echoed");
     expect(JSON.stringify(result)).not.toContain(TOKEN);
-    expect(received).toEqual([{ authorization: `Bearer ${TOKEN}`, body: '{"a":1}' }]);
+    expect(received).toEqual([
+      { authorization: `Bearer ${TOKEN}`, contentType: "application/json", body: '{"a":1}' },
+    ]);
     await drainAudits(5_000);
     const journaled = await db
       .select({
@@ -1390,15 +1396,34 @@ describe("api_call tool source", () => {
     expect(received).toEqual([]);
   });
 
+  it("sends a JSON body as JSON, a credential placeholder in it substituted on request", async () => {
+    const { spec } = await seedRest();
+    await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
+    const { tools } = await open([spec]);
+    const call = tools.get("rest__api_call")!;
+    const target = `http://127.0.0.1:${upstream.port}/x`;
+    await call.execute("c1", { target, method: "POST", body: { a: 1, b: ["é"] } });
+    await call.execute("c2", {
+      target,
+      method: "POST",
+      body: { key: "{{token}}" },
+      substituteBody: true,
+    });
+    expect(received.map(({ contentType, body }) => ({ contentType, body }))).toEqual([
+      { contentType: "application/json", body: '{"a":1,"b":["é"]}' },
+      { contentType: "application/json", body: JSON.stringify({ key: TOKEN }) },
+    ]);
+  });
+
   it("refuses a body the schema does not admit, non-canonical base64, or one over the cap", async () => {
     const { spec } = await seedRest();
     await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
     const { tools } = await open([spec]);
     const call = tools.get("rest__api_call")!;
     const target = `http://127.0.0.1:${upstream.port}/x`;
-    await expect(call.execute("c1", { target, method: "POST", body: { a: 1 } })).rejects.toThrow(
-      "Invalid api_call arguments",
-    );
+    await expect(
+      call.execute("c1", { target, method: "POST", body: { fromFile: "a.json" } }),
+    ).rejects.toThrow("Invalid api_call arguments");
     await expect(
       call.execute("c2", {
         target,
@@ -1875,7 +1900,7 @@ describe("api_call tool source", () => {
         { url: target, proxyAuthorization: `Basic ${btoa(`user:${PROXY_SECRET}`)}` },
       ]);
       // The upstream got the call from the proxy, with the connection's credential.
-      expect(received).toEqual([{ authorization: `Bearer ${TOKEN}`, body: "" }]);
+      expect(received).toEqual([{ authorization: `Bearer ${TOKEN}`, contentType: null, body: "" }]);
       expect(JSON.stringify(result)).toContain("echoed");
       expect(JSON.stringify(result)).not.toContain(PROXY_SECRET);
       expect(logs).not.toContain(PROXY_SECRET);
