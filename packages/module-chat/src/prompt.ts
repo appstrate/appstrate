@@ -107,7 +107,7 @@ const SKILLS_INJECTED_LEAD =
 // when the turn `readsSkills`, which implies the transport, so `read_resource` and `read` are
 // both declared.
 const SKILLS_LISTED_LEAD =
-  "Each skill is listed once, by its path, under a space it is active in, whose URI prefix stands beside the space's name. Load one when it applies by reading `<prefix><path>/SKILL.md` with `read_resource` or `read`. Its package id is `@` and the first two segments of its path, without `@draft`: `acme/pdf@draft/pdf` is `@acme/pdf`. A load serves the rest of the conversation; only the user pins a skill, in the skills panel of the composer, to have it shown here on every turn.";
+  "Each skill is listed once, by the path of its `SKILL.md`, under a space it is active in, whose URI prefix stands beside the space's name. Load one when it applies by reading `<prefix><path>`, the path copied whole (a skill's name often stands in it twice), with `read_resource` or `read`. Its package id is `@` and the first two segments of its path, without `@draft`: `acme/pdf@draft/pdf/SKILL.md` is `@acme/pdf`. A load serves the rest of the conversation; only the user pins a skill, in the skills panel of the composer, to have it shown here on every turn.";
 const SKILLS_SHORTENED_NOTE =
   'Descriptions are shortened for room: `search` with `kinds: ["skill"]` gives them whole.';
 const SKILLS_UNDESCRIBED_NOTE =
@@ -328,8 +328,7 @@ function listedSkillLines(
       {
         heading: `### ${JSON.stringify(flattenName(spaceNames.get(address.spaceId) ?? address.spaceId))} — \`${prefix}\``,
         line:
-          `- \`${skill.uri.slice(prefix.length, -`/${address.path}`.length)}\`` +
-          (skill.version ? ` (v${skill.version})` : ""),
+          `- \`${skill.uri.slice(prefix.length)}\`` + (skill.version ? ` (v${skill.version})` : ""),
         // Member-written: one quoted, flattened string.
         description: flattenName(skill.description, Infinity),
       },

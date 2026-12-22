@@ -134,7 +134,7 @@ describe("formatCallerContext", () => {
         skillCatalogue: [listedSkill("@acme/research", "Research")],
       });
       expect(out).toContain("## Skills");
-      expect(out).toContain("- `acme/research@draft/research`");
+      expect(out).toContain("- `acme/research@draft/research/SKILL.md`");
     }
   });
 
@@ -169,7 +169,7 @@ describe("formatCallerContext", () => {
       );
       expect(out.indexOf("@acme/mine")).toBeLessThan(out.indexOf("@acme/zeta"));
       // The catalogue sits next to the pinned skills with discovery on, and nowhere without.
-      expect(out.includes("- `acme/pdf@draft/pdf`")).toBe(skillDiscovery);
+      expect(out.includes("- `acme/pdf@draft/pdf/SKILL.md`")).toBe(skillDiscovery);
     }
   });
 
@@ -201,8 +201,8 @@ describe("formatCallerContext", () => {
         ],
       },
     );
-    expect(out).toContain("- `acme/pdf/pdf`");
-    expect(out).not.toContain("- `acme/mine/mine`");
+    expect(out).toContain("- `acme/pdf/pdf/SKILL.md`");
+    expect(out).not.toContain("- `acme/mine/mine/SKILL.md`");
     expect(out).toContain('<skill id="@acme/mine"');
   });
 
@@ -217,11 +217,13 @@ describe("formatCallerContext", () => {
       },
     );
     expect(out).toContain(
-      "Load one when it applies by reading `<prefix><path>/SKILL.md` with `read_resource` or `read`.",
+      "Load one when it applies by reading `<prefix><path>`, the path copied whole (a skill's name often stands in it twice), with `read_resource` or `read`.",
     );
     expect(out).toContain("only the user pins a skill");
     expect(out).not.toContain("pins it to the conversation");
-    expect(out.indexOf("Load one when it applies")).toBeLessThan(out.indexOf("- `acme/pdf/pdf`"));
+    expect(out.indexOf("Load one when it applies")).toBeLessThan(
+      out.indexOf("- `acme/pdf/pdf/SKILL.md`"),
+    );
   });
 
   it("lists no pin, even one that did not fit the budget: its notice says why", () => {
@@ -235,7 +237,7 @@ describe("formatCallerContext", () => {
         skillCatalogue: [listedSkill("@acme/huge", "Huge", "1.0.0")],
       },
     );
-    expect(out).not.toContain("- `acme/huge/huge`");
+    expect(out).not.toContain("- `acme/huge/huge/SKILL.md`");
     expect(out).not.toContain("pins it to the conversation");
     expect(out).toContain("does not fit");
     expect(out).not.toContain('<skill id="@acme/huge"');
@@ -271,7 +273,7 @@ describe("formatCallerContext", () => {
         const [scope, name] = path.split("/") as [string, string];
         return [
           {
-            uri: `${prefix}${path}/SKILL.md`,
+            uri: `${prefix}${path}`,
             packageId: `@${scope}/${name.replace(/@draft$/, "")}`,
           },
         ];
@@ -292,9 +294,9 @@ describe("formatCallerContext", () => {
       ]);
       expect(lines.slice(3, 7)).toEqual([
         '### "Support ## Forged" — `skill://spc_b/`',
-        '- `acme/skill-000@draft/skill-000` — "dddddddddd"',
-        '- `acme/skill-002/skill-002` (v1.0.0) — "dddddddddd"',
-        '- `acme/skill-004/skill-004` (v1.0.0) — "dddddddddd"',
+        '- `acme/skill-000@draft/skill-000/SKILL.md` — "dddddddddd"',
+        '- `acme/skill-002/skill-002/SKILL.md` (v1.0.0) — "dddddddddd"',
+        '- `acme/skill-004/skill-004/SKILL.md` (v1.0.0) — "dddddddddd"',
       ]);
     });
 
@@ -369,7 +371,7 @@ describe("formatCallerContext", () => {
   it("lists the turn's skills with discovery on, and none when the turn cannot load one", () => {
     const raw = { user: { name: "Ada" }, org: { role: "member" } };
     const skillCatalogue = [listedSkill("@acme/pdf", "Reads PDFs.", "1.0.0")];
-    const PDF_LINE = '- `acme/pdf/pdf` (v1.0.0) — "Reads PDFs."';
+    const PDF_LINE = '- `acme/pdf/pdf/SKILL.md` (v1.0.0) — "Reads PDFs."';
     const out = contextText(raw, { ...BASE_OPTS, skillCatalogue });
     expect(out.split("## Skills")).toHaveLength(2);
     expect(out).toContain(PDF_LINE);
@@ -412,8 +414,8 @@ describe("formatCallerContext", () => {
         );
         // Cited and pinned: injected once.
         expect(out.match(/<skill id="@acme\/zeta"/g)).toHaveLength(1);
-        expect(out).not.toContain("- `acme/mine@draft/mine`");
-        expect(out.includes("- `acme/pdf@draft/pdf`")).toBe(skillDiscovery);
+        expect(out).not.toContain("- `acme/mine@draft/mine/SKILL.md`");
+        expect(out.includes("- `acme/pdf@draft/pdf/SKILL.md`")).toBe(skillDiscovery);
         expect(Object.keys(rendered.injected).sort()).toEqual(["@acme/mine", "@acme/zeta"]);
         // Only the pins get a verdict.
         expect(Object.keys(rendered.skillStatus)).toEqual(["@acme/zeta"]);
@@ -610,12 +612,12 @@ describe("formatCallerContext", () => {
     );
     expect(out).toContain("## Skills");
     expect(out).toContain(
-      '- `appstrate/web-research/web-research` (v1.2.0) — "Multi-source web search."',
+      '- `appstrate/web-research/web-research/SKILL.md` (v1.2.0) — "Multi-source web search."',
     );
     // A draft has no version → no version suffix rendered.
-    expect(out).toContain('- `acme/pdf@draft/pdf` — "Reads PDFs."');
+    expect(out).toContain('- `acme/pdf@draft/pdf/SKILL.md` — "Reads PDFs."');
     // A blank description adds nothing.
-    expect(out.endsWith("\n- `acme/bare@draft/bare`")).toBe(true);
+    expect(out.endsWith("\n- `acme/bare@draft/bare/SKILL.md`")).toBe(true);
     // Data only — the `dependencies.skills` rule lives in `buildSystemPrompt` (when the turn may author).
     expect(out).not.toContain("dependencies.skills");
     expect(out).not.toContain("(list truncated)");
@@ -630,7 +632,7 @@ describe("formatCallerContext", () => {
       },
     );
     expect(out).toContain("## Skills");
-    expect(out).toContain("- `appstrate/web-research/web-research`");
+    expect(out).toContain("- `appstrate/web-research/web-research/SKILL.md`");
   });
 
   it("omits the skills block when there are no installed skills", () => {
@@ -1194,11 +1196,11 @@ describe("readCallerContext", () => {
     const published = await build(false);
     expect(published.text).toContain("a published");
     expect(published.text).not.toContain("a draft");
-    expect(published.text).toContain("- `acme/b/b` (v1.0.0)");
+    expect(published.text).toContain("- `acme/b/b/SKILL.md` (v1.0.0)");
     // Working on drafts: the draft everywhere.
     const drafted = await build(true);
     expect(drafted.text).toContain("a draft");
-    expect(drafted.text).toContain("- `acme/b@draft/b`");
+    expect(drafted.text).toContain("- `acme/b@draft/b/SKILL.md`");
   });
 
   it("lists no skill flagged `disable-model-invocation`, judged on the definition listed, and still loads it by a pin or a citation", async () => {
@@ -1226,7 +1228,8 @@ describe("readCallerContext", () => {
           texts: { [uri("hidden")]: "hidden body" },
         }).open,
       });
-    const listed = (text: string) => [...text.matchAll(/^- `acme\/(\S+)\/\w+`/gm)].map((m) => m[1]);
+    const listed = (text: string) =>
+      [...text.matchAll(/^- `acme\/(\S+)\/\w+\/SKILL\.md`/gm)].map((m) => m[1]);
     const published = await build();
     expect(listed(published.text)).toEqual(["newly", "off"]);
     expect(published.text).not.toContain("hidden");
@@ -1286,7 +1289,7 @@ describe("readCallerContext", () => {
     });
     expect(skills.calls.sort()).toEqual(["close", "skills/list", "skills/list draft"]);
     expect(out).toContain(
-      '### "One" — `skill://spc_1/`\n- `acme/a@draft/a` — "A"\n- `acme/c/c` (v2.0.0) — "A"',
+      '### "One" — `skill://spc_1/`\n- `acme/a@draft/a/SKILL.md` — "A"\n- `acme/c/c/SKILL.md` (v2.0.0) — "A"',
     );
     expect(out).not.toContain("<skill");
     expect(injected).toEqual({ skills: {} });
@@ -1306,8 +1309,8 @@ describe("readCallerContext", () => {
       drafts: false,
       client: readOnly.open,
     });
-    expect(readOnlyOut).toContain('- `acme/a/a` (v1.0.0) — "A"');
-    expect(readOnlyOut).not.toContain("- `acme/a@draft/a`");
+    expect(readOnlyOut).toContain('- `acme/a/a/SKILL.md` (v1.0.0) — "A"');
+    expect(readOnlyOut).not.toContain("- `acme/a@draft/a/SKILL.md`");
     expect(readOnlyOut).not.toContain("acme/new");
 
     // A turn that cannot load a skill lists none, and opens nothing.
