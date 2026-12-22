@@ -1442,6 +1442,35 @@ describe("api_call tool source", () => {
     ]);
   });
 
+  it("sends a .json workspace file as JSON, unless the call types it, and no other file", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "appstrate-api-call-json-"));
+    try {
+      const workspace = localWorkspacePort(dir);
+      const json = new TextEncoder().encode('{"fields":{"name":"é"}}');
+      await workspace.write("out/record.json", json);
+      await workspace.write("out/rows.csv", new TextEncoder().encode("a,b"));
+      const { spec } = await seedRest();
+      await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
+      const { tools } = await open([spec], { workspace });
+      const call = tools.get("rest__api_call")!;
+      const post = { target: `http://127.0.0.1:${upstream.port}/x`, method: "POST" };
+      await call.execute("c1", { ...post, body: { fromFile: "out/record.json" } });
+      await call.execute("c2", {
+        ...post,
+        headers: { "content-type": "application/vnd.api+json" },
+        body: { fromFile: "out/record.json" },
+      });
+      await call.execute("c3", { ...post, body: { fromFile: "out/rows.csv" } });
+      expect(received.map(({ contentType, body }) => ({ contentType, body }))).toEqual([
+        { contentType: "application/json", body: '{"fields":{"name":"é"}}' },
+        { contentType: "application/vnd.api+json", body: '{"fields":{"name":"é"}}' },
+        { contentType: null, body: "a,b" },
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("refuses a body the schema does not admit, non-canonical base64, or one over the cap", async () => {
     const { spec } = await seedRest();
     await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });

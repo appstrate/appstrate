@@ -29,7 +29,7 @@ import { getErrorMessage } from "@appstrate/core/errors";
 import { TOOLS_WILDCARD } from "@appstrate/core/dependencies";
 import { asRecord, isPlainObject } from "@appstrate/core/safe-json";
 import type { LaunchOrigin } from "@appstrate/core/module";
-import { bundleSkillMembers, skillsFromBundle, type Bundle } from "@appstrate/afps-runtime/bundle";
+import { skillsFromBundle, type Bundle } from "@appstrate/afps-runtime/bundle";
 import { ApiError, conflict } from "../lib/errors.ts";
 import { logger } from "../lib/logger.ts";
 import type { ResolvedIntegrationVersionMap } from "./integration-service.ts";
@@ -56,7 +56,10 @@ export interface HostedRunTreeScope {
   payerUserId: string | null;
   /** Every skill identity of its bundle: a skill may be there at several versions. */
   skills: ReadonlySet<string>;
-  /** By package id, the version its agent uses, and whether it is whole in its system prompt. */
+  /**
+   * The skills its system prompt gives its agent, whole (`loaded`) or by name. By package id, at
+   * the version it uses.
+   */
   agentSkills: ReadonlyMap<string, { version: string; loaded: boolean }>;
   tools: ToolHoldings;
   apiAccess: ApiAccessHoldings;
@@ -126,13 +129,13 @@ export function bundleSkills(bundle: Bundle): Set<string> {
 }
 
 export function agentSkills(bundle: Bundle): HostedRunTreeScope["agentSkills"] {
-  const loaded = new Set(skillsFromBundle(bundle).loaded.map((skill) => skill.packageId));
-  return new Map(
-    bundleSkillMembers(bundle).map(({ packageId, version }) => [
-      packageId,
-      { version, loaded: loaded.has(packageId) },
-    ]),
-  );
+  const told = skillsFromBundle(bundle);
+  const skills = new Map<string, { version: string; loaded: boolean }>();
+  for (const { packageId, version } of told.loaded)
+    skills.set(packageId, { version, loaded: true });
+  for (const { packageId, version } of told.announced)
+    skills.set(packageId, { version, loaded: false });
+  return skills;
 }
 
 /**
@@ -218,11 +221,11 @@ const SELECTED_ONLY: ReadonlySet<string> = new Set(["start_run", "cancel_run"]);
 
 /**
  * An inline child whose manifest names no dependency holds what its parent holds (its integrations,
- * their tools, its skills); one that names any holds those only. Either way it uses an integration
- * as its parent does: it takes its tools, except `start_run` and `cancel_run`, and the rest of its
- * `integrations_configuration` (`scopes`, not `required`: what the parent cannot run without, its
- * child may), where a field its own sets wins: such a child selects `start_run` there. A skill it
- * inherits that its parent does not load whole is `on_demand`, unless its own
+ * their tools, the skills it is told of); one that names any holds those only. Either way it uses
+ * an integration as its parent does: it takes its tools, except `start_run` and `cancel_run`, and
+ * the rest of its `integrations_configuration` (`scopes`, not `required`: what the parent cannot
+ * run without, its child may), where a field its own sets wins: such a child selects `start_run`
+ * there. A skill it inherits that its parent does not load whole is `on_demand`, unless its own
  * `skills_configuration` says otherwise. `drafts`: the parent's dependencies resolved to their
  * working copy.
  */

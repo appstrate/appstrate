@@ -464,7 +464,7 @@ type CallerContextOpts = {
   skillContents?: ReadonlyMap<string, SkillContent | null>;
   /** The catalogue of the turn's skills, listed by {@link readCallerContext} with discovery on. */
   skillCatalogue?: readonly CatalogueSkill[];
-  /** What the engaged spaces hold (`formatSpaceDetails`), rendered after the spaces. */
+  /** What the detailed spaces hold (`formatSpaceDetails`), rendered after the spaces. */
   spaceDetails: string;
 };
 
@@ -802,11 +802,7 @@ export async function readCallerContext(
     openCaller: (signal: AbortSignal) => Promise<ChatCallerClient>;
   },
 ): Promise<
-  (contextWindow: number) => Omit<RenderedContext, "injected"> & {
-    injected: InjectedSkills;
-    /** The spaces whose details the block shows at least one entry of. */
-    detailedSpaceIds: string[];
-  }
+  (contextWindow: number) => Omit<RenderedContext, "injected"> & { injected: InjectedSkills }
 > {
   const { user, locale, capabilities, skills } = args;
   // The persona's while previewing: this block tells the model what the caller
@@ -842,7 +838,10 @@ export async function readCallerContext(
     },
     detailSpaces,
   );
-  const details = formatSpaceDetails(turnSkills.details, readable.length - detailSpaces.length);
+  const spaceDetails = formatSpaceDetails(
+    turnSkills.details,
+    readable.length - detailSpaces.length,
+  );
   return (contextWindow) => {
     const { injected, ...rendered } = formatCallerContext(identity, {
       contextWindow,
@@ -864,13 +863,9 @@ export async function readCallerContext(
       citedSkills: args.cited,
       skillContents: turnSkills.contents,
       skillCatalogue: turnSkills.catalogue,
-      spaceDetails: details.text,
+      spaceDetails,
     });
     // What `resources/read` serves without `skills:*`: each skill in the space its URI names.
-    return {
-      ...rendered,
-      injected: { skills: injected },
-      detailedSpaceIds: details.shown,
-    };
+    return { ...rendered, injected: { skills: injected } };
   };
 }

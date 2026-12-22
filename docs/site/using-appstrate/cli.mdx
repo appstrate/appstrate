@@ -317,7 +317,7 @@ appstrate api GET /api/agents
 
 ### Platform run or remote run
 
-A **platform run** executes on the instance, in its sandbox, as if you had clicked Run in the dashboard. It is the default for a package id, and `--remote` selects it explicitly. A **remote run** (`runOrigin: "remote"`) executes on your own host, in the `appstrate` process, with your shell, filesystem and environment: you get one with `--local` or with a bundle path. When the CLI has credentials for an instance, it registers the run and streams signed events back, so the run shows up in the dashboard with a **Remote** badge.
+A **platform run** executes on the instance, in its sandbox, as if you had clicked Run in the dashboard. It is the default for a package id, and `--remote` selects it explicitly. A **remote run** (`runOrigin: "remote"`) executes on your own host, in the `appstrate` process, with your shell, filesystem and environment: you get one with `--local` or with a bundle path. When the CLI has credentials for an instance, it registers the run with its input and streams signed events back, so the run shows up in the dashboard with a **Remote** badge.
 
 |                      | Platform run                                                                                          | Remote run                                                                                        |
 | -------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |

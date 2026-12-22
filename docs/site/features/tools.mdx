@@ -138,6 +138,8 @@ Every `{{field}}` in the target, the headers and a text body is encoded for the 
 
 Pass `{ "fromFile": "outputs/report.pdf" }` as the body to send a workspace file without putting its bytes in the model's context. The platform reads the file from the run's workspace through the sandbox's sidecar, so `fromFile` exists only when the run has a workspace. The path is workspace-relative, and a path that escapes the workspace or goes through a symlink is refused.
 
+A file whose name ends in `.json` is sent with `Content-Type: application/json` unless the call sets that header (Preview). The name alone decides, whatever the file holds. Any other file is sent with no `Content-Type`: set the one the service expects in `headers`.
+
 The file is sent in one request, so it is capped at 10 MiB by default (`SIDECAR_MAX_REQUEST_BODY_BYTES`, with a hard ceiling of 100 MiB). A file over the cap, a missing file or a refused path comes back as a tool error the model can act on, not as a failed run. For anything larger use `api_upload`.
 
 ### Receiving a file: `responseMode.toFile`
