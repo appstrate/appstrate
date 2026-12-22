@@ -34,6 +34,8 @@ const READS = ["integrations:read", "integrations:configure", "agents:read"];
 
 const USAGE: IntegrationUsage = {
   calls_recorded: true,
+  retention_days: 90,
+  calls_recorded_since: "2026-09-23T10:00:00.000Z",
   totals: { calls: 1200, failed: 30, median_duration_ms: 180, active_agents: 4 },
   previous: { calls: 1000, failed: 0, median_duration_ms: 200, active_agents: 1 },
   days: [
@@ -226,13 +228,46 @@ describe("the usage in « Tous les espaces »", () => {
     grants: [["integrations:read"], READS],
   };
 
-  it("names the spaces the figures cover when the reader configures only some", () => {
+  it("names the spaces left out, where the reader does not configure it", () => {
     const { html } = renderTab(configuresStudioOnly);
-    const covered = html.slice(html.indexOf("Espaces comptés"));
-    expect(covered.slice(0, covered.indexOf("<dl"))).toContain("Studio");
-    expect(covered.slice(0, covered.indexOf("<dl"))).not.toContain("Atelier");
+    const left = html.slice(html.indexOf("Non comptés, votre rôle n’y permet pas"));
+    expect(left.slice(0, left.indexOf("<dl"))).toContain("Atelier");
+    expect(left.slice(0, left.indexOf("<dl"))).not.toContain("Studio");
     expect(renderTab({ ...configuresStudioOnly, grants: [READS, READS] }).html).not.toContain(
-      "Espaces comptés",
+      "Non comptés",
+    );
+    // A space without the integration is not left out of it.
+    expect(renderTab({ ...configuresStudioOnly, placedIn: ["spc_b"] }).html).not.toContain(
+      "Non comptés",
+    );
+  });
+
+  it("narrows to a space the integration was withdrawn from, whose calls are counted", () => {
+    const withdrawn: Case = {
+      spanning: true,
+      usage: { ...USAGE, callers: [{ ...USAGE.callers[0]!, spaceId: "spc_b" }] },
+      placedIn: ["spc_a"],
+    };
+    expect(renderTab(withdrawn).html).toContain("caller=%40acme%2Ftriage&amp;space=spc_b#usage");
+  });
+
+  it("adds no space to a row when a single one is counted", () => {
+    const usage = { ...USAGE, callers: [{ ...USAGE.callers[0]!, spaceId: "spc_b" }] };
+    const { html } = renderTab({ ...configuresStudioOnly, usage });
+    expect(html).toContain("caller=%40acme%2Ftriage#usage");
+    expect(html).not.toContain("space=");
+  });
+
+  it("asks for the unused access where the reader reads some agents, but does not count them", () => {
+    const { html, asked } = renderTab({
+      ...configuresStudioOnly,
+      grants: [["integrations:read", "integrations:configure"], READS],
+    });
+    expect(asked).toHaveLength(2);
+    expect(html).toContain("Accès sans appel depuis");
+    expect(html).not.toContain("déclare");
+    expect(renderTab({ ...configuresStudioOnly, grants: [READS, READS] }).html).toContain(
+      "3 agents déclarent",
     );
   });
 
@@ -268,9 +303,11 @@ describe("the figures", () => {
   it("compare the calls with the period before, and count the failures", () => {
     const html = plain(renderTab({ usage: USAGE, access: ACCESS }).html);
     expect(html).toContain("1 200");
-    expect(html).toContain("+20 % par rapport aux 30 jours précédents");
+    expect(html).toContain("+20 % par rapport à la période précédente");
     expect(html).toContain("2,5 %");
     expect(html).toContain("30 échecs");
+    const none = { ...USAGE, previous: { ...USAGE.previous!, calls: 0 } };
+    expect(renderTab({ usage: none }).html).toContain("Aucun sur la période précédente");
   });
 
   it("state the agents that called and those declaring it as two facts", () => {
@@ -290,7 +327,7 @@ describe("the figures", () => {
 
   it("claim no change when the journal does not cover the period before", () => {
     const html = renderTab({ usage: { ...USAGE, previous: null } }).html;
-    expect(html).not.toContain("jours précédents");
+    expect(html).not.toContain("période précédente");
   });
 });
 
@@ -359,15 +396,13 @@ describe("the access without a call", () => {
     const read = (unattributed_calls: number, access: Partial<UnusedAccess> = {}) =>
       plain(renderTab({ usage: USAGE, access: { ...ACCESS, unattributed_calls, ...access } }).html);
     expect(read(1200)).toContain(
-      "1 200 appels viennent d’exécutions supprimées : leur agent n’est plus connu.",
+      "1 200 appels viennent de runs supprimés : leur agent n’est plus connu.",
     );
-    expect(read(1)).toContain(
-      "1 appel vient d’une exécution supprimée : son agent n’est plus connu.",
-    );
-    expect(read(0)).not.toContain("supprimée");
+    expect(read(1)).toContain("1 appel vient d’un run supprimé : son agent n’est plus connu.");
+    expect(read(0)).not.toContain("supprimé");
     // With no list it weakens nothing.
     expect(read(12, { agents_without_call: [], agents_with_unused_tools: [] })).not.toContain(
-      "supprimée",
+      "supprimé",
     );
   });
 
@@ -394,20 +429,21 @@ describe("the period", () => {
   });
 
   it("says since when, where recording began inside it or less is kept", () => {
-    const recent = { ...ACCESS, calls_recorded_since: "2026-12-02T10:00:00.000Z" };
-    expect(renderTab({ usage: USAGE, access: recent }).html).toContain(
+    // The usage's own: the unused access may date fewer spaces.
+    const recent = { ...USAGE, calls_recorded_since: "2026-12-02T10:00:00.000Z" };
+    expect(renderTab({ usage: recent, access: ACCESS }).html).toContain(
       "L’historique des appels commence le 02/12/2026.",
     );
     expect(renderTab({ usage: USAGE, access: ACCESS }).html).not.toContain("commence le");
-    expect(
-      renderTab({ usage: USAGE, period: "90d", access: { ...recent, retention_days: 30 } }).html,
-    ).toContain("Les appels sont conservés 30 jours : ceux comptés ici partent du 02/12/2026.");
+    expect(renderTab({ usage: { ...recent, retention_days: 30 }, period: "90d" }).html).toContain(
+      "Les appels sont conservés 30 jours : ceux comptés ici partent du 02/12/2026.",
+    );
   });
 });
 
 describe("the states", () => {
   it("draws one empty state in place of the chart and the tables, the period kept", () => {
-    const { html } = renderTab({ usage: NO_CALL, access: ACCESS });
+    const { html } = renderTab({ usage: NO_CALL });
     expect(html).toContain("Aucun appel enregistré du 22 nov. au 21 déc.");
     expect(html).toContain("L’historique des appels commence le 23/09/2026.");
     expect(html).toContain('aria-label="Période"');

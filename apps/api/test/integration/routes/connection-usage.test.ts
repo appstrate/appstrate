@@ -326,6 +326,8 @@ describe("integration usage", () => {
     });
     expect(body).toEqual({
       calls_recorded: true,
+      retention_days: 90,
+      calls_recorded_since: null,
       totals: { calls: 0, failed: 0, median_duration_ms: null, active_agents: 0 },
       previous: null,
       days: [
@@ -342,6 +344,20 @@ describe("integration usage", () => {
   // ─── Previous period ────────────────────────────────────
 
   const ago = (days: number) => new Date(Date.now() - days * DAY).toISOString();
+
+  it("says since when calls are recorded in the spaces it counts, whatever the period and filters", async () => {
+    const other = await seedSpace({ orgId: ctx.orgId, name: "Elsewhere" });
+    const [oldest, here] = [ago(40), ago(20)];
+    await journalCall(ctx, "@usage/other", { at: oldest, spaceId: other.id });
+    await journalCall(ctx, CRM, { at: here });
+    const week = { start_date: ago(7), end_date: ago(0) };
+    const since = async (door: string, filters = {}) =>
+      (await usage({ ...week, ...filters }, door)).calls_recorded_since;
+
+    expect(await since(spaceDoor, { failed: "true" })).toBe(here);
+    expect(await since(orgDoor())).toBe(oldest);
+    expect(await since(orgDoor(), { spaceId: ctx.defaultSpaceId })).toBe(here);
+  });
 
   it("gives the totals of the preceding period of equal length, under the same filters", async () => {
     // The space's oldest row, of another integration: the history starts there.

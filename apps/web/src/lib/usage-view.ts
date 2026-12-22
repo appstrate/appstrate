@@ -43,15 +43,20 @@ const isOrigin = (value: string): value is CallOrigin =>
 const dayIn = (day: string | null | undefined, period: UsagePeriod, now: number, zone: string) =>
   day && dayOfRange(day, usageRange(period, now, zone)) ? day : undefined;
 
-/** `view` after a change; its day goes when the new period does not hold it. */
+/** `view` after a change; a day the new period does not hold goes, and a space not `offered`. */
 export function changeUsageView(
   view: UsageView,
   patch: Partial<UsageView>,
+  offered: readonly string[],
   now: number,
   timeZone: string,
 ): UsageView {
   const next = { ...view, ...patch };
-  return { ...next, day: dayIn(next.day, next.period, now, timeZone) };
+  return {
+    ...next,
+    day: dayIn(next.day, next.period, now, timeZone),
+    spaces: next.spaces.filter((id) => offered.includes(id)),
+  };
 }
 
 /** A value the page cannot show reads as absent; `offered`: the spaces it may narrow to. */
@@ -114,3 +119,6 @@ export function callFilters({ tool, caller, spaces, failed }: UsageView): CallFi
     ...(spaces.length > 0 && { spaceId: [...spaces] }),
   };
 }
+
+export const isNarrowed = (view: UsageView): boolean =>
+  view.day !== undefined || Object.keys(callFilters(view)).length > 0;

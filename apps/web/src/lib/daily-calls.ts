@@ -58,8 +58,13 @@ export function standoutDay(days: readonly DailyCalls[]): DailyCalls | null {
   return worst.failed / worst.calls >= (2 * total.failed) / total.calls ? worst : null;
 }
 
-/** Where an arrow, Home or End leads from day `index`; `null` for any other key. */
-export function dayAtKey(key: string, index: number, last: number): number | null {
+/** Where an arrow, Home or End leads from day `index`; `null` for any other key, or a browser's shortcut. */
+export function dayAtKey(
+  { key, altKey, ctrlKey, metaKey }: Pick<KeyboardEvent, "key" | "altKey" | "ctrlKey" | "metaKey">,
+  index: number,
+  last: number,
+): number | null {
+  if (altKey || ctrlKey || metaKey) return null;
   if (key === "ArrowLeft") return Math.max(0, index - 1);
   if (key === "ArrowRight") return Math.min(last, index + 1);
   if (key === "Home") return 0;

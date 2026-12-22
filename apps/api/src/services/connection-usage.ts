@@ -84,6 +84,10 @@ export interface UsageTool {
 export interface ConnectionUsage {
   /** {@link recordsCalls}: when false, the figures are empty and say nothing. */
   calls_recorded: boolean;
+  /** How long the journal keeps a call. */
+  retention_days: number;
+  /** The oldest row kept for the spaces read, any integration; NULL when none is. */
+  calls_recorded_since: string | null;
   totals: UsageTotals;
   /** NULL when the journal does not cover the whole preceding period, recorded as this one is. */
   previous: UsageTotals | null;
@@ -141,7 +145,11 @@ export async function readConnectionUsage(
 ): Promise<ConnectionUsage> {
   const localDay = (at: Date) =>
     sql`(${at.toISOString()}::timestamptz AT TIME ZONE ${timeZone}::text)::date::timestamp`;
-  const [result, previous] = await Promise.all([
+  const recording = recordedSince({
+    orgId: reader.orgId,
+    spaceIds: reader.grants.map((g) => g.spaceId),
+  });
+  const [result, since, previous] = await Promise.all([
     db.execute(sql`${callsWhere(
       reader,
       spaceCallFilter(reader, { ...filters, startDate: start, endDate: end }),
@@ -173,7 +181,8 @@ export async function readConnectionUsage(
           count(*) OVER () AS found
         FROM calls GROUP BY 1, 2, 3 ORDER BY calls DESC, 1, 2, 3
         LIMIT ${MAX_ROWS}) t) AS tools`),
-    readPreviousTotals(reader, filters, start, end),
+    recording,
+    recording.then((since) => readPreviousTotals(reader, filters, start, end, since)),
   ]).catch((err: unknown) => {
     if (isUnknownTimeZone(err))
       throw invalidRequest(`Unknown time zone '${timeZone}'.`, "time_zone");
@@ -188,6 +197,8 @@ export async function readConnectionUsage(
   const { totals, days, callers, tools } = row!;
   return {
     calls_recorded: recordsCalls(filters.integrationId),
+    retention_days: getEnv().CONNECTION_CALLS_RETENTION_DAYS,
+    calls_recorded_since: since?.toISOString() ?? null,
     totals,
     previous,
     days,
@@ -217,15 +228,14 @@ async function readPreviousTotals(
   filters: UsageFilters,
   start: Date,
   end: Date,
+  since: Date | null,
 ): Promise<UsageTotals | null> {
   const previousStart = new Date(2 * start.getTime() - end.getTime());
-  if (previousStart < callsKeptSince()) return null;
-  const scope = { orgId: reader.orgId, spaceIds: reader.grants.map((g) => g.spaceId) };
-  const [since, namedSince] = await Promise.all([
-    recordedSince(scope),
-    recordedSince(scope, filters.integrationId),
-  ]);
-  if (!since || previousStart < since) return null;
+  if (previousStart < callsKeptSince() || !since || previousStart < since) return null;
+  const namedSince = await recordedSince(
+    { orgId: reader.orgId, spaceIds: reader.grants.map((g) => g.spaceId) },
+    filters.integrationId,
+  );
   if (namedSince && previousStart < namedSince) return null;
   const filter = and(
     spaceCallFilter(reader, { ...filters, startDate: previousStart }),

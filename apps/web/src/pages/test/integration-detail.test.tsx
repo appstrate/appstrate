@@ -30,6 +30,9 @@ afterAll(() => {
 const { Route, Routes } = await import("react-router");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
+const { $api } = await import("../../api/client.ts");
+const { ApiError } = await import("../../api/errors.ts");
+const { scopeHeader } = await import("../../lib/scoping-headers.ts");
 const { packageDetailQueryOptions } = await import("../../hooks/use-packages.ts");
 const { IntegrationDetailPage } = await import("../integration-detail.tsx");
 
@@ -72,16 +75,18 @@ function renderPage(pkg: OrgPackageItemDetail, spaces: readonly unknown[]) {
     packageDetailQueryOptions("integration", { orgId: "org_1", spaceId: "spc_a" }, ID).queryKey,
     pkg,
   );
-  return renderInSpace(
-    <Routes>
-      <Route
-        path="/o/:org/s/:space/integrations/:scope/:name"
-        element={<IntegrationDetailPage />}
-      />
-    </Routes>,
-    { spanning: false, queryClient: qc, rest: `integrations/${ID}` },
-  );
+  return renderInSpace(ROUTES, {
+    spanning: false,
+    queryClient: qc,
+    rest: `integrations/${ID}`,
+  });
 }
+
+const ROUTES = (
+  <Routes>
+    <Route path="/o/:org/s/:space/integrations/:scope/:name" element={<IntegrationDetailPage />} />
+  </Routes>
+);
 
 describe("the integration page's reads", () => {
   it("draws the reduced page at once for an integration not placed here, the space's view unread", () => {
@@ -102,5 +107,32 @@ describe("the integration page's reads", () => {
       [testSpace("spc_a", ["spaces:read"]), testSpace("spc_b", ["integrations:read"])],
     );
     expect(html).toContain(i18n.t("common:access.denied"));
+  });
+});
+
+describe("the usage across spaces", () => {
+  it("says the package could not be read, rather than refuse the reader", () => {
+    const qc = memberSpaceClient([
+      testSpace("spc_a", ["integrations:read", "integrations:configure"]),
+    ]);
+    qc.setDefaultOptions({ queries: { retryOnMount: false } });
+    const scope = { orgId: "org_1", spaceId: "spc_a" };
+    qc.getQueryCache()
+      .build(qc, { ...packageDetailQueryOptions("integration", scope, ID), retry: false })
+      .setState({ status: "error", error: new ApiError("internal_error", "boom", 500) });
+    qc.setQueryData(
+      $api.queryOptions("get", "/api/integrations/{packageId}", {
+        params: { path: { packageId: ID }, header: scopeHeader(scope) },
+      }).queryKey,
+      { active: true, auths: [], manifest: {}, tool_catalog: [], organization: {} },
+    );
+    const html = renderInSpace(ROUTES, {
+      spanning: true,
+      queryClient: qc,
+      rest: `integrations/${ID}`,
+      search: "#usage",
+    });
+    expect(html).toContain(i18n.t("common:error.generic"));
+    expect(html).not.toContain('role="note"');
   });
 });

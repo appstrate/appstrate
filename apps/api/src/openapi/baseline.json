@@ -41952,6 +41952,8 @@
                   "type": "object",
                   "required": [
                     "calls_recorded",
+                    "retention_days",
+                    "calls_recorded_since",
                     "totals",
                     "previous",
                     "days",
@@ -41964,6 +41966,16 @@
                     "calls_recorded": {
                       "type": "boolean",
                       "description": "Whether the platform records the calls of this integration. False for one whose tools run inside the platform (`@appstrate/platform`): every figure is then empty, whatever it was called."
+                    },
+                    "retention_days": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "description": "How long a call is kept: the answer looks no further back."
+                    },
+                    "calls_recorded_since": {
+                      "type": ["string", "null"],
+                      "format": "date-time",
+                      "description": "The oldest call kept for the spaces read, any integration; null when none is. Later than `retention_days` ago, either recording began then or these spaces made no call before."
                     },
                     "totals": {
                       "type": "object",
@@ -42151,6 +42163,8 @@
                 },
                 "example": {
                   "calls_recorded": true,
+                  "retention_days": 90,
+                  "calls_recorded_since": "2026-09-23T03:11:09.114Z",
                   "totals": {
                     "calls": 42,
                     "failed": 3,
@@ -42381,6 +42395,8 @@
                   "type": "object",
                   "required": [
                     "calls_recorded",
+                    "retention_days",
+                    "calls_recorded_since",
                     "totals",
                     "previous",
                     "days",
@@ -42393,6 +42409,16 @@
                     "calls_recorded": {
                       "type": "boolean",
                       "description": "Whether the platform records the calls of this integration. False for one whose tools run inside the platform (`@appstrate/platform`): every figure is then empty, whatever it was called."
+                    },
+                    "retention_days": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "description": "How long a call is kept: the answer looks no further back."
+                    },
+                    "calls_recorded_since": {
+                      "type": ["string", "null"],
+                      "format": "date-time",
+                      "description": "The oldest call kept for the spaces read, any integration; null when none is. Later than `retention_days` ago, either recording began then or these spaces made no call before."
                     },
                     "totals": {
                       "type": "object",
@@ -42580,6 +42606,8 @@
                 },
                 "example": {
                   "calls_recorded": true,
+                  "retention_days": 90,
+                  "calls_recorded_since": "2026-09-23T03:11:09.114Z",
                   "totals": {
                     "calls": 42,
                     "failed": 3,

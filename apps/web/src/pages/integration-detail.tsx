@@ -322,10 +322,11 @@ export function IntegrationDetailPage() {
   const packageId = scope && name ? `${scope}/${name}` : "";
   // Its content first: it answers from any space reading it, and says whether the working space
   // holds it. Only then this space's view, which a space not holding it can only refuse.
-  const { data: pkg, isLoading: pkgLoading } = usePackageDetail(
-    "integration",
-    packageId || undefined,
-  );
+  const {
+    data: pkg,
+    error: pkgError,
+    isLoading: pkgLoading,
+  } = usePackageDetail("integration", packageId || undefined);
   const detailQuery = useIntegrationDetail(
     !pkgLoading && pkg?.availability !== null && packageId ? packageId : undefined,
   );
@@ -564,11 +565,15 @@ export function IntegrationDetailPage() {
       </DetailTabPanel>
 
       <DetailTabPanel value="usage">
-        <IntegrationUsageTab
-          packageId={packageId}
-          active={active}
-          placedIn={pkgLoading ? undefined : (pkg?.read_space_ids ?? [])}
-        />
+        {spanning && !pkg && pkgError ? (
+          <ErrorState error={pkgError} />
+        ) : (
+          <IntegrationUsageTab
+            packageId={packageId}
+            active={active}
+            placedIn={pkg?.read_space_ids}
+          />
+        )}
       </DetailTabPanel>
 
       <DetailTabPanel value={CONFIGURATION_TAB} framed>

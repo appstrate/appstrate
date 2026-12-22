@@ -4,6 +4,7 @@ import { describe, expect, it } from "bun:test";
 import {
   callFilters,
   changeUsageView,
+  isNarrowed,
   NO_FILTER,
   readUsageView,
   usageHref,
@@ -64,10 +65,22 @@ describe("the address of the usage", () => {
   });
 
   it("changes the period under the filters, all but a day it no longer holds", () => {
-    const change = (patch: Partial<UsageView>) => changeUsageView(FULL, patch, NOW, "UTC");
+    const change = (patch: Partial<UsageView>) => changeUsageView(FULL, patch, SPACES, NOW, "UTC");
     expect(change({ period: "30d" })).toEqual({ ...FULL, period: "30d" });
     expect(change({ period: "7d" })).toEqual({ ...FULL, period: "7d", day: undefined });
   });
+});
+
+it("narrows to no space the page does not offer", () => {
+  const patch = { spaces: ["spc_c", "spc_b"] };
+  expect(changeUsageView(CALLS, patch, SPACES, NOW, "UTC").spaces).toEqual(["spc_b"]);
+  expect(changeUsageView(CALLS, patch, [], NOW, "UTC").spaces).toEqual([]);
+});
+
+it("is narrowed by any filter, a day alone included, not by its period", () => {
+  expect(isNarrowed({ ...CALLS, period: "7d" })).toBe(false);
+  expect(isNarrowed({ ...CALLS, day: "2026-12-09" })).toBe(true);
+  expect(isNarrowed({ ...CALLS, failed: true })).toBe(true);
 });
 
 describe("callFilters", () => {

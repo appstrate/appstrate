@@ -19680,6 +19680,8 @@ export interface operations {
                     /**
                      * @example {
                      *       "calls_recorded": true,
+                     *       "retention_days": 90,
+                     *       "calls_recorded_since": "2026-09-23T03:11:09.114Z",
                      *       "totals": {
                      *         "calls": 42,
                      *         "failed": 3,
@@ -19741,6 +19743,13 @@ export interface operations {
                     "application/json": {
                         /** @description Whether the platform records the calls of this integration. False for one whose tools run inside the platform (`@appstrate/platform`): every figure is then empty, whatever it was called. */
                         calls_recorded: boolean;
+                        /** @description How long a call is kept: the answer looks no further back. */
+                        retention_days: number;
+                        /**
+                         * Format: date-time
+                         * @description The oldest call kept for the spaces read, any integration; null when none is. Later than `retention_days` ago, either recording began then or these spaces made no call before.
+                         */
+                        calls_recorded_since: string | null;
                         /** @description The whole period. The part of it recorded before `mcp_method` and `tool_error` were journaled counts more calls and fewer failures than it had. */
                         totals: {
                             /** @description Plain HTTP calls and `tools/call` exchanges. Those recorded before the method was journaled (`mcp_method` null) all count, listings and session openings included. */
@@ -28491,6 +28500,8 @@ export interface operations {
                     /**
                      * @example {
                      *       "calls_recorded": true,
+                     *       "retention_days": 90,
+                     *       "calls_recorded_since": "2026-09-23T03:11:09.114Z",
                      *       "totals": {
                      *         "calls": 42,
                      *         "failed": 3,
@@ -28552,6 +28563,13 @@ export interface operations {
                     "application/json": {
                         /** @description Whether the platform records the calls of this integration. False for one whose tools run inside the platform (`@appstrate/platform`): every figure is then empty, whatever it was called. */
                         calls_recorded: boolean;
+                        /** @description How long a call is kept: the answer looks no further back. */
+                        retention_days: number;
+                        /**
+                         * Format: date-time
+                         * @description The oldest call kept for the spaces read, any integration; null when none is. Later than `retention_days` ago, either recording began then or these spaces made no call before.
+                         */
+                        calls_recorded_since: string | null;
                         /** @description The whole period. The part of it recorded before `mcp_method` and `tool_error` were journaled counts more calls and fewer failures than it had. */
                         totals: {
                             /** @description Plain HTTP calls and `tools/call` exchanges. Those recorded before the method was journaled (`mcp_method` null) all count, listings and session openings included. */

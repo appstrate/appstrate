@@ -46,12 +46,25 @@ describe("standoutDay", () => {
 });
 
 describe("dayAtKey", () => {
+  const press = (key: string, held = {}) => ({
+    key,
+    altKey: false,
+    ctrlKey: false,
+    metaKey: false,
+    ...held,
+  });
+
+  it("leaves the browser its shortcuts (Alt+Left goes back)", () => {
+    for (const held of [{ altKey: true }, { ctrlKey: true }, { metaKey: true }])
+      expect(dayAtKey(press("ArrowLeft", held), 3, 6)).toBeNull();
+  });
+
   it("moves by a day, to an end, and never out of the period", () => {
-    expect(dayAtKey("ArrowLeft", 3, 6)).toBe(2);
-    expect(dayAtKey("ArrowLeft", 0, 6)).toBe(0);
-    expect(dayAtKey("ArrowRight", 6, 6)).toBe(6);
-    expect(dayAtKey("Home", 3, 6)).toBe(0);
-    expect(dayAtKey("End", 3, 6)).toBe(6);
-    expect(dayAtKey("Enter", 3, 6)).toBeNull();
+    expect(dayAtKey(press("ArrowLeft"), 3, 6)).toBe(2);
+    expect(dayAtKey(press("ArrowLeft"), 0, 6)).toBe(0);
+    expect(dayAtKey(press("ArrowRight"), 6, 6)).toBe(6);
+    expect(dayAtKey(press("Home"), 3, 6)).toBe(0);
+    expect(dayAtKey(press("End"), 3, 6)).toBe(6);
+    expect(dayAtKey(press("Enter"), 3, 6)).toBeNull();
   });
 });

@@ -19,7 +19,6 @@ import {
   useIntegrationUnusedAccess,
   useIntegrationUsage,
   type IntegrationUsage,
-  type UnusedAccess,
 } from "../../hooks/use-integration-usage";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useSpacesFor } from "../../hooks/use-space-action";
@@ -35,7 +34,13 @@ import {
   type UsagePeriod,
   type UsageRange,
 } from "../../lib/usage-period";
-import { changeUsageView, readUsageView, usageHref, type UsageView } from "../../lib/usage-view";
+import {
+  changeUsageView,
+  isNarrowed,
+  readUsageView,
+  usageHref,
+  type UsageView,
+} from "../../lib/usage-view";
 import { DetailSectionCard } from "../detail-section-card";
 import { CollectionTabs } from "../detail-tabs";
 import { Waiting } from "../loading-skeletons";
@@ -49,7 +54,7 @@ import { DailyCallsChart, DailyCallsChartSkeleton } from "./daily-calls-chart";
 import { UnusedAccessCard } from "./unused-access-card";
 import { CallersCard, ToolsCard } from "./usage-tables";
 
-const NEEDS = ["integrations:configure"];
+const NEED = { permission: "integrations:configure" } as const;
 
 export function IntegrationUsageTab({
   packageId,
@@ -63,10 +68,9 @@ export function IntegrationUsageTab({
   placedIn: readonly string[] | undefined;
 }) {
   const { ready } = usePermissions();
-  const { spanning, offered, targets } = useSpacesFor(
-    { permission: "integrations:configure" },
-    placedIn,
-  );
+  const { spanning, offered, targets } = useSpacesFor(NEED, placedIn);
+  // The figures count them all, the ones that no longer place the integration included.
+  const { targets: counted } = useSpacesFor(NEED);
   if (!ready || (spanning && !placedIn))
     return (
       <Waiting>
@@ -75,29 +79,33 @@ export function IntegrationUsageTab({
     );
   if (!offered)
     return (
-      <RoleLimitNotice refusal={{ refusal: "agents:detail.roleLimit.section", needs: NEEDS }} />
+      <RoleLimitNotice
+        refusal={{ refusal: "agents:detail.roleLimit.section", needs: [NEED.permission] }}
+      />
     );
-  const covered = targets.map((space) => space.id);
   return (
     <UsagePanel
       packageId={packageId}
-      spaces={targets}
+      spaces={counted}
       inactive={!spanning && !active}
-      covered={spanning && placedIn?.some((id) => !covered.includes(id)) ? covered : undefined}
-      // The agents holding an access are agent content, asked where the reader reads some.
-      readsAgents={
-        targets.every((space) => space.permissions.includes("agents:read"))
-          ? "all"
-          : targets.some((space) => space.permissions.includes("agents:read"))
-            ? "some"
-            : "none"
+      notCounted={
+        spanning ? (placedIn ?? []).filter((id) => !counted.some((space) => space.id === id)) : []
       }
+      readsAccess={targets.some(readsAgents)}
+      countsAgents={counted.every(readsAgents)}
     />
   );
 }
 
+const readsAgents = (space: { permissions: readonly string[] }) =>
+  space.permissions.includes("agents:read");
+
+type CountedSpaces = ReturnType<typeof useSpacesFor>["targets"];
+
 /** The view the address holds, and the address of any other. */
-function useUsageView(offered: readonly string[]) {
+function useUsageView(spaces: CountedSpaces) {
+  // One space alone is no filter.
+  const offered = spaces.length > 1 ? spaces.map((space) => space.id) : [];
   const location = useLocation();
   const navigate = useNavigate();
   // Held while the tab is open: the bounds it gives are in the reads' keys.
@@ -106,7 +114,7 @@ function useUsageView(offered: readonly string[]) {
   const params = new URLSearchParams(location.search);
   const view = readUsageView(params, offered, now, timeZone);
   const hrefOf = (patch: Partial<UsageView>) =>
-    usageHref(params, changeUsageView(view, patch, now, timeZone));
+    usageHref(params, changeUsageView(view, patch, offered, now, timeZone));
   return {
     view,
     now,
@@ -120,49 +128,60 @@ function UsagePanel({
   packageId,
   spaces,
   inactive,
-  covered,
-  readsAgents,
+  notCounted,
+  readsAccess,
+  countsAgents,
 }: {
   packageId: string;
-  /** The spaces the figures cover. */
-  spaces: ReturnType<typeof useSpacesFor>["targets"];
+  /** The spaces the figures count. */
+  spaces: CountedSpaces;
   inactive: boolean;
-  /** Those spaces' ids, when they leave some of the integration's out. */
-  covered: readonly string[] | undefined;
-  readsAgents: "all" | "some" | "none";
+  /** The spaces placing the integration that the figures leave out. */
+  notCounted: readonly string[];
+  /** The agents holding an access are agent content, asked where the reader reads some. */
+  readsAccess: boolean;
+  /** Where the reader reads the agents of some of the spaces only, their count is short. */
+  countsAgents: boolean;
 }) {
   const { t } = useTranslation("settings");
-  const spanning = useSpansSpaces();
-  const { view, now, range, hrefOf, change } = useUsageView(
-    spanning ? spaces.map((space) => space.id) : [],
-  );
+  const { view, now, range, hrefOf, change } = useUsageView(spaces);
   const usage = useIntegrationUsage(packageId, range);
-  const access = useIntegrationUnusedAccess(packageId, readsAgents !== "none");
+  const access = useIntegrationUnusedAccess(packageId, readsAccess);
   const dates = {
     from: formatDay(range.start, "short", range.timeZone),
     to: formatDay(range.end, "short", range.timeZone),
   };
-  const history = historyText(t, access.data, view.period, range);
+  const history = historyText(t, usage.data, view.period, range);
   const empty = (
     <EmptyState
       icon={ChartColumn}
       message={t("integration.usage.empty", dates)}
       hint={
-        access.data?.calls_recorded_since
+        usage.data?.calls_recorded_since
           ? t("integration.usage.recordedSince", {
-              date: formatDateField(access.data.calls_recorded_since, "date"),
+              date: formatDateField(usage.data.calls_recorded_since, "date"),
             })
           : t("integration.usage.emptyHint")
       }
     />
   );
 
-  // A row or a day at the foot of the summary opens the calls: they are read from their top, clear
-  // of the sticky header (the margin is more than its tallest, the page stops at its own top).
+  // A figure, a row or a day of the summary opens the calls: they are read from their top, clear of
+  // the sticky header (the margin is more than its tallest, the page stops at its own top), and take
+  // the focus the link followed lost by leaving the page.
   const top = useRef<HTMLDivElement>(null);
+  const shown = useRef(view.view);
   useEffect(() => {
-    if (view.view === "calls") top.current?.scrollIntoView({ block: "nearest" });
+    if (view.view === shown.current) return;
+    shown.current = view.view;
+    if (view.view !== "calls") return;
+    top.current?.scrollIntoView({ block: "nearest" });
+    if (document.activeElement === document.body) top.current?.focus({ preventScroll: true });
   }, [view.view]);
+  const views = [
+    { value: "summary" as const, label: t("integration.usage.view.summary") },
+    { value: "calls" as const, label: t("integration.usage.view.calls") },
+  ];
 
   if (usage.data?.calls_recorded === false)
     return (
@@ -172,15 +191,18 @@ function UsagePanel({
     );
   return (
     <div className="flex flex-col gap-6" data-testid="integration-usage">
-      <div ref={top} className="flex scroll-mt-80 flex-col gap-2">
+      <div
+        ref={top}
+        role="group"
+        aria-label={views.find(({ value }) => value === view.view)?.label}
+        tabIndex={-1}
+        className="focus-visible:outline-ring flex scroll-mt-80 flex-col gap-2 outline-offset-4"
+      >
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <CollectionTabs<UsageView["view"]>
             value={view.view}
             label={t("integration.usage.view.label")}
-            options={[
-              { value: "summary", label: t("integration.usage.view.summary") },
-              { value: "calls", label: t("integration.usage.view.calls") },
-            ]}
+            options={views}
             hrefOf={(next) => hrefOf({ view: next })}
           />
           <PeriodControl period={view.period} onChange={(period) => change({ period })} />
@@ -189,10 +211,10 @@ function UsagePanel({
           </p>
         </div>
         {history && <p className="text-muted-foreground text-xs">{history}</p>}
-        {covered && (
-          <div className="text-muted-foreground flex min-w-0 items-center gap-2 text-xs">
-            <span className="shrink-0">{t("integration.usage.covered")}</span>
-            <SpaceTilesOf spaceIds={covered} />
+        {notCounted.length > 0 && (
+          <div className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+            <span>{t("integration.usage.notCounted")}</span>
+            <SpaceTilesOf spaceIds={notCounted} />
           </div>
         )}
       </div>
@@ -219,8 +241,7 @@ function UsagePanel({
           access={access}
           period={view.period}
           now={now}
-          // Where the reader reads the agents of some of the spaces only, the count is short.
-          countsAgents={readsAgents === "all"}
+          countsAgents={countsAgents}
           callsHref={(filter) => hrefOf({ view: "calls", ...filter })}
           empty={empty}
         />
@@ -285,15 +306,15 @@ function UsageSummary({
 /** Why the period holds less than its length: the operator keeps less, or the history starts inside it. */
 function historyText(
   t: TFunction,
-  access: UnusedAccess | undefined,
+  usage: IntegrationUsage | undefined,
   period: UsagePeriod,
   range: UsageRange,
 ): string | null {
-  if (!access?.calls_recorded_since) return null;
-  const date = formatDateField(access.calls_recorded_since, "date");
-  if (access.retention_days < USAGE_PERIOD_DAYS[period])
-    return t("integration.usage.kept", { count: access.retention_days, date });
-  return new Date(access.calls_recorded_since) > range.start
+  if (!usage?.calls_recorded_since) return null;
+  const date = formatDateField(usage.calls_recorded_since, "date");
+  if (usage.retention_days < USAGE_PERIOD_DAYS[period])
+    return t("integration.usage.kept", { count: usage.retention_days, date });
+  return new Date(usage.calls_recorded_since) > range.start
     ? t("integration.usage.recordedSince", { date })
     : null;
 }
@@ -354,7 +375,7 @@ function UsageBody({
   const spanning = useSpansSpaces();
   return (
     <>
-      <UsageFigures usage={usage} period={period} callsHref={callsHref} declaring={declaring} />
+      <UsageFigures usage={usage} callsHref={callsHref} declaring={declaring} />
       {usage?.totals.calls === 0 ? (
         <div className="bg-card rounded-lg border">{empty}</div>
       ) : (
@@ -392,12 +413,10 @@ function UsageBody({
 
 function UsageFigures({
   usage,
-  period,
   callsHref,
   declaring,
 }: {
   usage: IntegrationUsage | undefined;
-  period: UsagePeriod;
   callsHref: CallsHref;
   declaring?: number | "pending";
 }) {
@@ -420,7 +439,7 @@ function UsageFigures({
       ...(totals
         ? {
             value: formatNumber(totals.calls),
-            detail: changeText(t, totals.calls, usage.previous?.calls, period),
+            detail: changeText(t, totals.calls, usage.previous?.calls),
             href: totals.calls ? callsHref({}) : undefined,
           }
         : waiting),
@@ -492,25 +511,18 @@ function UsageFigures({
 }
 
 /** Uncoloured where it is drawn: more calls is neither better nor worse. */
-function changeText(
-  t: TFunction,
-  calls: number,
-  before: number | undefined,
-  period: UsagePeriod,
-): string | undefined {
+function changeText(t: TFunction, calls: number, before: number | undefined): string | undefined {
   if (before === undefined) return undefined;
-  const days = USAGE_PERIOD_DAYS[period];
   return before === 0
-    ? t("integration.usage.change.fromNone", { days })
+    ? t("integration.usage.change.fromNone")
     : t("integration.usage.change.rate", {
-        days,
         change: formatPercent((calls - before) / before, { signDisplay: "exceptZero" }),
       });
 }
 
 /** The tab while the page loads, in the shape of the view its address opens on. */
 export function IntegrationUsageSkeleton() {
-  const { view, now, hrefOf } = useUsageView([]);
+  const { view, now, hrefOf } = useUsageView(useSpacesFor(NEED).targets);
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -519,7 +531,7 @@ export function IntegrationUsageSkeleton() {
         <SkeletonLine className="w-40 text-sm" />
       </div>
       {view.view === "calls" ? (
-        <CallJournalSkeleton />
+        <CallJournalSkeleton narrowed={isNarrowed(view)} />
       ) : (
         <UsageBody usage={undefined} period={view.period} now={now} callsHref={hrefOf} />
       )}

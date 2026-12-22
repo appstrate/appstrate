@@ -315,6 +315,8 @@ describe("integration and run results skeletons", () => {
     const calls = at("?view=calls#usage");
     expect(calls).not.toContain(figures);
     expect(calls).toContain("Appels par jour");
+    expect(calls).not.toContain("filter-row-skeleton");
+    expect(at("?view=calls&failed=true#usage")).toContain("filter-row-skeleton");
   });
 
   it("draws a run's Résultats tab as the frame the results view draws while it loads", () => {

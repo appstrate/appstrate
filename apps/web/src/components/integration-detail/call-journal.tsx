@@ -23,11 +23,18 @@ import { agentChoices, isPackageId } from "../../lib/agent-filter";
 import { formatDateField, formatDay, formatRelativeTime } from "../../lib/format-date";
 import { formatDuration } from "../../lib/format-duration";
 import { CALLER_LABELS, CALLERS_LABELS, resultLabel, toolText } from "../../lib/integration-calls";
+import { isQueryInFlight } from "../../lib/query-state";
 import { spaceLabel } from "../../lib/space-label";
 import { SPACE_PARAM } from "../../lib/space-filter";
 import { TOOLBAR_ACTION } from "../../lib/toolbar-button";
 import { dayOfRange, type UsageRange } from "../../lib/usage-period";
-import { callFilters, NO_FILTER, type CallOrigin, type UsageView } from "../../lib/usage-view";
+import {
+  callFilters,
+  isNarrowed,
+  NO_FILTER,
+  type CallOrigin,
+  type UsageView,
+} from "../../lib/usage-view";
 import { useColumnVisibility } from "../../stores/column-visibility-store";
 import type { useSpacesFor } from "../../hooks/use-space-action";
 import { DataTable, type DataColumn } from "../data-table";
@@ -66,7 +73,6 @@ export function CallJournal({
 }) {
   const { t } = useTranslation("settings");
   const filters = callFilters(view);
-  const filtered = Object.keys(filters).length > 0 || view.day !== undefined;
   const counted = useFilteredUsage(packageId, range, filters);
   const calls = useIntegrationCalls(
     packageId,
@@ -74,6 +80,8 @@ export function CallJournal({
     filters,
   );
   const rows = useMemo(() => calls.data?.pages.flatMap((page) => page.data) ?? [], [calls.data]);
+  // Offline, a paused read has no answer either: it is still awaited.
+  const waiting = isQueryInFlight(calls);
   const failed = calls.isError && !calls.data;
   const reset = () => change(NO_FILTER);
 
@@ -91,7 +99,13 @@ export function CallJournal({
       {/* The toolbar brings its own margin. */}
       <div className="-mb-3">
         <ListToolbar
-          filters={useCallFilterSpecs({ usage, spaces, view, change })}
+          filters={useCallFilterSpecs({
+            usage,
+            days: (counted.data ?? usage)?.days,
+            spaces,
+            view,
+            change,
+          })}
           onReset={reset}
           columns={menu}
           actions={<AgentLink view={view} />}
@@ -137,11 +151,11 @@ export function CallJournal({
                 date: formatDateField(call.createdAt, "seconds"),
               })
             }
-            isLoading={calls.isLoading}
+            isLoading={waiting}
             isError={failed}
             error={<ErrorState error={calls.error} compact />}
             empty={
-              filtered ? (
+              isNarrowed(view) ? (
                 <NoMatchState message={t("integration.usage.journal.noMatch")} onReset={reset} />
               ) : (
                 empty
@@ -158,25 +172,30 @@ export function CallJournal({
               ? undefined
               : Math.max(total, rows.length)
           }
-          ready={!calls.isLoading && !failed}
+          ready={!waiting && !failed}
         />
       </div>
     </div>
   );
 }
 
-export function CallJournalSkeleton() {
+/** `narrowed`: the address holds a filter, so the filter row is open. */
+export function CallJournalSkeleton({ narrowed }: { narrowed: boolean }) {
   const { t } = useTranslation("settings");
+  const { columns } = useColumnVisibility("integration-calls", useCallColumns(0));
   return (
     <div className="flex flex-col gap-4">
-      <Skeleton className="h-8 w-24" />
+      <div className="flex flex-col gap-2">
+        <Skeleton className="h-8 w-52 max-w-full" />
+        {narrowed && <Skeleton data-testid="filter-row-skeleton" className="h-8 w-96 max-w-full" />}
+      </div>
       <DetailSectionCard title={t("integration.usage.chart.title")} icon={ChartColumn}>
         <DailyCallsChartSkeleton compact />
       </DetailSectionCard>
       <DataTable
         tableId="integration-calls"
         label={t("integration.usage.view.calls")}
-        columns={useCallColumns(0)}
+        columns={columns}
         rows={[]}
         rowKey={(call) => String(call.id)}
         isLoading
@@ -297,16 +316,22 @@ function AgentLink({ view: { caller, spaces } }: { view: UsageView }) {
 
 function useCallFilterSpecs({
   usage,
+  days = [],
   spaces,
   view,
   change,
-}: Pick<Parameters<typeof CallJournal>[0], "usage" | "spaces" | "view" | "change">): FilterSpec[] {
+}: Pick<Parameters<typeof CallJournal>[0], "usage" | "spaces" | "view" | "change"> & {
+  /** The period's, as the other filters count them. */
+  days: IntegrationUsage["days"] | undefined;
+}): FilterSpec[] {
   const { t } = useTranslation(["settings", "common"]);
-  const spanning = useSpansSpaces();
   const { tool, caller, day } = view;
 
   const tools = new Set(usage?.tools.flatMap((row) => row.tool_name ?? []));
   if (tool) tools.add(tool);
+
+  const dates = new Set(days.filter(({ calls }) => calls > 0).map(({ date }) => date));
+  if (day) dates.add(day);
 
   const agents = new Map<string, string>();
   const origins = new Set<CallOrigin>();
@@ -357,7 +382,7 @@ function useCallFilterSpecs({
           },
         ]
       : []),
-    ...(spanning && spaces.length > 1
+    ...(spaces.length > 1
       ? [
           {
             id: SPACE_PARAM,
@@ -372,18 +397,17 @@ function useCallFilterSpecs({
           },
         ]
       : []),
-    // Chosen on the chart: the bar names it and takes it off.
-    ...(day
-      ? [
-          {
-            id: "day",
-            label: t("integration.usage.journal.day"),
-            single: true,
-            values: [day],
-            options: [{ value: day, label: formatDay(day, "long") }],
-            onChange: () => change({ day: undefined }),
-          },
-        ]
-      : []),
+    // The chart's days, which a finger can hardly tell apart over ninety of them.
+    {
+      id: "day",
+      label: t("integration.usage.journal.day"),
+      single: true,
+      values: day ? [day] : [],
+      options: [...dates]
+        .sort()
+        .reverse()
+        .map((date) => ({ value: date, label: formatDay(date, "long") })),
+      onChange: ([next]) => change({ day: next }),
+    },
   ];
 }

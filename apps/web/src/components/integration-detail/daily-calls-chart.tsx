@@ -81,7 +81,7 @@ export function DailyCallsChart({
   const top = scaleTop(Math.max(...days.map((day) => day.calls)));
 
   const onKeyDown = (e: KeyboardEvent<HTMLOListElement>) => {
-    const target = dayAtKey(e.key, focused ?? tabStop, last);
+    const target = dayAtKey(e, focused ?? tabStop, last);
     if (target === null) return;
     e.preventDefault();
     (e.currentTarget.children[target]?.firstElementChild as HTMLElement | null)?.focus();

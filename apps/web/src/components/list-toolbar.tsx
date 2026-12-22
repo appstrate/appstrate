@@ -29,7 +29,7 @@ import { Check, Circle, Filter, PlusCircle, SlidersHorizontal, X } from "lucide-
 import { cn } from "@appstrate/ui/cn";
 import { pickValue, toggleValue } from "../lib/toggle-value";
 import { formatNumber } from "../lib/format-number";
-import { filterRowOpen, readerFiltered } from "../lib/list-filters";
+import { activeFilters, filterRowOpen, readerFiltered, type RowChoice } from "../lib/list-filters";
 import { TOOLBAR_UTILITY } from "../lib/toolbar-button";
 import { Badge } from "@appstrate/ui/components/badge";
 import { Button } from "@appstrate/ui/components/button";
@@ -290,10 +290,9 @@ export function ListToolbar({
   // Defaults count too: the badge and the open row are what explain a short list.
   const activeCount = filters.reduce((total, filter) => total + filter.values.length, 0);
 
-  // Once the reader toggles the row their choice stands: the next keystroke does not undo it.
-  const [startedActive] = useState(activeCount > 0);
-  const [choice, setChoice] = useState<boolean | null>(null);
-  const open = filterRowOpen(choice, startedActive, filters);
+  const [choice, setChoice] = useState<RowChoice | null>(null);
+  const open = filterRowOpen(choice, filters);
+  const choose = (next: boolean) => setChoice({ open: next, under: activeFilters(filters) });
 
   return (
     <div className="@container/bar mb-3 flex flex-col gap-2">
@@ -314,7 +313,7 @@ export function ListToolbar({
             aria-label={t("toolbar.filters")}
             title={t("toolbar.filters")}
             className={cn(TOOLBAR_UTILITY, "aria-expanded:bg-accent")}
-            onClick={() => setChoice(!open)}
+            onClick={() => choose(!open)}
           >
             <Filter />
             <span className="hidden @xl/bar:inline">{t("toolbar.filters")}</span>
@@ -332,7 +331,17 @@ export function ListToolbar({
       {open && filters.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           {filters.map((filter) => (
-            <FacetedFilter key={filter.id} filter={filter} />
+            <FacetedFilter
+              key={filter.id}
+              filter={{
+                ...filter,
+                // Taking the last value off in the row does not shut it under the reader's hand.
+                onChange: (values) => {
+                  choose(true);
+                  filter.onChange(values);
+                },
+              }}
+            />
           ))}
           {readerFiltered(filters) && onReset && (
             <Button variant="ghost" size="sm" className="h-8 gap-1.5 px-2.5" onClick={onReset}>
@@ -394,8 +403,12 @@ export function KeysetListFooter({
     (loaded === 0
       ? undefined
       : total === undefined
-        ? t("pagination.loaded", { count: loaded })
-        : t("pagination.loadedOf", { count: loaded, total: formatNumber(total) }));
+        ? t("pagination.loaded", { count: loaded, value: formatNumber(loaded) })
+        : t("pagination.loadedOf", {
+            count: loaded,
+            value: formatNumber(loaded),
+            total: formatNumber(total),
+          }));
   return (
     <ListFooter count={ready ? label : undefined}>
       {ready && query.hasNextPage && (

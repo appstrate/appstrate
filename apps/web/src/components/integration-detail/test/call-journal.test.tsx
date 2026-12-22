@@ -2,7 +2,9 @@
 
 /** « Utilisation » open on its calls: what it asks for, what a row says and leads to, the count. */
 
-import { afterAll, beforeAll, describe, expect, it, setSystemTime } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, it, setSystemTime } from "bun:test";
+import type { ReactElement } from "react";
+import { onlineManager } from "@tanstack/react-query";
 import { pagedQueryKey } from "@appstrate/ui/keyset-paging";
 import type { IntegrationCall, IntegrationUsage } from "../../../hooks/use-integration-usage.ts";
 import { installSpaStorage } from "../../../test/fake-storage.ts";
@@ -13,9 +15,12 @@ installSpaStorage({
 });
 
 const { default: i18n, i18nReady } = await import("../../../i18n.ts");
+const { ApiError } = await import("../../../api/errors.ts");
 const { sameJournal } = await import("../../../hooks/use-integration-usage.ts");
 const { memberSpaceClient, renderInSpace, testSpace, TEST_ORG } =
   await import("../../../test/space-context.ts");
+const { CallJournalSkeleton } = await import("../call-journal.tsx");
+const { useColumnVisibility } = await import("../../../stores/column-visibility-store.ts");
 const { IntegrationUsageTab } = await import("../usage-tab.tsx");
 
 await i18nReady;
@@ -24,6 +29,7 @@ await i18n.changeLanguage("fr");
 const NOW = new Date("2026-12-21T15:00:00Z");
 beforeAll(() => setSystemTime(NOW));
 afterAll(() => setSystemTime());
+afterEach(() => onlineManager.setOnline(true));
 
 const ID = "@acme/crm";
 const READS = ["integrations:read", "integrations:configure", "agents:read", "runs:read"];
@@ -62,6 +68,8 @@ const CALL: IntegrationCall = {
 
 const usageOf = (calls: number, failed = 0): IntegrationUsage => ({
   calls_recorded: true,
+  retention_days: 90,
+  calls_recorded_since: "2026-09-23T10:00:00.000Z",
   totals: { calls, failed, median_duration_ms: 180, active_agents: 1 },
   previous: null,
   days: [
@@ -95,16 +103,27 @@ function renderCalls({
   grants = READS,
   calls = [CALL],
   hasMore = false,
+  next,
   usage = () => usageOf(1211),
+  fails,
+  paused = false,
+  placedIn = ["spc_a", "spc_b"],
 }: {
   search?: string;
   spanning?: boolean;
   grants?: string[];
   calls?: IntegrationCall[] | null;
   hasMore?: boolean;
+  /** The second page, loaded. */
+  next?: IntegrationCall[];
   usage?: (query: Query) => IntegrationUsage | undefined;
+  /** The one read that failed: the list, or its count under the filters. */
+  fails?: "calls" | "count";
+  /** Offline: a read without an answer is paused, not fetching. */
+  paused?: boolean;
+  placedIn?: string[];
 }) {
-  const node = <IntegrationUsageTab packageId={ID} active placedIn={["spc_a", "spc_b"]} />;
+  const node = <IntegrationUsageTab packageId={ID} active placedIn={placedIn} />;
   const options = {
     spanning,
     rest: `integrations/${ID}` as const,
@@ -125,14 +144,29 @@ function renderCalls({
       return { key: read.queryKey, path: String(read.queryKey[1]), query: params.query };
     });
   const answered = client();
+  if (fails) answered.setDefaultOptions({ queries: { retryOnMount: false } });
   for (const { key, path, query } of asked) {
-    if (!path.endsWith("/calls")) answered.setQueryData(key, usage(query));
+    const failed = path.endsWith("/calls") ? "calls" : query.failed ? "count" : undefined;
+    if (fails && fails === failed)
+      answered
+        .getQueryCache()
+        .build(answered, { queryKey: key, retry: false })
+        .setState({
+          status: "error",
+          error: new ApiError("internal_error", "boom", 500),
+          errorUpdateCount: 1,
+        });
+    else if (!path.endsWith("/calls")) answered.setQueryData(key, usage(query));
     else if (calls)
       answered.setQueryData(key, {
-        pages: [{ object: "list", data: calls, hasMore }],
-        pageParams: [undefined],
+        pages: [
+          { object: "list", data: calls, hasMore: hasMore || next !== undefined },
+          ...(next ? [{ object: "list", data: next, hasMore }] : []),
+        ],
+        pageParams: next ? [undefined, String(calls[calls.length - 1]?.id)] : [undefined],
       });
   }
+  onlineManager.setOnline(!paused);
   const html = renderInSpace(node, { ...options, queryClient: answered }).replace(
     /[\u00a0\u202f]/g,
     " ",
@@ -251,7 +285,48 @@ describe("the count", () => {
   });
 });
 
+describe("the pages", () => {
+  it("follow one another under the count of them all", () => {
+    const second = { ...CALL, id: 3, tool_name: "create_deal" };
+    const { html, row } = renderCalls({ next: [second] });
+    expect(row.indexOf("list_deals")).toBeLessThan(row.indexOf("create_deal"));
+    expect(row).toContain("create_deal");
+    expect(html).toContain("2 chargés sur 1 211");
+    expect(html).not.toContain("Charger plus");
+  });
+});
+
+describe("a read without an answer", () => {
+  const error = i18n.t("common:error.generic");
+
+  it("draws the list's failure, its count and its days kept", () => {
+    const { html } = renderCalls({ fails: "calls" });
+    expect(html).toContain(error);
+    expect(html).toContain("Sur la période");
+    expect(html).not.toContain("Aucun appel");
+    expect(html).not.toContain("chargé");
+  });
+
+  it("draws the count's failure over the calls it could not count", () => {
+    const { html, row } = renderCalls({ search: "failed=true", fails: "count" });
+    expect(html).toContain(error);
+    expect(row).toContain("list_deals");
+    expect(html).toContain("1 chargé<");
+  });
+
+  it("waits offline rather than say there is no call", () => {
+    const { html } = renderCalls({ calls: null, paused: true });
+    expect(html).not.toContain("Aucun appel");
+    expect(html).toContain("animate-pulse");
+  });
+});
+
 describe("the filters", () => {
+  it("always offer the days", () => {
+    const { html } = renderCalls({ search: "tool=list_deals" });
+    expect(html).toMatch(/<\/svg>Jour</);
+  });
+
   it("name what the address holds, though the period does not", () => {
     const { html } = renderCalls({
       search: "tool=old_tool&caller=%40acme%2Fgone&day=2026-12-20&failed=true",
@@ -292,9 +367,35 @@ describe("sameJournal", () => {
   });
 });
 
+it("narrows to a space the integration was withdrawn from", () => {
+  const { html, list } = renderCalls({
+    spanning: true,
+    search: "space=spc_b",
+    placedIn: ["spc_a"],
+  });
+  expect(list?.query.spaceId).toEqual(["spc_b"]);
+  expect(html).toContain("Studio");
+});
+
 it("waits in the final shape", () => {
   const { html } = renderCalls({ calls: null, usage: () => undefined });
   expect(html).toContain("Appels par jour");
   expect(html).toContain('aria-label="Appels"');
   expect(html).not.toContain("chargé");
+});
+
+it("waits with the columns the reader keeps", () => {
+  const draw = (node: ReactElement) =>
+    renderInSpace(node, { spanning: false, queryClient: memberSpaceClient([]) });
+  let toggle: (id: string) => void = () => {};
+  const Probe = () => {
+    toggle = useColumnVisibility("integration-calls", []).menu.onToggle;
+    return null;
+  };
+  draw(<Probe />);
+  expect(draw(<CallJournalSkeleton narrowed={false} />)).toContain("Connexion");
+  toggle("connection");
+  expect(draw(<CallJournalSkeleton narrowed={false} />)).not.toContain("Connexion");
+  draw(<Probe />);
+  toggle("connection");
 });

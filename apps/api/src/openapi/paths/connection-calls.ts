@@ -362,6 +362,21 @@ const callsRecordedSchema = (empty: string) =>
       `inside the platform (\`@appstrate/platform\`): ${empty}`,
   }) as const;
 
+const historyProperties = {
+  retention_days: {
+    type: "integer",
+    minimum: 1,
+    description: "How long a call is kept: the answer looks no further back.",
+  },
+  calls_recorded_since: {
+    type: ["string", "null"],
+    format: "date-time",
+    description:
+      "The oldest call kept for the spaces read, any integration; null when none is. Later than " +
+      "`retention_days` ago, either recording began then or these spaces made no call before.",
+  },
+} as const;
+
 const usageTotalsProperties = {
   ...callFiguresProperties,
   median_duration_ms: { type: ["integer", "null"], description: "Null without a call." },
@@ -386,6 +401,8 @@ const usageSchema = {
   type: "object",
   required: [
     "calls_recorded",
+    "retention_days",
+    "calls_recorded_since",
     "totals",
     "previous",
     "days",
@@ -396,6 +413,7 @@ const usageSchema = {
   ],
   properties: {
     calls_recorded: callsRecordedSchema("every figure is then empty, whatever it was called."),
+    ...historyProperties,
     totals: {
       type: "object",
       required: usageTotalsRequired,
@@ -504,18 +522,7 @@ const unusedAccessSchema = {
   ],
   properties: {
     calls_recorded: callsRecordedSchema("both lists are then empty, and no agent is judged."),
-    retention_days: {
-      type: "integer",
-      minimum: 1,
-      description: "How long a call is kept: the answer looks no further back.",
-    },
-    calls_recorded_since: {
-      type: ["string", "null"],
-      format: "date-time",
-      description:
-        "The oldest call kept for the spaces read, any integration; null when none is. Later than " +
-        "`retention_days` ago, either recording began then or these spaces made no call before.",
-    },
+    ...historyProperties,
     tools_recorded_since: {
       type: ["string", "null"],
       format: "date-time",
@@ -582,6 +589,8 @@ const figuresResponses = <Schema, Example>(description: string, schema: Schema, 
 
 const usageResponses = figuresResponses("The integration's usage over the period.", usageSchema, {
   calls_recorded: true,
+  retention_days: 90,
+  calls_recorded_since: "2026-09-23T03:11:09.114Z",
   totals: { calls: 42, failed: 3, median_duration_ms: 180, active_agents: 1 },
   previous: { calls: 30, failed: 3, median_duration_ms: 210, active_agents: 1 },
   days: [
