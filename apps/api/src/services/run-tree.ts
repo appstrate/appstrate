@@ -29,7 +29,7 @@ import { getErrorMessage } from "@appstrate/core/errors";
 import { TOOLS_WILDCARD } from "@appstrate/core/dependencies";
 import { asRecord, isPlainObject } from "@appstrate/core/safe-json";
 import type { LaunchOrigin } from "@appstrate/core/module";
-import type { Bundle } from "@appstrate/afps-runtime/bundle";
+import { bundleSkillMembers, skillsFromBundle, type Bundle } from "@appstrate/afps-runtime/bundle";
 import { ApiError, conflict } from "../lib/errors.ts";
 import { logger } from "../lib/logger.ts";
 import type { ResolvedIntegrationVersionMap } from "./integration-service.ts";
@@ -51,9 +51,10 @@ export interface HostedRunTreeScope {
   deadlineAt: number;
   /** Its launch's payer, its children's too; the row names one only when their connection serves. */
   payerUserId: string | null;
+  /** Every skill identity of its bundle: a skill may be there at several versions. */
   skills: ReadonlySet<string>;
-  /** The package ids of those whole in its system prompt; it was given the others by description. */
-  loadedSkills: ReadonlySet<string>;
+  /** By package id, the version its agent uses, and whether it is whole in its system prompt. */
+  agentSkills: ReadonlyMap<string, { version: string; loaded: boolean }>;
   tools: ToolHoldings;
   apiAccess: ApiAccessHoldings;
   /** Its manifest's `integrations_configuration`. */
@@ -95,6 +96,16 @@ export function bundleSkills(bundle: Bundle): Set<string> {
     if (identity !== bundle.root && pkg.manifest.type === "skill") skills.add(identity);
   }
   return skills;
+}
+
+export function agentSkills(bundle: Bundle): HostedRunTreeScope["agentSkills"] {
+  const loaded = new Set(skillsFromBundle(bundle).loaded.map((skill) => skill.packageId));
+  return new Map(
+    bundleSkillMembers(bundle).map(({ packageId, version }) => [
+      packageId,
+      { version, loaded: loaded.has(packageId) },
+    ]),
+  );
 }
 
 /**
@@ -189,8 +200,8 @@ const SELECTED_ONLY: ReadonlySet<string> = new Set(["start_run", "cancel_run"]);
  */
 export function inheritDependencies(
   manifest: Record<string, unknown>,
-  parent: Pick<RunTreeScope, "integrationVersions" | "tools" | "skills"> &
-    Pick<HostedRunTreeScope, "configuration" | "loadedSkills">,
+  parent: Pick<RunTreeScope, "integrationVersions" | "tools"> &
+    Pick<HostedRunTreeScope, "configuration" | "agentSkills">,
   drafts: ReadonlySet<string>,
 ): Record<string, unknown> {
   const own = manifest.integrations_configuration ?? {};
@@ -213,18 +224,15 @@ export function inheritDependencies(
     configuration[id] = isPlainObject(selected) ? { ...inherited, tools, ...selected } : selected;
   }
   const skills = Object.fromEntries(
-    [...parent.skills].map((identity) => {
-      const id = packageIdOf(identity);
-      return [id, drafts.has(id) ? "*" : identity.slice(id.length + 1)];
-    }),
+    [...parent.agentSkills].map(([id, { version }]) => [id, drafts.has(id) ? "*" : version]),
   );
-  const onDemand = Object.keys(skills).filter((id) => !parent.loadedSkills.has(id));
+  const onDemand = [...parent.agentSkills].filter(([, { loaded }]) => !loaded);
   return {
     ...manifest,
     dependencies: { integrations, skills },
     integrations_configuration: configuration,
     skills_configuration: {
-      ...Object.fromEntries(onDemand.map((id) => [id, { on_demand: true }])),
+      ...Object.fromEntries(onDemand.map(([id]) => [id, { on_demand: true }])),
       ...ownSkills,
     },
   };

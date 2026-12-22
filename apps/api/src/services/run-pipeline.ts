@@ -29,6 +29,7 @@ import {
 import type { DroppedIntegration, UnavailableSelectedTool } from "./integration-spawn-resolver.ts";
 import { toBundleApiError } from "./run-launcher/bundle-error-mapping.ts";
 import { createRun, recordRunUnavailableTools } from "./state/runs.ts";
+import { warningStep } from "./state/transcript.ts";
 import { materializeRunUploads, type PendingUploadMaterialization } from "./files.ts";
 import { requireBoundModel, resolveModelCascade } from "./org-models.ts";
 import { loadCredentialBinding } from "./model-providers/credentials.ts";
@@ -785,13 +786,18 @@ export async function prepareAndExecuteRun(
 
   // Degradation markers — one `warning` step per integration the agent declared but the run
   // starts without (`warn`; `info` when a layer chose none), per stored generation setting the
-  // model refuses, and for a model pin that no longer loads. Without them a degraded run is
-  // indistinguishable from a healthy one. The loop stores them right after the message that
-  // launches the run, so its transcript opens on that message.
+  // model refuses, for a model pin that no longer loads, and for loaded skills that fill the
+  // context. Without them a degraded run is indistinguishable from a healthy one. The loop stores
+  // them right after the message that launches the run, so its transcript opens on that message.
+  const skillsWarnings = bundledSkillsFillContextWarnings(
+    plan.bundle,
+    plan.llmConfig.contextWindow,
+  );
   const launchSteps = [
     ...droppedIntegrationSteps(droppedIntegrations, integrationsUnbound),
     ...droppedGenerationSettingSteps(modelLabel, droppedGenerationSettings),
     ...modelFallbackSteps(modelLabel, unavailablePinnedModelId),
+    ...skillsWarnings.map(({ code, message }) => warningStep(code, message)),
   ];
   await recordRunUnavailableTools(orgId, runId, unavailableTools);
 
@@ -814,5 +820,5 @@ export async function prepareAndExecuteRun(
       error: getErrorMessage(err),
     });
   });
-  return bundledSkillsFillContextWarnings(plan.bundle, plan.llmConfig.contextWindow);
+  return skillsWarnings;
 }

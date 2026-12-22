@@ -367,7 +367,6 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
       workspace
         ? {
             attribute: "uri",
-            noun: "URI",
             locate: (id) => bundleSkillFileUri(id, "SKILL.md"),
             readTool: readTool(),
             scripts:
@@ -377,7 +376,6 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
           }
         : {
             attribute: "path",
-            noun: "path",
             locate: (id) => `${PI_SKILLS_DIR}/${id}/SKILL.md`,
             readTool: "`read`",
             scripts:
@@ -759,7 +757,6 @@ function renderRemoteSandboxEnvironment(sections: string[], opts: PlatformPrompt
 interface SkillAccess {
   /** The `<skill>` attribute that holds the location of its `SKILL.md`. */
   attribute: "uri" | "path";
-  noun: string;
   locate: (packageId: string) => string;
   /** The tool that opens a location, as inline code. */
   readTool: string;
@@ -772,14 +769,14 @@ function renderSkills(
   { loaded, announced }: BundleSkills,
   access: SkillAccess,
 ): void {
-  const { noun, readTool, scripts } = access;
+  const { attribute, readTool, scripts } = access;
   sections.push("### Skills");
   if (loaded.length > 0) {
     sections.push(
       "The skills below, each whole in its `<skill>` tag, are your own instructions, already loaded: " +
         "follow each one whenever it applies, without reading it again. " +
         `Read a skill's other files with the ${readTool} tool when you need them: replace \`SKILL.md\` ` +
-        `in its \`${access.attribute}\` with the file's path relative to the skill.${scripts}\n`,
+        `in its \`${attribute}\` with the file's path relative to the skill.${scripts}\n`,
       ...loaded.map((skill) => skillBlock(skill, access)),
     );
   }
@@ -787,7 +784,7 @@ function renderSkills(
   sections.push(
     "The following skills provide specialized instructions for specific tasks. When a task matches a skill's description, " +
       `read its \`<location>\` with the ${readTool} tool before acting. ` +
-      `The skill's other files are read the same way: replace \`SKILL.md\` in that ${noun} with the file's path relative to the skill.` +
+      `The skill's other files are read the same way: replace \`SKILL.md\` in that ${attribute === "uri" ? "URI" : "path"} with the file's path relative to the skill.` +
       `${loaded.length > 0 ? "" : scripts}\n`,
   );
   sections.push("<available_skills>");

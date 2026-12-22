@@ -12,6 +12,12 @@ import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import * as os from "node:os";
+import {
+  buildBundleFromCatalog,
+  InMemoryPackageCatalog,
+  readBundleResource,
+  skillsFromBundle,
+} from "@appstrate/afps-runtime/bundle";
 import { prepareBundleForPi } from "../src/bundle-extensions.ts";
 import { makeBundlePackage, makeTestBundle } from "./helpers.ts";
 
@@ -63,6 +69,49 @@ describe("prepareBundleForPi — skills/ install", () => {
       ),
     ).toBe("nested");
   });
+
+  for (const skills of [
+    { "@acme/house": "^1", "@acme/tone": "^2" },
+    { "@acme/tone": "^2", "@acme/house": "^1" },
+  ]) {
+    it(`writes the version the prompt and the URI give, declared as ${Object.keys(skills)}`, async () => {
+      const tone = (version: string) =>
+        makeBundlePackage("@acme/tone", version, "skill", {
+          "SKILL.md": `---\nname: tone\n---\ntone ${version}`,
+          [`only-${version}.md`]: "",
+        });
+      const bundle = await buildBundleFromCatalog(
+        makeBundlePackage(
+          "@acme/agent",
+          "1.0.0",
+          "agent",
+          { "prompt.md": "Do it." },
+          { dependencies: { skills } },
+        ),
+        new InMemoryPackageCatalog([
+          makeBundlePackage(
+            "@acme/house",
+            "1.0.0",
+            "skill",
+            { "SKILL.md": "---\nname: house\n---\nhouse" },
+            { dependencies: { skills: { "@acme/tone": "^1" } } },
+          ),
+          tone("1.0.0"),
+          tone("2.0.0"),
+        ]),
+      );
+      expect([...bundle.packages.keys()]).toContain("@acme/tone@1.0.0");
+      await prepareBundleForPi(bundle, { workspaceDir: workspace });
+
+      const dir = path.join(workspace, ".pi", "skills", "@acme", "tone");
+      expect((await fs.readdir(dir)).sort()).toEqual(["SKILL.md", "only-2.0.0.md"]);
+      const written = await fs.readFile(path.join(dir, "SKILL.md"), "utf8");
+      expect(written).toContain("tone 2.0.0");
+      const loaded = skillsFromBundle(bundle).loaded.find((s) => s.packageId === "@acme/tone");
+      expect(loaded).toMatchObject({ version: "2.0.0", content: written });
+      expect(readBundleResource(bundle, "skill://@acme/tone/SKILL.md")?.text).toBe(written);
+    });
+  }
 });
 
 const exists = (p: string) =>

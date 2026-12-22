@@ -200,11 +200,8 @@ const agentManifestObjectSchema = afpsAgentManifestObjectSchema.extend({
   license: z.string().optional(),
   // Mirror the AFPS canonical: `repository` accepts string OR `{ type, url, directory? }`.
   repository: repositoryFieldSchema.optional(),
-  // `dependencies`, `integrations_configuration` and `skills_configuration`
-  // are inherited verbatim from the canonical AFPS `agentManifestSchema` (§4.1
-  // flat semver-range maps, §4.4 and §4.5 per-dependency config, including the
-  // rule that every configuration key matches a declared dependency).
-  // We do not override those fields here to avoid drifting from the spec.
+  // `dependencies`, `integrations_configuration` and `skills_configuration` (§4.1, §4.4, §4.5)
+  // are the AFPS schema's own, to avoid drifting from the spec.
   // The §4.4 `tools` wildcard (`string[] | "*"`) is supported by
   // the canonical schema as of @afps-spec/schema@0.5.0; no local widening is
   // needed — the inherited shape already matches the Appstrate runtime
@@ -216,9 +213,7 @@ const agentManifestObjectSchema = afpsAgentManifestObjectSchema.extend({
  * Zod cannot express structurally (orphan integration or skill configuration).
  */
 export const agentManifestSchema = agentManifestObjectSchema.superRefine((m, ctx) => {
-  // AFPS §4.4 and §4.5: re-apply the canonical orphan-key rules (the base AFPS
-  // schema is the plain object here so it stays extendable; the rules live in
-  // the schema package to avoid drift).
+  // The base AFPS schema is the plain object, so that it stays extendable: without these rules.
   refineIntegrationsConfiguration(m, ctx);
   refineSkillsConfiguration(m, ctx);
   for (const [id, config] of Object.entries(asRecord(m.integrations_configuration))) {

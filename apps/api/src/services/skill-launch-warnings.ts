@@ -2,13 +2,8 @@
 // Copyright 2026 Appstrate
 
 /**
- * The launch warnings about the agent's skills. Neither stops the run, and both are judged on the
- * skill versions it bundles:
- *
- * - `skill_scripts_need_sandbox`: a skill ships scripts (a `scripts/` directory) and no integration
- *   the agent declares gives the run a workspace to execute them in ({@link providesWorkspace});
- * - `skills_fill_context`: the skills loaded whole in the system prompt take more than a quarter
- *   of the model's context window.
+ * The launch warnings about the agent's skills (`RUN_LAUNCH_WARNING_CODES`), judged on the versions
+ * the run bundles.
  */
 
 import { skillsFromBundle, type Bundle } from "@appstrate/afps-runtime/bundle";
@@ -27,19 +22,15 @@ import { RunPackageCatalog } from "./run-launcher/run-package-catalog.ts";
 const SKILL_SCRIPTS_NEED_SANDBOX: RunLaunchWarningCode = "skill_scripts_need_sandbox";
 const SKILLS_FILL_CONTEXT: RunLaunchWarningCode = "skills_fill_context";
 const SCRIPTS_DIR = "scripts/";
-/** The share of the context window the loaded skills may take without a warning. */
 const LOADED_SKILLS_SHARE = 1 / 4;
 
 interface SkillFacts {
   shipsScripts: boolean;
-  /** Estimated tokens of its `SKILL.md`. */
+  /** Of its `SKILL.md`. */
   tokens: number;
 }
 
-/**
- * The facts of a published skill version, by `<identity>#<integrity>`: a version's bytes never
- * change, so its archive is read once per process. A draft is never kept.
- */
+/** By `<identity>#<integrity>`: a published version's bytes never change. A draft is never kept. */
 const factsByVersion = createCache<SkillFacts>({
   name: "skill-launch-facts",
   ttlMs: 24 * 60 * 60 * 1000,
@@ -49,7 +40,6 @@ const factsByVersion = createCache<SkillFacts>({
 /** What a run launched with `dependencyOverrides` would bundle of each skill; `null`: unreadable. */
 function skillFactsReader(params: {
   orgId: string;
-  /** The run's `dependency_overrides`, so a skill pinned to its draft is judged on it. */
   dependencyOverrides: Record<string, string> | null;
 }): (skillId: string, range: string) => Promise<SkillFacts | null> {
   const catalog = new RunPackageCatalog({
@@ -74,8 +64,7 @@ function skillFactsReader(params: {
         ? await factsByVersion.get(`${resolved.identity}#${resolved.integrity}`, read)
         : await read();
     } catch (err) {
-      // One the bundle cannot be built from is refused when the run builds it; a warning never
-      // turns a launch into a failure of its own.
+      // Refused where the run's bundle is built.
       logger.warn("skill launch checks skipped: skill unreadable", {
         skillId,
         error: getErrorMessage(err),
@@ -122,12 +111,11 @@ function fillContextWarnings(
     {
       field: "skills",
       code: SKILLS_FILL_CONTEXT,
-      message: `The skills loaded in the agent's system prompt take about ${tokens} tokens, more than a quarter of the model's context window (${contextWindow} tokens). The run starts; to leave it more room, set on_demand: true in skills_configuration for the skills needed only in some cases.`,
+      message: `The skills loaded in the agent's system prompt take about ${tokens} tokens, more than a quarter of the context window of the model configured in Appstrate (${contextWindow} tokens). Nothing is cut; to leave the run more room, set on_demand: true in skills_configuration for the skills needed only in some cases.`,
     },
   ];
 }
 
-/** `skills_fill_context` for a run whose bundle is built. */
 export function bundledSkillsFillContextWarnings(
   bundle: Bundle,
   contextWindow: number | null | undefined,
@@ -148,7 +136,6 @@ export async function declaredSkillsFillContextWarnings(params: {
   orgId: string;
   dependencyOverrides: Record<string, string> | null;
   packageId: string;
-  /** The models the run asks for, in order, and who may pay for them (`resolveModelCascade`). */
   modelIds: readonly string[];
   payerUserId: string | null;
 }): Promise<ResolutionFieldError[]> {

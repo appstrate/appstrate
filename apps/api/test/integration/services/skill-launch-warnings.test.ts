@@ -31,6 +31,7 @@ import { localIntegrationManifest } from "../../helpers/integration-manifests.ts
 import { getTestApp } from "../../helpers/app.ts";
 import { authHeaders } from "../../helpers/auth.ts";
 import { RUNNER_PROTOCOL_HEADERS } from "../../helpers/runner-protocol.ts";
+import { warningSteps } from "../../helpers/transcript.ts";
 import { waitForRunPipelineSettled } from "../../helpers/run-connection-fixtures.ts";
 
 const AGENT = "@skillwarn/agent";
@@ -398,7 +399,7 @@ describe("skills_fill_context", () => {
       const warning = await warningAt(door);
       expect(warning?.field).toBe("skills");
       expect(warning?.message).toContain("about 12000 tokens");
-      expect(warning?.message).toContain("(40000 tokens)");
+      expect(warning?.message).toContain("the model configured in Appstrate (40000 tokens)");
       expect(warning?.message).toContain("on_demand");
     });
 
@@ -409,6 +410,24 @@ describe("skills_fill_context", () => {
       expect(await warningAt(door, manifestOf([NOTES]))).toBeNull();
     });
   }
+
+  it("says it in the run's transcript, for the launches no one reads the warnings of", async () => {
+    await seedDefaultModel(40_000);
+    await seedSkillOf(SKILL, 6_000);
+    await seedSkillOf(NOTES, 6_000);
+    const stepsOf = async (manifest: Record<string, unknown>) => {
+      const res = await DOORS.inline(manifest);
+      const { id, warnings } = (await res.json()) as {
+        id: string;
+        warnings: { message: string }[];
+      };
+      return { warnings, steps: await warningSteps(id, "skills_fill_context") };
+    };
+    const { warnings, steps } = await stepsOf(manifestOf());
+    expect(steps).toHaveLength(1);
+    expect(steps[0]).toMatchObject({ level: "warn", message: warnings[0]!.message });
+    expect((await stepsOf(manifestOf([NOTES]))).steps).toEqual([]);
+  });
 
   it("says nothing up to a quarter of the window", async () => {
     await seedDefaultModel(40_000);

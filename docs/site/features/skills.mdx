@@ -114,7 +114,7 @@ How the agent gets each skill:
 
 The agent reads a skill's other files when it needs them, and they are also placed in the run's workspace when it has one.
 
-When the loaded skills take more than a quarter of the context window of the run's model, the launch response carries a `skills_fill_context` item in `warnings`, with both figures. The run starts and nothing is cut.
+When the loaded skills take more than a quarter of the context window of the model configured in Appstrate, the launch response carries a `skills_fill_context` item in `warnings`, with both figures, and so does the transcript of a run the platform executes. The run starts and nothing is cut.
 
 At launch, each range resolves to a published version. To test an unpublished skill without republishing the agent, launch with `dependency_overrides: { "@acme/ticket-tone": "draft" }`, which needs write access to that skill. See [Runs](/features/runs).
 

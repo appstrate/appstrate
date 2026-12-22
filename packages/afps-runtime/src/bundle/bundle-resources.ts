@@ -12,8 +12,9 @@
  * run was launched with, never a newer published or draft version.
  */
 
+import semver from "semver";
 import { decodeSkillMarkdown, parseSkillFrontmatter } from "@appstrate/afps-shared/companion-files";
-import { parseManifestSkills } from "@appstrate/core/dependencies";
+import { parseManifestSkills, type ManifestSkillEntry } from "@appstrate/core/dependencies";
 import type { Bundle, BundlePackage } from "./types.ts";
 import { parsePackageIdentity } from "./types.ts";
 import { readIntegrationRefs } from "../resolvers/integration-api-call.ts";
@@ -69,17 +70,41 @@ export function integrationDocUri(integrationId: string): string {
   return `${INTEGRATION_URI_PREFIX}${integrationId}/${INTEGRATION_DOC}`;
 }
 
-function skillMembers(
-  bundle: Bundle,
-): Array<{ packageId: string; version: string; pkg: BundlePackage }> {
-  const out: Array<{ packageId: string; version: string; pkg: BundlePackage }> = [];
+interface BundleSkillMember {
+  packageId: string;
+  version: string;
+  pkg: BundlePackage;
+}
+
+/**
+ * The skill members of a bundle, one per package id. Its tree may hold several versions of a skill:
+ * the agent gets the highest the root's range takes, or the highest when the root declares none.
+ */
+export function bundleSkillMembers(bundle: Bundle): BundleSkillMember[] {
+  const ranges = new Map(declaredSkills(bundle).map(({ id, version }) => [id, version]));
+  const byId = new Map<string, Map<string, BundlePackage>>();
   for (const [identity, pkg] of bundle.packages) {
     if (identity === bundle.root) continue;
     if ((pkg.manifest as { type?: unknown }).type !== "skill") continue;
     const parsed = parsePackageIdentity(identity);
-    if (parsed) out.push({ packageId: parsed.packageId, version: parsed.version, pkg });
+    if (!parsed) continue;
+    const versions = byId.get(parsed.packageId) ?? new Map<string, BundlePackage>();
+    byId.set(parsed.packageId, versions.set(parsed.version, pkg));
   }
-  return out;
+  return [...byId].map(([packageId, versions]) => {
+    const highestFirst = [...versions.keys()].sort(semver.rcompare);
+    const range = ranges.get(packageId);
+    // An override may have replaced the declared version by one its range does not take.
+    const version =
+      (range === undefined ? null : semver.maxSatisfying(highestFirst, range)) ?? highestFirst[0]!;
+    return { packageId, version, pkg: versions.get(version)! };
+  });
+}
+
+function declaredSkills(bundle: Bundle): ManifestSkillEntry[] {
+  return parseManifestSkills(
+    (bundle.packages.get(bundle.root)?.manifest ?? {}) as Record<string, unknown>,
+  );
 }
 
 /**
@@ -88,21 +113,18 @@ function skillMembers(
  * the root's own declaration outranks that flag.
  */
 export function skillsFromBundle(bundle: Bundle): BundleSkills {
-  const declared = parseManifestSkills(
-    (bundle.packages.get(bundle.root)?.manifest ?? {}) as Record<string, unknown>,
-  );
+  const declared = declaredSkills(bundle);
   const onDemand = new Map(declared.map((entry) => [entry.id, entry.on_demand === true]));
   const loaded = new Map<string, BundleSkill>();
   const announced: BundleSkill[] = [];
-  for (const { packageId, version, pkg } of skillMembers(bundle)) {
+  for (const { packageId, version, pkg } of bundleSkillMembers(bundle)) {
     const bytes = pkg.files.get(SKILL_DOC);
     if (!bytes) continue;
     const content = decodeSkillMarkdown(bytes);
     const { name, description, fields } = parseSkillFrontmatter(content);
     const skill = { packageId, version, name: name || packageId, description, content };
     if (onDemand.get(packageId) === false) {
-      // Of two versions in the bundle, the first: the one its URI serves.
-      if (!loaded.has(packageId)) loaded.set(packageId, skill);
+      loaded.set(packageId, skill);
     } else if (onDemand.has(packageId) || fields["disable-model-invocation"] !== true) {
       announced.push(skill);
     }
@@ -113,7 +135,7 @@ export function skillsFromBundle(bundle: Bundle): BundleSkills {
 /** Which documents {@link readBundleResource} serves for `bundle`: skill files, integration docs. */
 export function bundleResourceKinds(bundle: Bundle): { skills: boolean; integrations: boolean } {
   return {
-    skills: skillMembers(bundle).length > 0,
+    skills: bundleSkillMembers(bundle).length > 0,
     integrations: readIntegrationRefs(bundle).some(
       (ref) => resolvePackageRef(bundle, ref)?.files.has(INTEGRATION_DOC) === true,
     ),
@@ -131,7 +153,7 @@ function decode(bytes: Uint8Array, path: string): BundleResourceText {
 /** The bundle document behind `uri`, or `null` when the bundle serves no such URI. */
 export function readBundleResource(bundle: Bundle, uri: string): BundleResourceText | null {
   if (uri.startsWith(SKILL_URI_PREFIX)) {
-    for (const { packageId, pkg } of skillMembers(bundle)) {
+    for (const { packageId, pkg } of bundleSkillMembers(bundle)) {
       const prefix = `${SKILL_URI_PREFIX}${packageId}/`;
       if (!uri.startsWith(prefix)) continue;
       let path: string;

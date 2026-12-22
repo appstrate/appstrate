@@ -431,7 +431,7 @@ async function launchInlineChild(
     {
       ...parentScope,
       configuration: parent.hosted.configuration,
-      loadedSkills: parent.hosted.loadedSkills,
+      agentSkills: parent.hosted.agentSkills,
     },
     new Set(drafts.map(([id]) => id)),
   );

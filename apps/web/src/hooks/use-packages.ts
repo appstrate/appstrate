@@ -19,7 +19,7 @@ import { $api, client, type components } from "../api/client";
 import { downloadOrToast } from "../lib/blob-download";
 import { splitPackageRef } from "../lib/package-paths";
 import { scopeHeader } from "../lib/scoping-headers";
-import { generatedKeyPackage, keepPreviousWithin } from "../lib/query-state";
+import { generatedKeyPackage, isQueryInFlight, keepPreviousWithin } from "../lib/query-state";
 import { useListScope, useOrgScope } from "./use-org-scope";
 import { usePermissions } from "./use-permissions";
 import { invalidateClientConnections, invalidateIntegrationQueries } from "./use-integrations";
@@ -487,9 +487,10 @@ export function useSkillWeights(
   });
   return new Map(
     skills.map(({ id }, i): [string, SkillWeight] => {
-      const { isLoading, data } = results[i]!;
-      if (isLoading) return [id, "loading"];
-      return [id, typeof data?.content === "string" ? estimateTokens(data.content) : "unknown"];
+      const query = results[i]!;
+      if (isQueryInFlight(query)) return [id, "loading"];
+      const content = query.data?.content;
+      return [id, typeof content === "string" ? estimateTokens(content) : "unknown"];
     }),
   );
 }
