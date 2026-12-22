@@ -7,7 +7,7 @@
 
 export const USAGE_PERIODS = ["7d", "30d", "90d"] as const;
 export type UsagePeriod = (typeof USAGE_PERIODS)[number];
-export const USAGE_PERIOD_DAYS: Record<UsagePeriod, number> = { "7d": 7, "30d": 30, "90d": 90 };
+const USAGE_PERIOD_DAYS: Record<UsagePeriod, number> = { "7d": 7, "30d": 30, "90d": 90 };
 
 export interface UsageRange {
   start: Date;

@@ -272,7 +272,7 @@ interface UnusedAgent {
   spaceId: string;
   agent_package_id: string;
   name: string;
-  /** When the version judged was published; NULL for a draft or a platform agent. */
+  /** When the version judged was published; NULL for a draft. */
   version_created_at: string | null;
 }
 
