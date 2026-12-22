@@ -60,7 +60,7 @@ export function StepRow({ item }: { item: StepItem }) {
         level === "warn" && "text-amber-600 dark:text-amber-500",
       )}
     >
-      <ActivityLabel className="shrink-0">{label}</ActivityLabel>
+      <ActivityLabel className={detail && "shrink-0"}>{label}</ActivityLabel>
       {detail ? (
         // A deadline's guidance is several sentences: it is read whole, not cut.
         <span

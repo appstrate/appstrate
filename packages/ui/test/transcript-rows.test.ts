@@ -403,12 +403,9 @@ describe("filters, search, counts, text", () => {
       living: 0,
     });
     expect(stepText(ended as StepItem["step"], t)).toEqual({
-      label: "transcript.step.child_run_ended:3",
-      detail:
+      label:
         "@acme/summary · run.status.success, run_b · run.status.failed, Aides 2026 · run.status.success",
     });
-    const one = step("2", "child_run_ended", "info", { runs: [{ id: "run_a" }] });
-    expect(stepText(one as StepItem["step"], t).label).toBe("transcript.step.child_run_ended:1");
   });
 
   it("says which runs woke a conversation, a `reprompt` with no such reason staying one", () => {
@@ -418,8 +415,7 @@ describe("filters, search, counts, text", () => {
       runs: [{ id: "run_a", packageId: "@acme/summary", status: "success" }],
     });
     expect(stepText(woken as StepItem["step"], t)).toEqual({
-      label: "transcript.step.runs_ended",
-      detail: "@acme/summary · run.status.success",
+      label: "@acme/summary · run.status.success",
     });
     const reprompt = step("2", "reprompt", "info", {
       text: "Final step.",

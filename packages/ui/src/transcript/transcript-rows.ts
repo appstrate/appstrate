@@ -564,7 +564,6 @@ const STEP_LABEL_KEYS: Record<string, string> = {
   file_published: "transcript.step.file_published",
   log: "transcript.step.log",
   runtime_ready: "transcript.step.runtime_ready",
-  child_run_ended: "transcript.step.child_run_ended",
 };
 
 /** Each run that ended, by its name (else its agent's id, else its own) with its status. */
@@ -583,25 +582,24 @@ function endedRunsText(
 
 /**
  * How a step reads on its line: its label, and what it says as the run stored it (a log's line, a
- * warning's or an error's message, a published file's name); an error leads with its category.
+ * warning's or an error's message, a published file's name); an error leads with its category, and
+ * a step telling runs ended reads as those runs ({@link endedRunsText}).
  */
 export function stepText(
   step: StepEntry,
   t: TranscriptTranslate,
 ): { label: string; detail?: string } {
+  const ended = endedRunsText(endedRuns(step) ?? [], t);
+  if (ended) return { label: ended };
   const data = asRecordOrNull(step.data) ?? {};
   // A nudge before the deadline carries its `fraction` and says its own message; the chat's record
   // of a turn the deadline cut carries `deadline_ms`, and is worded here.
   const deadlineCut =
     step.type === "deadline" && data.deadline_ms !== undefined && data.fraction === undefined;
-  const ended = endedRuns(step);
   const label = t(
     deadlineCut
       ? "transcript.step.deadline_cut"
-      : ended && step.type === "reprompt"
-        ? "transcript.step.runs_ended"
-        : (STEP_LABEL_KEYS[step.type] ?? "transcript.step.other"),
-    step.type === "child_run_ended" ? { count: ended?.length || 1 } : undefined,
+      : (STEP_LABEL_KEYS[step.type] ?? "transcript.step.other"),
   );
   let detail: string | undefined;
   switch (step.type) {
@@ -628,9 +626,7 @@ export function stepText(
         ? t("transcript.step.deadline_cut.detail", {
             minutes: Math.max(1, Math.round(Number(data.deadline_ms) / 60_000)),
           })
-        : ended
-          ? endedRunsText(ended, t)
-          : (stringOf(data.message) ?? stringOf(data.code));
+        : (stringOf(data.message) ?? stringOf(data.code));
   }
   return detail ? { label, detail } : { label };
 }
