@@ -90,9 +90,8 @@ concurrency:
 jobs:
   smoke:
     runs-on: ubuntu-latest
-    # Cold cache pays the full ~20 min kernel build + the rootfs docker
-    # builds before the smoke even starts — 30 min would loop forever
-    # without ever saving the kernel cache.
+    # A change to the kernel recipe pays the kernel build + the rootfs docker
+    # builds before the smoke even starts.
     timeout-minutes: 45
 
     steps:
@@ -192,31 +191,10 @@ jobs:
           firecracker --version
           jailer --version
 
-      # The kernel is BUILT (CI kernels lack nftables — see build-kernel.sh).
-      # First build ~20 min; afterwards this cache short-circuits it.
-      # Explicit restore/build/save split (NOT the monolithic actions/cache):
-      # the monolithic post-step only saves on job SUCCESS, so a failing or
-      # cancelled smoke — exactly what an iterating branch produces — would
-      # discard the 20-min build and re-pay it on every push.
-      - name: Restore guest kernel cache
-        id: kernel-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v4.4.0
-        with:
-          path: data/firecracker/vmlinux
-          key: fc-kernel-${{ runner.arch }}-${{ hashFiles('apps/api/src/modules/firecracker/scripts/build-kernel.sh') }}
-
-      - name: Build guest kernel
-        if: steps.kernel-cache.outputs.cache-hit != 'true'
-        run: bash apps/api/src/modules/firecracker/scripts/build-kernel.sh data/firecracker/vmlinux
-
-      - name: Save guest kernel cache
-        if: >-
-          always() && steps.kernel-cache.outputs.cache-hit != 'true' &&
-          hashFiles('data/firecracker/vmlinux') != ''
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v4.4.0
-        with:
-          path: data/firecracker/vmlinux
-          key: fc-kernel-${{ runner.arch }}-${{ hashFiles('apps/api/src/modules/firecracker/scripts/build-kernel.sh') }}
+      # The kernel a release ships: downloaded and checked, or built from source
+      # when a change touches its recipe (~8 min).
+      - name: Provide guest kernel
+        run: bash apps/api/src/modules/firecracker/scripts/guest-kernel.sh data/firecracker/vmlinux
 
       - name: Run smoke suite
         # No platform secrets: the Firecracker engine is decoupled from
