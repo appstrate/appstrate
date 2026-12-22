@@ -41,6 +41,7 @@ import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedPackage } from "../../helpers/seed.ts";
 import { runWatchdogTick } from "../../../src/services/run-watchdog.ts";
 import { createRun } from "../../../src/services/state/runs.ts";
+import { getRunSinkContext, ingestRunEvent } from "../../../src/services/run-event-ingestion.ts";
 import { trackRun, untrackRun } from "../../../src/services/run-tracker.ts";
 import type { SandboxBackend } from "@appstrate/core/platform-types";
 import { _setSandboxBackendForTesting } from "../../../src/services/orchestrator/sandbox-backends.ts";
@@ -347,10 +348,43 @@ describe("run watchdog — unified stall detection", () => {
     expect(row?.cost).toBeCloseTo(0.0234, 5);
   });
 
-  // #1020 — the stall sweep builds its own `emptyRunResult()` (it does not
-  // go through `synthesiseFinalize`), so it has to recover the deliverable
-  // the agent already emitted or the payload stays invisible on a durable
-  // `output` step. Recovery is payload-only: the terminal stays `failed`.
+  it("keeps the usage of a metric event still buffered when the run stalled", async () => {
+    const runId = await seedRun(ctx, "@test/watchdog-agent", {
+      lastHeartbeatAt: new Date(Date.now() - 300_000),
+    });
+    const usage = { input_tokens: 9000, output_tokens: 700 };
+    // Event 2 never came: event 3 waits for it in the buffer.
+    await ingestRunEvent({
+      run: (await getRunSinkContext(runId))!,
+      envelope: {
+        specversion: "1.0",
+        type: "appstrate.metric",
+        source: `/runs/${runId}`,
+        id: `msg_${crypto.randomUUID()}`,
+        time: new Date().toISOString(),
+        datacontenttype: "application/json",
+        sequence: 3,
+        data: { usage, cost: 0.5 },
+      },
+      webhookId: `msg_${crypto.randomUUID()}`,
+    });
+    await db
+      .update(runs)
+      .set({ lastHeartbeatAt: new Date(Date.now() - 300_000) })
+      .where(eq(runs.id, runId));
+
+    await runWatchdogTick({
+      intervalSeconds: 30,
+      stallThresholdSeconds: 60,
+      maxFinalizesPerTick: 100,
+    });
+
+    const [row] = await db.select().from(runs).where(eq(runs.id, runId));
+    expect(row!.status).toBe("failed");
+    expect(row!.tokenUsage).toEqual(usage);
+  });
+
+  // The payload alone is recovered: the terminal stays `failed`.
   it("recovers an emitted output payload onto the failed terminal", async () => {
     const runId = await seedRun(ctx, "@test/watchdog-agent", {
       status: "running",
