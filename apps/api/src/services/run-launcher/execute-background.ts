@@ -28,6 +28,7 @@ export interface ExecuteAgentInBackgroundInput {
   plan: AppstrateRunPlan;
   /** `runs.integrations_unbound`, forwarded on the `started` event; omitted when not recorded. */
   integrationsUnbound?: RunIntegrationUnbound[];
+  payerUserId: string | null;
   /** What a child launched `shared` is offered: its sandbox, or, needing none, its children's. */
   sharedSandbox?: SharedSandbox;
   deadlineAt?: number;
@@ -127,6 +128,7 @@ async function executeAgentInBackgroundImpl(input: ExecuteAgentInBackgroundInput
         plan,
         signal,
         start,
+        payerUserId: input.payerUserId,
         ...(input.deadlineAt !== undefined ? { deadlineAt: input.deadlineAt } : {}),
         ...(input.sharedSandbox ? { sharedSandbox: input.sharedSandbox } : {}),
         ...(input.launchSteps ? { launchSteps: input.launchSteps } : {}),

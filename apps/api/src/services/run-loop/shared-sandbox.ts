@@ -8,7 +8,7 @@
 
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import type { RunSize } from "@appstrate/db/schema";
-import type { PublishedIdentities } from "@appstrate/runner-pi";
+import { untilAborted, type PublishedIdentities } from "@appstrate/runner-pi";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { ApiError } from "../../lib/errors.ts";
 import { bounded } from "../../lib/bounded.ts";
@@ -16,7 +16,6 @@ import { logger } from "../../lib/logger.ts";
 import type { ResolvedIntegrationVersionMap } from "../integration-service.ts";
 import type { ResolvedAgentResources } from "../run-limits.ts";
 import { cancelRun } from "../run-cancel.ts";
-import { untilAborted } from "@appstrate/runner-pi";
 import type { SandboxAttachment, SandboxSession } from "./sandbox-session.ts";
 
 /** How long {@link SharedSandbox.end} waits: for its cancels, and for a lost sandbox's sharers. */

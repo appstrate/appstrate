@@ -11,17 +11,22 @@
  * run.
  */
 
-import { and, eq } from "drizzle-orm";
+import { inArray } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { runs } from "@appstrate/db/schema";
 import { ACTIVE_RUN_STATUSES } from "@appstrate/db/run-status";
 import { computeBackoffDelayMs } from "@appstrate/afps-shared/backoff";
 import { getErrorMessage } from "@appstrate/core/errors";
-import type { ChildRunEnd, ChildRunPort, OpenRun } from "@appstrate/runner-pi";
+import {
+  untilAborted,
+  type ChildRunEnd,
+  type ChildRunPort,
+  type OpenRun,
+} from "@appstrate/runner-pi";
 import { logger } from "../lib/logger.ts";
 import type { SpaceScope } from "../lib/scope.ts";
-import { untilAborted } from "@appstrate/runner-pi";
 import { waitForRunTerminal } from "./run-wait.ts";
+import { descendantIds } from "./run-tree.ts";
 import { readChildRun } from "./run-tree-tools.ts";
 import type { RunSeat } from "./run-loop/run-gate.ts";
 
@@ -83,7 +88,6 @@ export function watchRunTree(
   const listeners = new Set<() => void>();
   // A waiter takes it before its read: a change during the read is one it already waits for.
   let nextChange = Promise.withResolvers<void>();
-  let root: string | undefined;
   // A run that launches nothing reads no tree.
   let launchedAny = false;
 
@@ -138,40 +142,22 @@ export function watchRunTree(
     endReady();
   };
 
-  /** The run's descendants. Every one shares the tree's root: one indexed read, walked from it. */
   const descendants = async (): Promise<TreeMember[]> => {
-    if (root === undefined) {
-      const [row] = await db
-        .select({ rootRunId: runs.rootRunId })
-        .from(runs)
-        .where(and(eq(runs.id, run.id), eq(runs.orgId, run.orgId)))
-        .limit(1);
-      root = row?.rootRunId ?? run.id;
-    }
     const members = await db
       .select({
-        id: runs.id,
+        runId: runs.id,
         originRunId: runs.originRunId,
         packageId: runs.packageId,
         status: runs.status,
       })
       .from(runs)
-      .where(and(eq(runs.orgId, run.orgId), eq(runs.rootRunId, root)));
-    const childrenOf = Map.groupBy(members, (member) => member.originRunId);
-    const found: TreeMember[] = [];
-    const frontier = [run.id];
-    for (let id = frontier.pop(); id !== undefined; id = frontier.pop()) {
-      for (const member of childrenOf.get(id) ?? []) {
-        found.push({
-          runId: member.id,
-          packageId: member.packageId,
-          alive: ACTIVE_RUN_STATUSES.has(member.status),
-          direct: id === run.id,
-        });
-        frontier.push(member.id);
-      }
-    }
-    return found;
+      .where(inArray(runs.id, descendantIds(run.orgId, run.id)));
+    return members.map(({ runId, originRunId, packageId, status }) => ({
+      runId,
+      packageId,
+      alive: ACTIVE_RUN_STATUSES.has(status),
+      direct: originRunId === run.id,
+    }));
   };
 
   /** The open runs: the children's entries, then the deeper descendants alive (`others`). */

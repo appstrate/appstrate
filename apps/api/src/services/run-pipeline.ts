@@ -151,9 +151,9 @@ interface RunPipelineParams {
   /** What launched the run in-process (`dispatchOrigin`); absent for every HTTP caller. */
   launchOrigin?: LaunchOrigin;
   /**
-   * The run is a child its parent launched with `start_run` (`launchOrigin` names the parent,
-   * `run-tree-launch.ts`): it joins the parent's tree, ends before the parent's deadline and,
-   * for an inline child (`parentScope`), its scope is judged against the parent's.
+   * The run is a child its parent launched with `start_run` (`run-tree-launch.ts`): it joins the
+   * parent's tree, ends before the parent's deadline and, for an inline child (`parentScope`), its
+   * scope is judged against the parent's.
    */
   runTree?: RunTreeLaunch;
   /**
@@ -713,8 +713,8 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
         generationConfig,
         generationConfigOverride: params.generationConfigOverride ?? null,
         apiKeyId,
-        launchOrigin: params.launchOrigin,
-        joinsRunTree: params.runTree !== undefined,
+        launchOrigin: params.runTree?.origin ?? params.launchOrigin,
+        treeParentRunId: params.runTree?.origin.runId,
         agentScope: agentDenorm.scope,
         agentName: agentDenorm.name,
         dependencyOverrides: params.dependencyOverrides ?? null,
@@ -798,6 +798,7 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
     context,
     plan,
     integrationsUnbound,
+    payerUserId,
     ...(sharedSandbox ? { sharedSandbox } : {}),
     ...(deadlineAt !== undefined ? { deadlineAt } : {}),
     launchSteps,

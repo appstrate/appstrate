@@ -635,6 +635,37 @@ describe("a run tree and its sandboxes", () => {
       expect(asked.get("Named task.")![1]).toContain("second");
     });
 
+    it("places nothing for a sharer that has no workspace of its own", async () => {
+      const NOTES = "@acme/notes";
+      await seedConnectionTestIntegration(ctx, NOTES);
+      const connection = await seedIntegrationConnection(ctx, NOTES);
+      const file = await seedFile("data.txt", "first");
+      sandbox.close();
+      startSandboxes({ tools: { [NOTES]: [{ name: "search" }] } });
+      const rootManifest = manifest("Root", {
+        [SANDBOX]: ["read", "write"],
+        [NOTES]: ["search"],
+        [PLATFORM]: ["start_run"],
+      });
+      serve({
+        "Root task.": [
+          startChild("Child task.", {
+            manifest: manifest("Child", { [NOTES]: ["search"] }),
+            context_files: [fileUri(file)],
+          }),
+        ],
+        "Child task.": [call("search", { q: "invoices" })],
+      });
+      const rootId = await launchRoot("Root task.", rootManifest);
+      expect((await ended(rootId)).status).toBe("success");
+      const [child] = await childrenOf(rootId);
+      expect(child!.status).toBe("success");
+      expect(callersOf("search")).toEqual([{ sandboxId: rootId, runId: child!.id }]);
+      expect(child!.resolvedConnections![NOTES]![0]!.connectionId).toBe(connection);
+      expect([...sandbox.workspace.keys()].filter((path) => path.startsWith(".runs/"))).toEqual([]);
+      expect(asked.get("Child task.")![0]).not.toContain(".runs/");
+    });
+
     it("places a sharer's large result under its own directory", async () => {
       const big = "x".repeat(40_000);
       sandbox.workspace.set("big.txt", new TextEncoder().encode(big));

@@ -27,27 +27,9 @@ export const START_RUN_RESUME_INSTRUCTION =
   "with `getRun` on its `id`.";
 
 /**
- * Inline ceiling for a run's structured `result` inside a tool result (≈8k
- * tokens of JSON). Above it the payload is TRUNCATED to a head that points back
- * at the run ({@link truncateStartRunPayload}).
- *
- * Sized as a CONTEXT SAFETY NET, not as the fan-in mechanism (that is the
- * prompt's fan-out/fan-in rule). The 32 KB figure is the same order as the
- * tool-result caps production agent harnesses apply, and it is deliberately NOT
- * aggressive: a 4 KB threshold — the first proposal — would have forced a read
- * round-trip on results the chat must read to answer at all, making the common
- * single-run case strictly worse. The audited incident's results were 9–11.6 KB,
- * i.e. comfortably under this bar: it would not have fired there, and it is not
- * claimed to be that fix. What it does earn is a bound on an otherwise unbounded
- * surface — nothing else caps how much of `runs.result` reaches a chat context.
- *
- * The pointer is the RUN, not a copy of it. An earlier revision spilled the full
- * payload into a dedicated `agent_output` file so the truncated result could
- * carry an `appfile://` URI. That duplicated bytes already durable in
- * `runs.result` and already readable through `getRun`, and locating the copy BY
- * NAME opened an impersonation hole (an agent publishing a decoy under the same
- * name) that then needed its own publish-boundary refusal to close. Pointing at
- * the run removes the copy, the reserved name, the refusal, and the hole.
+ * Inline ceiling for a run's `result`, and for its `error`, inside a tool result (≈8k tokens):
+ * nothing else bounds them in a model's context. Not lower, because reading a cut result whole
+ * costs a round-trip.
  */
 export const RUN_RESULT_INLINE_MAX_BYTES = 32 * 1024;
 
@@ -170,15 +152,8 @@ export interface StartRunFailureResult {
 }
 
 /**
- * `asRecordOrNull`, adapted to the `undefined` this file's optional-argument
- * shapes use.
- *
- * The predicate is NOT re-implemented here: `safe-json.ts` is a
- * zero-dependency sibling in this package and already owns it. Nor is it named
- * `asRecord` any more — that name is ALSO exported by `safe-json.ts`, where it
- * returns `{}` for a non-object, i.e. a TRUTHY value. Two same-named helpers in
- * one package with opposite falsiness is a reading hazard on a file whose whole
- * job is deciding what reaches a launch body.
+ * `asRecordOrNull` for this file's optional arguments. Not named `asRecord`: `safe-json.ts` exports
+ * that name for a helper returning `{}`, which is truthy, on a non-object.
  */
 function asRecordOrUndefined(value: unknown): Record<string, unknown> | undefined {
   return asRecordOrNull(value) ?? undefined;
@@ -402,21 +377,10 @@ function inputArgument(args: Record<string, unknown>): {
 }
 
 /**
- * The tool's file argument (fan-in by reference), checked for a shape the
- * launch body can carry.
- *
- * Any undeclared name is refused upstream by {@link unknownArgumentsError} —
- * nothing is read, canonicalized or relayed here.
- *
- * What is left is the wrong-typed value. The MCP transport does not validate
- * tool arguments, so a single URI passed bare, or a JSON-encoded array, used to
- * be dropped on the floor: the launch succeeded, the run started with nothing
- * mounted, and no layer said a file was discarded. It is refused instead — the
- * same treatment {@link connectionOverridesArgument} and {@link inputArgument}
- * give the same mistake, for the same reason.
- *
- * An empty array is not a mistake — it carries nothing to mount and forwards
- * nothing, as before.
+ * The tool's file argument (fan-in by reference), checked for a shape the launch body can carry.
+ * The MCP transport does not validate tool arguments: a wrong-typed value (a single URI passed
+ * bare, a JSON-encoded array) is refused here, or the run would start with nothing mounted and no
+ * layer would say so. An empty array mounts nothing and forwards nothing.
  */
 function contextFilesArgument(args: Record<string, unknown>): {
   uris?: unknown[];
@@ -550,33 +514,30 @@ function serializedResultBytes(value: unknown): Uint8Array | null {
   return typeof json === "string" ? TEXT_ENCODER.encode(json) : null;
 }
 
+function cutError(payload: Record<string, unknown>): Record<string, unknown> {
+  if (typeof payload.error !== "string") return payload;
+  const bytes = TEXT_ENCODER.encode(payload.error);
+  if (bytes.length <= RUN_RESULT_INLINE_MAX_BYTES) return payload;
+  const head = TEXT_DECODER.decode(bytes.slice(0, RUN_RESULT_INLINE_MAX_BYTES));
+  return { ...payload, error: `${head}… (cut: ${bytes.length} bytes)` };
+}
+
 /**
- * Truncate an oversized `result` on a terminal start_run payload, replacing
- * it with a usable HEAD that points back at the run holding the whole thing.
- *
- * No copy is made and no pointer can be missing: the full payload is already in
- * `runs.result`, durable before this ever runs, and `getRun` returns it. That is
- * what makes truncation unconditional here — the earlier spill-file design
- * had to fall back to NOT truncating whenever its best-effort write failed,
- * which meant the guard silently stopped guarding exactly when a result was
- * large enough to be a problem.
- *
- * `result` is removed rather than shortened in place: leaving the same key with
- * a shortened value invites the model to treat it as complete. `result_head` is
- * the first {@link RUN_RESULT_INLINE_MAX_BYTES} bytes of the JSON serialization
- * — a prefix, not valid JSON — which in the median case already answers the
- * question, so only a genuinely huge result costs a read round-trip. `readRest` names the tool the
- * payload's reader has for that.
+ * Cut the oversized `result` and `error` of a terminal start_run payload to
+ * {@link RUN_RESULT_INLINE_MAX_BYTES} bytes each; the run row holds both whole. `result` gives way
+ * to `result_head`: under the same key, a shortened value reads as complete. `readRest` names the
+ * tool the payload's reader has to read the rest.
  */
 export function truncateStartRunPayload(
   payload: Record<string, unknown>,
   readRest = "call `getRun` to read it",
 ): Record<string, unknown> {
-  if (payload.result === undefined || payload.result === null) return payload;
-  const bytes = serializedResultBytes(payload.result);
-  if (bytes === null || bytes.length <= RUN_RESULT_INLINE_MAX_BYTES) return payload;
+  const bounded = cutError(payload);
+  if (bounded.result === undefined || bounded.result === null) return bounded;
+  const bytes = serializedResultBytes(bounded.result);
+  if (bytes === null || bytes.length <= RUN_RESULT_INLINE_MAX_BYTES) return bounded;
 
-  const { result: _full, ...rest } = payload;
+  const { result: _full, ...rest } = bounded;
   const runId = asString(payload.id);
   return {
     ...rest,
@@ -795,14 +756,11 @@ function launchCall(
   const { input, connectionOverrides } = request;
   const shared = {
     ...(input ? { input } : {}),
-    // Both run bodies carry the same field, so one forward covers both kinds.
     ...(connectionOverrides ? { connection_overrides: connectionOverrides } : {}),
   };
   if (request.kind === "agent") {
     const { packageId, version } = request;
     const query = version ? `?${new URLSearchParams({ version })}` : "";
-    // Canonical package-id path encoding (`@`/`/` stay literal) — never
-    // hand-roll encodeURIComponent on the segments (see naming.ts).
     return { path: `/api/agents/${encodePackageIdPath(packageId)}/run${query}`, body: shared };
   }
   const { manifest, prompt, contextFiles } = request;
@@ -812,10 +770,7 @@ function launchCall(
       manifest,
       prompt,
       ...shared,
-      // Fan-in by reference: entries forwarded verbatim; the route resolves each
-      // URI through the file ACL and declares the reserved input field itself.
-      // One spelling reaches the wire because `unknownArgumentsError` accepts
-      // only one — nothing is canonicalized here.
+      // Forwarded verbatim: the route resolves each URI through the file ACL.
       ...(contextFiles ? { context_files: contextFiles } : {}),
       ...(inlineRunModel ? { modelId: inlineRunModel.modelId } : {}),
       ...(inlineRunModel?.generation ? { generation: inlineRunModel.generation } : {}),

@@ -1,28 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The launch of a child run by its parent's `start_run` call (`run-tools-mcp.ts`), through the
- * same services as `POST /api/agents/{scope}/{name}/run` and `POST /api/runs/inline`: the agent's
- * placement and activation, version resolution, input resolution, readiness, preflight gates,
- * quotas and the run's audit are theirs. What is the tree's own:
- *
- *   - the child acts for the parent's actor, in the parent's space, on the parent's payer;
- *   - the actor, under the scopes of the API key the parent was launched with, must hold
- *     `agents:run` there, for an inline child too: composing it grants nothing its parent's own
- *     loop could not do;
- *   - an inline child holds what its parent holds (`inheritDependencies`) or the part of it its
- *     manifest names (`childScopeRefusal` judges both), is bound to its parent's connections, and
- *     runs on its parent's model, generation settings and size;
- *   - its input files are read as the parent's actor reads them, or as the parent run received them;
- *   - the child joins the parent's tree under its cap and its launch rate, and ends before it;
- *   - it runs its local integrations in its parent's sandbox, or in its own (`workspace`).
- *
- * Only a run whose loop this process hosts launches a child: it is the tool call's own process.
+ * The launch of a child run by its parent's `start_run` call, through the services of the REST run
+ * doors. The tree's own rules: `docs/architecture/RUN_TREES.md`, "Launch".
  */
 
 import { and, eq, inArray, isNotNull, or } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@appstrate/db/client";
+import { prefixedId } from "@appstrate/db/ids";
 import { fileLinks, files, runs } from "@appstrate/db/schema";
 import { ACTIVE_RUN_STATUSES } from "@appstrate/db/run-status";
 import type { InlineRunBody } from "@appstrate/core/platform-types";
@@ -33,7 +19,7 @@ import { isPlainObject } from "@appstrate/core/safe-json";
 import { ApiError, conflict, forbidden, invalidRequest, parseBody } from "../lib/errors.ts";
 import { actorFromIds, type Actor } from "../lib/actor.ts";
 import { resolveSpaceRole, spacePermissions } from "../lib/space-role.ts";
-import { loadSpaceAccessForIds } from "../lib/space-lookup.ts";
+import { loadSpaceAccess } from "../lib/space-lookup.ts";
 import { effectivePermissions, orgPermissions, toScopeCeiling } from "../lib/permissions.ts";
 import { agentExecutionBlock } from "../lib/package-access.ts";
 import {
@@ -90,7 +76,7 @@ export type ChildRunRequest = StartRunRequest & {
 };
 
 /** One launch under way: who launches, for which call, and the call's signal. */
-interface ChildLaunch {
+interface LaunchContext {
   caller: RunTreeCaller;
   parent: Awaited<ReturnType<typeof loadParent>>;
   connectionOverrides: ConnectionOverrides | undefined;
@@ -105,7 +91,6 @@ async function loadParent(caller: RunTreeCaller) {
       status: runs.status,
       userId: runs.userId,
       endUserId: runs.endUserId,
-      payerUserId: runs.payerUserId,
       apiKeyId: runs.apiKeyId,
       rootRunId: runs.rootRunId,
       modelId: runs.modelId,
@@ -155,7 +140,7 @@ async function actorPermissions(
     if (!key) return new Set(["agents:run", FILE_CONTENT_GRANT]);
   }
   const userId = key?.userId ?? actor.id;
-  const [snapshot] = await loadSpaceAccessForIds([spaceId], orgId, userId);
+  const snapshot = await loadSpaceAccess(spaceId, orgId, userId);
   if (snapshot?.orgRole == null) return none;
   const role = resolveSpaceRole(
     snapshot.orgRole,
@@ -238,14 +223,21 @@ function childInputCaller(
   };
 }
 
-/** Where the child's local integrations run, as the pipeline judges it. */
-function childWorkspace(
-  parent: Awaited<ReturnType<typeof loadParent>>,
+/** What the pipeline judges the child on. */
+function treeLaunch(
+  { caller, parent: { hosted } }: LaunchContext,
   request: ChildRunRequest,
-): RunTreeLaunch["workspace"] {
-  return request.workspace === "separate"
-    ? { mode: "separate" }
-    : { mode: "shared", sandbox: parent.hosted.sandbox ?? null };
+  parentScope: RunTreeScope | null,
+): RunTreeLaunch {
+  return {
+    origin: { runId: caller.runId, toolCallId: caller.toolCallId },
+    parentDeadlineAt: hosted.deadlineAt,
+    parentScope,
+    workspace:
+      request.workspace === "separate"
+        ? { mode: "separate" }
+        : { mode: "shared", sandbox: hosted.sandbox ?? null },
+  };
 }
 
 /** `launch`, whose input files are already in `runId`'s storage: they go when it fails. */
@@ -283,9 +275,10 @@ function imposedConnections(
 }
 
 async function launchNamedChild(
-  { caller, parent, connectionOverrides, signal }: ChildLaunch,
+  launch: LaunchContext,
   request: Extract<ChildRunRequest, { kind: "agent" }>,
 ): Promise<{ runId: string; packageId: string }> {
+  const { caller, parent, connectionOverrides, signal } = launch;
   const { orgId } = caller;
   const { spaceId, actor } = parent;
   const held = await runnerPermissions(caller, parent);
@@ -336,7 +329,7 @@ async function launchNamedChild(
     manifestCache,
   });
 
-  const runId = `run_${crypto.randomUUID()}`;
+  const runId = prefixedId("run");
   const parsed = await withInputFiles(runId, async () => {
     const inputSchema = effective.manifest.input?.schema;
     const input = await resolveRunInput(
@@ -353,7 +346,7 @@ async function launchNamedChild(
       agent: effective,
       orgId,
       actor,
-      payerUserId: parent.payerUserId,
+      payerUserId: parent.hosted.payerUserId,
       apiKeyId: parent.apiKeyId ?? undefined,
       input: input.input ?? null,
       files: input.uploadedFiles,
@@ -364,12 +357,7 @@ async function launchNamedChild(
       runSize: settings.runSize,
       overrideVersionLabel,
       spaceId,
-      launchOrigin: { runId: caller.runId, toolCallId: caller.toolCallId },
-      runTree: {
-        parentDeadlineAt: parent.hosted.deadlineAt,
-        parentScope: null,
-        workspace: childWorkspace(parent, request),
-      },
+      runTree: treeLaunch(launch, request, null),
       launchOverrides,
       manifestCache,
     });
@@ -383,9 +371,10 @@ async function launchNamedChild(
 }
 
 async function launchInlineChild(
-  { caller, parent, connectionOverrides, signal }: ChildLaunch,
+  launch: LaunchContext,
   request: Extract<ChildRunRequest, { kind: "inline" }>,
 ): Promise<{ runId: string; packageId: string }> {
+  const { caller, parent, connectionOverrides, signal } = launch;
   const { orgId } = caller;
   const { spaceId, actor } = parent;
   const held = await runnerPermissions(caller, parent);
@@ -441,7 +430,7 @@ async function launchInlineChild(
     normalizeContextFileUris(request.contextFiles),
   );
 
-  const runId = `run_${crypto.randomUUID()}`;
+  const runId = prefixedId("run");
   const { packageId, parsed } = await withInputFiles(runId, async () => {
     const input = await resolveRunInput(
       childInputCaller(caller, parent, held),
@@ -455,7 +444,7 @@ async function launchInlineChild(
       orgId,
       spaceId,
       actor,
-      payerUserId: parent.payerUserId,
+      payerUserId: parent.hosted.payerUserId,
       apiKeyId: parent.apiKeyId ?? undefined,
       generationConfig: parent.generationConfig,
       runSize: parent.runSize,
@@ -463,12 +452,7 @@ async function launchInlineChild(
       preflight: { ...preflight, manifest },
       dependencyOverrides,
       parsed: input,
-      launchOrigin: { runId: caller.runId, toolCallId: caller.toolCallId },
-      runTree: {
-        parentDeadlineAt: parent.hosted.deadlineAt,
-        parentScope,
-        workspace: childWorkspace(parent, request),
-      },
+      runTree: treeLaunch(launch, request, parentScope),
     });
     return { packageId: launched.packageId, parsed: input };
   });
@@ -533,7 +517,7 @@ export async function launchChildRun(
     z.object({ connection_overrides: connectionOverridesSchema.optional() }),
     { connection_overrides: request.connectionOverrides },
   );
-  const launch: ChildLaunch = { caller, parent, connectionOverrides, signal };
+  const launch: LaunchContext = { caller, parent, connectionOverrides, signal };
   return request.kind === "agent"
     ? launchNamedChild(launch, request)
     : launchInlineChild(launch, request);

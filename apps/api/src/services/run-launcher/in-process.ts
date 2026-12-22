@@ -48,6 +48,7 @@ import {
   largeResultFinisher,
   readResourceToolFactory,
 } from "@appstrate/runner-pi/read-resource-tool";
+import { bounded } from "../../lib/bounded.ts";
 import { logger } from "../../lib/logger.ts";
 import { actorFromIds } from "../../lib/actor.ts";
 import { isBlockedEgressUrl } from "../../lib/egress-host-guard.ts";
@@ -153,19 +154,6 @@ const SANDBOX_READ_TOOL = "read";
 /** How long a finished loop waits for the events still queued to its sink. */
 const SINK_DRAIN_BUDGET_MS = 10_000;
 
-/** `pending`, unless `budgetMs` passes first. */
-async function drainWithin(pending: Promise<void>, budgetMs: number): Promise<void> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const expired = new Promise<void>((resolve) => {
-    timer = setTimeout(resolve, budgetMs);
-  });
-  try {
-    await Promise.race([pending, expired]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 /** Resolves `null` once `signal` is aborted (at once when it already is). */
 function abortedSignal(signal: AbortSignal): Promise<null> {
   return new Promise((resolve) => {
@@ -221,6 +209,8 @@ interface InProcessRunInput {
    * the flip wrote nothing (the run was finalised meanwhile): the loop does not start.
    */
   start: () => Promise<boolean>;
+  /** Handed to its children (`HostedRunTreeScope`). */
+  payerUserId: string | null;
   /** Grace added to `plan.timeout` before the safety net aborts the loop. */
   timeoutBootGraceMs?: number;
   /** A child run's (`childDeadline`): its loop ends by then, its time in the queue included. */
@@ -571,6 +561,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     const tools = specTools(specs);
     releaseTreeScope = holdRunTreeScope(runId, {
       deadlineAt: launchedAt + plan.timeout * 1000,
+      payerUserId: input.payerUserId,
       skills: bundleSkills(plan.bundle),
       tools,
       seat,
@@ -634,7 +625,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
                             : {}),
                         });
                     const opening = starting.then(async (session) => {
-                      if (!session.workspace) return session;
+                      if (!workspace || !session.workspace) return session;
                       // The skills and input files, where scripts and the sandbox's tools find
                       // them, before anything of the run reaches the sandbox.
                       try {
@@ -774,7 +765,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       await ordered.flushHeld();
       // Still queued when a cancel lands (the last assistant text, the output step): stored
       // before the run's release, which is what lets the cancel's finalize close the sink.
-      await drainWithin(ordered.drain(), SINK_DRAIN_BUDGET_MS);
+      await bounded(ordered.drain(), SINK_DRAIN_BUDGET_MS);
     } else for (const step of input.launchSteps ?? []) await recordRunStep({ orgId }, runId, step);
     await live?.close().catch((err) => {
       logger.warn("in-process run: closing its live transcript failed", {

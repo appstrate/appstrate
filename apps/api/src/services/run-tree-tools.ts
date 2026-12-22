@@ -9,12 +9,11 @@
  * `ApiError`.
  */
 
-import { and, asc, eq, isNotNull } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { files, runs } from "@appstrate/db/schema";
 import { ACTIVE_RUN_STATUSES } from "@appstrate/db/run-status";
 import {
-  RUN_RESULT_INLINE_MAX_BYTES,
   projectStartRunPayload,
   shapeStartRun,
   truncateStartRunPayload,
@@ -28,7 +27,7 @@ import type { SpaceScope } from "../lib/scope.ts";
 import { getRun } from "./state/runs.ts";
 import { readLastAssistantText } from "./state/transcript.ts";
 import { waitForRunTerminal } from "./run-wait.ts";
-import { hostedRunTreeScope } from "./run-tree.ts";
+import { descendantIds, hostedRunTreeScope } from "./run-tree.ts";
 import { runResultUri } from "./run-loop/bundle-resources.ts";
 import { cancelRun } from "./run-cancel.ts";
 import { recordAudit } from "./audit.ts";
@@ -53,6 +52,10 @@ export async function childRunResult(
   return message === null ? undefined : { message };
 }
 
+function isDescendant(orgId: string, runId: string, ancestorId: string) {
+  return and(eq(runs.id, runId), inArray(runs.id, descendantIds(orgId, ancestorId)));
+}
+
 /**
  * The JSON text of an ended child's whole result, or null when `runId` does not descend from
  * `parentRunId`. Throws, in the words its model reads, for a descendant with none to give it.
@@ -63,19 +66,17 @@ export async function readChildResultText(
   runId: string,
 ): Promise<string | null> {
   const [run] = await db
-    .select({ id: runs.id, status: runs.status, result: runs.result })
+    .select({
+      id: runs.id,
+      originRunId: runs.originRunId,
+      status: runs.status,
+      result: runs.result,
+    })
     .from(runs)
-    .where(
-      and(
-        eq(runs.id, runId),
-        eq(runs.orgId, orgId),
-        eq(runs.originRunId, parentRunId),
-        isNotNull(runs.rootRunId),
-      ),
-    )
+    .where(isDescendant(orgId, runId, parentRunId))
     .limit(1);
-  if (!run) {
-    if (!(await descendsFrom(orgId, runId, parentRunId))) return null;
+  if (!run) return null;
+  if (run.originRunId !== parentRunId) {
     throw new Error(
       `Run '${runId}' was launched by one of your child runs, which receives its result: you ` +
         "read only the results of the runs you launched.",
@@ -113,15 +114,6 @@ async function childRunFiles(orgId: string, runId: string): Promise<StartRunFile
     .orderBy(asc(files.createdAt))
     .limit(CHILD_RUN_FILES_LIMIT);
   return rows.map((row) => ({ ...row, uri: fileUri(row.id) }));
-}
-
-/** `payload` with its `error` cut at the limit its `result` has. */
-function boundError(payload: Record<string, unknown>): Record<string, unknown> {
-  if (typeof payload.error !== "string") return payload;
-  const bytes = new TextEncoder().encode(payload.error);
-  if (bytes.length <= RUN_RESULT_INLINE_MAX_BYTES) return payload;
-  const head = new TextDecoder().decode(bytes.slice(0, RUN_RESULT_INLINE_MAX_BYTES));
-  return { ...payload, error: `${head}… (cut: ${bytes.length} bytes)` };
 }
 
 /** A child as `start_run` returns it, once its row is read. */
@@ -171,7 +163,7 @@ export async function readChildRun(
     childRunFiles(scope.orgId, runId),
   ]);
   const payload = truncateStartRunPayload(
-    boundError(projectStartRunPayload({ ...run, result }, true)),
+    projectStartRunPayload({ ...run, result }, true),
     `call \`read_resource\` with the uri \`${runResultUri(runId)}\` to read it`,
   );
   return {
@@ -247,26 +239,6 @@ export async function startChildRun(
   }
 }
 
-/** Whether `runId` descends from `ancestorId` through runs `start_run` launched. */
-async function descendsFrom(orgId: string, runId: string, ancestorId: string): Promise<boolean> {
-  let current: string | null = runId;
-  const seen = new Set<string>();
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    const [row] = await db
-      .select({ originRunId: runs.originRunId, rootRunId: runs.rootRunId })
-      .from(runs)
-      .where(and(eq(runs.id, current), eq(runs.orgId, orgId)))
-      .limit(1);
-    // Only a tree member's parent is a tree edge: a run another launched through the MCP server
-    // records its origin too, but is no part of the launcher's tree.
-    if (!row?.rootRunId || !row.originRunId) return false;
-    if (row.originRunId === ancestorId) return true;
-    current = row.originRunId;
-  }
-  return false;
-}
-
 /**
  * Cancel a living descendant of the calling run, in its actor's name; any other run is refused.
  * The return tells the caller of the end: a child it launched is not told again.
@@ -276,7 +248,11 @@ export async function cancelDescendantRun(
   runId: string,
 ): Promise<{ id: string; status: "cancelled" }> {
   const { orgId, spaceId, actor } = caller;
-  if (!(await descendsFrom(orgId, runId, caller.runId))) {
+  const [descendant] = await db
+    .select({ id: runs.id })
+    .from(runs)
+    .where(isDescendant(orgId, runId, caller.runId));
+  if (!descendant) {
     throw new ApiError({
       status: 403,
       code: "run_tree_not_descendant",

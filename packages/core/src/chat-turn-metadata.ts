@@ -26,12 +26,8 @@ export const CHAT_FINAL_STEP_SYSTEM_PROMPT =
   "You are on the final step budget for this turn. Do not call tools. Give the user a concise final answer from the evidence already gathered, explicitly mark any remaining checks as untested, and ask them to continue if more tool work is needed.";
 
 /**
- * Wall-clock ceiling for ONE chat turn — the TIME budget, as `CHAT_MAX_STEPS`
- * is the step budget. The one ceiling every child budget derives from, so a
- * child call can never be
- * granted more time than the turn hosting it (the Pi engine used to own this
- * constant privately while `START_RUN_MAX_MS` let a run wait 3× longer than
- * the whole turn).
+ * Wall-clock ceiling for ONE chat turn: the time budget, as `CHAT_MAX_STEPS` is the step budget.
+ * Every child budget derives from it, so no child call outlasts the turn hosting it.
  */
 export const CHAT_TURN_DEADLINE_MS = 10 * 60_000;
 

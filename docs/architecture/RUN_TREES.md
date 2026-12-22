@@ -11,6 +11,9 @@ A run whose loop the platform hosts launches child runs with the `start_run` too
   the root's id, inherited down the tree (`root = parent.root_run_id ?? parent.id`). A tree's root
   carries none, and a run the MCP server launched (an origin, no root) is not a member: it is never
   counted, cancelled with its origin, nor reachable by `cancel_run`.
+- A run's descendants are read by one recursive query over the parent edge, members only
+  (`descendantIds`, `services/run-tree.ts`), served by the partial index
+  `idx_runs_origin_run_started`.
 - Admission happens in `createRun` (`services/state/runs.ts`, `admitRunTreeChild`), in the creating
   transaction, after the organization, package and file locks: the parent row `FOR SHARE` (its
   terminal update waits; a parent no longer `pending`/`running` is `409 run_tree_parent_ended`),
@@ -26,7 +29,9 @@ HTTP: the named child through `resolveRunPreflight` + `prepareAndExecuteRun`, th
 through `runInlinePreflight` + `triggerInlineRun`. The actor, space, payer and API key are the
 parent's; the actor's permissions in the space are re-read (`actorPermissions`): they must hold
 `agents:run`, for an inline child too, since a child holding only what its parent holds grants its
-author nothing. An inline child also runs on the parent's model, generation settings and run size,
+author nothing. The payer is the one the parent's launch door computed, handed down in memory with
+the hosted scope: `runs.payer_user_id` does not serve, being null on a parent the organization's
+model serves. An inline child also runs on the parent's model, generation settings and run size,
 which `start_run` has no argument for.
 
 A parent launched with an API key (`runs.api_key_id`) holds what a request with that key would hold
@@ -54,7 +59,7 @@ parent's actor by the run endpoints' own code (`resolveRunInput`, `input-parser.
 those permissions; a file the parent run itself received or published needs no `files:read`, and a
 file of another space is accepted only when the parent received it.
 
-The parent's hosted scope (deadline, skills, tools per integration, its seat at the run gate, the
+The parent's hosted scope (deadline, payer, skills, tools per integration, its seat at the run gate, the
 watch of its children and the sandbox it offers them) is held in memory by the process hosting its
 loop (`holdRunTreeScope`, registered in `run-launcher/in-process.ts`); a run this process does not
 host cannot launch (`409 run_tree_parent_not_hosted`).
@@ -105,7 +110,8 @@ has one sandbox, the root's, and under a `separate` child the shared ones use th
   `/internal/integration-calls` with it, so the ingestion route judges the child as it judges any
   run. At its end only its own records are waited for. See `SIDECAR.md`, **Calling run**.
 - **Files.** What the platform places for a sharer (skills, input files, large results) goes under
-  `.runs/<runId>/`, in the usual layout; its prompt states those paths. Who publishes `outputs/`:
+  `.runs/<runId>/`, in the usual layout; its prompt states those paths. A sharer whose own
+  integrations give it no workspace gets nothing placed. Who publishes `outputs/`:
   `FILES.md`, "`workspace/outputs/` sweep".
 - **Size.** The child runs on the owner's machine: its plan takes the owner's resources and records
   the owner's `run_size`. A child with no local integration records its own.

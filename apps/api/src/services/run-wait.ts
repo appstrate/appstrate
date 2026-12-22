@@ -25,12 +25,14 @@
  *     listener is not initialized or a NOTIFY is lost; each poll borrows a
  *     pooled connection for one query — the wait never pins a connection.
  *
- * The wait is capped at {@link MAX_WAIT_SECONDS} (55 s), deliberately below
+ * The `wait` parameter is capped at {@link MAX_WAIT_SECONDS} (55 s), deliberately below
  * the 60 s idle/read timeouts that ship as defaults in common reverse
  * proxies (nginx `proxy_read_timeout`, AWS ALB idle timeout, Cloudflare's
  * 100 s, …) so the long poll always completes with a real response instead
  * of a proxy-generated 504. A response carrying a non-terminal status just
- * means "poll again".
+ * means "poll again". {@link waitForRunTerminal} itself caps nothing: a caller
+ * holding no HTTP connection (a run waiting for its child) bounds it by its own
+ * deadline.
  */
 
 import { z } from "zod";
@@ -212,7 +214,7 @@ async function isRunTerminal(scope: SpaceScope, runId: string): Promise<boolean>
 export async function waitForRunTerminal(opts: {
   runId: string;
   scope: SpaceScope;
-  /** Wait budget in milliseconds (already capped by {@link parseWaitQuery}). */
+  /** Wait budget in milliseconds, as the caller bounds it. */
   timeoutMs: number;
   /**
    * Auth identity holding this wait (userId / `apikey:<id>` — same keying

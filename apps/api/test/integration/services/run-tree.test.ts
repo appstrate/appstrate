@@ -18,6 +18,7 @@ import {
   files,
   packages,
   runs,
+  spacePackages,
   storageDeletionJobs,
 } from "@appstrate/db/schema";
 import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
@@ -33,17 +34,23 @@ import {
   seedAgent,
   seedApiKey,
   seedEndUser,
+  seedOrgModelProviderKey,
   seedPublishedVersion,
   seedRun,
   seedSpace,
 } from "../../helpers/seed.ts";
+import { useFakeSandboxBackend } from "../../helpers/fake-sandbox.ts";
 import {
+  createOrgModel,
   inlineAgentManifest,
+  seedConnectionTestIntegration,
   seedDefaultOrgModel,
+  seedIntegrationConnection,
   waitForRunPipelineSettled,
 } from "../../helpers/run-connection-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { createFileFromStream } from "../../../src/services/files.ts";
+import { getModelProvider } from "../../../src/services/model-providers/registry.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import {
   cancelOrphanedTreeRuns,
@@ -151,6 +158,7 @@ describe("run trees", () => {
     releases.push(
       holdRunTreeScope(parent.id, {
         deadlineAt: Date.now() + 600_000,
+        payerUserId: null,
         skills: new Set(),
         tools: new Map(),
         seat,
@@ -240,6 +248,39 @@ describe("run trees", () => {
       const parent = await hostedParent();
       const { runId } = await launch(parent.id, inline());
       expect(await rowOf(runId)).toMatchObject({ originRunId: parent.id, rootRunId: parent.id });
+    });
+
+    it("a child, named or inline, is paid by who pays its parent's launch, whatever model the parent runs on", async () => {
+      const key = await seedOrgModelProviderKey({
+        orgId: ctx.orgId,
+        providerId: "anthropic",
+        ownerUserId: ctx.user.id,
+      });
+      const modelId = await createOrgModel(
+        ctx.orgId,
+        "Member model",
+        getModelProvider("anthropic")!.featuredModels[0]!,
+        ctx.user.id,
+        key.configId!,
+      );
+      await db.update(spacePackages).set({ modelId }).where(eq(spacePackages.packageId, agentId));
+      const named = { kind: "agent" as const, packageId: agentId };
+
+      // On the organization's model, the parent's row records no payer.
+      const onOrgModel = await hostedParent({}, { payerUserId: ctx.user.id });
+      expect(onOrgModel.payerUserId).toBeNull();
+      const { runId } = await launch(onOrgModel.id, named);
+      expect(await rowOf(runId)).toMatchObject({ payerUserId: ctx.user.id, modelId });
+
+      const onMemberModel = await hostedParent({ modelId }, { payerUserId: ctx.user.id });
+      const { runId: inlineId } = await launch(onMemberModel.id, inline());
+      expect(await rowOf(inlineId)).toMatchObject({ payerUserId: ctx.user.id, modelId });
+
+      // A launch nobody pays for (a schedule, an API key) gives its children no payer either.
+      const unpaid = await hostedParent({ modelId });
+      for (const request of [named, inline()]) {
+        expect(await refusalCode(launch(unpaid.id, request))).toBe("model_credential_required");
+      }
     });
 
     it("joins the root's tree from a child launching in turn (depth > 1)", async () => {
@@ -526,6 +567,42 @@ describe("run trees", () => {
         "run_tree_version_mismatch",
       );
     });
+
+    it("refuses a connection its parent is not bound to, and binds the parent's when none is named", async () => {
+      const NOTES = "@acme/notes";
+      await seedConnectionTestIntegration(ctx, NOTES);
+      const mine = await seedIntegrationConnection(ctx, NOTES);
+      const other = await seedIntegrationConnection(ctx, NOTES);
+      const parent = await hostedParent(
+        {
+          resolvedIntegrationVersions: { [NOTES]: { version: "1.0.0", source: "version" } },
+          resolvedConnections: {
+            [NOTES]: [
+              { connectionId: mine, source: "run_override", label: "Mine", accountId: "a" },
+            ],
+          },
+        },
+        { tools: new Map([[NOTES, new Set(["search"])]]) },
+      );
+      const child = {
+        ...inline(inlineAgentManifest([NOTES])),
+        workspace: "separate" as const,
+      };
+      const sandbox = useFakeSandboxBackend({ tools: { [NOTES]: [{ name: "search" }] } });
+      try {
+        const foreign = { ...child, connectionOverrides: { [NOTES]: [other] } };
+        expect(await refusalCode(launch(parent.id, foreign))).toBe("run_tree_connection_not_held");
+        expect(await childrenOf(parent.id)).toEqual([]);
+
+        const { runId } = await launch(parent.id, child);
+        const bound = (await rowOf(runId)).resolvedConnections?.[NOTES];
+        expect(bound?.map((connection) => connection.connectionId)).toEqual([mine]);
+        await endRun(parent.id);
+        await waitForRunPipelineSettled();
+      } finally {
+        sandbox.close();
+      }
+    });
   });
 
   describe("the cap", () => {
@@ -602,7 +679,10 @@ describe("run trees", () => {
         .set({ status: "failed", sinkClosedAt: new Date() })
         .where(eq(runs.id, root.id));
 
-      expect(await cancelOrphanedTreeRuns(await listOrphanedTreeRuns(db, 10))).toBe(1);
+      const orphans = await listOrphanedTreeRuns(db, 10);
+      expect(orphans.map(({ id }) => id)).toEqual([child.id]);
+      await cancelOrphanedTreeRuns(orphans);
+      expect((await rowOf(child.id)).status).toBe("cancelled");
       await waitUntil("the orphaned subtree to be cancelled", async () => {
         const rows = await db
           .select({ status: runs.status })

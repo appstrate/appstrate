@@ -149,8 +149,11 @@ door computes it once per request and passes it down.
 - an API key, a third-party OAuth token, an end user or an OIDC end-user token: nobody;
 - a schedule: nobody, whoever wrote it or is its actor, so it is served by an
   organization connection or refused;
-- a run: the payer its launch door computed, recorded as `runs.payer_user_id` at
-  launch. It is the one fact every later door compares against: a run's personal
+- a child run (`start_run`): the payer its parent was launched with, whatever model
+  the parent runs on (`HostedRunTreeScope.payerUserId`);
+- a run's own model calls: `runs.payer_user_id`, the payer its launch door computed,
+  recorded at launch only when that member's own connection serves the run and NULL
+  otherwise. It is the one fact every later door compares against: a run's personal
   connection requires its owner to match it, on the LLM proxy and on the run's
   OAuth token door alike. An organization connection has no owner to match: the OAuth door
   serves an organization subscription to any run of the organization pinned to it

@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { eq, isNotNull } from "drizzle-orm";
 import { _resetCacheForTesting as resetEnvCache } from "@appstrate/env";
-import { runs } from "@appstrate/db/schema";
+import { runs, spacePackages } from "@appstrate/db/schema";
 import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
 import {
   inProcessRunTransport,
@@ -17,12 +17,18 @@ import {
 import { setDefaultModel } from "../../../src/services/org-models.ts";
 import { runGateStats } from "../../../src/services/run-loop/run-gate.ts";
 import { childRunResult } from "../../../src/services/run-tree-tools.ts";
+import { activatePackage } from "../../../src/services/space-packages.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { waitForRunPipelineSettled } from "../../helpers/run-connection-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
-import { seedOrgModel, seedOrgModelProviderKey } from "../../helpers/seed.ts";
+import {
+  seedAgent,
+  seedOrgModel,
+  seedOrgModelProviderKey,
+  seedPublishedVersion,
+} from "../../helpers/seed.ts";
 import { runTranscript } from "../../helpers/transcript.ts";
 import { holdTimers } from "../../../../../packages/runner-pi/test/helpers.ts";
 
@@ -334,5 +340,50 @@ describe("a run tree, both loops in this process", () => {
     expect(child.error).toContain("timed out before it started");
     expect(childCalls).toBe(0);
     expect(parent).toMatchObject({ status: "success", error: null });
+  });
+
+  it("a named child runs on its member's own model, its parent on the organization's", async () => {
+    const key = await seedOrgModelProviderKey({
+      orgId: ctx.orgId,
+      apiShape: "openai-completions",
+      baseUrl: "https://api.anthropic.test/member",
+      providerId: "openai-compatible",
+      ownerUserId: ctx.user.id,
+    });
+    const model = await seedOrgModel({
+      orgId: ctx.orgId,
+      configId: key.configId!,
+      label: "Member's own",
+      modelId: "own",
+      enabled: true,
+    });
+    const child = `@${ctx.org.slug}/counter`;
+    await seedAgent({
+      id: child,
+      orgId: ctx.orgId,
+      homeSpaceId: ctx.defaultSpaceId,
+      createdBy: ctx.user.id,
+      draftContent: CHILD_PROMPT,
+    });
+    await seedPublishedVersion(child, "1.0.0", { content: CHILD_PROMPT });
+    await activatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, child);
+    await db
+      .update(spacePackages)
+      .set({ modelId: model.id })
+      .where(eq(spacePackages.packageId, child));
+    serve({
+      parent: async ({ turn }) =>
+        turn === 1
+          ? { startRun: { kind: "agent", scope: `@${ctx.org.slug}`, name: "counter" } }
+          : { text: "Done." },
+      child: async () => ({ text: CHILD_ANSWER }),
+    });
+    const parentId = await launchParent(LONG_SECONDS);
+    expect(await ended(parentId)).toMatchObject({ status: "success", payerUserId: null });
+    expect(await childOf(parentId)).toMatchObject({
+      status: "success",
+      modelId: model.id,
+      payerUserId: ctx.user.id,
+    });
   });
 });

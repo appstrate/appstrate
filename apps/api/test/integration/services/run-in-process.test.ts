@@ -360,6 +360,7 @@ function launch(
     agent: { id: AGENT, type: "agent", manifest: AGENT_MANIFEST } as unknown as LoadedPackage,
     context,
     plan,
+    payerUserId: null,
     inProcess: { resolveOAuthToken: async () => LONG_LIVED(), ...deps },
     ...rest,
   });
@@ -668,6 +669,7 @@ describe("a cancel landing between the status read and the flip", () => {
       plan: buildPlan(),
       signal: signal.signal,
       start: () => start(signal),
+      payerUserId: null,
       deps: {
         createRunner: (options) => {
           built++;
@@ -872,7 +874,7 @@ describe("a user's cancel of a hosted run", () => {
       await done;
       expect((await statusOf(runId))?.status).toBe("cancelled");
       expect(warn.mock.calls.map(([message]) => message)).not.toContain(
-        "run cancel: workload stop unacknowledged, force-finalizing",
+        "run stop: workload stop unacknowledged, force-finalizing",
       );
       expectReleased(runId);
     } finally {

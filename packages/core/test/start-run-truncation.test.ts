@@ -112,6 +112,22 @@ describe("truncateStartRunPayload", () => {
     expect(truncateStartRunPayload(payload)).toBe(payload);
   });
 
+  it("cuts an oversized error at the same limit, whatever the result", () => {
+    const error = "é".repeat(RUN_RESULT_INLINE_MAX_BYTES);
+    const failed = { ...base, status: "failed", error };
+    const head = "é".repeat(RUN_RESULT_INLINE_MAX_BYTES / 2);
+    const cut = `${head}… (cut: ${RUN_RESULT_INLINE_MAX_BYTES * 2} bytes)`;
+    expect(truncateStartRunPayload(failed)).toEqual({ ...failed, error: cut });
+
+    const result = resultOfExactlyBytes(RUN_RESULT_INLINE_MAX_BYTES + 1);
+    const both = truncateStartRunPayload({ ...failed, result });
+    expect(both.error).toBe(cut);
+    expect(both.truncated).toBe(true);
+
+    const small = { ...failed, error: "boom" };
+    expect(truncateStartRunPayload(small)).toBe(small);
+  });
+
   it("leaves a resultless payload alone", () => {
     const payload = { ...base };
     expect(truncateStartRunPayload(payload)).toBe(payload);

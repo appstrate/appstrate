@@ -9,7 +9,7 @@
  * hold, a child's deadline, and the cancel of the children a run leaves when it ends.
  */
 
-import { and, eq, inArray, isNotNull, notInArray } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, notInArray, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { runs } from "@appstrate/db/schema";
@@ -23,6 +23,7 @@ import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { TOOLS_WILDCARD } from "@appstrate/core/dependencies";
 import { isPlainObject } from "@appstrate/core/safe-json";
+import type { LaunchOrigin } from "@appstrate/core/module";
 import type { Bundle } from "@appstrate/afps-runtime/bundle";
 import { ApiError, conflict } from "../lib/errors.ts";
 import { logger } from "../lib/logger.ts";
@@ -40,6 +41,8 @@ type ToolHoldings = ReadonlyMap<string, ReadonlySet<string> | "*">;
 export interface HostedRunTreeScope {
   /** Epoch milliseconds at which the run's own loop times out. */
   deadlineAt: number;
+  /** Its launch's payer, its children's too; the row names one only when their connection serves. */
+  payerUserId: string | null;
   skills: ReadonlySet<string>;
   tools: ToolHoldings;
   /** Its seat at the run gate, given back while a `start_run` call waits. */
@@ -119,6 +122,8 @@ export interface RunTreeScope {
 }
 
 export interface RunTreeLaunch {
+  /** The parent, and the `start_run` call. */
+  origin: Extract<LaunchOrigin, { runId: string }>;
   parentDeadlineAt: number;
   /** What an inline child is judged against; null for a named agent, which has its own scope. */
   parentScope: RunTreeScope | null;
@@ -339,6 +344,22 @@ export function secondsLeft(
   return Math.min(timeoutSeconds, Math.max(0, Math.floor((deadlineAt - now) / 1000)));
 }
 
+/**
+ * The ids of `runId`'s descendants, as a subquery. Tree edges only: a run launched through the MCP
+ * server records its origin too, without joining its tree.
+ */
+export function descendantIds(orgId: string, runId: string): SQL {
+  return sql`(
+    WITH RECURSIVE tree AS (
+      SELECT id FROM ${runs}
+      WHERE org_id = ${orgId} AND origin_run_id = ${runId} AND root_run_id IS NOT NULL
+      UNION
+      SELECT child.id FROM ${runs} child JOIN tree ON child.origin_run_id = tree.id
+      WHERE child.org_id = ${orgId} AND child.root_run_id IS NOT NULL
+    ) SELECT id FROM tree
+  )`;
+}
+
 interface OrphanedRun {
   id: string;
   parentRunId: string;
@@ -395,9 +416,9 @@ export async function listOrphanedTreeRuns(
     .limit(limit);
 }
 
-/** Returns how many it cancelled; the deadline of one that could not be still ends it. */
-export async function cancelOrphanedTreeRuns(orphans: readonly OrphanedRun[]): Promise<number> {
-  const outcomes = await Promise.all(
+/** The deadline of one that could not be cancelled still ends it. */
+export async function cancelOrphanedTreeRuns(orphans: readonly OrphanedRun[]): Promise<void> {
+  await Promise.all(
     orphans.map(({ id, parentRunId, parentStatus }) =>
       cancelRun(id, `Cancelled: its parent run ${parentRunId} ended (${parentStatus})`).catch(
         (err) => {
@@ -406,10 +427,8 @@ export async function cancelOrphanedTreeRuns(orphans: readonly OrphanedRun[]): P
             parentRunId,
             error: getErrorMessage(err),
           });
-          return false;
         },
       ),
     ),
   );
-  return outcomes.filter(Boolean).length;
 }
