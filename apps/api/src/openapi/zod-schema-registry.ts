@@ -81,6 +81,7 @@ import {
   packageHomeSpaceSchema,
   sharePackageSchema,
   createVersionBodySchema,
+  servedSkillArchiveSchema,
 } from "../routes/packages.ts";
 
 // --- Space schemas (routes/spaces.ts) ---
@@ -567,6 +568,12 @@ const coreSchemas: OpenApiSchemaEntry[] = [
     path: "/api/packages/skills/{scope}/{name}/versions",
     jsonSchema: toJsonSchema(createVersionBodySchema),
     description: "Publish a version from the skills draft",
+  },
+  {
+    method: "POST",
+    path: "/api/packages/skills/served/archive",
+    jsonSchema: toJsonSchema(servedSkillArchiveSchema),
+    description: "Download the files of several served skills",
   },
 
   // ─── Package Import & Fork ──────────────────────────────────────────────

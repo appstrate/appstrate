@@ -3,7 +3,7 @@
 /**
  * `lib/skills-sync/plan.ts` — catalogue reading (`GET /api/packages/skills/served`),
  * pinning by served digests, slug assignment and the verified download
- * (`GET /api/packages/skills/served/archive`).
+ * (`POST /api/packages/skills/served/archive`).
  *
  * `globalThis.fetch` is stubbed with the shared skill server
  * (`helpers/skills-server.ts`) rather than injected: the CLI's whole auth
@@ -12,9 +12,14 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
-import { SKILL_MAX_FILES, SKILL_MAX_TOTAL_BYTES } from "@appstrate/core/skill-uri";
+import {
+  SKILL_ARCHIVE_MAX_SKILLS,
+  SKILL_MAX_FILES,
+  SKILL_MAX_TOTAL_BYTES,
+} from "@appstrate/core/skill-uri";
 import { zipArtifact } from "@appstrate/core/zip";
 import {
+  archiveBatches,
   assignSlugs,
   fetchSkillFiles,
   listSyncableSkills,
@@ -27,7 +32,7 @@ import {
   useTempConfigHome,
   type FakeKeyringInstall,
 } from "./helpers/auth-fixture.ts";
-import { createSkillServer, skillMd } from "./helpers/skills-server.ts";
+import { ARCHIVE_PATH, createSkillServer, skillMd } from "./helpers/skills-server.ts";
 
 const configHome = useTempConfigHome("appstrate-cli-skills-plan-");
 let keyring: FakeKeyringInstall;
@@ -339,6 +344,15 @@ describe("assignSlugs — an installed name stays with its package", () => {
   });
 });
 
+/** The files of `skill`, downloaded alone; throws what made them unreadable. */
+async function fetchOne(skill: ResolvedSkill): Promise<Record<string, Uint8Array>> {
+  const [download] = await fetchSkillFiles("default", [skill]);
+  if ("error" in download!) throw download.error;
+  return download!.files;
+}
+
+const DIR = "acme/pdf/pdf/";
+
 describe("fetchSkillFiles", () => {
   it("returns every served file, by path inside the skill directory", async () => {
     createSkillServer([
@@ -350,11 +364,11 @@ describe("fetchSkillFiles", () => {
       },
     ]).install();
 
-    const files = await fetchSkillFiles("default", resolveSkill(await onlyEntry("published")));
+    const files = await fetchOne(resolveSkill(await onlyEntry("published")));
     expect(Object.keys(files).sort()).toEqual(["SKILL.md", "reference/notes.md"]);
     expect(new TextDecoder().decode(files["reference/notes.md"]!)).toBe("notes");
 
-    const draft = await fetchSkillFiles("default", resolveSkill(await onlyEntry("draft")));
+    const draft = await fetchOne(resolveSkill(await onlyEntry("draft")));
     expect(new TextDecoder().decode(draft["reference/notes.md"]!)).toBe("draft notes");
   });
 
@@ -366,12 +380,11 @@ describe("fetchSkillFiles", () => {
     const served = globalThis.fetch;
     let archiveReads = 0;
     globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-      if (new URL(String(input)).pathname === "/api/packages/skills/served/archive")
-        archiveReads += 1;
+      if (new URL(String(input)).pathname === ARCHIVE_PATH) archiveReads += 1;
       return served(input, init);
     }) as unknown as typeof fetch;
 
-    const files = await fetchSkillFiles("default", resolveSkill(await onlyEntry("published")));
+    const files = await fetchOne(resolveSkill(await onlyEntry("published")));
     expect(Object.keys(files)).toHaveLength(61);
     expect(new TextDecoder().decode(files["refs/59.md"]!)).toBe("file 59");
     expect(archiveReads).toBe(1);
@@ -383,10 +396,14 @@ describe("fetchSkillFiles", () => {
     ]).install();
     const skill = resolveSkill(await onlyEntry("published"));
     const served = globalThis.fetch;
-    const original = await fetchSkillFiles("default", skill);
+    const { "SKILL.md": skillBytes, "notes.md": notes } = (await fetchOne(skill)) as {
+      "SKILL.md": Uint8Array;
+      "notes.md": Uint8Array;
+    };
+    const original = { [`${DIR}SKILL.md`]: skillBytes, [`${DIR}notes.md`]: notes };
     const serveArchive = (files: Record<string, Uint8Array>) => {
       globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
-        new URL(String(input)).pathname === "/api/packages/skills/served/archive"
+        new URL(String(input)).pathname === ARCHIVE_PATH
           ? new Response(new Uint8Array(zipArtifact(files)), {
               headers: { "Content-Type": "application/zip" },
             })
@@ -394,16 +411,14 @@ describe("fetchSkillFiles", () => {
     };
     const encode = (text: string) => new TextEncoder().encode(text);
     const hostiles: Record<string, Uint8Array>[] = [
-      { ...original, "extra.md": encode("x") },
-      { "SKILL.md": original["SKILL.md"]!, "../notes.md": original["notes.md"]! },
-      { ...original, "notes.md": encode("notes, longer than listed") },
-      { ...original, "notes.md": encode("n") },
+      { ...original, [`${DIR}extra.md`]: encode("x") },
+      { [`${DIR}SKILL.md`]: skillBytes, "acme/pdf/notes.md": notes },
+      { ...original, [`${DIR}notes.md`]: encode("notes, longer than listed") },
+      { ...original, [`${DIR}notes.md`]: encode("n") },
     ];
     for (const hostile of hostiles) {
       serveArchive(hostile);
-      await expect(fetchSkillFiles("default", skill)).rejects.toThrow(
-        /does not match its served digests/,
-      );
+      await expect(fetchOne(skill)).rejects.toThrow(/does not match its served digests/);
     }
   });
 
@@ -413,19 +428,17 @@ describe("fetchSkillFiles", () => {
     ]).install();
 
     const skill = resolveSkill(await onlyEntry("published"));
-    await expect(fetchSkillFiles("default", skill)).rejects.toThrow(
-      /does not match its served digest/,
-    );
+    await expect(fetchOne(skill)).rejects.toThrow(/does not match its served digest/);
   });
 
   it("refuses a SKILL.md whose frontmatter differs from its entry's", async () => {
     createSkillServer([{ id: "@acme/pdf", skillMd: skillMd("pdf"), version: "1.0.0" }]).install();
 
     const skill = resolveSkill(await onlyEntry("published"));
-    expect(Object.keys(await fetchSkillFiles("default", skill))).toContain("SKILL.md");
+    expect(Object.keys(await fetchOne(skill))).toContain("SKILL.md");
     const altered = { ...skill.entry.frontmatter, description: "Something else." };
     await expect(
-      fetchSkillFiles("default", { ...skill, entry: { ...skill.entry, frontmatter: altered } }),
+      fetchOne({ ...skill, entry: { ...skill.entry, frontmatter: altered } }),
     ).rejects.toThrow(/does not match the frontmatter of its entry/);
   });
 
@@ -435,7 +448,100 @@ describe("fetchSkillFiles", () => {
     createSkillServer([{ id: "@acme/pdf", skillMd: md }]).install();
 
     const skill = resolveSkill(await onlyEntry("published"));
-    expect(Object.keys(await fetchSkillFiles("default", skill))).toContain("SKILL.md");
+    expect(Object.keys(await fetchOne(skill))).toContain("SKILL.md");
+  });
+});
+
+describe("fetchSkillFiles — a batch of skills", () => {
+  const listed = async () =>
+    (await listSyncableSkills("default", "spc_1", "published")).map(resolveSkill);
+
+  it("fails a skill whose files are altered or no longer readable, and returns the others", async () => {
+    createSkillServer([
+      { id: "@acme/broken", skillMd: skillMd("broken"), corruptDownload: true },
+      { id: "@acme/gone", skillMd: skillMd("gone") },
+      { id: "@acme/pdf", skillMd: skillMd("pdf"), extraFiles: { "notes.md": "notes" } },
+    ]).install();
+    const skills = await listed();
+    createSkillServer([
+      { id: "@acme/broken", skillMd: skillMd("broken"), corruptDownload: true },
+      { id: "@acme/pdf", skillMd: skillMd("pdf"), extraFiles: { "notes.md": "notes" } },
+    ]).install();
+
+    const [broken, gone, pdf] = await fetchSkillFiles("default", skills);
+
+    expect(String((broken as { error: Error }).error)).toContain(
+      "does not match its served digests",
+    );
+    expect(String((gone as { error: Error }).error)).toContain("no skill is readable there");
+    expect(Object.keys((pdf as { files: object }).files).sort()).toEqual(["SKILL.md", "notes.md"]);
+  });
+
+  /** Answer the first `times` archive requests 429, with this `Retry-After`. */
+  function rateLimit(times: number, retryAfter: string): () => number {
+    const serve = globalThis.fetch;
+    let requests = 0;
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (new URL(String(input)).pathname !== ARCHIVE_PATH) return serve(input, init);
+      requests += 1;
+      return requests > times
+        ? serve(input, init)
+        : Response.json(
+            { code: "rate_limited", detail: "Too many requests." },
+            { status: 429, headers: { "Retry-After": retryAfter } },
+          );
+    }) as unknown as typeof fetch;
+    return () => requests;
+  }
+
+  it("waits out a 429 once, then reads the batch", async () => {
+    createSkillServer([{ id: "@acme/pdf", skillMd: skillMd("pdf") }]).install();
+    const skills = await listed();
+    const requests = rateLimit(1, "0.05");
+    const started = performance.now();
+
+    const [pdf] = await fetchSkillFiles("default", skills);
+
+    expect(pdf).toHaveProperty("files");
+    expect(requests()).toBe(2);
+    expect(performance.now() - started).toBeGreaterThanOrEqual(45);
+  });
+
+  it.each([
+    ["a second 429", 2, "0.01", 2],
+    ["a Retry-After longer than the window", 1, "3600", 1],
+  ] as const)("gives up on %s", async (_, times, retryAfter, sent) => {
+    createSkillServer([{ id: "@acme/pdf", skillMd: skillMd("pdf") }]).install();
+    const skills = await listed();
+    const requests = rateLimit(times, retryAfter);
+
+    await expect(fetchSkillFiles("default", skills)).rejects.toThrow(/Too many requests/);
+    expect(requests()).toBe(sent);
+  });
+});
+
+describe("archiveBatches", () => {
+  const skill = (spaceId: string, bytes = 1) =>
+    ({ spaceId, entry: { resources: [{ size: bytes }] } }) as unknown as ResolvedSkill;
+  const sizes = (skills: ResolvedSkill[]) => archiveBatches(skills).map((batch) => batch.length);
+
+  it("holds every skill once, within the count a request may name", () => {
+    const skills = Array.from({ length: 2 * SKILL_ARCHIVE_MAX_SKILLS + 1 }, () => skill("spc_1"));
+    expect(archiveBatches(skills).flat()).toEqual(skills);
+    expect(sizes(skills)).toEqual([SKILL_ARCHIVE_MAX_SKILLS, SKILL_ARCHIVE_MAX_SKILLS, 1]);
+    expect(archiveBatches([])).toEqual([]);
+  });
+
+  it("never mixes spaces", () => {
+    expect(sizes([skill("spc_1"), skill("spc_2"), skill("spc_1")])).toEqual([2, 1]);
+  });
+
+  it("stays within the bytes an archive may hold, a skill at the limit alone", () => {
+    const half = SKILL_MAX_TOTAL_BYTES / 2;
+    expect(sizes([skill("s", half), skill("s", half), skill("s", 1)])).toEqual([2, 1]);
+    expect(sizes([skill("s", 1), skill("s", SKILL_MAX_TOTAL_BYTES), skill("s", 1)])).toEqual([
+      1, 1, 1,
+    ]);
   });
 });
 

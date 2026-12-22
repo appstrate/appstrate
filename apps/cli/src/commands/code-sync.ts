@@ -29,6 +29,7 @@ import { SKILL_ENTRY } from "../lib/skills-sync/materialize.ts";
 import { withSyncLock } from "../lib/skills-sync/lock.ts";
 import { renderNotice, type NoticeKind } from "../lib/skills-sync/notice.ts";
 import {
+  archiveBatches,
   assignSlugs,
   diffTarget,
   fetchSkillFiles,
@@ -37,6 +38,7 @@ import {
   ownedLedger,
   resolveSkill,
   skillPackageId,
+  SkillRouteMissingError,
   type Catalogue,
   type EntriesBySlug,
   type PlannedSkill,
@@ -474,36 +476,40 @@ async function fetchTrees(
   report: Report,
 ): Promise<Map<string, SkillTree>> {
   const trees = new Map<string, SkillTree>();
-  const results = await mapWithConcurrency(slugs, MAX_CONCURRENCY, async (slug) => {
-    const entry = bySlug.get(slug)!;
+  const batches = archiveBatches(slugs.map((slug) => bySlug.get(slug)!));
+  const downloads = await mapWithConcurrency(batches, MAX_CONCURRENCY, async (batch) => {
     try {
-      const files = await fetchSkillFiles(profileName, entry);
-      // The host names skills on disk: a renamed skill points its `name` at its
-      // directory, every other byte as served.
-      if (slug !== entry.frontmatterName) {
-        files[SKILL_ENTRY] = new TextEncoder().encode(
-          normalizeSkillMd(new TextDecoder().decode(files[SKILL_ENTRY]), slug),
-        );
-      }
-      return { entry, tree: { slug, files } };
-    } catch (err) {
-      return { entry, error: err };
+      const read = await fetchSkillFiles(profileName, batch);
+      return batch.map((entry, i) => ({ entry, download: read[i]! }));
+    } catch (error) {
+      return batch.map((entry) => ({ entry, download: { error } }));
     }
   });
   const decoder = new TextDecoder();
-  for (const result of results) {
-    if ("error" in result) {
-      if (fixOf(result.error)) throw result.error;
-      report.skill(`Failed ${result.entry.packageId}: ${formatError(result.error)}`);
+  for (const { entry, download } of downloads.flat()) {
+    if ("error" in download) {
+      if (fixOf(download.error) || download.error instanceof SkillRouteMissingError) {
+        throw download.error;
+      }
+      report.skill(`Failed ${entry.packageId}: ${formatError(download.error)}`);
       continue;
     }
-    trees.set(result.tree.slug, result.tree);
+    const { slug } = entry;
+    const { files } = download;
+    // The host names skills on disk: a renamed skill points its `name` at its
+    // directory, every other byte as served.
+    if (slug !== entry.frontmatterName) {
+      files[SKILL_ENTRY] = new TextEncoder().encode(
+        normalizeSkillMd(decoder.decode(files[SKILL_ENTRY]), slug),
+      );
+    }
+    trees.set(slug, { slug, files });
     // Legacy artifacts predate the platform's frontmatter gate. The sync copies
     // them as authored; saying so is how the author learns why tools skip them.
-    const violation = checkSkillMarkdown(decoder.decode(result.tree.files[SKILL_ENTRY]!));
+    const violation = checkSkillMarkdown(decoder.decode(files[SKILL_ENTRY]!));
     if (violation) {
       report.note(
-        `Note: ${result.entry.packageId} does not pass the skill frontmatter rule (${violation.message}); Claude Code and Codex may not load it — republish it from Appstrate.`,
+        `Note: ${entry.packageId} does not pass the skill frontmatter rule (${violation.message}); Claude Code and Codex may not load it — republish it from Appstrate.`,
       );
     }
   }

@@ -15,6 +15,7 @@ import {
   SKILL_DEFINITION_META_KEY,
   SKILL_LOCK_VERSION_META_KEY,
   SKILL_MAX_FILES,
+  SKILL_MAX_TOTAL_BYTES,
   type SkillEntry,
 } from "@appstrate/core/skill-uri";
 import { normalizeSkillMd, parseSkillFrontmatter } from "@appstrate/afps-shared/companion-files";
@@ -423,6 +424,34 @@ describe("skills/list, skills/get and resources/read", () => {
       expect(await s.file(uri)).not.toBeNull();
       expect(await s.skillFiles(uri)).not.toBeNull();
     }
+  });
+
+  it("refuses an archive of skills over the byte limit together, each of which fits alone", async () => {
+    const reads: string[] = [];
+    const s = server({
+      readSkill: async (_spaceId, packageId, definition) => {
+        reads.push(packageId);
+        return snapshot(packageId, definition, {
+          "SKILL.md": files["SKILL.md"]!,
+          "data.bin": new Uint8Array(SKILL_MAX_TOTAL_BYTES * 0.6),
+        });
+      },
+    });
+    const uris = ["one", "two", "three"].map(
+      (name) => `skill://${SPACE}/acme/${name}/tone/SKILL.md`,
+    );
+    expect(Object.keys(await s.archiveFiles([uris[0]!])).sort()).toEqual([
+      "acme/one/tone/SKILL.md",
+      "acme/one/tone/data.bin",
+    ]);
+    reads.length = 0;
+    const err = await s.archiveFiles(uris).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(err).toMatchObject({ status: 413, code: "payload_too_large" });
+    // Reading stops at the skill that crosses the limit.
+    expect(reads).toEqual(["@acme/one", "@acme/two"]);
   });
 
   it("falls through a space whose copy is unknown or a changed injected draft", async () => {
