@@ -9,7 +9,7 @@ import type { ConnectionPicker, PickerProblem } from "./use-connection-picker";
 export function problemText(
   t: TFunction,
   problem: PickerProblem,
-  picker: Pick<ConnectionPicker, "missingScopeLabels">,
+  picker: Pick<ConnectionPicker, "missingScopeLabels" | "extraScopeLabels">,
 ): string {
   switch (problem.kind) {
     case "unavailable":
@@ -36,6 +36,11 @@ export function problemText(
         name: problem.conn.label,
         scopes: picker.missingScopeLabels(problem.conn).join(", "),
       });
+    case "excessScopes":
+      return t("detail.integrationMemberPicker.excessScopesLine", {
+        name: problem.conn.label,
+        scopes: picker.extraScopeLabels(problem.conn).join(", "),
+      });
   }
 }
 
@@ -47,6 +52,7 @@ export function problemTestId(prefix: string, integrationId: string, problem: Pi
     tooLarge: "too-large",
     dead: "dead",
     underScoped: "scope",
+    excessScopes: "excess",
   }[problem.kind];
   const key = "conn" in problem ? problem.conn.id : integrationId;
   return `${prefix}-${kind}-warning-${key}`;

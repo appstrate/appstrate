@@ -7,7 +7,11 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Label } from "@appstrate/ui/components/label";
 import { CheckboxField } from "@/components/app-ui/checkbox-field";
-import { useIntegrationConnections } from "../hooks/use-integrations";
+import {
+  refusesBroaderConnections,
+  useIntegrationConnections,
+  useIntegrationDetail,
+} from "../hooks/use-integrations";
 import { useIntegrationName } from "../hooks/use-integration-name";
 import { candidateDescription, type ConnectionChoice } from "../lib/connection-choice";
 import { toggleCapped, type ConnectionSet } from "../lib/connection-set";
@@ -138,13 +142,19 @@ function ScheduleCandidatePicker({
 }) {
   const { t } = useTranslation(["agents"]);
   const picked = value ?? [];
+  const { data: detail } = useIntegrationDetail(choice.integrationId);
+  const refuses = !!detail && refusesBroaderConnections(detail);
+  // One already picked stays listed, so it can be unticked.
+  const offered = choice.candidates.filter(
+    (c) => !(refuses && c.extra_scopes.length > 0) || picked.includes(c.id),
+  );
   const labels = {
     sharedByOther: t("schedule.connectionOverrides.sharedByOther"),
     needsReconnection: t("schedule.connectionOverrides.needsReconnection"),
   };
   return (
     <div role="group" className="flex flex-col gap-3">
-      {choice.candidates.map((c) => {
+      {offered.map((c) => {
         const checked = picked.includes(c.id);
         return (
           <CheckboxField

@@ -26,6 +26,7 @@ import {
   spillTextIfOverBudget,
   type ToolOutputBudgetDeps,
 } from "./large-result/tool-output-spill.ts";
+import { withApiCallStatusLine } from "./api-call-files.ts";
 import { callToolResultToPi } from "./mcp-forward.ts";
 import { spillResourcesToWorkspace } from "./resource-spill.ts";
 import type { WorkspacePort } from "./workspace-port.ts";
@@ -123,7 +124,7 @@ export function readResourceToolFactory(options: ReadResourceToolOptions): Exten
 /** What finishes a tool call's MCP result into the Pi result the model reads. */
 export type LargeResultFinish = (
   result: CallToolResult,
-  ctx: { toolCallId: string; integrationId: string },
+  ctx: { toolCallId: string; integrationId: string; servesApiCalls?: true },
 ) => Promise<PiToolResult>;
 
 /** The workspace a loop reaches through a port, as {@link largeResultFinisher} writes to it. */
@@ -142,15 +143,18 @@ interface FinisherWorkspace {
  *   its path (`spillResourcesToWorkspace`);
  * - without one, {@link linkLargeToolResult}.
  *
- * Images keep the inline-image policy.
+ * Images keep the inline-image policy. A result of the platform's `api_call` then gets its status
+ * line ({@link withApiCallStatusLine}); a third-party server's never does, whatever its `_meta`.
  */
 export function largeResultFinisher(
   budget: ToolOutputBudgetDeps,
   opts: { workspace?: FinisherWorkspace } = {},
 ): LargeResultFinish {
   const { workspace } = opts;
-  return async (result, { toolCallId, integrationId }) => {
-    if (!workspace) return callToolResultToPi(linkLargeToolResult(result, budget, integrationId));
+  return async (result, { toolCallId, integrationId, servesApiCalls }) => {
+    const toPi = (finished: CallToolResult) =>
+      callToolResultToPi(servesApiCalls ? withApiCallStatusLine(finished) : finished);
+    if (!workspace) return toPi(linkLargeToolResult(result, budget, integrationId));
     const budgeted = budgetMcpToolResult(result, budget, integrationId);
     const spilled = await spillResourcesToWorkspace(budgeted, {
       workspace: workspace.port,
@@ -167,7 +171,7 @@ export function largeResultFinisher(
         };
       },
     });
-    return callToolResultToPi(spilled);
+    return toPi(spilled);
   };
 }
 

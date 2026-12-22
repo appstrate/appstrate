@@ -86,6 +86,15 @@ Registering your own client uses `POST /api/integrations/{scope}/{name}/auths/{a
 
 `block_user_connections` (`PATCH /api/integrations/{scope}/{name}/settings`) stops members from creating their own connections for an integration in the space. There, a member uses only the connections shared into the space and the ones already made in it. Governance actions need the `integrations:configure` permission, which an API key can never hold.
 
+`refuse_broader_connections`, on the same request (or on the organization's settings, which a space cannot lift), refuses a run bound to a connection granting more of the integration's catalog scopes than the agent asks, identity scopes aside. It is off by default and needs `integrations:configure` in a space (Preview). On the integration's **Configuration** tab it is **Connections with broader permissions than the agent**: **Allowed** or **Refused**. While they are allowed, the agent's page only names what such a connection grants in addition.
+
+- The run is refused with `409 missing_integration_connection`. The entry for the integration has the code [`excess_scopes`](/api/errors#code-excess-scopes) and names the extra scopes in `extra_scopes`.
+- This holds for an integration the agent does not mark `required` too: a broader connection bound to it refuses the run.
+- Only the scopes of the integration's own `scope_catalog` are compared, on an OAuth auth that declares one. A scope of another service carried by the same token is not seen.
+- Calls outside a run are not judged.
+
+Check [providers that add scopes on their own](#providers-that-add-scopes-on-their-own) first: with one of them, this setting can leave users with no usable connection.
+
 </Step>
 </Steps>
 
@@ -120,6 +129,31 @@ List your own connections with `GET /api/me/connections` and delete one with `DE
 ## Scopes
 
 Scopes are inferred, not typed in by hand. An integration lists the scopes the provider offers in `scope_catalog` and maps each tool to the scopes it needs in `tools_policy.{tool}.required_scopes`. An agent declares the tools it wants, and the platform requests the union of the auth's `required_scopes` (identity and refresh), the scopes of the selected tools, and what the account already granted. In the agent editor, **Advanced: pin extra scopes** lists the scopes the integration offers, for the cases the tools do not cover, such as a scope the `tools_policy` entries of the selected tools do not list. Re-consenting never shrinks an existing grant. If a later token refresh returns a narrower grant than an installed agent needs, the connection is flagged as needing reconnection.
+
+### Scopes are not a limit
+
+The scopes an agent asks for are what it needs, not what it can do. A connection that already holds more is used with all it holds. What limits an agent's calls (Preview for the last one):
+
+- the permissions the provider granted to the connection;
+- the integration's `authorized_uris`;
+- the tools the agent selects, and the tools [blocked](/integrations/remote-tool-approvals) for the organization or the space;
+- for `api_call`, the agent's [API access limit](#limit-what-api_call-can-do).
+
+### Providers that add scopes on their own
+
+<Callout type="info" title="Preview">
+  The notice on scopes added by the provider is not yet in the latest release.
+</Callout>
+
+Some providers grant more than a connect asks for. When that happens, the confirmation shown after the connect names the added scopes, identity scopes aside.
+
+Microsoft Entra returns [every scope already consented](https://learn.microsoft.com/en-us/entra/msal/javascript/browser/resources-and-scopes) for the application and the resource, whatever the request asks. So two connections of one account made through the same OAuth client do not separate privileges. A later token refresh can widen a connection too. To separate them:
+
+- **Use one OAuth client per privilege level**, each a distinct app registration at the provider. An auth accepts [several clients](#provide-an-oauth-client-oauth-20-only). Members connect through the space's default client; an administrator with `integrations:configure` can pick another one when connecting.
+- **Or revoke the application's consent at the provider**, then connect the account as a new connection. Do not use **Reconnect**: it asks again for every scope the connection already holds.
+- **Limit the agent** with the [API access limit](#limit-what-api_call-can-do). It holds whatever the token carries.
+
+Google does this only for a request with `include_granted_scopes=true`, which Appstrate does not add.
 
 ### When a server asks for more scopes
 
@@ -162,6 +196,61 @@ An agent manifest splits the version from the configuration. Excerpt of the agen
 An integration may ship an `INTEGRATION.md` of usage notes. It is not pasted into the prompt: the run's integrations are listed there with the file's `integration://` URI, and the agent reads it with `read_resource` before its first call to that integration's tools.
 
 See [Agents](/features/agents) for the rest of the manifest.
+
+### Limit what api_call can do
+
+<Callout type="info" title="Preview">
+  The per-agent API access limit is not yet in the latest release.
+</Callout>
+
+`api_call` reaches everything the integration's `authorized_uris` and the connection allow. An agent can narrow that, per integration, under `_meta["dev.appstrate/api"]`:
+
+```json
+{
+  "integrations_configuration": {
+    "@acme/mail": {
+      "tools": ["api_call"],
+      "_meta": {
+        "dev.appstrate/api": {
+          "methods": ["GET", "HEAD"],
+          "uris": ["https://api.example.com/v1/messages", "https://api.example.com/v1/messages/**"]
+        }
+      }
+    }
+  }
+}
+```
+
+In the agent editor, open the integration's **Allowed tools** and set **API access**: **Read and write** (the default, no limit), **Read only** or **Custom**. The agent's page shows a limited integration as **Read-only API** or **Limited API access**.
+
+**The two keys.** Give `methods`, `uris` or both. A missing key does not limit. `uris` only narrows `authorized_uris`, it never adds to them.
+
+- `methods` takes `GET`, `HEAD`, `POST`, `PUT`, `PATCH` and `DELETE`.
+- `uris` uses the `authorized_uris` pattern syntax: `*` matches within one path segment, `**` matches across segments. Each entry needs a scheme and holds no `?`, `#` or `{`.
+- The query string of a call is ignored when matching.
+- `/**` does not cover the page itself. To allow `/v1/messages` and the pages below it, list both.
+
+**What is refused.** The answer is [`403 api_access_refused`](/api/errors#code-api-access-refused) and says what is allowed. The model also reads the limit in the tool's description.
+
+- A method outside `methods`.
+- A URL outside `uris`.
+- When `methods` is set: a method-override header (`X-HTTP-Method-Override`, `X-HTTP-Method`, `X-Method-Override`) and a `_method` query parameter.
+- When `uris` is set: the `X-Original-URL` and `X-Rewrite-URL` headers.
+
+A redirect outside the limit is not followed: the call returns the `3xx`, as for a redirect outside `authorized_uris`. A redirect can also change the method: a `POST` answered by `303` goes on as `GET`, so it is not followed when `GET` is not allowed. A call that fills in a credential `{{field}}` is refused the redirect instead (`unauthorized_target`).
+
+`api_upload` goes through the same check. It is offered only when the methods can serve an upload: `POST`, plus `PATCH` for the `tus` protocol or `PUT` for the others.
+
+**What it does not do.**
+
+- **Read only** means `GET` and `HEAD`. An API that reads through `POST` (Microsoft Graph `$batch`, GraphQL, some search endpoints) needs **Custom**. Allowing `POST` on such an endpoint can allow writes through it.
+- Some APIs also write through `GET`. **Read only** does not stop those calls.
+- A `_method` field in the body of a `POST` is not read.
+- Some APIs choose the route from a query parameter (WordPress `rest_route`). `uris` ignores the query, so it does not see that route.
+- `*` can cover a deeper path on a server that decodes `%2F` before routing.
+- It does not cover the MCP tools of an integration. Select or block those one by one.
+- It covers the calls made for a run. Calls outside a run (chat, REST, MCP clients) have no agent and keep the caller's rights. `appstrate run --report=false` counts as a call outside a run, and `appstrate run --integrations local` calls the API with your own local credentials, without the platform: neither applies the limit.
+- A platform run keeps the limit it was launched with. A [remote run](/features/runs) of a draft reads the limit from the draft as it is at the time of the call.
 
 ## Which connection a run uses
 

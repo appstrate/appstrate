@@ -1,6 +1,6 @@
 {
-  "id": "cbdcbef4-672f-4b6b-9c68-2ac14480b346",
-  "prevId": "8658846b-e5b0-4ce7-948f-0270b41b6537",
+  "id": "50acb7d4-6aad-4abf-9f91-29091ee6b0d1",
+  "prevId": "54778e1e-1261-4aa4-a45d-47fc9073d82e",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -2879,6 +2879,13 @@
           "notNull": true,
           "default": false
         },
+        "refuse_broader_connections": {
+          "name": "refuse_broader_connections",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "input_values": {
           "name": "input_values",
           "type": "jsonb",
@@ -3514,6 +3521,13 @@
         },
         "block_user_connections": {
           "name": "block_user_connections",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "refuse_broader_connections": {
+          "name": "refuse_broader_connections",
           "type": "boolean",
           "primaryKey": false,
           "notNull": true,
@@ -4997,7 +5011,7 @@
             }
           ],
           "isUnique": false,
-          "where": "\"runs\".\"chat_end_owed\"",
+          "where": "\"runs\".\"chat_end_owed\" AND \"runs\".\"origin_chat_session_id\" IS NOT NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}

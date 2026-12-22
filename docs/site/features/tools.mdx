@@ -147,7 +147,11 @@ Without `toFile`, large responses still stay out of the model's context. A text 
 
 ### Status and failure codes
 
-Without `toFile`, the result starts with a line `[api_call status=<code>]`, so the model sees the upstream HTTP status. With `toFile`, the descriptor carries `status`. A call the platform refuses before sending it, or that fails after sending (a timeout, an unreachable host), returns no result: the tool call fails, and its error message starts with the failure's code, for example `blocked_target: …`. The codes are `unauthorized_target`, `blocked_target`, `credential_exfiltration_refused`, `upstream_unresolvable`, `credential_unusable`, `upstream_unreachable` and `upstream_timeout`, with the meanings listed in [Errors](/api/errors#code-unauthorized-target). The credential proxy's HTTP route answers the same codes. A run started with `appstrate run --integrations local` leads the error with the line `[api_call status=0 code=blocked_target]`.
+Without `toFile`, the result starts with a line `[api_call status=<code>]`, so the model sees the upstream HTTP status; an empty body leaves that line alone. With `toFile`, the descriptor carries `status`.
+
+A redirect to a URL outside the integration's `authorized_uris` is not followed. The model gets the 3xx and the address it points to, `[api_call status=302 location="https://…"]` or `location` in the descriptor, and can fetch it itself, without the credential, if it has a tool that reaches that host. Such signed URLs often expire quickly (after 1 minute for GitHub Actions logs). A call that fills in a credential `{{field}}` is refused the redirect instead (`unauthorized_target`), as the address could repeat the value.
+
+A call the platform refuses before sending it, or that fails after sending (a timeout, an unreachable host), returns no result: the tool call fails, and its error message starts with the failure's code, for example `blocked_target: …`. The codes are `unauthorized_target`, `blocked_target`, `credential_exfiltration_refused`, `upstream_unresolvable`, `credential_unusable`, `upstream_unreachable` and `upstream_timeout`, with the meanings listed in [Errors](/api/errors#code-unauthorized-target). The credential proxy's HTTP route answers the same codes. A run started with `appstrate run --integrations local` leads the error with the line `[api_call status=0 code=blocked_target]`.
 
 ### Resumable uploads: `api_upload`
 

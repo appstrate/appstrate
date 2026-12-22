@@ -53,6 +53,7 @@ import type {
   ResolvedConnectionMap,
 } from "@appstrate/core/integration";
 import { isToolsWildcard, parseManifestIntegrations } from "@appstrate/core/dependencies";
+import type { ApiAccess } from "@appstrate/core/api-access";
 import { effectiveMcpServerType, getMcpServerWorkspaceMount } from "@appstrate/core/mcp-server";
 import type {
   IntegrationSpawnSpec,
@@ -301,6 +302,7 @@ export async function resolveIntegrationSpawns(
           resolvedConnections?.[entry.id],
           input.servedWithoutConnection?.includes(entry.id) === true,
           entry.auth_key,
+          entry.api_access,
           input.manifestCache,
           input.integrationVersions[entry.id],
           input.sandboxEgress,
@@ -354,6 +356,7 @@ async function resolveOne(
   boundConnections: readonly ResolvedConnection[] | undefined,
   servedWithoutConnection: boolean,
   requiredAuthKey: string | undefined,
+  apiAccess: ApiAccess | undefined,
   manifestCache: IntegrationManifestCache | undefined,
   frozenVersion: ResolvedIntegrationVersionMap[string] | undefined,
   sandboxEgress: SandboxEgress,
@@ -469,6 +472,7 @@ async function resolveOne(
         authorizedUris: [...(auth?.authorized_uris ?? [])],
         ...(auth?.allow_all_uris ? { allowAllUris: true } : {}),
         ...(upload ? { uploadProtocols: cfg.uploadProtocols } : {}),
+        ...(apiAccess ? { apiAccess } : {}),
       } satisfies ApiCallSpec;
     });
   const apiCallAuthKeys = new Set(selectedApiCalls.map((cfg) => cfg.authKey));

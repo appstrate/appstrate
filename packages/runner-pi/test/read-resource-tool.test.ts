@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import type { CallToolResult } from "@appstrate/mcp-transport";
+import { UPSTREAM_META_KEY, type CallToolResult } from "@appstrate/mcp-transport";
 import {
   READ_RESOURCE_TOOL,
   largeResultFinisher,
@@ -297,6 +297,20 @@ describe("largeResultFinisher with a workspace", () => {
     const text = finished.content.map((b) => (b as { text?: string }).text ?? "").join("\n");
     expect(text).toContain(written[0]!);
     expect(text).not.toContain(READ_RESOURCE_TOOL);
+  });
+
+  it("keeps an api_call's status line inline, out of the file its large body goes to", async () => {
+    const { port, finish } = finisher();
+    const large = JSON.stringify({ rows: "r".repeat(INLINE_CAP_TOKENS * 4) });
+    const finished = await finish(
+      {
+        content: [{ type: "text", text: large }],
+        _meta: { [UPSTREAM_META_KEY]: { status: 200, headers: {} } },
+      },
+      { ...ctx, servesApiCalls: true },
+    );
+    expect(finished.content[0]).toEqual({ type: "text", text: "[api_call status=200]" });
+    expect(port.text([...port.files.keys()][0]!)).toBe(large);
   });
 
   it("copies a binary resource into the workspace instead of naming it unseen", async () => {

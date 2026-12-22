@@ -50,6 +50,16 @@ describe("buildIntegrationConnectCompletion", () => {
     });
   });
 
+  it("carries the scopes a consent left out and those it added", () => {
+    expect(
+      buildIntegrationConnectCompletion({
+        ok: true,
+        scopesDenied: ["files.write"],
+        scopesUnrequested: ["mail.send"],
+      }),
+    ).toMatchObject({ scopesDenied: ["files.write"], scopesUnrequested: ["mail.send"] });
+  });
+
   it("carries a failure through so a waiting surface stops spinning", () => {
     const failed = buildIntegrationConnectCompletion({ ok: false, error: "access_denied" });
     expect(failed.ok).toBe(false);

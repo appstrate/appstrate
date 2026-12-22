@@ -1,5 +1,5 @@
 {
-  "id": "8658846b-e5b0-4ce7-948f-0270b41b6537",
+  "id": "54778e1e-1261-4aa4-a45d-47fc9073d82e",
   "prevId": "1e90eac2-42c1-4f5b-9012-32f8a5e3059e",
   "version": "7",
   "dialect": "postgresql",
@@ -2879,6 +2879,13 @@
           "notNull": true,
           "default": false
         },
+        "refuse_broader_connections": {
+          "name": "refuse_broader_connections",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "input_values": {
           "name": "input_values",
           "type": "jsonb",
@@ -3514,6 +3521,13 @@
         },
         "block_user_connections": {
           "name": "block_user_connections",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "refuse_broader_connections": {
+          "name": "refuse_broader_connections",
           "type": "boolean",
           "primaryKey": false,
           "notNull": true,
@@ -4648,12 +4662,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "root_run_id": {
-          "name": "root_run_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "metadata": {
           "name": "metadata",
           "type": "jsonb",
@@ -5001,28 +5009,6 @@
           "method": "btree",
           "with": {}
         },
-        "idx_runs_root_run_status": {
-          "name": "idx_runs_root_run_status",
-          "columns": [
-            {
-              "expression": "root_run_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "status",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"runs\".\"root_run_id\" IS NOT NULL",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
         "idx_runs_org_id": {
           "name": "idx_runs_org_id",
           "columns": [
@@ -5195,15 +5181,6 @@
           "tableFrom": "runs",
           "tableTo": "runs",
           "columnsFrom": ["origin_run_id", "org_id"],
-          "columnsTo": ["id", "org_id"],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "runs_root_run_id_org_id_fk": {
-          "name": "runs_root_run_id_org_id_fk",
-          "tableFrom": "runs",
-          "tableTo": "runs",
-          "columnsFrom": ["root_run_id", "org_id"],
           "columnsTo": ["id", "org_id"],
           "onDelete": "set null",
           "onUpdate": "no action"

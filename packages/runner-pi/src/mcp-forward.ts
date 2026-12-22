@@ -99,8 +99,8 @@ export function mcpContentToPi(
  * text/image `content` blocks into the LLM request, so nothing placed
  * in `details` ever reaches the model. Any data the model must see
  * (e.g. api_call's upstream status) must be rendered into a text block
- * by the caller — that is why the api_call response shaper keeps its
- * `[api_call status=…]` prefix and JSON-descriptor text block.
+ * by the caller — hence api_call's `[api_call status=…]` line and its
+ * JSON-descriptor text block.
  *
  * Failure: an `isError: true` result throws through
  * {@link piToolResultOrThrow}, so Pi flags the call as failed.

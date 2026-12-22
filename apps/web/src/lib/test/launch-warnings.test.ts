@@ -51,6 +51,7 @@ const SHARED = {
   needs_reconnection: false,
   scopes_granted: [],
   missing_scopes: [],
+  extra_scopes: [],
 };
 
 describe("launchWarningsToast", () => {

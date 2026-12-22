@@ -1461,6 +1461,8 @@ export async function getRunAttribution(
 ): Promise<{
   id: string;
   packageId: string | null;
+  /** The definition the run executes, as `getRunEffectiveAgent` reads it. */
+  versionRef: string | null;
   status: RunStatus;
   runOrigin: "platform" | "remote";
   modelSource: ModelPayer | null;
@@ -1477,6 +1479,7 @@ export async function getRunAttribution(
     .select({
       id: runs.id,
       packageId: runs.packageId,
+      versionRef: runs.versionRef,
       status: runs.status,
       runOrigin: runs.runOrigin,
       modelSource: runs.modelSource,

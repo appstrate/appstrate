@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { API_METHODS } from "@appstrate/core/api-access";
 import { MODEL_ERROR_CATEGORIES, MODEL_ERROR_REASONS } from "@appstrate/core/model-error";
 import {
   MODEL_CONFIG_PROVIDED_BY,
@@ -500,6 +501,7 @@ export const schemas = {
             "needs_reconnection",
             "scopes_granted",
             "missing_scopes",
+            "extra_scopes",
           ],
           properties: {
             id: { type: "string" },
@@ -533,6 +535,12 @@ export const schemas = {
               description:
                 "Scopes the agent's selected tools require that the connection lacks; empty when it covers them. A run naming a candidate with a non-empty list fails with `insufficient_scopes`. Always empty on the credential proxy, which selects no tool.",
             },
+            extra_scopes: {
+              type: "array",
+              items: { type: "string" },
+              description:
+                "Catalog scopes the connection grants beyond the agent's selection, as readiness `candidates[].extra_scopes`; empty when none, when it also misses some, or when breadth is unjudged. Where the integration has `refuse_broader_connections`, a run naming a candidate with a non-empty list fails with `excess_scopes`, and `message` says so. Always empty on the credential proxy, which never refuses one.",
+            },
           },
         },
         description:
@@ -541,7 +549,7 @@ export const schemas = {
       connection_id: {
         type: "string",
         description:
-          "Populated on `needs_reconnection` and `insufficient_scopes`. On `needs_reconnection` with a replacement `remedy`, it identifies the connection to replace. Otherwise its owner may forward it as the connect kickoff's `connection_id`, with no `scopes`, so the existing connection is reconnected in place (what it holds plus the auth's manifest `required_scopes`) rather than duplicated. On `insufficient_scopes`, forwarding it upgrades that connection, which widens every agent that uses it: only under `remedy: upgrade_or_new`. Populated on `auth_serves_no_selected_tool` too, naming the connection an explicit set (pin, org default, run or schedule override) binds whose auth exposes none of the agent's selected tools: the remedy is taking it out of the set, not a connect flow.",
+          "Populated on `needs_reconnection`, `insufficient_scopes` and `excess_scopes` (the connection to take out of the binding). On `needs_reconnection` with a replacement `remedy`, it identifies the connection to replace. Otherwise its owner may forward it as the connect kickoff's `connection_id`, with no `scopes`, so the existing connection is reconnected in place (what it holds plus the auth's manifest `required_scopes`) rather than duplicated. On `insufficient_scopes`, forwarding it upgrades that connection, which widens every agent that uses it: only under `remedy: upgrade_or_new`. Populated on `auth_serves_no_selected_tool` too, naming the connection an explicit set (pin, org default, run or schedule override) binds whose auth exposes none of the agent's selected tools: the remedy is taking it out of the set, not a connect flow.",
       },
       missing_scopes: {
         type: "array",
@@ -549,22 +557,28 @@ export const schemas = {
         description:
           "Populated on `insufficient_scopes`. OAuth scopes the agent's selected tools require that the connection lacks.",
       },
+      extra_scopes: {
+        type: "array",
+        items: { type: "string" },
+        description:
+          "Populated on `excess_scopes`: the integration refuses broader connections (`refuse_broader_connections`). Scopes of its catalog the connection grants that the agent does not ask for, identity scopes aside.",
+      },
       remedy: {
         type: "string",
         enum: [...INSUFFICIENT_SCOPES_REMEDIES],
         description:
-          "Populated on `insufficient_scopes` and on `needs_reconnection` for an unidentifiable account. The latter requires changing the binding. Shares, pins and schedules keep the original connection ID until explicitly changed. `new_connection` — start a connect kickoff without `connection_id`, with `scopes: required_scopes`, then bind the new connection (a pin, or `connection_overrides`). `upgrade_or_new` — the same, or, the connection being the caller's own, forward `connection_id` to upgrade it in place, which widens every agent that uses it. `rebind_by_admin` — an admin pin or an enforced org default binds the connection: an admin must switch that binding, and no connect flow clears it. `rebind_by_schedule_owner` — the schedule's `connection_overrides` bind it: the schedule's owner must switch them.",
+          "Populated on `insufficient_scopes`, on `excess_scopes` (never `upgrade_or_new`, a re-consent only adding scopes) and on `needs_reconnection` for an unidentifiable account. The latter requires changing the binding. Shares, pins and schedules keep the original connection ID until explicitly changed. `new_connection` — start a connect kickoff without `connection_id`, with `scopes: required_scopes`, then bind the new connection (a pin, or `connection_overrides`). `upgrade_or_new` — the same, or, the connection being the caller's own, forward `connection_id` to upgrade it in place, which widens every agent that uses it. `rebind_by_admin` — an admin pin or an enforced org default binds the connection: an admin must switch that binding, and no connect flow clears it. `rebind_by_schedule_owner` — the schedule's `connection_overrides` bind it: the schedule's owner must switch them.",
       },
       owned_by_actor: {
         type: "boolean",
         description:
-          "Populated on `insufficient_scopes` and `needs_reconnection`. True when the connection belongs to the calling actor, who alone may reconnect or upgrade it; false for another member's shared row.",
+          "Populated on `insufficient_scopes`, `excess_scopes` and `needs_reconnection`. True when the connection belongs to the calling actor, who alone may reconnect or upgrade it; false for another member's shared row.",
       },
       required_scopes: {
         type: "array",
         items: { type: "string" },
         description:
-          "Populated on `not_connected`, `auth_key_mismatch` and `insufficient_scopes` (never on `needs_reconnection`, whose reconnect re-consents what the connection holds plus the auth's manifest `required_scopes`). OAuth scopes the run's selected tools require on `auth_key`, empty when they require none. Forward as `scopes`, the empty list included, when starting a new connection so the consent covers them and no more.",
+          "Populated on `not_connected`, `auth_key_mismatch`, `insufficient_scopes` and `excess_scopes` (never on `needs_reconnection`, whose reconnect re-consents what the connection holds plus the auth's manifest `required_scopes`). OAuth scopes the run's selected tools require on `auth_key`, empty when they require none. Forward as `scopes`, the empty list included, when starting a new connection so the consent covers them and no more.",
       },
       auth_key: {
         type: "string",
@@ -585,13 +599,13 @@ export const schemas = {
         type: "string",
         enum: [...CONNECTION_RESOLUTION_SOURCES],
         description:
-          "The cascade layer the item is about: the one whose set failed (`pinned_connection_unavailable`, `override_connection_unavailable`, `override_outranked`, the selection's layer on `connection_set_too_large`, and a member failing its health check — `needs_reconnection`, `insufficient_scopes`, `auth_serves_no_selected_tool`), or the one that chose `[]` (`required_integration_unbound`, `integration_unbound`). Absent when no layer bound anything.",
+          "The cascade layer the item is about: the one whose set failed (`pinned_connection_unavailable`, `override_connection_unavailable`, `override_outranked`, the selection's layer on `connection_set_too_large`, and a member failing its health check — `needs_reconnection`, `insufficient_scopes`, `excess_scopes`, `auth_serves_no_selected_tool`), or the one that chose `[]` (`required_integration_unbound`, `integration_unbound`). Absent when no layer bound anything.",
       },
       connect_url: {
         type: "string",
         format: "uri",
         description:
-          "Ready-to-open hosted-connect link for this item. Populated only on a run-kickoff 409, launch `warnings[]`, a `/api/credential-proxy/tools/call` connection-selection 409 or a `refusal` of a `not_ready` entry of `GET /api/credential-proxy/tools` whose caller opted in (`X-Appstrate-Connect-Offers`), and only on the items an oauth2 connect flow can clear for the calling actor (`not_connected` or `auth_key_mismatch` naming an `auth_key`, or `needs_reconnection` on a connection the actor owns, which the link reconnects in place). Never on `insufficient_scopes`. Single-use and short-lived — when present, open it instead of calling the connect kickoff, which would mint a second link.",
+          "Ready-to-open hosted-connect link for this item. Populated only on a run-kickoff 409, launch `warnings[]`, a `/api/credential-proxy/tools/call` connection-selection 409 or a `refusal` of a `not_ready` entry of `GET /api/credential-proxy/tools` whose caller opted in (`X-Appstrate-Connect-Offers`), and only on the items an oauth2 connect flow can clear for the calling actor (`not_connected` or `auth_key_mismatch` naming an `auth_key`, or `needs_reconnection` on a connection the actor owns, which the link reconnects in place). Never on `insufficient_scopes` or `excess_scopes`. Single-use and short-lived — when present, open it instead of calling the connect kickoff, which would mint a second link.",
       },
       expiresAt: {
         type: "string",
@@ -1577,6 +1591,23 @@ export const schemas = {
                   type: "boolean",
                   description:
                     "AFPS §4.4 — `true`: a run refuses to start unless a connection binds. Absent or `false`: the run starts without it, reported in the launch response's `warnings`.",
+                },
+                api_access: {
+                  type: "object",
+                  description:
+                    "The agent's limit on `api_call` (`_meta[\"dev.appstrate/api\"]`): a run's calls outside it answer `403 api_access_refused`. Absent: no limit. An empty array allows nothing (a stored limit that cannot be read).",
+                  properties: {
+                    methods: {
+                      type: "array",
+                      items: { type: "string", enum: [...API_METHODS] },
+                    },
+                    uris: {
+                      type: "array",
+                      items: { type: "string" },
+                      description:
+                        "`authorized_uris` patterns, matched without query string and fragment.",
+                    },
+                  },
                 },
               },
             },
@@ -2890,7 +2921,7 @@ export const schemas = {
         type: ["string", "null"],
         enum: [...CONNECTION_RESOLUTION_SOURCES, null],
         description:
-          "The cascade layer that bound the FIRST connection of a non-empty set — under governance the floor's (`admin_pin` / `org_default_enforced`), whatever its additions came from; per-connection provenance is the `source` of each entry in the run's `resolved_connections` — or the layer whose set failed (an unreachable member — `pinned_connection_unavailable` / `override_connection_unavailable`; a launch override outside a governing set that allows no additions — `override_outranked`; an empty set on a required integration — `required_integration_unbound`; or one failing its health check — `needs_reconnection`, `insufficient_scopes`, `auth_serves_no_selected_tool`). `null` when no layer bound anything (`not_connected`, `must_choose_connection`, `auth_key_mismatch`, `auth_key_serves_no_selected_tool`, `auth_key_on_unauthenticated_integration`, `integration_not_active`), when the integration binds none (`[]` — `warning.source` names the layer that chose it), when the run serves it without a credential (`warning.code` is then `integration_served_without_connection`, `error_code` `null`) and when there is no verdict at all (the integration manifest could not be loaded; `error_code` is then `null` too).",
+          "The cascade layer that bound the FIRST connection of a non-empty set — under governance the floor's (`admin_pin` / `org_default_enforced`), whatever its additions came from; per-connection provenance is the `source` of each entry in the run's `resolved_connections` — or the layer whose set failed (an unreachable member — `pinned_connection_unavailable` / `override_connection_unavailable`; a launch override outside a governing set that allows no additions — `override_outranked`; an empty set on a required integration — `required_integration_unbound`; or one failing its health check — `needs_reconnection`, `insufficient_scopes`, `excess_scopes`, `auth_serves_no_selected_tool`). `null` when no layer bound anything (`not_connected`, `must_choose_connection`, `auth_key_mismatch`, `auth_key_serves_no_selected_tool`, `auth_key_on_unauthenticated_integration`, `integration_not_active`), when the integration binds none (`[]` — `warning.source` names the layer that chose it), when the run serves it without a credential (`warning.code` is then `integration_served_without_connection`, `error_code` `null`) and when there is no verdict at all (the integration manifest could not be loaded; `error_code` is then `null` too).",
       },
       level: {
         type: ["string", "null"],
@@ -2913,7 +2944,7 @@ export const schemas = {
         items: { type: "string" },
         maxItems: MAX_CONNECTIONS_PER_INTEGRATION,
         description:
-          "The set the next run binds — empty when it binds none. When a member fails its health check (`needs_reconnection`, `insufficient_scopes`, `auth_serves_no_selected_tool`), the whole set that layer tried to bind; empty on any other error.",
+          "The set the next run binds — empty when it binds none. When a member fails its health check (`needs_reconnection`, `insufficient_scopes`, `excess_scopes`, `auth_serves_no_selected_tool`), the whole set that layer tried to bind; empty on any other error.",
       },
       resolved_missing_scopes: {
         type: "array",
@@ -2972,6 +3003,7 @@ export const schemas = {
             "needs_reconnection",
             "missing_scopes",
             "scope_fit",
+            "extra_scopes",
             "is_own",
             "allowed_actions",
           ],
@@ -3000,7 +3032,13 @@ export const schemas = {
               type: "string",
               enum: [...CONNECTION_SCOPE_FITS],
               description:
-                "The granted scopes against the agent's selection. `exact` — covers it and grants nothing beyond it and the auth's manifest `required_scopes`. `unjudged` — covers it on an auth that is not `oauth2` or declares no `scope_catalog`, so breadth is unknown. `broader` — covers it and grants more. `missing` — does not cover it (`missing_scopes`).",
+                "The granted scopes against the agent's selection. `exact` — covers it and grants nothing beyond it and the auth's manifest `required_scopes`. `unjudged` — covers it on an auth that is not `oauth2` or declares no `scope_catalog`, so breadth is unknown. `broader` — covers it and grants more (`extra_scopes`). `missing` — does not cover it (`missing_scopes`).",
+            },
+            extra_scopes: {
+              type: "array",
+              items: { type: "string" },
+              description:
+                "On `scope_fit: broader`, the catalog scopes the connection grants beyond the agent's selection and the auth's manifest `required_scopes`, identity scopes aside; empty otherwise. An integration with `refuse_broader_connections` refuses a run bound to it (`excess_scopes`).",
             },
             is_own: { type: "boolean" },
             allowed_actions: connectionActionsSchema,

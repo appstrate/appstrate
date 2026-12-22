@@ -24,6 +24,12 @@ const SPACE_BLOCK = {
   description: `This space's own block of members' own connections, and only that (\`PATCH /api/integrations/{packageId}/settings\`): the organization's is \`organization.block_user_connections\`. It is not the block in force, which is \`user_connections_blocked\`.`,
 } as const;
 
+/** A space's own refusal, as every integration resource answers it. */
+const SPACE_REFUSAL = {
+  type: "boolean",
+  description: `This space's own refusal of connections granting more scopes than an agent asks (\`409 excess_scopes\` at launch; off by default), set by \`PATCH /api/integrations/{packageId}/settings\`. In force when this or \`organization.refuse_broader_connections\` is true.`,
+} as const;
+
 /** The block in force for the caller, in both places an integration resource carries it. */
 const BLOCK_IN_FORCE = {
   user_connections_blocked: {
@@ -35,9 +41,12 @@ const BLOCK_IN_FORCE = {
 /** The organization's level of an integration's settings, which every space inherits. */
 const ORGANIZATION_BLOCK = {
   type: "object",
-  required: ["block_user_connections"],
-  description: `The organization's settings for this integration (\`PATCH /api/org-packages/{scope}/{name}/settings\`). Its block holds in every space, which cannot lift it; only holders of ${ORG_WIDE_LIFT} are exempt.`,
-  properties: { block_user_connections: { type: "boolean" } },
+  required: ["block_user_connections", "refuse_broader_connections"],
+  description: `The organization's settings for this integration (\`PATCH /api/org-packages/{scope}/{name}/settings\`). Both hold in every space, which cannot lift them; holders of ${ORG_WIDE_LIFT} are exempt from the block, nobody from the refusal of broader connections.`,
+  properties: {
+    block_user_connections: { type: "boolean" },
+    refuse_broader_connections: { type: "boolean" },
+  },
 } as const;
 
 /**
@@ -408,6 +417,7 @@ const integrationSummarySchema = {
     source: { type: "string", enum: [...packageSourceValues] },
     active: { type: "boolean" },
     block_user_connections: SPACE_BLOCK,
+    refuse_broader_connections: SPACE_REFUSAL,
     organization: ORGANIZATION_BLOCK,
     ...BLOCK_IN_FORCE,
   },
@@ -1182,6 +1192,7 @@ const integrationDetailSchema = {
     "allow_undeclared_tools",
     "active",
     "block_user_connections",
+    "refuse_broader_connections",
     "organization",
     "user_connections_blocked",
     "platform_redirect_uri",
@@ -1259,6 +1270,7 @@ const integrationDetailSchema = {
     // (GET detail, PATCH settings).
     active: { type: "boolean" },
     block_user_connections: SPACE_BLOCK,
+    refuse_broader_connections: SPACE_REFUSAL,
     organization: ORGANIZATION_BLOCK,
     ...BLOCK_IN_FORCE,
     // The platform's own OAuth callback — what connect sends when the resolved
@@ -3302,9 +3314,9 @@ export const integrationsPaths = {
     patch: {
       operationId: "updateIntegrationSettings",
       tags: ["Integrations"],
-      summary: "Toggle the per-(space, integration) block_user_connections gate (admin)",
+      summary: "Set the per-(space, integration) connection switches (admin)",
       description:
-        "Sets this space's own block of members' own connections to the integration. The response's `block_user_connections` is the value stored for this space; the organization's block (`organization.block_user_connections`) is not changed here and still holds.",
+        "Sets this space's own block of members' own connections to the integration (`block_user_connections`) and its refusal of connections granting more than an agent asks (`refuse_broader_connections`). Send at least one; a switch not sent is unchanged. The response carries the values stored for this space; the organization's (`organization.*`) are not changed here and still hold.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -3316,8 +3328,11 @@ export const integrationsPaths = {
           "application/json": {
             schema: {
               type: "object",
-              required: ["block_user_connections"],
-              properties: { block_user_connections: { type: "boolean" } },
+              minProperties: 1,
+              properties: {
+                block_user_connections: { type: "boolean" },
+                refuse_broader_connections: { type: "boolean" },
+              },
               additionalProperties: false,
             },
           },

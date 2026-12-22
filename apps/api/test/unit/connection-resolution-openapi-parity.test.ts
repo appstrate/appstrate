@@ -44,6 +44,17 @@ describe("connection-resolution components ↔ core tuples", () => {
     expect(validate(item("integration_unbound"))).toBe(false);
   });
 
+  it("an `excess_scopes` item is documented with its `extra_scopes`", () => {
+    const { schemas } = (
+      spec as unknown as {
+        components: { schemas: Record<string, { properties: Record<string, unknown> }> };
+      }
+    ).components;
+    const item_ = { ...item("excess_scopes"), extra_scopes: ["write"] };
+    expect(component("ConnectionResolutionItem")(item_)).toBe(true);
+    expect(schemas.ResolutionFieldError!.properties).toHaveProperty("extra_scopes");
+  });
+
   it("the run-admission 409 carries any problem, typed only when it is missing_integration_connection", () => {
     const { responses } = (
       spec as unknown as {

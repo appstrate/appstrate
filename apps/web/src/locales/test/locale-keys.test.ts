@@ -264,6 +264,7 @@ describe("t() keys", () => {
  * alone. Kept alphabetical.
  */
 const DYNAMIC_KEY_PREFIXES = [
+  "agentEditor.integrations.apiAccess.", // components/agent-editor/api-access-field.tsx — one per mode and per problem
   "apiError.", // lib/mutation-error.ts — refusalMessage(), one key per server refusal code
   "chat:skills.load.live.", // packages/module-chat/src/ui/skill-load.tsx — one live line per load state
   "chat:skills.state.refused.", // packages/module-chat/src/ui/skills-picker.tsx — one per refusal
@@ -279,7 +280,6 @@ const DYNAMIC_KEY_PREFIXES = [
   "agents:integrationEditor.discover.warning.", // components/integration-editor/discovery-warnings.tsx — one key per warning code
   "agents:serverRead.blocked.", // components/integration-editor/server-read-control.tsx — one per block reason
   "agents:serverRead.blockedIn.", // components/integration-editor/server-read-control.tsx — the reasons naming the space
-  "integration.admin.creation.", // components/integration-detail/access-rules-section.tsx
   "integration.admin.default.connection.", // components/integration-detail/integration-default-section.tsx — forced / default
   "integration.admin.usage.", // components/integration-detail/integration-default-section.tsx — t(`integration.admin.usage.${mode}Help`)
   "integration.auth.type.", // components/integration-connect/connection-picker-modal.tsx

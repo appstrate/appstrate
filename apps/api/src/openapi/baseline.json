@@ -7395,12 +7395,19 @@
                             "type": "boolean",
                             "description": "This space's own block of members' own connections, and only that (`PATCH /api/integrations/{packageId}/settings`): the organization's is `organization.block_user_connections`. It is not the block in force, which is `user_connections_blocked`."
                           },
+                          "refuse_broader_connections": {
+                            "type": "boolean",
+                            "description": "This space's own refusal of connections granting more scopes than an agent asks (`409 excess_scopes` at launch; off by default), set by `PATCH /api/integrations/{packageId}/settings`. In force when this or `organization.refuse_broader_connections` is true."
+                          },
                           "organization": {
                             "type": "object",
-                            "required": ["block_user_connections"],
-                            "description": "The organization's settings for this integration (`PATCH /api/org-packages/{scope}/{name}/settings`). Its block holds in every space, which cannot lift it; only holders of `org-integrations:configure` on a user credential unconfined to spaces are exempt.",
+                            "required": ["block_user_connections", "refuse_broader_connections"],
+                            "description": "The organization's settings for this integration (`PATCH /api/org-packages/{scope}/{name}/settings`). Both hold in every space, which cannot lift them; holders of `org-integrations:configure` on a user credential unconfined to spaces are exempt from the block, nobody from the refusal of broader connections.",
                             "properties": {
                               "block_user_connections": {
+                                "type": "boolean"
+                              },
+                              "refuse_broader_connections": {
                                 "type": "boolean"
                               }
                             }
@@ -8875,6 +8882,7 @@
                     "allow_undeclared_tools",
                     "active",
                     "block_user_connections",
+                    "refuse_broader_connections",
                     "organization",
                     "user_connections_blocked",
                     "platform_redirect_uri",
@@ -9302,12 +9310,19 @@
                       "type": "boolean",
                       "description": "This space's own block of members' own connections, and only that (`PATCH /api/integrations/{packageId}/settings`): the organization's is `organization.block_user_connections`. It is not the block in force, which is `user_connections_blocked`."
                     },
+                    "refuse_broader_connections": {
+                      "type": "boolean",
+                      "description": "This space's own refusal of connections granting more scopes than an agent asks (`409 excess_scopes` at launch; off by default), set by `PATCH /api/integrations/{packageId}/settings`. In force when this or `organization.refuse_broader_connections` is true."
+                    },
                     "organization": {
                       "type": "object",
-                      "required": ["block_user_connections"],
-                      "description": "The organization's settings for this integration (`PATCH /api/org-packages/{scope}/{name}/settings`). Its block holds in every space, which cannot lift it; only holders of `org-integrations:configure` on a user credential unconfined to spaces are exempt.",
+                      "required": ["block_user_connections", "refuse_broader_connections"],
+                      "description": "The organization's settings for this integration (`PATCH /api/org-packages/{scope}/{name}/settings`). Both hold in every space, which cannot lift them; holders of `org-integrations:configure` on a user credential unconfined to spaces are exempt from the block, nobody from the refusal of broader connections.",
                       "properties": {
                         "block_user_connections": {
+                          "type": "boolean"
+                        },
+                        "refuse_broader_connections": {
                           "type": "boolean"
                         }
                       }
@@ -12809,8 +12824,8 @@
       "patch": {
         "operationId": "updateIntegrationSettings",
         "tags": ["Integrations"],
-        "summary": "Toggle the per-(space, integration) block_user_connections gate (admin)",
-        "description": "Sets this space's own block of members' own connections to the integration. The response's `block_user_connections` is the value stored for this space; the organization's block (`organization.block_user_connections`) is not changed here and still holds.",
+        "summary": "Set the per-(space, integration) connection switches (admin)",
+        "description": "Sets this space's own block of members' own connections to the integration (`block_user_connections`) and its refusal of connections granting more than an agent asks (`refuse_broader_connections`). Send at least one; a switch not sent is unchanged. The response carries the values stored for this space; the organization's (`organization.*`) are not changed here and still hold.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -12835,9 +12850,12 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "required": ["block_user_connections"],
+                "minProperties": 1,
                 "properties": {
                   "block_user_connections": {
+                    "type": "boolean"
+                  },
+                  "refuse_broader_connections": {
                     "type": "boolean"
                   }
                 },
@@ -12871,6 +12889,7 @@
                     "allow_undeclared_tools",
                     "active",
                     "block_user_connections",
+                    "refuse_broader_connections",
                     "organization",
                     "user_connections_blocked",
                     "platform_redirect_uri",
@@ -13298,12 +13317,19 @@
                       "type": "boolean",
                       "description": "This space's own block of members' own connections, and only that (`PATCH /api/integrations/{packageId}/settings`): the organization's is `organization.block_user_connections`. It is not the block in force, which is `user_connections_blocked`."
                     },
+                    "refuse_broader_connections": {
+                      "type": "boolean",
+                      "description": "This space's own refusal of connections granting more scopes than an agent asks (`409 excess_scopes` at launch; off by default), set by `PATCH /api/integrations/{packageId}/settings`. In force when this or `organization.refuse_broader_connections` is true."
+                    },
                     "organization": {
                       "type": "object",
-                      "required": ["block_user_connections"],
-                      "description": "The organization's settings for this integration (`PATCH /api/org-packages/{scope}/{name}/settings`). Its block holds in every space, which cannot lift it; only holders of `org-integrations:configure` on a user credential unconfined to spaces are exempt.",
+                      "required": ["block_user_connections", "refuse_broader_connections"],
+                      "description": "The organization's settings for this integration (`PATCH /api/org-packages/{scope}/{name}/settings`). Both hold in every space, which cannot lift them; holders of `org-integrations:configure` on a user credential unconfined to spaces are exempt from the block, nobody from the refusal of broader connections.",
                       "properties": {
                         "block_user_connections": {
+                          "type": "boolean"
+                        },
+                        "refuse_broader_connections": {
                           "type": "boolean"
                         }
                       }
@@ -17945,7 +17971,7 @@
         },
         "tags": ["Packages"],
         "summary": "Get the organization's settings of an agent or integration",
-        "description": "The settings stored for this package at the organization's level; a field none is stored for reads null (`values` {}, `block_user_connections` false). Model and run size: a space's own value, else the organization's, else the organization-wide default. The generation settings in force come from the level that names the model. Input values: field by field, the space's value, else the organization's; locks are the space's alone. `block_user_connections`: each level's block holds unless the caller lifts it, `integrations:configure` in the space lifting the space's and `org-integrations:configure` on a user credential unconfined to spaces the organization's. 404 for a skill (which has no settings) and for a package the caller does not read (`agents:read` for an agent, `agents:run` alone is not enough; `integrations:read` for an integration) in a space where it is placed (the content read, RBAC spec §6.8): configuring the type adds no sight, and a package homed in another member's personal space is seen only where it is placed.",
+        "description": "The settings stored for this package at the organization's level; a field none is stored for reads null (`values` {}, `block_user_connections` and `refuse_broader_connections` false). Model and run size: a space's own value, else the organization's, else the organization-wide default. The generation settings in force come from the level that names the model. Input values: field by field, the space's value, else the organization's; locks are the space's alone. `block_user_connections`: each level's block holds unless the caller lifts it, `integrations:configure` in the space lifting the space's and `org-integrations:configure` on a user credential unconfined to spaces the organization's. `refuse_broader_connections`: each level's refusal holds, and nobody is exempt. 404 for a skill (which has no settings) and for a package the caller does not read (`agents:read` for an agent, `agents:run` alone is not enough; `integrations:read` for an integration) in a space where it is placed (the content read, RBAC spec §6.8): configuring the type adds no sight, and a package homed in another member's personal space is seen only where it is placed.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -17979,6 +18005,7 @@
                     "run_size",
                     "values",
                     "block_user_connections",
+                    "refuse_broader_connections",
                     "overrides"
                   ],
                   "properties": {
@@ -18014,11 +18041,21 @@
                       "type": "boolean",
                       "description": "Integration only: refuses members' own connections in every space."
                     },
+                    "refuse_broader_connections": {
+                      "type": "boolean",
+                      "description": "Integration only: refuses, in every space, a run bound to a connection granting more scopes than its agent asks."
+                    },
                     "overrides": {
                       "type": "object",
-                      "required": ["model", "run_size", "block_user_connections", "values"],
+                      "required": [
+                        "model",
+                        "run_size",
+                        "block_user_connections",
+                        "refuse_broader_connections",
+                        "values"
+                      ],
                       "additionalProperties": false,
-                      "description": "Per setting, the spaces that set their own value, with that value, ordered by name: for model, run size and each input field it takes precedence over the organization's; for `block_user_connections`, the space blocks by itself, whatever the organization does. The model's entry covers the generation settings: an entry with `value: null` keeps its own generation settings and does not name a model, and `values` lists only the input fields some space sets. A space is named only if the caller holds the package type's read in it (`agents:read`, `integrations:read`), so never another member's personal space.",
+                      "description": "Per setting, the spaces that set their own value, with that value, ordered by name: for model, run size and each input field it takes precedence over the organization's; for `block_user_connections` and `refuse_broader_connections`, the space sets it by itself, whatever the organization does. The model's entry covers the generation settings: an entry with `value: null` keeps its own generation settings and does not name a model, and `values` lists only the input fields some space sets. A space is named only if the caller holds the package type's read in it (`agents:read`, `integrations:read`), so never another member's personal space.",
                       "properties": {
                         "model": {
                           "type": "array",
@@ -18033,11 +18070,11 @@
                                 "type": "string"
                               },
                               "value": {
-                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for the block, an input field's JSON value."
+                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for a connection switch, an input field's JSON value."
                               },
                               "can_reset": {
                                 "type": "boolean",
-                                "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space."
+                                "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for a connection switch), on an input field the space does not lock: `POST …/settings/reset` takes this space."
                               }
                             }
                           }
@@ -18055,11 +18092,11 @@
                                 "type": "string"
                               },
                               "value": {
-                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for the block, an input field's JSON value."
+                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for a connection switch, an input field's JSON value."
                               },
                               "can_reset": {
                                 "type": "boolean",
-                                "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space."
+                                "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for a connection switch), on an input field the space does not lock: `POST …/settings/reset` takes this space."
                               }
                             }
                           }
@@ -18077,11 +18114,33 @@
                                 "type": "string"
                               },
                               "value": {
-                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for the block, an input field's JSON value."
+                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for a connection switch, an input field's JSON value."
                               },
                               "can_reset": {
                                 "type": "boolean",
-                                "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space."
+                                "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for a connection switch), on an input field the space does not lock: `POST …/settings/reset` takes this space."
+                              }
+                            }
+                          }
+                        },
+                        "refuse_broader_connections": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": ["id", "name", "value", "can_reset"],
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for a connection switch, an input field's JSON value."
+                              },
+                              "can_reset": {
+                                "type": "boolean",
+                                "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for a connection switch), on an input field the space does not lock: `POST …/settings/reset` takes this space."
                               }
                             }
                           }
@@ -18101,11 +18160,11 @@
                                   "type": "string"
                                 },
                                 "value": {
-                                  "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for the block, an input field's JSON value."
+                                  "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for a connection switch, an input field's JSON value."
                                 },
                                 "can_reset": {
                                   "type": "boolean",
-                                  "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space."
+                                  "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for a connection switch), on an input field the space does not lock: `POST …/settings/reset` takes this space."
                                 },
                                 "locked": {
                                   "type": "boolean",
@@ -18140,7 +18199,7 @@
         },
         "tags": ["Packages"],
         "summary": "Update the organization's settings of an agent or integration",
-        "description": "Merge semantics: an absent field is unchanged and null clears a nullable one. `values` merges at the level of the input field, not recursively (not RFC 7396's merge): an input field sent replaces its whole value, an object included; `null` removes it; a field not sent is unchanged; `values` itself is not nullable. An agent takes `modelId`, `generation`, `run_size` and `values`; an integration takes `block_user_connections`; a field of the other type is a 400 naming it. `modelId` must name a model of the organization or a system preset (404 otherwise); an absent `generation` keeps the stored one, reconciled against the model. The merged `values` are held to the agent's input schema. Audited as `package.settings_updated` with `after.level: organization`, `before` / `after` reduced to the settings that changed and `after.fields` naming the input fields that changed, never their values. A body that changes nothing writes and audits nothing. No space's own settings change. Requires `org-agents:configure` for an agent, `org-integrations:configure` for an integration, neither ever granted to an API key, and a user credential unconfined to spaces (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces). Model and run size: a space's own value, else the organization's, else the organization-wide default. The generation settings in force come from the level that names the model. Input values: field by field, the space's value, else the organization's; locks are the space's alone. `block_user_connections`: each level's block holds unless the caller lifts it, `integrations:configure` in the space lifting the space's and `org-integrations:configure` on a user credential unconfined to spaces the organization's. 404 for a skill (which has no settings) and for a package the caller does not read (`agents:read` for an agent, `agents:run` alone is not enough; `integrations:read` for an integration) in a space where it is placed (the content read, RBAC spec §6.8): configuring the type adds no sight, and a package homed in another member's personal space is seen only where it is placed.",
+        "description": "Merge semantics: an absent field is unchanged and null clears a nullable one. `values` merges at the level of the input field, not recursively (not RFC 7396's merge): an input field sent replaces its whole value, an object included; `null` removes it; a field not sent is unchanged; `values` itself is not nullable. An agent takes `modelId`, `generation`, `run_size` and `values`; an integration takes `block_user_connections` and `refuse_broader_connections`; a field of the other type is a 400 naming it. `modelId` must name a model of the organization or a system preset (404 otherwise); an absent `generation` keeps the stored one, reconciled against the model. The merged `values` are held to the agent's input schema. Audited as `package.settings_updated` with `after.level: organization`, `before` / `after` reduced to the settings that changed and `after.fields` naming the input fields that changed, never their values. A body that changes nothing writes and audits nothing. No space's own settings change. Requires `org-agents:configure` for an agent, `org-integrations:configure` for an integration, neither ever granted to an API key, and a user credential unconfined to spaces (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces). Model and run size: a space's own value, else the organization's, else the organization-wide default. The generation settings in force come from the level that names the model. Input values: field by field, the space's value, else the organization's; locks are the space's alone. `block_user_connections`: each level's block holds unless the caller lifts it, `integrations:configure` in the space lifting the space's and `org-integrations:configure` on a user credential unconfined to spaces the organization's. `refuse_broader_connections`: each level's refusal holds, and nobody is exempt. 404 for a skill (which has no settings) and for a package the caller does not read (`agents:read` for an agent, `agents:run` alone is not enough; `integrations:read` for an integration) in a space where it is placed (the content read, RBAC spec §6.8): configuring the type adds no sight, and a package homed in another member's personal space is seen only where it is placed.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -18183,6 +18242,9 @@
                   },
                   "block_user_connections": {
                     "type": "boolean"
+                  },
+                  "refuse_broader_connections": {
+                    "type": "boolean"
                   }
                 },
                 "additionalProperties": false
@@ -18212,6 +18274,7 @@
                     "run_size",
                     "values",
                     "block_user_connections",
+                    "refuse_broader_connections",
                     "overrides"
                   ],
                   "properties": {
@@ -18247,11 +18310,21 @@
                       "type": "boolean",
                       "description": "Integration only: refuses members' own connections in every space."
                     },
+                    "refuse_broader_connections": {
+                      "type": "boolean",
+                      "description": "Integration only: refuses, in every space, a run bound to a connection granting more scopes than its agent asks."
+                    },
                     "overrides": {
                       "type": "object",
-                      "required": ["model", "run_size", "block_user_connections", "values"],
+                      "required": [
+                        "model",
+                        "run_size",
+                        "block_user_connections",
+                        "refuse_broader_connections",
+                        "values"
+                      ],
                       "additionalProperties": false,
-                      "description": "Per setting, the spaces that set their own value, with that value, ordered by name: for model, run size and each input field it takes precedence over the organization's; for `block_user_connections`, the space blocks by itself, whatever the organization does. The model's entry covers the generation settings: an entry with `value: null` keeps its own generation settings and does not name a model, and `values` lists only the input fields some space sets. A space is named only if the caller holds the package type's read in it (`agents:read`, `integrations:read`), so never another member's personal space.",
+                      "description": "Per setting, the spaces that set their own value, with that value, ordered by name: for model, run size and each input field it takes precedence over the organization's; for `block_user_connections` and `refuse_broader_connections`, the space sets it by itself, whatever the organization does. The model's entry covers the generation settings: an entry with `value: null` keeps its own generation settings and does not name a model, and `values` lists only the input fields some space sets. A space is named only if the caller holds the package type's read in it (`agents:read`, `integrations:read`), so never another member's personal space.",
                       "properties": {
                         "model": {
                           "type": "array",
@@ -18266,11 +18339,11 @@
                                 "type": "string"
                               },
                               "value": {
-                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for the block, an input field's JSON value."
+                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for a connection switch, an input field's JSON value."
                               },
                               "can_reset": {
                                 "type": "boolean",
-                                "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space."
+                                "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for a connection switch), on an input field the space does not lock: `POST …/settings/reset` takes this space."
                               }
                             }
                           }
@@ -18288,11 +18361,11 @@
                                 "type": "string"
                               },
                               "value": {
-                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for the block, an input field's JSON value."
+                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for a connection switch, an input field's JSON value."
                               },
                               "can_reset": {
                                 "type": "boolean",
-                                "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space."
+                                "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for a connection switch), on an input field the space does not lock: `POST …/settings/reset` takes this space."
                               }
                             }
                           }
@@ -18310,11 +18383,33 @@
                                 "type": "string"
                               },
                               "value": {
-                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for the block, an input field's JSON value."
+                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for a connection switch, an input field's JSON value."
                               },
                               "can_reset": {
                                 "type": "boolean",
-                                "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space."
+                                "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for a connection switch), on an input field the space does not lock: `POST …/settings/reset` takes this space."
+                              }
+                            }
+                          }
+                        },
+                        "refuse_broader_connections": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": ["id", "name", "value", "can_reset"],
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for a connection switch, an input field's JSON value."
+                              },
+                              "can_reset": {
+                                "type": "boolean",
+                                "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for a connection switch), on an input field the space does not lock: `POST …/settings/reset` takes this space."
                               }
                             }
                           }
@@ -18334,11 +18429,11 @@
                                   "type": "string"
                                 },
                                 "value": {
-                                  "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for the block, an input field's JSON value."
+                                  "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for a connection switch, an input field's JSON value."
                                 },
                                 "can_reset": {
                                   "type": "boolean",
-                                  "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space."
+                                  "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for a connection switch), on an input field the space does not lock: `POST …/settings/reset` takes this space."
                                 },
                                 "locked": {
                                   "type": "boolean",
@@ -18378,7 +18473,7 @@
         },
         "tags": ["Packages"],
         "summary": "Return spaces to the organization's value of an agent or integration setting",
-        "description": "In each space of `space_ids`, one transaction for all: `model` clears the space's model and its generation settings, `run_size` clears its own, `block_user_connections` lifts its own block, `value` removes the input field `field` from its stored values (its locks kept). Each space then inherits the organization's level, and each space written is audited as `package.settings_updated` with `after.level: space`, `before` holding what it cleared (an input value is named in `after.fields`, never recorded). A space keeping no value of its own is left as is. An agent takes `model`, `run_size` and `value`, an integration `block_user_connections`; another setting is a 400 naming it. `field` is required with `value` and refused otherwise. The whole request is refused, nothing written, when one space is not one the caller sees the package in (404, as an unknown space), one where the caller lacks `agents:configure` (`integrations:configure` for the block) (403), or, with `value`, one that locks `field` (400 `input_field_locked`, whatever the field's default or optional status: unlock it in the space first): the `can_reset` of `overrides`. An API key, a token pinned to a space or the space-pinned MCP endpoint sees that space alone and resets it; a chat bearer bound to spaces enters no space on this organization-level route and sees none: 404, its own spaces included. 404 for a skill (which has no settings) and for a package the caller does not read (`agents:read` for an agent, `agents:run` alone is not enough; `integrations:read` for an integration) in a space where it is placed (the content read, RBAC spec §6.8): configuring the type adds no sight, and a package homed in another member's personal space is seen only where it is placed.",
+        "description": "In each space of `space_ids`, one transaction for all: `model` clears the space's model and its generation settings, `run_size` clears its own, `block_user_connections` lifts its own block, `refuse_broader_connections` lifts its own refusal, `value` removes the input field `field` from its stored values (its locks kept). Each space then inherits the organization's level, and each space written is audited as `package.settings_updated` with `after.level: space`, `before` holding what it cleared (an input value is named in `after.fields`, never recorded). A space keeping no value of its own is left as is. An agent takes `model`, `run_size` and `value`, an integration `block_user_connections` and `refuse_broader_connections`; another setting is a 400 naming it. `field` is required with `value` and refused otherwise. The whole request is refused, nothing written, when one space is not one the caller sees the package in (404, as an unknown space), one where the caller lacks `agents:configure` (`integrations:configure` for a connection switch) (403), or, with `value`, one that locks `field` (400 `input_field_locked`, whatever the field's default or optional status: unlock it in the space first): the `can_reset` of `overrides`. An API key, a token pinned to a space or the space-pinned MCP endpoint sees that space alone and resets it; a chat bearer bound to spaces enters no space on this organization-level route and sees none: 404, its own spaces included. 404 for a skill (which has no settings) and for a package the caller does not read (`agents:read` for an agent, `agents:run` alone is not enough; `integrations:read` for an integration) in a space where it is placed (the content read, RBAC spec §6.8): configuring the type adds no sight, and a package homed in another member's personal space is seen only where it is placed.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -18400,7 +18495,13 @@
                 "properties": {
                   "setting": {
                     "type": "string",
-                    "enum": ["model", "run_size", "block_user_connections", "value"]
+                    "enum": [
+                      "model",
+                      "run_size",
+                      "block_user_connections",
+                      "refuse_broader_connections",
+                      "value"
+                    ]
                   },
                   "field": {
                     "type": "string",
@@ -18444,6 +18545,7 @@
                     "run_size",
                     "values",
                     "block_user_connections",
+                    "refuse_broader_connections",
                     "overrides"
                   ],
                   "properties": {
@@ -18479,11 +18581,21 @@
                       "type": "boolean",
                       "description": "Integration only: refuses members' own connections in every space."
                     },
+                    "refuse_broader_connections": {
+                      "type": "boolean",
+                      "description": "Integration only: refuses, in every space, a run bound to a connection granting more scopes than its agent asks."
+                    },
                     "overrides": {
                       "type": "object",
-                      "required": ["model", "run_size", "block_user_connections", "values"],
+                      "required": [
+                        "model",
+                        "run_size",
+                        "block_user_connections",
+                        "refuse_broader_connections",
+                        "values"
+                      ],
                       "additionalProperties": false,
-                      "description": "Per setting, the spaces that set their own value, with that value, ordered by name: for model, run size and each input field it takes precedence over the organization's; for `block_user_connections`, the space blocks by itself, whatever the organization does. The model's entry covers the generation settings: an entry with `value: null` keeps its own generation settings and does not name a model, and `values` lists only the input fields some space sets. A space is named only if the caller holds the package type's read in it (`agents:read`, `integrations:read`), so never another member's personal space.",
+                      "description": "Per setting, the spaces that set their own value, with that value, ordered by name: for model, run size and each input field it takes precedence over the organization's; for `block_user_connections` and `refuse_broader_connections`, the space sets it by itself, whatever the organization does. The model's entry covers the generation settings: an entry with `value: null` keeps its own generation settings and does not name a model, and `values` lists only the input fields some space sets. A space is named only if the caller holds the package type's read in it (`agents:read`, `integrations:read`), so never another member's personal space.",
                       "properties": {
                         "model": {
                           "type": "array",
@@ -18498,11 +18610,11 @@
                                 "type": "string"
                               },
                               "value": {
-                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for the block, an input field's JSON value."
+                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for a connection switch, an input field's JSON value."
                               },
                               "can_reset": {
                                 "type": "boolean",
-                                "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space."
+                                "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for a connection switch), on an input field the space does not lock: `POST …/settings/reset` takes this space."
                               }
                             }
                           }
@@ -18520,11 +18632,11 @@
                                 "type": "string"
                               },
                               "value": {
-                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for the block, an input field's JSON value."
+                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for a connection switch, an input field's JSON value."
                               },
                               "can_reset": {
                                 "type": "boolean",
-                                "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space."
+                                "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for a connection switch), on an input field the space does not lock: `POST …/settings/reset` takes this space."
                               }
                             }
                           }
@@ -18542,11 +18654,33 @@
                                 "type": "string"
                               },
                               "value": {
-                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for the block, an input field's JSON value."
+                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for a connection switch, an input field's JSON value."
                               },
                               "can_reset": {
                                 "type": "boolean",
-                                "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space."
+                                "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for a connection switch), on an input field the space does not lock: `POST …/settings/reset` takes this space."
+                              }
+                            }
+                          }
+                        },
+                        "refuse_broader_connections": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": ["id", "name", "value", "can_reset"],
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for a connection switch, an input field's JSON value."
+                              },
+                              "can_reset": {
+                                "type": "boolean",
+                                "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for a connection switch), on an input field the space does not lock: `POST …/settings/reset` takes this space."
                               }
                             }
                           }
@@ -18566,11 +18700,11 @@
                                   "type": "string"
                                 },
                                 "value": {
-                                  "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for the block, an input field's JSON value."
+                                  "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for a connection switch, an input field's JSON value."
                                 },
                                 "can_reset": {
                                   "type": "boolean",
-                                  "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space."
+                                  "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for a connection switch), on an input field the space does not lock: `POST …/settings/reset` takes this space."
                                 },
                                 "locked": {
                                   "type": "boolean",
@@ -39071,7 +39205,7 @@
             }
           },
           "403": {
-            "description": "Forbidden. `unauthorized_target` — the target carries userinfo (`user:pass@host`), or is not in `authorized_uris`, or, on a call that substitutes a `{{credential_field}}`, a redirect hop is not (any other call gets that 3xx back unfollowed), or the connection does not render the declared list (`Proxy-Status` error `http_request_denied`); `blocked_target` — it resolves into a blocked network range (`destination_ip_prohibited`); `credential_exfiltration_refused` — the call carries a credential and the allowlist does not name its hosts: it is empty or has an entry that leaves the host to the caller, or every entry matching the target reaches it through a wildcard past the registrable domain written under it, judged with the Public Suffix List (the message then names the host to list) (`http_request_denied`); `call_permission_required` — no `X-Run-Id`, an enforced org default governs the integration in this space and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`http_request_denied`); `credential_proxy_closed` — no `X-Run-Id`, and the space's `credential_proxy_open` is `false`, whatever the caller's role (`proxy_internal_response`); `tool_blocked_in_space` — the connection's auth backs an `api_call` tool the space or the organization blocked, or (on a streamed upload, `X-Stream-Request`) an `api_upload` tool one of them blocked; `remote_mcp_endpoint_not_proxied` — `X-Target` is the connection's remote MCP endpoint (same origin and path, query and trailing slash ignored; the whole origin of an SSE endpoint): that server is reached through its tools, which apply the space's tool policy (a redirect hop onto it is refused too, as `unauthorized_target`); `forbidden` — the principal lacks the permission of the path the call takes (`credential-proxy:call` with `X-Run-Id`, `credential-proxy:call-own` or `credential-proxy:call` without), session bound to a different principal, cookie session used, or `X-Run-Id` names another actor's run or a run the platform executes.",
+            "description": "Forbidden. `unauthorized_target` — the target carries userinfo (`user:pass@host`), or is not in `authorized_uris`, or, on a call that substitutes a `{{credential_field}}`, a redirect hop is not (any other call gets that 3xx back unfollowed), or the connection does not render the declared list (`Proxy-Status` error `http_request_denied`); `blocked_target` — it resolves into a blocked network range (`destination_ip_prohibited`); `credential_exfiltration_refused` — the call carries a credential and the allowlist does not name its hosts: it is empty or has an entry that leaves the host to the caller, or every entry matching the target reaches it through a wildcard past the registrable domain written under it, judged with the Public Suffix List (the message then names the host to list) (`http_request_denied`); `call_permission_required` — no `X-Run-Id`, an enforced org default governs the integration in this space and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`http_request_denied`); `credential_proxy_closed` — no `X-Run-Id`, and the space's `credential_proxy_open` is `false`, whatever the caller's role (`proxy_internal_response`); `tool_blocked_in_space` — the connection's auth backs an `api_call` tool the space or the organization blocked, or (on a streamed upload, `X-Stream-Request`) an `api_upload` tool one of them blocked; `remote_mcp_endpoint_not_proxied` — `X-Target` is the connection's remote MCP endpoint (same origin and path, query and trailing slash ignored; the whole origin of an SSE endpoint): that server is reached through its tools, which apply the space's tool policy (a redirect hop that would be followed onto it is refused too, as `unauthorized_target`); `forbidden` — the principal lacks the permission of the path the call takes (`credential-proxy:call` with `X-Run-Id`, `credential-proxy:call-own` or `credential-proxy:call` without), session bound to a different principal, cookie session used, or `X-Run-Id` names another actor's run or a run the platform executes; `api_access_refused` — with `X-Run-Id`, the run's agent limits this integration's `api_call` (`integrations_configuration.<id>._meta[\"dev.appstrate/api\"]`) and the method, a method- or URL-override header, a `_method` query key or the target is outside that limit (a redirect outside it is returned unfollowed); the message names what is allowed (`http_request_denied`).",
             "headers": {
               "Proxy-Status": {
                 "description": "RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit).",
@@ -39437,7 +39571,7 @@
             }
           },
           "403": {
-            "description": "Forbidden. `unauthorized_target` — the target carries userinfo (`user:pass@host`), or is not in `authorized_uris`, or, on a call that substitutes a `{{credential_field}}`, a redirect hop is not (any other call gets that 3xx back unfollowed), or the connection does not render the declared list (`Proxy-Status` error `http_request_denied`); `blocked_target` — it resolves into a blocked network range (`destination_ip_prohibited`); `credential_exfiltration_refused` — the call carries a credential and the allowlist does not name its hosts: it is empty or has an entry that leaves the host to the caller, or every entry matching the target reaches it through a wildcard past the registrable domain written under it, judged with the Public Suffix List (the message then names the host to list) (`http_request_denied`); `call_permission_required` — no `X-Run-Id`, an enforced org default governs the integration in this space and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`http_request_denied`); `credential_proxy_closed` — no `X-Run-Id`, and the space's `credential_proxy_open` is `false`, whatever the caller's role (`proxy_internal_response`); `tool_blocked_in_space` — the connection's auth backs an `api_call` tool the space or the organization blocked, or (on a streamed upload, `X-Stream-Request`) an `api_upload` tool one of them blocked; `remote_mcp_endpoint_not_proxied` — `X-Target` is the connection's remote MCP endpoint (same origin and path, query and trailing slash ignored; the whole origin of an SSE endpoint): that server is reached through its tools, which apply the space's tool policy (a redirect hop onto it is refused too, as `unauthorized_target`); `forbidden` — the principal lacks the permission of the path the call takes (`credential-proxy:call` with `X-Run-Id`, `credential-proxy:call-own` or `credential-proxy:call` without), session bound to a different principal, cookie session used, or `X-Run-Id` names another actor's run or a run the platform executes.",
+            "description": "Forbidden. `unauthorized_target` — the target carries userinfo (`user:pass@host`), or is not in `authorized_uris`, or, on a call that substitutes a `{{credential_field}}`, a redirect hop is not (any other call gets that 3xx back unfollowed), or the connection does not render the declared list (`Proxy-Status` error `http_request_denied`); `blocked_target` — it resolves into a blocked network range (`destination_ip_prohibited`); `credential_exfiltration_refused` — the call carries a credential and the allowlist does not name its hosts: it is empty or has an entry that leaves the host to the caller, or every entry matching the target reaches it through a wildcard past the registrable domain written under it, judged with the Public Suffix List (the message then names the host to list) (`http_request_denied`); `call_permission_required` — no `X-Run-Id`, an enforced org default governs the integration in this space and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`http_request_denied`); `credential_proxy_closed` — no `X-Run-Id`, and the space's `credential_proxy_open` is `false`, whatever the caller's role (`proxy_internal_response`); `tool_blocked_in_space` — the connection's auth backs an `api_call` tool the space or the organization blocked, or (on a streamed upload, `X-Stream-Request`) an `api_upload` tool one of them blocked; `remote_mcp_endpoint_not_proxied` — `X-Target` is the connection's remote MCP endpoint (same origin and path, query and trailing slash ignored; the whole origin of an SSE endpoint): that server is reached through its tools, which apply the space's tool policy (a redirect hop that would be followed onto it is refused too, as `unauthorized_target`); `forbidden` — the principal lacks the permission of the path the call takes (`credential-proxy:call` with `X-Run-Id`, `credential-proxy:call-own` or `credential-proxy:call` without), session bound to a different principal, cookie session used, or `X-Run-Id` names another actor's run or a run the platform executes; `api_access_refused` — with `X-Run-Id`, the run's agent limits this integration's `api_call` (`integrations_configuration.<id>._meta[\"dev.appstrate/api\"]`) and the method, a method- or URL-override header, a `_method` query key or the target is outside that limit (a redirect outside it is returned unfollowed); the message names what is allowed (`http_request_denied`).",
             "headers": {
               "Proxy-Status": {
                 "description": "RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit).",
@@ -39810,7 +39944,7 @@
             }
           },
           "403": {
-            "description": "Forbidden. `unauthorized_target` — the target carries userinfo (`user:pass@host`), or is not in `authorized_uris`, or, on a call that substitutes a `{{credential_field}}`, a redirect hop is not (any other call gets that 3xx back unfollowed), or the connection does not render the declared list (`Proxy-Status` error `http_request_denied`); `blocked_target` — it resolves into a blocked network range (`destination_ip_prohibited`); `credential_exfiltration_refused` — the call carries a credential and the allowlist does not name its hosts: it is empty or has an entry that leaves the host to the caller, or every entry matching the target reaches it through a wildcard past the registrable domain written under it, judged with the Public Suffix List (the message then names the host to list) (`http_request_denied`); `call_permission_required` — no `X-Run-Id`, an enforced org default governs the integration in this space and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`http_request_denied`); `credential_proxy_closed` — no `X-Run-Id`, and the space's `credential_proxy_open` is `false`, whatever the caller's role (`proxy_internal_response`); `tool_blocked_in_space` — the connection's auth backs an `api_call` tool the space or the organization blocked, or (on a streamed upload, `X-Stream-Request`) an `api_upload` tool one of them blocked; `remote_mcp_endpoint_not_proxied` — `X-Target` is the connection's remote MCP endpoint (same origin and path, query and trailing slash ignored; the whole origin of an SSE endpoint): that server is reached through its tools, which apply the space's tool policy (a redirect hop onto it is refused too, as `unauthorized_target`); `forbidden` — the principal lacks the permission of the path the call takes (`credential-proxy:call` with `X-Run-Id`, `credential-proxy:call-own` or `credential-proxy:call` without), session bound to a different principal, cookie session used, or `X-Run-Id` names another actor's run or a run the platform executes.",
+            "description": "Forbidden. `unauthorized_target` — the target carries userinfo (`user:pass@host`), or is not in `authorized_uris`, or, on a call that substitutes a `{{credential_field}}`, a redirect hop is not (any other call gets that 3xx back unfollowed), or the connection does not render the declared list (`Proxy-Status` error `http_request_denied`); `blocked_target` — it resolves into a blocked network range (`destination_ip_prohibited`); `credential_exfiltration_refused` — the call carries a credential and the allowlist does not name its hosts: it is empty or has an entry that leaves the host to the caller, or every entry matching the target reaches it through a wildcard past the registrable domain written under it, judged with the Public Suffix List (the message then names the host to list) (`http_request_denied`); `call_permission_required` — no `X-Run-Id`, an enforced org default governs the integration in this space and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`http_request_denied`); `credential_proxy_closed` — no `X-Run-Id`, and the space's `credential_proxy_open` is `false`, whatever the caller's role (`proxy_internal_response`); `tool_blocked_in_space` — the connection's auth backs an `api_call` tool the space or the organization blocked, or (on a streamed upload, `X-Stream-Request`) an `api_upload` tool one of them blocked; `remote_mcp_endpoint_not_proxied` — `X-Target` is the connection's remote MCP endpoint (same origin and path, query and trailing slash ignored; the whole origin of an SSE endpoint): that server is reached through its tools, which apply the space's tool policy (a redirect hop that would be followed onto it is refused too, as `unauthorized_target`); `forbidden` — the principal lacks the permission of the path the call takes (`credential-proxy:call` with `X-Run-Id`, `credential-proxy:call-own` or `credential-proxy:call` without), session bound to a different principal, cookie session used, or `X-Run-Id` names another actor's run or a run the platform executes; `api_access_refused` — with `X-Run-Id`, the run's agent limits this integration's `api_call` (`integrations_configuration.<id>._meta[\"dev.appstrate/api\"]`) and the method, a method- or URL-override header, a `_method` query key or the target is outside that limit (a redirect outside it is returned unfollowed); the message names what is allowed (`http_request_denied`).",
             "headers": {
               "Proxy-Status": {
                 "description": "RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit).",
@@ -40183,7 +40317,7 @@
             }
           },
           "403": {
-            "description": "Forbidden. `unauthorized_target` — the target carries userinfo (`user:pass@host`), or is not in `authorized_uris`, or, on a call that substitutes a `{{credential_field}}`, a redirect hop is not (any other call gets that 3xx back unfollowed), or the connection does not render the declared list (`Proxy-Status` error `http_request_denied`); `blocked_target` — it resolves into a blocked network range (`destination_ip_prohibited`); `credential_exfiltration_refused` — the call carries a credential and the allowlist does not name its hosts: it is empty or has an entry that leaves the host to the caller, or every entry matching the target reaches it through a wildcard past the registrable domain written under it, judged with the Public Suffix List (the message then names the host to list) (`http_request_denied`); `call_permission_required` — no `X-Run-Id`, an enforced org default governs the integration in this space and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`http_request_denied`); `credential_proxy_closed` — no `X-Run-Id`, and the space's `credential_proxy_open` is `false`, whatever the caller's role (`proxy_internal_response`); `tool_blocked_in_space` — the connection's auth backs an `api_call` tool the space or the organization blocked, or (on a streamed upload, `X-Stream-Request`) an `api_upload` tool one of them blocked; `remote_mcp_endpoint_not_proxied` — `X-Target` is the connection's remote MCP endpoint (same origin and path, query and trailing slash ignored; the whole origin of an SSE endpoint): that server is reached through its tools, which apply the space's tool policy (a redirect hop onto it is refused too, as `unauthorized_target`); `forbidden` — the principal lacks the permission of the path the call takes (`credential-proxy:call` with `X-Run-Id`, `credential-proxy:call-own` or `credential-proxy:call` without), session bound to a different principal, cookie session used, or `X-Run-Id` names another actor's run or a run the platform executes.",
+            "description": "Forbidden. `unauthorized_target` — the target carries userinfo (`user:pass@host`), or is not in `authorized_uris`, or, on a call that substitutes a `{{credential_field}}`, a redirect hop is not (any other call gets that 3xx back unfollowed), or the connection does not render the declared list (`Proxy-Status` error `http_request_denied`); `blocked_target` — it resolves into a blocked network range (`destination_ip_prohibited`); `credential_exfiltration_refused` — the call carries a credential and the allowlist does not name its hosts: it is empty or has an entry that leaves the host to the caller, or every entry matching the target reaches it through a wildcard past the registrable domain written under it, judged with the Public Suffix List (the message then names the host to list) (`http_request_denied`); `call_permission_required` — no `X-Run-Id`, an enforced org default governs the integration in this space and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`http_request_denied`); `credential_proxy_closed` — no `X-Run-Id`, and the space's `credential_proxy_open` is `false`, whatever the caller's role (`proxy_internal_response`); `tool_blocked_in_space` — the connection's auth backs an `api_call` tool the space or the organization blocked, or (on a streamed upload, `X-Stream-Request`) an `api_upload` tool one of them blocked; `remote_mcp_endpoint_not_proxied` — `X-Target` is the connection's remote MCP endpoint (same origin and path, query and trailing slash ignored; the whole origin of an SSE endpoint): that server is reached through its tools, which apply the space's tool policy (a redirect hop that would be followed onto it is refused too, as `unauthorized_target`); `forbidden` — the principal lacks the permission of the path the call takes (`credential-proxy:call` with `X-Run-Id`, `credential-proxy:call-own` or `credential-proxy:call` without), session bound to a different principal, cookie session used, or `X-Run-Id` names another actor's run or a run the platform executes; `api_access_refused` — with `X-Run-Id`, the run's agent limits this integration's `api_call` (`integrations_configuration.<id>._meta[\"dev.appstrate/api\"]`) and the method, a method- or URL-override header, a `_method` query key or the target is outside that limit (a redirect outside it is returned unfollowed); the message names what is allowed (`http_request_denied`).",
             "headers": {
               "Proxy-Status": {
                 "description": "RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit).",
@@ -40556,7 +40690,7 @@
             }
           },
           "403": {
-            "description": "Forbidden. `unauthorized_target` — the target carries userinfo (`user:pass@host`), or is not in `authorized_uris`, or, on a call that substitutes a `{{credential_field}}`, a redirect hop is not (any other call gets that 3xx back unfollowed), or the connection does not render the declared list (`Proxy-Status` error `http_request_denied`); `blocked_target` — it resolves into a blocked network range (`destination_ip_prohibited`); `credential_exfiltration_refused` — the call carries a credential and the allowlist does not name its hosts: it is empty or has an entry that leaves the host to the caller, or every entry matching the target reaches it through a wildcard past the registrable domain written under it, judged with the Public Suffix List (the message then names the host to list) (`http_request_denied`); `call_permission_required` — no `X-Run-Id`, an enforced org default governs the integration in this space and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`http_request_denied`); `credential_proxy_closed` — no `X-Run-Id`, and the space's `credential_proxy_open` is `false`, whatever the caller's role (`proxy_internal_response`); `tool_blocked_in_space` — the connection's auth backs an `api_call` tool the space or the organization blocked, or (on a streamed upload, `X-Stream-Request`) an `api_upload` tool one of them blocked; `remote_mcp_endpoint_not_proxied` — `X-Target` is the connection's remote MCP endpoint (same origin and path, query and trailing slash ignored; the whole origin of an SSE endpoint): that server is reached through its tools, which apply the space's tool policy (a redirect hop onto it is refused too, as `unauthorized_target`); `forbidden` — the principal lacks the permission of the path the call takes (`credential-proxy:call` with `X-Run-Id`, `credential-proxy:call-own` or `credential-proxy:call` without), session bound to a different principal, cookie session used, or `X-Run-Id` names another actor's run or a run the platform executes.",
+            "description": "Forbidden. `unauthorized_target` — the target carries userinfo (`user:pass@host`), or is not in `authorized_uris`, or, on a call that substitutes a `{{credential_field}}`, a redirect hop is not (any other call gets that 3xx back unfollowed), or the connection does not render the declared list (`Proxy-Status` error `http_request_denied`); `blocked_target` — it resolves into a blocked network range (`destination_ip_prohibited`); `credential_exfiltration_refused` — the call carries a credential and the allowlist does not name its hosts: it is empty or has an entry that leaves the host to the caller, or every entry matching the target reaches it through a wildcard past the registrable domain written under it, judged with the Public Suffix List (the message then names the host to list) (`http_request_denied`); `call_permission_required` — no `X-Run-Id`, an enforced org default governs the integration in this space and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`http_request_denied`); `credential_proxy_closed` — no `X-Run-Id`, and the space's `credential_proxy_open` is `false`, whatever the caller's role (`proxy_internal_response`); `tool_blocked_in_space` — the connection's auth backs an `api_call` tool the space or the organization blocked, or (on a streamed upload, `X-Stream-Request`) an `api_upload` tool one of them blocked; `remote_mcp_endpoint_not_proxied` — `X-Target` is the connection's remote MCP endpoint (same origin and path, query and trailing slash ignored; the whole origin of an SSE endpoint): that server is reached through its tools, which apply the space's tool policy (a redirect hop that would be followed onto it is refused too, as `unauthorized_target`); `forbidden` — the principal lacks the permission of the path the call takes (`credential-proxy:call` with `X-Run-Id`, `credential-proxy:call-own` or `credential-proxy:call` without), session bound to a different principal, cookie session used, or `X-Run-Id` names another actor's run or a run the platform executes; `api_access_refused` — with `X-Run-Id`, the run's agent limits this integration's `api_call` (`integrations_configuration.<id>._meta[\"dev.appstrate/api\"]`) and the method, a method- or URL-override header, a `_method` query key or the target is outside that limit (a redirect outside it is returned unfollowed); the message names what is allowed (`http_request_denied`).",
             "headers": {
               "Proxy-Status": {
                 "description": "RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit).",
@@ -44107,7 +44241,7 @@
           },
           "code": {
             "type": "string",
-            "description": "On a connection-resolution item (`field: integrations.<id>`) one of `not_connected`, `needs_reconnection`, `pinned_connection_unavailable`, `override_connection_unavailable`, `override_outranked`, `connection_set_too_large`, `must_choose_connection`, `insufficient_scopes`, `auth_key_mismatch`, `auth_serves_no_selected_tool`, `auth_key_serves_no_selected_tool`, `auth_key_on_unauthenticated_integration`, `required_integration_unbound`, `integration_not_active`, `integration_transport_unsupported` — the extras below are keyed on it — or one of `integration_not_found`, `integration_wrong_type`, `integration_invalid_manifest` (the declared integration's manifest could not be loaded; no extras), or, on `POST /api/runs/remote` only, `remote_binds_one_connection` (the cascade binds several connections to an integration, and a remote runner addresses one per integration; no extras). On a launch response's `warnings[]` item, one of `not_connected`, `must_choose_connection`, `auth_key_mismatch`, `integration_not_active`, `integration_transport_unsupported`, `integration_unbound`, `integration_served_without_connection`, `skill_scripts_need_sandbox` (see ConnectionResolutionWarning and RunLaunchWarning). On a refused launch override key (`field: connection_overrides.<id>` or `dependency_overrides.<id>`), one of `undeclared_connection_override`, `undeclared_dependency_override`. On any other validation item, the validator's own code."
+            "description": "On a connection-resolution item (`field: integrations.<id>`) one of `not_connected`, `needs_reconnection`, `pinned_connection_unavailable`, `override_connection_unavailable`, `override_outranked`, `connection_set_too_large`, `must_choose_connection`, `insufficient_scopes`, `excess_scopes`, `auth_key_mismatch`, `auth_serves_no_selected_tool`, `auth_key_serves_no_selected_tool`, `auth_key_on_unauthenticated_integration`, `required_integration_unbound`, `integration_not_active`, `integration_transport_unsupported` — the extras below are keyed on it — or one of `integration_not_found`, `integration_wrong_type`, `integration_invalid_manifest` (the declared integration's manifest could not be loaded; no extras), or, on `POST /api/runs/remote` only, `remote_binds_one_connection` (the cascade binds several connections to an integration, and a remote runner addresses one per integration; no extras). On a launch response's `warnings[]` item, one of `not_connected`, `must_choose_connection`, `auth_key_mismatch`, `integration_not_active`, `integration_transport_unsupported`, `integration_unbound`, `integration_served_without_connection`, `skill_scripts_need_sandbox` (see ConnectionResolutionWarning and RunLaunchWarning). On a refused launch override key (`field: connection_overrides.<id>` or `dependency_overrides.<id>`), one of `undeclared_connection_override`, `undeclared_dependency_override`. On any other validation item, the validator's own code."
           },
           "message": {
             "type": "string"
@@ -44137,7 +44271,8 @@
                 "owned_by_actor",
                 "needs_reconnection",
                 "scopes_granted",
-                "missing_scopes"
+                "missing_scopes",
+                "extra_scopes"
               ],
               "properties": {
                 "id": {
@@ -44172,6 +44307,13 @@
                     "type": "string"
                   },
                   "description": "Scopes the agent's selected tools require that the connection lacks; empty when it covers them. A run naming a candidate with a non-empty list fails with `insufficient_scopes`. Always empty on the credential proxy, which selects no tool."
+                },
+                "extra_scopes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Catalog scopes the connection grants beyond the agent's selection, as readiness `candidates[].extra_scopes`; empty when none, when it also misses some, or when breadth is unjudged. Where the integration has `refuse_broader_connections`, a run naming a candidate with a non-empty list fails with `excess_scopes`, and `message` says so. Always empty on the credential proxy, which never refuses one."
                 }
               }
             },
@@ -44179,7 +44321,7 @@
           },
           "connection_id": {
             "type": "string",
-            "description": "Populated on `needs_reconnection` and `insufficient_scopes`. On `needs_reconnection` with a replacement `remedy`, it identifies the connection to replace. Otherwise its owner may forward it as the connect kickoff's `connection_id`, with no `scopes`, so the existing connection is reconnected in place (what it holds plus the auth's manifest `required_scopes`) rather than duplicated. On `insufficient_scopes`, forwarding it upgrades that connection, which widens every agent that uses it: only under `remedy: upgrade_or_new`. Populated on `auth_serves_no_selected_tool` too, naming the connection an explicit set (pin, org default, run or schedule override) binds whose auth exposes none of the agent's selected tools: the remedy is taking it out of the set, not a connect flow."
+            "description": "Populated on `needs_reconnection`, `insufficient_scopes` and `excess_scopes` (the connection to take out of the binding). On `needs_reconnection` with a replacement `remedy`, it identifies the connection to replace. Otherwise its owner may forward it as the connect kickoff's `connection_id`, with no `scopes`, so the existing connection is reconnected in place (what it holds plus the auth's manifest `required_scopes`) rather than duplicated. On `insufficient_scopes`, forwarding it upgrades that connection, which widens every agent that uses it: only under `remedy: upgrade_or_new`. Populated on `auth_serves_no_selected_tool` too, naming the connection an explicit set (pin, org default, run or schedule override) binds whose auth exposes none of the agent's selected tools: the remedy is taking it out of the set, not a connect flow."
           },
           "missing_scopes": {
             "type": "array",
@@ -44187,6 +44329,13 @@
               "type": "string"
             },
             "description": "Populated on `insufficient_scopes`. OAuth scopes the agent's selected tools require that the connection lacks."
+          },
+          "extra_scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Populated on `excess_scopes`: the integration refuses broader connections (`refuse_broader_connections`). Scopes of its catalog the connection grants that the agent does not ask for, identity scopes aside."
           },
           "remedy": {
             "type": "string",
@@ -44196,22 +44345,22 @@
               "rebind_by_admin",
               "rebind_by_schedule_owner"
             ],
-            "description": "Populated on `insufficient_scopes` and on `needs_reconnection` for an unidentifiable account. The latter requires changing the binding. Shares, pins and schedules keep the original connection ID until explicitly changed. `new_connection` — start a connect kickoff without `connection_id`, with `scopes: required_scopes`, then bind the new connection (a pin, or `connection_overrides`). `upgrade_or_new` — the same, or, the connection being the caller's own, forward `connection_id` to upgrade it in place, which widens every agent that uses it. `rebind_by_admin` — an admin pin or an enforced org default binds the connection: an admin must switch that binding, and no connect flow clears it. `rebind_by_schedule_owner` — the schedule's `connection_overrides` bind it: the schedule's owner must switch them."
+            "description": "Populated on `insufficient_scopes`, on `excess_scopes` (never `upgrade_or_new`, a re-consent only adding scopes) and on `needs_reconnection` for an unidentifiable account. The latter requires changing the binding. Shares, pins and schedules keep the original connection ID until explicitly changed. `new_connection` — start a connect kickoff without `connection_id`, with `scopes: required_scopes`, then bind the new connection (a pin, or `connection_overrides`). `upgrade_or_new` — the same, or, the connection being the caller's own, forward `connection_id` to upgrade it in place, which widens every agent that uses it. `rebind_by_admin` — an admin pin or an enforced org default binds the connection: an admin must switch that binding, and no connect flow clears it. `rebind_by_schedule_owner` — the schedule's `connection_overrides` bind it: the schedule's owner must switch them."
           },
           "owned_by_actor": {
             "type": "boolean",
-            "description": "Populated on `insufficient_scopes` and `needs_reconnection`. True when the connection belongs to the calling actor, who alone may reconnect or upgrade it; false for another member's shared row."
+            "description": "Populated on `insufficient_scopes`, `excess_scopes` and `needs_reconnection`. True when the connection belongs to the calling actor, who alone may reconnect or upgrade it; false for another member's shared row."
           },
           "required_scopes": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "Populated on `not_connected`, `auth_key_mismatch` and `insufficient_scopes` (never on `needs_reconnection`, whose reconnect re-consents what the connection holds plus the auth's manifest `required_scopes`). OAuth scopes the run's selected tools require on `auth_key`, empty when they require none. Forward as `scopes`, the empty list included, when starting a new connection so the consent covers them and no more."
+            "description": "Populated on `not_connected`, `auth_key_mismatch`, `insufficient_scopes` and `excess_scopes` (never on `needs_reconnection`, whose reconnect re-consents what the connection holds plus the auth's manifest `required_scopes`). OAuth scopes the run's selected tools require on `auth_key`, empty when they require none. Forward as `scopes`, the empty list included, when starting a new connection so the consent covers them and no more."
           },
           "auth_key": {
             "type": "string",
-            "description": "Populated on the codes a connect flow can clear (`not_connected`, `auth_key_mismatch`, `needs_reconnection`, `insufficient_scopes`). Auth key of the integration manifest the connect flow must target (`/auths/{authKey}/connect/...`)."
+            "description": "Populated on the codes a connect flow can clear (`not_connected`, `auth_key_mismatch`, `needs_reconnection`, `insufficient_scopes`, `excess_scopes`). Auth key of the integration manifest the connect flow must target (`/auths/{authKey}/connect/...`)."
           },
           "required_auth_key": {
             "type": "string",
@@ -44235,12 +44384,12 @@
               "org_default",
               "fallback_auto"
             ],
-            "description": "The cascade layer the item is about: the one whose set failed (`pinned_connection_unavailable`, `override_connection_unavailable`, `override_outranked`, the selection's layer on `connection_set_too_large`, and a member failing its health check — `needs_reconnection`, `insufficient_scopes`, `auth_serves_no_selected_tool`), or the one that chose `[]` (`required_integration_unbound`, `integration_unbound`). Absent when no layer bound anything."
+            "description": "The cascade layer the item is about: the one whose set failed (`pinned_connection_unavailable`, `override_connection_unavailable`, `override_outranked`, the selection's layer on `connection_set_too_large`, and a member failing its health check — `needs_reconnection`, `insufficient_scopes`, `excess_scopes`, `auth_serves_no_selected_tool`), or the one that chose `[]` (`required_integration_unbound`, `integration_unbound`). Absent when no layer bound anything."
           },
           "connect_url": {
             "type": "string",
             "format": "uri",
-            "description": "Ready-to-open hosted-connect link for this item. Populated only on a run-kickoff 409, launch `warnings[]`, a `/api/credential-proxy/tools/call` connection-selection 409 or a `refusal` of a `not_ready` entry of `GET /api/credential-proxy/tools` whose caller opted in (`X-Appstrate-Connect-Offers`), and only on the items an oauth2 connect flow can clear for the calling actor (`not_connected` or `auth_key_mismatch` naming an `auth_key`, or `needs_reconnection` on a connection the actor owns, which the link reconnects in place). Never on `insufficient_scopes`. Single-use and short-lived — when present, open it instead of calling the connect kickoff, which would mint a second link."
+            "description": "Ready-to-open hosted-connect link for this item. Populated only on a run-kickoff 409, launch `warnings[]`, a `/api/credential-proxy/tools/call` connection-selection 409 or a `refusal` of a `not_ready` entry of `GET /api/credential-proxy/tools` whose caller opted in (`X-Appstrate-Connect-Offers`), and only on the items an oauth2 connect flow can clear for the calling actor (`not_connected` or `auth_key_mismatch` naming an `auth_key`, or `needs_reconnection` on a connection the actor owns, which the link reconnects in place). Never on `insufficient_scopes` or `excess_scopes`. Single-use and short-lived — when present, open it instead of calling the connect kickoff, which would mint a second link."
           },
           "expiresAt": {
             "type": "string",
@@ -44332,6 +44481,7 @@
                   "connection_set_too_large",
                   "must_choose_connection",
                   "insufficient_scopes",
+                  "excess_scopes",
                   "auth_key_mismatch",
                   "auth_serves_no_selected_tool",
                   "auth_key_serves_no_selected_tool",
@@ -45774,6 +45924,26 @@
                     "required": {
                       "type": "boolean",
                       "description": "AFPS §4.4 — `true`: a run refuses to start unless a connection binds. Absent or `false`: the run starts without it, reported in the launch response's `warnings`."
+                    },
+                    "api_access": {
+                      "type": "object",
+                      "description": "The agent's limit on `api_call` (`_meta[\"dev.appstrate/api\"]`): a run's calls outside it answer `403 api_access_refused`. Absent: no limit. An empty array allows nothing (a stored limit that cannot be read).",
+                      "properties": {
+                        "methods": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]
+                          }
+                        },
+                        "uris": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "`authorized_uris` patterns, matched without query string and fragment."
+                        }
+                      }
                     }
                   }
                 }
@@ -47706,7 +47876,7 @@
               "fallback_auto",
               null
             ],
-            "description": "The cascade layer that bound the FIRST connection of a non-empty set — under governance the floor's (`admin_pin` / `org_default_enforced`), whatever its additions came from; per-connection provenance is the `source` of each entry in the run's `resolved_connections` — or the layer whose set failed (an unreachable member — `pinned_connection_unavailable` / `override_connection_unavailable`; a launch override outside a governing set that allows no additions — `override_outranked`; an empty set on a required integration — `required_integration_unbound`; or one failing its health check — `needs_reconnection`, `insufficient_scopes`, `auth_serves_no_selected_tool`). `null` when no layer bound anything (`not_connected`, `must_choose_connection`, `auth_key_mismatch`, `auth_key_serves_no_selected_tool`, `auth_key_on_unauthenticated_integration`, `integration_not_active`), when the integration binds none (`[]` — `warning.source` names the layer that chose it), when the run serves it without a credential (`warning.code` is then `integration_served_without_connection`, `error_code` `null`) and when there is no verdict at all (the integration manifest could not be loaded; `error_code` is then `null` too)."
+            "description": "The cascade layer that bound the FIRST connection of a non-empty set — under governance the floor's (`admin_pin` / `org_default_enforced`), whatever its additions came from; per-connection provenance is the `source` of each entry in the run's `resolved_connections` — or the layer whose set failed (an unreachable member — `pinned_connection_unavailable` / `override_connection_unavailable`; a launch override outside a governing set that allows no additions — `override_outranked`; an empty set on a required integration — `required_integration_unbound`; or one failing its health check — `needs_reconnection`, `insufficient_scopes`, `excess_scopes`, `auth_serves_no_selected_tool`). `null` when no layer bound anything (`not_connected`, `must_choose_connection`, `auth_key_mismatch`, `auth_key_serves_no_selected_tool`, `auth_key_on_unauthenticated_integration`, `integration_not_active`), when the integration binds none (`[]` — `warning.source` names the layer that chose it), when the run serves it without a credential (`warning.code` is then `integration_served_without_connection`, `error_code` `null`) and when there is no verdict at all (the integration manifest could not be loaded; `error_code` is then `null` too)."
           },
           "level": {
             "type": ["string", "null"],
@@ -47724,6 +47894,7 @@
               "connection_set_too_large",
               "must_choose_connection",
               "insufficient_scopes",
+              "excess_scopes",
               "auth_key_mismatch",
               "auth_serves_no_selected_tool",
               "auth_key_serves_no_selected_tool",
@@ -47751,7 +47922,7 @@
               "type": "string"
             },
             "maxItems": 20,
-            "description": "The set the next run binds — empty when it binds none. When a member fails its health check (`needs_reconnection`, `insufficient_scopes`, `auth_serves_no_selected_tool`), the whole set that layer tried to bind; empty on any other error."
+            "description": "The set the next run binds — empty when it binds none. When a member fails its health check (`needs_reconnection`, `insufficient_scopes`, `excess_scopes`, `auth_serves_no_selected_tool`), the whole set that layer tried to bind; empty on any other error."
           },
           "resolved_missing_scopes": {
             "type": "array",
@@ -47816,6 +47987,7 @@
                 "needs_reconnection",
                 "missing_scopes",
                 "scope_fit",
+                "extra_scopes",
                 "is_own",
                 "allowed_actions"
               ],
@@ -47889,7 +48061,14 @@
                 "scope_fit": {
                   "type": "string",
                   "enum": ["exact", "unjudged", "broader", "missing"],
-                  "description": "The granted scopes against the agent's selection. `exact` — covers it and grants nothing beyond it and the auth's manifest `required_scopes`. `unjudged` — covers it on an auth that is not `oauth2` or declares no `scope_catalog`, so breadth is unknown. `broader` — covers it and grants more. `missing` — does not cover it (`missing_scopes`)."
+                  "description": "The granted scopes against the agent's selection. `exact` — covers it and grants nothing beyond it and the auth's manifest `required_scopes`. `unjudged` — covers it on an auth that is not `oauth2` or declares no `scope_catalog`, so breadth is unknown. `broader` — covers it and grants more (`extra_scopes`). `missing` — does not cover it (`missing_scopes`)."
+                },
+                "extra_scopes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "On `scope_fit: broader`, the catalog scopes the connection grants beyond the agent's selection and the auth's manifest `required_scopes`, identity scopes aside; empty otherwise. An integration with `refuse_broader_connections` refuses a run bound to it (`excess_scopes`)."
                 },
                 "is_own": {
                   "type": "boolean"
@@ -47944,6 +48123,7 @@
                         "connection_set_too_large",
                         "must_choose_connection",
                         "insufficient_scopes",
+                        "excess_scopes",
                         "auth_key_mismatch",
                         "auth_serves_no_selected_tool",
                         "auth_key_serves_no_selected_tool",

@@ -721,3 +721,42 @@ describe("detectCycle", () => {
     expect(result.cyclePath![result.cyclePath!.length - 1]).toBe("@acme/integ-a");
   });
 });
+
+describe("integration api_access round trip", () => {
+  const ID = "@acme/outlook";
+  const manifest = (meta?: Record<string, unknown>) => ({
+    dependencies: { integrations: { [ID]: "^1.0.0" } },
+    integrations_configuration: {
+      [ID]: { tools: ["api_call"], ...(meta ? { _meta: meta } : {}) },
+    },
+  });
+
+  it("reads the limit and writes it back beside the other _meta keys", () => {
+    const m = manifest({ "dev.appstrate/api": { methods: ["GET"] }, "dev.acme/x": 1 });
+    const entries = parseManifestIntegrations(m);
+    expect(entries[0]!.api_access).toEqual({ methods: ["GET"] });
+    writeManifestIntegrations(m, entries);
+    expect(m.integrations_configuration[ID]!._meta).toEqual({
+      "dev.appstrate/api": { methods: ["GET"] },
+      "dev.acme/x": 1,
+    });
+  });
+
+  it("writes a limit onto a manifest that had no configuration", () => {
+    const m: Record<string, unknown> = {};
+    writeManifestIntegrations(m, [{ id: ID, version: "^1.0.0", api_access: { methods: ["GET"] } }]);
+    expect(m.integrations_configuration).toEqual({
+      [ID]: { _meta: { "dev.appstrate/api": { methods: ["GET"] } } },
+    });
+  });
+
+  it("removes only its own key, and an emptied _meta", () => {
+    const kept = manifest({ "dev.appstrate/api": { methods: ["GET"] }, "dev.acme/x": 1 });
+    writeManifestIntegrations(kept, [{ id: ID, version: "^1.0.0" }]);
+    expect(kept.integrations_configuration[ID]!._meta).toEqual({ "dev.acme/x": 1 });
+
+    const emptied = manifest({ "dev.appstrate/api": { methods: ["GET"] } });
+    writeManifestIntegrations(emptied, [{ id: ID, version: "^1.0.0", tools: ["api_call"] }]);
+    expect(emptied.integrations_configuration[ID]).toEqual({ tools: ["api_call"] });
+  });
+});

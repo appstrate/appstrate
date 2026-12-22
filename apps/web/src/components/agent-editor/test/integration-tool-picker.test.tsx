@@ -292,3 +292,54 @@ describe("IntegrationToolPicker — a blocked api_call", () => {
     expect(html).not.toContain("Bloqué dans cet espace");
   });
 });
+
+describe("IntegrationToolPicker — API access", () => {
+  function renderOver(entry: Partial<ResourceEntry>): string {
+    const queryClient = seedDetail(new QueryClient(), {
+      manifest: {
+        auths: { primary: { type: "api_key" } },
+        _meta: { "dev.appstrate/api": { auths: { primary: {} } } },
+      },
+      allow_undeclared_tools: true,
+      tool_catalog: [{ name: "api_call", origin: "declared" }],
+    });
+    return renderPicker(entry, { queryClient });
+  }
+
+  const FIELD = 'data-testid="api-access"';
+  const radio = (html: string, mode: string) =>
+    new RegExp(`<button[^>]*data-testid="api-access-${mode}"[^>]*>`).exec(html)?.[0] ?? "";
+  const error = (kind: string) => i18n.t(`settings:agentEditor.integrations.apiAccess.${kind}`);
+
+  it("is offered once, only while the agent gets api_call, wildcard included", () => {
+    expect(renderOver({ tools: [] })).not.toContain(FIELD);
+    expect(renderOver({ tools: [], api_access: { methods: ["GET"] } })).not.toContain(FIELD);
+    for (const tools of [["api_call"], "*" as const]) {
+      expect(renderOver({ tools }).split(FIELD)).toHaveLength(2);
+    }
+  });
+
+  it("shows no limit, read only, or a custom one", () => {
+    const shown = (api_access: ResourceEntry["api_access"], mode: string) =>
+      radio(renderOver({ tools: ["api_call"], api_access }), mode).includes('data-checked=""');
+    expect(shown(undefined, "full")).toBe(true);
+    expect(shown({ methods: ["GET", "HEAD"] }, "readOnly")).toBe(true);
+    expect(shown({ methods: ["POST"] }, "custom")).toBe(true);
+  });
+
+  it("shows an unreadable limit as custom with its error, never as no limit", () => {
+    const html = renderOver({ tools: ["api_call"], api_access: { methods: [], uris: [] } });
+    expect(radio(html, "custom")).toContain('data-checked=""');
+    expect(radio(html, "full")).not.toContain('data-checked=""');
+    expect(html).toContain(error("error.unreadable"));
+  });
+
+  it("ties an invalid URL's error to its field", () => {
+    const html = renderOver({ tools: ["api_call"], api_access: { uris: ["nope"] } });
+    const id = /<p id="([^"]+)" role="alert"/.exec(html)?.[1];
+    expect(id).toBeDefined();
+    const input = /<input[^>]*value="nope"[^>]*>/.exec(html)?.[0];
+    expect(input).toContain('aria-invalid="true"');
+    expect(input).toContain(`aria-describedby="${id}"`);
+  });
+});

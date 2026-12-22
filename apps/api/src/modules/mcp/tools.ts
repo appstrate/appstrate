@@ -2114,8 +2114,8 @@ function buildStartRunTool(ctx: McpToolContext, inline: boolean): AppstrateToolD
             "required `connection` argument carrying the connection's label. This is also the " +
             "retry path for a `409 must_choose_connection` launch error — that error lists the " +
             "integration and its `candidate_connections`, each with a `label`, an " +
-            "`account_id`, `owned_by_actor`, `needs_reconnection`, `scopes_granted` and " +
-            "`missing_scopes`; pick the candidates the task needs — never one with " +
+            "`account_id`, `owned_by_actor`, `needs_reconnection`, `scopes_granted`, " +
+            "`missing_scopes` and `extra_scopes`; pick the candidates the task needs — never one with " +
             "`needs_reconnection: true` or a non-empty `missing_scopes`, the run fails on it — and " +
             "retry the SAME call with their `id`s here. Those fields are what tells the candidates " +
             "apart, so read them rather than listing connections separately. Each key is the " +

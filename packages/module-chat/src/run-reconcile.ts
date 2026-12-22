@@ -13,7 +13,7 @@
  * an exclusive container pair (`chk_files_single_container`).
  */
 
-import { and, asc, eq, inArray, lt, min, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, lt, min, sql, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { chatSessions, files, runs } from "@appstrate/db/schema";
 import { activeRunStatusValues, terminalRunStatusValues } from "@appstrate/core/run-status";
@@ -57,8 +57,9 @@ export async function launchingSession(orgId: string, runId: string): Promise<st
 
 function owed(endedBefore?: Date): SQL {
   return and(
-    // Bare, as the predicate of the partial index the sweep reads (`idx_runs_chat_end_owed`).
+    // As the predicate of the partial index the sweep reads (`idx_runs_chat_end_owed`).
     sql`${runs.chatEndOwed}`,
+    isNotNull(runs.originChatSessionId),
     inArray(runs.status, [...terminalRunStatusValues]),
     endedBefore && lt(runs.completedAt, endedBefore),
   )!;

@@ -12,8 +12,14 @@ import {
   type ConnectionPicker,
   type ConnectionPickerOptions,
   type ConnectionPickerPersistence,
+  type PickerProblem,
 } from "./use-connection-picker";
-import { useIntegrationDetail, useIntegrationReadinessEntry } from "../../hooks/use-integrations";
+import {
+  refusesBroaderConnections,
+  useIntegrationDetail,
+  useIntegrationReadinessEntry,
+} from "../../hooks/use-integrations";
+import { InfoTip } from "@appstrate/ui/components/info-tip";
 import { unavailableConnectionIds } from "../../lib/connection-set";
 import { ClearChoiceButton } from "./clear-choice-button";
 import { ConnectionPickerModal } from "./connection-picker-modal";
@@ -42,7 +48,7 @@ export function IntegrationConnectionPicker({
   ...rest
 }: Omit<
   LoadedPickerProps,
-  "integrationId" | "manifest" | "authStatuses" | "agentTools" | "agentScopes"
+  "integrationId" | "manifest" | "authStatuses" | "agentTools" | "agentScopes" | "refusesBroader"
 > & {
   integration: { id: string; tools?: string[] | "*"; scopes?: string[] };
 }) {
@@ -61,6 +67,7 @@ export function IntegrationConnectionPicker({
       authStatuses={detail.auths}
       agentTools={integration.tools}
       agentScopes={integration.scopes}
+      refusesBroader={refusesBroaderConnections(detail)}
     />
   );
 }
@@ -187,6 +194,7 @@ function EditableCell({
           {problemText(t, problem, picker)}
         </PickerLine>
       ))}
+      <BroaderNotice integrationId={integrationId} picker={picker} />
       {editing && (
         <ConnectionPickerModal
           integrationId={integrationId}
@@ -194,6 +202,31 @@ function EditableCell({
           onClose={() => setEditing(false)}
         />
       )}
+    </div>
+  );
+}
+
+/** One line however many bound connections are broader: information, not a problem. */
+function BroaderNotice({
+  integrationId,
+  picker: { grantedBeyond },
+}: {
+  integrationId: string;
+  picker: ConnectionPicker;
+}) {
+  const { t } = useTranslation(["agents"]);
+  if (grantedBeyond.length === 0) return null;
+  return (
+    <div
+      className="text-muted-foreground flex items-center gap-1 text-xs"
+      data-testid={`member-pick-broader-${integrationId}`}
+    >
+      <span className="min-w-0">{t("detail.integrationMemberPicker.broaderThanAgent")}</span>
+      <InfoTip>
+        <span className="break-words">
+          {t("detail.integrationMemberPicker.extraScopes", { scopes: grantedBeyond.join(", ") })}
+        </span>
+      </InfoTip>
     </div>
   );
 }
@@ -228,6 +261,9 @@ function LockedPicker({
     candidates.map((c) => c.id),
   );
   const locked = lockedConnectionIds.flatMap((id) => candidates.find((c) => c.id === id) ?? []);
+  const refused: PickerProblem[] = locked
+    .filter(picker.refuses)
+    .map((conn) => ({ kind: "excessScopes", conn }));
   const warn = outranked || gatesRun;
   return (
     <div className="flex min-w-0 flex-col gap-1" data-testid={`member-picker-${integrationId}`}>
@@ -276,6 +312,15 @@ function LockedPicker({
           {t("error.needsReconnection")}
         </PickerLine>
       )}
+      {refused.map((problem) => (
+        <PickerLine
+          key={problemTestId("member-pick", integrationId, problem)}
+          testId={problemTestId("member-pick", integrationId, problem)}
+        >
+          {problemText(t, problem, picker)}
+        </PickerLine>
+      ))}
+      <BroaderNotice integrationId={integrationId} picker={picker} />
       {outranked && (
         <PickerLine testId={`member-pick-outranked-warning-${integrationId}`}>
           {t("error.overrideOutranked")}

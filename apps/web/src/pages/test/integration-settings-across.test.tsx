@@ -45,7 +45,8 @@ const DETAIL = {
   manifest: {},
   tool_catalog: [],
   block_user_connections: false,
-  organization: { block_user_connections: false },
+  refuse_broader_connections: false,
+  organization: { block_user_connections: false, refuse_broader_connections: false },
 } as unknown as IntegrationDetailWire;
 
 /** A remote server lists a tool the organization allows, and one it has not decided on yet. */
