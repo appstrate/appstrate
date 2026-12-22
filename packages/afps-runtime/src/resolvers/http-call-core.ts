@@ -145,8 +145,9 @@ export const MAX_STREAMED_BODY_SIZE = 100 * 1024 * 1024;
  */
 export const API_CALL_BODY_FROM_FILE_RULE =
   "Never re-type file contents or base64 into the body: retyped long strings get silently " +
-  "corrupted. Write the complete request body to a workspace file and pass { fromFile } (set " +
-  "Content-Type in headers) — also for a JSON body embedding a file's base64.";
+  "corrupted. Write the complete request body to a workspace file and pass { fromFile } — also " +
+  "for a JSON body embedding a file's base64. A .json file is sent with Content-Type: " +
+  "application/json unless you set one; for any other file, set it in headers.";
 
 const fromFileBodySchema = z.object({
   fromFile: z.string().describe("Workspace-relative path to a file to send as the request body"),
@@ -267,24 +268,33 @@ const requestBodySchema = z.union([
 const BODY_FORM_KEYS = ["fromFile", "fromBytes", "multipart"] as const;
 
 /**
- * The JSON body {@link withJsonBodyAsText} takes, beside the forms the schemas below parse. No
- * array: Pi's validator wraps a lone value in one, which would send a mistaken form as JSON.
+ * The JSON object {@link normalizeJsonBody} turns into text, beside the forms the schemas below
+ * parse. No array: Pi's validator wraps a lone value in one, which would send a mistaken form as
+ * JSON.
  */
 const JSON_BODY_SCHEMA: JSONSchema = {
   type: "object",
   not: { anyOf: BODY_FORM_KEYS.map((key) => ({ required: [key] })) },
 };
 
+/** A `fromFile` path that names a JSON file. The name alone decides: the file is not read. */
+const JSON_FILE_PATH = /\.json$/i;
+
 /**
- * `args` with a JSON body as the text to send, under `Content-Type: application/json` unless the
- * call sets its own: models write a JSON body as an object. Applied before the arguments are
- * parsed, so that past it a body is one of the forms.
+ * `args` with a JSON body under `Content-Type: application/json`, unless the call sets its own:
+ * an object, which models write for a JSON body and which becomes the text to send, or a
+ * `{ fromFile }` naming a `.json` file, whose header models forget. Applied before the arguments
+ * are parsed, so that past it a body is one of the forms.
  */
-export function withJsonBodyAsText(args: unknown): unknown {
+export function normalizeJsonBody(args: unknown): unknown {
   const call = asRecordOrNull(args);
   const body = asRecordOrNull(call?.body);
-  if (!body || BODY_FORM_KEYS.some((key) => key in body)) return args;
-  const sent = { ...call, body: JSON.stringify(body) };
+  if (!body) return args;
+  const isForm = BODY_FORM_KEYS.some((key) => key in body);
+  if (isForm && !(typeof body.fromFile === "string" && JSON_FILE_PATH.test(body.fromFile))) {
+    return args;
+  }
+  const sent = isForm ? call : { ...call, body: JSON.stringify(body) };
   // Headers that are no record are the schema's to refuse.
   const headers = asRecordOrNull(call?.headers ?? {});
   if (!headers || Object.keys(headers).some((name) => name.toLowerCase() === "content-type")) {
@@ -618,7 +628,7 @@ export function makeApiCallTool(
       // Note: Uint8Array bodies are valid at the TypeScript level but
       // cannot arrive from the LLM (JSON has no binary type) — the Zod
       // schema covers every variant the LLM can produce.
-      const parsed = apiCallRequestSchema.safeParse(withJsonBodyAsText(args));
+      const parsed = apiCallRequestSchema.safeParse(normalizeJsonBody(args));
       if (!parsed.success) {
         throw new ResolverError("RESOLVER_BODY_INVALID", invalidApiCallArguments(parsed.error));
       }
