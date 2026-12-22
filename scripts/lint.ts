@@ -14,6 +14,8 @@
  * `//#lint`'s turbo `inputs` mirror this scope — see the note there.
  */
 
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   applyMissingFilePolicy,
@@ -70,15 +72,27 @@ export function assertIgnoredSetIsExact(ignored: readonly string[]): void {
 /** Bun, not the package's node shebang: it loads the `.ts` config and plugin as they are. */
 const OXLINT = [process.execPath, join(REPO_ROOT, "node_modules/oxlint/bin/oxlint")];
 
-/** The files of `handed` oxlint would lint, under the config and flags of the run. */
+/**
+ * The files of `handed` oxlint would lint, under the config and flags of the run.
+ *
+ * Through a file, never a pipe: under Bun oxlint cannot make its stdout
+ * blocking, and drops what does not fit in the pipe's buffer.
+ */
 function readByOxlint(handed: readonly string[], flags: readonly string[]): Set<string> {
-  const proc = Bun.spawnSync({
-    cmd: [...OXLINT, "--debug=files", ...flags, ...handed],
-    cwd: REPO_ROOT,
-    stderr: "inherit",
-  });
-  if (!proc.success) throw new Error(`lint: \`oxlint --debug=files\` exited ${proc.exitCode}.`);
-  return new Set(proc.stdout.toString().split("\n").filter(Boolean));
+  const dir = mkdtempSync(join(tmpdir(), "appstrate-lint-"));
+  try {
+    const listing = join(dir, "files");
+    const proc = Bun.spawnSync({
+      cmd: [...OXLINT, "--debug=files", ...flags, ...handed],
+      cwd: REPO_ROOT,
+      stdout: Bun.file(listing),
+      stderr: "inherit",
+    });
+    if (!proc.success) throw new Error(`lint: \`oxlint --debug=files\` exited ${proc.exitCode}.`);
+    return new Set(readFileSync(listing, "utf8").split("\n").filter(Boolean));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 function main(flags: readonly string[]): number {
