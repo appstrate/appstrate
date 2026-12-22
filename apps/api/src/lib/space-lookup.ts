@@ -105,7 +105,7 @@ export async function loadSpaceAccess(
 }
 
 /** The same role snapshot for several spaces, in one statement. */
-export async function loadSpaceAccessForIds(
+async function loadSpaceAccessForIds(
   spaceIds: readonly string[],
   orgId: string,
   userId: string | null,
