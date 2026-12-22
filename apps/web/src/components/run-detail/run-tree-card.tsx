@@ -69,7 +69,7 @@ export function RunTreeCard({
     rows: (mcp.data?.runs ?? []).map((launched) => ({ run: launched, level: 0 })),
     total: mcp.data?.total ?? 0,
     // Waited for only when the transcript says there are some.
-    loading: mcpLaunches !== null && isQueryInFlight(mcp),
+    loading: !!mcpLaunches?.length && isQueryInFlight(mcp),
     failure:
       !mcp.data && mcp.error ? { error: mcp.error, retry: () => void mcp.refetch() } : undefined,
   };

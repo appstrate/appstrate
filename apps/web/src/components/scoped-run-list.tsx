@@ -63,8 +63,7 @@ export function ScopedRunList({
         user: facets.user,
         period: facets.period,
         unread: facets.unread,
-        level: levels.level,
-        onShowEveryLevel: levels.showEveryLevel,
+        levels,
       })}
       toolbar={({ columns }) => (
         <ListToolbar

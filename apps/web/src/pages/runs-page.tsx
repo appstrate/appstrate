@@ -51,13 +51,13 @@ export function RunsPage() {
   const teamPreset = spaceFilter.mode === "team";
   const shownSpaces = spaceIds ? runSpaces.filter((s) => spaceIds.includes(s.id)) : runSpaces;
   const list = useListParams(FILTER_PARAMS);
-  const { level, showEveryLevel, filter: levelFilter } = useRunLevelFilter(list, "root");
+  const levels = useRunLevelFilter(list, "root");
   // Runs of personal spaces, which the team default hides. A disabled query keeps serving its
   // cached `data`: gate the figure on `teamPreset`, not just the fetch.
   const hiddenPage = useFirstRunsPage({
     spanning: true,
     spaces: { spaceKind: "personal" },
-    level,
+    level: levels.level,
     limit: 1,
     enabled: teamPreset,
   });
@@ -86,7 +86,7 @@ export function RunsPage() {
       onChange: list.setValues("kind"),
     },
     statusFilter,
-    levelFilter,
+    levels.filter,
     ...facets.filters,
   ];
 
@@ -129,8 +129,7 @@ export function RunsPage() {
         unread={facets.unread}
         spanning={spanning}
         spaces={spaceFilter.runs}
-        level={level}
-        onShowEveryLevel={showEveryLevel}
+        levels={levels}
         search={search}
         toolbar={({ columns }) => (
           <ListToolbar

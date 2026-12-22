@@ -24,6 +24,7 @@ import type { EnrichedRun } from "@appstrate/shared-types";
 import type { RunStatus } from "@appstrate/core/run-status";
 import type { RunSpaceScope } from "../lib/space-filter";
 import type { RunPeriod } from "../lib/run-period";
+import type { useRunLevelFilter } from "../hooks/use-run-level-filter";
 import { KeysetListFooter, type ColumnMenuSpec } from "./list-toolbar";
 import { PlayCircle } from "lucide-react";
 
@@ -50,10 +51,8 @@ interface RunListProps {
   spanning?: boolean;
   /** With `spanning`: only the runs of these spaces (the runs page's space filter). */
   spaces?: RunSpaceScope;
-  /** `root`: roots alone, unfolding. A schedule's runs are roots without it. */
-  level?: "root";
-  /** With `level="root"`: turns to every level, offered when the filters also match sub-runs. */
-  onShowEveryLevel?: () => void;
+  /** On `root`: roots alone, unfolding, with a way to the sub-runs the filters also match. */
+  levels?: Pick<ReturnType<typeof useRunLevelFilter>, "level" | "showEveryLevel">;
   /**
    * The bar above the table.
    *
@@ -78,8 +77,7 @@ export function RunList({
   unread,
   spanning = false,
   spaces,
-  level,
-  onShowEveryLevel,
+  levels,
   toolbar,
 }: RunListProps) {
   const { t } = useTranslation(["agents"]);
@@ -90,7 +88,7 @@ export function RunList({
   const debouncedSearch = useDebouncedValue(search ?? "");
   const querySearch = search ? debouncedSearch : "";
 
-  const rootsOnly = level === "root";
+  const rootsOnly = levels?.level === "root";
   const request = {
     packageId: packageId ?? agent,
     scheduleId,
@@ -103,7 +101,7 @@ export function RunList({
     period,
     unread,
   };
-  const query = useRuns({ ...request, level });
+  const query = useRuns({ ...request, level: levels?.level });
   const { data, isLoading, isError, error } = query;
 
   const runs: EnrichedRun[] = useMemo(() => data?.pages.flatMap((page) => page.data) ?? [], [data]);
@@ -143,9 +141,7 @@ export function RunList({
     <div>
       {toolbar?.({ columns: menu })}
 
-      {rootsOnly && onShowEveryLevel && (
-        <MatchingSubRuns count={matchingSubRuns} onShow={onShowEveryLevel} />
-      )}
+      {rootsOnly && <MatchingSubRuns count={matchingSubRuns} onShow={levels.showEveryLevel} />}
 
       <RunsTable
         runs={runs}

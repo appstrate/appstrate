@@ -191,7 +191,7 @@ export function AgentDetail({
         <Button
           variant="outline"
           size="sm"
-          className="desktop-pointer:h-9 h-10"
+          className="desktop-pointer:h-9 h-11"
           render={<Link to={href} state={{ runNumber: run.runNumber }} />}
         >
           <ExternalLinkIcon />
@@ -202,7 +202,7 @@ export function AgentDetail({
         <PendingButton
           variant="outline"
           size="sm"
-          className="desktop-pointer:h-9 h-10"
+          className="desktop-pointer:h-9 h-11"
           pending={cancel.isPending}
           onClick={() => cancel.mutate({ id: run.id, spaceId: run.spaceId })}
         >
@@ -219,7 +219,7 @@ export function AgentDetail({
           <Button
             variant="ghost"
             size="sm"
-            className="desktop-pointer:h-8 -ml-2 h-10 max-w-full self-start px-2"
+            className="desktop-pointer:h-8 -ml-2 h-11 max-w-full self-start px-2"
             onClick={back.onClick}
           >
             <ArrowLeftIcon />

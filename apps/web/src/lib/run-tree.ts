@@ -46,7 +46,7 @@ export function buildRunTree<T extends RunTreeRow>(
 
 export interface UnfoldedRow<T> {
   run: T;
-  /** The runs above it, its tree's top first; `level`: how many. */
+  /** The runs above it, from the one the list hangs from; `level`: how many. */
   above: readonly string[];
   level: number;
 }

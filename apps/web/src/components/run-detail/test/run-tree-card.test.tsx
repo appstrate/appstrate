@@ -192,6 +192,10 @@ describe("the execution tree", () => {
     expect(lines[1]).toContain("Réessayer");
   });
 
+  it("scrolls in a height of its own, however many runs there are", () => {
+    expect(card().html).toMatch(/max-h-\[[^\]]*\] overflow-y-auto/);
+  });
+
   it("is absent, and asks for nothing, when nothing is below and nothing went through MCP", () => {
     const { html, mcp } = card({ below: null });
     expect(html).toBe("");
@@ -230,6 +234,9 @@ describe("the runs launched through MCP", () => {
     expect(isEnabled(unsaid.mcp)).toBe(true);
     expect(unsaid.html).not.toContain(MCP_TITLE);
     expect(withMcp([], { mcpLaunches: null, below: null }).html).toBe("");
+    // Asked for while the transcript could not say, no longer waited for once it says there is none.
+    unsaid.mcp.setState({ status: "pending", fetchStatus: "fetching" });
+    expect(card({ below: null, queryClient: unsaid.queryClient }).html).toBe("");
   });
 
   it("are not said to be MCP's beside a sub-run of a tree that lost its root", () => {
