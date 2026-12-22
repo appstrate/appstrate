@@ -13,6 +13,7 @@
  */
 
 import { decodeSkillMarkdown, parseSkillFrontmatter } from "@appstrate/afps-shared/companion-files";
+import { parseManifestSkills } from "@appstrate/core/dependencies";
 import type { Bundle, BundlePackage } from "./types.ts";
 import { parsePackageIdentity } from "./types.ts";
 import { readIntegrationRefs } from "../resolvers/integration-api-call.ts";
@@ -31,11 +32,21 @@ const NOT_SERVED: ReadonlySet<string> = new Set(["RECORD", "manifest.json"]);
 
 /** A skill as the agent is told about it. */
 export interface BundleSkill {
+  packageId: string;
+  version: string;
   /** The `name` of its `SKILL.md` frontmatter, else its package id. */
   name: string;
   description: string;
-  /** The URI its `SKILL.md` is read at. */
-  location: string;
+  /** Its whole `SKILL.md`, frontmatter included. */
+  content: string;
+}
+
+/** The skills of a bundle, by how a run gives them to its agent. */
+export interface BundleSkills {
+  /** Whole in the system prompt: declared by the root and not `on_demand`, in declaration order. */
+  loaded: BundleSkill[];
+  /** By name and description: `on_demand`, or a dependency of another skill, in bundle order. */
+  announced: BundleSkill[];
 }
 
 /** The text of a bundle document. */
@@ -49,7 +60,7 @@ function encodePath(path: string): string {
 }
 
 /** URI of `path` inside the skill member `packageId` (`@scope/name`). */
-function bundleSkillFileUri(packageId: string, path: string): string {
+export function bundleSkillFileUri(packageId: string, path: string): string {
   return `${SKILL_URI_PREFIX}${packageId}/${encodePath(path)}`;
 }
 
@@ -58,31 +69,45 @@ export function integrationDocUri(integrationId: string): string {
   return `${INTEGRATION_URI_PREFIX}${integrationId}/${INTEGRATION_DOC}`;
 }
 
-function skillMembers(bundle: Bundle): Array<{ packageId: string; pkg: BundlePackage }> {
-  const out: Array<{ packageId: string; pkg: BundlePackage }> = [];
+function skillMembers(
+  bundle: Bundle,
+): Array<{ packageId: string; version: string; pkg: BundlePackage }> {
+  const out: Array<{ packageId: string; version: string; pkg: BundlePackage }> = [];
   for (const [identity, pkg] of bundle.packages) {
     if (identity === bundle.root) continue;
     if ((pkg.manifest as { type?: unknown }).type !== "skill") continue;
     const parsed = parsePackageIdentity(identity);
-    if (parsed) out.push({ packageId: parsed.packageId, pkg });
+    if (parsed) out.push({ packageId: parsed.packageId, version: parsed.version, pkg });
   }
   return out;
 }
 
-/** Every skill member that ships a `SKILL.md`, in bundle order, located by its URI. */
-export function skillsFromBundle(bundle: Bundle): BundleSkill[] {
-  return skillMembers(bundle).flatMap(({ packageId, pkg }) => {
+/**
+ * Every skill member that ships a `SKILL.md`, sorted by {@link BundleSkills}. One reached only
+ * through another skill is left out when its frontmatter says `disable-model-invocation: true`;
+ * the root's own declaration outranks that flag.
+ */
+export function skillsFromBundle(bundle: Bundle): BundleSkills {
+  const declared = parseManifestSkills(
+    (bundle.packages.get(bundle.root)?.manifest ?? {}) as Record<string, unknown>,
+  );
+  const onDemand = new Map(declared.map((entry) => [entry.id, entry.on_demand === true]));
+  const loaded = new Map<string, BundleSkill>();
+  const announced: BundleSkill[] = [];
+  for (const { packageId, version, pkg } of skillMembers(bundle)) {
     const bytes = pkg.files.get(SKILL_DOC);
-    if (!bytes) return [];
-    const frontmatter = parseSkillFrontmatter(decodeSkillMarkdown(bytes));
-    return [
-      {
-        name: frontmatter.name || packageId,
-        description: frontmatter.description,
-        location: bundleSkillFileUri(packageId, SKILL_DOC),
-      },
-    ];
-  });
+    if (!bytes) continue;
+    const content = decodeSkillMarkdown(bytes);
+    const { name, description, fields } = parseSkillFrontmatter(content);
+    const skill = { packageId, version, name: name || packageId, description, content };
+    if (onDemand.get(packageId) === false) {
+      // Of two versions in the bundle, the first: the one its URI serves.
+      if (!loaded.has(packageId)) loaded.set(packageId, skill);
+    } else if (onDemand.has(packageId) || fields["disable-model-invocation"] !== true) {
+      announced.push(skill);
+    }
+  }
+  return { loaded: declared.flatMap(({ id }) => loaded.get(id) ?? []), announced };
 }
 
 /** Which documents {@link readBundleResource} serves for `bundle`: skill files, integration docs. */

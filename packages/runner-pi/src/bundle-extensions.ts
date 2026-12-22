@@ -24,11 +24,6 @@ export interface PrepareBundleOptions {
   workspaceDir: string;
 }
 
-/** Where a workspace's skills live: `{workspaceDir}/.pi/skills/<packageId>/`. */
-export function piSkillsDir(workspaceDir: string): string {
-  return path.join(workspaceDir, PI_SKILLS_DIR);
-}
-
 /** `null` for a member that is no skill, or whose identity does not parse. */
 function memberDir(identity: PackageIdentity, pkg: BundlePackage): string | null {
   if ((pkg.manifest as { type?: unknown }).type !== "skill") return null;

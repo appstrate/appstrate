@@ -38,7 +38,7 @@ import { readToolIntegration } from "@appstrate/mcp-transport";
 import type { ExecutionContext } from "@appstrate/afps-runtime/types";
 import type { TerminalRunResult } from "@appstrate/afps-runtime/runner";
 import { transcriptEntryEvent } from "@appstrate/afps-runtime/events";
-import type { RunLauncher } from "@appstrate/afps-runtime/bundle";
+import { skillsFromBundle, type RunLauncher } from "@appstrate/afps-runtime/bundle";
 import {
   PLATFORM_MODEL_TRANSPORT,
   PiRunner,
@@ -581,6 +581,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       deadlineAt: launchedAt + plan.timeout * 1000,
       payerUserId: input.payerUserId,
       skills: bundleSkills(plan.bundle),
+      loadedSkills: new Set(skillsFromBundle(plan.bundle).loaded.map((s) => s.packageId)),
       tools,
       apiAccess: specApiAccess(specs),
       configuration: asRecord(rootManifest(plan).integrations_configuration),

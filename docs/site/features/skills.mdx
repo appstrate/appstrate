@@ -1,6 +1,6 @@
 ---
 title: Skills
-description: Reusable instructions, in the Agent Skills format, that agents and the chat assistant load on demand.
+description: Reusable instructions, in the Agent Skills format, for agents and the chat assistant.
 ---
 
 A skill is a portable unit of instruction. It follows the [Agent Skills](https://agentskills.io/specification) format: a folder with a `SKILL.md` file (YAML frontmatter, then Markdown), plus any supporting files. A skill written for Claude Code or another Agent Skills host works in Appstrate unchanged. Appstrate adds the package layer: versions, a registry, integrity hashes, sharing between spaces.
@@ -98,12 +98,25 @@ Skills are attached in the agent manifest and nowhere else. Excerpt of the agent
   "type": "agent",
   "name": "@acme/support-triage",
   "dependencies": {
-    "skills": { "@acme/ticket-tone": "^1.0.0" }
+    "skills": { "@acme/ticket-tone": "^1.0.0", "@acme/yearly-report": "^1.0.0" }
+  },
+  "skills_configuration": {
+    "@acme/yearly-report": { "on_demand": true }
   }
 }
 ```
 
-At launch, each range resolves to a published version. The model reads its files with `read_resource`, and they are also placed in the run's workspace when it has one. The prompt announces the available skills to the model with the `description` of each `SKILL.md`. To test an unpublished skill without republishing the agent, launch with `dependency_overrides: { "@acme/ticket-tone": "draft" }`, which needs write access to that skill. See [Runs](/features/runs).
+How the agent gets each skill:
+
+- A declared skill is part of the agent's instructions: its whole `SKILL.md` is in the system prompt from the start of the run.
+- A declared skill with `on_demand: true` in `skills_configuration` is announced by its `description`, and the agent reads it when a task calls for it. Use it for a skill needed only in some cases.
+- A skill another skill depends on is announced the same way, unless its frontmatter says `disable-model-invocation: true`.
+
+The agent reads a skill's other files when it needs them, and they are also placed in the run's workspace when it has one.
+
+When the loaded skills take more than a quarter of the context window of the run's model, the launch response carries a `skills_fill_context` item in `warnings`, with both figures. The run starts and nothing is cut.
+
+At launch, each range resolves to a published version. To test an unpublished skill without republishing the agent, launch with `dependency_overrides: { "@acme/ticket-tone": "draft" }`, which needs write access to that skill. See [Runs](/features/runs).
 
 ## Skills in the chat assistant
 

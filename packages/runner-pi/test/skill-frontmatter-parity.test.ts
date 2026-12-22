@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * PARITY: the platform's §3.3 gate vs the runtime that actually loads skills.
+ * PARITY: the platform's §3.3 gate vs a client that loads Agent Skills.
  *
  * `checkSkillMarkdown` (`@appstrate/afps-shared/companion-files`) decides which
- * `SKILL.md` the platform will mint into an IMMUTABLE version. Pi decides which
- * one an agent can actually use. When those two disagree in the accepting
- * direction, the platform freezes an artifact that silently never loads — and a
- * published version cannot be repaired. Three review rounds each found one more
+ * `SKILL.md` the platform will mint into an IMMUTABLE version. A skill also
+ * leaves the platform, for coding agents that load it themselves, as Pi does.
+ * When those two disagree in the accepting direction, the platform freezes an
+ * artifact that silently never loads there — and a published version cannot be
+ * repaired. Three review rounds each found one more
  * instance of exactly that (a BOM, `name:` on the following line, `name:x`), so
  * the invariant gets a test that runs the REAL consumer instead of a
  * description of it.

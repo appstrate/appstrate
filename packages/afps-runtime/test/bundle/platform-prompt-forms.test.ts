@@ -242,10 +242,6 @@ describe("platform prompt forms", () => {
     }
   });
 
-  it("the loop in its own workspace lists no skill: the runner announces them", () => {
-    expect(render().systemPrompt).not.toContain("<available_skills>");
-  });
-
   describe("the launch instant", () => {
     const launched = (launchedAt?: Date) =>
       renderPlatformPrompt(

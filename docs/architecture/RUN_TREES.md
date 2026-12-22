@@ -72,7 +72,8 @@ their tools, its skills), except `start_run` and `cancel_run`; one that names an
 `inheritDependencies` (`services/run-tree.ts`) writes that into the manifest in `launchInlineChild`,
 from the parent's hosted scope: the tools its specs expose, so defaults, blocks and hidden tools are
 already applied and an integration the parent started without is left out, at the versions the
-parent resolved. The working copies the parent runs (`runs.dependency_overrides` at `draft`) are the
+parent resolved. A skill the parent was given by description only is `on_demand` in the child too.
+The working copies the parent runs (`runs.dependency_overrides` at `draft`) are the
 child's too, and so is the rest of its `integrations_configuration` (`scopes`), `required` aside.
 Where `refuse_broader_connections` is on, a child asking for less than its parent's connection
 grants is refused as any agent is, one inheriting from a parent with a blocked tool included. A child selects `start_run` in `integrations_configuration`, whose own

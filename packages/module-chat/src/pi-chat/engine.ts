@@ -414,7 +414,6 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
         : {}),
       // Last: the file refusal judges and edits the payload exactly as it goes on the wire.
       wireExtensionFactories: [pdfInput.extension, fileRefusal.extension],
-      skillPaths: [],
       sessionManager,
       compaction: sizing.compaction,
       // One retry: a person watches the wait; a failure that repeats should surface fast.

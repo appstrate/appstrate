@@ -78,7 +78,7 @@ describe("buildPlatformPromptInputs", () => {
     });
   });
 
-  it("collects skill dependencies (a local integration's server tools are advertised via MCP tools/list, not derived here)", () => {
+  it("takes the skills of the bundle and no other member (a local integration's server tools are advertised via MCP tools/list)", () => {
     const root = pkg("@acme/agent@1.0.0", { type: "agent" }, { "prompt.md": "" });
     // A local integration member carries its own server payload; its tools reach
     // the model via MCP `tools/list`, never this prompt.
@@ -100,10 +100,14 @@ describe("buildPlatformPromptInputs", () => {
       },
       { "server/index.js": "//" },
     );
-    const skill = pkg("@acme/s1@1.0.0", { type: "skill", name: "skill-one" });
+    const skill = pkg(
+      "@acme/s1@1.0.0",
+      { type: "skill", name: "@acme/s1" },
+      { "SKILL.md": "---\nname: skill-one\ndescription: One.\n---\n" },
+    );
     const inputs = buildPlatformPromptInputs(bundleOf(root, mcp, skill), ctx());
-    // Skills are announced by the runner from SKILL.md, never by this prompt.
-    expect(renderPlatformPrompt(inputs).systemPrompt).not.toContain("skill-one");
+    expect(inputs.skills?.loaded).toEqual([]);
+    expect(inputs.skills?.announced.map((s) => s.name)).toEqual(["skill-one"]);
   });
 
   it("applies scalar overrides verbatim (platformName, timeoutSeconds)", () => {

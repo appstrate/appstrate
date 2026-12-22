@@ -85,7 +85,6 @@ interface PiSessionOptions<S> {
    * the payload as it goes on the wire.
    */
   wireExtensionFactories?: ExtensionFactory[];
-  skillPaths: string[];
   sessionManager: CreateSessionOptions["sessionManager"];
   compaction: SessionSettings["compaction"];
   retry: SessionSettings["retry"];
@@ -139,7 +138,6 @@ export async function createPiSession<S = PiAgentSession>(
         ...temperatureExtension(options.temperature),
         ...(options.wireExtensionFactories ?? []),
       ],
-      skillPaths: options.skillPaths,
     }),
   );
 

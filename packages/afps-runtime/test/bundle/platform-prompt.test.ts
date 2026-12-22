@@ -14,7 +14,7 @@ function ctx(overrides: Partial<ExecutionContext> = {}): ExecutionContext {
 }
 
 /** The form of a run whose workspace is a sandbox: the only one that states a machine's facts. */
-const hosted = { workspace: "sandbox" as const, skills: [] };
+const hostedWorkspace = "sandbox" as const;
 
 describe("renderPlatformPrompt", () => {
   it("emits a System + Environment section with the default platform name", () => {
@@ -44,7 +44,7 @@ describe("renderPlatformPrompt", () => {
       template: "TEMPLATE",
       context: ctx(),
       runsInAgentImage: true,
-      hosted,
+      hostedWorkspace,
     }).systemPrompt;
     expect(out).toContain("`openpyxl`, `pandas`, `requests`, `pypdf`, `PyPDF2`, `yaml`, `bs4`");
     expect(out).toContain("no `pip install` needed");
@@ -57,7 +57,7 @@ describe("renderPlatformPrompt", () => {
         template: "TEMPLATE",
         context: ctx(),
         runsInAgentImage: true,
-        hosted,
+        hostedWorkspace,
         ...(sandboxEgress ? { sandboxEgress } : {}),
       }).systemPrompt;
       expect(out).toContain("Outbound HTTP/HTTPS is available");
@@ -71,7 +71,7 @@ describe("renderPlatformPrompt", () => {
       template: "TEMPLATE",
       context: ctx(),
       runsInAgentImage: true,
-      hosted,
+      hostedWorkspace,
       sandboxEgress: "closed",
       workspaceTmpfsSizeMb: 512,
     }).systemPrompt;
@@ -98,7 +98,7 @@ describe("renderPlatformPrompt", () => {
       template: "TEMPLATE",
       context: ctx(),
       runsInAgentImage: true,
-      hosted,
+      hostedWorkspace,
     }).systemPrompt;
     expect(out).toContain("`file`, `zip`, `unzip`, `git` and `curl` are installed");
   });
@@ -108,7 +108,7 @@ describe("renderPlatformPrompt", () => {
       template: "TEMPLATE",
       context: ctx(),
       runsInAgentImage: true,
-      hosted,
+      hostedWorkspace,
     }).systemPrompt;
     expect(out).toContain(
       "`pdftotext`, `pdfinfo`, `pdftoppm` and `pdfimages` (poppler) are installed",
@@ -119,7 +119,7 @@ describe("renderPlatformPrompt", () => {
     const out = renderPlatformPrompt({
       template: "TEMPLATE",
       context: ctx(),
-      hosted,
+      hostedWorkspace,
     }).systemPrompt;
     expect(out).not.toContain("**Python**");
     expect(out).not.toContain("**PDF tools**");
@@ -172,7 +172,7 @@ describe("renderPlatformPrompt", () => {
         template: "T",
         context: ctx(),
         runsInAgentImage: true,
-        hosted,
+        hostedWorkspace,
       }).systemPrompt;
       const bullets = prompt
         .split("\n")
@@ -304,7 +304,7 @@ describe("renderPlatformPrompt", () => {
     const out = renderPlatformPrompt({
       template: "T",
       context: ctx(),
-      hosted,
+      hostedWorkspace,
       workspaceTmpfsSizeMb: 512,
     }).systemPrompt;
     const diskLine = out.split("\n").find((line) => line.startsWith("- **Disk**"));
@@ -319,7 +319,7 @@ describe("renderPlatformPrompt", () => {
     const out = renderPlatformPrompt({
       template: "T",
       context: ctx(),
-      hosted,
+      hostedWorkspace,
       workspaceTmpfsSizeMb: 2048,
     }).systemPrompt;
     expect(out).toContain("capped at 2048 MB");
@@ -330,7 +330,7 @@ describe("renderPlatformPrompt", () => {
     const out = renderPlatformPrompt({
       template: "T",
       context: ctx(),
-      hosted,
+      hostedWorkspace,
       workspaceTmpfsSizePercent: 50,
     }).systemPrompt;
     const diskLine = out.split("\n").find((line) => line.startsWith("- **Disk**"));
@@ -346,7 +346,7 @@ describe("renderPlatformPrompt", () => {
     const out = renderPlatformPrompt({
       template: "T",
       context: ctx(),
-      hosted,
+      hostedWorkspace,
       workspaceTmpfsSizeMb: 512,
       workspaceTmpfsSizePercent: 50,
     }).systemPrompt;
@@ -362,12 +362,12 @@ describe("renderPlatformPrompt", () => {
     const withoutCap = renderPlatformPrompt({
       template: "T",
       context: ctx(),
-      hosted,
+      hostedWorkspace,
     }).systemPrompt;
     const withZeroCap = renderPlatformPrompt({
       template: "T",
       context: ctx(),
-      hosted,
+      hostedWorkspace,
       workspaceTmpfsSizeMb: 0,
       workspaceTmpfsSizePercent: 0,
     }).systemPrompt;
@@ -379,7 +379,7 @@ describe("renderPlatformPrompt", () => {
     const out = renderPlatformPrompt({
       template: "T",
       context: ctx(),
-      hosted,
+      hostedWorkspace,
       workspaceTmpfsSizeMb: 512,
       agentResources: { memoryMb: 2048, cpu: 3, semantics: "limits" },
     }).systemPrompt;
@@ -397,7 +397,7 @@ describe("renderPlatformPrompt", () => {
     const out = renderPlatformPrompt({
       template: "T",
       context: ctx(),
-      hosted,
+      hostedWorkspace,
       agentResources: { memoryMb: 2048, cpu: 3, semantics: "limits" },
     }).systemPrompt;
     expect(out).toContain("hard sandbox limits: 2048 MiB RAM and 3 vCPU quota");
@@ -408,7 +408,7 @@ describe("renderPlatformPrompt", () => {
     const out = renderPlatformPrompt({
       template: "T",
       context: ctx(),
-      hosted,
+      hostedWorkspace,
       workspaceTmpfsSizePercent: 50,
       agentResources: { memoryMb: 4096, cpu: 7, semantics: "sizing" },
     }).systemPrompt;
@@ -423,7 +423,11 @@ describe("renderPlatformPrompt", () => {
   });
 
   it("omits compute resources when backend semantics are absent", () => {
-    const out = renderPlatformPrompt({ template: "T", context: ctx(), hosted }).systemPrompt;
+    const out = renderPlatformPrompt({
+      template: "T",
+      context: ctx(),
+      hostedWorkspace,
+    }).systemPrompt;
     expect(out).not.toContain("**Compute**");
     expect(out).not.toContain("sizing budget");
     expect(out).not.toContain("hard sandbox limits");

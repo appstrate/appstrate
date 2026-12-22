@@ -95,7 +95,7 @@ export {
   buildPlatformPromptInputs,
   type BuildPlatformPromptInputsOverrides,
 } from "./platform-prompt-inputs.ts";
-export { bundleResourceKinds, readBundleResource } from "./bundle-resources.ts";
+export { bundleResourceKinds, readBundleResource, skillsFromBundle } from "./bundle-resources.ts";
 
 // ─── Signature policy ───────────────────────────────────────────────
 export {

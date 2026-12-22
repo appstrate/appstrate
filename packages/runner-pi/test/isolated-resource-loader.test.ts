@@ -7,7 +7,7 @@
  * resource directories and context files, and `.agents/skills` / `AGENTS.md`
  * in every ancestor of the working directory. Each fixture below seeds one of
  * those, under a temporary `HOME`, next to a skill the platform materialised in
- * the workspace.
+ * the workspace: the platform prompt gives it to the model, so Pi must not either.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
@@ -19,11 +19,12 @@ import { createIsolatedResourceLoader } from "../src/isolated-resource-loader.ts
 import type { ExtensionFactory } from "../src/index.ts";
 import { runAgainstStub, stubGatewayModel } from "./helpers.ts";
 
-/** Text that must never reach a session, one per host source. */
+/** Text Pi must never put in a session, one per source it would read by itself. */
 const HOST_MARKERS = [
   "home-skill",
   "agentdir-skill",
   "ancestor-skill",
+  "workspace-skill",
   "AGENTDIR-CONTEXT",
   "ANCESTOR-CONTEXT",
   "HOST-APPEND",
@@ -33,7 +34,6 @@ interface Fixture {
   root: string;
   cwd: string;
   agentDir: string;
-  platformSkills: string;
   /** Written by the host extension's module body if Pi ever loads it. */
   extensionMarker: string;
 }
@@ -46,7 +46,6 @@ async function seedHostAndPlatform(root: string): Promise<Fixture> {
   const home = join(root, "home");
   const cwd = join(root, "workspace");
   const agentDir = join(root, "pi-agent");
-  const platformSkills = join(cwd, ".pi", "skills");
   const extensionMarker = join(root, "host-extension-loaded");
 
   await Bun.write(
@@ -70,10 +69,10 @@ async function seedHostAndPlatform(root: string): Promise<Fixture> {
     skillMarkdown("ancestor-skill"),
   );
   await Bun.write(
-    join(platformSkills, "platform-skill", "SKILL.md"),
-    skillMarkdown("platform-skill"),
+    join(cwd, ".pi", "skills", "@acme", "workspace-skill", "SKILL.md"),
+    skillMarkdown("workspace-skill"),
   );
-  return { root, cwd, agentDir, platformSkills, extensionMarker };
+  return { root, cwd, agentDir, extensionMarker };
 }
 
 const savedHome = process.env.HOME;
@@ -101,7 +100,7 @@ function seeded(): Fixture {
 }
 
 describe("createIsolatedResourceLoader", () => {
-  async function load(skillPaths: string[], extensionFactories: ExtensionFactory[] = []) {
+  async function load(extensionFactories: ExtensionFactory[] = []) {
     const { DefaultResourceLoader, SettingsManager } = await loadPiCodingAgentSdk();
     return createIsolatedResourceLoader({
       DefaultResourceLoader,
@@ -110,21 +109,17 @@ describe("createIsolatedResourceLoader", () => {
       agentDir: seeded().agentDir,
       systemPrompt: "Platform prompt",
       extensionFactories,
-      skillPaths,
     });
   }
 
-  it("loads the given skills and inline extensions, and nothing from the host", async () => {
-    const loader = await load(
-      [seeded().platformSkills],
-      [
-        (pi) => {
-          pi.on("agent_start", () => {});
-        },
-      ],
-    );
+  it("loads the inline extensions, no skill, and nothing from the host", async () => {
+    const loader = await load([
+      (pi) => {
+        pi.on("agent_start", () => {});
+      },
+    ]);
 
-    expect(loader.getSkills().skills.map((skill) => skill.name)).toEqual(["platform-skill"]);
+    expect(loader.getSkills()).toEqual({ skills: [], diagnostics: [] });
     expect(loader.getAgentsFiles()).toEqual({ agentsFiles: [] });
     expect(loader.getPrompts()).toEqual({ prompts: [], diagnostics: [] });
     expect(loader.getThemes()).toEqual({ themes: [], diagnostics: [] });
@@ -139,18 +134,13 @@ describe("createIsolatedResourceLoader", () => {
     expect(await Bun.file(seeded().extensionMarker).exists()).toBe(false);
   });
 
-  it("loads no skill when given none", async () => {
-    const loader = await load([]);
-    expect(loader.getSkills()).toEqual({ skills: [], diagnostics: [] });
-  });
-
   /**
    * The flags (`noSkills`, …) are applied after Pi's package manager has
    * already walked the user-scope directories, so an empty RESULT does not
    * prove the walk did not happen. Ask the patched package manager itself.
    */
   it("never lets Pi's package manager scan the filesystem", async () => {
-    const loader = await load([seeded().platformSkills]);
+    const loader = await load();
     const packageManager = Reflect.get(loader, "packageManager") as {
       resolve: () => Promise<{ skills: unknown[]; extensions: unknown[] }>;
       resolveExtensionSources: () => Promise<{ skills: unknown[]; extensions: unknown[] }>;
@@ -171,7 +161,6 @@ describe("createIsolatedResourceLoader", () => {
       agentDir: seeded().agentDir,
       settingsManager: sdk.SettingsManager.inMemory(),
       extensionFactories: [],
-      additionalSkillPaths: [seeded().platformSkills],
       systemPrompt: "Platform prompt",
       appendSystemPrompt: [],
     });
@@ -182,6 +171,7 @@ describe("createIsolatedResourceLoader", () => {
     expect(typeof packageManager.resolve).toBe("function");
     const resolved = await packageManager.resolve();
     expect(JSON.stringify(resolved.skills)).toContain("home-skill");
+    expect(JSON.stringify(resolved.skills)).toContain("workspace-skill");
   });
 
   it("refuses to build when Pi has no packageManager to shim", async () => {
@@ -198,14 +188,13 @@ describe("createIsolatedResourceLoader", () => {
         agentDir: seeded().agentDir,
         systemPrompt: "Platform prompt",
         extensionFactories: [],
-        skillPaths: [],
       }),
     ).rejects.toThrow(/no longer exposes packageManager\.resolve\/resolveExtensionSources/);
   });
 });
 
 describe("PiRunner on the host", () => {
-  it("sends the model the platform's skills and none of the host's resources", async () => {
+  it("sends the model the platform's prompt, and nothing Pi would find by itself", async () => {
     let platformExtensionLoaded = false;
     const { requests } = await runAgainstStub({
       model: stubGatewayModel("openai-completions"),
@@ -224,7 +213,7 @@ describe("PiRunner on the host", () => {
 
     const requestBody = requests[0]?.body;
     expect(requestBody).toContain("Platform prompt");
-    expect(requestBody).toContain("platform-skill");
+    expect(requestBody).not.toContain("<available_skills>");
     for (const marker of HOST_MARKERS) expect(requestBody).not.toContain(marker);
     expect(platformExtensionLoaded).toBe(true);
     expect(await Bun.file(seeded().extensionMarker).exists()).toBe(false);

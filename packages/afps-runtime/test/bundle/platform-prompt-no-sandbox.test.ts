@@ -127,12 +127,10 @@ describe("platform prompt without a sandbox", () => {
 describe("platform prompt on the user's machine", () => {
   const prompt = render();
 
-  it("lists no skills and reads integration docs by URI", () => {
+  it("reads integration docs by URI", () => {
     expect(prompt).toContain("directly on the user's machine, with the user's rights");
     expect(prompt).toContain("## Deliverables");
-    expect(prompt).not.toContain("<available_skills>");
     expect(prompt).toContain("<location>integration://@acme/docs/INTEGRATION.md</location>");
-    expect(prompt).not.toContain(".pi/");
   });
 });
 

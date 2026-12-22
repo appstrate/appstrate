@@ -206,7 +206,13 @@ describe("inheritDependencies", () => {
     parent: Partial<RunTreeScope> = {},
     drafts: string[] = [],
     configuration: Record<string, unknown> = {},
-  ) => inheritDependencies(manifest, { ...scope(parent), configuration }, new Set(drafts));
+    loadedSkills: string[] = ["@acme/summarize"],
+  ) =>
+    inheritDependencies(
+      manifest,
+      { ...scope(parent), configuration, loadedSkills: new Set(loadedSkills) },
+      new Set(drafts),
+    );
 
   it("gives a manifest that names no dependency its parent's, at its parent's versions", () => {
     const completed = {
@@ -216,6 +222,7 @@ describe("inheritDependencies", () => {
         skills: { "@acme/summarize": "1.0.0" },
       },
       integrations_configuration: { [GMAIL]: { tools: ["search", "send"] } },
+      skills_configuration: {},
     };
     for (const dependencies of [undefined, {}, { integrations: {}, skills: {} }]) {
       expect(inherit({ display_name: "Child", ...(dependencies ? { dependencies } : {}) })).toEqual(
@@ -237,6 +244,15 @@ describe("inheritDependencies", () => {
     });
   });
 
+  it("holds a skill its parent does not load whole on demand, unless its own fields say so", () => {
+    const parent = { skills: new Set(["@acme/summarize@1.0.0", "@acme/yearly@2.0.0"]) };
+    expect(inherit({}, parent).skills_configuration).toEqual({
+      "@acme/yearly": { on_demand: true },
+    });
+    const own = { "@acme/yearly": { on_demand: false }, "@acme/summarize": { on_demand: true } };
+    expect(inherit({ skills_configuration: own }, parent).skills_configuration).toEqual(own);
+  });
+
   it("leaves a manifest that names one, or is malformed, as it is", () => {
     for (const manifest of [
       { dependencies: { integrations: { [GMAIL]: "^1.0.0" } } },
@@ -244,6 +260,7 @@ describe("inheritDependencies", () => {
       { dependencies: { integrations: [] } },
       { dependencies: "none" },
       { integrations_configuration: [] },
+      { skills_configuration: [] },
     ]) {
       expect(inherit(manifest)).toBe(manifest);
     }
@@ -266,6 +283,7 @@ describe("inheritDependencies", () => {
         skills: { "@acme/summarize": "*" },
       },
       integrations_configuration: { [GMAIL]: { tools: "*" }, [SLACK]: { tools: ["post"] } },
+      skills_configuration: {},
     });
   });
 
@@ -281,15 +299,18 @@ describe("inheritDependencies", () => {
     expect(inherit({}, parent(["start_run", "cancel_run", "log"]))).toEqual({
       dependencies: { integrations: { [PLATFORM]: "*" }, skills: {} },
       integrations_configuration: { [PLATFORM]: { tools: ["log"] } },
+      skills_configuration: {},
     });
     expect(inherit({}, parent(["start_run"]))).toEqual({
       dependencies: { integrations: {}, skills: {} },
       integrations_configuration: {},
+      skills_configuration: {},
     });
     const selecting = { integrations_configuration: { [PLATFORM]: { tools: ["start_run"] } } };
     expect(inherit(selecting, parent(["start_run"]))).toEqual({
       dependencies: { integrations: { [PLATFORM]: "*" }, skills: {} },
       ...selecting,
+      skills_configuration: {},
     });
   });
 });

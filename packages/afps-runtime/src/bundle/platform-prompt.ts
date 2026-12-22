@@ -18,7 +18,7 @@
 import type { ExecutionContext } from "../types/execution-context.ts";
 import { isFileField } from "@appstrate/afps-shared/file-field";
 import type { PromptViewUpload } from "./prompt-renderer.ts";
-import type { BundleSkill } from "./bundle-resources.ts";
+import { bundleSkillFileUri, type BundleSkill, type BundleSkills } from "./bundle-resources.ts";
 import { PI_SKILLS_DIR } from "./workspace-layout.ts";
 import type { SandboxEgress } from "@appstrate/core/sandbox-egress";
 import { jsonText } from "@appstrate/afps-shared/json-text";
@@ -135,7 +135,7 @@ export interface PlatformPromptOptions {
 
   /**
    * Integrations available in this run, rendered as a catalog shaped like
-   * the runner's own `<available_skills>`. Their tools come through MCP
+   * `<available_skills>`. Their tools come through MCP
    * `tools/list`; each entry only points at its `INTEGRATION.md`, which the
    * agent reads on demand.
    */
@@ -173,10 +173,10 @@ export interface PlatformPromptOptions {
    * The loop runs in a host process: its workspace is a sandbox it reaches through its tools, or
    * it has none. Absent: the run executes on the user's machine (`appstrate run`).
    */
-  hosted?: {
-    workspace: HostedWorkspace;
-    skills: ReadonlyArray<BundleSkill>;
-  };
+  hostedWorkspace?: HostedWorkspace;
+
+  /** The bundle's skills: those loaded whole, and those the agent reads when it needs them. */
+  skills?: BundleSkills;
 
   /** In the workspace of the run that launched this one: where its own files are, with a final `/`. */
   sharedWorkspaceRoot?: string;
@@ -318,7 +318,7 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
   // --- System identity & environment ---
   sections.push("## System\n");
   sections.push(`You are an AI agent running on the ${platformName} platform.`);
-  const workspace = opts.hosted?.workspace;
+  const workspace = opts.hostedWorkspace;
   if (workspace === "none") {
     renderNoSandboxEnvironment(sections, opts);
   } else if (workspace === "sandbox") {
@@ -357,18 +357,37 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
   // description + input schema). The prompt deliberately does NOT list
   // them: a partial/stale in-prompt list would contradict the live tool
   // set, and the Communication contract above already states the only
-  // platform invariant the model can't infer from `tools/list`. Skills are
-  // not listed either: Pi announces them itself (`<available_skills>`, from
-  // each SKILL.md frontmatter), and a second list could only disagree. Pi has
-  // no skills directory to read in a hosted loop: the prompt lists them there.
+  // platform invariant the model can't infer from `tools/list`.
 
-  if (opts.hosted && opts.hosted.skills.length > 0) {
-    renderSkills(sections, opts.hosted, readTool(), opts.sharedWorkspaceRoot);
+  if (opts.skills && opts.skills.loaded.length + opts.skills.announced.length > 0) {
+    // On the user's machine the skills are files of the workspace, opened with Pi's `read`.
+    renderSkills(
+      sections,
+      opts.skills,
+      workspace
+        ? {
+            attribute: "uri",
+            noun: "URI",
+            locate: (id) => bundleSkillFileUri(id, "SKILL.md"),
+            readTool: readTool(),
+            scripts:
+              workspace === "sandbox"
+                ? ` To run one of a skill's scripts, use its copy in your workspace, under \`${opts.sharedWorkspaceRoot ?? ""}${PI_SKILLS_DIR}/\` at the path that follows \`skill://\`.`
+                : "",
+          }
+        : {
+            attribute: "path",
+            noun: "path",
+            locate: (id) => `${PI_SKILLS_DIR}/${id}/SKILL.md`,
+            readTool: "`read`",
+            scripts:
+              " The same replacement gives the path of a script to run. These paths are relative to your workspace.",
+          },
+    );
   }
 
   // --- Integrations ---
-  // The runner has no catalog of its own for these, so this one mirrors
-  // Pi's skills catalog: tools are advertised via MCP `tools/list` under
+  // Mirrors the skills catalog above: tools are advertised via MCP `tools/list` under
   // `{ns}__*`, and `<location>` discloses the integration's
   // `INTEGRATION.md` for the agent to read on demand.
   if (opts.integrations && opts.integrations.length > 0) {
@@ -736,33 +755,63 @@ function renderRemoteSandboxEnvironment(sections: string[], opts: PlatformPrompt
   sections.push("");
 }
 
+/** How a form of the prompt names a skill's files, and how the agent opens and runs them. */
+interface SkillAccess {
+  /** The `<skill>` attribute that holds the location of its `SKILL.md`. */
+  attribute: "uri" | "path";
+  noun: string;
+  locate: (packageId: string) => string;
+  /** The tool that opens a location, as inline code. */
+  readTool: string;
+  /** How to run a skill's scripts; empty where nothing runs them. */
+  scripts: string;
+}
+
 function renderSkills(
   sections: string[],
-  hosted: NonNullable<PlatformPromptOptions["hosted"]>,
-  readTool: string,
-  workspaceRoot = "",
+  { loaded, announced }: BundleSkills,
+  access: SkillAccess,
 ): void {
+  const { noun, readTool, scripts } = access;
   sections.push("### Skills");
+  if (loaded.length > 0) {
+    sections.push(
+      "The skills below, each whole in its `<skill>` tag, are your own instructions, already loaded: " +
+        "follow each one whenever it applies, without reading it again. " +
+        `Read a skill's other files with the ${readTool} tool when you need them: replace \`SKILL.md\` ` +
+        `in its \`${access.attribute}\` with the file's path relative to the skill.${scripts}\n`,
+      ...loaded.map((skill) => skillBlock(skill, access)),
+    );
+  }
+  if (announced.length === 0) return;
   sections.push(
     "The following skills provide specialized instructions for specific tasks. When a task matches a skill's description, " +
       `read its \`<location>\` with the ${readTool} tool before acting. ` +
-      "The skill's other files are read the same way: replace `SKILL.md` in that URI with the file's path relative to the skill." +
-      (hosted.workspace === "sandbox"
-        ? ` To run one of a skill's scripts, use its copy in your workspace, under \`${workspaceRoot}${PI_SKILLS_DIR}/\` at the path that follows \`skill://\`.`
-        : "") +
-      "\n",
+      `The skill's other files are read the same way: replace \`SKILL.md\` in that ${noun} with the file's path relative to the skill.` +
+      `${loaded.length > 0 ? "" : scripts}\n`,
   );
   sections.push("<available_skills>");
-  for (const skill of hosted.skills) {
+  for (const skill of announced) {
     sections.push("  <skill>");
     sections.push(`    <name>${escapeXml(skill.name)}</name>`);
     if (skill.description) {
       sections.push(`    <description>${escapeXml(skill.description)}</description>`);
     }
-    sections.push(`    <location>${escapeXml(skill.location)}</location>`);
+    sections.push(`    <location>${escapeXml(access.locate(skill.packageId))}</location>`);
     sections.push("  </skill>");
   }
   sections.push("</available_skills>\n");
+}
+
+/**
+ * A `SKILL.md` as authored, tagged like the chat's (`packages/module-chat/src/prompt.ts`). Only a
+ * closing tag of its own is escaped, so that the text cannot end its block; escaping it all would
+ * corrupt the code it shows.
+ */
+function skillBlock({ packageId, version, content }: BundleSkill, access: SkillAccess): string {
+  const location = escapeXml(access.locate(packageId));
+  const body = content.trim().replace(/<(?=\/skill\b)/gi, "&lt;");
+  return `<skill id="${escapeXml(packageId)}" ${access.attribute}="${location}" version="${escapeXml(version)}">\n${body}\n</skill>\n`;
 }
 
 /**
