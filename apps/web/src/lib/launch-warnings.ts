@@ -11,7 +11,7 @@ import { isSpaceId, packageRest, type StudioRest, type StudioSpace } from "./add
 import { agentConnectionsTabVisible } from "./agent-configuration-sections";
 import { agentConfigurationHref } from "./settings-section-href";
 
-/** One `warnings[]` item: an integration the run starts without, or a skill whose scripts it cannot run. */
+/** One `warnings[]` item: an integration the run starts without, or something about its skills. */
 export type LaunchWarning = components["schemas"]["LaunchWarnings"]["warnings"][number];
 
 /** A run (always the viewer's), or a schedule running as `userId`. */
@@ -229,5 +229,16 @@ export function skillScriptsToast(
         : "launchWarnings.skillScriptsNoSandbox",
       { ns: "agents", count: ids.length },
     ),
+  };
+}
+
+/** The toast of a run whose skills loaded at start fill much of the model's context, or `null`. */
+export function skillsContextToast(
+  warnings: readonly LaunchWarning[],
+): { message: string; description: string } | null {
+  if (!warnings.some((w) => w.code === "skills_fill_context")) return null;
+  return {
+    message: i18n.t("launchWarnings.skillsContext", { ns: "agents" }),
+    description: i18n.t("launchWarnings.skillsContextCause", { ns: "agents" }),
   };
 }

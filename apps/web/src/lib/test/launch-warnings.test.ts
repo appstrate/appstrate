@@ -21,6 +21,7 @@ import {
   launchWarningsToast,
   noneChosenBy,
   skillScriptsToast,
+  skillsContextToast,
   warnedIntegrationIds,
   type LaunchWarning,
 } from "../launch-warnings.ts";
@@ -403,5 +404,21 @@ describe("skillScriptsToast", () => {
     const warnings = [warning("@acme/gmail"), skill("@acme/pdf")];
     expect(skillScriptsToast([warning("@acme/gmail")], true)).toBeNull();
     expect(warnedIntegrationIds(warnings)).toEqual(["@acme/gmail"]);
+  });
+});
+
+describe("skillsContextToast", () => {
+  it("says the skills loaded at start fill the context, and what to do", async () => {
+    await i18n.changeLanguage("fr");
+    const full: LaunchWarning = { field: "skills", code: "skills_fill_context", message: "x" };
+    expect(skillsContextToast([warning("@acme/gmail"), full])).toEqual({
+      message: "Les skills chargés au démarrage prennent plus d'un quart du contexte du modèle",
+      description: "Passez à « À la demande » ceux qui ne servent que dans certains cas.",
+    });
+    expect(warnedIntegrationIds([full])).toEqual([]);
+  });
+
+  it("says nothing without that warning", () => {
+    expect(skillsContextToast([warning("@acme/gmail")])).toBeNull();
   });
 });

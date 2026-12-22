@@ -8,7 +8,7 @@ import { ActivateIntegrationButton } from "../activate-integration-button";
 import { PackageVersionSelect } from "../package-version-select";
 import { matchesSearch } from "../../lib/strings";
 import { useLocalListParams } from "../../lib/list-params";
-import { usePackageList, type PackageType } from "../../hooks/use-packages";
+import { usePackageList, useSkillWeights, type PackageType } from "../../hooks/use-packages";
 import type { ImportedPackage } from "../../hooks/use-mutations";
 import { ImportModal } from "../import-modal";
 import { Checkbox } from "@appstrate/ui/components/checkbox";
@@ -28,6 +28,7 @@ import { Badge } from "@appstrate/ui/components/badge";
 import { ErrorState, EmptyState, EmptyStateAction, NoMatchState } from "../page-states";
 import type { ResourceEntry } from "./types";
 import { caretRange, isPlatformEntry } from "./utils";
+import { SkillLoadingCells, SkillLoadingHeads, SkillsAtStartTotal } from "./skill-loading";
 import { IntegrationToolPicker } from "./integration-tool-picker";
 import { useIntegrationDetail } from "../../hooks/use-integrations";
 import {
@@ -68,9 +69,9 @@ type CatalogItem = NonNullable<ReturnType<typeof usePackageList>["data"]>[number
  * the list's one "Actions" menu to add or import.
  *
  * The rows are the dependencies — stock shadcn `Table` — each with its version
- * and, for an integration, the tools it allows summed up in one line; changing
- * those opens a modal, from the row's "…" menu. Adding opens the catalogue in a
- * modal too.
+ * and, for a skill, when a run loads it and its weight; for an integration, the
+ * tools it allows summed up in one line; changing those opens a modal, from the
+ * row's "…" menu. Adding opens the catalogue in a modal too.
  */
 export function ResourceSection({
   type,
@@ -138,6 +139,17 @@ export function ResourceSection({
       : readSpace(toolsItem)
     : undefined;
 
+  // A declared range is read only where the catalogue lists the skill.
+  const skillWeights = useSkillWeights(
+    isIntegration
+      ? []
+      : selectedEntries.flatMap(({ id, version = "*" }) => {
+          const item = byId.get(id);
+          return item ? [{ id, version, spaceId: readSpace(item) }] : [];
+        }),
+  );
+  const weightOf = (id: string) => skillWeights.get(id) ?? (isLoading ? "loading" : "unknown");
+
   const updateVersion = (id: string, version: string) =>
     onChange((prev) => prev.map((e) => (e.id === id ? { ...e, version } : e)));
 
@@ -182,6 +194,7 @@ export function ResourceSection({
         <div className="flex items-center gap-2">
           <h3 className="text-sm font-semibold">{title}</h3>
           <Badge variant="secondary">{selectedEntries.length}</Badge>
+          {!isIntegration && <SkillsAtStartTotal entries={selectedEntries} weightOf={weightOf} />}
         </div>
         <PageActionsMenu
           actions={[
@@ -230,7 +243,11 @@ export function ResourceSection({
               <TableRow>
                 <TableHead>{t("list.column.name")}</TableHead>
                 <TableHead className="w-32">{t("run.infoVersion")}</TableHead>
-                {isIntegration && <TableHead>{t("editor.resourceTools")}</TableHead>}
+                {isIntegration ? (
+                  <TableHead>{t("editor.resourceTools")}</TableHead>
+                ) : (
+                  <SkillLoadingHeads />
+                )}
                 <TableHead className="w-12" />
               </TableRow>
             </TableHeader>
@@ -309,7 +326,7 @@ export function ResourceSection({
                         />
                       )}
                     </TableCell>
-                    {isIntegration && (
+                    {isIntegration ? (
                       <TableCell className="text-muted-foreground max-w-[20rem] truncate text-sm">
                         {isMissing ? "—" : toolsSummary(entry)}
                         {!isMissing && entry.api_access && (
@@ -319,6 +336,12 @@ export function ResourceSection({
                           </span>
                         )}
                       </TableCell>
+                    ) : (
+                      <SkillLoadingCells
+                        entry={entry}
+                        weight={weightOf(entry.id)}
+                        onChange={(next) => replaceEntry(entry.id, next)}
+                      />
                     )}
                     <TableCell className="text-right">
                       <TableRowActions
