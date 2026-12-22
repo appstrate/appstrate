@@ -803,10 +803,10 @@ describe("a turn across the acting set", () => {
         await drainTurns();
         const system = calls[0]!.system;
         expect(system).toContain(
-          ` — \`skill://${spaceB}/\`\n- \`acme/only-b/only-b\` (v1.0.0) — "${ONLY_B} in ${spaceB}"\n`,
+          ` — \`skill://${spaceB}/\`\n- \`acme/only-b/only-b/SKILL.md\` (v1.0.0) — "${ONLY_B} in ${spaceB}"\n`,
         );
         expect(system).toContain(
-          ` — \`skill://${ctx.defaultSpaceId}/\`\n- \`acme/tone/tone\` (v1.0.0) — `,
+          ` — \`skill://${ctx.defaultSpaceId}/\`\n- \`acme/tone/tone/SKILL.md\` (v1.0.0) — `,
         );
         expect(system).not.toContain("<skill id=");
       });
@@ -832,8 +832,8 @@ describe("a turn across the acting set", () => {
         const system = calls[0]!.system;
         expect(read).toEqual([uriIn(spaceB, ONLY_B)]);
         expect(system).toContain(`<skill id="${ONLY_B}"`);
-        expect(system).toContain("- `acme/tone/tone`");
-        expect(system).not.toContain("- `acme/only-b/only-b`");
+        expect(system).toContain("- `acme/tone/tone/SKILL.md`");
+        expect(system).not.toContain("- `acme/only-b/only-b/SKILL.md`");
         expect(await tokenPermissions(calls[0]!)).toContain("skills:read");
       });
 
@@ -855,7 +855,7 @@ describe("a turn across the acting set", () => {
         );
         expect(res.status).toBe(202);
         await drainTurns();
-        expect(calls[0]!.system).toContain("- `acme/tone/tone`");
+        expect(calls[0]!.system).toContain("- `acme/tone/tone/SKILL.md`");
         expect(calls[0]!.system).not.toContain("acme/only-b");
 
         const pinned = await turn(
@@ -912,7 +912,7 @@ describe("a turn across the acting set", () => {
         );
         expect(res.status).toBe(202);
         await drainTurns();
-        expect(calls[0]!.system).toContain("- `acme/only-b/only-b`");
+        expect(calls[0]!.system).toContain("- `acme/only-b/only-b/SKILL.md`");
         expect(calls[0]!.system).not.toContain("acme/tone");
       });
     });

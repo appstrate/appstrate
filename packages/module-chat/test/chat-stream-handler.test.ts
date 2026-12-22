@@ -1033,7 +1033,7 @@ describe("handleChatStream", () => {
     const SKILLS_MARKER = "Skills are not run on their own";
     /** A skill the context block lists only to a turn that reads skills (`readsSkills`). */
     const SKILL_ID = "@acme/research";
-    const SKILL_LINE = "- `acme/research/research` (v1.2.0)";
+    const SKILL_LINE = "- `acme/research/research/SKILL.md` (v1.2.0)";
 
     // A builder as the platform grants it: running needs the MCP pair (`mcp:read`, the transport
     // floor, ∧ `mcp:invoke` — no tool call reaches a route without them) plus launch plus run-read.
