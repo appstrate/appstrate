@@ -44,6 +44,12 @@ const RESOURCES = { memoryBytes: 536_870_912, nanoCpus: 1_500_000_000 };
  * collector has not reclaimed yet (measured 35 to 75 MiB for two), never the files (128 MiB).
  */
 const SIDECAR_TRANSFER_RSS_KIB = 96 * 1024;
+/**
+ * How many times the listing race must be seen in each of its outcomes. Measured: 50 of each take
+ * 1 400 to 1 900 turns, and a listing that lost one of its confinement steps names a stray within
+ * 300.
+ */
+const RACE_SIGHTINGS = 50;
 
 let sandbox: SandboxContainers;
 let base = "";
@@ -476,40 +482,59 @@ describe.skipIf(!RUN)("@appstrate/sandbox through the sidecar container (docker)
   });
 
   it("a directory swapped for a symlink while it is listed never yields a name from outside it", async () => {
-    asRunner("rm -rf /workspace/sw");
+    // `race/sw` is in turn a directory, a link out of the volume, the directory again, and a link
+    // to a directory beside it. Renames swap them, so the directory always holds its entries, and
+    // each stays 0.1 ms at most, so that swaps fall between two steps of one listing. In a
+    // directory of its own: the workspace root holds what the tests above left (20 000 files).
+    asRunner(
+      "mkdir -p /workspace/race/sw/in /workspace/parked /workspace/beside/out && cd /workspace && " +
+        "touch race/sw/in/f1 race/sw/f2 && ln -s / parked/root && ln -s ../beside parked/beside",
+    );
     const racer = asRunner(
-      "end=$(( $(date +%s) + 10 )); while [ $(date +%s) -lt $end ]; do " +
-        "mkdir -p /workspace/sw/in && touch /workspace/sw/in/f1 /workspace/sw/f2; " +
-        "rm -rf /workspace/sw; ln -s / /workspace/sw; rm -f /workspace/sw; " +
-        "ln -s /workspace/odd /workspace/sw; rm -f /workspace/sw; done",
+      `cd /workspace && exec python3 -c '
+import os, random, time
+end = time.monotonic() + 45
+while time.monotonic() < end:
+    for link in ("parked/root", "parked/beside"):
+        os.rename("race/sw", "parked/dir")
+        os.rename(link, "race/sw")
+        time.sleep(random.random() / 10_000)
+        os.rename("race/sw", link)
+        os.rename("parked/dir", "race/sw")
+        time.sleep(random.random() / 10_000)
+'`,
       true,
     );
-    const allowed = new Set(["sw/in", "sw/in/f1", "sw/f2"]);
+    const allowed = new Set(["race/sw", "race/sw/in", "race/sw/in/f1", "race/sw/f2"]);
     const strays: string[] = [];
     const statuses = new Set<number>();
-    let listedInside = 0;
-    const deadline = Date.now() + 7_000;
+    // The proof that the race was run, for `sw` as the target and as a directory met on the way:
+    // it was listed, and it was swapped between the step that saw a directory and the one that
+    // opens it (a target is then refused; one on the way is named without its entries). The loop
+    // runs until it has seen each often enough: only the cap on its time can end it earlier.
+    const seen = { targetListed: 0, targetSwapped: 0, childListed: 0, childSwapped: 0 };
+    const unseen = () => Object.entries(seen).filter(([, times]) => times < RACE_SIGHTINGS);
+    const deadline = Date.now() + 30_000;
     try {
-      while (Date.now() < deadline) {
-        const one = await list("sw", true);
-        statuses.add(one.status);
-        if (one.status === 200) {
-          if (one.answer.entries.length > 0) listedInside++;
-          strays.push(...one.answer.entries.map((e) => e.path).filter((p) => !allowed.has(p)));
-        }
-        const root = await list("", true);
-        strays.push(
-          ...root.answer.entries
-            .map((e) => e.path)
-            .filter((p) => p.startsWith("sw/") && !allowed.has(p)),
-        );
+      while (unseen().length > 0 && strays.length === 0 && Date.now() < deadline) {
+        const target = await list("race/sw", true);
+        statuses.add(target.status);
+        const inTarget = target.status === 200 ? target.answer.entries.map((e) => e.path) : [];
+        if (inTarget.length > 0) seen.targetListed++;
+        if (target.status === 403) seen.targetSwapped++;
+        const parent = await list("race", true);
+        expect(parent.status).toBe(200);
+        const inParent = parent.answer.entries.map((e) => e.path);
+        if (inParent.length > 1) seen.childListed++;
+        if (inParent.length === 1) seen.childSwapped++;
+        strays.push(...[...inTarget, ...inParent].filter((path) => !allowed.has(path)));
       }
     } finally {
       docker(["rm", "-f", racer]);
     }
     expect(strays).toEqual([]);
     expect([...statuses].filter((s) => ![200, 403, 404].includes(s))).toEqual([]);
-    expect(listedInside).toBeGreaterThan(0);
+    expect(unseen()).toEqual([]);
   }, 60_000);
 
   // The platform refuses an engine that does not (the Docker sandbox backend's `initialize()`),
