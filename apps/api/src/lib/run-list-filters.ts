@@ -9,9 +9,15 @@ import { parseListLimit } from "@appstrate/core/list-query";
 import type { AppEnv } from "../types/index.ts";
 import { invalidRequest } from "./errors.ts";
 import type { EnrichedRun } from "@appstrate/shared-types";
-import { closedSet, packageIdFilter, parseFieldSelection, parseStrictQuery } from "./list-query.ts";
+import {
+  closedSet,
+  instant,
+  packageIdFilter,
+  parseFieldSelection,
+  parseSpaceIdFilter,
+  parseStrictQuery,
+} from "./list-query.ts";
 import { likeContains } from "./like-pattern.ts";
-import { assertSpaceId } from "./ids.ts";
 
 /** `runs.run_number` is an int4: a larger number names no run, and binding it overflows. */
 const MAX_RUN_NUMBER = 2_147_483_647;
@@ -147,24 +153,6 @@ type GlobalRunKind = (typeof GLOBAL_RUN_KINDS)[number];
 const SPACE_KINDS = ["team", "personal"] as const;
 type SpaceKind = (typeof SPACE_KINDS)[number];
 
-/** More ids than a reader can tick: the UI sends what was ticked, the bound keeps the `IN` list small. */
-const MAX_SPACE_IDS = 100;
-
-/**
- * `?spaceId=spc_a,spc_b`: each member must be a space id, a repeated one collapses, an empty value
- * reads as absent. A malformed member is a 400 for the whole list, never dropped, because dropping
- * one widens an answer the caller reads as narrowed.
- */
-function parseSpaceIdFilter(raw: string | undefined): string[] | undefined {
-  if (!raw) return undefined;
-  const ids = [...new Set(raw.split(",").map((part) => part.trim()))];
-  if (ids.length > MAX_SPACE_IDS) {
-    throw invalidRequest(`spaceId takes at most ${MAX_SPACE_IDS} space ids`, "spaceId");
-  }
-  for (const id of ids) assertSpaceId(id, "spaceId");
-  return ids;
-}
-
 /** The filters `GET /api/runs` and `GET /api/orgs/{orgId}/runs` share. */
 export interface GlobalRunListFilters {
   limit?: number;
@@ -209,8 +197,8 @@ const runListQuerySchema = z
     // Checked by `parseRunListFilters`.
     status: z.string().optional(),
     q: z.string().optional(),
-    start_date: z.iso.datetime({ offset: true }).optional(),
-    end_date: z.iso.datetime({ offset: true }).optional(),
+    start_date: instant.optional(),
+    end_date: instant.optional(),
     chat_session_id: z.string().optional(),
     origin_run_id: z.string().optional(),
     space_kind: closedSet(SPACE_KINDS),

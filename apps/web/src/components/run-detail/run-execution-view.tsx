@@ -2,7 +2,7 @@
 
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigationType } from "react-router";
+import { useNavigationType, useSearchParams } from "react-router";
 import {
   ArrowDown,
   Check,
@@ -17,14 +17,16 @@ import { ACTIVE_RUN_STATUSES, type EnrichedRun } from "@appstrate/shared-types";
 import { Button } from "@appstrate/ui/components/button";
 import { CopyButton } from "@appstrate/ui/components/copy-button";
 import { DropdownMenuCheckboxItem, DropdownMenuItem } from "@appstrate/ui/components/dropdown-menu";
-import { Sheet, SheetContent, SheetTitle } from "@appstrate/ui/components/sheet";
 import { JsonView } from "@appstrate/ui/transcript/json-view";
 import {
   filterTranscriptItems,
   transcriptAsText,
   transcriptBlocks,
+  itemHoldsEntry,
+  toolCallText,
   transcriptItems,
   TRANSCRIPT_FILTERS,
+  type ToolCallItem,
   type TranscriptFilter,
   type TranscriptItem,
 } from "@appstrate/ui/transcript/rows";
@@ -34,12 +36,14 @@ import { NestedRunHostContext } from "@appstrate/ui/transcript/nested-run-host";
 import { OpenRunScope } from "@appstrate/ui/transcript/nested-run";
 import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
 import { useCopyToClipboard } from "@appstrate/ui/use-copy-to-clipboard";
+import { useActionCalls } from "../../hooks/use-integration-usage";
 import { useUrlModal } from "../../hooks/use-url-modal";
 import { useEndedChildren } from "../../hooks/use-run-children";
 import { useNestedRunHost, useTranscriptWords } from "../../hooks/use-run-transcript";
 import { useFillHeight } from "../../hooks/use-fill-height";
 import { triggerBlobDownload } from "../../lib/blob-download";
 import {
+  ACTION_PARAM,
   ENTRY_PARAM,
   entryLink,
   journalAnchor,
@@ -47,11 +51,15 @@ import {
   transcriptIsWhole,
 } from "../../lib/run-journal";
 import { launchedRunCount } from "../../lib/run-transcript-facts";
+import { CallDetail } from "../call-detail";
+import { DetailSheet } from "../detail-sheet";
 import { ListToolbar, type FilterSpec } from "../list-toolbar";
 import { JournalRowsSkeleton } from "../loading-skeletons";
 import { PageActionsMenu } from "../page-actions-menu";
-import { EmptyState } from "../page-states";
+import { EmptyState, ErrorState } from "../page-states";
 import { TranscriptReadError } from "../transcript-read-error";
+
+const ENTRY_COMPANIONS = [ACTION_PARAM];
 
 /**
  * Around a run's transcript (its Journal, its detail in the chat's panel): the words it is drawn
@@ -81,8 +89,9 @@ export function RunTranscriptScope({
 
 /**
  * The run's Journal: its transcript ({@link TranscriptView}) under a toolbar that filters it by
- * kind and searches it, with its tools (copy, JSON export, follow the tail); a line's entry opens
- * in a sheet as the API stores it, and its link (`?entry=`) scrolls to it when followed.
+ * kind and searches it, with its tools (copy, JSON export, follow the tail); a line opens in a
+ * sheet, an action as {@link CallDetail} and any other entry as the API stores it, and its link
+ * (`?entry=`, with `?action=` for one of the entry's actions) scrolls to it when followed.
  */
 export function RunExecutionView({
   run,
@@ -98,7 +107,8 @@ export function RunExecutionView({
   const { t, i18n } = useTranslation(["agents", "common"]);
   const text = useTranscriptWords();
   const running = (ACTIVE_RUN_STATUSES as ReadonlySet<string>).has(run.status);
-  const entryParam = useUrlModal(ENTRY_PARAM);
+  const entryParam = useUrlModal(ENTRY_PARAM, ENTRY_COMPANIONS);
+  const actionId = useSearchParams()[0].get(ACTION_PARAM);
   const navigation = useNavigationType();
   // The entry whose detail the list itself opened: no reason to move the list.
   const [openedFromList, setOpenedFromList] = useState<string | null>(null);
@@ -132,6 +142,7 @@ export function RunExecutionView({
   const selected: PublicTranscriptEntry | null = entryParam.value
     ? (transcript.entries.find((entry) => entry.id === entryParam.value) ?? null)
     : null;
+  const action = selected ? actionOf(items, selected.id, actionId) : undefined;
 
   const filterSpecs: FilterSpec[] = [
     {
@@ -150,20 +161,22 @@ export function RunExecutionView({
     const { filename, json } = transcriptExport(run.id, transcript.entries);
     triggerBlobDownload(json, filename);
   };
-  const itemActions = ({ entryId }: TranscriptItem) =>
-    entryId ? (
+  const itemActions = (item: TranscriptItem) => {
+    const { entryId } = item;
+    return entryId ? (
       <Button
         variant="ghost"
         size="icon-sm"
         aria-label={t("log.details")}
         onClick={() => {
           setOpenedFromList(entryId);
-          entryParam.open(entryId);
+          entryParam.open(entryId, item.kind === "tool" ? { [ACTION_PARAM]: item.callId } : {});
         }}
       >
         <PanelRightOpen />
       </Button>
     ) : null;
+  };
 
   const failed = transcript.status === "error";
   const whole = transcriptIsWhole(transcript.status);
@@ -280,33 +293,70 @@ export function RunExecutionView({
           )}
         </div>
 
-        <Sheet open={!!selected} onOpenChange={(next) => !next && entryParam.close()}>
-          <SheetContent
-            side="right"
-            aria-describedby={undefined}
-            className="flex w-[min(92vw,36rem)] flex-col gap-3 overflow-y-auto p-4 sm:max-w-none"
-          >
-            <SheetTitle>{t("log.inspectorTitle")}</SheetTitle>
-            {selected && (
+        <DetailSheet
+          open={!!selected}
+          onClose={entryParam.close}
+          title={action ? toolCallText(action, text.t).label : t("log.inspectorTitle")}
+          actions={
+            selected && (
               <>
-                <div className="flex flex-wrap items-center gap-2">
-                  <CopyButton
-                    variant="text"
-                    label={t("log.copyEntry")}
-                    value={JSON.stringify(selected, null, 2)}
-                  />
-                  <CopyButton
-                    variant="text"
-                    label={t("log.copyLink")}
-                    getValue={() => entryLink(window.location.href, selected.id)}
-                  />
-                </div>
-                <JsonView value={selected} />
+                <CopyButton
+                  variant="text"
+                  label={t("log.copyEntry")}
+                  value={JSON.stringify(selected, null, 2)}
+                />
+                <CopyButton
+                  variant="text"
+                  label={t("log.copyLink")}
+                  getValue={() =>
+                    window.location.origin +
+                    entryLink(window.location.pathname, selected.id, action?.callId)
+                  }
+                />
               </>
-            )}
-          </SheetContent>
-        </Sheet>
+            )
+          }
+        >
+          {action ? (
+            <RunActionDetail run={run} action={action} />
+          ) : (
+            selected && <JsonView value={selected} />
+          )}
+        </DetailSheet>
       </div>
     </RunTranscriptScope>
+  );
+}
+
+/** The action `?action=` names among those of entry `entryId`. */
+function actionOf(
+  items: readonly TranscriptItem[],
+  entryId: string,
+  callId: string | null,
+): ToolCallItem | undefined {
+  return items.find(
+    (item): item is ToolCallItem =>
+      item.kind === "tool" && item.callId === callId && itemHoldsEntry(item, entryId),
+  );
+}
+
+/** An action of the run and the calls it made: none for a reader who may not read them. */
+export function RunActionDetail({
+  run,
+  action,
+}: {
+  run: { id: string; spaceId: string };
+  action: ToolCallItem;
+}) {
+  const calls = useActionCalls(run, action.callId, action.state !== "running");
+  return (
+    <>
+      {calls.error && <ErrorState error={calls.error} compact />}
+      <CallDetail
+        calls={calls.data?.data ?? []}
+        more={calls.data?.hasMore}
+        action={{ state: "read", item: action }}
+      />
+    </>
   );
 }

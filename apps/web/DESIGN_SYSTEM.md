@@ -262,7 +262,7 @@ they start with `packages/` or `e2e/`.
   package as a whole (version, duplicate, download, export, use in an agent, delete). It launches
   nothing: a run acts in a space, from the Studio page. Its **Studio page** (Work shell) holds what it does HERE: an agent's
   Aperçu · Runs · Mémoire · Configuration (`pages/agent-detail.tsx`), an integration's Aperçu ·
-  Connexions · Configuration, a skill's Aperçu alone (`pages/skill-detail.tsx`: its definition,
+  Connexions · Utilisation · Configuration, a skill's Aperçu alone (`pages/skill-detail.tsx`: its definition,
   whether the space runs it and what that offers its chat and MCP clients; one tab still draws its
   bar). The agents declaring a skill are a fact of their definitions, not of a space: the sheet's
   « Utilisé par » lists them, then the other packages declaring it (each to its own sheet), the
@@ -872,7 +872,7 @@ surface that picks a model uses this component.
   table. Order, always: edit or rename first, the resource's own deeds next,
   delete last behind a separator. A click on the row opens what its main deed
   did: its detail through `rowHref` (a row link is never replaced), else its
-  edit modal through `rowAction` (`rowActionable` leaves the rows it does not
+  detail panel or its edit modal through `rowAction` (`rowActionable` leaves the rows it does not
   apply to static: an invitation no longer pending, a space you are not a member of). **Rename**
   is a menu entry (`btn.rename`) and the only way in: it opens the shared rename modal
   (`RenameModal`, one field on the current name, Cancel and Save; focus returns to the
@@ -969,6 +969,32 @@ surface that picks a model uses this component.
   and unread runs marked on its tile; a run as
   a dense list row is `RunRow` (the dashboard); the chat's context panel draws its
   runs with `RunLine` (section 13).
+- **Chart**: `DailyCallsChart` (`components/integration-detail/daily-calls-chart.tsx`) is the
+  one chart: stacked bars in CSS, no library, one axis whose top is a round number (`scaleTop`,
+  `lib/daily-calls.ts`), `bg-primary` under `bg-destructive` (failures, 3 px at least) and a legend
+  naming both. No tooltip: one line above the plot reads the period's total, or the day hovered,
+  focused or chosen. The days are one tab stop moved by the arrows, and each one's accessible name
+  is its sentence: the text alternative. Each day links to what it counts; a finger's first tap
+  reads it, the second opens it. `compact` (72 px) stands over that list, on the same filters: the
+  chosen day is outlined on `bg-muted`, nothing fades, and choosing it again clears it.
+- **Period**: figures over time open with a `ToggleGroup` of lengths (« 7 jours · 30 jours ·
+  90 jours »), kept in the address (`?period=`), the dates it covers beside it: whole days of the
+  reader's (`lib/usage-period.ts`), read up to now without an end date, so the query key holds all
+  day. What is not known is « — », never 0, and a period older than the records says since when
+  they exist.
+- **From a figure to its rows**: the integration's « Utilisation » is two views of one tab
+  (`CollectionTabs`, « Synthèse · Appels »). The number of calls, the failure rate, a day, a caller
+  and a named tool link to the rows they count, already filtered; a zero figure and an HTTP request,
+  which no filter names, do not. A day of the chart always links, without a call too. The whole
+  state is the address (`lib/usage-view.ts`), and a value the page cannot show reads as absent.
+- **An action and its calls**: an action is what an agent asked (a `tool_call` of the run's
+  transcript), a call what left for the service (a row of « Appels »); one action makes any number
+  of calls. Both open the same detail, `CallDetail` (`components/call-detail.tsx`), in the same
+  panel on the right, `DetailSheet` (`components/detail-sheet.tsx`): the call's facts, then the
+  action's arguments and response; the calls of an action that made several are under it, a line
+  each. In « Appels » a click on a row always opens it (`?call=`), whatever made the call, and
+  « Voir dans le run » leads to the run's Journal, open on the action (`?entry=&action=`). In the
+  Journal the button at the end of an action's line opens it; any other line opens its raw entry.
 - Cards are `bg-card` with a `border` on the canvas; a clickable card is one
   stretched link (`absolute inset-0`), never a link around a button.
 

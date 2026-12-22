@@ -28,6 +28,7 @@ import { useTranslation } from "react-i18next";
 import { Check, Circle, Filter, PlusCircle, SlidersHorizontal, X } from "lucide-react";
 import { cn } from "@appstrate/ui/cn";
 import { pickValue, toggleValue } from "../lib/toggle-value";
+import { formatNumber } from "../lib/format-number";
 import { filterRowOpen, readerFiltered } from "../lib/list-filters";
 import { TOOLBAR_UTILITY } from "../lib/toolbar-button";
 import { Badge } from "@appstrate/ui/components/badge";
@@ -289,10 +290,10 @@ export function ListToolbar({
   // Defaults count too: the badge and the open row are what explain a short list.
   const activeCount = filters.reduce((total, filter) => total + filter.values.length, 0);
 
-  // Once the reader toggles the row their choice stands: the next keystroke does not undo it.
-  const [startedActive] = useState(activeCount > 0);
   const [choice, setChoice] = useState<boolean | null>(null);
-  const open = filterRowOpen(choice, startedActive, filters);
+  const open = filterRowOpen(choice, filters);
+  // A row the filters opened is shut by the reader alone, never by the last filter going.
+  if (choice === null && readerFiltered(filters)) setChoice(true);
 
   return (
     <div className="@container/bar mb-3 flex flex-col gap-2">
@@ -393,8 +394,12 @@ export function KeysetListFooter({
     (loaded === 0
       ? undefined
       : total === undefined
-        ? t("pagination.loaded", { count: loaded })
-        : t("pagination.loadedOf", { count: loaded, total }));
+        ? t("pagination.loaded", { count: loaded, value: formatNumber(loaded) })
+        : t("pagination.loadedOf", {
+            count: loaded,
+            value: formatNumber(loaded),
+            total: formatNumber(total),
+          }));
   return (
     <ListFooter count={ready ? label : undefined}>
       {ready && query.hasNextPage && (

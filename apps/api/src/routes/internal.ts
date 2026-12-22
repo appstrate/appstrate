@@ -446,6 +446,10 @@ export function createInternalRouter(ratePerMin = RUN_ROUTE_RATE_PER_MIN) {
           host: call.host,
           outcome: call.outcome,
           durationMs: call.duration_ms,
+          mcp: call.tool && {
+            method: "tools/call",
+            tool: { name: call.tool.name ?? null, error: call.tool.error ?? null },
+          },
           // The batch's `Request-Id` is not the call's: a sidecar row has none.
           requestId: null,
           calledAt: new Date(call.called_at),

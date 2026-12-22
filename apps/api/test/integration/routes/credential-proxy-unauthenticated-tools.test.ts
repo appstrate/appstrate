@@ -33,6 +33,7 @@ import { remoteIntegrationManifest } from "../../helpers/integration-manifests.t
 import {
   PNG_IMAGE_CONTENT,
   startBreakingEventStreamRelay,
+  UNREADABLE_TOOL_ANSWERS,
   startFakeMcpServer,
   type FakeMcpServer,
 } from "../../helpers/fake-mcp-server.ts";
@@ -648,12 +649,28 @@ describe("the typed tools of an unauthenticated remote integration", () => {
         // The SDK swallows the stream's error: only failing the operation answers before 4 s.
         expect(Date.now() - started).toBeLessThan(2_000);
       });
-      // Journaled once, as answered: the status received, not the later read failure.
-      expect((await journal()).map((row) => row.outcome).at(-1)).toBe("200");
+      expect((await journal()).map((row) => row.outcome)).toEqual(["upstream_unreachable"]);
     } finally {
       relay.stop();
     }
   });
+
+  for (const { answer, code, timesOut, start } of UNREADABLE_TOOL_ANSWERS) {
+    it(`journals a call answered with ${answer} as its caller gets it: ${code}`, async () => {
+      const other = start("read_media_file");
+      try {
+        await seedProxyIntegration(ctx, unauthenticated(other.url));
+        await withTimeouts({ callMs: timesOut ? 300 : 20_000 }, async () => {
+          expect((await call({ name: "read_media_file" })).body.code).toBe(code);
+        });
+        expect(
+          (await journal()).map((row) => [row.outcome, row.mcpMethod, row.toolName, row.toolError]),
+        ).toEqual([[code, "tools/call", "read_media_file", null]]);
+      } finally {
+        other.stop();
+      }
+    });
+  }
 
   it("keeps the declared names when its server cannot be reached; a call is a journaled 502", async () => {
     await seedProxyIntegration(ctx, unauthenticated("http://127.0.0.1:9/mcp"));

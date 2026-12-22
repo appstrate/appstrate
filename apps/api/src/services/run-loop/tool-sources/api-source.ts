@@ -43,6 +43,7 @@ import {
   type UploadProtocol,
 } from "@appstrate/afps-runtime/resolvers/upload";
 import {
+  stoppedOutcome,
   UPSTREAM_HEADER_ALLOWLIST,
   UPSTREAM_META_KEY,
   type UpstreamMeta,
@@ -225,6 +226,7 @@ export function apiToolSource(input: {
   const callApiTool = async (
     args: Record<string, unknown>,
     callSignal: AbortSignal,
+    toolCallId: string | undefined,
   ): Promise<CallToolResult> => {
     // A file body is read from the workspace, and `responseMode` taken off for the result.
     const planned = await surface.plan(args, callSignal);
@@ -236,7 +238,7 @@ export function apiToolSource(input: {
     const slot = await input.inFlight.acquire(callSignal);
     let result: CallToolResult;
     try {
-      result = await callApi(spec, run, parsed.data, input.cookies, callSignal);
+      result = await callApi(spec, run, parsed.data, input.cookies, callSignal, toolCallId);
     } finally {
       slot.release();
     }
@@ -252,15 +254,6 @@ export function apiToolSource(input: {
     });
   };
 
-  // Each chunk of an upload is one `api_call` of this source, whichever auth's: the connection
-  // the source acts on decides the credential.
-  const uploadEngine: ApiUploadEngine | null =
-    workspace && uploads.size > 0
-      ? createApiUploadEngine({
-          files: portFileReader(workspace),
-          callApi: apiUploadCallThrough((_name, args, signal) => callApiTool(args, signal)),
-        })
-      : null;
   return {
     integrationId: spec.integrationId,
     required: input.required,
@@ -268,15 +261,23 @@ export function apiToolSource(input: {
     ...connectionOf(spec),
     announced: exposure.definitions,
     ready: Promise.resolve(exposure.definitions),
-    call: async (name, args, signal) => {
+    call: async (name, args, signal, toolCallId) => {
       const upstream = exposure.upstreamNames.get(name);
       if (upstream === undefined) throw new Error(`Tool '${name}' is not served`);
       const callSignal = AbortSignal.any([input.signal, ...(signal ? [signal] : [])]);
       const upload = uploads.get(upstream);
-      if (upload && uploadEngine) {
-        return runUpload(uploadEngine, name, upload, args, callSignal);
+      if (upload && workspace) {
+        // Each chunk of an upload is one `api_call` of this source, whichever auth's: the connection
+        // the source acts on decides the credential.
+        const engine = createApiUploadEngine({
+          files: portFileReader(workspace),
+          callApi: apiUploadCallThrough((_name, chunk, chunkSignal) =>
+            callApiTool(chunk, chunkSignal, toolCallId),
+          ),
+        });
+        return runUpload(engine, name, upload, args, callSignal);
       }
-      return callApiTool(args, callSignal);
+      return callApiTool(args, callSignal, toolCallId);
     },
   };
 }
@@ -329,6 +330,7 @@ async function callApi(
   args: ApiCallArgs,
   cookies: RunCookieJar,
   signal: AbortSignal,
+  toolCallId: string | undefined,
 ): Promise<CallToolResult> {
   const integrationId = spec.integrationId;
   const { value: body, contentType: bodyContentType } = await requestBody(
@@ -359,6 +361,7 @@ async function callApi(
           apiKeyId: run.apiKeyId,
           authMethod: RUN_LOOP_AUTH_METHOD,
           runId: run.id,
+          toolCallId,
           chatSessionId: null,
           requestId: null,
           method,
@@ -412,7 +415,8 @@ async function callApi(
     });
   } catch (err) {
     if (err instanceof ProxyCallError) {
-      if (err.sent && err.connectionId) journal(err.connectionId, err.code);
+      if (err.sent && err.connectionId)
+        journal(err.connectionId, stoppedOutcome(signal) ?? err.code);
       throw new Error(`${err.code}: ${err.message}`, { cause: err });
     }
     if (err instanceof ApiError) throw new Error(err.message, { cause: err });
@@ -442,9 +446,9 @@ async function callApi(
         ),
     );
   } catch (err) {
-    // The credential went out: the failure is the upstream's, journaled as the route does.
+    // The credential went out: the failure is the upstream's, unless the call was stopped.
     const failed = bodyReadError(err, result.redactedHost, result.connectionId);
-    journal(result.connectionId, failed.code);
+    journal(result.connectionId, stoppedOutcome(signal) ?? failed.code);
     throw new Error(`${failed.code}: ${failed.message}`, { cause: err });
   }
   journal(result.connectionId, String(result.status));

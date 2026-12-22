@@ -21,6 +21,7 @@ import {
   memberHolding,
   type TestContext,
 } from "../../helpers/auth.ts";
+import { walkLinkPages } from "../../helpers/pagination.ts";
 import { seedAgent, seedRun } from "../../helpers/seed.ts";
 import { collectSSEEvents } from "../../helpers/sse.ts";
 import { dropNotifyTriggers } from "../../helpers/notify-triggers.ts";
@@ -191,6 +192,51 @@ describe("a run's transcript, by who reads it", () => {
     expect(served(((await next.json()) as { data: PublicTranscriptEntry[] }).data).roles).toEqual([
       "step",
     ]);
+  });
+
+  it("serves the messages of one tool call, the filter kept on the next page's link", async () => {
+    const pkg = await seedAgent({ orgId: ctx.orgId });
+    const runId = await seedStoredRun(runner, pkg);
+    await appendTranscriptEntries({ orgId: ctx.orgId }, { runId }, [
+      {
+        kind: "message",
+        role: "assistant",
+        parts: [
+          { type: "reasoning", content: "hm", signature: "sig-SECRET" },
+          { type: "tool_call", id: "call_1|fc_1", name: "docs__search", arguments: { q: "a" } },
+        ],
+        finish_reason: "tool_call",
+      },
+      { kind: "step", type: "log", level: "info", data: { message: "between" } },
+      {
+        kind: "message",
+        role: "tool",
+        parts: [
+          { type: "tool_call_response", id: "call_1|fc_1", response: "found", is_error: false },
+        ],
+      },
+    ]);
+    const path = `/api/runs/${runId}/transcript`;
+    type Page = { data: PublicTranscriptEntry[]; hasMore: boolean };
+    const filter = `tool_call_id=${encodeURIComponent("call_1|fc_1")}`;
+
+    const pages = await walkLinkPages<Page>(app, `${path}?${filter}&limit=1`, authHeaders(runner));
+    expect(
+      pages.map((p) => [p.data.map((e) => (e.kind === "message" ? e.role : e.type)), p.hasMore]),
+    ).toEqual([
+      [["assistant"], true],
+      [["tool"], false],
+    ]);
+    expect(JSON.stringify(pages)).not.toContain("sig-SECRET");
+
+    const read = async (query: string) => {
+      const res = await app.request(`${path}?${query}`, { headers: authHeaders(runner) });
+      expect(res.status).toBe(200);
+      return ((await res.json()) as Page).data.length;
+    };
+    expect(await read("tool_call_id=call_none")).toBe(0);
+    // Empty reads as absent, as `after` does.
+    expect(await read("tool_call_id=")).toBe(5);
   });
 
   it("gives a reader of the agent's content everything", async () => {

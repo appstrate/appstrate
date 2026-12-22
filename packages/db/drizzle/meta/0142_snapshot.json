@@ -1,5 +1,5 @@
 {
-  "id": "50acb7d4-6aad-4abf-9f91-29091ee6b0d1",
+  "id": "20085562-c456-4f6a-92bb-6d38e12836ed",
   "prevId": "54778e1e-1261-4aa4-a45d-47fc9073d82e",
   "version": "7",
   "dialect": "postgresql",
@@ -4662,19 +4662,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "chat_end_owed": {
-          "name": "chat_end_owed",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "root_run_id": {
-          "name": "root_run_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "metadata": {
           "name": "metadata",
           "type": "jsonb",
@@ -5000,22 +4987,6 @@
           "method": "btree",
           "with": {}
         },
-        "idx_runs_chat_end_owed": {
-          "name": "idx_runs_chat_end_owed",
-          "columns": [
-            {
-              "expression": "completed_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"runs\".\"chat_end_owed\" AND \"runs\".\"origin_chat_session_id\" IS NOT NULL",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
         "idx_runs_origin_run_started": {
           "name": "idx_runs_origin_run_started",
           "columns": [
@@ -5034,28 +5005,6 @@
           ],
           "isUnique": false,
           "where": "\"runs\".\"origin_run_id\" IS NOT NULL",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "idx_runs_root_run_status": {
-          "name": "idx_runs_root_run_status",
-          "columns": [
-            {
-              "expression": "root_run_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "status",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"runs\".\"root_run_id\" IS NOT NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -5232,15 +5181,6 @@
           "tableFrom": "runs",
           "tableTo": "runs",
           "columnsFrom": ["origin_run_id", "org_id"],
-          "columnsTo": ["id", "org_id"],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "runs_root_run_id_org_id_fk": {
-          "name": "runs_root_run_id_org_id_fk",
-          "tableFrom": "runs",
-          "tableTo": "runs",
-          "columnsFrom": ["root_run_id", "org_id"],
           "columnsTo": ["id", "org_id"],
           "onDelete": "set null",
           "onUpdate": "no action"
@@ -9474,6 +9414,30 @@
           "primaryKey": false,
           "notNull": true
         },
+        "mcp_method": {
+          "name": "mcp_method",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "tool_name": {
+          "name": "tool_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "tool_error": {
+          "name": "tool_error",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "tool_call_id": {
+          "name": "tool_call_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "request_id": {
           "name": "request_id",
           "type": "text",
@@ -9512,6 +9476,33 @@
             },
             {
               "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_connection_calls_integration": {
+          "name": "idx_connection_calls_integration",
+          "columns": [
+            {
+              "expression": "space_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "integration_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -9630,6 +9621,14 @@
         "connection_calls_owner_type_valid": {
           "name": "connection_calls_owner_type_valid",
           "value": "owner_type IS NULL OR owner_type IN ('user', 'end_user')"
+        },
+        "connection_calls_tool_on_tools_call": {
+          "name": "connection_calls_tool_on_tools_call",
+          "value": "(tool_name IS NULL AND tool_error IS NULL) OR mcp_method IS NOT DISTINCT FROM 'tools/call'"
+        },
+        "connection_calls_tool_call_in_run": {
+          "name": "connection_calls_tool_call_in_run",
+          "value": "tool_call_id IS NULL OR run_id IS NOT NULL"
         }
       },
       "isRLSEnabled": false
@@ -12132,12 +12131,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'{}'::jsonb"
-        },
-        "turn_choices": {
-          "name": "turn_choices",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
         },
         "created_at": {
           "name": "created_at",

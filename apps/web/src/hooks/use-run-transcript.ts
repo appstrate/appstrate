@@ -11,7 +11,8 @@ import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript"
 import type { TranscriptText } from "@appstrate/ui/transcript/transcript-text";
 import { usePublishedFiles } from "@appstrate/ui/transcript/published-files";
 import type { NestedRunHost } from "@appstrate/ui/transcript/nested-run-host";
-import { client } from "../api/client";
+import { transcriptItems, type ToolCallItem } from "@appstrate/ui/transcript/rows";
+import { $api, client } from "../api/client";
 import { ApiError } from "../api/errors";
 import { invalidateOrgDetail, invalidatePaths, runKeys } from "../lib/query-keys";
 import { scopeHeader } from "../lib/scoping-headers";
@@ -19,6 +20,7 @@ import { useViewAsHeader } from "../stores/view-as-store";
 import { runRest } from "../lib/addresses";
 import { endPreviewIfRefused } from "../lib/view-as-refusal";
 import { useReachableSpaceLink } from "./use-can-reach";
+import { useSpaceReadScope } from "./use-org-scope";
 import { useCurrentOrgId, useStudioPath } from "./use-scope";
 
 /** The words a transcript is drawn with: the `chat` namespace its keys name, in the reader's language. */
@@ -64,6 +66,47 @@ export function useRunTranscriptIn(
     readPage: readRunTranscriptPage,
     onStreamRejected: endPreviewIfRefused,
   });
+}
+
+/** Where an agent's action stands for its reader; `unavailable`: its run, or it, is not theirs to read. */
+export type ActionReading =
+  | { state: "reading" }
+  | { state: "read"; item: ToolCallItem }
+  | { state: "unavailable" }
+  | { state: "failed"; error: unknown };
+
+/** The action a call was made for, read in the call's own space; `undefined` when none is known. */
+export function useCallAction({
+  runId,
+  tool_call_id: toolCallId,
+  spaceId,
+}: {
+  runId: string | null;
+  tool_call_id: string | null;
+  spaceId: string;
+}): ActionReading | undefined {
+  const known = runId !== null && toolCallId !== null;
+  const { header, enabled } = useSpaceReadScope("runs:read", spaceId);
+  const read = $api.useQuery(
+    "get",
+    "/api/runs/{id}/transcript",
+    { params: { path: { id: runId ?? "" }, query: { tool_call_id: toolCallId ?? "" }, header } },
+    { enabled: known && enabled },
+  );
+  if (!known) return undefined;
+  if (!enabled) return { state: "unavailable" };
+  if (read.data) {
+    // Whether the run still runs is not known here: an action without an answer says nothing of it.
+    const item = transcriptItems(read.data.data, [], { running: true }).find(
+      (candidate) => candidate.kind === "tool" && candidate.callId === toolCallId,
+    );
+    return item?.kind === "tool" ? { state: "read", item } : { state: "unavailable" };
+  }
+  const error: unknown = read.error;
+  if (!error) return { state: "reading" };
+  return error instanceof ApiError && (error.status === 403 || error.status === 404)
+    ? { state: "unavailable" }
+    : { state: "failed", error };
 }
 
 /**

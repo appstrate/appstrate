@@ -18,23 +18,13 @@ export function mcpFetch(
   );
 }
 
-/** The methods whose exchange is an MCP operation itself, not its session's handshake or upkeep. */
-const OPERATION_METHODS: ReadonlySet<unknown> = new Set(["tools/call", "tools/list"]);
-
-/**
- * Whether a request body is a JSON-RPC request of an operation (`tools/call`, a `tools/list`
- * page): the exchanges a call journal records as one row each.
- */
-export function isMcpOperationExchange(body: RequestInit["body"]): boolean {
-  if (typeof body !== "string") return false;
+/** The method of the JSON-RPC request or notification `body` carries, if it carries one. */
+export function mcpMethodOf(body: RequestInit["body"]): string | undefined {
+  if (typeof body !== "string") return undefined;
   try {
-    const message: unknown = JSON.parse(body);
-    return (
-      typeof message === "object" &&
-      message !== null &&
-      OPERATION_METHODS.has((message as { method?: unknown }).method)
-    );
+    const method = (JSON.parse(body) as { method?: unknown } | null)?.method;
+    return typeof method === "string" ? method : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }

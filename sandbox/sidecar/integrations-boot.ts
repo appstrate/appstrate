@@ -35,12 +35,11 @@ import { randomUUID } from "node:crypto";
 import { compileRunnerEgressPolicy } from "./ssrf.ts";
 import { unzipBounded } from "@appstrate/core/zip";
 import { mapWithConcurrency } from "@appstrate/core/map-with-concurrency";
-import { findCause } from "@appstrate/core/error-cause";
 
 import {
   connectMcpClient,
-  isMcpProtocolError,
   isRequestTimeout,
+  toolCallEnd,
   type AppstrateMcpClient,
   type AppstrateToolDefinition,
 } from "@appstrate/mcp-transport";
@@ -832,8 +831,8 @@ export function refuseLoginPlaceholders(
 
 /**
  * One journal row per `tools/call` of a local MCP server whose upstream requests the sidecar does
- * not see: `host` NULL, method `POST`, and `200` for any answer of the server (a tool or JSON-RPC
- * error included), as the platform's MCP operation rows record the exchange (`mcp-over-proxy.ts`).
+ * not see: `host` NULL, method `POST`, and `200` for any answer of the server, a tool or JSON-RPC
+ * error being the tool's. {@link toolCallEnd} reads its end as the platform's own journal does.
  */
 export function journalToolCalls(
   client: AppstrateMcpClient,
@@ -845,33 +844,21 @@ export function journalToolCalls(
       const started = performance.now();
       const startedAtMs = Date.now();
       const runToken = callingRunToken();
-      const record = (outcome: string) =>
-        journal({
-          method: "POST",
-          host: null,
-          outcome,
-          durationMs: performance.now() - started,
-          startedAtMs,
-          credential: null,
-          ...(runToken !== undefined ? { runToken } : {}),
-        });
-      try {
-        const result = await client.callTool(args, options);
-        record("200");
-        return result;
-      } catch (err) {
-        record(localToolCallFailureOutcome(err));
-        throw err;
-      }
+      const work = client.callTool(args, options);
+      const end = await toolCallEnd(work, options?.signal);
+      journal({
+        method: "POST",
+        host: null,
+        outcome: end.error === null ? (end.outcome ?? "upstream_unreachable") : "200",
+        durationMs: performance.now() - started,
+        startedAtMs,
+        credential: null,
+        tool: { name: args.name, error: end.error },
+        ...(runToken !== undefined ? { runToken } : {}),
+      });
+      return work;
     },
   };
-}
-
-function localToolCallFailureOutcome(err: unknown): string {
-  if (isRequestTimeout(err) || findCause(err, (e) => e.name === "TimeoutError") !== undefined) {
-    return "upstream_timeout";
-  }
-  return isMcpProtocolError(err) ? "200" : "upstream_unreachable";
 }
 
 /**

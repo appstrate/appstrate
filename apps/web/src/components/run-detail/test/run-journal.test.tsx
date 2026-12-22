@@ -3,16 +3,22 @@
 /** The run Journal: the transcript under its toolbar, its kind filter, its entry link, its empty state. */
 
 import { describe, it, expect } from "bun:test";
+import type { ComponentProps, ReactElement } from "react";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+import { transcriptItems, type ToolCallItem } from "@appstrate/ui/transcript/rows";
 import {
   TranscriptStreamRefused,
   type TranscriptReading,
 } from "@appstrate/ui/transcript/use-transcript";
 import i18n, { i18nReady } from "../../../i18n.ts";
 import { render } from "../../../test/render.tsx";
+import { CALL } from "../../../test/integration-call-fixture.ts";
+import { memberSpaceClient, renderInSpace, testSpace } from "../../../test/space-context.ts";
+import { findElement } from "../../../test/testid-walker.tsx";
 import { makeRun } from "../../../test/run-fixture.ts";
 import { installSpaStorage } from "../../../test/fake-storage.ts";
-import { RunExecutionView } from "../run-execution-view.tsx";
+import { DetailSheet } from "../../detail-sheet.tsx";
+import { RunActionDetail, RunExecutionView } from "../run-execution-view.tsx";
 
 // The Journal links the runs it launched to their pages, which reads the app's config.
 installSpaStorage();
@@ -133,5 +139,123 @@ describe("RunExecutionView", () => {
     );
     expect(html).toContain("Le suivi en direct de ce journal a été refusé");
     expect(html).not.toContain("transcript stream refused");
+  });
+});
+
+/** One assistant message asking for two actions, the second one answered. */
+const actions: PublicTranscriptEntry[] = [
+  {
+    id: "6",
+    turn_id: "trn_1",
+    kind: "message",
+    role: "assistant",
+    parts: [
+      { type: "text", content: "Je regarde." },
+      { type: "tool_call", id: "call_0", name: "crm__get_me", arguments: { q: "moi" } },
+      { type: "tool_call", id: "call_1", name: "crm__list_deals", arguments: { q: "affaires" } },
+    ],
+  },
+  {
+    id: "7",
+    turn_id: "trn_1",
+    kind: "message",
+    role: "tool",
+    parts: [
+      { type: "tool_call_response", id: "call_1", response: { deals: "42" }, is_error: false },
+    ],
+  },
+];
+
+describe("the open line", () => {
+  /** The sheet the Journal draws at `search`: a portal renders nothing without a DOM. */
+  const sheetAt = (search: string) => {
+    let sheet: ComponentProps<typeof DetailSheet> | undefined;
+    const Probe = () => {
+      const tree = RunExecutionView({
+        run: makeRun({ status: "success" }),
+        transcript: reading({ entries: [...entries, ...actions], lastId: "7" }),
+      });
+      sheet = findElement<ComponentProps<typeof DetailSheet>>(
+        tree,
+        (el) => el.type === DetailSheet,
+      )?.props;
+      return tree;
+    };
+    render(<Probe />, { initialEntries: [`/o/acme/s/spc_a/runs/run_1${search}`] });
+    const body = sheet?.children as ReactElement<{ action?: ToolCallItem; value?: unknown }> | null;
+    return {
+      open: sheet?.open,
+      title: sheet?.title,
+      action: body?.props.action?.callId,
+      raw: body?.props.value,
+    };
+  };
+
+  it("is the action its link names among those of the entry", () => {
+    expect(sheetAt("?entry=6&action=call_1")).toMatchObject({ open: true, action: "call_1" });
+    expect(sheetAt("?entry=6&action=call_0").action).toBe("call_0");
+    expect(sheetAt("?entry=6&action=call_1").title).toBe("crm__list_deals");
+  });
+
+  it("is the entry as it is stored without one, or for an action the entry does not hold", () => {
+    for (const search of ["?entry=6", "?entry=6&action=gone", "?entry=5&action=call_1"]) {
+      const { open, title, action, raw } = sheetAt(search);
+      expect([search, open, title, action]).toEqual([
+        search,
+        true,
+        "Détail de l’événement",
+        undefined,
+      ]);
+      expect(raw).toMatchObject({ kind: "message", role: "assistant" });
+    }
+    expect(sheetAt("").open).toBe(false);
+  });
+});
+
+describe("an action's calls", () => {
+  const item = (running = false) =>
+    transcriptItems(running ? actions.slice(0, 1) : actions, [], { running }).find(
+      (candidate): candidate is ToolCallItem =>
+        candidate.kind === "tool" && candidate.callId === "call_1",
+    )!;
+  const draw = (action: ToolCallItem, grants: string[], calls?: unknown[]) => {
+    const queryClient = memberSpaceClient(
+      [testSpace("spc_a", ["integrations:configure"])].concat(testSpace("spc_b", grants)),
+    );
+    const node = <RunActionDetail run={{ id: "run_1", spaceId: "spc_b" }} action={action} />;
+    renderInSpace(node, { spanning: false, queryClient });
+    const reads = queryClient
+      .getQueryCache()
+      .getAll()
+      .filter((read) => read.queryKey[1] === "/api/integrations/calls");
+    if (calls)
+      for (const { queryKey } of reads)
+        queryClient.setQueryData(queryKey, { object: "list", data: calls, hasMore: false });
+    return {
+      html: renderInSpace(node, { spanning: false, queryClient }),
+      asked: reads
+        .filter((read) => (read.options as { enabled?: boolean }).enabled !== false)
+        .map((read) => (read.queryKey[2] as { params: unknown }).params),
+    };
+  };
+
+  it("are read in the run's space and drawn over what the agent asked and got", () => {
+    const { html, asked } = draw(item(), ["integrations:configure"], [CALL]);
+    expect(asked).toEqual([
+      {
+        header: { "X-Org-Id": "org_1", "X-Space-Id": "spc_b" },
+        query: { runId: "run_1", tool_call_id: "call_1", limit: 200 },
+      },
+    ]);
+    expect(html).toContain("Compte ventes");
+    expect(html.indexOf("Compte ventes")).toBeLessThan(html.indexOf("affaires"));
+  });
+
+  it("are not asked for without the permission in that space, nor before the action ends", () => {
+    const refused = draw(item(), ["integrations:read"]);
+    expect(refused.asked).toEqual([]);
+    expect(refused.html).toContain("affaires");
+    expect(refused.html).not.toContain("<dl");
+    expect(draw(item(true), ["integrations:configure"]).asked).toEqual([]);
   });
 });

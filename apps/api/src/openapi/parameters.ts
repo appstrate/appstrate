@@ -3,6 +3,7 @@
 import { SPACE_ROLE_PRESETS } from "@appstrate/core/permissions";
 import { runStatusValues } from "@appstrate/core/run-status";
 import { scopedNameRegex } from "@appstrate/core/validation";
+import { SPACE_ID_RE } from "@appstrate/db/ids";
 
 /**
  * Reusable OpenAPI parameter definitions.
@@ -18,13 +19,40 @@ export const FILE_BY_ID_REACH =
 /** {@link FILE_BY_ID_REACH} for a door that reads the file: the grant it asks there. */
 export const FILE_BY_ID_READ = `${FILE_BY_ID_REACH} Reading it needs \`files:read\` in the file's space.`;
 
+/** A list filter taking one package id (`packageIdFilter`, `lib/list-query.ts`). */
+export function packageIdQueryParameter(name: string, description: string) {
+  return {
+    name,
+    in: "query" as const,
+    required: false,
+    schema: { type: "string", pattern: scopedNameRegex.source },
+    description: `${description} A value that is not a package id is rejected with \`400\`; an empty value reads as absent.`,
+  };
+}
+
 /** The `packageId` filter of a list (runs, schedules): `rows` names what it returns, `empty` its empty answer. */
 export function packageIdFilterParameter(rows: string, empty: "page" | "list") {
+  return packageIdQueryParameter(
+    "packageId",
+    `Return only the ${rows} of this agent (\`@scope/name\`). A package the caller cannot read yields an empty ${empty}, not a refusal.`,
+  );
+}
+
+/** The `spaceId` filter of a list spanning spaces: `rows` names what it returns, `empty` its answer when no picked space is reached. */
+export function spaceIdFilterParameter(rows: string, empty: string) {
   return {
-    name: "packageId",
+    name: "spaceId",
     in: "query" as const,
-    schema: { type: "string", pattern: scopedNameRegex.source },
-    description: `Return only the ${rows} of this agent (\`@scope/name\`). A package the caller cannot read yields an empty ${empty}, not a refusal. A value that is not a package id is rejected with \`400\`; an empty value reads as absent.`,
+    required: false,
+    style: "form" as const,
+    explode: false,
+    schema: {
+      type: "array",
+      maxItems: 100,
+      items: { type: "string", pattern: SPACE_ID_RE.source },
+      example: ["spc_0b5c7e1a-3f2d-4c6b-9a18-7d4e2f1c5b30"],
+    },
+    description: `Narrow the ${rows} to those of these spaces, comma-separated on the wire (\`spaceId=spc_a,spc_b\`). It only narrows, never widens: a space the caller does not reach matches nothing, so when none is reached ${empty}. A value that is not a space id, or more than 100 ids, is rejected with \`400\`. Omit (or send an empty value) for every reached space.`,
   };
 }
 

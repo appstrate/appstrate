@@ -32,8 +32,8 @@ import type { LiveTranscriptMessage } from "./transcript-state.ts";
 import {
   extractErrorMessage,
   outcomePayloadOf,
+  toolOutputOf,
   toolResultFailed,
-  unwrapToolResult,
 } from "./tool-result.ts";
 import {
   presentationSubject,
@@ -533,7 +533,7 @@ export function activityCounts(
 }
 
 /**
- * What a call's detail shows: its unwrapped output, and what its failure says. A flagged failure is
+ * What a call's detail shows: its output (`toolOutputOf`), and what its failure says. A flagged failure is
  * text in a chat's transcript and an MCP result in a run's, both read through `outcomePayloadOf`;
  * its output is left out once its message says it.
  */
@@ -543,7 +543,7 @@ export function toolCallOutcome(item: ToolCallItem): { output: unknown; error?: 
   const error =
     item.state === "error" ? extractErrorMessage(outcomePayloadOf(response.response)) : undefined;
   return {
-    output: response.is_error && error ? undefined : unwrapToolResult(response.response),
+    output: response.is_error && error ? undefined : toolOutputOf(response.response),
     ...(error ? { error } : {}),
   };
 }

@@ -160,7 +160,7 @@ const oauthCallbackResponses = {
   },
 } as const;
 
-const packageIdParam = {
+export const packageIdParam = {
   name: "packageId",
   in: "path",
   required: true,

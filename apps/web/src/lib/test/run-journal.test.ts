@@ -38,12 +38,15 @@ describe("transcriptExport", () => {
 });
 
 describe("entryLink", () => {
-  it("names the entry on the run page's Journal, dropping the overview's filter", () => {
-    const link = entryLink(
-      "https://app.test/o/acme/s/spc_a/runs/run_1?journalFilter=errors&entry=2#overview",
-      "42",
-    );
-    expect(link).toBe("https://app.test/o/acme/s/spc_a/runs/run_1?entry=42#journal");
+  const RUN = "/o/acme/s/spc_a/runs/run_1";
+
+  it("names the entry on the run page's Journal", () => {
+    expect(entryLink(RUN, "42")).toBe(`${RUN}?entry=42#journal`);
+  });
+
+  it("names which of the entry's actions, whatever its id holds", () => {
+    const link = entryLink(RUN, "42", "call_a|fc&b");
+    expect(link).toBe(`${RUN}?entry=42&action=call_a%7Cfc%26b#journal`);
   });
 });
 

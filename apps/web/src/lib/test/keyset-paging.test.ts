@@ -25,5 +25,7 @@ describe("keysetPaging", () => {
     const page = { hasMore: true, data: [{ id: "a" }, { id: "b" }] };
     expect(keysetPaging.getNextPageParam(page)).toBe("b");
     expect(keysetPaging.getNextPageParam({ ...page, hasMore: false })).toBeUndefined();
+    // A numbered row's cursor travels as text all the same.
+    expect(keysetPaging.getNextPageParam({ hasMore: true, data: [{ id: 41 }] })).toBe("41");
   });
 });

@@ -4,7 +4,8 @@
  * `connection_calls` holds the principal kinds `Actor` admits: `actor_type` is
  * `user` or `end_user`, `owner_type` the same or NULL (the connection was gone
  * at call time); a row without a connection (an unauthenticated integration) has
- * no owner either. A row names a run or a chat conversation, never both.
+ * no owner either. A row names a run or a chat conversation, never both. Only a
+ * `tools/call` carries a tool and its error, only a run's row a tool call id.
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
@@ -31,6 +32,10 @@ describe("connection_calls — principal kinds", () => {
     connectionId?: string | null;
     runId?: string | null;
     chatSessionId?: string | null;
+    mcpMethod?: string;
+    toolName?: string;
+    toolError?: boolean;
+    toolCallId?: string;
   }) =>
     db.insert(connectionCalls).values({
       orgId: ctx.orgId,
@@ -48,6 +53,10 @@ describe("connection_calls — principal kinds", () => {
       host: "api.example.com",
       outcome: "200",
       durationMs: 12,
+      mcpMethod: fields.mcpMethod,
+      toolName: fields.toolName,
+      toolError: fields.toolError,
+      toolCallId: fields.toolCallId,
       requestId: "req_test",
     });
 
@@ -93,5 +102,31 @@ describe("connection_calls — principal kinds", () => {
     expect(await refusal(call({ runId: "run_1", chatSessionId: "chat_1" }))).toContain(
       "connection_calls_one_context",
     );
+  });
+
+  it("accepts a tool call id on a run's row only", async () => {
+    await call({ runId: "run_1", toolCallId: "toolu_1" });
+    for (const context of [{}, { chatSessionId: "chat_1" }]) {
+      expect(await refusal(call({ ...context, toolCallId: "toolu_1" }))).toContain(
+        "connection_calls_tool_call_in_run",
+      );
+    }
+  });
+
+  it("accepts a tool and its error on a tools/call, either left NULL", async () => {
+    await call({ mcpMethod: "tools/call", toolName: "search", toolError: true });
+    await call({ mcpMethod: "tools/call", toolName: "search" });
+    await call({ mcpMethod: "tools/call", toolError: false });
+    await call({ mcpMethod: "tools/list" });
+  });
+
+  it("refuses a tool or its error on any other row, a plain HTTP call included", async () => {
+    for (const mcpMethod of [undefined, "tools/list"]) {
+      for (const fields of [{ toolName: "search" }, { toolError: false }]) {
+        expect(await refusal(call({ mcpMethod, ...fields }))).toContain(
+          "connection_calls_tool_on_tools_call",
+        );
+      }
+    }
   });
 });

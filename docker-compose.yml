@@ -412,6 +412,7 @@ services:
       - LLM_PROXY_LIMITS=${LLM_PROXY_LIMITS:-{}}
       - CREDENTIAL_PROXY_LIMITS=${CREDENTIAL_PROXY_LIMITS:-{}}
       # ── Misc ──
+      - CONNECTION_CALLS_RETENTION_DAYS
       - API_BODY_LIMIT_BYTES
       - S3_PUBLIC_ENDPOINT=${S3_PUBLIC_ENDPOINT:-}
       # Separate origin for agent-generated HTML previews. SECURITY-RELEVANT:

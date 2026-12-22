@@ -48,6 +48,29 @@ export function unwrapToolResult(result: unknown): unknown {
 }
 
 /**
+ * What a tool result reads as in a call's detail: its payload, or, when it holds several text
+ * blocks, all of them, one per line and JSON indented. {@link unwrapToolResult} keeps the payload
+ * block alone, which would drop what a tool writes beside it (`api_call`'s status line).
+ */
+export function toolOutputOf(result: unknown): unknown {
+  const visible = omitTurnBudgetNote(result);
+  const content = Array.isArray(visible) ? visible : asRecordOrNull(visible)?.content;
+  const texts = Array.isArray(content)
+    ? content.flatMap((block) => {
+        const part = asRecordOrNull(block);
+        return part?.type === "text" && typeof part.text === "string" ? [part.text] : [];
+      })
+    : [];
+  if (texts.length < 2) return unwrapMcpResult(visible);
+  return texts
+    .map((text) => {
+      const payload = unwrapMcpResult(text);
+      return typeof payload === "string" ? payload : JSON.stringify(payload, null, 2);
+    })
+    .join("\n");
+}
+
+/**
  * The output field of a tool result whose payload the turn kept out of the model's context, behind
  * a link: what {@link outcomePayloadOf} reads in place of its text, the link notice. Neither the
  * model (pi-ai serializes `content` alone) nor the replay (`structured-session.ts`) reads it.

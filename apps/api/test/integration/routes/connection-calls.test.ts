@@ -9,7 +9,8 @@
  *   - `GET /api/integrations/calls`: a holder of `integrations:configure` reads every call made in
  *     the request space, and never another space's or another organization's.
  *
- * Both take the same filters and keyset pagination. Their rows come from `recordConnectionCalls`,
+ * Both take the same keyset pagination; the space door adds its filters and the names of what a row
+ * points at. Their rows come from `recordConnectionCalls`,
  * the journal's single writer: its own cases close the file. A call toward an integration that
  * binds no connection is journaled with `connection_id` NULL: the space door lists it, no owner
  * door can.
@@ -29,9 +30,10 @@ import {
   authHeaders,
   createTestContext,
   memberContext,
+  memberHolding,
   type TestContext,
 } from "../../helpers/auth.ts";
-import { seedApiKey, seedEndUser, seedPackage, seedSpace } from "../../helpers/seed.ts";
+import { seedApiKey, seedEndUser, seedPackage, seedRun, seedSpace } from "../../helpers/seed.ts";
 import { walkLinkPages } from "../../helpers/pagination.ts";
 import { seedIntegrationConnection } from "../../helpers/run-connection-fixtures.ts";
 import { seedShares } from "../../helpers/connection-shares.ts";
@@ -44,7 +46,10 @@ import {
   recordConnectionCalls,
   type ConnectionCall,
 } from "../../../src/services/credential-proxy/call-journal.ts";
-import { type ConnectionCallView } from "../../../src/services/connection-calls.ts";
+import type {
+  ConnectionCallView,
+  SpaceConnectionCallView,
+} from "../../../src/services/connection-calls.ts";
 
 const app = getTestApp();
 
@@ -54,7 +59,8 @@ const SPACE_DOOR = "/api/integrations/calls";
 
 interface Page {
   object: "list";
-  data: ConnectionCallView[];
+  /** The owner's door sends the rows without the names a governor reads. */
+  data: (ConnectionCallView & Partial<SpaceConnectionCallView>)[];
   hasMore: boolean;
 }
 
@@ -128,6 +134,7 @@ describe("connection call journal routes", () => {
         apiKeyId: "key_1",
         authMethod: "api_key",
         runId: "run_1",
+        toolCallId: "toolu_1",
         method: "POST",
         outcome: "unauthorized_target",
         requestId: "req_2",
@@ -155,10 +162,36 @@ describe("connection call journal routes", () => {
         host: "api.example.com",
         outcome: "unauthorized_target",
         duration_ms: 12,
+        mcp_method: null,
+        tool_name: null,
+        tool_error: null,
+        tool_call_id: "toolu_1",
         request_id: "req_2",
         called_at: CALLED_AT.toISOString(),
         call_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
       });
+    });
+
+    it("names the tool of an MCP exchange and whether it failed, apart from the outcome", async () => {
+      const connectionId = await seedIntegrationConnection(ctx, CRM);
+      await record(connectionId, { mcp: { method: "tools/list" } });
+      await record(connectionId, {
+        mcp: { method: "tools/call", tool: { name: "search", error: true } },
+      });
+      await record(connectionId, {
+        outcome: "upstream_timeout",
+        mcp: { method: "tools/call", tool: { name: "search", error: null } },
+      });
+
+      const { data } = await page(ownDoor(connectionId));
+
+      expect(
+        data.map((call) => [call.outcome, call.mcp_method, call.tool_name, call.tool_error]),
+      ).toEqual([
+        ["upstream_timeout", "tools/call", "search", null],
+        ["200", "tools/call", "search", true],
+        ["200", "tools/list", null, null],
+      ]);
     });
 
     it("lists the calls made from every space, and none of another connection", async () => {
@@ -247,13 +280,23 @@ describe("connection call journal routes", () => {
       expect((await app.request(ownDoor(theirs), { headers: asKey })).status).toBe(404);
     });
 
-    it("refuses the space door's connection filter", async () => {
+    it("refuses the space door's filters, which would tell who called from another space", async () => {
       const connectionId = await seedIntegrationConnection(ctx, CRM);
 
-      const res = await app.request(`${ownDoor(connectionId)}?connection_id=${connectionId}`, {
-        headers: authHeaders(ctx),
-      });
-      expect(res.status).toBe(400);
+      for (const query of [
+        `connection_id=${connectionId}`,
+        `integration_package_id=${CRM}`,
+        "agent_package_id=@calls/agent",
+        "origin=agent",
+        "tool_name=search",
+        "tool_call_id=toolu_1",
+        "failed=true",
+      ]) {
+        const res = await app.request(`${ownDoor(connectionId)}?${query}`, {
+          headers: authHeaders(ctx),
+        });
+        expect([query, res.status]).toEqual([query, 400]);
+      }
     });
   });
 
@@ -388,10 +431,152 @@ describe("connection call journal routes", () => {
       ]);
     });
 
+    it("filters by the action of a run, on the space's door and the organization's", async () => {
+      const made = async (requestId: string, runId: string, toolCallId?: string) =>
+        record(null, { requestId, runId, toolCallId });
+      await made("req_chunk_1", "run_7", "toolu_a");
+      await made("req_chunk_2", "run_7", "toolu_a");
+      await made("req_sibling", "run_7", "toolu_b");
+      await made("req_unknown", "run_7");
+      await made("req_other_run", "run_8", "toolu_a");
+
+      for (const door of [SPACE_DOOR, `/api/orgs/${ctx.orgId}/integrations/calls`]) {
+        const matching = async (query: string) =>
+          (await page(`${door}?${query}`)).data.map((call) => [call.request_id, call.tool_call_id]);
+        expect(await matching("tool_call_id=toolu_a")).toEqual([
+          ["req_other_run", "toolu_a"],
+          ["req_chunk_2", "toolu_a"],
+          ["req_chunk_1", "toolu_a"],
+        ]);
+        expect(await matching("tool_call_id=toolu_a&runId=run_7")).toEqual([
+          ["req_chunk_2", "toolu_a"],
+          ["req_chunk_1", "toolu_a"],
+        ]);
+        for (const none of ["toolu_none", "toolu%00a"]) {
+          expect(await matching(`tool_call_id=${none}`)).toEqual([]);
+        }
+      }
+    });
+
+    it("lists every exchange unfiltered, and an integration's calls only under its filter", async () => {
+      await record(null, { requestId: "req_http" });
+      await record(null, { requestId: "req_open", mcp: { method: "initialize" } });
+      await record(null, { requestId: "req_list", mcp: { method: "tools/list" }, outcome: "500" });
+      await record(null, {
+        requestId: "req_tool",
+        mcp: { method: "tools/call", tool: { name: "search", error: true } },
+      });
+      await record(null, { requestId: "req_mail", integrationId: MAIL });
+
+      const matching = async (query: string) =>
+        (await page(`${SPACE_DOOR}?${query}`)).data.map((call) => call.request_id);
+
+      expect(await matching("")).toEqual([
+        "req_mail",
+        "req_tool",
+        "req_list",
+        "req_open",
+        "req_http",
+      ]);
+      expect(await matching(`integration_package_id=${CRM}`)).toEqual(["req_tool", "req_http"]);
+      expect(await matching("tool_name=search")).toEqual(["req_tool"]);
+      expect(await matching("failed=true")).toEqual(["req_tool", "req_list"]);
+      expect(await matching(`integration_package_id=${CRM}&failed=true`)).toEqual(["req_tool"]);
+    });
+
+    it("names the agent, the actor and the connection of each call, and filters by agent and origin", async () => {
+      const agentId = "@calls/agent";
+      const shadowId = "@inline/r-1";
+      for (const id of [agentId, "@calls/gone", shadowId])
+        await seedPackage({ id, orgId: ctx.orgId });
+      const runOf = async (packageId: string, agentName: string) =>
+        (await seedRun({ packageId, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId, agentName })).id;
+      const connectionId = await seedIntegrationConnection(ctx, CRM, { label: "Main account" });
+      const endUser = await seedEndUser({
+        spaceId: ctx.defaultSpaceId,
+        orgId: ctx.orgId,
+        name: "Ada",
+      });
+      await record(connectionId, { requestId: "req_run", runId: await runOf(agentId, "Triage") });
+      await record(null, { requestId: "req_gone", runId: await runOf("@calls/gone", "Gone") });
+      await record(null, { requestId: "req_inline", runId: await runOf(shadowId, "Shadow") });
+      await db.delete(packages).where(eq(packages.id, "@calls/gone"));
+      await record(null, {
+        requestId: "req_chat",
+        chatSessionId: "chat_1",
+        actor: { type: "user", id: colleague.user.id },
+      });
+      await record(null, { requestId: "req_api", actor: { type: "end_user", id: endUser.id } });
+
+      const { data } = await page(SPACE_DOOR);
+
+      expect(
+        data.map((call) => [
+          call.request_id,
+          call.origin,
+          call.agent_package_id,
+          call.agent_name,
+          call.actor_name,
+          call.connection_label,
+        ]),
+      ).toEqual([
+        ["req_api", "api", null, null, "Ada", null],
+        ["req_chat", "chat", null, null, colleague.user.name, null],
+        ["req_inline", "inline_run", shadowId, null, ctx.user.name, null],
+        ["req_gone", "deleted_agent", null, "Gone", ctx.user.name, null],
+        ["req_run", "agent", agentId, "Triage", ctx.user.name, "Main account"],
+      ]);
+
+      const matching = async (query: string) =>
+        (await page(`${SPACE_DOOR}?${query}`)).data.map((call) => call.request_id);
+      expect(await matching(`agent_package_id=${agentId}`)).toEqual(["req_run"]);
+      expect(await matching("origin=deleted_agent")).toEqual(["req_gone"]);
+      expect(await matching("origin=chat")).toEqual(["req_chat"]);
+      expect(await matching("origin=api")).toEqual(["req_api"]);
+    });
+
+    it("tells a reader who does not read the space's runs neither the agent nor the actor", async () => {
+      await seedPackage({ id: "@calls/agent", orgId: ctx.orgId });
+      const run = await seedRun({
+        packageId: "@calls/agent",
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        agentName: "Triage",
+      });
+      await record(null, { runId: run.id });
+      const reader = authHeaders(await memberHolding(ctx, ["integrations:configure"]));
+
+      expect((await page(SPACE_DOOR, reader)).data).toMatchObject([
+        { origin: "agent", agent_package_id: null, agent_name: null, actor_name: null },
+      ]);
+      const probe = await page(`${SPACE_DOOR}?agent_package_id=@calls/agent`, reader);
+      expect(probe.data).toEqual([]);
+    });
+
+    it("shows the label of a member's connection only once it is shared into the call's space", async () => {
+      const theirs = await seedIntegrationConnection(colleague, CRM, { label: "Perso" });
+      const actor = { type: "user" as const, id: colleague.user.id };
+      await record(theirs, { actor });
+      const labels = async () =>
+        (await page(SPACE_DOOR)).data.map((call) => [call.connection_id, call.connection_label]);
+
+      expect(await labels()).toEqual([[theirs, null]]);
+      await seedShares(theirs, [ctx.defaultSpaceId]);
+      expect(await labels()).toEqual([[theirs, "Perso"]]);
+    });
+
     it("400s an unknown filter or a malformed value instead of widening the list", async () => {
       for (const query of [
+        "integration_package_id=crm",
+        "agent_package_id=agent",
+        "origin=robot",
+        "failed=false",
+        "tool_name=",
+        "tool_call_id=",
+        "end_date=9999-12-31T23:59:59-10:00",
         "actor=me",
         "connection_id=nope",
+        "spaceId=nope",
         "start_date=yesterday",
         "startingAfter=abc",
         "limit=0",
@@ -682,6 +867,12 @@ describe("connection call journal routes", () => {
 
       const [row] = await rows();
       expect([row!.method.length, row!.host?.length]).toEqual([16, 255]);
+    });
+
+    it("stores a tool call id as the transcript does, a character Postgres refuses replaced", async () => {
+      await record(null, { runId: "run_1", toolCallId: "toolu\u00001" });
+
+      expect((await rows()).map((row) => row.toolCallId)).toEqual(["toolu\uFFFD1"]);
     });
 
     it("never throws: a call the database refuses is dropped", async () => {

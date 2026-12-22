@@ -16,6 +16,6 @@ export function pagedQueryKey<const P extends string, const I>(path: P, init: I)
  */
 export const keysetPaging = {
   initialPageParam: undefined as string | undefined,
-  getNextPageParam: (last: { hasMore: boolean; data: readonly { id: string }[] }) =>
-    last.hasMore ? last.data[last.data.length - 1]?.id : undefined,
+  getNextPageParam: (last: { hasMore: boolean; data: readonly { id: string | number }[] }) =>
+    last.hasMore ? last.data[last.data.length - 1]?.id.toString() : undefined,
 };

@@ -11,6 +11,7 @@
  */
 
 import { describe, it, expect } from "bun:test";
+import { useState } from "react";
 import { KeysetListFooter, ListFooter, ListToolbar, type FilterSpec } from "../list-toolbar.tsx";
 import { filterRowOpen, readerFiltered } from "../../lib/list-filters.ts";
 import { pickValue, toggleValue } from "../../lib/toggle-value.ts";
@@ -147,6 +148,24 @@ describe("the reset", () => {
   });
 });
 
+it("keeps the row a filtered link opened once « Réinitialiser » empties it", () => {
+  function Probe() {
+    const [values, setValues] = useState(["failed"]);
+    const tree = ListToolbar({ filters: filters({ status: values }), onReset: () => {} });
+    if (values.length > 0) setValues([]);
+    return tree;
+  }
+  const html = render(<Probe />);
+  expect(html).toContain('aria-expanded="true"');
+  expect(html).not.toContain("Réinitialiser");
+});
+
+it("opens the row for a filter set from outside the bar, unless the reader shut it", () => {
+  const onDay = filters({ status: ["failed"] });
+  expect(filterRowOpen(null, onDay)).toBe(true);
+  expect(filterRowOpen(false, onDay)).toBe(false);
+});
+
 describe("a default value", () => {
   const spaceFilter: FilterSpec = {
     id: "space",
@@ -172,14 +191,13 @@ describe("a default value", () => {
 
   it("opens a row that was shut at first render once the default appears", () => {
     // « Tous les espaces » turned on while on the page: nothing was active at first render.
-    expect(filterRowOpen(null, false, [spaceFilter])).toBe(true);
-    expect(filterRowOpen(null, false, filters())).toBe(false);
-    expect(filterRowOpen(null, true, filters())).toBe(true);
+    expect(filterRowOpen(null, [spaceFilter])).toBe(true);
+    expect(filterRowOpen(null, filters())).toBe(false);
   });
 
   it("stays open when the reader unticks the default", () => {
     const unticked = { ...spaceFilter, values: [] };
-    expect(filterRowOpen(null, false, [unticked])).toBe(true);
+    expect(filterRowOpen(null, [unticked])).toBe(true);
     expect(readerFiltered([spaceFilter])).toBe(false);
     expect(readerFiltered([unticked])).toBe(false);
     expect(render(<ListToolbar filters={[unticked]} onReset={() => {}} />)).toContain(
@@ -188,8 +206,8 @@ describe("a default value", () => {
   });
 
   it("leaves the reader's choice in charge", () => {
-    expect(filterRowOpen(false, true, [spaceFilter])).toBe(false);
-    expect(filterRowOpen(true, false, filters())).toBe(true);
+    expect(filterRowOpen(false, [spaceFilter])).toBe(false);
+    expect(filterRowOpen(true, filters())).toBe(true);
   });
 
   it("counts a custom pick as the reader's filter, with the reset", () => {
@@ -299,6 +317,16 @@ describe("the keyset footer", () => {
     );
     expect(html).toContain("25 chargés sur 60");
     expect(html).toContain("Charger plus");
+  });
+
+  it("writes both counts in the reader's language", () => {
+    const said = (total?: number) =>
+      render(<KeysetListFooter query={query()} loaded={1250} total={total} />).replace(
+        /[\u00a0\u202f]/g,
+        " ",
+      );
+    expect(said(1811)).toContain("1 250 chargés sur 1 811");
+    expect(said()).toContain("1 250 chargés<");
   });
 
   it("counts only what is loaded when the endpoint gives no total, and drops the button at the end", () => {

@@ -78,13 +78,19 @@ export const turnEnd = (id: number, data: Record<string, unknown> = {}): Transcr
 });
 
 /** Serves `entries` as the transcript of conversation `sessionId`, and a live stream with nothing new. */
-export async function mockTranscript(
+export const mockTranscript = (
   page: Page,
   orgId: string,
   sessionId: string,
   entries: TranscriptEntry[],
-) {
-  await page.route(`**/api/orgs/${orgId}/chat/sessions/${sessionId}/transcript*`, (route) => {
+) => serveEntries(page, `/api/orgs/${orgId}/chat/sessions/${sessionId}/transcript`, entries);
+
+/** The same, for run `runId`. */
+export const mockRunTranscript = (page: Page, runId: string, entries: TranscriptEntry[]) =>
+  serveEntries(page, `/api/runs/${runId}/transcript`, entries);
+
+async function serveEntries(page: Page, path: string, entries: TranscriptEntry[]) {
+  await page.route(`**${path}*`, (route) => {
     const after = Number(new URL(route.request().url()).searchParams.get("after") ?? 0);
     return route.fulfill({
       json: { object: "list", data: entries.filter((e) => Number(e.id) > after), hasMore: false },

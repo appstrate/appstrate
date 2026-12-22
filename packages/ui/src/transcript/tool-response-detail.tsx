@@ -8,6 +8,7 @@
 import type * as React from "react";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import { JsonView } from "./json-view.tsx";
+import { toolCallOutcome, type ToolCallItem } from "./transcript-rows.ts";
 import { useTranscriptText } from "./transcript-text.ts";
 
 function hasContent(value: unknown): boolean {
@@ -43,7 +44,7 @@ export function ToolResponseDetail({
   metadata,
 }: {
   input: unknown;
-  /** Unwrapped (`unwrapMcpResult`). */
+  /** As `toolOutputOf` reads it. */
   output: unknown;
   error?: string | undefined;
   metadata?: Record<string, unknown> | undefined;
@@ -60,5 +61,23 @@ export function ToolResponseDetail({
       ) : null}
       <JsonSection title={t("tool.detail.metadata")} value={metadata} />
     </div>
+  );
+}
+
+/** {@link ToolResponseDetail} of a transcript's call: under its line, and in the app's detail panel. */
+export function ToolCallDetail({ item }: { item: ToolCallItem }) {
+  const { t } = useTranscriptText();
+  const { output, error } = toolCallOutcome(item);
+  const duration = item.response?.duration_ms;
+  return (
+    <ToolResponseDetail
+      input={item.arguments}
+      output={output}
+      error={error ?? (item.state === "interrupted" ? t("transcript.tool.interrupted") : undefined)}
+      metadata={{
+        tool_call_id: item.callId,
+        ...(duration === undefined ? {} : { duration_ms: duration }),
+      }}
+    />
   );
 }

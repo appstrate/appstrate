@@ -177,7 +177,7 @@ const TOOL_NAME_HASH_LENGTH = 8;
  * The bodies the platform's own tools of an integration take: `api_call`, `api_upload` and their
  * per-auth `__{auth}` forms. No typed tool's name has one.
  */
-function isReservedBody(body: string): boolean {
+export function isReservedBody(body: string): boolean {
   return [API_CALL_TOOL_NAME, API_UPLOAD_TOOL_NAME].some(
     (name) => body === name || body.startsWith(`${name}__`),
   );
