@@ -199,7 +199,7 @@ interface CreateMitmListenerOptions {
   isPeerAllowed: PeerCheck;
   /** Where each forwarded request is journaled; `null` in a connect run, which has no run row. */
   journal: CallJournal | null;
-  /** The run a request arriving now is made for (`RunnerTurns.current`): its row is that run's. */
+  /** The run a request arriving now is made for (`RunnerTurns.current`). */
   callingRun?: () => string | undefined;
 }
 

@@ -147,21 +147,12 @@ for await (const line of console) {
 });
 
 describe("bootIntegrations — every listed tool is reported", () => {
-  const bootTools = (tools: AppstrateToolDefinition[], spec: Partial<IntegrationSpawnSpec> = {}) =>
-    bootWith(
-      { ...inProcessSpec, ...spec },
-      serveBundle(RUNNER_BUNDLE),
-      [],
-      registerInProcessRunnerAdapter(tools),
-    );
+  const bootTools = (tools: AppstrateToolDefinition[]) =>
+    bootWith(inProcessSpec, serveBundle(RUNNER_BUNDLE), [], registerInProcessRunnerAdapter(tools));
 
-  it("whatever the spec selects or blocks: each run's selection is the platform's to apply", async () => {
-    const { toolNames, entry } = await bootTools([tool("echo"), tool("blocked"), tool("secret")], {
-      toolAllowlist: ["echo"],
-      blockedTools: ["blocked"],
-      approvedToolFingerprints: { secret: [] },
-    });
-    expect(toolNames).toEqual(["policy__echo", "policy__blocked", "policy__secret"]);
+  it("each run's selection being the platform's to apply", async () => {
+    const { toolNames, entry } = await bootTools([tool("echo"), tool("secret")]);
+    expect(toolNames).toEqual(["policy__echo", "policy__secret"]);
     expect(entry.unavailable_tools).toBeUndefined();
   });
 

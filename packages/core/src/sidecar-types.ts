@@ -31,10 +31,8 @@ export type ManifestDeliveryHttp = NonNullable<
 export const SIDECAR_AUTH_HEADER = "x-appstrate-sidecar-auth";
 
 /**
- * Header naming the run a `/mcp` request is made for when it is not the run the sandbox was
- * started for: that run's own signed run token. The sidecar journals the request's tool calls
- * (`POST /internal/integration-calls`) with it, so a call lands on the run that made it and a run
- * the platform never let into the sandbox cannot be named.
+ * Header naming the run a `/mcp` or `/calls/flush` request is made for when it is not the one the
+ * sandbox was started for: its signed run token, which the sidecar journals its tool calls with.
  */
 export const SIDECAR_CALLING_RUN_HEADER = "x-appstrate-calling-run";
 
@@ -110,7 +108,7 @@ export interface SidecarLaunchSpec {
    * `INTEGRATIONS_TO_SPAWN_JSON` env var read by
    * `sandbox/sidecar/server.ts`.
    */
-  integrations?: ReadonlyArray<IntegrationSpawnSpec>;
+  integrations?: ReadonlyArray<SidecarIntegrationSpec>;
   /**
    * Connect-run mode (`runAt: "link"`). When set, the sidecar runs in
    * "connect mode": it boots the SINGLE integration carried in `integrations`,
@@ -120,11 +118,11 @@ export interface SidecarLaunchSpec {
    *
    * Serialised by the sandbox backend as the `CONNECT_LOGIN_JSON` env var read by
    * `sandbox/sidecar/server.ts`. The value is the same single
-   * {@link IntegrationSpawnSpec} (with its `connectLogin` block) that
+   * {@link SidecarIntegrationSpec} (with its `connectLogin` block) that
    * `integrations` carries; it is sensitive (the `connectLogin.inputs` plane
    * is the decrypted login secret) and never logged.
    */
-  connectLoginSpec?: IntegrationSpawnSpec;
+  connectLoginSpec?: SidecarIntegrationSpec;
   /**
    * Connect-run result-channel key. Set only alongside
    * {@link connectLoginSpec}. A base64-encoded 32-byte AES-256 key the
@@ -406,7 +404,7 @@ export interface ApiCallSpec {
  * payload) at boot from `GET /internal/integration-bundle/:scope/:name` with the run token.
  *
  * The published interface accepts readonly lists and supports downstream declaration merging.
- * The sidecar contract test checks its complete wire shape against the decoder below.
+ * What of it crosses to the sidecar is {@link SidecarIntegrationSpec}.
  */
 export interface IntegrationSpawnSpec {
   /** Integration package id (e.g. `@appstrate/gmail-mcp`). */
@@ -425,7 +423,7 @@ export interface IntegrationSpawnSpec {
    *   - `"local"`  → the sidecar spawns a runner container/subprocess from the
    *                  integration's own archive (server payload).
    *   - `"remote"` → the platform opens a Streamable HTTP MCP client against
-   *                  `manifest.server.url`; the sidecar refuses such a spec.
+   *                  `manifest.server.url`; no sidecar is sent such a spec.
    *   - `"none"`   → no MCP server; the only tools are the `api_call` tool(s) of
    *                  {@link apiCalls}. `manifest.server` is undefined in this case.
    *
@@ -547,10 +545,6 @@ export interface IntegrationSpawnSpec {
    * Names from `manifest.hidden_tools` (AFPS §3.4), which install-time validation already
    * subtracts from the agent's catalog ({@link resolveIntegrationToolCatalog}). The platform
    * applies them again when it exposes the run's tools, against a selection that bypassed it.
-   *
-   * This field, {@link blockedTools}, {@link toolAllowlist} and {@link approvedToolFingerprints}
-   * are one run's exposure, enforced by the platform and never sent to the sidecar: a sandbox
-   * serves every tool of its runners to each run sharing it.
    */
   hiddenTools?: readonly string[];
   /**
@@ -581,8 +575,8 @@ export interface IntegrationSpawnSpec {
   /**
    * The tool definitions a `local` integration's manifest declares (`source.server.tools` with an
    * `input_schema` on every entry), as the server's `tools/list` answers them. Read by the
-   * platform to announce the tools before the sandbox starts; never sent to the sidecar. Absent
-   * when the manifest does not declare every tool's schema.
+   * platform to announce the tools before the sandbox starts. Absent when the manifest does not
+   * declare every tool's schema.
    */
   declaredTools?: ReadonlyArray<{
     name: string;
@@ -680,9 +674,22 @@ export interface IntegrationSpawnSpec {
 }
 
 /**
- * What one tool result weighs at most on the sidecar's `/mcp`, serialised. A runner's own answer is
- * held to 1 MiB (`SubprocessTransport`'s message cap); the rest is for the resources it links to,
- * which the sidecar reads into it (`sandbox/sidecar/linked-resources.ts`).
+ * What the sidecar is sent of a spec: neither the `api_call` tools, which the platform serves, nor
+ * one run's exposure, which the platform applies: a sandbox serves its runners' every tool.
+ */
+export type SidecarIntegrationSpec = Omit<
+  IntegrationSpawnSpec,
+  | "apiCalls"
+  | "declaredTools"
+  | "toolAllowlist"
+  | "hiddenTools"
+  | "blockedTools"
+  | "approvedToolFingerprints"
+>;
+
+/**
+ * What one tool result weighs at most on the sidecar's `/mcp`, serialised: a runner's answer (1 MiB,
+ * `SubprocessTransport`'s message cap) and the resources it links to, read into it.
  */
 export const SIDECAR_TOOL_RESULT_MAX_BYTES = 2 * 1024 * 1024;
 
@@ -701,12 +708,12 @@ export const observedToolNameSchema = z.string().min(1).max(128);
 const strings = z.record(z.string(), z.string());
 const uris = z.array(z.string());
 
-/** Approved definitions the space may hold for one tool: the spawn spec's bound, enforced on write. */
+/** Approved definitions the space may hold for one tool, enforced on write. */
 export const MAX_APPROVED_FINGERPRINTS_PER_TOOL = 32;
 /** A tool definition fingerprint: SHA-256 as 64 lowercase hex characters, as `toolDefinitionFingerprint` (`@appstrate/mcp-transport`) produces. */
 export const toolFingerprintSchema = z.string().regex(/^[0-9a-f]{64}$/);
 
-/** The platform's per-connection launch contract, decoded before any integration is started. */
+/** Decoder of a {@link SidecarIntegrationSpec}, run before any integration is started. */
 export const integrationSpawnSpecSchema = z.object({
   integrationId: z.string().min(1),
   namespace: z.string().min(1),
@@ -727,17 +734,6 @@ export const integrationSpawnSpecSchema = z.object({
       })
       .optional(),
   }),
-  apiCalls: z
-    .array(
-      z.object({
-        authKey: z.string(),
-        toolName: z.string(),
-        authorizedUris: uris,
-        allowAllUris: z.boolean().optional(),
-        uploadProtocols: uris.optional(),
-      }),
-    )
-    .optional(),
   spawnEnv: strings,
   fileMounts: z
     .record(z.string(), z.object({ content_b64: z.string(), mode: z.string() }))
@@ -745,27 +741,6 @@ export const integrationSpawnSpecSchema = z.object({
   httpDelivery: z.literal(true).optional(),
   egress: z
     .object({ authorizedUris: uris, declaredUris: uris, allowAllUris: z.boolean() })
-    .optional(),
-  hiddenTools: uris.optional(),
-  blockedTools: z.array(observedToolNameSchema).max(OBSERVED_TOOLS_MAX_COUNT).optional(),
-  toolAllowlist: uris.optional(),
-  declaredTools: z
-    .array(
-      z.object({
-        name: z.string(),
-        description: z.string().optional(),
-        inputSchema: z.record(z.string(), z.unknown()),
-      }),
-    )
-    .optional(),
-  approvedToolFingerprints: z
-    .record(
-      observedToolNameSchema,
-      z.array(toolFingerprintSchema).max(MAX_APPROVED_FINGERPRINTS_PER_TOOL),
-    )
-    .refine((byTool) => Object.keys(byTool).length <= OBSERVED_TOOLS_MAX_COUNT, {
-      message: `approvedToolFingerprints names more than ${OBSERVED_TOOLS_MAX_COUNT} tools`,
-    })
     .optional(),
   connectLogin: z
     .object({
@@ -783,7 +758,7 @@ export const integrationSpawnSpecSchema = z.object({
   workspaceMount: z.object({ mount: z.string(), access: z.enum(["ro", "rw"]) }).optional(),
   network: z.literal("proxy").optional(),
   sized: z.literal(true).optional(),
-}) satisfies z.ZodType<IntegrationSpawnSpec>;
+}) satisfies z.ZodType<SidecarIntegrationSpec>;
 
 export const integrationSpawnSpecsSchema = z.array(integrationSpawnSpecSchema);
 

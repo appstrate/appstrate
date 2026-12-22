@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Which run of those sharing this sandbox a tool call is made for: the platform names it by its own
- * signed token on each `/mcp` request (`SIDECAR_CALLING_RUN_HEADER`), and the call journal reports
- * under it. `undefined`: the run the sandbox was started for.
+ * Which run of those sharing this sandbox a tool call is made for, by its signed token
+ * (`SIDECAR_CALLING_RUN_HEADER`). `undefined`: the run the sandbox was started for.
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -34,6 +33,7 @@ export interface RunnerTurns {
 /**
  * One run at a time, in arrival order, on a runner whose upstream requests are journaled one by
  * one: such a request names no `tools/call`, so only a run alone in flight can be told its own.
+ * A cancelled call ends its turn at once: a request its server still sends counts for the next run.
  */
 export function runnerTurns(): RunnerTurns {
   let holder: string | undefined;

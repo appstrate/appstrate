@@ -131,11 +131,7 @@ interface McpHostUpstream {
   client: AppstrateMcpClient;
   /** The bound connection this upstream serves; its label is the selector value. */
   connection?: Pick<NonNullable<IntegrationSpawnSpec["connection"]>, "label" | "accountId">;
-  /**
-   * Tools never served, by the name the upstream lists: the connect login's own. The runs reaching
-   * this sidecar may each select other tools, so the selection is the platform's to apply
-   * (`run-loop/tool-sources/local-source.ts`), never the host's.
-   */
+  /** The connect login's own tool, never served, by the name the upstream lists. */
   hiddenTools?: readonly string[];
 }
 
@@ -154,7 +150,6 @@ interface McpHostOptions {
 export interface McpHostRegistration {
   /** The ALLOCATED namespace — the `{namespace}__` prefix of every tool the upstream exposes. */
   namespace: string;
-  /** The listed tools the host cannot serve; what is wrong with each stays in the sidecar's log. */
   refused: UnavailableTool[];
   /** The definitions the upstream listed that a client can read, hidden ones included. */
   listed: readonly AppstrateTool[];
@@ -220,8 +215,7 @@ export class McpHost {
    * Ingest an upstream MCP server. Its `tools/list` is snapshotted once, here: server-side
    * `notifications/tools/list_changed` are not tracked, so the boot listing is the pinned
    * definition for the run. The registration carries the ALLOCATED namespace — the
-   * normalised slug, possibly disambiguated with a `_2`/`_3`/… suffix on collision — and the
-   * listed tools the host cannot serve, with the reason.
+   * normalised slug, possibly disambiguated with a `_2`/`_3`/… suffix on collision.
    */
   async register(upstream: McpHostUpstream): Promise<McpHostRegistration> {
     if (this.disposed) throw new Error("McpHost: cannot register after dispose()");
@@ -448,9 +442,8 @@ export class McpHost {
   }
 
   /**
-   * The tools the sidecar's `/mcp` serves, each dispatching `tools/call` to its upstream. A tool
-   * declaring a `connection` property of its own is not served where several connections share the
-   * namespace: the selector cannot be added to it.
+   * The tools the sidecar's `/mcp` serves. One declaring a `connection` property of its own is left
+   * out where several connections share the namespace: the selector cannot be added to it.
    */
   buildTools(): AppstrateToolDefinition[] {
     const labelsBySlot = this.labelsBySlot();

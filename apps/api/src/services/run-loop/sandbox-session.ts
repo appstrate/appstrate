@@ -385,8 +385,7 @@ function sidecarLaunchSpec(
     runToken: plan.runToken,
     sidecarAuthToken,
     ...(proxyUrl ? { proxyUrl } : {}),
-    // Kept from the sidecar: what the platform serves itself (`api-source.ts`) and the selection,
-    // each run's own (`exposeReportedTools`).
+    // What `SidecarIntegrationSpec` leaves out.
     integrations: input.specs.map(
       ({
         apiCalls: _served,

@@ -21,7 +21,7 @@ import {
 import {
   OBSERVED_TOOLS_MAX_BYTES,
   OBSERVED_TOOLS_MAX_COUNT,
-  type IntegrationSpawnSpec,
+  type SidecarIntegrationSpec,
   type SidecarIntegrationReport,
   type SidecarIntegrationsReport,
   type UnavailableTool,
@@ -57,7 +57,7 @@ export class IntegrationReadiness {
   private readonly entries: SidecarIntegrationReport[];
   private waiters: Array<() => void> = [];
 
-  constructor(specs: readonly IntegrationSpawnSpec[]) {
+  constructor(specs: readonly SidecarIntegrationSpec[]) {
     this.entries = specs.map((spec) => ({
       integration_id: spec.integrationId,
       namespace: spec.namespace,
@@ -107,8 +107,8 @@ export class IntegrationReadiness {
 
   /**
    * Replace each ready descriptor with the one the host finally serves (the connection selector
-   * of a namespace several connections share is added once every connection registered). A tool the
-   * host does not serve in the end (one declaring that selector itself) is `invalid_definition`.
+   * of a namespace several connections share is added once every connection registered). A tool
+   * declaring that selector itself is not served: `invalid_definition`.
    */
   finalize(tools: readonly AppstrateToolDefinition[]): void {
     const served = new Map(tools.map((tool) => [tool.descriptor.name, tool.descriptor]));

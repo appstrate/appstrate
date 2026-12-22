@@ -31,8 +31,7 @@ const SERVER_VERSION = "1.4.2";
 /**
  * The spec `buildConnectLoginSpec` produces, field for field. `server` is the
  * only part under test — the rest is the minimum `runConnectOnce` needs to get
- * past its own preconditions (`connectLogin`, `manifest.server`, a local
- * `sourceKind`, no `apiCalls`).
+ * past its own preconditions (`connectLogin`, `manifest.server`).
  */
 function connectSpec(
   server: NonNullable<IntegrationSpawnSpec["manifest"]["server"]>,
@@ -227,38 +226,5 @@ describe("runConnectOnce — the connect spec the platform builder must emit", (
         authorization: "Bearer connect-token",
       },
     ]);
-  });
-});
-
-describe("runConnectOnce — a spec the sidecar does not serve", () => {
-  const local = connectSpec({ type: "node", entry_point: "./server.js" });
-
-  it("refuses a remote source before any platform call", async () => {
-    const { error, internalCalls } = await connectRun({
-      ...local,
-      sourceKind: "remote",
-      manifest: { ...local.manifest, server: { url: "https://mcp.example.test/mcp" } },
-    } as unknown as IntegrationSpawnSpec);
-    expect(error).toBe(
-      `integration ${INTEGRATION_ID}: a "remote" source is served by the platform, never by the sidecar, which runs local MCP servers only`,
-    );
-    expect(internalCalls).toEqual([]);
-  });
-
-  it("refuses a spec carrying apiCalls before any platform call", async () => {
-    const { error, internalCalls } = await connectRun({
-      ...local,
-      apiCalls: [
-        {
-          authKey: "session",
-          toolName: "api_call",
-          authorizedUris: ["https://api.example.test/**"],
-        },
-      ],
-    } as IntegrationSpawnSpec);
-    expect(error).toBe(
-      `integration ${INTEGRATION_ID}: the spec carries apiCalls; api_call is served by the platform, never by the sidecar`,
-    );
-    expect(internalCalls).toEqual([]);
   });
 });

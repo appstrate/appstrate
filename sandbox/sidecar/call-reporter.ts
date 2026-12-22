@@ -2,12 +2,12 @@
 
 /**
  * The run's call journal on the sidecar side: every upstream call the sidecar dispatches for an
- * integration is queued here and POSTed in batches to `/internal/integration-calls` with the token
- * of the run that made it; the platform derives org, space, actor and owner from the run.
- * Best-effort: a POST that fails in transport or answers 5xx is retried once after a short backoff
- * (`postToPlatform`; each record carries its `call_id`, so a batch the platform already took is
- * stored once), then logged and its records dropped, never thrown into the call path. A drain ends
- * by a deadline ({@link CALL_JOURNAL_DRAIN_DEADLINE_MS}), whatever the platform does.
+ * integration is queued here and POSTed in batches to `/internal/integration-calls` with its run's
+ * token; the platform derives org, space, actor and owner from the run. Best-effort: a POST that
+ * fails in transport or answers 5xx is retried once after a short backoff (`postToPlatform`; each record
+ * carries its `call_id`, so a batch the platform already took is stored once), then logged and its
+ * records dropped, never thrown into the call path. A drain ends by a deadline
+ * ({@link CALL_JOURNAL_DRAIN_DEADLINE_MS}), whatever the platform does.
  */
 
 import {
@@ -21,20 +21,14 @@ import { logger } from "./logger.ts";
 import { postToPlatform } from "./platform-post.ts";
 
 export interface CallReporter {
-  /**
-   * `onUndelivered` runs when the POST carrying the record does not answer 2xx. `runToken` is the
-   * calling run's ({@link DispatchedCall.runToken}); absent, the sandbox's own.
-   */
+  /** `onUndelivered` runs when the POST carrying the record does not answer 2xx. */
   report(record: IntegrationCallRecord, onUndelivered?: () => void, runToken?: string): void;
   /**
    * Sends what is queued and resolves once every POST in flight has settled, or at the deadline.
    * Drains that overlap share the one running deadline.
    */
   drain(): Promise<void>;
-  /**
-   * The same for the records of the run holding `runToken` alone, sent before the others': those
-   * it could not send by the deadline are dropped, every other run's stay queued.
-   */
+  /** The same for one run's records alone, sent first; at the deadline no other run's are dropped. */
   drainRun(runToken: string): Promise<void>;
 }
 
@@ -45,7 +39,7 @@ interface QueuedCall {
 }
 
 const DEFAULT_FLUSH_INTERVAL_MS = 2_000;
-/** Most batches held, queued or awaiting their turn: the overflow is dropped at `report`. */
+/** What is held at most, in full batches, all runs together: the overflow is dropped at `report`. */
 const QUEUED_BATCHES = 5;
 /** One POST attempt; the deadline of a drain already running when the attempt starts bounds it too. */
 const POST_TIMEOUT_MS = 3_000;
@@ -71,7 +65,6 @@ export function createCallReporter(opts: {
   // One POST at a time, each run's in queue order: the journal's ids follow its calls.
   let batches: QueuedCall[][] = [];
   let sending: Promise<void> | undefined;
-  /** The batch being POSTed, and the end of that POST. */
   let posting: { batch: QueuedCall[]; settled: Promise<void> } | undefined;
   // The running drain's deadline: it also bounds every POST attempt made while it runs.
   let drainDeadline: AbortSignal | undefined;
@@ -122,8 +115,8 @@ export function createCallReporter(opts: {
     }
     // A batch is one run's: its token is what the platform attributes the batch by.
     for (const entry of queue) {
-      const last = batches.at(-1);
-      if (last && last.length < maxBatch && last[0]!.runToken === entry.runToken) last.push(entry);
+      const last = batches.findLast((batch) => batch[0]!.runToken === entry.runToken);
+      if (last && last.length < maxBatch) last.push(entry);
       else batches.push([entry]);
     }
     queue = [];
@@ -205,7 +198,6 @@ export function createCallReporter(opts: {
   };
 }
 
-/** Resolves once `work` settles or `signal` aborts, whichever comes first. */
 function settledOrAborted(work: Promise<void>, signal: AbortSignal): Promise<void> {
   if (signal.aborted) return Promise.resolve();
   return new Promise((resolve) => {

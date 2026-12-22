@@ -49,7 +49,7 @@ import { unresolvedPlaceholders } from "@appstrate/afps-runtime/resolvers";
 import {
   integrationSpawnSpecSchema,
   integrationSpawnSpecsSchema,
-  type IntegrationSpawnSpec,
+  type SidecarIntegrationSpec,
   type SidecarRunnerResources,
   type UnavailableTool,
 } from "@appstrate/core/sidecar-types";
@@ -185,16 +185,14 @@ interface BootIntegrationsResult {
     namespace: string;
     connectionLabel?: string;
     toolCount: number;
-    /** Listed tools the host cannot serve, with the reason. */
     unavailableTools?: UnavailableTool[];
   }>;
-  /** One entry per connection that did not. */
   failed: Array<{ integrationId: string; connectionLabel?: string; error: string }>;
   /** Idempotent teardown — closes every upstream MCP client + runtime adapter. */
   shutdown: () => Promise<void>;
 }
 
-function connectionLabelOf(spec: IntegrationSpawnSpec): { connectionLabel?: string } {
+function connectionLabelOf(spec: SidecarIntegrationSpec): { connectionLabel?: string } {
   return spec.connection ? { connectionLabel: spec.connection.label } : {};
 }
 
@@ -216,7 +214,7 @@ function readSpawnJson(raw: string, variable: string): unknown {
 }
 
 /** A refused connect spec names a contract field, never input values or dynamic map keys. */
-export function readConnectSpec(raw: string): IntegrationSpawnSpec {
+export function readConnectSpec(raw: string): SidecarIntegrationSpec {
   const result = integrationSpawnSpecSchema.safeParse(readSpawnJson(raw, "CONNECT_LOGIN_JSON"));
   if (!result.success) {
     const fields = result.error.issues.map(
@@ -232,7 +230,7 @@ export function readConnectSpec(raw: string): IntegrationSpawnSpec {
  * Parse the `INTEGRATIONS_TO_SPAWN_JSON` env var. Returns `null` when the
  * env var is missing or empty — the caller proceeds without integrations.
  */
-export function readIntegrationSpecsFromEnv(env = process.env): IntegrationSpawnSpec[] | null {
+export function readIntegrationSpecsFromEnv(env = process.env): SidecarIntegrationSpec[] | null {
   const raw = env.INTEGRATIONS_TO_SPAWN_JSON;
   if (!raw) return null;
   const parsed = readSpawnJson(raw, "INTEGRATIONS_TO_SPAWN_JSON");
@@ -346,7 +344,7 @@ export async function extractBundle(bytes: Uint8Array, namespace: string): Promi
  * through {@link bootIntegrations}.
  */
 export async function runConnectLoginHook(
-  spec: IntegrationSpawnSpec,
+  spec: SidecarIntegrationSpec,
   client: AppstrateMcpClient,
   mitmSource: IntegrationCredentialsSource | null,
   allocatedNamespace: string,
@@ -513,7 +511,7 @@ export function toolTimeoutMsFromEnv(env: NodeJS.ProcessEnv = process.env): numb
  * caller's teardown reclaim a half-built listener/client (no leak on error).
  */
 async function startLocalIntegration(params: {
-  spec: IntegrationSpawnSpec;
+  spec: SidecarIntegrationSpec;
   runId: string;
   adapter: IntegrationRuntimeAdapter;
   adapterCtx: RuntimeAdapterRunContext;
@@ -768,7 +766,7 @@ async function startLocalIntegration(params: {
  */
 async function registerLocalIntegration(
   host: McpHost,
-  spec: IntegrationSpawnSpec,
+  spec: SidecarIntegrationSpec,
   wrapped: AppstrateMcpClient,
 ): Promise<{ allocatedNs: string; toolCount: number; registration: McpHostRegistration }> {
   const sizeBefore = host.routeCount();
@@ -897,7 +895,7 @@ export function reportCredentialRejections(
 
 /** Report a rejection like the MITM does on a 401 (forced refresh); fire-and-forget. */
 function reportRejectedCredential(
-  spec: IntegrationSpawnSpec,
+  spec: SidecarIntegrationSpec,
   opts: BundleFetchOptions,
   credentialRevision: string | undefined,
 ): void {
@@ -917,31 +915,6 @@ function reportRejectedCredential(
         error: err instanceof Error ? err.message : String(err),
       }),
   );
-}
-
-/**
- * Refuse a spec this sidecar does not serve, for that integration alone: it runs local MCP
- * servers and nothing else. The platform serves a remote server, a serverless (`none`)
- * integration and every `api_call` itself (`apps/api/src/services/run-loop/tool-sources/`), and
- * starts a sandbox with its local specs only, `apiCalls` stripped (`run-loop/sandbox-session.ts`);
- * a connect login is local by construction (`connect/connect-run-launcher.ts`).
- */
-function assertServedSpec(spec: IntegrationSpawnSpec): void {
-  if (spec.sourceKind !== "local") {
-    throw new Error(
-      `integration ${spec.integrationId}: a "${spec.sourceKind}" source is served by the platform, never by the sidecar, which runs local MCP servers only`,
-    );
-  }
-  if (!spec.manifest.server) {
-    throw new Error(
-      `integration ${spec.integrationId}: the local spec has no manifest.server to spawn`,
-    );
-  }
-  if (spec.apiCalls !== undefined) {
-    throw new Error(
-      `integration ${spec.integrationId}: the spec carries apiCalls; api_call is served by the platform, never by the sidecar`,
-    );
-  }
 }
 
 /**
@@ -967,7 +940,7 @@ type PreparedConnection = {
  * adapter selection (no adapter → nothing can spawn): that rethrows.
  */
 export async function bootIntegrations(
-  specs: IntegrationSpawnSpec[],
+  specs: SidecarIntegrationSpec[],
   bundleFetchOpts: BundleFetchOptions & {
     /** The run's call reporter: every upstream call of every connection is journaled there. */
     callReporter: CallReporter;
@@ -1001,7 +974,7 @@ export async function bootIntegrations(
   const mitmListeners: MitmListenerHandle[] = [];
   // One journal per connection (or none: an unauthenticated integration), over the run's reporter.
   const journalOf = (
-    spec: IntegrationSpawnSpec,
+    spec: SidecarIntegrationSpec,
     source: IntegrationCredentialsSource | null,
   ): CallJournal =>
     connectionCallJournal(bundleFetchOpts.callReporter, {
@@ -1102,7 +1075,7 @@ export async function bootIntegrations(
   // allocates namespaces and sibling tool names by arrival, so the order is
   // what keeps a run's tool names — and its report — identical from one boot
   // to the next, whichever connection happened to answer first.
-  const prepareConnection = async (spec: IntegrationSpawnSpec): Promise<PreparedConnection> => {
+  const prepareConnection = async (spec: SidecarIntegrationSpec): Promise<PreparedConnection> => {
     const prepareStart = performance.now();
     // Bounded tail of the runner's stderr, folded into the failure
     // report below so the real cause (an OAuth 405, a crashed module, …)
@@ -1114,7 +1087,6 @@ export async function bootIntegrations(
       prepareMs: performance.now() - prepareStart,
     });
     try {
-      assertServedSpec(spec);
       // Absent for an unauthenticated integration (AFPS §7.2): no source, nothing injected.
       const connection = spec.connection;
       // ─── ONE shared credentials source per bound connection ───
@@ -1206,8 +1178,8 @@ export async function bootIntegrations(
       } = await registerLocalIntegration(
         host,
         spec,
-        // The login itself (below) keeps the unwrapped client: it passes no arguments, and one
-        // renewing the session runs within the turn of the call that found it dead.
+        // The login itself (below) keeps the unwrapped client: a renewal runs within the turn of
+        // the call that found the session dead.
         spec.connectLogin
           ? refuseLoginPlaceholders(served, Object.keys(spec.connectLogin.inputs))
           : served,
@@ -1358,14 +1330,13 @@ export async function bootIntegrations(
  * `GET /connect/result` only.
  */
 export async function runConnectOnce(
-  spec: IntegrationSpawnSpec,
+  spec: SidecarIntegrationSpec,
   bundleFetchOpts: BundleFetchOptions,
 ): Promise<CredentialBundle> {
   const cl = spec.connectLogin;
   if (!cl) {
     throw new Error("runConnectOnce: spec has no connectLogin block");
   }
-  assertServedSpec(spec);
 
   const runId = bundleFetchOpts.runId ?? `nosrunid-${randomUUID().slice(0, 8)}`;
 
@@ -1406,8 +1377,7 @@ export async function runConnectOnce(
       ),
     });
 
-    // Same spawn→connect→register pipeline the agent-run path uses, always with a MITM; the
-    // host's tools are never served (a connect run has no agent).
+    // The agent-run path's pipeline, always with a MITM; the host's tools are never served.
     const { wrapped } = await startLocalIntegration({
       // connect-run never reaches an agent — the integration spawns only
       // long enough to mint a session, so workspace exposure is a

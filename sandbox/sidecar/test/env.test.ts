@@ -4,7 +4,7 @@ import { readConnectSpec, readIntegrationSpecsFromEnv } from "../integrations-bo
 import { describe, it, expect, expectTypeOf } from "bun:test";
 import type {
   integrationSpawnSpecSchema,
-  IntegrationSpawnSpec,
+  SidecarIntegrationSpec,
 } from "@appstrate/core/sidecar-types";
 import { parseSidecarEnv, SidecarEnvError } from "../env.ts";
 
@@ -182,7 +182,7 @@ describe("integration launch declarations", () => {
         ? { -readonly [K in keyof T]: WritableWire<T[K]> }
         : T;
     expectTypeOf<WritableWire<ReturnType<typeof integrationSpawnSpecSchema.parse>>>().toEqualTypeOf<
-      WritableWire<IntegrationSpawnSpec>
+      WritableWire<SidecarIntegrationSpec>
     >();
   });
   const spec = {
@@ -196,6 +196,7 @@ describe("integration launch declarations", () => {
     readIntegrationSpecsFromEnv({ INTEGRATIONS_TO_SPAWN_JSON: JSON.stringify(input) });
   it("keeps a valid spec and distinguishes an empty list from malformed JSON", () => {
     expect(parse([spec])).toEqual([spec]);
+    expect(parse([{ ...spec, toolAllowlist: ["search"], apiCalls: [] }])).toEqual([spec]);
     expect(parse([])).toEqual([]);
     expect(readIntegrationSpecsFromEnv({})).toBeNull();
     expect(() => readIntegrationSpecsFromEnv({ INTEGRATIONS_TO_SPAWN_JSON: "{" })).toThrow(

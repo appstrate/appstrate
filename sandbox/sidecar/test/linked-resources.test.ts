@@ -8,7 +8,6 @@
 import { describe, expect, it } from "bun:test";
 import { wrapClient, type AppstrateMcpClient, type CallToolResult } from "@appstrate/mcp-transport";
 import { createInProcessPair } from "@appstrate/mcp-transport/testing";
-import { SIDECAR_TOOL_RESULT_MAX_BYTES } from "@appstrate/core/sidecar-types";
 import { withLinkedResources } from "../linked-resources.ts";
 
 type Contents = Awaited<ReturnType<AppstrateMcpClient["readResource"]>>["contents"];
@@ -142,6 +141,5 @@ describe("withLinkedResources", () => {
     ).rejects.toThrow("cancelled");
     const plain: CallToolResult = { content: [{ type: "text", text: "x" }] };
     expect(await withLinkedResources(plain, client, {})).toBe(plain);
-    expect(SIDECAR_TOOL_RESULT_MAX_BYTES).toBe(2 * 1024 * 1024);
   });
 });

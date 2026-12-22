@@ -227,8 +227,8 @@ export function remoteMcpEndpointNotProxied(integrationId: string): ApiError {
 }
 
 /**
- * Tool name → its approved fingerprints, newest first, capped as a spawn spec carries them so a
- * concurrent approval past the limit never produces a spec the sidecar refuses.
+ * Tool name → its approved fingerprints, newest first, at most
+ * {@link MAX_APPROVED_FINGERPRINTS_PER_TOOL}: concurrent approvals may store more.
  */
 export function approvedFingerprintsByTool(policy: ToolSpacePolicy): Map<string, string[]> {
   const byTool = new Map<string, string[]>();

@@ -17,10 +17,9 @@ import {
 type Block = CallToolResult["content"][number];
 type Link = Extract<Block, { type: "resource_link" }>;
 
-/** Most characters a notice quotes of a link's URI, and of its server's error. */
 const NOTICE_URI_CHARS = 2048;
 const NOTICE_ERROR_CHARS = 500;
-/** Room kept free: what the longest notice weighs. */
+/** What the longest notice weighs. */
 const NOTICE_ROOM_BYTES = 16 * 1024;
 
 const jsonBytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(value));
@@ -31,10 +30,9 @@ const notice = (link: Link, why: string): Block => ({
 });
 
 /**
- * `result` with each `resource_link` replaced by the `resource` blocks its URI reads as, or by a
- * text saying why it was not read. The whole weighs at most `maxBytes`, given a `result` that does:
- * a resource over what is left is refused whole, and once nothing is left the other links stay
- * links, counted in a last text. A server that lets one read time out is asked for no other.
+ * `result` with each `resource_link` replaced by what its URI reads as, or by a text saying why it
+ * was not read. The whole weighs at most `maxBytes`, given a `result` that does; the links left
+ * once it is full stay links, counted in a last text.
  */
 export async function withLinkedResources(
   result: CallToolResult,

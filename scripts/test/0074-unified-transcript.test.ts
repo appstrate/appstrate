@@ -104,7 +104,7 @@ const assistantWithTools = (spaceId: string): ChatMessageContent => ({
     { type: "reasoning", text: "Je réfléchis" },
     { type: "text", text: "Je lance" },
     {
-      type: "tool-start_run",
+      type: "tool-run_and_wait",
       toolCallId: "c1",
       state: "output-available",
       input: { agent: "@acme/triage" },
@@ -273,7 +273,7 @@ describe("convertConversation (0074)", () => {
         parts: [
           { type: "reasoning", content: "Je réfléchis" },
           { type: "text", content: "Je lance" },
-          { ...call("c1", "start_run", { agent: "@acme/triage" }), lookup: true },
+          { ...call("c1", "run_and_wait", { agent: "@acme/triage" }), lookup: true },
         ],
         finish_reason: "tool_call",
       },

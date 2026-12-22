@@ -69,8 +69,8 @@ export const ABSOLUTE_BODY_CEILING = 100 * 1024 * 1024;
  * Strict on purpose: a malformed or over-ceiling override THROWS instead of
  * quietly reverting to the default, because a cap the operator believes
  * they raised and did not is a silent production incident. Message wording
- * is kept identical to the sidecar's `readPositiveIntEnv` — the two used to
- * be separate parsers and operators may match on either text.
+ * is kept identical to the sidecar's `readPositiveByteEnv`: operators may
+ * match on either text.
  *
  * `process` is read through `globalThis` so the module still loads in a
  * runtime without it (this package is published and runs outside Bun/Node).

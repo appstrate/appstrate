@@ -123,10 +123,7 @@ export function parseWaitMs(raw: string | undefined): number | null {
 
 export interface AppDeps {
   config: SidecarConfig;
-  /**
-   * Identifier of the run this sidecar was started for. Names the container `Host` the control
-   * port accepts. Absent in tests.
-   */
+  /** The run this sidecar was started for: names the container `Host` accepted. Absent in tests. */
   runId?: string;
   /**
    * Lazy provider for the MCP tool definitions `/mcp` serves. Called on every
@@ -135,10 +132,7 @@ export interface AppDeps {
    * The integration runtime wires `McpHost.buildTools` here.
    */
   mcpToolsProvider?: () => AppstrateToolDefinition[];
-  /**
-   * Sends the queued call journal and resolves once it has landed; with the token of a run sharing
-   * the sandbox, which has made its last call, its records alone. Absent: no journal.
-   */
+  /** Sends the queued call journal, or an ended run's part of it, and resolves once it has landed. */
   flushCallJournal?: (endedRunToken?: string) => Promise<void>;
   /**
    * The run's per-integration readiness (`GET /integrations`); `{ error }` when the specs could not
@@ -200,7 +194,6 @@ export function createApp(deps: AppDeps): Hono {
   mountWorkspaceGateway(app, deps.workspaceBackend ?? null);
 
   // The platform takes the journal only while the run is `running`: what is queued must land first.
-  // A run sharing the sandbox names itself: it ends alone, and only its own records are waited for.
   app.post("/calls/flush", async (c) => {
     await deps.flushCallJournal?.(c.req.header(SIDECAR_CALLING_RUN_HEADER));
     return c.body(null, 204);

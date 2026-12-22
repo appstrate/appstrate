@@ -130,7 +130,6 @@ function spec(overrides?: Partial<IntegrationSpawnSpec>): IntegrationSpawnSpec {
       server: { type: "node", entry_point: "main.js" },
     },
     spawnEnv: {},
-    // The spawn resolver already stripped `login` from the allowlist.
     connectLogin: {
       toolName: "login",
       produces: ["JSESSIONID"],

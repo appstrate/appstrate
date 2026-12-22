@@ -57,7 +57,7 @@ describe("pickOperatorSidecarEnv", () => {
     });
   });
 
-  // The sidecar parses these with `readPositiveIntEnv`, which THROWS at module
+  // The sidecar parses these with `readPositiveByteEnv`, which THROWS at module
   // scope on the boot path — so forwarding a stale `=0` or `=100_000` would kill
   // the sidecar and fail every run.
   it("omits malformed numeric values instead of crashing the sidecar at boot", () => {
