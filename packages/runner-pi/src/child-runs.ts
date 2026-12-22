@@ -117,6 +117,8 @@ interface NoticeOptions {
   port: ChildRunPort;
   session: NoticeSession;
   emitStep: (step: TranscriptStepEntry) => Promise<void>;
+  /** The loop is over, by its `output` or by a failure: no further request tells it an end. */
+  stop: () => boolean;
 }
 
 export interface ChildRunNotices {
@@ -124,13 +126,17 @@ export interface ChildRunNotices {
   settle(opts: {
     prompt: (text: string) => Promise<unknown>;
     signal: AbortSignal | undefined;
-    stop: () => boolean;
     time?: () => string | undefined;
   }): Promise<void>;
   dispose(): void;
 }
 
-export function createChildRunNotices({ port, session, emitStep }: NoticeOptions): ChildRunNotices {
+export function createChildRunNotices({
+  port,
+  session,
+  emitStep,
+  stop,
+}: NoticeOptions): ChildRunNotices {
   // The notices Pi holds queued, by their text. Their ends stay the port's until Pi delivers them.
   const steered = new Map<string, { ends: ChildRunEnd[]; left: number }>();
   // One operation at a time: a live steer and the settle loop never tell the same ends.
@@ -150,6 +156,10 @@ export function createChildRunNotices({ port, session, emitStep }: NoticeOptions
 
   const unsubscribeSession = session.subscribe((event) => {
     const e = event as { type?: unknown; message?: { role?: unknown; content?: unknown } };
+    // Pi goes on with what is queued, a failed turn included: these ends wait for its next good
+    // answer, which only a recovery of its own (retry, compaction) brings.
+    if (e.type === "turn_end" && stop()) return reclaim();
+    if (e.type === "message_end" && e.message?.role === "assistant") return steerEnds();
     if (e.type !== "message_start" || e.message?.role !== "user") return;
     const text = userText(e.message.content);
     const notice = text === undefined ? undefined : steered.get(text);
@@ -159,7 +169,7 @@ export function createChildRunNotices({ port, session, emitStep }: NoticeOptions
     void emitStep(childRunEndedStep(notice.ends, notice.left, text)).catch(() => {});
   });
 
-  const unsubscribePort = port.onEnd(() => {
+  const steerEnds = (): void => {
     // A failure here leaves the ends in the port: the wake-up turn tells them.
     void serial(async () => {
       if (!session.isStreaming) return;
@@ -167,13 +177,15 @@ export function createChildRunNotices({ port, session, emitStep }: NoticeOptions
       const ends = port.ends().filter((end) => !waiting.has(end));
       if (ends.length === 0) return;
       const left = await leftAfter(ends);
+      if (stop()) return;
       const text = childRunNoticeText(ends, left);
       steered.set(text, { ends, left });
       await session.steer(text).catch(() => steered.delete(text));
     });
-  });
+  };
+  const unsubscribePort = port.onEnd(steerEnds);
 
-  const reclaim = async (): Promise<void> => {
+  const reclaim = (): void => {
     if (session.getSteeringMessages().some((text) => steered.has(text))) {
       const { steering } = session.clearQueue();
       // The queue held other steers too (a deadline nudge), still owed to the model.
@@ -183,10 +195,10 @@ export function createChildRunNotices({ port, session, emitStep }: NoticeOptions
   };
 
   return {
-    async settle({ prompt, signal, stop, time }) {
+    async settle({ prompt, signal, time }) {
       const waitSignal = signal ?? new AbortController().signal;
       for (;;) {
-        await serial(reclaim);
+        await serial(async () => reclaim());
         if (waitSignal.aborted || stop()) return;
         const ends = await port.next(waitSignal);
         if (ends === null) return;

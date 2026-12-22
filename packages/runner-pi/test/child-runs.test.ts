@@ -142,7 +142,7 @@ function fakeSession() {
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-function setup() {
+function setup({ stop = () => false }: { stop?: () => boolean } = {}) {
   const port = fakePort();
   const session = fakeSession();
   const steps: TranscriptStepEntry[] = [];
@@ -153,6 +153,7 @@ function setup() {
     emitStep: async (step) => {
       steps.push(step);
     },
+    stop,
   });
   const settle = (opts: { onPrompt?: (text: string) => void; signal?: AbortSignal } = {}) =>
     notices.settle({
@@ -161,7 +162,6 @@ function setup() {
         opts.onPrompt?.(text);
       },
       signal: opts.signal,
-      stop: () => false,
     });
   return { port, session, steps, prompts, notices, settle };
 }
@@ -373,10 +373,21 @@ describe("child run notices", () => {
   });
 
   it("a loop that delivered its output waits for nothing", async () => {
-    const { port, notices } = setup();
+    const { port, settle } = setup({ stop: () => true });
     port.setLiving(["run_a"]);
-    await notices.settle({ prompt: async () => {}, signal: undefined, stop: () => true });
+    await settle();
     expect(port.nextCalls).toBe(0);
+  });
+
+  it("an end that comes as the loop fails is not steered", async () => {
+    let failed = false;
+    const { port, session } = setup({ stop: () => failed });
+    session.isStreaming = true;
+    port.finish(end("run_a"));
+    failed = true;
+    await tick();
+    expect(session.steers).toEqual([]);
+    expect(port.ends()).toHaveLength(1);
   });
 
   it("nothing is steered once disposed", async () => {
@@ -488,6 +499,79 @@ describe("PiRunner — a loop with child runs", () => {
       living: 0,
       runs: [{ id: "run_a", status: "success" }],
     });
+  });
+
+  it("tells every child that ended during a request in the next one", async () => {
+    const port = fakePort();
+    port.setLiving(["run_a", "run_b", "run_c"]);
+    let calls = 0;
+    const { requests, sink } = await runAgainstStub({
+      model: stubGatewayModel("openai-completions"),
+      runner: { modelRetry: false, childRuns: port },
+      respond: async (request) => {
+        if (++calls === 1) {
+          for (const id of ["run_a", "run_b", "run_c"]) {
+            port.finish(end(id));
+            await tick();
+          }
+          return completionResponse("Waiting for my child runs.");
+        }
+        for (const id of ["run_a", "run_b", "run_c"]) {
+          expect(request.body).toContain(`\\"id\\":\\"${id}\\"`);
+        }
+        return completionResponse("Final answer.");
+      },
+    });
+    expect(requests).toHaveLength(2);
+    expect(sink.finalized?.status).toBe("success");
+    expect(stepsOf(sink.events, "child_run_ended")).toHaveLength(3);
+  });
+
+  it("a failed request ends the run: the ends that came meanwhile make no other one", async () => {
+    const port = fakePort();
+    port.setLiving(["run_a", "run_b"]);
+    const { requests, sink } = await runAgainstStub({
+      model: stubGatewayModel("openai-completions"),
+      runner: { modelRetry: false, childRuns: port },
+      respond: async () => {
+        port.finish(end("run_a"));
+        await tick();
+        return new Response("out of credit", { status: 402 });
+      },
+    });
+    expect(requests).toHaveLength(1);
+    expect(sink.finalized?.status).toBe("failed");
+    expect(stepsOf(sink.events, "child_run_ended")).toEqual([]);
+  });
+
+  it("tells the ends that came meanwhile once Pi recovered from a failed request", async () => {
+    const port = fakePort();
+    port.setLiving(["run_a", "run_b"]);
+    let calls = 0;
+    const { requests, sink } = await runAgainstStub({
+      model: stubGatewayModel("openai-completions"),
+      runner: { modelRetry: true, childRuns: port, outputSchema: { type: "object" } },
+      respond: async (request) => {
+        const output = { name: "output", arguments: { data: { done: true } } };
+        switch (++calls) {
+          case 1:
+            port.finish(end("run_a"));
+            await tick();
+            return new Response("overloaded", { status: 503 });
+          case 2:
+            port.finish(end("run_b"));
+            await tick();
+            return completionResponse(output);
+          default:
+            expect(request.body).toContain('\\"id\\":\\"run_a\\"');
+            expect(request.body).toContain('\\"id\\":\\"run_b\\"');
+            return completionResponse(output);
+        }
+      },
+    });
+    expect(requests).toHaveLength(3);
+    expect(sink.finalized?.status).toBe("success");
+    expect(stepsOf(sink.events, "child_run_ended").flatMap(endedRuns)).toEqual(["run_a", "run_b"]);
   });
 
   it("refuses `output` while a child lives, and takes it once the child ended", async () => {

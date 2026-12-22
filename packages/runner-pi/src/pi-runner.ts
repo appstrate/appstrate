@@ -852,6 +852,7 @@ export class PiRunner {
           port: childRuns,
           session,
           emitStep: (step) => driver!.emitEntry(step),
+          stop: () => driver!.outputCompleted || driver!.terminalError() !== undefined,
         });
       }
       markSetup("createSessionMs");
@@ -888,7 +889,6 @@ export class PiRunner {
             notices.settle({
               prompt,
               signal,
-              stop: () => driver!.outputCompleted || driver!.terminalError() !== undefined,
               time: timeLeft,
             }),
           );
