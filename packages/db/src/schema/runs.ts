@@ -244,7 +244,8 @@ export const runs = pgTable(
     chatEndOwed: boolean("chat_end_owed").notNull().default(false),
     // The root of the run tree this run belongs to: set only on a run launched by the platform's
     // native `start_run` tool (its parent is `origin_run_id`), NULL on every other run, a tree's
-    // root included. Counts a root's living descendants for the tree's cap.
+    // root included. Every read of a whole tree goes by it: the cap on living descendants,
+    // `readSubRuns`, the `root_run_id` filter of the run lists, `conversationRunIds`.
     rootRunId: text("root_run_id"),
     metadata: jsonb("metadata").$type<Record<string, unknown>>(),
     // Per-run dependency version overrides. Shape:
@@ -404,7 +405,8 @@ export const runs = pgTable(
     index("idx_runs_origin_run_started")
       .on(table.originRunId, table.startedAt)
       .where(sql`${table.originRunId} IS NOT NULL`),
-    // A tree's living descendants (the cap), and the FK SET NULL scans.
+    // A tree's runs: the living ones (the cap), or all of them (`readSubRuns`, the `root_run_id`
+    // filter, `conversationRunIds`); also the FK SET NULL scans.
     index("idx_runs_root_run_status")
       .on(table.rootRunId, table.status)
       .where(sql`${table.rootRunId} IS NOT NULL`),

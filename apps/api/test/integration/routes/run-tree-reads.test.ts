@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * One tree of three levels, read as a caller reads it (#2774): the `level` and `root_run_id`
+ * One tree of four levels, read as a caller reads it (#2774): the `level` and `root_run_id`
  * filters, the `origin_run` and the `sub_runs` figures of a row, and the files of the conversation that launched it.
  *
  *     root (launched by the conversation)
  *     ├─ middle
  *     │  ├─ failed
+ *     │  │  └─ deepest
  *     │  └─ timedOut
  *     ├─ active
  *     ├─ unpriced
@@ -16,7 +17,7 @@
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { prefixedId } from "@appstrate/db/ids";
 import { chatSessions, fileLinks, files, runs } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
@@ -48,6 +49,7 @@ describe("run tree reads", () => {
     | "root"
     | "middle"
     | "failed"
+    | "deepest"
     | "timedOut"
     | "active"
     | "unpriced"
@@ -95,6 +97,11 @@ describe("run tree reads", () => {
       costPricingStatus: "priced",
       toolCallCount: 1,
     });
+    const deepest = await under(failed, {
+      cost: 0.0625,
+      costPricingStatus: "partial",
+      toolCallCount: 7,
+    });
     const timedOut = await under(middle, { status: "timeout", toolCallCount: 0 });
     const active = await under(root, { status: "running", toolCallCount: 4 });
     const unpriced = await under(root, { costPricingStatus: "unpriced", toolCallCount: 5 });
@@ -113,7 +120,7 @@ describe("run tree reads", () => {
     });
     const alone = await seed({});
     await db.delete(runs).where(eq(runs.id, deleted));
-    ids = { root, middle, failed, timedOut, active, unpriced, adopted, viaMcp, alone };
+    ids = { root, middle, failed, deepest, timedOut, active, unpriced, adopted, viaMcp, alone };
   });
 
   const namesOf = (rows: readonly { id: string }[]) =>
@@ -132,24 +139,24 @@ describe("run tree reads", () => {
   ];
 
   const ROOTS = ["alone", "root", "viaMcp"];
-  const MEMBERS = ["active", "adopted", "failed", "middle", "timedOut", "unpriced"];
+  const MEMBERS = ["active", "adopted", "deepest", "failed", "middle", "timedOut", "unpriced"];
 
   /** What the seeded tree adds up to, below its root and below its middle run. */
   const BELOW_ROOT = {
-    total: 6,
+    total: 7,
     active: 1,
     failed: 2,
-    cost: 0.875,
+    cost: 0.9375,
     cost_pricing_status: "unpriced",
-    tool_call_count: 15,
+    tool_call_count: 22,
   };
   const BELOW_MIDDLE = {
-    total: 2,
+    total: 3,
     active: 0,
     failed: 2,
-    cost: 0.25,
-    cost_pricing_status: "priced",
-    tool_call_count: 1,
+    cost: 0.3125,
+    cost_pricing_status: "partial",
+    tool_call_count: 8,
   };
 
   describe("level", () => {
@@ -162,7 +169,7 @@ describe("run tree reads", () => {
       for (const path of bothLists("?level=sub")) {
         const page = await list(owner, path);
         expect(namesOf(page.data)).toEqual(MEMBERS);
-        expect(page.total).toBe(6);
+        expect(page.total).toBe(7);
       }
     });
 
@@ -175,7 +182,7 @@ describe("run tree reads", () => {
       for (const path of [...bothLists(""), ...bothLists("?level=")]) {
         const page = await list(owner, path);
         expect(namesOf(page.data)).toEqual([...ROOTS, ...MEMBERS].sort());
-        expect(page.total).toBe(9);
+        expect(page.total).toBe(10);
       }
     });
 
@@ -199,7 +206,7 @@ describe("run tree reads", () => {
       for (const path of bothLists(`?root_run_id=${ids.root}`)) {
         const page = await list(owner, path);
         expect(namesOf(page.data)).toEqual(MEMBERS);
-        expect(page.total).toBe(6);
+        expect(page.total).toBe(7);
       }
       for (const id of [ids.middle, ids.viaMcp, "run_unknown"]) {
         expect((await list(owner, `/api/runs?root_run_id=${id}`)).total).toBe(0);
@@ -209,10 +216,10 @@ describe("run tree reads", () => {
     it("pages through them", async () => {
       const seen: Row[] = [];
       let cursor = "";
-      for (const size of [4, 2]) {
+      for (const size of [4, 3]) {
         const page = await list(owner, `/api/runs?root_run_id=${ids.root}&limit=4${cursor}`);
         expect(page.data).toHaveLength(size);
-        expect(page.total).toBe(6);
+        expect(page.total).toBe(7);
         expect(page.hasMore).toBe(size === 4);
         seen.push(...page.data);
         cursor = `&startingAfter=${page.data.at(-1)!.id}`;
@@ -226,7 +233,7 @@ describe("run tree reads", () => {
       const other = await memberContext(owner, "member", "operator");
       for (const query of ["?level=root", "?level=sub", `?root_run_id=${ids.root}`]) {
         for (const path of bothLists(query)) {
-          expect((await list(launcher, path)).total).toBe(query === "?level=root" ? 3 : 6);
+          expect((await list(launcher, path)).total).toBe(query === "?level=root" ? 3 : 7);
           expect(await list(other, path)).toMatchObject({ data: [], total: 0 });
         }
       }
@@ -250,7 +257,7 @@ describe("run tree reads", () => {
         const page = await list(launcher, path);
         expect(below(page, ids.root)).toEqual(BELOW_ROOT);
         expect(below(page, ids.middle)).toEqual(BELOW_MIDDLE);
-        for (const id of [ids.failed, ids.adopted, ids.viaMcp, ids.alone]) {
+        for (const id of [ids.deepest, ids.adopted, ids.viaMcp, ids.alone]) {
           expect(below(page, id)).toBeNull();
         }
       }
@@ -282,7 +289,7 @@ describe("run tree reads", () => {
       await db
         .update(runs)
         .set({ cost: null, costPricingStatus: null, toolCallCount: null })
-        .where(eq(runs.id, ids.failed));
+        .where(inArray(runs.id, [ids.failed, ids.deepest]));
       const page = await list(owner, "/api/runs");
       expect(below(page, ids.middle)).toEqual({
         ...BELOW_MIDDLE,

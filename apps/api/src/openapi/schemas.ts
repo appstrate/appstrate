@@ -2233,7 +2233,7 @@ export const schemas = {
       sub_runs: {
         type: ["object", "null"],
         description:
-          "What the runs below this run in its run tree add up to, at every depth and without the run itself. Null when none is below it. On a tree's root: every run whose `root_run_id` is this run, one whose parent was deleted included; on a run inside a tree: its children and theirs. A run launched through the MCP server (`origin_run_id` set, `root_run_id` null) is counted under no run.",
+          "What the runs below this run in its run tree add up to, at every depth and without the run itself. Null when none is below it. On a tree's root: every run whose `root_run_id` is this run, one whose parent was deleted included; on a run inside a tree: its children and theirs. A run with an `origin_run_id` and no `root_run_id` is counted under no run: it was launched through the MCP server, or the root of its tree was deleted.",
         required: ["total", "active", "failed", "cost", "cost_pricing_status", "tool_call_count"],
         properties: {
           total: { type: "integer", minimum: 1, description: "Every run below." },

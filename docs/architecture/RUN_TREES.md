@@ -9,8 +9,10 @@ A run whose loop the platform hosts launches child runs with the `start_run` too
 - The parent edge is `runs.origin_run_id` (+ `origin_tool_call_id`), the column an MCP-launched run
   already carries. Membership is `runs.root_run_id`, set **only** on a run `start_run` launched:
   the root's id, inherited down the tree (`root = parent.root_run_id ?? parent.id`). A tree's root
-  carries none, and a run the MCP server launched (an origin, no root) is not a member: it is never
-  counted, cancelled with its origin, nor reachable by `cancel_run`.
+  carries none. A run with an origin and no root is not a member: one the MCP server launched, or
+  one whose tree lost its root, since deleting a run nulls the `root_run_id` naming it and leaves
+  the parent edges between the others. It is never counted, cancelled with its origin, nor
+  reachable by `cancel_run`.
 - A run's descendants are read by one recursive query over the parent edge, members only
   (`descendantIds`, `services/run-tree.ts`), served by the partial index
   `idx_runs_origin_run_started`.

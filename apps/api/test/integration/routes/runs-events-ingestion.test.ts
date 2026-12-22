@@ -59,7 +59,7 @@ import {
   scheduleRunMetricBroadcast,
   activeRunMetricThrottleCount,
 } from "../../../src/services/run-metric-broadcaster.ts";
-import { getRunFull } from "../../../src/services/state/runs.ts";
+import { createFailedRun, getRunFull } from "../../../src/services/state/runs.ts";
 import { appendTranscriptEntry } from "../../../src/services/state/transcript.ts";
 import { logger } from "../../../src/lib/logger.ts";
 import { getEventBuffer } from "../../../src/infra/index.ts";
@@ -957,6 +957,18 @@ describe("POST /api/runs/:id/events — tool call count", () => {
     } finally {
       await clearTranscriptFault();
     }
+    expect(await countOf(runId)).toBe(0);
+  });
+
+  it("is 0 on a run refused at launch, not unknown", async () => {
+    const runId = `run_${crypto.randomUUID()}`;
+    await createFailedRun(
+      { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+      runId,
+      AGENT,
+      { type: "user", id: ctx.user.id },
+      "Package not found",
+    );
     expect(await countOf(runId)).toBe(0);
   });
 

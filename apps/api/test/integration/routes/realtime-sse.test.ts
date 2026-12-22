@@ -453,9 +453,27 @@ describe("realtime SSE routes (integration)", () => {
       expect(data.rootRunId).toBe("run_tree_root");
       expect(data.scheduleId).toBeNull();
       expect(data.error).toBeNull();
-      // The snapshot read from the row carries it too.
-      const snapshot = events.find((e) => JSON.parse(e.data).status === "pending");
-      expect(JSON.parse(snapshot!.data).rootRunId).toBeNull();
+    });
+
+    it("opens on a snapshot that names the root of the run's tree", async () => {
+      const child = await seedRun({
+        packageId: agentPkg.id,
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        userId: ctx.user.id,
+        originRunId: run.id,
+        rootRunId: run.id,
+      });
+      // The frame of its creation is delivered before the stream opens: only the snapshot is read.
+      await wait();
+
+      const res = await sseRequest(`/api/realtime/runs/${child.id}`, ctx);
+      const [snapshot] = await collectSSEEvents(res.body!, 1, {
+        timeoutMs: 3000,
+        ignoreEvents: ["ping"],
+      });
+      expect(snapshot!.event).toBe("run_update");
+      expect(JSON.parse(snapshot!.data)).toMatchObject({ id: child.id, rootRunId: run.id });
     });
 
     // `run_metric` is the live cost/token channel the run page reads. It was
