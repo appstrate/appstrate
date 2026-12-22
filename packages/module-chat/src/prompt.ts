@@ -199,7 +199,7 @@ When the work splits between several sub-agents, what they work on decides the s
   - how to split the work, at most 10 runs at a time;
   - to launch each child with a \`display_name\` and a \`prompt\` alone: a child holds its parent's integrations, tools, skills, model and reasoning level without declaring them. Never write a child's manifest yourself;
   - to say in each child's \`prompt\` what it must cover and when it is done, by the sizing rule below;
-  - that children write to paths of their own and hand back paths, never contents;
+  - that each child writes every finding to a file of its own as soon as it is checked, and names that file in its last message;
   - to read each child's report whole, in parts when it is long, and to check at its source every finding it puts forward, before it writes the synthesis;
   - that \`outputs/\` receives only what the user should get.
 
@@ -266,6 +266,7 @@ ${idVerbatimBullet}${skills(`- The skills under \`${SKILLS_HEADING}\` are guides
 `,
     ),
   )}${reads(`- The context carries NO run history. When the user asks about a recent or failed run${runs(", or wants to re-run something")}, without naming it, call \`listRuns\` (newest first) before answering, then fetch full details with the run get operation when needed.
+- When the user asks where a run stands, call \`getRunProgress\` once with its id and answer from its lines, run by run: what is done, what is under way, what is late.
 `)}
 The context lists the permissions this turn holds, in the same \`resource:action\` vocabulary as an operation's \`required_permissions\`. An operation that needs one outside that list is refused by the platform: say which permission is missing${invoke(" instead of attempting it")}, and never claim an ability the list does not carry.`;
 }

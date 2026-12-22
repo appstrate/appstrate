@@ -256,10 +256,12 @@ The runner gets the children through a port (`ChildRunPort`, `@appstrate/runner-
   Each batch of ends ready starts a wake-up turn (`session.prompt`, every tool), recorded as a
   `child_run_ended` step. Then comes the missing-`output` re-prompt, then the finalize. A loop that
   delivered its `output` or failed waits no more.
-- **The notice** presents the results as data, not instructions, and says how many runs are still
-  open, or, when none is, to finish the task now. The ends of the notices queued before it count as
-  told: Pi delivers them first, and what it does not deliver is taken back with this one. A result
-  and an `error` are each bounded at `RUN_RESULT_INLINE_MAX_BYTES`.
+- **The notice** presents the results as data, not instructions. While runs are still open it says
+  how many, and to open and check the files these results name before ending the turn: told only how
+  to wait, a model left the report a result named unread. When none is open, it says to finish the
+  task now. The ends of the notices queued before it count as told: Pi delivers them first, and what
+  it does not deliver is taken back with this one. A result and an `error` are each bounded at
+  `RUN_RESULT_INLINE_MAX_BYTES`.
 - **Alerts.** A followed child still running is alerted about at most once, for the first of two
   reasons. `silent`: it is `running`, no run below it is alive, and nothing was recorded in its
   transcript for `SILENCE_MS`, counted from the start of its loop or the end of the last run it
