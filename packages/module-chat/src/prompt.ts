@@ -13,6 +13,7 @@
 
 import type { Context } from "hono";
 import {
+  isModelInvocable,
   SKILL_DEFINITION_META_KEY,
   SKILL_LOCK_VERSION_META_KEY,
   skillFileDigest,
@@ -106,7 +107,7 @@ const SKILLS_INJECTED_LEAD =
 // when the turn `readsSkills`, which implies the transport, so `read_resource` and `read` are
 // both declared.
 const SKILLS_LISTED_LEAD =
-  "Each skill is listed once, by its path, under a space it is active in, whose URI prefix stands beside the space's name. Load one when it applies by reading `<prefix><path>/SKILL.md` with `read_resource` or `read`. Its package id is `@` and the first two segments of its path, without `@draft`: `acme/pdf@draft/pdf` is `@acme/pdf`. A load serves the conversation as long as its text stays in the history; only the user pins a skill, in the skills panel of the composer, to have it shown here on every turn.";
+  "Each skill is listed once, by its path, under a space it is active in, whose URI prefix stands beside the space's name. Load one when it applies by reading `<prefix><path>/SKILL.md` with `read_resource` or `read`. Its package id is `@` and the first two segments of its path, without `@draft`: `acme/pdf@draft/pdf` is `@acme/pdf`. A load serves the rest of the conversation; only the user pins a skill, in the skills panel of the composer, to have it shown here on every turn.";
 const SKILLS_SHORTENED_NOTE =
   'Descriptions are shortened for room: `search` with `kinds: ["skill"]` gives them whole.';
 const SKILLS_UNDESCRIBED_NOTE =
@@ -249,13 +250,11 @@ ${runs(`Files a run publishes render as downloadable chips in this chat. Content
       : ` A \`${SPACE_DETAILS_HEADING}\` section, when present, shows what the spaces it names hold, as read at the start of this turn: a list there is whole and sorted by id, an order that ranks nothing, so pick from it on the request alone. For any other space, or once a connection or an activation changed one during the turn, \`get_me\` returns ${new Intl.ListFormat("en").format(getMeReturns)} for the space it names.`
   } How to act on it:
 - Use the current date to resolve relative dates.
-${idVerbatimBullet}${skills(`- The skills under \`${SKILLS_HEADING}\` are guides for YOU — procedures you follow yourself, not packages you run. One shown in full, inside a \`<skill>\` tag, is already loaded: follow it. When the name or the description of a listed one clearly matches the request, LOAD IT BEFORE acting: call \`read_resource\` with its URI, rebuilt as that section says, then follow the SKILL.md it returns. Load ONE at a time, and none when none clearly matches. Never load a skill whose content already appears in this conversation. To read a file a skill references, call \`read_resource\` with the skill's URI, replacing \`SKILL.md\` with the file's path.
+${idVerbatimBullet}${skills(`- The skills under \`${SKILLS_HEADING}\` are guides for YOU — procedures you follow yourself, not packages you run. One shown in full, inside a \`<skill>\` tag, is already loaded: follow it. When the name or the description of a listed one clearly matches the request, LOAD IT BEFORE acting or answering, even when you could do without it, since it holds how this organization wants it done: call \`read_resource\` with its URI, rebuilt as that section says, then follow the SKILL.md it returns. Load ONE at a time, and none when none clearly matches. Never load a skill whose whole content already appears in this conversation. To read a file a skill references, call \`read_resource\` with the skill's URI, replacing \`SKILL.md\` with the file's path.
 `)}${skills(
     author(
       `- Skills are not run on their own. When you build or compose an agent and one of the listed skills fits the task, declare it under \`dependencies.skills\` keyed by its id, with the version shown (or \`"*"\` if none). A declared skill is loaded whole at the start of every run: mark one needed only in some cases in \`skills_configuration\` (\`{"<id>": {"on_demand": true}}\`).
 `,
-      inline(`- When you compose an inline agent and one of the listed skills fits the task, declare it under the manifest's \`dependencies.skills\` keyed by its id, with the version shown (or \`"*"\` if none).
-`),
     ),
   )}${reads(`- The context carries NO run history. When the user asks about a recent or failed run${runs(", or wants to re-run something")}, without naming it, call \`listRuns\` (newest first) before answering, then fetch full details with the run get operation when needed.
 `)}
@@ -289,6 +288,8 @@ interface CatalogueSkill {
   uri: string;
   /** The listed UTF-8 size of its `SKILL.md`; `null` when the entry lists no files. */
   bytes: number | null;
+  /** Listed to the model (`isModelInvocable`); the user picks any skill. */
+  modelInvocable: boolean;
 }
 
 /** The ceiling of {@link skillsListingBudget}, in characters. */
@@ -306,7 +307,7 @@ function skillsListingBudget(contextWindow: number): number {
 const MIN_SKILL_DESCRIPTION_CHARS = 40;
 
 /** `text` in at most `max` characters, never ending on half a surrogate pair. */
-function cutText(text: string, max: number): string {
+export function cutText(text: string, max: number): string {
   if (text.length <= max) return text;
   return `${text.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, "")}…`;
 }
@@ -365,8 +366,13 @@ function listedSkillLines(
   return cut(low);
 }
 
-/** The whole `SKILL.md`, front matter included, tagged with its id, URI and version. */
-function skillBlock(skill: SkillContent): string {
+/**
+ * The whole `SKILL.md`, front matter included, tagged with its id, URI and version. Member-written:
+ * it cannot close its own tag.
+ */
+export function skillBlock(
+  skill: Omit<SkillContent, "served"> & { served: Pick<SkillContent["served"], "definition"> },
+): string {
   // A draft has no version: name the definition instead.
   const served =
     skill.served.definition === "draft"
@@ -374,7 +380,7 @@ function skillBlock(skill: SkillContent): string {
       : skill.version
         ? ` version="${skill.version}"`
         : "";
-  return `<skill id="${skill.packageId}" uri="${skill.uri}"${served}>\n${skill.content.trim()}\n</skill>`;
+  return `<skill id="${skill.packageId}" uri="${skill.uri}"${served}>\n${skill.content.trim().replace(/<(?=\/skill)/gi, "&lt;")}\n</skill>`;
 }
 
 /** A rendered block, the skills it injected and each pin's verdict. */
@@ -397,15 +403,15 @@ function formatSkillsSection(opts: {
 }): RenderedContext {
   const skills = resolveChatSkills(opts.selection, opts.contents, opts.cited);
   const files = SKILLS_FILES[opts.capabilities.transport ? "tool" : "none"];
-  // A listed skill the turn cannot load is noise; a pin is never listed (shown, or noticed), nor
-  // an injected skill.
+  // A listed skill the turn cannot load, or the model may not pick, is noise; a pin is never listed
+  // (shown, or noticed), nor an injected skill.
   const unlisted = new Set([
     ...opts.selection.pinnedSkills,
     ...skills.injected.map((skill) => skill.packageId),
   ]);
   const listed =
     opts.capabilities.readsSkills && opts.selection.skillDiscovery
-      ? opts.catalogue.filter((skill) => !unlisted.has(skill.packageId))
+      ? opts.catalogue.filter((skill) => skill.modelInvocable && !unlisted.has(skill.packageId))
       : [];
   const groups: string[][] = [];
   if (!opts.selection.skillDiscovery) groups.push([SKILLS_DISCOVERY_OFF_NOTE]);
@@ -674,6 +680,7 @@ export async function readSkillsOver(
           entry.resources === "dynamic"
             ? null
             : (entry.resources.find((resource) => resource.uri === entry.uri)?.size ?? null),
+        modelInvocable: isModelInvocable(entry.frontmatter),
       };
     });
   }

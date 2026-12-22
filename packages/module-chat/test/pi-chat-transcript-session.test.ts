@@ -393,15 +393,22 @@ describe("resolveSummaryCheckpoint", () => {
       kind: "step",
       type: "compaction",
       level: "info",
-      data: { summary: `résumé ${id}`, tokens_before: 900, kept_from_entry_id: keptFrom },
+      data: {
+        summary: `résumé ${id}`,
+        tokens_before: 900,
+        tokens_after: 300,
+        kept_from_entry_id: keptFrom,
+      },
     }) as TranscriptEntry;
 
   it("keeps history from the newest compaction's anchor", () => {
     const entries = [user("1", "a"), user("2", "b"), compaction("3", "2"), user("4", "c")];
     expect(resolveSummaryCheckpoint(entries)).toEqual({
       startIndex: 1,
+      stepIndex: 2,
       text: "résumé 3",
       tokensBefore: 900,
+      tokensAfter: 300,
     });
   });
 

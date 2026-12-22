@@ -190,6 +190,7 @@ async function runStubbedTurn(abortSettles: boolean) {
       },
     },
     system: "You are a helpful assistant.",
+    systemSkills: new Set(),
     generation: {},
     platformMcp: {
       url: transport.url,
@@ -343,6 +344,7 @@ describe("pi chat turn teardown", () => {
           },
         },
         system: "You are a helpful assistant.",
+        systemSkills: new Set(),
         generation: {},
         platformMcp: {
           url: transport.url,

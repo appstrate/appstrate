@@ -58,11 +58,15 @@ const HISTORY_MODEL_SENTINEL = "appstrate-history";
 export interface SummaryCheckpoint {
   /** Index in the entries of the first kept entry. */
   startIndex: number;
+  /** Index of the `compaction` step: the history it kept ends there. */
+  stepIndex: number;
   text: string;
   tokensBefore: number;
+  /** Pi's estimate of the context right after it. */
+  tokensAfter: number;
 }
 
-/** A checkpoint with the tokens its summary occupies as Pi sends it. */
+/** A checkpoint with the tokens its summary, and what is given back beside it, occupy as sent. */
 export interface ReplayCheckpoint extends SummaryCheckpoint {
   summaryTokens: number;
 }
@@ -87,7 +91,12 @@ export function resolveSummaryCheckpoint(
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index]!;
     if (entry.kind !== "step" || entry.type !== "compaction") continue;
-    const { summary, tokens_before: tokensBefore, kept_from_entry_id: keptFrom } = entry.data;
+    const {
+      summary,
+      tokens_before: tokensBefore,
+      tokens_after: tokensAfter,
+      kept_from_entry_id: keptFrom,
+    } = entry.data;
     if (typeof summary !== "string" || !summary || typeof keptFrom !== "string") continue;
     const startIndex = entries.findIndex(
       (candidate, at) => at < index && candidate.id === keptFrom,
@@ -98,8 +107,10 @@ export function resolveSummaryCheckpoint(
     }
     return {
       startIndex,
+      stepIndex: index,
       text: summary,
       tokensBefore: typeof tokensBefore === "number" ? tokensBefore : 0,
+      tokensAfter: typeof tokensAfter === "number" ? tokensAfter : 0,
     };
   }
   return undefined;

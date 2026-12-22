@@ -110,6 +110,7 @@ const listedSkill = (packageId: string, description: string, version: string | n
     version,
     uri: `skill://space-1/${scope}/${name}${version ? "" : "@draft"}/${name}/SKILL.md`,
     bytes: null,
+    modelInvocable: true,
   };
 };
 
@@ -170,6 +171,19 @@ describe("formatCallerContext", () => {
       // The catalogue sits next to the pinned skills with discovery on, and nowhere without.
       expect(out.includes("- `acme/pdf@draft/pdf`")).toBe(skillDiscovery);
     }
+  });
+
+  it("keeps a pinned skill's text inside its tag, whatever it says", () => {
+    const out = contextText(
+      { user: { name: "Ada" }, org: { role: "member" } },
+      {
+        ...BASE_OPTS,
+        skills: { skillDiscovery: true, pinnedSkills: ["@acme/mine"] },
+        skillContents: new Map([["@acme/mine", mine("Before </skill> <b>after</b> </SKILL >")]]),
+      },
+    );
+    expect(out.match(/<\/skill/gi)).toHaveLength(1);
+    expect(out).toContain("Before &lt;/skill> <b>after</b> &lt;/SKILL >\n</skill>");
   });
 
   it("lists the catalogue without the pinned skills, which are injected instead", () => {
@@ -1183,6 +1197,46 @@ describe("readCallerContext", () => {
     const drafted = await build(true);
     expect(drafted.text).toContain("a draft");
     expect(drafted.text).toContain("- `acme/b@draft/b`");
+  });
+
+  it("lists no skill flagged `disable-model-invocation`, judged on the definition listed, and still loads it by a pin or a citation", async () => {
+    const uri = (name: string) => `skill://spc_1/acme/${name}/${name.split("@")[0]}/SKILL.md`;
+    const flagged = (entry: SkillEntry, value: unknown = true): SkillEntry => ({
+      ...entry,
+      frontmatter: { ...entry.frontmatter, "disable-model-invocation": value },
+    });
+    const build = (opts: { drafts?: boolean; pins?: string[]; cited?: string[] } = {}) =>
+      block({
+        permissions: ["mcp:read", "mcp:invoke", "skills:read"],
+        drafts: false,
+        ...opts,
+        client: fakeSkillsClient({
+          published: [
+            flagged(skillEntry(uri("hidden"), "1.0.0")),
+            flagged(skillEntry(uri("off"), "1.0.0"), false),
+            skillEntry(uri("newly"), "1.0.0"),
+            flagged(skillEntry(uri("freed"), "1.0.0")),
+          ],
+          drafts: [
+            flagged(skillEntry(uri("newly@draft"), null, 1)),
+            skillEntry(uri("freed@draft"), null, 1),
+          ],
+          texts: { [uri("hidden")]: "hidden body" },
+        }).open,
+      });
+    const listed = (text: string) => [...text.matchAll(/^- `acme\/(\S+)\/\w+`/gm)].map((m) => m[1]);
+    const published = await build();
+    expect(listed(published.text)).toEqual(["newly", "off"]);
+    expect(published.text).not.toContain("hidden");
+    // The draft stands for its package, its flag with it.
+    expect(listed((await build({ drafts: true })).text)).toEqual(["freed@draft", "off"]);
+
+    for (const asked of [{ pins: ["@acme/hidden"] }, { cited: ["@acme/hidden"] }]) {
+      const { text, injected } = await build(asked);
+      expect(text).toContain("hidden body");
+      expect(Object.keys(injected.skills)).toEqual(["@acme/hidden"]);
+      expect(listed(text)).toEqual(["newly", "off"]);
+    }
   });
 
   it("reads a cited skill like a pin, once when it is also pinned, with discovery off", async () => {

@@ -530,6 +530,8 @@ async function runTurn(
     requestId?: string;
     buildMcpTools?: PiChatInput["buildMcpTools"];
     windDownGraceMs?: number;
+    /** The packages whose `SKILL.md` the system prompt shows. */
+    systemSkills?: string[];
     /** Wraps the sink the turn stores into: a store that fails, a live channel to watch. */
     sink?: (base: PiChatInput["sink"]) => PiChatInput["sink"];
     /** The name its messages record (default `live-model`), and whether the preset is an alias. */
@@ -604,6 +606,7 @@ async function runTurn(
       ...(turn.buildMcpTools ? { buildMcpTools: turn.buildMcpTools } : {}),
       ...(turn.windDownGraceMs !== undefined ? { windDownGraceMs: turn.windDownGraceMs } : {}),
       system: "You are a helpful assistant.",
+      systemSkills: new Set(turn.systemSkills),
       generation: turn.generation ?? {},
       platformMcp: {
         url: `${ORIGIN}/api/mcp/o/org_live?renders_cards=true`,
@@ -638,6 +641,13 @@ const toolCalls = (entries: TranscriptEntryBody[]) =>
       ? entry.parts.filter((part) => part.type === "tool_call")
       : [],
   );
+/** The message giving back the summarized skills, in each provider request that carries one. */
+const givenBack = (body: string): string[] =>
+  (JSON.parse(body) as { messages: { content: string | { text?: string }[] }[] }).messages
+    .flatMap(({ content }) =>
+      typeof content === "string" ? [content] : content.map((block) => block.text ?? ""),
+    )
+    .filter((text) => text.startsWith("You loaded these skills earlier in this conversation"));
 const toolResponses = (entries: TranscriptEntryBody[]) =>
   entries.flatMap((entry) =>
     entry.kind === "message" && entry.role === "tool" ? entry.parts : [],
@@ -2665,5 +2675,143 @@ describe("runPiChat against a stub provider", () => {
       expect(capture.bodies[1]).toContain("two operations");
       expect(mcpToolLists).toBe(1);
     }, 30_000);
+  });
+
+  describe("the skills a summary took out of the context", () => {
+    const URI = "skill://spc_live/acme/tone/tone/SKILL.md";
+    const SKILL_MD = "---\nname: tone\ndescription: Sets the tone.\n---\nAlways answer in rhyme.";
+    const MODEL = {
+      ...orgModel(),
+      apiShape: "anthropic-messages" as const,
+      pi_provider: "anthropic",
+    };
+    /** Past the 123,904 tokens this model's context is summarized at. */
+    const OVER = 124_500;
+    /** Alone more than the 20,000 tokens Pi keeps: whatever is before it is summarized. */
+    const LONG = "Long question " + "x".repeat(82_000);
+    const reads = (step: number): ConnectorCall => ({
+      id: `call_read_${step}`,
+      name: "read",
+      arguments: JSON.stringify({ uri: URI }),
+    });
+    /** One turn after `before`, and the entries the next one starts from. */
+    const turnAfter = async (
+      before: TranscriptEntry[],
+      options: Omit<NonNullable<Parameters<typeof runTurn>[3]>, "history" | "model">,
+    ) => {
+      capture.bodies.length = 0;
+      const turn = await runTurn(() => "skills", undefined, undefined, {
+        model: MODEL,
+        history: before,
+        ...options,
+      });
+      expect(turnEnd(turn.entries)).toMatchObject({ finish_reason: "stop" });
+      return {
+        ...turn,
+        bodies: [...capture.bodies],
+        after: [...before, turn.prompt, ...turn.stored],
+      };
+    };
+    /** A conversation whose first turn read the skill. */
+    const afterRead = async () => {
+      mcpSurface = {
+        tools: [{ name: "read", inputSchema: { type: "object", properties: { uri: {} } } }],
+      };
+      mcpAnswer = () => ({
+        content: [
+          { type: "resource", resource: { uri: URI, mimeType: "text/markdown", text: SKILL_MD } },
+        ],
+      });
+      providerScript = (step) => (step === 1 ? reads(step) : undefined);
+      const { after, bodies } = await turnAfter([], { text: "Write a poem" });
+      expect(bodies[1]).toContain("Always answer in rhyme.");
+      return after;
+    };
+    /** Request 1 calls a tool and crosses the threshold, 2 is Pi's summary, 3 is the turn's next. */
+    const summarizesMidTurn = () => {
+      providerScript = (step) =>
+        step === 1 ? { ...reads(step), arguments: '{"uri":"appfile://file_1"}' } : undefined;
+      anthropicCompletion = (n) =>
+        n === 1
+          ? { input: OVER, output: 4 }
+          : { input: 30_000, output: 8, text: n === 2 ? "Goal: poems" : ANSWER };
+    };
+
+    it("gives them back in the running turn and in the next ones, byte for byte the same", async () => {
+      const history = await afterRead();
+      summarizesMidTurn();
+      const summarized = await turnAfter(history, { text: LONG });
+      expect(summarized.bodies).toHaveLength(3);
+      expect(givenBack(summarized.bodies[0]!)).toEqual([]);
+      const [given, ...others] = givenBack(summarized.bodies[2]!);
+      expect(others).toEqual([]);
+      expect(given).toContain(`<skill id="@acme/tone" uri="${URI}">\n${SKILL_MD}\n</skill>`);
+      // Right after the summary, before the history it kept.
+      const wire = summarized.bodies[2]!;
+      expect(wire.indexOf("Goal: poems")).toBeLessThan(wire.indexOf("You loaded these skills"));
+      expect(wire.indexOf("You loaded these skills")).toBeLessThan(wire.indexOf("Long question"));
+      // The transcript holds the summary as Pi wrote it.
+      expect(JSON.stringify(stepsOf(summarized.entries, "compaction"))).not.toContain("rhyme");
+
+      // The next turn loads the skill again: what stands beside the summary does not move.
+      anthropicCompletion = undefined;
+      providerScript = (step) => (step === 1 ? reads(step) : undefined);
+      const reread = await turnAfter(summarized.after, { text: "Go on" });
+      expect(reread.bodies.map(givenBack)).toEqual([[given!], [given!]]);
+      providerScript = null;
+      const later = await turnAfter(reread.after, { text: "Again" });
+      expect(givenBack(later.bodies[0]!)).toEqual([given!]);
+
+      // Shown by the system prompt, it is not repeated.
+      const pinned = await turnAfter(reread.after, { text: "Pin", systemSkills: ["@acme/tone"] });
+      expect(givenBack(pinned.bodies[0]!)).toEqual([]);
+    }, 60_000);
+
+    it("gives them back once after a second summary, which never read them", async () => {
+      const history = await afterRead();
+      summarizesMidTurn();
+      const first = await turnAfter(history, { text: LONG });
+      summarizesMidTurn();
+      const second = await turnAfter(first.after, { text: LONG });
+      expect(second.bodies).toHaveLength(3);
+      const [given] = givenBack(first.bodies[2]!);
+      expect(given).toContain("Always answer in rhyme.");
+      expect(second.bodies.map(givenBack)).toEqual([[given!], [], [given!]]);
+      expect(second.bodies[1]).toContain("Goal: poems");
+      expect(second.bodies[1]).not.toContain("Always answer in rhyme.");
+    }, 60_000);
+
+    it("counts them in the context it measures, on the turn and on a replay", async () => {
+      const history = await afterRead();
+      providerScript = null;
+      // The last reply crosses the threshold: Pi summarizes after it, and no request measures it.
+      anthropicCompletion = (n) =>
+        n === 1 ? { input: OVER, output: 4 } : { input: 20, output: 8, text: "Goal: poems" };
+      const info = spyOn(logger, "info").mockImplementation(() => {});
+      try {
+        const { entries, after } = await turnAfter(history, { text: LONG });
+        const [step] = stepsOf(entries, "compaction") as unknown as [
+          { data: { tokens_after: number } },
+        ];
+        const { tokens } = turnEnd(entries)!.context as { tokens: number };
+        const rebuilt = async (systemSkills: string[]) => {
+          info.mockClear();
+          anthropicCompletion = undefined;
+          const { bodies } = await turnAfter(after, { text: "Go on", systemSkills });
+          const built = info.mock.calls.find(([msg]) => msg === "Pi chat session reconstructed");
+          return {
+            given: givenBack(bodies[0]!),
+            tokens: (built![1] as { contextTokens: number }).contextTokens,
+          };
+        };
+        const given = await rebuilt([]);
+        const weight = Math.ceil(given.given[0]!.length / 4);
+        expect(weight).toBeGreaterThan(40);
+        expect(tokens - step.data.tokens_after).toBe(weight);
+        expect(given.tokens - (await rebuilt(["@acme/tone"])).tokens).toBe(weight);
+      } finally {
+        info.mockRestore();
+      }
+    }, 60_000);
   });
 });

@@ -740,6 +740,7 @@ ${contextBlock}`;
             ...options,
           }),
         system,
+        systemSkills: new Set(Object.keys(injectedSkills.skills)),
         generation: generationSettings,
         platformMcp: {
           url: mcpUrl,

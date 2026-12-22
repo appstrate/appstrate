@@ -14,6 +14,7 @@
 import { mapWithConcurrency } from "@appstrate/core/map-with-concurrency";
 import { encodePackageIdPath, parseScopedName } from "@appstrate/core/naming";
 import { parseSkillUri } from "@appstrate/core/skill-address";
+import { isModelInvocable } from "@appstrate/core/skill-uri";
 import { ApiError } from "../../lib/errors.ts";
 import type { DispatchContext } from "./api-call-batch.ts";
 import type { SkillDefinitionSelector } from "../../services/skill-read.ts";
@@ -218,9 +219,9 @@ export interface SkillHit {
 }
 
 /**
- * The skills of one space, as `skills/list` lists them, each package once: its published version,
- * or with `draft`, its draft where the caller may read one. The refusal of a space whose served
- * skills cannot be read (an archive unavailable) instead of a failure of the call.
+ * The skills of one space the model may pick, as `skills/list` lists them, each package once: its
+ * published version, or with `draft`, its draft where the caller may read one. The refusal of a
+ * space whose served skills cannot be read (an archive unavailable) instead of a failure of the call.
  */
 export async function listSkills(
   reader: McpSkillReader,
@@ -242,19 +243,25 @@ export async function listSkills(
     throw err;
   }
   // A draft, listed after, takes the place of its package's published version.
-  const byPackage = new Map<string, SkillHit>();
+  const byPackage = new Map<string, SkillHit | null>();
   for (const entry of entries) {
     const address = parseSkillUri(entry.uri);
     if (!address) continue;
-    byPackage.set(address.packageId, {
-      id: entry.uri,
-      packageId: address.packageId,
-      name: entry.frontmatter.name,
-      description: entry.frontmatter.description,
-      granted_in: [address.spaceId],
-    });
+    byPackage.set(
+      address.packageId,
+      // A search is the model picking by itself, and its results carry no front matter to judge.
+      isModelInvocable(entry.frontmatter)
+        ? {
+            id: entry.uri,
+            packageId: address.packageId,
+            name: entry.frontmatter.name,
+            description: entry.frontmatter.description,
+            granted_in: [address.spaceId],
+          }
+        : null,
+    );
   }
-  return { skills: [...byPackage.values()] };
+  return { skills: [...byPackage.values()].filter((hit) => hit !== null) };
 }
 
 /** The refusal of a skill URI in another space than the one the call entered, or `undefined`. */

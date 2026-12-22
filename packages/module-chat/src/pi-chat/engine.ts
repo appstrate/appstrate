@@ -74,6 +74,11 @@ import {
 } from "./transcript-session.ts";
 import { PI_CHAT_AGENT_DIR, PI_CHAT_CWD } from "./resource-loader.ts";
 import { openTurnLargeResults } from "./large-results.ts";
+import {
+  summarizedSkills,
+  summarizedSkillsExtension,
+  type SummarizedSkills,
+} from "./summarized-skills.ts";
 
 type UserEntry = Extract<TranscriptEntry, { kind: "message"; role: "user" }>;
 
@@ -119,6 +124,8 @@ export interface PiChatInput {
   readAttachment?: ReadAttachment;
   /** Base system persona (+ caller context) — MCP instructions are appended here. */
   system: string;
+  /** The packages whose `SKILL.md` `system` shows. */
+  systemSkills: ReadonlySet<string>;
   generation: ModelGenerationSettings;
   /** The platform MCP server the turn's tools come from. */
   platformMcp: {
@@ -222,8 +229,14 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
   };
   const fileRefusal = createFileRefusal(model.api);
 
+  // The conversation as the next turn reads it, this turn's entries added as they are stored.
+  const transcript: TranscriptEntry[] = [...input.history, prompt];
   // The entries are stored one after the other, in the order the turn hands them.
-  const append = createEntryAppender((entry, endedRunId) => sink.append(entry, endedRunId));
+  const append = createEntryAppender(async (entry, endedRunId) => {
+    const position = await sink.append(entry, endedRunId);
+    transcript.push({ ...entry, id: String(position), turn_id: input.turnId });
+    return position;
+  });
   const recordStep = (
     type: Extract<TranscriptEntryBody, { kind: "step" }>["type"],
     level: Extract<TranscriptEntryBody, { kind: "step" }>["level"],
@@ -335,8 +348,35 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
     const projectionStartedAt = Date.now();
     const read = input.readAttachment;
     const signal = turnAbort.signal;
-    const found = resolveSummaryCheckpoint(input.history);
-    const checkpoint = found && { ...found, summaryTokens: piSummaryTokens(sdk, found.text) };
+    const baseTokens = estimateTokens({
+      role: "user",
+      content: [{ type: "text", text: system }],
+      timestamp: 0,
+    });
+    const { compactAt } = contextMeasure;
+    // The newest summary on the transcript, and the skills given back beside it.
+    const summarized = () => {
+      const found = resolveSummaryCheckpoint(transcript);
+      if (!found) return undefined;
+      const summaryTokens = piSummaryTokens(sdk, found.text);
+      // Pi counts no system prompt in a summary it makes before the turn's first request.
+      const carried = Math.max(
+        found.tokensAfter,
+        baseTokens + summaryTokens + sizing.compaction.keepRecentTokens,
+      );
+      const skills = summarizedSkills(transcript, found, {
+        shown: input.systemSkills,
+        room: compactAt - carried,
+        estimateTokens,
+      });
+      return {
+        checkpoint: { ...found, summaryTokens: summaryTokens + (skills?.tokens ?? 0) },
+        skills,
+      };
+    };
+    const replayed = summarized();
+    const checkpoint = replayed?.checkpoint;
+    let givenBack: Promise<SummarizedSkills | undefined> = Promise.resolve(replayed?.skills);
     const userEntries = [
       ...input.history
         .slice(checkpoint?.startIndex ?? 0)
@@ -356,11 +396,6 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
     const pdfReceipts = await abortRace.race(
       readPromptPdfs(prompt.kind === "message" ? prompt.parts : [], pdfInput, read, signal),
     );
-    const baseTokens = estimateTokens({
-      role: "user",
-      content: [{ type: "text", text: system }],
-      timestamp: 0,
-    });
     const historyModel = {
       api: sessionModel.api,
       provider: sessionModel.provider,
@@ -410,6 +445,7 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
       extensionFactories: [
         ...tools.extensionFactories,
         ...(modelBinding.authMode === "proxy" ? [modelBinding.authExtension] : []),
+        summarizedSkillsExtension(() => givenBack),
       ],
       ...(input.generation.temperature != null
         ? { temperature: input.generation.temperature }
@@ -525,6 +561,16 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
           entry.kind === "message" && entry.role === "tool" ? entry.parts[0]?.id : undefined;
         const stored = append(body, callId && endedRuns.get(callId));
         if (source) positions.set(source, stored);
+        if (entry.kind === "step" && entry.type === "compaction") {
+          // Set before Pi's next request, which waits for it; a failed store is thrown below.
+          givenBack = stored.then(
+            () => summarized()?.skills,
+            () => undefined,
+          );
+          const skills = await givenBack;
+          // Pi's estimate reads its session, where they are not.
+          if (skills && afterCompaction !== undefined) afterCompaction += skills.tokens;
+        }
         try {
           await stored;
         } finally {
