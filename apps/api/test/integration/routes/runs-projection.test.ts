@@ -68,6 +68,7 @@ describe("Enriched run projection", () => {
       userId: ctx.user.id,
       status: "success",
       runNumber: 7,
+      toolCallCount: 12,
       input: { q: "hello" },
       result: { output: { ok: true } },
       checkpoint: { step: 2 },
@@ -143,6 +144,8 @@ describe("Enriched run projection", () => {
     expect(body.origin_run_id).toBeNull();
     expect(body.origin_chat_session_id).toBeNull();
     expect(body.origin_tool_call_id).toBeNull();
+    expect(body.tool_call_count).toBe(12);
+    expect(body.sub_runs).toBeNull();
     expect(body.started_at).toBeString();
     expect(body.orgId).toBe(ctx.orgId);
     expect(body.spaceId).toBe(ctx.defaultSpaceId);

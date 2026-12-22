@@ -4003,7 +4003,7 @@ export interface paths {
         };
         /**
          * List the integrations a chat session reached
-         * @description Each integration the conversation reached, once, in order of its first call, read from the integration call journal: its own calls (through the credential proxy) and those of the runs it launched (recorded by the platform, or by the run's sidecar for a local integration). A call reached an integration when it was sent to it, whatever its outcome, a catalog listing included. Only calls the journal recorded with their conversation count. Empty when it reached none. The conversation's author only (404 otherwise, as `GET …/sessions/{id}`).
+         * @description Each integration the conversation reached, once, in order of its first call, read from the integration call journal: its own calls (through the credential proxy) and those of the runs it launched and of every run of their trees (recorded by the platform, or by the run's sidecar for a local integration). A call reached an integration when it was sent to it, whatever its outcome, a catalog listing included. Only calls the journal recorded with their conversation count. Empty when it reached none. The conversation's author only (404 otherwise, as `GET …/sessions/{id}`).
          */
         get: operations["listChatSessionIntegrations"];
         put?: never;
@@ -8743,6 +8743,7 @@ export interface components {
             orgId: string;
             spaceId: string;
             scheduleId: string | null;
+            rootRunId: string | null;
             error: string | null;
             modelError: {
                 /** @enum {string} */
@@ -9022,6 +9023,26 @@ export interface components {
             origin_tool_call_id: string | null;
             /** @description The root of the run tree this run belongs to. Set only on a run launched by its parent run (`origin_run_id`) through the native `start_run` tool of `@appstrate/platform`; null on every other run, a tree's root included. Set by the platform, never by the caller. */
             root_run_id: string | null;
+            /** @description The tool calls the run's assistant messages carry, counted as its events are recorded; those of its sub-runs are not included (see `sub_runs`). Null = not recorded: the run was launched before the count existed. Never read `null` as 0. */
+            tool_call_count: number | null;
+            /** @description What the runs below this run in its run tree add up to, at every depth and without the run itself. Null when none is below it. On a tree's root: every run whose `root_run_id` is this run, one whose parent was deleted included; on a run inside a tree: its children and theirs. A run launched through the MCP server (`origin_run_id` set, `root_run_id` null) is counted under no run. */
+            sub_runs: {
+                /** @description Every run below. */
+                total: number;
+                /** @description Those not terminal yet. */
+                active: number;
+                /** @description Those that ended `failed` or `timeout`. */
+                failed: number;
+                /** @description The sum of their costs in USD, without this run's own. Null when none has a cost; a run's cost is written when it ends. */
+                cost: number | null;
+                /**
+                 * @description The worst `cost_pricing_status` among them: `unpriced`, else `partial`, else `priced`. Null when none carries one.
+                 * @enum {string|null}
+                 */
+                cost_pricing_status: "priced" | "partial" | "unpriced" | null;
+                /** @description The sum of their `tool_call_count`. Null as soon as one of them has none recorded. */
+                tool_call_count: number | null;
+            } | null;
             /** @description Connections resolved for this run, projected from the internal snapshot for display — one entry per BOUND connection, so an integration bound to several contributes several entries sharing an `integration_package_id`. Null when the agent declares no integrations. */
             connections_used: {
                 integration_package_id: string;
@@ -9220,6 +9241,26 @@ export interface components {
             origin_tool_call_id?: string | null;
             /** @description The root of the run tree this run belongs to. Set only on a run launched by its parent run (`origin_run_id`) through the native `start_run` tool of `@appstrate/platform`; null on every other run, a tree's root included. Set by the platform, never by the caller. */
             root_run_id?: string | null;
+            /** @description The tool calls the run's assistant messages carry, counted as its events are recorded; those of its sub-runs are not included (see `sub_runs`). Null = not recorded: the run was launched before the count existed. Never read `null` as 0. */
+            tool_call_count?: number | null;
+            /** @description What the runs below this run in its run tree add up to, at every depth and without the run itself. Null when none is below it. On a tree's root: every run whose `root_run_id` is this run, one whose parent was deleted included; on a run inside a tree: its children and theirs. A run launched through the MCP server (`origin_run_id` set, `root_run_id` null) is counted under no run. */
+            sub_runs?: {
+                /** @description Every run below. */
+                total: number;
+                /** @description Those not terminal yet. */
+                active: number;
+                /** @description Those that ended `failed` or `timeout`. */
+                failed: number;
+                /** @description The sum of their costs in USD, without this run's own. Null when none has a cost; a run's cost is written when it ends. */
+                cost: number | null;
+                /**
+                 * @description The worst `cost_pricing_status` among them: `unpriced`, else `partial`, else `priced`. Null when none carries one.
+                 * @enum {string|null}
+                 */
+                cost_pricing_status: "priced" | "partial" | "unpriced" | null;
+                /** @description The sum of their `tool_call_count`. Null as soon as one of them has none recorded. */
+                tool_call_count: number | null;
+            } | null;
             /** @description Connections resolved for this run, projected from the internal snapshot for display — one entry per BOUND connection, so an integration bound to several contributes several entries sharing an `integration_package_id`. Null when the agent declares no integrations. */
             connections_used?: {
                 integration_package_id: string;
@@ -11520,6 +11561,7 @@ export interface operations {
                      *       "origin_chat_session_id": null,
                      *       "origin_tool_call_id": null,
                      *       "root_run_id": null,
+                     *       "tool_call_count": 0,
                      *       "user_name": null,
                      *       "end_user_name": null,
                      *       "api_key_name": null,
@@ -11534,6 +11576,7 @@ export interface operations {
                      *         "input": 0,
                      *         "output": 0
                      *       },
+                     *       "sub_runs": null,
                      *       "warnings": []
                      *     }
                      */
@@ -15691,7 +15734,7 @@ export interface operations {
                 packageId?: string;
                 /** @description Filter to files anchored to this chat session. */
                 chat_session_id?: string;
-                /** @description Filter to the private conversation context: direct attachments plus files produced or consumed by runs launched from the session. */
+                /** @description Filter to the private conversation context: direct attachments plus files produced or consumed by the runs launched from the session and by every run of their trees (`root_run_id`). */
                 context_chat_session_id?: string;
                 /** @description Case-insensitive substring search over document names. Longer than 200 characters is rejected with `400`. */
                 q?: string;
@@ -28122,7 +28165,7 @@ export interface operations {
                 packageId?: string;
                 /** @description Filter to files anchored to this chat session. */
                 chat_session_id?: string;
-                /** @description Filter to the private conversation context: direct attachments plus files produced or consumed by runs launched from the session. */
+                /** @description Filter to the private conversation context: direct attachments plus files produced or consumed by the runs launched from the session and by every run of their trees (`root_run_id`). */
                 context_chat_session_id?: string;
                 /** @description Case-insensitive substring search over document names. Longer than 200 characters is rejected with `400`. */
                 q?: string;
@@ -29876,6 +29919,10 @@ export interface operations {
                 chat_session_id?: string;
                 /** @description Return only the runs this run launched with a tool call: its child runs (`start_run`) and the runs its calls to the MCP server launched. Composes with every other filter; a run the caller does not reach launches none it can read. */
                 origin_run_id?: string;
+                /** @description Keep one level of the run trees: `root` for the runs that belong to no tree but their own (`root_run_id` null: a plain run, a tree's root, a run launched through the MCP server), `sub` for the runs inside a tree. Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
+                level?: "root" | "sub";
+                /** @description Return only the sub-runs of this root, at every depth (the runs whose `root_run_id` is it); the root itself is not returned, and a run inside a tree is the root of none. Composes with every other filter. */
+                root_run_id?: string;
                 /** @description Narrow the list to the runs of team spaces (`team`) or of personal spaces (`personal`) among the spaces the caller reaches. It only narrows, never widens: when no reached space matches, the page is empty (`total: 0`). Omit (or send an empty value) for every reached space. Any value outside the enum is rejected with `400`. */
                 space_kind?: "team" | "personal";
                 /** @description Narrow the runs to those of these spaces, comma-separated on the wire (`spaceId=spc_a,spc_b`). It only narrows, never widens: a space the caller does not reach matches nothing, so when none is reached the page is empty (`total: 0`). Composes with `space_kind`. A value that is not a space id, or more than 100 ids, is rejected with `400`. Omit (or send an empty value) for every reached space. */
@@ -30019,6 +30066,7 @@ export interface operations {
                      *       "origin_chat_session_id": null,
                      *       "origin_tool_call_id": null,
                      *       "root_run_id": null,
+                     *       "tool_call_count": 12,
                      *       "user_name": "Pierre",
                      *       "end_user_name": null,
                      *       "api_key_name": null,
@@ -30032,7 +30080,8 @@ export interface operations {
                      *       "file_counts": {
                      *         "input": 0,
                      *         "output": 0
-                     *       }
+                     *       },
+                     *       "sub_runs": null
                      *     }
                      */
                     "application/json": components["schemas"]["Run"];
@@ -33414,6 +33463,10 @@ export interface operations {
                 chat_session_id?: string;
                 /** @description Return only the runs this run launched with a tool call: its child runs (`start_run`) and the runs its calls to the MCP server launched. Composes with every other filter; a run the caller does not reach launches none it can read. */
                 origin_run_id?: string;
+                /** @description Keep one level of the run trees: `root` for the runs that belong to no tree but their own (`root_run_id` null: a plain run, a tree's root, a run launched through the MCP server), `sub` for the runs inside a tree. Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
+                level?: "root" | "sub";
+                /** @description Return only the sub-runs of this root, at every depth (the runs whose `root_run_id` is it); the root itself is not returned, and a run inside a tree is the root of none. Composes with every other filter. */
+                root_run_id?: string;
                 /** @description Narrow the list to the runs of team spaces (`team`) or of personal spaces (`personal`) among the spaces the caller reaches. It only narrows, never widens: when no reached space matches, the page is empty (`total: 0`). Omit (or send an empty value) for every reached space. Any value outside the enum is rejected with `400`. */
                 space_kind?: "team" | "personal";
                 /** @description Narrow the runs to those of these spaces, comma-separated on the wire (`spaceId=spc_a,spc_b`). It only narrows, never widens: a space the caller does not reach matches nothing, so when none is reached the page is empty (`total: 0`). Composes with `space_kind`. A value that is not a space id, or more than 100 ids, is rejected with `400`. Omit (or send an empty value) for every reached space. */
@@ -33588,6 +33641,7 @@ export interface operations {
                      *       "origin_chat_session_id": null,
                      *       "origin_tool_call_id": null,
                      *       "root_run_id": null,
+                     *       "tool_call_count": 0,
                      *       "user_name": null,
                      *       "end_user_name": null,
                      *       "api_key_name": null,
@@ -33602,6 +33656,7 @@ export interface operations {
                      *         "input": 0,
                      *         "output": 0
                      *       },
+                     *       "sub_runs": null,
                      *       "inline_manifest": {
                      *         "$schema": "https://schemas.afps.dev/v0/agent.schema.json",
                      *         "name": "@inline/summarize-attached-file",
@@ -34055,6 +34110,7 @@ export interface operations {
                      *       "origin_chat_session_id": null,
                      *       "origin_tool_call_id": null,
                      *       "root_run_id": null,
+                     *       "tool_call_count": 12,
                      *       "user_name": "Pierre",
                      *       "end_user_name": null,
                      *       "api_key_name": null,
@@ -34068,7 +34124,8 @@ export interface operations {
                      *       "file_counts": {
                      *         "input": 0,
                      *         "output": 0
-                     *       }
+                     *       },
+                     *       "sub_runs": null
                      *     }
                      */
                     "application/json": components["schemas"]["Run"];
@@ -34170,6 +34227,7 @@ export interface operations {
                      *       "origin_chat_session_id": null,
                      *       "origin_tool_call_id": null,
                      *       "root_run_id": null,
+                     *       "tool_call_count": 12,
                      *       "user_name": "Pierre",
                      *       "end_user_name": null,
                      *       "api_key_name": null,
@@ -34183,7 +34241,8 @@ export interface operations {
                      *       "file_counts": {
                      *         "input": 0,
                      *         "output": 0
-                     *       }
+                     *       },
+                     *       "sub_runs": null
                      *     }
                      */
                     "application/json": components["schemas"]["Run"];

@@ -96,8 +96,11 @@ import type {
   EnrichedRun,
   RunConnectionUsed,
   RunIntegrationUnboundWire,
+  SubRunsSummary,
   ListEnvelope,
 } from "@appstrate/shared-types";
+import { worstPricingStatus } from "../pricing-provenance.ts";
+import { readSubRuns } from "./sub-runs.ts";
 
 export const RUN_HISTORY_FIELDS = ["checkpoint", "result"] as const;
 export type RunHistoryField = (typeof RUN_HISTORY_FIELDS)[number];
@@ -209,6 +212,7 @@ const enrichedRunColumns = {
   originChatSessionId: runs.originChatSessionId,
   originToolCallId: runs.originToolCallId,
   rootRunId: runs.rootRunId,
+  toolCallCount: runs.toolCallCount,
 } as const;
 
 /** Row shape produced by `enrichedRunColumns` — a strict subset of a `runs` row. */
@@ -349,6 +353,7 @@ function runRowToWireDto(row: RunProjection): RunWireDto {
     origin_chat_session_id: row.originChatSessionId,
     origin_tool_call_id: row.originToolCallId,
     root_run_id: row.rootRunId,
+    tool_call_count: row.toolCallCount,
   };
 }
 
@@ -422,7 +427,11 @@ function projectIntegrationsUnbound(
   );
 }
 
-function mapEnrichedRun(r: EnrichedRunRow, canReadAgentInput: boolean): EnrichedRun {
+function mapEnrichedRun(
+  r: EnrichedRunRow,
+  canReadAgentInput: boolean,
+  subRuns: SubRunsSummary | null,
+): EnrichedRun {
   const snapshot = readResolvedConnections(r.run.resolvedConnections);
   return {
     ...runRowToWireDto(r.run),
@@ -449,6 +458,7 @@ function mapEnrichedRun(r: EnrichedRunRow, canReadAgentInput: boolean): Enriched
       input: extractFileIds(r.run.input).length,
       output: Number(r.outputFileCount),
     },
+    sub_runs: subRuns,
   };
 }
 
@@ -929,6 +939,7 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
       endUserId: actor?.type === "end_user" ? actor.id : null,
       orgId: scope.orgId,
       status: "pending",
+      toolCallCount: 0,
       input,
       startedAt: new Date(),
       scheduleId: params.scheduleId,
@@ -1041,6 +1052,7 @@ export async function createFailedRun(
       orgId: scope.orgId,
       spaceId: scope.spaceId,
       status: "failed",
+      toolCallCount: 0,
       input: null,
       error,
       startedAt: now,
@@ -1356,9 +1368,7 @@ export async function computeRunSpend(
   const [row] = await executor
     .select({
       total: sql<string>`COALESCE(SUM(${llmUsage.costUsd}), 0)`,
-      anyUnpriced: sql<boolean | null>`bool_or(${llmUsage.pricingStatus} = 'unpriced')`,
-      anyPartial: sql<boolean | null>`bool_or(${llmUsage.pricingStatus} = 'partial')`,
-      anyStatus: sql<boolean | null>`bool_or(${llmUsage.pricingStatus} IS NOT NULL)`,
+      pricingStatus: worstPricingStatus(llmUsage.pricingStatus),
       inputTokens: sumTokens(llmUsage.inputTokens),
       outputTokens: sumTokens(llmUsage.outputTokens),
       cacheReadTokens: sumTokens(llmUsage.cacheReadTokens),
@@ -1375,13 +1385,7 @@ export async function computeRunSpend(
       cache_creation_input_tokens: Number(row?.cacheWriteTokens ?? 0),
     },
     costUsd: Number(row?.total ?? 0),
-    pricingStatus: !row?.anyStatus
-      ? null
-      : row.anyUnpriced
-        ? "unpriced"
-        : row.anyPartial
-          ? "partial"
-          : "priced",
+    pricingStatus: row?.pricingStatus ?? null,
   };
 }
 
@@ -1947,6 +1951,7 @@ type RunListPage = ListEnvelope<Partial<EnrichedRun>> & { total: number };
  * `runs:read` visibility rule exists to keep out of the query.
  */
 async function listRunsWithFilter(
+  orgId: string,
   /** Where the cursor may be: the runs the caller reaches, so a run it cannot read is no pivot. */
   cursorScope: SQL,
   filter: SQL,
@@ -1988,8 +1993,20 @@ async function listRunsWithFilter(
   const [countRow] = countRows;
 
   const hasMore = rows.length > limit;
-  const data = (hasMore ? rows.slice(0, limit) : rows).map((row) =>
-    projectFields(mapEnrichedRun(row, canReadAgentInput(row.run.spaceId)), fields, ["id"]),
+  const pageRows = hasMore ? rows.slice(0, limit) : rows;
+  const subRuns =
+    !fields || fields.has("sub_runs")
+      ? await readSubRuns(
+          orgId,
+          pageRows.map((row) => row.run),
+        )
+      : null;
+  const data = pageRows.map((row) =>
+    projectFields(
+      mapEnrichedRun(row, canReadAgentInput(row.run.spaceId), subRuns?.get(row.run.id) ?? null),
+      fields,
+      ["id"],
+    ),
   );
   return { ...listResponse(data, { hasMore }), total: countRow?.count ?? 0 };
 }
@@ -2013,6 +2030,7 @@ function listScopedRuns(scope: SpaceScope, target: SQL, options: ScopedRunListOp
     options.visibility,
   )!;
   return listRunsWithFilter(
+    scope.orgId,
     reach,
     and(reach, target, ...runListConditions(options))!,
     { limit: options.limit ?? 20, startingAfter: options.startingAfter },
@@ -2040,7 +2058,7 @@ export function listScheduleRuns(
 
 /**
  * Runs of `orgId` across the spaces of `grants`, paginated, with optional
- * kind / status / date / package / chat-session / launching-run filters. Powers `GET /api/runs` (one
+ * kind / status / date / package / chat-session / launching-run / tree filters. Powers `GET /api/runs` (one
  * grant, the request's space) and `GET /api/orgs/{orgId}/runs` (one per space
  * the caller reaches): a space where the caller reads every run contributes
  * all of them, any other its actor's own (`runReadCondition`), and a row shows
@@ -2061,6 +2079,8 @@ export async function listGlobalRuns(
     endDate,
     chatSessionId,
     originRunId,
+    level,
+    rootRunId,
     packageId,
     search,
     unread = false,
@@ -2078,6 +2098,8 @@ export async function listGlobalRuns(
   if (endDate) conditions.push(lte(runs.startedAt, endDate));
   if (packageId) conditions.push(eq(runs.packageId, packageId));
   if (originRunId) conditions.push(eq(runs.originRunId, originRunId));
+  if (level) conditions.push(level === "root" ? isNull(runs.rootRunId) : isNotNull(runs.rootRunId));
+  if (rootRunId) conditions.push(eq(runs.rootRunId, rootRunId));
   if (spaceKind) {
     // One more AND on top of the reach: it can only narrow. A personal space has an owner.
     const kindOfSpace = db
@@ -2130,6 +2152,7 @@ export async function listGlobalRuns(
     grants.filter((g) => readsAgentContent(g.permissions)).map((g) => g.spaceId),
   );
   return listRunsWithFilter(
+    orgId,
     reach,
     and(...conditions)!,
     { limit, startingAfter },
@@ -2201,6 +2224,7 @@ export async function getRunFull(
     ...mapEnrichedRun(
       row,
       grants.some((g) => g.spaceId === row.run.spaceId && readsAgentContent(g.permissions)),
+      (await readSubRuns(orgId, [row.run])).get(row.run.id) ?? null,
     ),
     inline_manifest: inlineManifest,
     inline_prompt: inlinePrompt,

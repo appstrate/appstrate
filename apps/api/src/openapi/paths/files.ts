@@ -187,7 +187,7 @@ const fileListQueryParameters = [
     required: false,
     schema: { type: "string" },
     description:
-      "Filter to the private conversation context: direct attachments plus files produced or consumed by runs launched from the session.",
+      "Filter to the private conversation context: direct attachments plus files produced or consumed by the runs launched from the session and by every run of their trees (`root_run_id`).",
   },
   {
     name: "q",

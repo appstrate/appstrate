@@ -499,7 +499,7 @@ function createSessionHandlers(deps: ChatPlatformDeps) {
       );
     },
 
-    // GET …/sessions/:id/integrations — the integrations its calls and its runs' calls reached
+    // GET …/sessions/:id/integrations — the integrations its calls and its run trees' calls reached
     integrations: async (c: Context<ChatEnv>) => {
       const session = await getOwnedSession(c.req.param("id")!, sessionScope(c));
       return c.json(listResponse(await listSessionIntegrations(session.id, session.orgId)));

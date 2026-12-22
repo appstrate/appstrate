@@ -296,6 +296,12 @@ describe("run launch origin", () => {
     expect(await entriesOf({ chatSessionId: sessionId })).toEqual([]);
   });
 
+  it("answers a launch with no tool call counted yet and no run below it", async () => {
+    const res = await app.request(inlineRequest(authHeaders(ctx)));
+    expect(res.status).toBe(201);
+    expect(await res.json()).toMatchObject({ tool_call_count: 0, sub_runs: null });
+  });
+
   it("records no origin for a REST launch, whatever headers it sends", async () => {
     const forged = {
       ...authHeaders(ctx),

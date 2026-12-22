@@ -1879,6 +1879,7 @@ export const schemas = {
       "origin_chat_session_id",
       "origin_tool_call_id",
       "root_run_id",
+      "tool_call_count",
       "user_name",
       "end_user_name",
       "api_key_name",
@@ -1891,6 +1892,7 @@ export const schemas = {
       "package_ephemeral",
       "unread",
       "file_counts",
+      "sub_runs",
     ],
     properties: {
       id: { type: "string" },
@@ -2200,6 +2202,44 @@ export const schemas = {
         type: ["string", "null"],
         description:
           "The root of the run tree this run belongs to. Set only on a run launched by its parent run (`origin_run_id`) through the native `start_run` tool of `@appstrate/platform`; null on every other run, a tree's root included. Set by the platform, never by the caller.",
+      },
+      tool_call_count: {
+        type: ["integer", "null"],
+        minimum: 0,
+        description:
+          "The tool calls the run's assistant messages carry, counted as its events are recorded; those of its sub-runs are not included (see `sub_runs`). Null = not recorded: the run was launched before the count existed. Never read `null` as 0.",
+      },
+      sub_runs: {
+        type: ["object", "null"],
+        description:
+          "What the runs below this run in its run tree add up to, at every depth and without the run itself. Null when none is below it. On a tree's root: every run whose `root_run_id` is this run, one whose parent was deleted included; on a run inside a tree: its children and theirs. A run launched through the MCP server (`origin_run_id` set, `root_run_id` null) is counted under no run.",
+        required: ["total", "active", "failed", "cost", "cost_pricing_status", "tool_call_count"],
+        properties: {
+          total: { type: "integer", minimum: 1, description: "Every run below." },
+          active: { type: "integer", minimum: 0, description: "Those not terminal yet." },
+          failed: {
+            type: "integer",
+            minimum: 0,
+            description: "Those that ended `failed` or `timeout`.",
+          },
+          cost: {
+            type: ["number", "null"],
+            description:
+              "The sum of their costs in USD, without this run's own. Null when none has a cost; a run's cost is written when it ends.",
+          },
+          cost_pricing_status: {
+            type: ["string", "null"],
+            enum: ["priced", "partial", "unpriced", null],
+            description:
+              "The worst `cost_pricing_status` among them: `unpriced`, else `partial`, else `priced`. Null when none carries one.",
+          },
+          tool_call_count: {
+            type: ["integer", "null"],
+            minimum: 0,
+            description:
+              "The sum of their `tool_call_count`. Null as soon as one of them has none recorded.",
+          },
+        },
       },
       connections_used: {
         type: ["array", "null"],

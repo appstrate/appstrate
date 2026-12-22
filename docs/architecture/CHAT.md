@@ -12,6 +12,10 @@ A conversation and a run stay two objects. They share the entry format, the driv
 - **Every step follows one rule in the thread**, in the chat and in the Journal. Per-turn token counts stay out of the thread.
 - **The step cap is the chat's alone**: a run is bounded by its deadline and its cost.
 
+## What a conversation reached
+
+Its files (`GET /api/files?context_chat_session_id=`) and its integrations (`listSessionIntegrations`, read from `connection_calls`) cover its own calls and attachments, the runs it launched and every run of their trees, by one condition: `conversationRunIds` (`@appstrate/db/conversation-runs`, see `RUN_TREES.md` "Reading a tree"). A run launched through the MCP server by one of those runs is outside it.
+
 ## What a turn knows before its first tool call
 
 The context block of the system prompt lists the spaces the turn can act in with the acts allowed in each (`src/space-acts.ts`), then what some of those spaces hold (`src/space-details.ts`).

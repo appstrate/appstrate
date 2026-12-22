@@ -866,6 +866,107 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
   });
 });
 
+describe("POST /api/runs/:id/events — tool call count", () => {
+  const AGENT = "@test/ingest-agent";
+  let ctx: TestContext;
+
+  beforeEach(async () => {
+    await truncateAll();
+    ctx = await createTestContext({ email: "ingest@test.dev", orgSlug: "ingest-org" });
+    await seedPackage({ orgId: ctx.orgId, id: AGENT, type: "agent" });
+  });
+
+  /** A run as its launch leaves it: nothing called yet. */
+  async function launchedRun(toolCallCount: number | null = 0): Promise<string> {
+    const runId = await seedRunWithSink(ctx, AGENT);
+    await db.update(runs).set({ toolCallCount }).where(eq(runs.id, runId));
+    return runId;
+  }
+
+  const call = (id: string, name = "read") => ({ type: "tool_call", id, name, arguments: {} });
+  const assistant = (...parts: unknown[]) => ({ kind: "message", role: "assistant", parts });
+  const entryEnvelope = (runId: string, sequence: number, entry: unknown) =>
+    buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, { entry }, sequence);
+
+  async function post(runId: string, envelope: Record<string, unknown>): Promise<string> {
+    const res = await postEvent(runId, envelope);
+    expect(res.status).toBe(200);
+    return ((await res.json()) as { outcome: string }).outcome;
+  }
+
+  /** The count a reader of the run sees. */
+  async function countOf(runId: string): Promise<unknown> {
+    const res = await app.request(`/api/runs/${runId}`, { headers: authHeaders(ctx) });
+    expect(res.status).toBe(200);
+    return ((await res.json()) as { tool_call_count: unknown }).tool_call_count;
+  }
+
+  it("adds every call of an assistant message, and nothing for any other entry", async () => {
+    const runId = await launchedRun();
+    const entries = [
+      { kind: "message", role: "user", parts: [{ type: "text", content: "Do the task" }] },
+      assistant({ type: "text", content: "On it" }, call("c1"), call("c2", "bash")),
+      {
+        kind: "message",
+        role: "tool",
+        parts: [{ type: "tool_call_response", id: "c1", response: "ok", is_error: false }],
+      },
+      transcriptStep("log", "info", { message: "halfway" }),
+      assistant(call("c3")),
+      assistant({ type: "text", content: "Done" }),
+    ];
+    const seen: unknown[] = [];
+    for (const [index, entry] of entries.entries()) {
+      await post(runId, entryEnvelope(runId, index + 1, entry));
+      seen.push(await countOf(runId));
+    }
+    expect(seen).toEqual([0, 2, 2, 2, 3, 3]);
+  });
+
+  it("counts a buffered message once it is drained", async () => {
+    const runId = await launchedRun();
+    expect(await post(runId, entryEnvelope(runId, 2, assistant(call("c2"))))).toBe("buffered");
+    expect(await countOf(runId)).toBe(0);
+    await post(runId, entryEnvelope(runId, 1, assistant(call("c1"))));
+    expect(await countOf(runId)).toBe(2);
+  });
+
+  it("counts a replayed message once, under its own id or another", async () => {
+    const runId = await launchedRun();
+    const envelope = entryEnvelope(runId, 1, assistant(call("c1"), call("c2")));
+    const body = JSON.stringify(envelope);
+    const headers = signedHeaders(RUN_SECRET, body);
+    for (let i = 0; i < 2; i++) {
+      await app.request(`/api/runs/${runId}/events`, { method: "POST", headers, body });
+    }
+    await post(runId, envelope);
+    expect(await countOf(runId)).toBe(2);
+  });
+
+  it("counts nothing of a rejected entry", async () => {
+    const runId = await launchedRun();
+    await post(runId, entryEnvelope(runId, 1, assistant(call("c1"), { type: "image" })));
+    expect(await countOf(runId)).toBe(0);
+  });
+
+  it("counts nothing of an entry the database refuses", async () => {
+    const runId = await launchedRun();
+    await failTranscriptInsert("poison", "22P05");
+    try {
+      await post(runId, entryEnvelope(runId, 1, assistant(call("c1", "poison"))));
+    } finally {
+      await clearTranscriptFault();
+    }
+    expect(await countOf(runId)).toBe(0);
+  });
+
+  it("stays not recorded on a run launched before the count existed", async () => {
+    const runId = await launchedRun(null);
+    await post(runId, entryEnvelope(runId, 1, assistant(call("c1"))));
+    expect(await countOf(runId)).toBeNull();
+  });
+});
+
 describe("POST /api/runs/:id/events/finalize — complete result persistence", () => {
   let ctx: TestContext;
 

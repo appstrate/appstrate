@@ -1,0 +1,352 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * One tree of three levels, read as a caller reads it (#2774): the `level` and `root_run_id`
+ * filters, the `sub_runs` figures of a row, and the files of the conversation that launched it.
+ *
+ *     root (launched by the conversation)
+ *     ├─ middle
+ *     │  ├─ failed
+ *     │  └─ timedOut
+ *     ├─ active
+ *     ├─ unpriced
+ *     ├─ (a run deleted since)
+ *     │  └─ adopted   — hangs from the root
+ *     └╌ viaMcp       — launched through the MCP server: a root of its own
+ */
+
+import { describe, it, expect, beforeEach } from "bun:test";
+import { eq } from "drizzle-orm";
+import { prefixedId } from "@appstrate/db/ids";
+import { chatSessions, fileLinks, files, runs } from "@appstrate/db/schema";
+import { getTestApp } from "../../helpers/app.ts";
+import { db, truncateAll } from "../../helpers/db.ts";
+import {
+  authHeaders,
+  createTestContext,
+  memberContext,
+  type TestContext,
+} from "../../helpers/auth.ts";
+import { seedAgent, seedRun, seedSchedule } from "../../helpers/seed.ts";
+
+const app = getTestApp();
+
+type Row = Record<string, unknown> & { id: string };
+interface Page {
+  data: Row[];
+  total: number;
+  hasMore: boolean;
+}
+
+describe("run tree reads", () => {
+  let owner: TestContext;
+  /** Launched the tree; holds `runs:read`, not `runs:read-all`. */
+  let launcher: TestContext;
+  let sessionId: string;
+  let agentId: string;
+  let ids: Record<
+    | "root"
+    | "middle"
+    | "failed"
+    | "timedOut"
+    | "active"
+    | "unpriced"
+    | "adopted"
+    | "viaMcp"
+    | "alone",
+    string
+  >;
+
+  beforeEach(async () => {
+    await truncateAll();
+    owner = await createTestContext({ orgSlug: "runtree" });
+    launcher = await memberContext(owner, "member", "operator");
+    agentId = (await seedAgent({ id: "@runtree/agent", orgId: owner.orgId })).id;
+    sessionId = `chs_${crypto.randomUUID()}`;
+    await db
+      .insert(chatSessions)
+      .values({ id: sessionId, orgId: owner.orgId, userId: launcher.user.id });
+
+    let minute = 0;
+    const seed = async (row: Partial<typeof runs.$inferInsert>) =>
+      (
+        await seedRun({
+          packageId: agentId,
+          orgId: owner.orgId,
+          spaceId: owner.defaultSpaceId,
+          userId: launcher.user.id,
+          status: "success",
+          startedAt: new Date(Date.UTC(2026, 11, 1, 10, minute++)),
+          ...row,
+        })
+      ).id;
+    const root = await seed({
+      originChatSessionId: sessionId,
+      cost: 8,
+      costPricingStatus: "priced",
+      toolCallCount: 6,
+    });
+    const under = (parent: string, row: Partial<typeof runs.$inferInsert>) =>
+      seed({ originRunId: parent, rootRunId: root, ...row });
+    const middle = await under(root, { cost: 0.5, costPricingStatus: "priced", toolCallCount: 3 });
+    const failed = await under(middle, {
+      status: "failed",
+      cost: 0.25,
+      costPricingStatus: "priced",
+      toolCallCount: 1,
+    });
+    const timedOut = await under(middle, { status: "timeout", toolCallCount: 0 });
+    const active = await under(root, { status: "running", toolCallCount: 4 });
+    const unpriced = await under(root, { costPricingStatus: "unpriced", toolCallCount: 5 });
+    const deleted = await under(root, { cost: 16, toolCallCount: 100 });
+    const adopted = await under(deleted, {
+      cost: 0.125,
+      costPricingStatus: "partial",
+      toolCallCount: 2,
+    });
+    const viaMcp = await seed({
+      originRunId: root,
+      status: "failed",
+      cost: 32,
+      costPricingStatus: "unpriced",
+      toolCallCount: 50,
+    });
+    const alone = await seed({});
+    await db.delete(runs).where(eq(runs.id, deleted));
+    ids = { root, middle, failed, timedOut, active, unpriced, adopted, viaMcp, alone };
+  });
+
+  const namesOf = (rows: readonly { id: string }[]) =>
+    rows.map((row) => Object.entries(ids).find(([, id]) => id === row.id)?.[0]).sort();
+
+  async function list(ctx: TestContext, path: string): Promise<Page> {
+    const res = await app.request(path, { headers: authHeaders(ctx) });
+    expect(res.status).toBe(200);
+    return (await res.json()) as Page;
+  }
+
+  /** The same query on the two lists that take the filters. */
+  const bothLists = (query: string) => [
+    `/api/runs${query}`,
+    `/api/orgs/${owner.orgId}/runs${query}`,
+  ];
+
+  const ROOTS = ["alone", "root", "viaMcp"];
+  const MEMBERS = ["active", "adopted", "failed", "middle", "timedOut", "unpriced"];
+
+  /** What the seeded tree adds up to, below its root and below its middle run. */
+  const BELOW_ROOT = {
+    total: 6,
+    active: 1,
+    failed: 2,
+    cost: 0.875,
+    cost_pricing_status: "unpriced",
+    tool_call_count: 15,
+  };
+  const BELOW_MIDDLE = {
+    total: 2,
+    active: 0,
+    failed: 2,
+    cost: 0.25,
+    cost_pricing_status: "priced",
+    tool_call_count: 1,
+  };
+
+  describe("level", () => {
+    it("keeps the roots, an MCP-launched run among them, or the sub-runs", async () => {
+      for (const path of bothLists("?level=root")) {
+        const page = await list(owner, path);
+        expect(namesOf(page.data)).toEqual(ROOTS);
+        expect(page.total).toBe(3);
+      }
+      for (const path of bothLists("?level=sub")) {
+        const page = await list(owner, path);
+        expect(namesOf(page.data)).toEqual(MEMBERS);
+        expect(page.total).toBe(6);
+      }
+    });
+
+    it("combines with the other filters", async () => {
+      const page = await list(owner, "/api/runs?level=sub&status=failed,timeout");
+      expect(namesOf(page.data)).toEqual(["failed", "timedOut"]);
+    });
+
+    it("lists every run when absent or empty", async () => {
+      for (const path of [...bothLists(""), ...bothLists("?level=")]) {
+        const page = await list(owner, path);
+        expect(namesOf(page.data)).toEqual([...ROOTS, ...MEMBERS].sort());
+        expect(page.total).toBe(9);
+      }
+    });
+
+    it("refuses an unknown value", async () => {
+      for (const path of bothLists("?level=child")) {
+        const res = await app.request(path, { headers: authHeaders(owner) });
+        expect(res.status).toBe(400);
+        expect(await res.json()).toMatchObject({ param: "level" });
+      }
+    });
+
+    it("makes a root of a sub-run whose root was deleted", async () => {
+      await db.delete(runs).where(eq(runs.id, ids.root));
+      const page = await list(owner, "/api/runs?level=root");
+      expect(namesOf(page.data)).toEqual([...ROOTS, ...MEMBERS].filter((n) => n !== "root").sort());
+    });
+  });
+
+  describe("root_run_id", () => {
+    it("lists the sub-runs of a root at every depth, and nothing of a middle run", async () => {
+      for (const path of bothLists(`?root_run_id=${ids.root}`)) {
+        const page = await list(owner, path);
+        expect(namesOf(page.data)).toEqual(MEMBERS);
+        expect(page.total).toBe(6);
+      }
+      for (const id of [ids.middle, ids.viaMcp, "run_unknown"]) {
+        expect((await list(owner, `/api/runs?root_run_id=${id}`)).total).toBe(0);
+      }
+    });
+
+    it("pages through them", async () => {
+      const seen: Row[] = [];
+      let cursor = "";
+      for (const size of [4, 2]) {
+        const page = await list(owner, `/api/runs?root_run_id=${ids.root}&limit=4${cursor}`);
+        expect(page.data).toHaveLength(size);
+        expect(page.total).toBe(6);
+        expect(page.hasMore).toBe(size === 4);
+        seen.push(...page.data);
+        cursor = `&startingAfter=${page.data.at(-1)!.id}`;
+      }
+      expect(namesOf(seen)).toEqual(MEMBERS);
+    });
+  });
+
+  describe("visibility", () => {
+    it("shows the tree to the member who launched it, and nothing of it to another member", async () => {
+      const other = await memberContext(owner, "member", "operator");
+      for (const query of ["?level=root", "?level=sub", `?root_run_id=${ids.root}`]) {
+        for (const path of bothLists(query)) {
+          expect((await list(launcher, path)).total).toBe(query === "?level=root" ? 3 : 6);
+          expect(await list(other, path)).toMatchObject({ data: [], total: 0 });
+        }
+      }
+      const res = await app.request(`/api/runs/${ids.root}`, { headers: authHeaders(other) });
+      expect(res.status).toBe(404);
+    });
+  });
+
+  describe("sub_runs", () => {
+    const below = (page: Page, id: string) => page.data.find((row) => row.id === id)?.sub_runs;
+
+    it("adds up the runs below a root and below a middle run, on every list", async () => {
+      const schedule = await seedSchedule({
+        packageId: agentId,
+        orgId: owner.orgId,
+        spaceId: owner.defaultSpaceId,
+        userId: launcher.user.id,
+      });
+      const paths = [...bothLists(""), "/api/agents/@runtree/agent/runs"];
+      for (const path of paths) {
+        const page = await list(launcher, path);
+        expect(below(page, ids.root)).toEqual(BELOW_ROOT);
+        expect(below(page, ids.middle)).toEqual(BELOW_MIDDLE);
+        for (const id of [ids.failed, ids.adopted, ids.viaMcp, ids.alone]) {
+          expect(below(page, id)).toBeNull();
+        }
+      }
+      await db.update(runs).set({ scheduleId: schedule.id }).where(eq(runs.id, ids.root));
+      const history = await list(launcher, `/api/schedules/${schedule.id}/runs`);
+      expect(history.data.map((row) => row.sub_runs)).toEqual([BELOW_ROOT]);
+    });
+
+    it("counts runs the page leaves out", async () => {
+      const page = await list(owner, `/api/runs?level=root&status=success`);
+      expect(below(page, ids.root)).toEqual(BELOW_ROOT);
+    });
+
+    it("is on both detail reads", async () => {
+      for (const prefix of ["/api/runs", `/api/orgs/${owner.orgId}/runs`]) {
+        for (const [id, expected] of [
+          [ids.root, BELOW_ROOT],
+          [ids.middle, BELOW_MIDDLE],
+          [ids.alone, null],
+        ] as const) {
+          const res = await app.request(`${prefix}/${id}`, { headers: authHeaders(launcher) });
+          expect(res.status).toBe(200);
+          expect(((await res.json()) as Row).sub_runs).toEqual(expected);
+        }
+      }
+    });
+
+    it("says what is not known: no cost, no price, a tool call count missing", async () => {
+      await db
+        .update(runs)
+        .set({ cost: null, costPricingStatus: null, toolCallCount: null })
+        .where(eq(runs.id, ids.failed));
+      const page = await list(owner, "/api/runs");
+      expect(below(page, ids.middle)).toEqual({
+        ...BELOW_MIDDLE,
+        cost: null,
+        cost_pricing_status: null,
+        tool_call_count: null,
+      });
+      expect(below(page, ids.root)).toEqual({ ...BELOW_ROOT, cost: 0.625, tool_call_count: null });
+    });
+
+    it("follows `fields`", async () => {
+      const selected = await list(owner, "/api/runs?level=root&fields=sub_runs,tool_call_count");
+      expect(selected.data.find((row) => row.id === ids.root)).toEqual({
+        id: ids.root,
+        sub_runs: BELOW_ROOT,
+        tool_call_count: 6,
+      });
+      const [row] = (await list(owner, "/api/runs?level=root&fields=status")).data;
+      expect(Object.keys(row!).sort()).toEqual(["id", "status"]);
+    });
+  });
+
+  describe("files of the conversation", () => {
+    const conversationFiles = async (ctx: TestContext) => {
+      const page = await list(ctx, `/api/files?context_chat_session_id=${sessionId}`);
+      return page.data.map((file) => file.name).sort();
+    };
+    async function publish(runId: string, name: string): Promise<string> {
+      const id = prefixedId("file");
+      await db.insert(files).values({
+        id,
+        orgId: owner.orgId,
+        spaceId: owner.defaultSpaceId,
+        userId: launcher.user.id,
+        runId,
+        purpose: "agent_output",
+        storageKey: `files/${id}`,
+        name,
+        mime: "text/plain",
+        size: 1,
+        sha256: "0".repeat(64),
+      });
+      return id;
+    }
+
+    it("are those of the whole tree it launched, MCP-launched runs aside", async () => {
+      await publish(ids.root, "root.txt");
+      await publish(ids.failed, "third-level.txt");
+      await publish(ids.adopted, "adopted.txt");
+      await publish(ids.viaMcp, "mcp.txt");
+      const consumed = await publish(ids.alone, "consumed.txt");
+      await publish(ids.alone, "elsewhere.txt");
+      await db
+        .insert(fileLinks)
+        .values({ fileId: consumed, consumerRunId: ids.timedOut, orgId: owner.orgId });
+
+      expect(await conversationFiles(launcher)).toEqual([
+        "adopted.txt",
+        "consumed.txt",
+        "root.txt",
+        "third-level.txt",
+      ]);
+      // The conversation is its author's: `runs:read-all` does not open it.
+      expect(await conversationFiles(owner)).toEqual([]);
+    });
+  });
+});

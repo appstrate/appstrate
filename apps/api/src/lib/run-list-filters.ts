@@ -69,6 +69,7 @@ const RUN_LIST_FIELD_FLAGS = {
   origin_chat_session_id: true,
   origin_tool_call_id: true,
   root_run_id: true,
+  tool_call_count: true,
   user_name: true,
   end_user_name: true,
   api_key_name: true,
@@ -80,6 +81,7 @@ const RUN_LIST_FIELD_FLAGS = {
   integrations_unbound: true,
   unread: true,
   file_counts: true,
+  sub_runs: true,
   package_ephemeral: true,
 } satisfies Record<
   Exclude<keyof EnrichedRun, "inline_manifest" | "inline_prompt" | "final_message">,
@@ -152,6 +154,10 @@ type GlobalRunKind = (typeof GLOBAL_RUN_KINDS)[number];
 const SPACE_KINDS = ["team", "personal"] as const;
 type SpaceKind = (typeof SPACE_KINDS)[number];
 
+/** `?level=`: the runs with no `root_run_id`, or the members of a run tree. */
+const RUN_LEVELS = ["root", "sub"] as const;
+type RunLevel = (typeof RUN_LEVELS)[number];
+
 /** The filters `GET /api/runs` and `GET /api/orgs/{orgId}/runs` share. */
 export interface GlobalRunListFilters {
   limit?: number;
@@ -170,6 +176,10 @@ export interface GlobalRunListFilters {
   chatSessionId?: string;
   /** Only the runs this run launched with a tool call (`origin_run_id`). */
   originRunId?: string;
+  /** Only the runs of one level of the run trees; absent = every run. */
+  level?: RunLevel;
+  /** Only the sub-runs of this root, at every depth; a middle run is the root of none. */
+  rootRunId?: string;
   /** Only the runs of this package; one the grants do not reach yields no row. */
   packageId?: string;
   /**
@@ -200,6 +210,8 @@ const runListQuerySchema = z
     end_date: instant.optional(),
     chat_session_id: z.string().optional(),
     origin_run_id: z.string().optional(),
+    level: closedSet(RUN_LEVELS),
+    root_run_id: z.string().optional(),
     space_kind: closedSet(SPACE_KINDS),
     // Checked by `parseSpaceIdFilter`.
     spaceId: z.string().optional(),
@@ -237,6 +249,8 @@ export function parseGlobalRunListQuery(
     endDate: query.end_date ? new Date(query.end_date) : undefined,
     chatSessionId: query.chat_session_id || undefined,
     originRunId: query.origin_run_id || undefined,
+    level: query.level,
+    rootRunId: query.root_run_id || undefined,
     packageId: query.packageId,
     spaceKind: query.space_kind,
     spaceIds: parseSpaceIdFilter(query.spaceId),

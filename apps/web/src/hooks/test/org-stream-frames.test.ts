@@ -26,6 +26,7 @@ function frame(overrides: Partial<RunUpdateEvent>): string {
     orgId: ORG,
     spaceId: "spc_b",
     scheduleId: null,
+    rootRunId: null,
     error: null,
     modelError: null,
     startedAt: null,

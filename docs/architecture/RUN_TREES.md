@@ -22,6 +22,30 @@ A run whose loop the platform hosts launches child runs with the `start_run` too
   which every `createRun` takes first and holds to commit, makes the count and the insert one step
   across instances; the partial index `idx_runs_root_run_status` serves the count.
 
+## Reading a tree
+
+- **Level.** A run with no `root_run_id` is a root (a plain run, a tree's root, an MCP-launched run),
+  every other run a sub-run. `level=root|sub` and `root_run_id=<root>` filter `GET /api/runs` and
+  `GET /api/orgs/{orgId}/runs` on that (`lib/run-list-filters.ts`, `listGlobalRuns`), over what the
+  caller reaches. A tree has one actor and one space, so a reader of a run reads all of its tree.
+- **`sub_runs`.** Every run row carries what the runs below it add up to, at every depth and without
+  itself: `total`, `active`, `failed`, `cost`, `cost_pricing_status`, `tool_call_count`; `null` when
+  none is below. Below a root are the members naming it, so a run whose parent was deleted
+  (`origin_run_id` nulled) hangs from its root; below a member, those its parent edges lead to. One
+  query per page (`readSubRuns`, `services/state/sub-runs.ts`) reads the trees of its rows through
+  `idx_runs_root_run_status`, and none when `?fields=` leaves `sub_runs` out.
+- **`tool_call_count`.** The run's own `tool_call` parts. `createRun` writes 0 and
+  `persistEventAndAdvance` adds those of each assistant message in the write that claims its
+  sequence, so a replay counts once and a rejected entry nothing. NULL is a run created before the
+  column: it stays NULL, and makes the sum above it `null`.
+- **The frame.** `run_update` carries `rootRunId`, so a list knows which root a sub-run's change
+  concerns. Deleting a root nulls its members' `root_run_id`: they become roots, and each sends its
+  frame.
+- **A conversation's runs** are the ones it launched and their whole trees
+  (`conversationRunIds`, `@appstrate/db/conversation-runs`): the files and integrations a
+  conversation shows are read over them. The `chat_session_id` filter of the run lists keeps the
+  runs it launched only.
+
 ## Launch
 
 `services/run-tree-launch.ts` launches through the services the REST doors call, never through

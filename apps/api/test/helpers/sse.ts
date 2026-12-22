@@ -40,6 +40,7 @@ const NOTIFY_DEFAULTS: Record<string, Record<string, unknown>> = {
     org_id: "org-default",
     space_id: "spc-default",
     schedule_id: null,
+    root_run_id: null,
     error: null,
     model_error: null,
     started_at: null,

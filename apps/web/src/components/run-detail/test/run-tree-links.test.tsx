@@ -181,6 +181,7 @@ describe("RunChildrenCard", () => {
       orgId: "org_1",
       spaceId: "spc_a",
       scheduleId: null,
+      rootRunId: null,
       error: null,
       modelError: null,
       startedAt: null,

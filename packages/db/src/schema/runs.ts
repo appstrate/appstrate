@@ -190,6 +190,10 @@ export const runs = pgTable(
     // the run carries a status — including every run finalized before this
     // column existed.
     costPricingStatus: text("cost_pricing_status").$type<PricingStatus>(),
+    // The tool calls the run's assistant messages carry, 0 at creation, added to in the write that
+    // claims each event (`persistEventAndAdvance`). NULL = not recorded (a run created before the
+    // column existed), and stays NULL.
+    toolCallCount: integer("tool_call_count"),
     runNumber: integer("run_number"),
     // Per-run integration connection overrides — the caller's explicit
     // choice at run kickoff (e.g. "for this run, use my Gmail-Boulot AND my

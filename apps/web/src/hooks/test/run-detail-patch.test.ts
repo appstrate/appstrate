@@ -30,6 +30,7 @@ const FRAME: RunUpdateEvent = {
   orgId: ORG,
   spaceId: SPACE,
   scheduleId: null,
+  rootRunId: null,
   error: null,
   modelError: null,
   startedAt: "2026-09-07T10:00:00.000Z",
