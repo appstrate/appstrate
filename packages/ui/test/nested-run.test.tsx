@@ -208,45 +208,52 @@ describe("runCallOf", () => {
     const known = { duration: 72_000, toolCalls: 14, subRuns: { total: 3, failed: 0 } };
 
     it("settled: its outcome, how long it took, its tools, its sub-agents", () => {
-      expect(runSummary(TEXT, { ...base, status: "success", facts: facts(known) })).toBe(
-        "transcript.run.ended · 1 min 12 sec · transcript.run.tools:14 · transcript.run.subAgents:3",
-      );
+      expect(runSummary(TEXT, { ...base, status: "success", facts: facts(known) })).toEqual([
+        "transcript.run.ended",
+        "1 min 12 sec",
+        "transcript.run.tools:14",
+        "transcript.run.subAgents:3",
+      ]);
       expect(
         runSummary(TEXT, { ...base, status: "failed", facts: facts({ duration: 2600 }) }),
-      ).toBe("common:status.failed · 2.6 sec");
+      ).toEqual(["common:status.failed", "2.6 sec"]);
     });
 
     it("leaves out what is zero or was not recorded", () => {
-      expect(runSummary(TEXT, { ...base, status: "success", facts: facts() })).toBe(
+      expect(runSummary(TEXT, { ...base, status: "success", facts: facts() })).toEqual([
         "transcript.run.ended",
-      );
+      ]);
       const zero = facts({ duration: 0, toolCalls: 0, subRuns: { total: 0, failed: 0 } });
-      expect(runSummary(TEXT, { ...base, status: "success", facts: zero })).toBe(
+      expect(runSummary(TEXT, { ...base, status: "success", facts: zero })).toEqual([
         "transcript.run.ended",
-      );
-      expect(runSummary(TEXT, { ...base, status: "cancelled" })).toBe("common:status.cancelled");
+      ]);
+      expect(runSummary(TEXT, { ...base, status: "cancelled" })).toEqual([
+        "common:status.cancelled",
+      ]);
     });
 
     it("in flight: its sub-agents, its tools only as its open transcript counts them", () => {
       const live = facts({ ...known, status: "running" });
-      expect(runSummary(TEXT, { ...base, status: "running", running: true, facts: live })).toBe(
-        "common:status.running · transcript.run.subAgents:3",
-      );
+      expect(runSummary(TEXT, { ...base, status: "running", running: true, facts: live })).toEqual([
+        "common:status.running",
+        "transcript.run.subAgents:3",
+      ]);
       expect(
         runSummary(TEXT, { ...base, status: "running", running: true, facts: live, heldTools: 5 }),
-      ).toBe("common:status.running · transcript.run.tools:5 · transcript.run.subAgents:3");
+      ).toEqual(["common:status.running", "transcript.run.tools:5", "transcript.run.subAgents:3"]);
     });
 
     it("says no more than is known: starting, waiting, over with no outcome told", () => {
-      expect(runSummary(TEXT, { ...base, launching: true })).toBe("run.starting");
-      expect(runSummary(TEXT, { ...base, status: "pending", running: true, waiting: true })).toBe(
-        "common:status.pending",
-      );
+      expect(runSummary(TEXT, { ...base, launching: true })).toEqual(["run.starting"]);
+      expect(
+        runSummary(TEXT, { ...base, status: "pending", running: true, waiting: true }),
+      ).toEqual(["common:status.pending"]);
       // A stored `pending` that nothing says goes on is not « en cours ».
-      expect(runSummary(TEXT, { ...base, status: "pending" })).toBe("");
-      expect(runSummary(TEXT, { ...base, status: "pending", ended: true, heldTools: 2 })).toBe(
-        "transcript.run.ended · transcript.run.tools:2",
-      );
+      expect(runSummary(TEXT, { ...base, status: "pending" })).toEqual([]);
+      expect(runSummary(TEXT, { ...base, status: "pending", ended: true, heldTools: 2 })).toEqual([
+        "transcript.run.ended",
+        "transcript.run.tools:2",
+      ]);
     });
   });
 });
@@ -538,6 +545,42 @@ describe("NestedRunBlock", () => {
     );
     const clean = facts({ subRuns: { total: 3, failed: 0 } });
     expect(render(block(launched("success"), false, { known: clean }))).not.toContain("failures");
+  });
+
+  it("on a short line, puts what it says under its name: each figure whole, its controls beside both", () => {
+    const known = facts({
+      status: "failed",
+      name: "Recherche web",
+      toolCalls: 6,
+      duration: 72_000,
+      subRuns: { total: 3, failed: 1 },
+    });
+    const html = render(block(launched("failed"), false, { known }));
+    // The line measures itself, not the viewport.
+    expect(html).toMatch(
+      /^<div[^>]*data-run-id="run_1"[^>]*><div[^>]*><div class="@container\/run">/,
+    );
+    const button = /<button[^>]*>(.*?)<\/button>/s.exec(html)![1]!;
+    // One column of two rows, the name's then the figures', then the chevron.
+    expect(button).toMatch(
+      /^<span class="[^"]*@max-xl\/run:flex-col[^"]*"><span[^>]*>Recherche web<\/span><span/,
+    );
+    expect(button).toMatch(/<\/span><span[^>]*><svg[^>]*chevron-right[^>]*>.*<\/svg><\/span>$/s);
+    for (const figure of ["common:status.failed ·", "1 min 12 sec ·", "transcript.run.tools:6 ·"]) {
+      expect(button).toContain(`<span class="whitespace-nowrap">${figure}</span> `);
+    }
+    expect(button).toContain('<span class="whitespace-nowrap">transcript.run.subAgents:3</span>');
+    // The link and the cross stay on the first row, a line's height each.
+    const after = html.slice(html.indexOf("</button>"));
+    expect(after).toMatch(/^<\/button><span class="[^"]*h-10[^"]*"><a .*<\/a><span role="img"/s);
+  });
+
+  it("says a refusal as one sentence, which may break anywhere", () => {
+    const html = render(
+      block(call("start_run", AGENT, { response: "409", is_error: true }, "error")),
+    );
+    expect(html).toContain("run.launchFailed");
+    expect(html).not.toContain("whitespace-nowrap");
   });
 
   it("shows a call with no response yet as a run starting, with nothing to open", () => {

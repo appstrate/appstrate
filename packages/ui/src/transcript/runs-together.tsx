@@ -9,9 +9,11 @@
 
 import * as React from "react";
 import { GitBranchIcon } from "lucide-react";
-import { ActivityLine, FailedGlyph } from "./activity-line.tsx";
+import { cn } from "../cn.ts";
+import { FailedGlyph } from "./activity-line.tsx";
 import { NestedRunHostContext } from "./nested-run-host.ts";
 import { runsProgress } from "./run-call.ts";
+import { RUN_HEAD_STACK_CLASS, RunHead } from "./run-head.tsx";
 import type { RunsBlock } from "./transcript-rows.ts";
 import { useTranscriptText } from "./transcript-text.ts";
 
@@ -47,19 +49,27 @@ function RunsHeader({ block, titleId }: { block: RunsBlock; titleId: string }) {
   const total = block.items.length;
   const { finished, failed } = runsProgress(block.items, host?.runs);
   return (
-    <ActivityLine lead={<GitBranchIcon aria-hidden />}>
-      <span id={titleId} className="text-foreground min-w-0 truncate font-medium">
-        {t("transcript.runs.together", { count: total })}
-      </span>
-      <span className="ml-auto shrink-0 text-xs">
-        {t("transcript.runs.finished", { count: finished, total })}
-      </span>
-      {failed > 0 ? (
-        <span className="text-destructive inline-flex shrink-0 items-center gap-1 text-xs">
-          <FailedGlyph />
-          {t("transcript.run.failures", { count: failed })}
+    <RunHead lead={<GitBranchIcon aria-hidden />}>
+      {/* The title grows: the counts end the line, and start under it once they do not fit. */}
+      <span
+        className={cn(
+          "flex min-w-0 grow items-center gap-x-2 @max-xl/run:flex-wrap",
+          RUN_HEAD_STACK_CLASS,
+        )}
+      >
+        <span id={titleId} className="text-foreground min-w-0 grow truncate font-medium">
+          {t("transcript.runs.together", { count: total })}
         </span>
-      ) : null}
-    </ActivityLine>
+        <span className="flex shrink-0 items-center gap-2 text-xs">
+          <span>{t("transcript.runs.finished", { count: finished, total })}</span>
+          {failed > 0 ? (
+            <span className="text-destructive inline-flex items-center gap-1">
+              <FailedGlyph />
+              {t("transcript.run.failures", { count: failed })}
+            </span>
+          ) : null}
+        </span>
+      </span>
+    </RunHead>
   );
 }

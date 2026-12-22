@@ -21,8 +21,9 @@ import { cn } from "../cn.ts";
 export const ACTIVITY_BLOCK_CLASS = "isolate my-1";
 
 /** A thumb's height on touch, a compact row under a mouse. */
-const LINE_CLASS =
-  "text-muted-foreground desktop-pointer:h-8 flex h-10 min-w-0 items-center gap-2 text-sm";
+export const ACTIVITY_LINE_HEIGHT_CLASS = "desktop-pointer:h-8 h-10";
+
+const LINE_CLASS = `text-muted-foreground ${ACTIVITY_LINE_HEIGHT_CLASS} flex min-w-0 items-center gap-2 text-sm`;
 
 /**
  * A fixed slot: the spark, a glyph or an icon swap in it without moving the label. A bare icon is

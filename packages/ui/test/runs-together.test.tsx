@@ -189,6 +189,16 @@ describe("their header", () => {
     expect(html).toContain("run.launchFailed");
   });
 
+  it("measures its own line, its counts together after the title so they go under it as one", () => {
+    const html = renderToStaticMarkup(
+      tree(fold(three), { on: host({ run_a: "failed", run_b: "running", run_c: "success" }) }),
+    );
+    expect(html).toMatch(/role="group"[^>]*><div class="@container\/run">/);
+    expect(html).toMatch(
+      /@max-xl\/run:flex-wrap[^>]*><span id=[^>]*>transcript\.runs\.together:3<\/span><span[^>]*><span>transcript\.runs\.finished:2\/3<\/span><span[^>]*><span aria-hidden/,
+    );
+  });
+
   it("is absent of a lone run", () => {
     const html = renderToStaticMarkup(
       tree(fold(three.slice(1, 2).concat(launching("1", [run("a")])))),

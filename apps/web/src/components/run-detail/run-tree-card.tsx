@@ -134,7 +134,7 @@ function TimelineBar({ run }: { run: TreeRun }) {
 
 /**
  * A run's agent, then its number and its status, unless it succeeded: a screen reader is told so.
- * What follows the name wraps under it before the name is cut.
+ * What follows the name wraps under it, then the name takes a second line, before it is cut.
  */
 function RunCell({
   run,
@@ -152,7 +152,10 @@ function RunCell({
       <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
         <span
           aria-current={current ? "page" : undefined}
-          className={cn("max-w-full truncate text-sm", current ? "font-semibold" : "font-medium")}
+          className={cn(
+            "line-clamp-2 max-w-full text-sm wrap-break-word",
+            current ? "font-semibold" : "font-medium",
+          )}
           title={agentName}
         >
           {agentName}
@@ -175,7 +178,10 @@ function RunCell({
 
 const CELL_FIGURE = "relative z-10 text-xs tabular-nums";
 
-/** The columns both tables share: which run, how long, how much (`cost`, a run's own by default). */
+/**
+ * The columns both tables share: which run, how long, how much (`cost`, a run's own by default).
+ * The figures are as narrow as their longest values, so that the agent has the rest.
+ */
 function useRunCells(run: EnrichedRun, rows: readonly Row[]) {
   const { t } = useTranslation("agents");
   const spanning = rows.some((row) => row.run.spaceId !== run.spaceId);
@@ -184,7 +190,7 @@ function useRunCells(run: EnrichedRun, rows: readonly Row[]) {
   const duration: DataColumn<Row> = {
     id: "duration",
     header: t("run.infoDuration"),
-    width: 96,
+    width: 100,
     align: "end",
     cell: ({ run: { status, started_at, duration } }) => (
       <RunDuration status={status} startedAt={started_at} duration={duration} />
@@ -195,8 +201,8 @@ function useRunCells(run: EnrichedRun, rows: readonly Row[]) {
       id: "agent",
       header: t("run.tree.agent"),
       identity: true,
-      width: 220,
-      narrowWidth: 190,
+      width: 250,
+      narrowWidth: 210,
       elastic: true,
       lead: ({ level }) => (level > 0 ? <LevelIndent level={level} /> : null),
       cell: (row) => {
@@ -233,7 +239,7 @@ function useRunCells(run: EnrichedRun, rows: readonly Row[]) {
     cost: (costed: (run: TreeRun) => CostedRun): DataColumn<Row> => ({
       id: "cost",
       header: t("run.tree.cost"),
-      width: 96,
+      width: 84,
       align: "end",
       cell: ({ run: shown }) => (
         <span className={CELL_FIGURE}>
@@ -265,8 +271,7 @@ function TreeTable({ run, below }: { run: EnrichedRun; below: RunsBelow | null }
           {
             id: "timeline",
             header: t("run.tree.timeline"),
-            width: 160,
-            narrowWidth: 120,
+            width: 120,
             cell: (row) => <TimelineBar run={row.run} />,
           },
           cells.duration,

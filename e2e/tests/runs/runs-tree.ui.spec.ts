@@ -1,10 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** The runs list as roots that unfold, and the way from a filter to the sub-runs it also matches. */
+/**
+ * The runs list as roots that unfold, and the way from a filter to the sub-runs it also matches;
+ * then the sub-runs on the page of the run that launched them, in its tree and in its Journal.
+ */
 
+import type { Locator } from "@playwright/test";
 import { test, expect } from "../../fixtures/browser.fixture.ts";
-import { addressesOf } from "../../helpers/addresses.ts";
+import { addressesOf, runRest } from "../../helpers/addresses.ts";
+import { mockRunTranscript, type TranscriptEntry } from "../../helpers/chat-transcript.ts";
 import { stubRunTree } from "../../helpers/run-tree.ts";
+
+/** Nothing of a text is cut by the box holding it, `within` included. */
+async function expectWhole(text: Locator, within: Locator) {
+  await expect(text).toBeVisible();
+  const outer = (await within.boundingBox())!;
+  const inner = (await text.boundingBox())!;
+  expect(inner.x).toBeGreaterThanOrEqual(outer.x);
+  expect(inner.x + inner.width).toBeLessThanOrEqual(outer.x + outer.width);
+  // An inline text has no box to be cut by: it reads 0 for both.
+  const hidden = await text.evaluate((el) => [
+    el.clientWidth && el.scrollWidth - el.clientWidth,
+    el.clientHeight && el.scrollHeight - el.clientHeight,
+  ]);
+  expect(Math.max(...hidden)).toBeLessThanOrEqual(0);
+}
 
 test("roots unfold with the keyboard, and a filter leads to the sub-runs it matches", async ({
   authedPage: page,
@@ -57,4 +77,71 @@ test("roots unfold with the keyboard, and a filter leads to the sub-runs it matc
 
   await page.reload();
   await everyFailure();
+});
+
+test("the execution tree tells apart two deep sub-runs whose names differ by their last letter", async ({
+  authedPage: page,
+  browserCtx,
+}) => {
+  const { runs } = await stubRunTree(page, browserCtx.org.defaultSpaceId);
+  const deep = runs.find(({ id }) => id === "fiche")!;
+  runs.push(
+    { ...deep, id: "pagea", agent_name: "Extraction page A" },
+    { ...deep, id: "pageb", agent_name: "Extraction page B" },
+  );
+  await mockRunTranscript(page, "veille", []);
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(addressesOf(browserCtx.org).studio(runRest("@acme/veille", "veille")));
+    const tree = page.getByRole("table", { name: "Arbre d’exécution" });
+    for (const letter of ["A", "B"]) {
+      const name = page.getByTitle(`Extraction page ${letter}`, { exact: true });
+      await expectWhole(tree.locator(name), tree.getByRole("cell").filter({ has: name }));
+    }
+  }
+});
+
+test("on a phone, a launched run's line keeps its agent's name whole, what it did under it", async ({
+  authedPage: page,
+  browserCtx,
+}) => {
+  const spaceId = browserCtx.org.defaultSpaceId;
+  await stubRunTree(page, spaceId);
+  const children = ["rapport", "recherche"];
+  await mockRunTranscript(page, "veille", [
+    {
+      id: "1",
+      turn_id: "trn_1",
+      kind: "message",
+      role: "assistant",
+      parts: children.map((name) => ({
+        type: "tool_call",
+        id: `call_${name}`,
+        name: "appstrate_platform__start_run",
+        arguments: { scope: "@acme", name },
+      })),
+    },
+    ...children.map((runId, index): TranscriptEntry => ({
+      id: String(index + 2),
+      turn_id: "trn_1",
+      kind: "step",
+      type: "run_launched",
+      level: "info",
+      data: { tool_call_id: `call_${runId}`, runId, spaceId, packageId: `@acme/${runId}` },
+    })),
+  ]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(addressesOf(browserCtx.org).studio(runRest("@acme/veille", "veille")));
+  await page.getByRole("tab", { name: /Journal/ }).click();
+
+  const together = page.getByRole("group", { name: "2 agents en parallèle" });
+  await expectWhole(together.getByText("2 agents en parallèle", { exact: true }), together);
+  const line = together.getByRole("button", { name: /^Recherche web/ });
+  const name = line.getByText("Recherche web", { exact: true });
+  const duration = line.getByText("1 min 0 s ·", { exact: true });
+  for (const text of [name, duration, line.getByText("2 outils", { exact: true })]) {
+    await expectWhole(text, line);
+  }
+  const above = (await name.boundingBox())!;
+  expect((await duration.boundingBox())!.y).toBeGreaterThanOrEqual(above.y + above.height);
 });

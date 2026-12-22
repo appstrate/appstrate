@@ -28,9 +28,10 @@ import {
   ActivityLine,
   ActivityRail,
   ActivityTrigger,
+  FailedGlyph,
 } from "./activity-line.tsx";
 import { useActivityAutoOpenEnabled } from "./activity-auto-open.ts";
-import { CallLine, CallName } from "./call-step.tsx";
+import { CallName } from "./call-step.tsx";
 import {
   isTerminalRunStatus,
   runCallLabel,
@@ -39,6 +40,7 @@ import {
   type RunCall,
 } from "./run-call.ts";
 import { NestedRunHostContext, OpenRunsContext } from "./nested-run-host.ts";
+import { RUN_HEAD_ROW_CLASS, RUN_HEAD_STACK_CLASS, RunHead } from "./run-head.tsx";
 import { useNestedRunReading } from "./nested-run-reading.ts";
 import { usePublishedFiles } from "./published-files.ts";
 import type { AgentGlyph } from "./subject-glyph.tsx";
@@ -112,6 +114,35 @@ function RetryReadButton({ onRetry }: { onRetry: () => void }) {
   );
 }
 
+/**
+ * What the run is at, then the failures below it. On one line with the name they give way before
+ * it, the failures never; under it (`run-head.tsx`) they are a text that breaks between two figures.
+ */
+function RunFigures({ figures, failedBelow }: { figures: string[]; failedBelow: number }) {
+  const { t } = useTranscriptText();
+  return (
+    <span className="text-muted-foreground block text-xs first-letter:uppercase @xl/run:contents">
+      <span className="min-w-0 shrink-[999999] first-letter:uppercase @xl/run:truncate">
+        {figures.length > 1
+          ? figures.map((figure, index) => (
+              <React.Fragment key={index}>
+                {index > 0 ? " " : null}
+                <span className="whitespace-nowrap">
+                  {index < figures.length - 1 ? `${figure} ·` : figure}
+                </span>
+              </React.Fragment>
+            ))
+          : figures[0]}
+      </span>{" "}
+      {failedBelow > 0 ? (
+        <span className="text-destructive shrink-0 whitespace-nowrap">
+          ({t("transcript.run.failures", { count: failedBelow })})
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
 export function NestedRunBlock({
   item,
   call,
@@ -172,9 +203,9 @@ export function NestedRunBlock({
   const title =
     slot?.title ?? facts?.name ?? runCallLabel(item.arguments) ?? t("run.fallbackLabel");
   const summary = launchFailed
-    ? t("run.launchFailed")
+    ? [t("run.launchFailed")]
     : unreadable
-      ? t("run.noAccess")
+      ? [t("run.noAccess")]
       : runSummary(text, {
           status,
           launching,
@@ -198,21 +229,27 @@ export function NestedRunBlock({
       : undefined;
   const link = href ? <RunPageLink href={href} /> : null;
   const name = (
-    <>
+    <span
+      className={cn(
+        "flex min-w-0 items-center gap-1.5 @max-xl/run:flex-col @max-xl/run:items-stretch @max-xl/run:gap-0",
+        RUN_HEAD_STACK_CLASS,
+      )}
+    >
       <CallName label={title} running={inFlight} />
-      {/* A narrow line shortens the name and the summary, never the failure below. */}
-      <span className="text-muted-foreground min-w-0 truncate text-xs first-letter:uppercase">
-        {summary}
-      </span>
-      {failedBelow > 0 ? (
-        <span className="text-destructive shrink-0 text-xs">
-          ({t("transcript.run.failures", { count: failedBelow })})
-        </span>
+      {summary.length > 0 || failedBelow > 0 ? (
+        <RunFigures figures={summary} failedBelow={failedBelow} />
       ) : null}
-    </>
+    </span>
   );
   const lead = slot?.lead === undefined ? <BotIcon aria-hidden /> : slot.lead;
   const trailing = slot?.trailing === undefined ? link : slot.trailing;
+  const controls =
+    trailing || failure ? (
+      <>
+        {trailing}
+        {failure ? <FailedGlyph label={failure.label} /> : null}
+      </>
+    ) : null;
   const canOpen = runId !== null && host !== null && spaceId !== null && !unreadable;
 
   // A part of the run's lines held is no reading of it: the failure is said under them, with a retry.
@@ -256,17 +293,18 @@ export function NestedRunBlock({
     >
       {canOpen ? (
         <Collapsible open={shown} onOpenChange={onOpenChange}>
-          <CallLine
-            lead={lead}
-            control={
-              <CollapsibleTrigger render={<ActivityTrigger />}>
-                {name}
+          <RunHead lead={lead} controls={controls}>
+            <CollapsibleTrigger
+              render={
+                <ActivityTrigger className="@max-xl/run:h-auto @max-xl/run:grow @max-xl/run:items-start" />
+              }
+            >
+              {name}
+              <span className={RUN_HEAD_ROW_CLASS}>
                 <ActivityChevron />
-              </CollapsibleTrigger>
-            }
-            trailing={trailing}
-            failure={failure}
-          />
+              </span>
+            </CollapsibleTrigger>
+          </RunHead>
           <CollapsibleContent className={ACTIVITY_CONTENT_CLASS}>
             <ActivityRail>
               {note !== null ? (
@@ -285,7 +323,9 @@ export function NestedRunBlock({
           </CollapsibleContent>
         </Collapsible>
       ) : (
-        <CallLine lead={lead} control={name} trailing={trailing} failure={failure} />
+        <RunHead lead={lead} controls={controls}>
+          {name}
+        </RunHead>
       )}
       {slot?.under}
       {breakout}

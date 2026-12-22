@@ -152,8 +152,9 @@ export function runStatusLabel(t: TranscriptTranslate, status: RunStatus): strin
 }
 
 /**
- * What a run's header says of it: « terminé · 1 min 12 s · 14 outils · 3 sous-agents » once over,
- * « en cours · 2 sous-agents » while it is known to go; a part that is zero or unknown is left out.
+ * What a run's header says of it, figure by figure: « terminé », « 1 min 12 s », « 14 outils »,
+ * « 3 sous-agents » once over, « en cours », « 2 sous-agents » while it is known to go; one that is
+ * zero or unknown is left out.
  * `ended`: its own transcript ended, whatever the outcome the call states. `waiting`: the host
  * reports it `pending`, which a call's stored `pending` does not prove. `heldTools`: the calls its
  * open transcript holds, the only count of a run in flight (its row is not read again at each call).
@@ -177,7 +178,7 @@ export function runSummary(
     facts?: RunFacts | undefined;
     heldTools?: number | undefined;
   },
-): string {
+): string[] {
   // Neither a terminal status nor a run known to go: what is known is left unsaid.
   const head = launching
     ? t("run.starting")
@@ -196,9 +197,7 @@ export function runSummary(
     over && facts?.duration ? formatDuration(facts.duration, locale) : null,
     tools > 0 ? t("transcript.run.tools", { count: tools }) : null,
     subRuns > 0 ? t("transcript.run.subAgents", { count: subRuns }) : null,
-  ]
-    .filter((part) => part !== null)
-    .join(" · ");
+  ].filter((part) => part !== null);
 }
 
 function nonEmpty(value: unknown): string | undefined {

@@ -443,7 +443,8 @@ only the open tab's panel.
    then every run below it, unfolded and indented by level, on one timeline (one axis for every
    row, from the run's start to the last end; a red bar for a failure or a timeout), each with its
    OWN cost; the head counts the runs and gives the total, « à ce stade » while one goes. The bar is
-   `aria-hidden`: status, level and duration are text. It scrolls in a height of its own. The runs
+   `aria-hidden`: status, level and duration are text. The agent's column has all the room the others do not need:
+   a name takes a second line before it is cut. It scrolls in a height of its own. The runs
    launched through MCP stand under a heading of their own, out of the count and the total.
    A sub-run's trail is the runs above it, root first, instead of its agent; a phone's header
    keeps the last segment alone, so « Lancé par » stands beside the title there. One read of the tree
@@ -985,7 +986,7 @@ surface that picks a model uses this component.
   stacked tiles alone and its action — no version, no keywords, a run in progress
   and unread runs marked on its tile; a run as
   a dense list row is `RunRow` (the dashboard); the chat's context panel draws its
-  runs with `RunLine` (section 13).
+  agents with `RunLine` (section 13).
 - **Chart**: `DailyCallsChart` (`components/integration-detail/daily-calls-chart.tsx`) is the
   one chart: stacked bars in CSS, no library, one axis whose top is a round number (`scaleTop`,
   `lib/daily-calls.ts`), `bg-primary` under `bg-destructive` (failures, 3 px at least) and a legend
@@ -1275,12 +1276,16 @@ package's link, a read skill's chip. A run a call launched or names is drawn as 
 step of an activity, by the same component in the chat and the Journal at any depth
 (`NestedRunBlock`, `@appstrate/ui/transcript/nested-run`; the chat's slot is `chat-run.tsx`): an
 activity-like header (the agent's name, shimmering while the run goes, its glyph, a chevron, the
-run page's link), then one sentence on what it is at (`runSummary`, `run-call.ts`): « Terminé ·
+run page's link), then the figures of what it is at (`runSummary`, `run-call.ts`): « Terminé ·
 1 min 12 s · 14 outils · 3 sous-agents (1 échec) », « En cours · 2 sous-agents » in flight. The run's
 row says it (`RunFacts`, given by the host), its agent's name included; the call and the transcript
 stand in for what no row tells. The runs one message launched stand in one frame under a header of
 their own (`RunsTogether`, `runs-together.tsx`: how many went together, how many are over, how many
-failed); a lone run has no frame. Folded by default; unfolded, it reads the run's transcript from then on and draws it with
+failed); a lone run has no frame. Both lines (`RunHead`, `run-head.tsx`) stack under 36rem of
+their OWN width (`@container/run`: a phone, a run nested in a run, a thread beside its panel): the name
+keeps the first row with the controls, whole up to the width left, and the figures go under it, breaking
+between two of them; the frame's counts go under its title once they do not fit. On one line the figures
+give way before the name. Folded by default; unfolded, it reads the run's transcript from then on and draws it with
 `TranscriptBlocks`, in the flow of the transcript holding it (it scrolls with it: no height cap,
 no scroll of its own). It reads « en cours » only while something says it goes (the host follows
 it, its call is still running, the transcript around it runs) and its own transcript has not
@@ -1297,12 +1302,12 @@ The context panel (`modules/chat/conversation-sidebar.tsx`) is transparent on th
 canvas and floats beside the thread: its cards and its previewed file are `Card` /
 `FileArtifact` with `FLOATING_FRAME` (`rounded-2xl shadow-xs`), the one place a card
 takes a shadow outside what floats over the page. It opens on the Summary, which reads
-without scrolling: the title and its gist, then the activity in one view (its runs, its
+without scrolling: the title and its gist, then the activity in one view (its agents, its
 files and its integration calls, lookups included, the latest of each on one line, a
-failure on its own line, each group leading to its tab; a run line leads with its agent's tile and
-opens the run on its line of Runs, as a call opens on its line of Tools); with nothing yet, an `EmptyState`
+failure on its own line, each group leading to its tab; an agent's line leads with its tile and
+opens it on its line of Agents, as a call opens on its line of Tools); with nothing yet, an `EmptyState`
 saying what will show there, and an unsaved conversation's `EmptyState` as on the other tabs.
-Beside it, Runs, Files, Tools and Info. Each tab is an icon, named by its accessible name and a
+Beside it, Agents, Files, Tools and Info. Each tab is an icon, named by its accessible name and a
 tooltip, so the tabs fit any width of the panel. Each group of the
 Summary stands on its own read (waiting in its shape, or saying its failure in its place);
 the calls, held by the conversation, show at once. Info (`conversation-info.tsx`) shows the
@@ -1310,23 +1315,25 @@ models and tokens, the reader's access and the details as titled sections, alway
 unsaved conversation, the access alone. Tools lists the
 calls as the open chat holds them, the turn in flight included, else as stored
 (`@appstrate/module-chat/conversation-tools`, `live-conversation`), named as their cards
-name them (`tool-presentation.ts`), lookups behind a switch the panel keeps. Each call is
-drawn with the thread's own step line (`CallLine`, `@appstrate/ui/transcript/call-step`, which
+name them (`tool-presentation.ts`), lookups behind a switch the panel keeps.
+It is titled « Appels de l’assistant » and ends on one line counting its agents' calls, leading to
+Agents. Each call is drawn with the thread's own step line (`CallLine`, `@appstrate/ui/transcript/call-step`, which
 the thread's `ToolCallLine` draws too), here a disclosure (`CallStep`): the bare 16px icon in
 the line's muted tone, label, id, chevron, a failure said by the small red cross named by its
 outcome (its message in the detail only), and the call's detail (`ToolCallDetail`, `@appstrate/ui/transcript/tool-response-detail`) opening
 inline under it, led by « Voir dans le fil ». Each turn's heading counts its calls with the group
 line's own words (`activityCounts`); a call opened from the thread or the Summary opens on its line
-of Tools, in view, listed even when it is a lookup the switch hides. Runs draws each run on two
-lines with `RunLine` (`@appstrate/module-chat/run-line`, `modules/chat/conversation-runs-tab.tsx`): the agent's tile and state badge, name
-and number, integrations, its space when the list spans several, its duration, then its start
-and outcome. The line is a disclosure, one item open at a time, a call or a run (`selectedItem` in the panel's
-reducer): open, it follows the run live over its own stream and shows, each only when it has
-something to say, « Voir dans le fil », « Ouvrir la page » and « Annuler » (40px on touch),
-its error, its result (the run page's `StructuredOutputBody`), its files (the Files tab's row,
-opening the file over Files), its transcript (`TranscriptView`, the Journal's renderer, height
-capped, following its tail), then its
-model and cost. A file opened from the Summary leads
+of Tools, in view, listed even when it is a lookup the switch hides. Agents
+(`modules/chat/conversation-agents-tab.tsx`) is the tree of the runs the conversation launched, under
+a head counting them all, sub-agents included, with their cost. Each is drawn with `RunLine`
+(`@appstrate/module-chat/run-line`): the agent's tile, name and number, its sub-agents
+(`SubRunsPill`: a cross counts the failures, those in flight are left to the head and the glyph), its
+space's tile when the list spans several, its status glyph; under them outcome, duration, tools and
+its tree's cost, which wrap rather than be cut. The chevron (`UnfoldLead`) unfolds its sub-agents; the
+line opens its detail, one item open at a time, a call or an agent (`selectedItem` in the panel's
+reducer): the way back to where it was opened from, « Voir dans le fil » (agents the conversation
+launched itself), « Ouvrir la page » and « Annuler » (40px on touch), its error, result, files, tool
+calls (`ToolCallLine`), then its model, its start and, when it has sub-agents, its own cost. A file opened from the Summary leads
 back to it. Its height follows its content (the conversation's whole height for a previewed file); its
 width is one for every tab (400 px by default, from 300 px to 60% of the chat area), remembered
 per browser (`appstrate:chat:contextWidth`), so switching tabs never changes it. Both widths, the sidebar's

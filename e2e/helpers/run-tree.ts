@@ -26,6 +26,7 @@ const row = (id: string, over: Partial<RunRow>): RunRow => ({
   sub_runs: null,
   unread: false,
   user_name: "Camille R.",
+  file_counts: { input: 0, output: 0 },
   ...over,
 });
 
@@ -42,9 +43,11 @@ const summary = (total: number, failed: number, cost: number): RunRow["sub_runs"
  * Two roots, « Veille concurrentielle #42 » over « Rapport comparatif #16 » (itself over the inline
  * « Fiche fournisseur ») and « Recherche web #119 », which failed, then « Brouillon de réponse
  * #64 », which failed with nothing below it. A tree this shape needs a model that launches runs:
- * the run lists are answered here instead, by the filters they are asked with.
+ * the run lists are answered here instead, by the filters they are asked with, and each run's own
+ * read. Every conversation reads the two roots as the ones it launched. `lead` changes the first;
+ * a run pushed on `runs` is answered too.
  */
-export async function stubRunTree(page: Page, spaceId: string) {
+export async function stubRunTree(page: Page, spaceId: string, lead: Partial<RunRow> = {}) {
   const under = (origin: { id: string; runNumber: number; agent_name: string }) =>
     ({
       origin_run_id: origin.id,
@@ -54,7 +57,7 @@ export async function stubRunTree(page: Page, spaceId: string) {
   const veille = { id: "veille", runNumber: 42, agent_name: "Veille concurrentielle" };
   const rapport = { id: "rapport", runNumber: 16, agent_name: "Rapport comparatif" };
   const runs = [
-    row("veille", { ...veille, sub_runs: summary(3, 1, 0.21) }),
+    row("veille", { ...veille, sub_runs: summary(3, 1, 0.21), ...lead }),
     row("rapport", {
       ...rapport,
       ...under(veille),
@@ -82,7 +85,7 @@ export async function stubRunTree(page: Page, spaceId: string) {
     const query = new URL(route.request().url()).searchParams;
     const root = query.get("root_run_id");
     if (root) treeReads.push(root);
-    const level = query.get("level");
+    const level = query.get("chat_session_id") ? "root" : query.get("level");
     const statuses = query.getAll("status").flatMap((value) => value.split(","));
     const data = runs.filter(
       (run) =>
@@ -94,5 +97,10 @@ export async function stubRunTree(page: Page, spaceId: string) {
       json: { object: "list", data, total: data.length, hasMore: false },
     });
   });
-  return { treeReads };
+  await page.route(/\/api\/runs\/[a-z]+$/, async (route) => {
+    const id = new URL(route.request().url()).pathname.split("/").pop();
+    const run = runs.find((candidate) => candidate.id === id);
+    await (run ? route.fulfill({ json: run }) : route.fallback());
+  });
+  return { treeReads, runs };
 }
