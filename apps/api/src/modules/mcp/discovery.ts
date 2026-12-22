@@ -16,7 +16,8 @@ import { encodePackageIdPath, parseScopedName } from "@appstrate/core/naming";
 import { parseSkillUri } from "@appstrate/core/skill-address";
 import { ApiError } from "../../lib/errors.ts";
 import type { DispatchContext } from "./api-call-batch.ts";
-import type { SkillServer } from "./skills.ts";
+import type { SkillDefinitionSelector } from "../../services/skill-read.ts";
+import { noSkillAt, type SkillServer } from "./skills.ts";
 import { spaceMismatchRefusal } from "./spaces.ts";
 import { asRecord, dispatchHeaders, type Refusal, type RouteRefusal } from "./tool-results.ts";
 import { readAgentPromptIntegration, type AgentPromptIntegration } from "@appstrate/mcp-transport";
@@ -217,37 +218,43 @@ export interface SkillHit {
 }
 
 /**
- * The published skills of one space, as `skills/list` lists them; the refusal of a space whose
- * served skills cannot be read (an archive unavailable) instead of a failure of the call.
+ * The skills of one space, as `skills/list` lists them, each package once: its published version,
+ * or with `draft`, its draft where the caller may read one. The refusal of a space whose served
+ * skills cannot be read (an archive unavailable) instead of a failure of the call.
  */
 export async function listSkills(
   reader: McpSkillReader,
   spaceId: string,
+  definition: SkillDefinitionSelector,
   requestId: string,
 ): Promise<{ skills: SkillHit[] } | { refused: RouteRefusal }> {
   let entries: Awaited<ReturnType<McpSkillReader["list"]>>;
   try {
-    entries = await reader.list("published", [spaceId]);
+    const [published, drafts] = await Promise.all([
+      reader.list("published", [spaceId]),
+      definition === "draft" ? reader.list("draft", [spaceId]) : [],
+    ]);
+    entries = [...published, ...drafts];
   } catch (err) {
     if (err instanceof ApiError) {
       return { refused: { status: err.status, body: err.toProblemDetail(requestId) } };
     }
     throw err;
   }
-  const skills = entries.flatMap((entry): SkillHit[] => {
+  // A draft, listed after, takes the place of its package's published version.
+  const byPackage = new Map<string, SkillHit>();
+  for (const entry of entries) {
     const address = parseSkillUri(entry.uri);
-    if (!address) return [];
-    return [
-      {
-        id: entry.uri,
-        packageId: address.packageId,
-        name: entry.frontmatter.name,
-        description: entry.frontmatter.description,
-        granted_in: [address.spaceId],
-      },
-    ];
-  });
-  return { skills };
+    if (!address) continue;
+    byPackage.set(address.packageId, {
+      id: entry.uri,
+      packageId: address.packageId,
+      name: entry.frontmatter.name,
+      description: entry.frontmatter.description,
+      granted_in: [address.spaceId],
+    });
+  }
+  return { skills: [...byPackage.values()] };
 }
 
 /** The refusal of a skill URI in another space than the one the call entered, or `undefined`. */
@@ -276,7 +283,7 @@ export async function describeSkill(
     return {
       refusal: {
         code: "not_found",
-        error: `No skill readable at ${uri}. Take a skill's id from search.`,
+        error: noSkillAt(uri),
         arguments: ["id"],
       },
     };

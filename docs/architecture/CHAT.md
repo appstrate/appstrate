@@ -30,3 +30,6 @@ A conversation carries the user's pins (`chat_sessions.pinned_skills`) and a dis
 - **Citing a skill (`/skill`) pins nothing.** It loads the skill while the message that names it is in the history.
 - **The only limit is the shared character budget** (`CHAT_SKILLS_CONTENT_BUDGET_CHARS`): a cap on the count would refuse a small skill while most of the budget is free.
 - **One discovery switch**: listing skills and reading one both answer to `skills:read`, so a setting for the listing alone would not hold.
+- **No listed skill loses its name.** With discovery on, the context block names every skill of the turn's spaces, grouped by space: a heading holds the space's URI prefix, each line the rest of the skill's address. Only descriptions give way, all cut to one length, or left out when too little of each would remain; `search` gives them whole.
+- **The listing takes a share of the model's window**: 2 % at 4 characters per token, at most 40,000 characters. The skills are read beside the model catalogue, and only the rendering waits for the model.
+- **`search` finds what the listing names.** On a turn that works on drafts, the chat's client asks for them in the request's `_meta` (`dev.appstrate/definition`), as it does for the listing; any other MCP client gets published versions unless it asks the same way.

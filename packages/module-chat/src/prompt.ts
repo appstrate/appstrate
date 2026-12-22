@@ -2,7 +2,7 @@
 
 /**
  * The chat's system prompt: the persona (`buildSystemPrompt`) and the caller context block
- * (`buildCallerContextBlock`, rendered by `formatCallerContext`, with the skills it injects).
+ * (`readCallerContext`, rendered by `formatCallerContext`, with the skills it injects).
  *
  * Neither restates what the platform MCP server's `instructions` and tool descriptions already
  * send through the engine's own handshake (the space choice order and its refusals, integration
@@ -17,7 +17,11 @@ import {
   SKILL_LOCK_VERSION_META_KEY,
   skillFileDigest,
 } from "@appstrate/core/skill-uri";
-import { parseSkillUri, parseSkillUriPackage } from "@appstrate/core/skill-address";
+import {
+  parseSkillUri,
+  parseSkillUriPackage,
+  SKILL_URI_PREFIX,
+} from "@appstrate/core/skill-address";
 import type { AppstrateMcpClient, ListedSkillEntry } from "@appstrate/mcp-transport";
 import type { PrincipalKind, ReachableSpaceGrant } from "@appstrate/core/module";
 import type { InjectedSkills } from "@appstrate/core/chat-contract";
@@ -102,7 +106,11 @@ const SKILLS_INJECTED_LEAD =
 // when the turn `readsSkills`, which implies the transport, so `read_resource` and `read` are
 // both declared.
 const SKILLS_LISTED_LEAD =
-  "Load one of these skills when it applies by reading its SKILL.md at the URI shown, with `read_resource` or `read`. A load serves the conversation as long as its text stays in the history; only the user pins a skill, in the skills panel of the composer, to have it shown here on every turn.";
+  "Each skill is listed once, by its path, under a space it is active in, whose URI prefix stands beside the space's name. Load one when it applies by reading `<prefix><path>/SKILL.md` with `read_resource` or `read`. Its package id is `@` and the first two segments of its path, without `@draft`: `acme/pdf@draft/pdf` is `@acme/pdf`. A load serves the conversation as long as its text stays in the history; only the user pins a skill, in the skills panel of the composer, to have it shown here on every turn.";
+const SKILLS_SHORTENED_NOTE =
+  'Descriptions are shortened for room: `search` with `kinds: ["skill"]` gives them whole.';
+const SKILLS_UNDESCRIBED_NOTE =
+  'Descriptions are left out for room: `search` with `kinds: ["skill"]` gives them whole.';
 // Why this turn holds no `skills:*`: without it, a model reads the gap as a role
 // to fix and hunts through other operations.
 const SKILLS_DISCOVERY_OFF_NOTE =
@@ -241,10 +249,10 @@ ${runs(`Files a run publishes render as downloadable chips in this chat. Content
       : ` A \`${SPACE_DETAILS_HEADING}\` section, when present, shows what the spaces it names hold, as read at the start of this turn: a list there is whole and sorted by id, an order that ranks nothing, so pick from it on the request alone. For any other space, or once a connection or an activation changed one during the turn, \`get_me\` returns ${new Intl.ListFormat("en").format(getMeReturns)} for the space it names.`
   } How to act on it:
 - Use the current date to resolve relative dates.
-${idVerbatimBullet}${skills(`- The skills under \`${SKILLS_HEADING}\` are guides for YOU — procedures you follow yourself, not packages you run. One shown in full, inside a \`<skill>\` tag, is already loaded: follow it. When one listed only by its id and \`skill://\` URI clearly matches the request, LOAD IT BEFORE acting: call \`read_resource\` with that URI verbatim, then follow the SKILL.md it returns. Load ONE at a time, and none when none clearly matches. Never load a skill whose content already appears in this conversation. To read a file a skill references, call \`read_resource\` with the skill's URI, replacing \`SKILL.md\` with the file's path.
+${idVerbatimBullet}${skills(`- The skills under \`${SKILLS_HEADING}\` are guides for YOU — procedures you follow yourself, not packages you run. One shown in full, inside a \`<skill>\` tag, is already loaded: follow it. When the name or the description of a listed one clearly matches the request, LOAD IT BEFORE acting: call \`read_resource\` with its URI, rebuilt as that section says, then follow the SKILL.md it returns. Load ONE at a time, and none when none clearly matches. Never load a skill whose content already appears in this conversation. To read a file a skill references, call \`read_resource\` with the skill's URI, replacing \`SKILL.md\` with the file's path.
 `)}${skills(
     author(
-      `- Skills are not run on their own. When you build or compose an agent and one of the listed skills fits the task, declare it under \`dependencies.skills\` keyed by its id, with the version shown (or \`"*"\` if none).
+      `- Skills are not run on their own. When you build or compose an agent and one of the listed skills fits the task, declare it under \`dependencies.skills\` keyed by its id, with the version shown (or \`"*"\` if none). A declared skill is loaded whole at the start of every run: mark one needed only in some cases in \`skills_configuration\` (\`{"<id>": {"on_demand": true}}\`).
 `,
       inline(`- When you compose an inline agent and one of the listed skills fits the task, declare it under the manifest's \`dependencies.skills\` keyed by its id, with the version shown (or \`"*"\` if none).
 `),
@@ -283,40 +291,78 @@ interface CatalogueSkill {
   bytes: number | null;
 }
 
-/** `` - `@scope/name` (v1.2.0) `skill://…/SKILL.md` — desc ``, minus the parts that say nothing. */
-function skillLine(skill: CatalogueSkill, described: boolean): string {
-  // Member-written: one quoted, flattened, bounded string.
-  const description =
-    described && skill.description.trim()
-      ? JSON.stringify(flattenName(skill.description, 300))
-      : "";
-  const head =
-    `- \`${skill.packageId}\`` +
-    (skill.version ? ` (v${skill.version})` : "") +
-    ` \`${skill.uri}\``;
-  return description ? `${head} — ${description}` : head;
-}
-
-/** What the listed skills may take of the context block, in characters. */
-const CHAT_SKILLS_LISTING_BUDGET_CHARS = 8_000;
+/** The ceiling of {@link skillsListingBudget}, in characters. */
+const SKILLS_LISTING_MAX_CHARS = 40_000;
 
 /**
- * The listed skills at the most detailed level that fits the budget, the same for every skill: with
- * descriptions, without, then counted. Whole or withheld, never the first of them.
+ * What the listed skills may take of the context block, in characters: 2 % of the model's window
+ * at 4 characters per token, up to {@link SKILLS_LISTING_MAX_CHARS}.
  */
-function listedSkillLines(listed: readonly CatalogueSkill[]): string[] {
-  const fits = (lines: string[]) => lines.join("\n").length <= CHAT_SKILLS_LISTING_BUDGET_CHARS;
-  const described = [SKILLS_LISTED_LEAD, ...listed.map((skill) => skillLine(skill, true))];
-  if (fits(described)) return described;
-  const bare = [
+function skillsListingBudget(contextWindow: number): number {
+  return Math.min(Math.floor((contextWindow * 4 * 2) / 100), SKILLS_LISTING_MAX_CHARS);
+}
+
+/** Cut shorter than this, a description no longer helps choosing: none is shown instead. */
+const MIN_SKILL_DESCRIPTION_CHARS = 40;
+
+/** `text` in at most `max` characters, never ending on half a surrogate pair. */
+function cutText(text: string, max: number): string {
+  if (text.length <= max) return text;
+  return `${text.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, "")}…`;
+}
+
+/**
+ * The listed skills, grouped by the space their URI names, each line holding what is left of the
+ * URI. Every skill is always named, whatever the budget: only descriptions give way, all cut to
+ * the same length, the longest that fits, or left out below {@link MIN_SKILL_DESCRIPTION_CHARS}.
+ */
+function listedSkillLines(
+  listed: readonly CatalogueSkill[],
+  spaces: readonly ContextSpace[],
+  budget: number,
+): string[] {
+  const spaceNames = new Map(spaces.map((space) => [space.id, space.name]));
+  const skills = listed.flatMap((skill) => {
+    // Not canonical: no read answers at it.
+    const address = parseSkillUri(skill.uri);
+    if (!address) return [];
+    const prefix = `${SKILL_URI_PREFIX}${address.spaceId}/`;
+    return [
+      {
+        heading: `### ${flattenName(spaceNames.get(address.spaceId) ?? address.spaceId)} — \`${prefix}\``,
+        line:
+          `- \`${skill.uri.slice(prefix.length, -`/${address.path}`.length)}\`` +
+          (skill.version ? ` (v${skill.version})` : ""),
+        // Member-written: one quoted, flattened string.
+        description: flattenName(skill.description, Infinity),
+      },
+    ];
+  });
+  const groups = [...Map.groupBy(skills, (skill) => skill.heading)];
+  /** The section with descriptions of at most `max` characters (0: none), under `note`. */
+  const render = (max: number, note?: string) => [
     SKILLS_LISTED_LEAD,
-    'Descriptions are left out for room: `search` with `kinds: ["skill"]` gives them.',
-    ...listed.map((skill) => skillLine(skill, false)),
+    ...(note ? [note] : []),
+    ...groups.flatMap(([heading, group]) => [
+      heading,
+      ...group.map(({ line, description }) =>
+        max > 0 && description ? `${line} — ${JSON.stringify(cutText(description, max))}` : line,
+      ),
+    ]),
   ];
-  if (fits(bare)) return bare;
-  return [
-    `${listed.length} skills are available, not listed here for room: find one with \`search\` and \`kinds: ["skill"]\`, then load it by reading the \`id\` it returns, a SKILL.md URI, with \`read_resource\` or \`read\`.`,
-  ];
+  const fits = (lines: string[]) => lines.join("\n").length <= budget;
+  const whole = render(Infinity);
+  if (fits(whole)) return whole;
+  const cut = (max: number) => render(max, SKILLS_SHORTENED_NOTE);
+  if (!fits(cut(MIN_SKILL_DESCRIPTION_CHARS))) return render(0, SKILLS_UNDESCRIBED_NOTE);
+  let low = MIN_SKILL_DESCRIPTION_CHARS;
+  let high = Math.max(...skills.map((skill) => skill.description.length));
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (fits(cut(middle))) low = middle;
+    else high = middle - 1;
+  }
+  return cut(low);
 }
 
 /** The whole `SKILL.md`, front matter included, tagged with its id, URI and version. */
@@ -340,6 +386,9 @@ interface RenderedContext {
 
 /** `## Skills`, or "": the skills section `formatCallerContext` appends after the identity lines. */
 function formatSkillsSection(opts: {
+  /** The characters the listed skills may take. */
+  listingBudget: number;
+  spaces: readonly ContextSpace[];
   selection: ChatSkillSelection;
   capabilities: TurnCapabilities;
   catalogue: readonly CatalogueSkill[];
@@ -361,7 +410,7 @@ function formatSkillsSection(opts: {
   const groups: string[][] = [];
   if (!opts.selection.skillDiscovery) groups.push([SKILLS_DISCOVERY_OFF_NOTE]);
   if (listed.length) {
-    groups.push(listedSkillLines(listed));
+    groups.push(listedSkillLines(listed, opts.spaces, opts.listingBudget));
   }
   if (skills.injected.length) {
     groups.push([
@@ -385,6 +434,8 @@ function formatSkillsSection(opts: {
 export type ConversationAddress = { id: string; url: string };
 
 type CallerContextOpts = {
+  /** The window of the turn's model, in tokens. */
+  contextWindow: number;
   locale?: string;
   now?: Date;
   capabilities: TurnCapabilities;
@@ -402,9 +453,9 @@ type CallerContextOpts = {
   skills: ChatSkillSelection;
   /** The skills the turn's user messages cite (`citedSkills`), injected after the pins. */
   citedSkills?: readonly string[];
-  /** The pinned and cited skills active here, read by {@link buildCallerContextBlock}. */
+  /** The pinned and cited skills active here, read by {@link readCallerContext}. */
   skillContents?: ReadonlyMap<string, SkillContent | null>;
-  /** The catalogue of the turn's skills, listed by {@link buildCallerContextBlock} with discovery on. */
+  /** The catalogue of the turn's skills, listed by {@link readCallerContext} with discovery on. */
   skillCatalogue?: readonly CatalogueSkill[];
   /** What the engaged spaces hold (`formatSpaceDetails`), rendered after the spaces. */
   spaceDetails: string;
@@ -416,6 +467,8 @@ export function formatCallerContext(
   opts: CallerContextOpts,
 ): RenderedContext {
   const skills = formatSkillsSection({
+    listingBudget: skillsListingBudget(opts.contextWindow),
+    spaces: opts.spaces,
     selection: opts.skills,
     capabilities: opts.capabilities,
     catalogue: opts.skillCatalogue ?? [],
@@ -489,7 +542,7 @@ export function formatCallerContext(
   // Facts about the caller, not data of a space: naming them records no space on the conversation.
   const spaces = formatSpaces(opts.spaces);
   if (spaces) lines.push("", spaces);
-  // What the spaces it depends on hold (`buildCallerContextBlock`): the conversation's recorded spaces,
+  // What the spaces it depends on hold (`readCallerContext`): the conversation's recorded spaces,
   // the caller's personal space, and every space once the user asked for them all.
   if (opts.spaceDetails) lines.push("", opts.spaceDetails);
   // Rendered whatever the package-write grants: the chat uses skills for itself.
@@ -710,14 +763,16 @@ function servedAs(entry: ListedSkillEntry, draft: boolean): SkillContent["served
 }
 
 /**
- * Build the caller-context system-prompt block: the identity, the space the conversation was
- * opened in (and whether it is limited to it), when there is one, the turn's spaces with what
- * the turn may do in each, and the turn's permissions — all from the already-authenticated
- * request context. Then, read over the caller's own connection: the skills of the turn's
- * spaces, one per package (the first in reach order), each bound in the claim to the space its
- * URI names; and what `detailSpaces` hold (integrations, agents), with `get_me` in each.
+ * Read what the caller-context system-prompt block shows, and return its rendering, which waits
+ * only for the window of the turn's model (`contextWindow`, in tokens). The block holds the
+ * identity, the space the conversation was opened in (and whether it is limited to it), when there
+ * is one, the turn's spaces with what the turn may do in each, and the turn's permissions — all
+ * from the already-authenticated request context. Then, read over the caller's own connection: the
+ * skills of the turn's spaces, one per package (the first in reach order), each bound in the claim
+ * to the space its URI names; and what `detailSpaces` hold (integrations, agents), with `get_me`
+ * in each.
  */
-export async function buildCallerContextBlock(
+export async function readCallerContext(
   c: Context<ChatEnv>,
   args: {
     /** The spaces the turn can act in: the acting set, or the origin space alone when limited. */
@@ -744,7 +799,7 @@ export async function buildCallerContextBlock(
     openCaller: (signal: AbortSignal) => Promise<ChatCallerClient>;
   },
 ): Promise<
-  Omit<RenderedContext, "injected"> & {
+  (contextWindow: number) => Omit<RenderedContext, "injected"> & {
     injected: InjectedSkills;
     /** The spaces whose details the block shows at least one entry of. */
     detailedSpaceIds: string[];
@@ -785,31 +840,34 @@ export async function buildCallerContextBlock(
     detailSpaces,
   );
   const details = formatSpaceDetails(turnSkills.details, readable.length - detailSpaces.length);
-  const { injected, ...rendered } = formatCallerContext(identity, {
-    locale,
-    capabilities,
-    rolePreview: persona !== undefined,
-    permissions: args.permissions,
-    origin: args.origin,
-    restricted: args.restricted,
-    conversation: args.conversation,
-    spaces: args.spaces.map((space) => ({
-      id: space.id,
-      name: space.name,
-      role: space.role,
-      personal: space.personal,
-      can: spaceActsInTurn((permission) => turnHolds.has(permission), space),
-    })),
-    skills,
-    citedSkills: args.cited,
-    skillContents: turnSkills.contents,
-    skillCatalogue: turnSkills.catalogue,
-    spaceDetails: details.text,
-  });
-  // What `resources/read` serves without `skills:*`: each skill in the space its URI names.
-  return {
-    ...rendered,
-    injected: { skills: injected },
-    detailedSpaceIds: details.shown,
+  return (contextWindow) => {
+    const { injected, ...rendered } = formatCallerContext(identity, {
+      contextWindow,
+      locale,
+      capabilities,
+      rolePreview: persona !== undefined,
+      permissions: args.permissions,
+      origin: args.origin,
+      restricted: args.restricted,
+      conversation: args.conversation,
+      spaces: args.spaces.map((space) => ({
+        id: space.id,
+        name: space.name,
+        role: space.role,
+        personal: space.personal,
+        can: spaceActsInTurn((permission) => turnHolds.has(permission), space),
+      })),
+      skills,
+      citedSkills: args.cited,
+      skillContents: turnSkills.contents,
+      skillCatalogue: turnSkills.catalogue,
+      spaceDetails: details.text,
+    });
+    // What `resources/read` serves without `skills:*`: each skill in the space its URI names.
+    return {
+      ...rendered,
+      injected: { skills: injected },
+      detailedSpaceIds: details.shown,
+    };
   };
 }

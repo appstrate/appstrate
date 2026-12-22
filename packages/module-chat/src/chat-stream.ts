@@ -62,7 +62,7 @@ import { acquirePiChatSlot, chatCapacityError } from "./pi-chat/concurrency.ts";
 import { callerGrants, turnPermissions, turnUsesDrafts } from "./turn-permissions.ts";
 import {
   buildSystemPrompt,
-  buildCallerContextBlock,
+  readCallerContext,
   normalizeChatLocale,
   type ChatEnv,
 } from "./prompt.ts";
@@ -415,8 +415,8 @@ export async function handleChatStream(
   const phaseAStart = Date.now();
   const phaseBStart = Date.now();
   let phaseBMs = 0;
-  const contextBlockPromise: Promise<
-    | ({ ok: true } & Awaited<ReturnType<typeof buildCallerContextBlock>>)
+  const contextRead: Promise<
+    | { ok: true; render: Awaited<ReturnType<typeof readCallerContext>> }
     | { ok: false; error: unknown }
   > = Promise.all([turn, cited])
     .then(
@@ -435,7 +435,7 @@ export async function handleChatStream(
         },
         citedIds,
       ]) =>
-        buildCallerContextBlock(c, {
+        readCallerContext(c, {
           spaces,
           detailSpaces,
           origin: originSpace,
@@ -457,12 +457,14 @@ export async function handleChatStream(
         }),
     )
     .then(
-      (rendered) => ({ ok: true as const, ...rendered }),
+      (render) => ({ ok: true as const, render }),
       (error: unknown) => ({ ok: false as const, error }),
     );
 
-  const [models, { permissions, capabilities, spaces, organization, scope, openCaller, engaged }] =
-    await Promise.all([listModels(origin, inferenceHeaders, platformFetch), turn]);
+  const [
+    models,
+    { permissions, capabilities, spaces, organization, scope, openCaller, engaged, skillDrafts },
+  ] = await Promise.all([listModels(origin, inferenceHeaders, platformFetch), turn]);
   let chosen;
   try {
     chosen = pickModel(models, choices.modelId);
@@ -504,17 +506,8 @@ export async function handleChatStream(
     return refused;
   }
 
-  const contextResult = await contextBlockPromise;
-  if (!contextResult.ok) throw contextResult.error;
-  const {
-    text: contextBlock,
-    injected: injectedSkills,
-    skillStatus,
-    detailedSpaceIds,
-  } = contextResult;
-  const system = `${buildSystemPrompt(capabilities)}
-
-${contextBlock}`;
+  const context = await contextRead;
+  if (!context.ok) throw context.error;
   const credentialMode = subscription.subscription ? "oauth2" : "api-key";
 
   // Before the claim: a launch the server refuses leaves the conversation as it was.
@@ -536,9 +529,19 @@ ${contextBlock}`;
   if (resolution.status !== "ready") {
     throw invalidRequest(`Model family "${chosen.apiShape}" is not supported by the chat.`);
   }
+  const modelBinding = resolution.binding;
+  // Rendered on the window the engine runs on, its fallback included.
+  const {
+    text: contextBlock,
+    injected: injectedSkills,
+    skillStatus,
+    detailedSpaceIds,
+  } = context.render(modelBinding.model.contextWindow);
+  const system = `${buildSystemPrompt(capabilities)}
+
+${contextBlock}`;
   const slot = acquirePiChatSlot({ woken: woken !== undefined });
   if (!slot) throw chatCapacityError();
-  const modelBinding = resolution.binding;
   const subscriptionCredentialId =
     subscription.subscription && "model" in subscription ? subscription.model.credentialId : null;
   const recordUsage = (record: Omit<ChatUsageRecord, "credentialId">) =>
@@ -744,6 +747,7 @@ ${contextBlock}`;
           organization,
           fetch: platformFetch,
           surfaceKey: platformMcpSurfaceKey(mcpUrl, permissions, spaces),
+          skillDrafts,
           ...(choices.inlineRunsUseChatModel === true
             ? {
                 inlineRunModel: {

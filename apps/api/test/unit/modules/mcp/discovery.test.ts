@@ -300,7 +300,16 @@ describe("describe of an agent or a skill", () => {
     });
     expect(
       await call("describe", { kind: "skill", id: "skill://spc_1/acme/gone/gone/SKILL.md" }),
-    ).toMatchObject({ code: "not_found", arguments: ["id"] });
+    ).toMatchObject({
+      code: "not_found",
+      arguments: ["id"],
+      error: expect.stringContaining('`search` with `kinds: ["skill"]`'),
+    });
+    // Not even the form of one: the form is named.
+    expect(await call("describe", { kind: "skill", id: "skill://acme/tone" })).toMatchObject({
+      code: "not_found",
+      error: expect.stringContaining("`skill://<space id>/<scope>/<package>/<name>/SKILL.md`"),
+    });
   });
 
   it("names what is missing", async () => {

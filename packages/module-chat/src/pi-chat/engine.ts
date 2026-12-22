@@ -130,6 +130,8 @@ export interface PiChatInput {
     surfaceKey?: string;
     /** The model the turn's inline runs launch on — see `BuildPlatformMcpToolsOptions`. */
     inlineRunModel?: InlineRunModel;
+    /** `search` lists drafts too — see `BuildPlatformMcpToolsOptions`. */
+    skillDrafts?: boolean;
   };
   /** Aborts when the turn is explicitly stopped. */
   abortSignal: AbortSignal;

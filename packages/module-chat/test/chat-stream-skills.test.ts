@@ -26,6 +26,7 @@ import { fakePlatformMcp, fakeSkillUri, type FakeSkill } from "./fake-platform-m
 import {
   CONTEXT_ORG_MARKER,
   assistantText,
+  modelsResponse,
   scriptedDispatch,
   scriptedEngine,
   tokenInjectedSkills,
@@ -104,8 +105,10 @@ describe("the skills of a turn", () => {
     expect(input.system).toContain(
       `<skill id="${PIN}" uri="${uri}" version="1.0.0">\nAlways answer in haiku.\n</skill>`,
     );
+    // Its author's turn: `search` is to answer with drafts, as the listing would.
+    expect(input.platformMcp.skillDrafts).toBe(true);
     // Discovery off lists no skill: the listed entry is injected, never a catalogue line.
-    expect(input.system).not.toContain(`- \`${PIN}\``);
+    expect(input.system).not.toContain("Each skill is listed once");
     // No skill tool is taught, and the token cannot reach one.
     // The injected skill's files stay readable; no loading or listing is taught.
     expect(input.system).toContain("read a file it references with `read_resource`");
@@ -556,9 +559,40 @@ describe("the skills of a turn", () => {
       "mcp:read",
       "skills:read",
     ]);
-    expect(calls[0]!.system).toContain("call `read_resource` with that URI verbatim");
+    expect(calls[0]!.platformMcp.skillDrafts).toBe(false);
+    expect(calls[0]!.system).toContain(
+      "call `read_resource` with its URI, rebuilt as that section says",
+    );
 
     await drainTurns();
+  });
+
+  it("sizes the skill descriptions on the window of the turn's model, 128k when it declares none", async () => {
+    const skills = Array.from({ length: 63 }, (_, i) => ({
+      space: ctx.defaultSpaceId,
+      id: `@acme/skill-${i}`,
+      description: "d".repeat(1_000),
+    }));
+    /** The length of the descriptions a turn on a model of `contextWindow` is shown. */
+    const shown = async (contextWindow?: number) => {
+      const { engine, calls } = scriptedEngine();
+      const res = await postChat(mintSessionId(), undefined, engine, {
+        permissions: new Set(["mcp:read", "mcp:invoke", "skills:read"]),
+        dispatch: fakePlatformMcp({ skills }, async (req) =>
+          new URL(req.url).pathname === "/api/models"
+            ? modelsResponse(undefined, contextWindow)
+            : scriptedDispatch()(req),
+        ),
+      });
+      expect(res.status).toBe(202);
+      await drainTurns();
+      const cuts = calls[0]!.system.match(/d{20,}…/g) ?? [];
+      expect(cuts).toHaveLength(63);
+      return cuts[0]!.length;
+    };
+    const small = await shown(128_000);
+    expect(await shown()).toBe(small);
+    expect(await shown(1_000_000)).toBeGreaterThan(small);
   });
 
   it("teaches no skill on a turn without `skills:read`", async () => {
