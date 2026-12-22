@@ -179,9 +179,10 @@ const SELECTED_ONLY: ReadonlySet<string> = new Set(["start_run", "cancel_run"]);
 /**
  * An inline child whose manifest names no dependency holds what its parent holds (its integrations,
  * their tools, its skills), except `start_run` and `cancel_run`; one that names any holds those
- * only. It takes the rest of its parent's `integrations_configuration` with them (`scopes`), where
- * a field its own sets wins: such a child selects `start_run` there. `drafts`: the parent's
- * dependencies resolved to their working copy.
+ * only. It takes the rest of its parent's `integrations_configuration` with them (`scopes`, not
+ * `required`: what the parent cannot run without, its child may), where a field its own sets wins:
+ * such a child selects `start_run` there. `drafts`: the parent's dependencies resolved to their
+ * working copy.
  */
 export function inheritDependencies(
   manifest: Record<string, unknown>,
@@ -203,9 +204,8 @@ export function inheritDependencies(
     // No version: the definition the platform ships, or a draft.
     integrations[id] = parent.integrationVersions[id]?.version ?? "*";
     const selected = own[id] ?? {};
-    configuration[id] = isPlainObject(selected)
-      ? { ...asRecord(parent.configuration[id]), tools, ...selected }
-      : selected;
+    const { required: _required, ...inherited } = asRecord(parent.configuration[id]);
+    configuration[id] = isPlainObject(selected) ? { ...inherited, tools, ...selected } : selected;
   }
   const skills = Object.fromEntries(
     [...parent.skills].map((identity) => {
@@ -321,15 +321,18 @@ export function childScopeRefusal(parent: RunTreeScope, child: RunTreeScope): Ap
     });
     if (wider !== undefined) {
       const key = `manifest.integrations_configuration["${id}"]`;
+      const narrowed = held?.[wider]?.length
+        ? `In \`${key}._meta["${API_META_KEY}"]\`, give only \`${wider}\` listed here, written the ` +
+          `same, or leave \`${wider}\` out to take this run's. Otherwise select`
+        : "Select";
       return new ApiError({
         status: 403,
         code: "run_tree_api_access_not_held",
         title: "Forbidden",
         detail:
           `The child run's \`api_call\` of '${id}' goes past this run's on \`${wider}\`: this run's ` +
-          `${held ? describeApiAccess(held) : "does not exist"}. In \`${key}._meta["${API_META_KEY}"]\`, ` +
-          `give only \`${wider}\` listed here, written the same, or leave \`${wider}\` out to take ` +
-          `this run's. Otherwise select no \`api_call\` or \`api_upload\` in \`${key}.tools\`.`,
+          `${held ? describeApiAccess(held) : "does not exist"}. ${narrowed} no \`api_call\` or ` +
+          `\`api_upload\` in \`${key}.tools\`.`,
       });
     }
   }

@@ -169,6 +169,8 @@ describe("childScopeRefusal", () => {
       const error = refusal(parent, child);
       expect(error).toMatchObject({ status: 403, code: "run_tree_api_access_not_held" });
       expect(error?.message).toContain(`on \`${axis}\``);
+      // Leaving the key out helps only where the parent has a limit to give.
+      expect(error?.message.includes("to take this run's")).toBe(!!parent?.[axis]?.length);
     });
 
     it("says what the parent allows and which key to change", () => {
@@ -222,11 +224,11 @@ describe("inheritDependencies", () => {
     }
   });
 
-  it("takes the rest of its parent's configuration, where its own fields win", () => {
-    const held = { tools: "*", scopes: ["read", "write"], auth_key: "oauth" };
+  it("takes the rest of its parent's configuration but `required`, where its own fields win", () => {
+    const held = { scopes: ["read", "write"], auth_key: "oauth" };
     const configured = (own?: Record<string, unknown>) =>
       inherit(own ? { integrations_configuration: { [GMAIL]: own } } : {}, {}, [], {
-        [GMAIL]: held,
+        [GMAIL]: { ...held, tools: "*", required: true },
       }).integrations_configuration;
     const tools = ["search", "send"];
     expect(configured()).toEqual({ [GMAIL]: { ...held, tools } });
