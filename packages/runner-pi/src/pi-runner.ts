@@ -250,14 +250,14 @@ export interface PiRunnerOptions {
   /**
    * The agent's declared output schema (`output.schema`). When set, the runner
    * registers the `output` tool (validating `data` against this schema and
-   * recording an `output` step), and that tool's first
-   * successful call ends the run: the runner aborts the Pi session instead of
-   * paying one more LLM round-trip for a trailing text-only turn whose content
-   * is never delivered (the platform's communication contract routes
-   * everything through tools). The abort is recognised by the transcript driver
-   * and does NOT count as a terminal failure. A run that ends without calling it gets
-   * one corrective re-prompt. Omitted: no `output` tool, and the SDK's natural
-   * stop.
+   * recording an `output` step), and that tool's first successful call ends the
+   * run: once the calls made beside it have finished, the runner aborts the Pi
+   * session instead of paying one more LLM round-trip for a trailing text-only
+   * turn whose content is never delivered (the platform's communication contract
+   * routes everything through tools). The abort is recognised by the transcript
+   * driver and does NOT count as a terminal failure. A run that ends without
+   * calling it gets one corrective re-prompt. Omitted: no `output` tool, and the
+   * SDK's natural stop.
    */
   outputSchema?: Record<string, unknown>;
   /**
@@ -796,7 +796,7 @@ export class PiRunner {
           return presentation ? { presentation } : undefined;
         },
         ...(signal ? { stopSignal: signal } : {}),
-        // Abort the SDK loop as soon as `output` has settled the run
+        // Abort the SDK loop at the end of the turn in which `output` settled the run
         // (delivered, or refused too often). `session.abort()` resolves once the agent
         // is idle; detached because the driver callback is synchronous.
         onOutputSettled: () => {

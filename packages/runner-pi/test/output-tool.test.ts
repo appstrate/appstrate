@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from "bun:test";
-import { entriesOf, offeredTools, runAgainstStub, stubGatewayModel } from "./helpers.ts";
+import {
+  entriesOf,
+  offeredTools,
+  runAgainstStub,
+  stubGatewayModel,
+  toolCallTurn,
+} from "./helpers.ts";
 
 describe("PiRunner — output tool", () => {
   it("offers no `output` without an output schema", async () => {
@@ -36,26 +42,7 @@ describe("PiRunner — output tool", () => {
       runner: { modelRetry: false, outputSchema: { type: "object" } },
       respond: () => {
         if (calls++ > 0) return new Response("stop", { status: 400 });
-        const chunk = (delta: unknown, finish: string | null) =>
-          `data: ${JSON.stringify({
-            id: "c1",
-            object: "chat.completion.chunk",
-            created: 0,
-            model: "gateway-model",
-            choices: [{ index: 0, delta, finish_reason: finish }],
-          })}\n\n`;
-        const toolCall = {
-          index: 0,
-          id: "call_1",
-          type: "function",
-          function: { name: "output", arguments: JSON.stringify({ data: { ok: true } }) },
-        };
-        return new Response(
-          chunk({ role: "assistant", tool_calls: [toolCall] }, null) +
-            chunk({}, "tool_calls") +
-            "data: [DONE]\n\n",
-          { headers: { "Content-Type": "text/event-stream" } },
-        );
+        return toolCallTurn({ name: "output", args: { data: { ok: true } } });
       },
     });
     expect(sink.events.some((event) => event.type === "output.emitted")).toBe(false);
@@ -85,6 +72,51 @@ describe("PiRunner — output tool", () => {
       ],
       finish_reason: "tool_call",
     });
+    expect(sink.finalized?.status).toBe("success");
+    expect(sink.finalized?.output).toEqual({ ok: true });
+  });
+
+  // A model often writes its deliverable and calls `output` in one message.
+  it("lets the calls made beside `output` finish, and asks the model nothing more", async () => {
+    let written = false;
+    const { requests, sink } = await runAgainstStub({
+      model: stubGatewayModel("openai-completions"),
+      runner: {
+        modelRetry: false,
+        outputSchema: { type: "object" },
+        extensionFactories: [
+          (pi) => {
+            pi.registerTool({
+              name: "write_report",
+              label: "write_report",
+              description: "Writes the report.",
+              parameters: { type: "object", properties: {} },
+              async execute(_id, _args, signal) {
+                await Bun.sleep(50);
+                signal?.throwIfAborted();
+                written = true;
+                return { content: [{ type: "text", text: "Written" }], details: {} };
+              },
+            });
+          },
+        ],
+      },
+      respond: () =>
+        toolCallTurn(
+          { name: "output", args: { data: { ok: true } } },
+          { name: "write_report", args: {} },
+        ),
+    });
+
+    expect(written).toBe(true);
+    expect(requests).toHaveLength(1);
+    const responses = entriesOf(sink.events).flatMap((entry) =>
+      entry.kind === "message" && entry.role === "tool" ? entry.parts : [],
+    );
+    expect(responses).toMatchObject([
+      { id: "call_1", is_error: false },
+      { id: "call_2", is_error: false },
+    ]);
     expect(sink.finalized?.status).toBe("success");
     expect(sink.finalized?.output).toEqual({ ok: true });
   });

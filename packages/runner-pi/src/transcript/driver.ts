@@ -125,7 +125,10 @@ export interface TranscriptDriverOptions {
    * so do {@link MAX_OUTPUT_REJECTIONS} refusals, which fail it.
    */
   outputRequired?: boolean;
-  /** Called once, synchronously, when `output` settles the loop: the host stops it. */
+  /**
+   * Called synchronously at the end of a turn once `output` has settled the loop: the host stops
+   * it. Not before, so the calls made beside `output` run to their end.
+   */
   onOutputSettled?: () => void;
   /** The window the model runs against, stamped on each assistant message; `assumed`: the fallback. */
   contextWindow?: { tokens: number; assumed?: boolean };
@@ -455,15 +458,13 @@ export function createTranscriptDriver(
         ],
       });
     }
-    // The first verdict stands: calls of the same batch still settle after the stop.
-    if (!options.outputRequired || outputSettled()) return;
+    if (!options.outputRequired || outputSettled()) return; // The first verdict stands.
     if (event.toolName !== OUTPUT_TOOL_NAME) {
       if (!isError) outputDeferrals = 0;
       return;
     }
     if (!isError) {
       outputCompleted = true;
-      options.onOutputSettled?.();
       return;
     }
     const deferred = outputDeferring > 0;
@@ -480,7 +481,6 @@ export function createTranscriptDriver(
       message: outputExhausted.message,
       code: outputExhausted.code,
     });
-    options.onOutputSettled?.();
   };
 
   const streamDelta = (event: PiAssistantMessageEvent): void => {
@@ -533,6 +533,7 @@ export function createTranscriptDriver(
         return;
       case "turn_end":
         if (event.message?.role === "assistant") latch(event.message);
+        if (outputSettled()) options.onOutputSettled?.();
         return;
       case "agent_end": {
         const last = event.messages?.findLast((message) => message.role === "assistant");

@@ -28,10 +28,10 @@ The sandbox needs a sandbox backend (`SANDBOX_ADAPTER=docker` or `firecracker`):
 
 The runner registers two tools without any declaration:
 
-| Tool           | Purpose                                                                                                                                                                                                                       |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `output`       | Returns the run's structured result as its `data` argument, whose schema is the agent's `output.schema`, and the call is validated. A successful call ends the run. Present exactly when the agent declares an output schema. |
-| `publish_file` | Publishes a file as a durable run file immediately and returns its `appfile://` URI: text the agent passes with a name (up to 1 MiB), or, when the run has a workspace, a workspace file. Present on every run.               |
+| Tool           | Purpose                                                                                                                                                                                                                                                                               |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `output`       | Returns the run's structured result as its `data` argument, whose schema is the agent's `output.schema`, and the call is validated. A successful call ends the run once the tools called in the same message have finished. Present exactly when the agent declares an output schema. |
+| `publish_file` | Publishes a file as a durable run file immediately and returns its `appfile://` URI: text the agent passes with a name (up to 1 MiB), or, when the run has a workspace, a workspace file. Present on every run.                                                                       |
 
 ## Platform tools
 
