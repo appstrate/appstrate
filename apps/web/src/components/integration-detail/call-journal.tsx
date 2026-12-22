@@ -16,14 +16,14 @@ import {
   type IntegrationCall,
   type IntegrationUsage,
 } from "../../hooks/use-integration-usage";
-import { useCallerName } from "../../hooks/use-caller-name";
+import { useCaller } from "../../hooks/use-caller";
 import { usePackagePagePath } from "../../hooks/use-sheet-opens";
 import { useSpansSpaces } from "../../hooks/use-spans-spaces";
 import { useUrlModal } from "../../hooks/use-url-modal";
 import { agentChoices, isPackageId } from "../../lib/agent-filter";
 import { formatDateField, formatDay, formatRelativeTime } from "../../lib/format-date";
 import { formatDuration } from "../../lib/format-duration";
-import { CALLER_LABELS, toolText } from "../../lib/integration-calls";
+import { toolText } from "../../lib/integration-calls";
 import { isQueryInFlight } from "../../lib/query-state";
 import { spaceLabel } from "../../lib/space-label";
 import { SPACE_PARAM } from "../../lib/space-filter";
@@ -40,6 +40,7 @@ import {
 import { useColumnVisibility } from "../../stores/column-visibility-store";
 import type { useSpacesFor } from "../../hooks/use-space-action";
 import { CallResult } from "../call-detail";
+import { CallerIdentity, CallerPlaceholder } from "../caller-identity";
 import { DataTable, type DataColumn } from "../data-table";
 import { DetailSectionCard } from "../detail-section-card";
 import { KeysetListFooter, ListToolbar, type FilterSpec } from "../list-toolbar";
@@ -91,7 +92,7 @@ export function CallJournal({
     : counted.data?.totals.calls;
 
   const { columns, menu } = useColumnVisibility("integration-calls", useCallColumns());
-  const callerOf = useCallerName();
+  const callerOf = useCaller();
   const panel = useUrlModal(CALL_PARAM);
 
   return (
@@ -141,7 +142,7 @@ export function CallJournal({
             rowAction={(call) => panel.open(String(call.id))}
             rowLabel={(call) =>
               t("integration.usage.journal.open", {
-                name: callerOf(call),
+                name: callerOf(call).name,
                 date: formatDateField(call.createdAt, "seconds"),
               })
             }
@@ -204,7 +205,7 @@ export function CallJournalSkeleton({ narrowed }: { narrowed: boolean }) {
 function useCallColumns(): DataColumn<IntegrationCall>[] {
   const { t } = useTranslation("settings");
   const now = useNowTick();
-  const callerOf = useCallerName();
+  const callerOf = useCaller();
   const spaceColumn = useSpaceColumn<IntegrationCall>(useSpansSpaces());
   return [
     {
@@ -225,7 +226,8 @@ function useCallColumns(): DataColumn<IntegrationCall>[] {
       header: t("integration.usage.column.caller"),
       width: 150,
       elastic: true,
-      cell: (call) => <CellText title={callerOf(call)}>{callerOf(call)}</CellText>,
+      cell: (call) => <CallerIdentity caller={callerOf(call)} />,
+      placeholder: <CallerPlaceholder />,
     },
     ...spaceColumn,
     {
@@ -296,6 +298,7 @@ function useCallFilterSpecs({
   days: IntegrationUsage["days"] | undefined;
 }): FilterSpec[] {
   const { t } = useTranslation(["settings", "common"]);
+  const callerOf = useCaller();
   const { tool, caller, day } = view;
 
   const tools = new Set(usage?.tools.flatMap((row) => row.tool_name ?? []));
@@ -316,11 +319,15 @@ function useCallFilterSpecs({
     ...agentChoices(
       [...agents].map(([id, name]) => ({ id, display_name: name, icon: null, color: null })),
       chosenAgent,
-    ).map(({ id, label }) => ({ value: id, label })),
-    ...[...origins].map((origin) => ({
-      value: origin,
-      label: t(CALLER_LABELS[origin], { count: 2 }),
+    ).map(({ id, label }) => ({
+      value: id,
+      label,
+      icon: callerOf({ origin: "agent", agent_package_id: id, agent_name: label }).icon,
     })),
+    ...[...origins].map((origin) => {
+      const { name, icon } = callerOf({ origin, agent_package_id: null, agent_name: null }, 2);
+      return { value: origin, label: name, icon };
+    }),
   ];
 
   return [
