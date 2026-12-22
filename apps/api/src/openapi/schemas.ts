@@ -1892,6 +1892,7 @@ export const schemas = {
       "package_ephemeral",
       "unread",
       "file_counts",
+      "origin_run",
       "sub_runs",
     ],
     properties: {
@@ -2208,6 +2209,26 @@ export const schemas = {
         minimum: 0,
         description:
           "The tool calls the run's assistant messages carry, counted as its events are recorded; those of its sub-runs are not included (see `sub_runs`). Null = not recorded: the run was launched before the count existed. Never read `null` as 0.",
+      },
+      origin_run: {
+        type: ["object", "null"],
+        description:
+          "The run named by `origin_run_id`, for display. Null when no run launched this one, and when the caller may not read that run in the spaces this request covers: the request's own space on `/api/runs*`, agent and schedule routes, every space the caller reaches on `/api/orgs/{orgId}/runs*`. A run launched through the MCP server may have its launcher in another space; `origin_run_id` is then still set.",
+        required: ["id", "runNumber", "spaceId", "packageId", "agent_name", "package_ephemeral"],
+        properties: {
+          id: { type: "string" },
+          runNumber: { type: ["integer", "null"] },
+          spaceId: { type: "string" },
+          packageId: {
+            type: ["string", "null"],
+            description: "Its agent. Null when that agent has been deleted.",
+          },
+          agent_name: {
+            type: ["string", "null"],
+            description: "Its agent's name, copied at launch.",
+          },
+          package_ephemeral: { type: "boolean", description: "True for an inline run." },
+        },
       },
       sub_runs: {
         type: ["object", "null"],

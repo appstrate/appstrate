@@ -302,6 +302,23 @@ describe("run launch origin", () => {
     expect(await res.json()).toMatchObject({ tool_call_count: 0, sub_runs: null });
   });
 
+  it("answers a launch with the run that made it", async () => {
+    const parent = await launchedRunId(await dispatchInProcess(inlineRequest(authHeaders(ctx))));
+    const res = await dispatchInProcess(inlineRequest(authHeaders(ctx)), {
+      origin: { runId: parent, toolCallId: "toolu_child" },
+    });
+    expect(res.status).toBe(201);
+    expect(await res.json()).toMatchObject({
+      origin_run_id: parent,
+      origin_run: {
+        id: parent,
+        spaceId: ctx.defaultSpaceId,
+        packageId: await packageOf(parent),
+        package_ephemeral: true,
+      },
+    });
+  });
+
   it("records no origin for a REST launch, whatever headers it sends", async () => {
     const forged = {
       ...authHeaders(ctx),

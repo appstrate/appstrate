@@ -2,7 +2,7 @@
 
 /**
  * One tree of three levels, read as a caller reads it (#2774): the `level` and `root_run_id`
- * filters, the `sub_runs` figures of a row, and the files of the conversation that launched it.
+ * filters, the `origin_run` and the `sub_runs` figures of a row, and the files of the conversation that launched it.
  *
  *     root (launched by the conversation)
  *     ├─ middle
@@ -27,7 +27,7 @@ import {
   memberContext,
   type TestContext,
 } from "../../helpers/auth.ts";
-import { seedAgent, seedRun, seedSchedule } from "../../helpers/seed.ts";
+import { seedAgent, seedRun, seedSchedule, seedSpace } from "../../helpers/seed.ts";
 
 const app = getTestApp();
 
@@ -302,6 +302,162 @@ describe("run tree reads", () => {
       });
       const [row] = (await list(owner, "/api/runs?level=root&fields=status")).data;
       expect(Object.keys(row!).sort()).toEqual(["id", "status"]);
+    });
+  });
+
+  describe("origin_run", () => {
+    const originOf = (page: Page, id: string) => page.data.find((row) => row.id === id)?.origin_run;
+
+    async function detail(ctx: TestContext, prefix: string, id: string): Promise<Row> {
+      const res = await app.request(`${prefix}/${id}`, { headers: authHeaders(ctx) });
+      expect(res.status).toBe(200);
+      return (await res.json()) as Row;
+    }
+
+    /** `id` as the row it launched describes it. */
+    const described = (id: string, own: Record<string, unknown> = {}) => ({
+      id,
+      runNumber: null,
+      spaceId: owner.defaultSpaceId,
+      packageId: agentId,
+      agent_name: null,
+      package_ephemeral: false,
+      ...own,
+    });
+
+    /** A run of the launcher in the default space, launched through the MCP server by `originRunId`. */
+    const launchedBy = async (originRunId: string, userId = launcher.user.id) =>
+      (
+        await seedRun({
+          packageId: agentId,
+          orgId: owner.orgId,
+          spaceId: owner.defaultSpaceId,
+          userId,
+          originRunId,
+        })
+      ).id;
+
+    it("names the parent of a sub-run and the launcher of an MCP-launched run, on every read", async () => {
+      await db
+        .update(runs)
+        .set({ runNumber: 42, agentName: "Root agent" })
+        .where(eq(runs.id, ids.root));
+      const root = described(ids.root, { runNumber: 42, agent_name: "Root agent" });
+      const expected: [string, unknown][] = [
+        [ids.root, null],
+        [ids.alone, null],
+        [ids.middle, root],
+        [ids.viaMcp, root],
+        [ids.failed, described(ids.middle)],
+      ];
+      for (const path of [...bothLists(""), "/api/agents/@runtree/agent/runs"]) {
+        const page = await list(launcher, path);
+        for (const [id, origin] of expected) expect(originOf(page, id)).toEqual(origin);
+      }
+      for (const prefix of bothLists("")) {
+        for (const [id, origin] of expected) {
+          expect((await detail(launcher, prefix, id)).origin_run).toEqual(origin);
+        }
+      }
+      const schedule = await seedSchedule({
+        packageId: agentId,
+        orgId: owner.orgId,
+        spaceId: owner.defaultSpaceId,
+        userId: launcher.user.id,
+      });
+      await db.update(runs).set({ scheduleId: schedule.id }).where(eq(runs.id, ids.viaMcp));
+      const history = await list(launcher, `/api/schedules/${schedule.id}/runs`);
+      expect(history.data.map((row) => row.origin_run)).toEqual([root]);
+    });
+
+    it("is null once that run is deleted", async () => {
+      expect(originOf(await list(owner, "/api/runs"), ids.adopted)).toBeNull();
+      await db.delete(runs).where(eq(runs.id, ids.middle));
+      expect(originOf(await list(owner, "/api/runs"), ids.failed)).toBeNull();
+      expect((await detail(owner, "/api/runs", ids.failed)).origin_run).toBeNull();
+    });
+
+    it("names an inline launcher as such, and one whose agent was deleted", async () => {
+      const shadow = await seedAgent({
+        id: "@inline/shadow",
+        orgId: owner.orgId,
+        ephemeral: true,
+      });
+      await db.update(runs).set({ packageId: shadow.id }).where(eq(runs.id, ids.root));
+      await db.update(runs).set({ packageId: null }).where(eq(runs.id, ids.middle));
+      const page = await list(owner, "/api/runs");
+      expect(originOf(page, ids.viaMcp)).toEqual(
+        described(ids.root, { packageId: shadow.id, package_ephemeral: true }),
+      );
+      expect(originOf(page, ids.failed)).toEqual(described(ids.middle, { packageId: null }));
+    });
+
+    it("says nothing of a launcher in a space the request does not cover", async () => {
+      const elsewhere = await seedSpace({
+        orgId: owner.orgId,
+        name: "Elsewhere",
+        visibility: "closed",
+      });
+      // The launcher's own run: it is the space it does not reach, not the run's actor.
+      const hidden = await seedRun({
+        packageId: agentId,
+        orgId: owner.orgId,
+        spaceId: elsewhere.id,
+        userId: launcher.user.id,
+        runNumber: 7,
+      });
+      const id = await launchedBy(hidden.id);
+      const [oneSpace, everySpace] = bothLists("") as [string, string];
+      for (const [ctx, path, origin] of [
+        [launcher, oneSpace, null],
+        [launcher, everySpace, null],
+        [owner, oneSpace, null],
+        [owner, everySpace, described(hidden.id, { spaceId: elsewhere.id, runNumber: 7 })],
+      ] as const) {
+        const page = await list(ctx, path);
+        expect(page.data.find((row) => row.id === id)!.origin_run_id).toBe(hidden.id);
+        expect(originOf(page, id)).toEqual(origin);
+        expect((await detail(ctx, path, id)).origin_run).toEqual(origin);
+      }
+    });
+
+    it("says nothing of another member's run without `runs:read-all`", async () => {
+      const foreign = await seedRun({
+        packageId: agentId,
+        orgId: owner.orgId,
+        spaceId: owner.defaultSpaceId,
+        userId: owner.user.id,
+        runNumber: 9,
+      });
+      const id = await launchedBy(foreign.id);
+      const paths = [...bothLists(""), "/api/agents/@runtree/agent/runs"];
+      for (const [ctx, origin] of [
+        [launcher, null],
+        [owner, described(foreign.id, { runNumber: 9 })],
+      ] as const) {
+        for (const path of paths) expect(originOf(await list(ctx, path), id)).toEqual(origin);
+        for (const prefix of bothLists("")) {
+          expect((await detail(ctx, prefix, id)).origin_run).toEqual(origin);
+        }
+      }
+    });
+
+    it("names a run the caller may read and the list's filter leaves out", async () => {
+      const id = await launchedBy(ids.root, owner.user.id);
+      for (const path of bothLists("?user=me")) {
+        const page = await list(owner, path);
+        expect(page.data.map((row) => row.id)).toEqual([id]);
+        expect(originOf(page, id)).toEqual(described(ids.root));
+      }
+    });
+
+    it("follows `fields`", async () => {
+      const [selected] = (await list(owner, "/api/runs?q=&level=sub&limit=1&fields=origin_run"))
+        .data;
+      expect(selected).toEqual({ id: ids.adopted, origin_run: null });
+      const page = await list(owner, `/api/runs?origin_run_id=${ids.root}&fields=origin_run_id`);
+      expect(namesOf(page.data)).toEqual(["active", "middle", "unpriced", "viaMcp"]);
+      for (const row of page.data) expect(Object.keys(row).sort()).toEqual(["id", "origin_run_id"]);
     });
   });
 

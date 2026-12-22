@@ -216,6 +216,16 @@ export interface RunWireDto {
   tool_call_count: number | null;
 }
 
+/** The run that launched a run, as its row names it: the fields of that run's own row. */
+export interface OriginRun {
+  id: string;
+  runNumber: number | null;
+  spaceId: string;
+  packageId: string | null;
+  agent_name: string | null;
+  package_ephemeral: boolean;
+}
+
 /** The runs below a run at every depth, added up without the run itself. */
 export interface SubRunsSummary {
   total: number;
@@ -290,6 +300,8 @@ export type EnrichedRun = RunWireDto & {
    * produced.
    */
   file_counts: { input: number; output: number };
+  /** `origin_run_id`'s run; null without one, and when the caller may not read that run. */
+  origin_run: OriginRun | null;
   /** Null for a run with none below it. A run launched through the MCP server is below no run. */
   sub_runs: SubRunsSummary | null;
   /** True if the run's source package is an inline/ephemeral shadow (POST /api/runs/inline). */

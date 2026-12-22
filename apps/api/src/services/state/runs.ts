@@ -96,10 +96,10 @@ import type {
   EnrichedRun,
   RunConnectionUsed,
   RunIntegrationUnboundWire,
-  SubRunsSummary,
   ListEnvelope,
 } from "@appstrate/shared-types";
 import { worstPricingStatus } from "../pricing-provenance.ts";
+import { readOriginRuns } from "./origin-runs.ts";
 import { readSubRuns } from "./sub-runs.ts";
 
 export const RUN_HISTORY_FIELDS = ["checkpoint", "result"] as const;
@@ -430,7 +430,7 @@ function projectIntegrationsUnbound(
 function mapEnrichedRun(
   r: EnrichedRunRow,
   canReadAgentInput: boolean,
-  subRuns: SubRunsSummary | null,
+  relatives: RunRelatives,
 ): EnrichedRun {
   const snapshot = readResolvedConnections(r.run.resolvedConnections);
   return {
@@ -458,8 +458,31 @@ function mapEnrichedRun(
       input: extractFileIds(r.run.input).length,
       output: Number(r.outputFileCount),
     },
-    sub_runs: subRuns,
+    ...relatives,
   };
+}
+
+type RunRelatives = Pick<EnrichedRun, "origin_run" | "sub_runs">;
+
+/**
+ * What the rows of a page say of other runs, one read each and only when `fields` selects it.
+ * `readable` = the runs the caller may read, whatever the list is filtered on.
+ */
+async function readRunRelatives(
+  orgId: string,
+  readable: SQL,
+  rows: readonly RunProjection[],
+  fields: ReadonlySet<string> | null,
+): Promise<(row: RunProjection) => RunRelatives> {
+  const rowsFor = (field: keyof RunRelatives) => (!fields || fields.has(field) ? rows : []);
+  const [originRuns, subRuns] = await Promise.all([
+    readOriginRuns(readable, rowsFor("origin_run")),
+    readSubRuns(orgId, rowsFor("sub_runs")),
+  ]);
+  return (row) => ({
+    origin_run: (row.originRunId && originRuns.get(row.originRunId)) || null,
+    sub_runs: subRuns.get(row.id) ?? null,
+  });
 }
 
 // --- Runs ---
@@ -1952,8 +1975,11 @@ type RunListPage = ListEnvelope<Partial<EnrichedRun>> & { total: number };
  */
 async function listRunsWithFilter(
   orgId: string,
-  /** Where the cursor may be: the runs the caller reaches, so a run it cannot read is no pivot. */
-  cursorScope: SQL,
+  /**
+   * The runs the caller may read, whatever `filter` keeps: a run outside it is no cursor and is
+   * not named by the row it launched.
+   */
+  readable: SQL,
   filter: SQL,
   page: { limit: number; startingAfter?: string },
   actor: Actor | null,
@@ -1962,12 +1988,7 @@ async function listRunsWithFilter(
   fields: ReadonlySet<string> | null,
 ): Promise<RunListPage> {
   const { limit, startingAfter } = page;
-  const boundary = await olderThanTimestampCursor(
-    runs.startedAt,
-    runs.id,
-    startingAfter,
-    cursorScope,
-  );
+  const boundary = await olderThanTimestampCursor(runs.startedAt, runs.id, startingAfter, readable);
   const pageFilter = and(filter, boundary);
   // `total` counts the whole filtered list (not the part after the cursor); it
   // and the page are independent reads, issued concurrently. Both are
@@ -1994,16 +2015,15 @@ async function listRunsWithFilter(
 
   const hasMore = rows.length > limit;
   const pageRows = hasMore ? rows.slice(0, limit) : rows;
-  const subRuns =
-    !fields || fields.has("sub_runs")
-      ? await readSubRuns(
-          orgId,
-          pageRows.map((row) => row.run),
-        )
-      : null;
+  const relativesOf = await readRunRelatives(
+    orgId,
+    readable,
+    pageRows.map((row) => row.run),
+    fields,
+  );
   const data = pageRows.map((row) =>
     projectFields(
-      mapEnrichedRun(row, canReadAgentInput(row.run.spaceId), subRuns?.get(row.run.id) ?? null),
+      mapEnrichedRun(row, canReadAgentInput(row.run.spaceId), relativesOf(row.run)),
       fields,
       ["id"],
     ),
@@ -2091,8 +2111,9 @@ export async function listGlobalRuns(
     actor = null,
   } = options;
 
-  const reach = and(eq(runs.orgId, orgId), runReadCondition(grants, actor, ownOnly))!;
-  const conditions = [reach, ...runListConditions({ status, search })];
+  const readable = and(eq(runs.orgId, orgId), runReadCondition(grants, actor))!;
+  const conditions = [readable, ...runListConditions({ status, search })];
+  if (ownOnly) conditions.push(runReadCondition(grants, actor, ownOnly));
   if (unread) conditions.push(unreadRunCondition(actor));
   if (startDate) conditions.push(gte(runs.startedAt, startDate));
   if (endDate) conditions.push(lte(runs.startedAt, endDate));
@@ -2153,7 +2174,7 @@ export async function listGlobalRuns(
   );
   return listRunsWithFilter(
     orgId,
-    reach,
+    readable,
     and(...conditions)!,
     { limit, startingAfter },
     actor,
@@ -2220,11 +2241,14 @@ export async function getRunFull(
     inlinePrompt = pkg?.content ? pkg.content : null;
   }
 
+  // Not `visibility`: a launch or a cancellation answers its run without one.
+  const readable = and(eq(runs.orgId, orgId), runReadCondition(grants, actor))!;
+  const relativesOf = await readRunRelatives(orgId, readable, [row.run], null);
   return {
     ...mapEnrichedRun(
       row,
       grants.some((g) => g.spaceId === row.run.spaceId && readsAgentContent(g.permissions)),
-      (await readSubRuns(orgId, [row.run])).get(row.run.id) ?? null,
+      relativesOf(row.run),
     ),
     inline_manifest: inlineManifest,
     inline_prompt: inlinePrompt,
