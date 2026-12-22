@@ -93,10 +93,9 @@ const runResourceSchema = z
   })
   .transform(({ started_at, ...rest }): RunUpdate => ({ ...rest, startedAt: started_at }));
 
-/** The lifecycle subset of a `GET /api/runs/:id` body, `undefined` when it is not a run. */
-export function parseRunResource(body: unknown): RunUpdate | undefined {
-  const parsed = runResourceSchema.safeParse(body);
-  return parsed.success ? parsed.data : undefined;
+/** The lifecycle subset of a `GET /api/runs/:id` body; throws when it is not a run. */
+export function parseRunResource(body: unknown): RunUpdate {
+  return runResourceSchema.parse(body);
 }
 
 /** Read the scoping context out of the chat host's forwarded headers (case-tolerant). */
@@ -193,7 +192,7 @@ export function extractRunFiles(result: unknown): ChatRunFile[] {
  * One page of `GET /api/files?runId=…&purpose=agent_output`, narrowed to what
  * this run PRODUCED.
  */
-interface ProducedFileList {
+export interface ProducedFileList {
   /** The rows on this page that this run produced. */
   files: ChatRunFile[];
   /**
@@ -211,7 +210,7 @@ interface ProducedFileList {
  * endpoint (and the same predicate) the run page's Outcome pane uses. This is
  * the AUTHORITATIVE set.
  *
- * Returns `undefined` — NOT an empty page — when `payload` is not a list
+ * Throws, rather than return an empty page, when `payload` is not a list
  * envelope at all (an error body, a truncated response, anything unparseable):
  * an envelope listing zero rows is a run that produced nothing, a body that is
  * not an envelope is no answer at all.
@@ -221,13 +220,10 @@ interface ProducedFileList {
  * `start_run` payload also read — a package may not import from
  * `apps/web`, but all three can import core.
  */
-export function producedFilesFromFileList(
-  payload: unknown,
-  runId: string,
-): ProducedFileList | undefined {
+export function producedFilesFromFileList(payload: unknown, runId: string): ProducedFileList {
   const envelope = asRecordOrNull(payload);
   const rows = envelope?.data;
-  if (!Array.isArray(rows)) return undefined;
+  if (!Array.isArray(rows)) throw new Error("module-chat: the produced files are not a list");
   const out: ChatRunFile[] = [];
   for (const row of rows) {
     const r = asRecordOrNull(row);

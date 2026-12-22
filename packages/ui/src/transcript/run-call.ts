@@ -70,8 +70,7 @@ export function runCallOf(item: ToolCallItem): RunCall | null {
   const launch = isRunLaunchCall(item.name, item.arguments);
   const { response, launched, runEnded } = item;
   if (!launch && !launched) return null;
-  // A failed run is an error response carrying that run. Where the platform recorded the launch, a
-  // response naming another run says nothing of this one.
+  // An error response may carry the run, failed. A response naming another run is not this one's.
   const named = response ? runResource(response.response) : null;
   const resource = launched && named?.id !== launched.runId ? null : named;
   const runId = launched?.runId ?? (typeof resource?.id === "string" ? resource.id : null);

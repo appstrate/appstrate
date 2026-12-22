@@ -66,6 +66,13 @@ function endsOpen(entries: TranscriptReading["entries"]): boolean {
   return last !== undefined && !(last.kind === "step" && last.type === "turn_end");
 }
 
+/** A message sent from this page, with what sends it again. */
+interface SentTurn extends PendingTurn, Pick<SubmittedTurn, "message"> {
+  append: AppendMessage;
+  /** The last entry held when it first went out, "0" for none: a stored copy of it comes after. */
+  after: string;
+}
+
 export interface ConversationRuntimeProps {
   id: string;
   transport?: ChatTransport;
@@ -101,9 +108,8 @@ export function useConversationRuntime({
   const { t, attachTarget } = useChatHost();
   const scope = useConversationScope();
   const { takeForTurn } = turnSkills;
-  // File attachments: the composer stages picked files through the HOST uploader, into the
-  // caller's personal space, as `upload://` file parts the server materializes into durable
-  // files of the conversation.
+  // Picked files are staged through the HOST uploader, into the caller's personal space, as
+  // `upload://` parts the server materializes into files of the conversation.
   const getAttachTarget = useLatest(attachTarget);
   const attachments = useMemo(
     () =>
@@ -125,7 +131,7 @@ export function useConversationRuntime({
   const getEntries = useLatest(entries);
 
   // The messages sent from this page, shown until their stored entries arrive.
-  const [pending, setPending] = useState<readonly PendingTurn[]>([]);
+  const [pending, setPending] = useState<readonly SentTurn[]>([]);
   // A send is on its way to the server.
   const [sending, setSending] = useState(false);
   // The entry a turn runs since, until a `turn_end` follows it: the message of the last send the
@@ -167,11 +173,6 @@ export function useConversationRuntime({
   const confirmed = useRef(isPersisted);
   useEffect(() => () => setSessionAwaitingCreation(id, false), [id]);
 
-  // The turns not accepted yet, by `localId`: what a refused one is sent again with, and the last
-  // entry held when it first went out (a stored copy of it comes after).
-  const sentTurns = useRef(
-    new Map<string, { append: AppendMessage; turn: SubmittedTurn; after: string | null }>(),
-  );
   const [messageQueue] = useState(createMessageQueue);
   // The turns on their way to the server: one send each at a time.
   const delivering = useRef(new Set<string>());
@@ -181,7 +182,6 @@ export function useConversationRuntime({
   const accept = useCallback(
     (localId: string, userEntryId: string, creating: boolean) => {
       const current = getTransport();
-      sentTurns.current.delete(localId);
       setPending((previous) =>
         previous.map((held) =>
           held.localId === localId ? { ...held, userEntryId, refusal: undefined } : held,
@@ -201,10 +201,11 @@ export function useConversationRuntime({
     [getTransport, queryClient, id, onCreated],
   );
 
-  // Sends the turn `localId` (already pending), as a fresh send would be computed now. With
-  // `reconcile`, the stored transcript is read first: a send whose answer was lost may be stored.
+  // Sends `turn` (already pending), as a fresh send would be computed now. With `reconcile`, the
+  // stored transcript is read first: a send whose answer was lost may be stored.
   const deliver = useCallback(
-    async (localId: string, turn: SubmittedTurn, reconcile: boolean) => {
+    async (turn: SentTurn, reconcile: boolean) => {
+      const { localId } = turn;
       const current = getTransport();
       // A turn needs the organization's route: without the host's transport there is nowhere to send it.
       if (!current) throw new Error("module-chat: a turn was sent before the host's transport");
@@ -223,7 +224,7 @@ export function useConversationRuntime({
       setSending(true);
       try {
         if (reconcile) {
-          const sentAfter = Number(sentTurns.current.get(localId)?.after ?? 0);
+          const sentAfter = Number(turn.after);
           const known = getEntries();
           // Neither an entry held before the send, nor one another send was accepted as.
           const excluded = new Set([
@@ -259,13 +260,11 @@ export function useConversationRuntime({
         accept(localId, accepted.user_entry_id, creating);
       } catch (error) {
         const refusal = turnRefusalOf(error) ?? LOST_ANSWER;
-        const sent = sentTurns.current.get(localId);
         // Another turn took the conversation first (ended runs start one): the message waits for
         // its end in the queue. Not one whose answer was lost: that turn may be its own.
-        if (sent && !reconcile && refusalCode(refusal) === "chat_turn_in_flight") {
-          sentTurns.current.delete(localId);
+        if (!reconcile && refusalCode(refusal) === "chat_turn_in_flight") {
           setPending((previous) => previous.filter((held) => held.localId !== localId));
-          messageQueue.putBack(queuedAgain(sent.append));
+          messageQueue.putBack(queuedAgain(turn.append));
           setAwaitedSinceId(lastHeldId);
           return;
         }
@@ -295,39 +294,39 @@ export function useConversationRuntime({
   const onNew = useCallback(
     async (append: AppendMessage) => {
       const localId = crypto.randomUUID();
-      const turn = submittedTurnOf(append, localId);
-      const held = getEntries();
-      const stored = new Set(held.map((entry) => entry.id));
+      const entries = getEntries();
+      const stored = new Set(entries.map((entry) => entry.id));
+      const turn: SentTurn = {
+        ...submittedTurnOf(append, localId),
+        localId,
+        userEntryId: null,
+        append,
+        after: entries[entries.length - 1]?.id ?? "0",
+      };
       // A refused send is replaced by the next one the composer sends.
-      for (const refused of getPending()) {
-        if (refused.refusal !== undefined) sentTurns.current.delete(refused.localId);
-      }
-      sentTurns.current.set(localId, { append, turn, after: held[held.length - 1]?.id ?? null });
       setPending((previous) => [
         ...previous.filter(
           (held) =>
             held.refusal === undefined &&
             (held.userEntryId === null || !stored.has(held.userEntryId)),
         ),
-        { localId, parts: turn.parts, userEntryId: null },
+        turn,
       ]);
-      await deliver(localId, turn, false);
+      await deliver(turn, false);
     },
-    [getEntries, getPending, deliver],
+    [getEntries, deliver],
   );
 
   // « Réessayer » on a refused send: the same turn again, under the same message. A send whose
   // answer was lost is first looked up in the stored transcript.
   const resend = useCallback(
     (localId: string) => {
-      const held = sentTurns.current.get(localId);
       const refused = getPending().find((turn) => turn.localId === localId);
-      if (!held || refused?.refusal === undefined) return;
-      const lost = answerWasLost(refused.refusal);
+      if (refused?.refusal === undefined) return;
       setPending((previous) =>
         previous.map((turn) => (turn.localId === localId ? { ...turn, refusal: undefined } : turn)),
       );
-      void deliver(localId, held.turn, lost);
+      void deliver(refused, answerWasLost(refused.refusal));
     },
     [getPending, deliver],
   );
@@ -336,13 +335,10 @@ export function useConversationRuntime({
     publishLiveConversation(id, { messages, running });
   }, [id, messages, running]);
   useEffect(() => () => withdrawLiveConversation(id), [id]);
-  // LOCAL-FIRST sidebar state for this conversation. The turn's lifecycle is known right here
-  // (`running`) — waiting for the server round-trip (NOTIFY → SSE → refetch) leaves the spinner
-  // blind for seconds. So on every send we patch our own row into the cache (spinner on, fresh
-  // timestamp, moved to the top — the list is updatedAt-desc, so this mirrors the server ordering
-  // and also creates the row for a brand-new conversation the server hasn't persisted yet). When
-  // the turn settles we flip the spinner off and invalidate once to reconcile the server-derived
-  // fields (title, unread, authoritative updatedAt).
+  // LOCAL-FIRST sidebar state: the server's round trip (NOTIFY → SSE → refetch) would leave the
+  // spinner blind for seconds. A turn that starts patches this conversation's row, or creates it
+  // for one the server does not hold yet, at the top (the list is updatedAt-desc). Once it settles
+  // the spinner goes off, and one invalidation reads the title, the unread mark and the timestamp.
   const wasRunning = useRef(false);
   useEffect(() => {
     const listKey = sessionsQueryKey(listOrgId, filterSpaceId);

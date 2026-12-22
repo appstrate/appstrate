@@ -70,8 +70,7 @@ export function ChatRunBlock({
     spaceId,
     runReadAccess((permission) => canIn(spaceId, permission)),
   );
-  // `useRunStatus` seeds its status at mount: a launch result turning terminal later reaches here.
-  const status = live.status ?? (isTerminalRunStatus(call.status) ? call.status : undefined);
+  const { status } = live;
   const terminal = isTerminalRunStatus(status);
   const files = React.useMemo(
     () => mergeRunFiles(initialFiles, live.producedFiles),

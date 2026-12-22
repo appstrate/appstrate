@@ -23,10 +23,9 @@ const CHILD_RUN_FIELDS = [
 export type ChildRun = Pick<EnrichedRun, (typeof CHILD_RUN_FIELDS)[number]>;
 
 /**
- * The runs `runId` launched (`origin_run_id`): its child runs and those its calls to the MCP
- * server launched, which may run in another space, hence the organization's list. The realtime
- * stream refreshes it (`use-global-run-sync`). `launched`: the launches the run's transcript
- * records: none, no read; `null`, it cannot say.
+ * The runs `runId` launched: its child runs and those its calls to the MCP server launched, which
+ * may run in another space, hence the organization's list. `launched`: the launches its transcript
+ * records (none: no read; `null`: it cannot say).
  */
 export function useRunChildren(runId: string, launched: number | null) {
   const orgId = useCurrentOrgId();
@@ -43,7 +42,11 @@ export function useRunChildren(runId: string, launched: number | null) {
         },
       },
     },
-    { enabled: !!orgId && launched !== 0 },
+    {
+      enabled: !!orgId && launched !== 0,
+      // The list schema types a row as optional-keyed; every field `ChildRun` holds is asked for.
+      select: ({ data, total }) => ({ children: data as ChildRun[], total }),
+    },
   );
 }
 
@@ -55,8 +58,7 @@ export function useEndedChildren(
   const { data } = useRunChildren(runId, launched);
   return useMemo(() => {
     const ended = new Map<string, TerminalRunStatus>();
-    // The list schema types a row as optional-keyed; every field `ChildRun` holds is asked for.
-    for (const { id, status } of (data?.data ?? []) as ChildRun[]) {
+    for (const { id, status } of data?.children ?? []) {
       if (isTerminalRunStatus(status)) ended.set(id, status);
     }
     return ended;

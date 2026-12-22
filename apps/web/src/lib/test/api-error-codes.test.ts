@@ -196,6 +196,22 @@ const NOT_SURFACED = new Set([
   "run_sink_expired",
   "timestamp_out_of_tolerance",
   "usage_context_required",
+  // Refusals of `start_run` and `cancel_run`: the tool answers them to the run's model
+  // (`run-tools-mcp.ts`), and no route throws them.
+  "run_tree_actor_missing",
+  "run_tree_cap_reached",
+  "run_tree_connection_not_held",
+  "run_tree_deadline_passed",
+  "run_tree_integration_not_held",
+  "run_tree_no_sandbox_to_share",
+  "run_tree_not_descendant",
+  "run_tree_parent_ended",
+  "run_tree_parent_not_hosted",
+  "run_tree_rate_limited",
+  "run_tree_sandbox_mismatch",
+  "run_tree_skill_not_held",
+  "run_tree_tool_not_held",
+  "run_tree_version_mismatch",
   // Request headers only an API client sets (Idempotency-Key, Appstrate-Version, Appstrate-User).
   "header_not_allowed",
   "idempotency_conflict",

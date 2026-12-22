@@ -49,6 +49,9 @@ class Refused extends Error {
   }
 }
 
+/** In place of a refusal's code: the send's answer never reaches the page. */
+const LOST = "";
+
 type Page = ReturnType<typeof useConversationRuntime> & { aui: ReturnType<typeof useAui> };
 
 function Flush({ page }: { page: Page }) {
@@ -90,6 +93,7 @@ async function open(...refusals: string[]) {
       metadata: message.metadata,
     });
     const code = refusals.shift();
+    if (code === LOST) throw new TypeError("network error");
     if (code) throw new Refused(code);
     return Response.json({ user_entry_id: "100", uploads: [] }, { status: 202 });
   });
@@ -261,6 +265,33 @@ describe("a send refused because a turn is in flight", () => {
     expect(c.queued()).toEqual([]);
     expect(c.showsRefusal()).toBe(true);
     expect(c.running()).toBe(false);
+  });
+});
+
+describe("sending a refused message again", () => {
+  const resend = (c: Awaited<ReturnType<typeof open>>) =>
+    c.act(() => c.page.resend(refusedTurnIdOf(c.messages().at(-1))!));
+
+  it("sends it as it was, under the same message", async () => {
+    const c = await open("chat_turn_scope_changed");
+    await c.send({ ...text("lis-le"), attachments: [FILE] });
+    await resend(c);
+    expect(c.sent).toHaveLength(2);
+    expect(c.sent[1]).toEqual(c.sent[0]!);
+    expect(c.showsRefusal()).toBe(false);
+    expect(c.userMessages()).toBe(2);
+  });
+
+  it("sends nothing when the server had stored it, an older message of the same text aside", async () => {
+    const c = await open(LOST, LOST);
+    await c.send(text("lance"));
+    await resend(c);
+    expect(c.sent).toHaveLength(2);
+    await c.receive(userEntry("4", "lance"));
+    await resend(c);
+    expect(c.sent).toHaveLength(2);
+    expect(c.showsRefusal()).toBe(false);
+    expect(c.running()).toBe(true);
   });
 });
 

@@ -18,21 +18,19 @@ import { RunStatusBadge } from "../status-badge";
 
 const ROW_CLASS = "flex min-h-11 items-center gap-3 px-4 py-2 text-sm";
 
-/** The runs this run launched ({@link useRunChildren}). */
 export function RunChildrenCard({
   run,
   launched,
   className,
 }: {
   run: EnrichedRun;
-  /** The launches the run's transcript records: none, no read; `null`, it cannot say. */
+  /** As {@link useRunChildren} takes it. */
   launched: number | null;
   className?: string;
 }) {
   const { t } = useTranslation("agents");
   const query = useRunChildren(run.id, launched);
-  // The list schema types a row as optional-keyed; every field `ChildRun` holds is asked for.
-  const children = (query.data?.data ?? []) as ChildRun[];
+  const children = query.data?.children ?? [];
   const total = query.data?.total ?? 0;
   const agentName = useRunAgentName({
     spanning: children.some((child) => child.spaceId !== run.spaceId),
@@ -88,7 +86,7 @@ function ChildRunRow({
 }: {
   child: ChildRun;
   agentName: string;
-  /** It runs in another space than the run that launched it: the row names it. */
+  /** It runs in another space than its launcher. */
   elsewhere: boolean;
 }) {
   const { t } = useTranslation("agents");

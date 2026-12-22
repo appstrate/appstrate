@@ -55,7 +55,6 @@ export type GetHeaders = () => Record<string, string>;
  */
 export type ChatRequest = (path: string, init?: RequestInit) => Promise<Response>;
 
-/** See {@link FollowRuns}. */
 export interface RunFollower {
   /** An update of any run the caller reads, whatever its space. */
   onUpdate: (update: RunUpdate) => void;

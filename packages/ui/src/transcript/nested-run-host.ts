@@ -18,10 +18,7 @@ export interface NestedRunHost {
   readPage: RunTranscriptPageReader;
   /** Every response a run's stream got that was not a stream (a refused persona ends its preview here). */
   onStreamRejected?: (res: Response) => unknown;
-  /**
-   * How runs ended, by id, as the platform lists them. A transcript alone misses an end nothing in
-   * it tells: a child its parent cancelled, or one cancelled with its parent.
-   */
+  /** How runs ended, by id. A run's transcript does not tell the ends it caused itself. */
   endedRuns?: ReadonlyMap<string, TerminalRunStatus> | undefined;
   /** The run's page; `undefined` when the reader has none to open. */
   runHref?: (run: { runId: string; spaceId: string; packageId?: string }) => string | undefined;

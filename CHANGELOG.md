@@ -55,8 +55,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Operators
 
-- Drizzle `0141` adds `runs.root_run_id` with its foreign key, and the partial index `idx_runs_root_run_status`, built without `CONCURRENTLY`: on a large `runs` table the index build holds writes to `runs` for the length of its scan (#2742).
-- Drizzle `0142` adds `chat_sessions.turn_choices` and the partial index `idx_runs_origin_chat_completed`, built without `CONCURRENTLY` like the one of `0141` (#2742).
+- Drizzle `0141` adds `runs.root_run_id` with its foreign key and the partial index `idx_runs_root_run_status`; `0142` adds `runs.chat_end_owed`, `chat_sessions.turn_choices` and the partial index `idx_runs_chat_end_owed`. The indexes are built without `CONCURRENTLY`, in the one transaction of the pending migrations: reads and writes of `runs` wait until it commits, for a few scans of the table (#2742).
 - `SIDECAR_INLINE_TOOL_OUTPUT_TOKENS` and `SIDECAR_RUN_TOOL_OUTPUT_BUDGET_TOKENS` are removed: the platform sizes every tool result, per run. Remove them from the environment; they are ignored.
 - The platform and the sidecar image must be of the same release; on Firecracker, install the guest artifacts of that release too.
 - Run `scripts/migration/0077-start-run-tool-calls.ts` (dry run, then `--apply`) after the deploy, with the app serving: it renames the `run_and_wait` tool calls stored in transcripts to `start_run`, without which those calls show as an unknown tool, lose their run card and connect offers, and are replayed to the model under a name it no longer has. It does not block boot. An integration that targets this platform's own MCP server must replace `run_and_wait` with `start_run` in its manifest (`tools_policy`, `default_tools`, an agent's selected tools).
@@ -78,8 +77,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Dashboard
 
 - When a run launched from a conversation ends after the turn that launched it, the conversation starts a new turn with its result, with no message from the person (#2742). That turn keeps the choices of the conversation's last message: model, settings, model of the inline runs, context of every space, language. A notice of the ended run is posted instead when no turn can start.
-- A run launched by another run says so where its trigger is shown, linking to that run; it raises no notification and no unread mark, which its parent's end does (#2742).
-- A run's page lists the runs it launched, with their agent and status, each linking to its page, updated live (#2742). A child run its parent run cancelled, or whose parent ended, says so instead of « Annulé par l'utilisateur ». The run's Journal shows each end of a child run as a step, « Runs enfants terminés ».
+- A run launched by another run is marked so where its trigger is shown, and its page links to the run that launched it (#2742). A child run raises no notification and no unread mark.
+- A run's page lists the runs it launched, with their agent and status, each linking to its page, updated live (#2742). A child run its parent run cancelled, or whose parent ended, says so instead of « Annulé par l'utilisateur ». The run's Journal shows each notice of ended child runs as a step, « Fin d’un run enfant » or « Fin de runs enfants ».
 - In a transcript (the chat and a run's Journal), an activity made of reasoning alone, with no tool call, opens on its text in one click: the line under it that repeated its label, with a second disclosure, is gone.
 - Stopping a chat turn works whichever replica receives the request. With several replicas, a stop that reached another one than the turn's did nothing.
 - The announcement of a run that finished after its turn is worded in the reader's language.

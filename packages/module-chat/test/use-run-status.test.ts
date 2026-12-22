@@ -3,6 +3,7 @@
 import { describe, expect, it } from "bun:test";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { runProducedFilesPath } from "@appstrate/core/start-run-client";
 import type { RunUpdate } from "../src/ui/run-events.ts";
 import {
@@ -55,7 +56,7 @@ function fakeTransport(routes: Record<string, () => unknown>) {
 }
 
 /** Lets the hook's fetches and their state updates land. */
-const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+const settle = () => act(() => Bun.sleep(25));
 
 function mount(
   transport: ChatTransport,
@@ -63,16 +64,27 @@ function mount(
   access: RunReadAccess = ALL,
 ) {
   let last: ReturnType<typeof useRunStatus> | undefined;
-  function Probe() {
-    last = useRunStatus(RUN, initialStatus, undefined, undefined, access);
+  function Probe({ runId, status }: { runId: string; status: string | undefined }) {
+    last = useRunStatus(runId, status, undefined, undefined, access);
     return null;
   }
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const root = createRoot(container());
-  act(() =>
-    root.render(createElement(ChatTransportProvider, { value: transport }, createElement(Probe))),
-  );
+  const render = (value: ChatTransport, runId: string, status = initialStatus) =>
+    act(() =>
+      root.render(
+        createElement(
+          QueryClientProvider,
+          { client },
+          createElement(ChatTransportProvider, { value }, createElement(Probe, { runId, status })),
+        ),
+      ),
+    );
+  render(transport, RUN);
   return {
     read: () => last!,
+    client,
+    render,
     unmount: () => act(() => root.unmount()),
   };
 }
@@ -179,6 +191,61 @@ describe("useRunStatus", () => {
     stream.open();
     await settle();
     expect(probe.read().status).toBe("failed");
+    probe.unmount();
+  });
+
+  it("reads the run again when the stream opens under a read already out", async () => {
+    const early = Promise.withResolvers<unknown>();
+    const answers = [early.promise, { id: RUN, status: "failed", error: "boom" }];
+    const { transport, stream } = fakeTransport({ [`/api/runs/${RUN}`]: () => answers.shift() });
+    const probe = mount(transport, "pending");
+    stream.open();
+    early.resolve({ id: RUN, status: "running" });
+    await settle();
+    expect(probe.read()).toMatchObject({ status: "failed", error: "boom" });
+    probe.unmount();
+  });
+
+  it("takes the end its launch result tells over a status held as under way", async () => {
+    const { transport } = fakeTransport({
+      [`/api/runs/${RUN}`]: () => ({ id: RUN, status: "running" }),
+    });
+    const probe = mount(transport, "pending");
+    await settle();
+    probe.render(transport, RUN, "success");
+    expect(probe.read().status).toBe("success");
+    probe.unmount();
+  });
+
+  it("shows nothing of the previous run under another run id", async () => {
+    const { transport } = fakeTransport({
+      [`/api/runs/${RUN}`]: () => ({ id: RUN, status: "failed", error: "boom", duration: 42 }),
+      [runProducedFilesPath(RUN)]: () => ({ object: "list", data: [fileRow("file_out")] }),
+    });
+    const probe = mount(transport, "pending");
+    await settle();
+    expect(probe.read().producedFiles).toHaveLength(1);
+    probe.render(transport, "run_2");
+    expect(probe.read()).toMatchObject({
+      status: undefined,
+      error: undefined,
+      duration: undefined,
+      producedFiles: [],
+    });
+    probe.unmount();
+  });
+
+  it("reads the run again under a new authority, whose host drops what the last one read", async () => {
+    const owner = fakeTransport({ [`/api/runs/${RUN}`]: () => ({ id: RUN, status: "success" }) });
+    const persona = fakeTransport({});
+    const probe = mount(owner.transport, undefined);
+    await settle();
+    expect(probe.read().status).toBe("success");
+    probe.client.removeQueries();
+    probe.render(persona.transport, RUN);
+    await settle();
+    expect(persona.calls).toEqual([`/api/runs/${RUN}`]);
+    expect(probe.read().status).toBeUndefined();
     probe.unmount();
   });
 

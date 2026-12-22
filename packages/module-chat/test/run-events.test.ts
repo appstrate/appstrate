@@ -2,7 +2,6 @@
 
 import { describe, expect, it } from "bun:test";
 import { runProducedFilesPath } from "@appstrate/core/start-run-client";
-import { fileURLToPath } from "node:url";
 import {
   requestInSpace,
   extractRunFiles,
@@ -70,10 +69,10 @@ describe("run-events helpers", () => {
       duration: 42_000,
     });
     // A failed run's own message is kept: the line settles on it.
-    expect(parseRunResource({ id: "run_2", status: "failed", error: "boom" })?.error).toBe("boom");
-    // Malformed body (no status) → undefined, so the seed is skipped.
-    expect(parseRunResource({ id: "run_1" })).toBeUndefined();
-    expect(parseRunResource(null)).toBeUndefined();
+    expect(parseRunResource({ id: "run_2", status: "failed", error: "boom" }).error).toBe("boom");
+    // Malformed body (no status): a failed read, which leaves what is held as it is.
+    expect(() => parseRunResource({ id: "run_1" })).toThrow();
+    expect(() => parseRunResource(null)).toThrow();
   });
 
   it("extracts published files from the persisted start_run result", () => {
@@ -222,7 +221,7 @@ describe("producedFilesFromFileList", () => {
     // field. Discarding it would truncate a >100-file run's chips row silently,
     // so surfacing it is the whole fix.
     const payload = { object: "list", data: [row({ id: "file_a" })], hasMore: true };
-    expect(producedFilesFromFileList(payload, "run_1")?.hasMore).toBe(true);
+    expect(producedFilesFromFileList(payload, "run_1").hasMore).toBe(true);
   });
 
   it("drops a file the run only CONSUMED, even though it is `agent_output`", () => {
@@ -237,18 +236,18 @@ describe("producedFilesFromFileList", () => {
         row({ id: "file_upload", purpose: "user_upload" }),
       ],
     };
-    expect(producedFilesFromFileList(payload, "run_1")?.files.map((f) => f.id)).toEqual([
+    expect(producedFilesFromFileList(payload, "run_1").files.map((f) => f.id)).toEqual([
       "file_out",
     ]);
   });
 
-  it("answers `undefined` on a malformed or errored payload", () => {
+  it("throws on a malformed or errored payload", () => {
     // Union-never-subtract: nothing is added to the line, which keeps the
-    // files it already lists. And `undefined` is NOT an empty page: "the run
+    // files it already lists. And a failure is NOT an empty page: "the run
     // produced nothing" and "the read did not answer" stay distinct.
-    expect(producedFilesFromFileList(undefined, "run_1")).toBeUndefined();
-    expect(producedFilesFromFileList({ error: "boom" }, "run_1")).toBeUndefined();
-    expect(producedFilesFromFileList({ data: "nope" }, "run_1")).toBeUndefined();
+    expect(() => producedFilesFromFileList(undefined, "run_1")).toThrow();
+    expect(() => producedFilesFromFileList({ error: "boom" }, "run_1")).toThrow();
+    expect(() => producedFilesFromFileList({ data: "nope" }, "run_1")).toThrow();
   });
 
   it("treats an envelope listing ZERO files as a real, complete answer", () => {
@@ -260,28 +259,8 @@ describe("producedFilesFromFileList", () => {
   });
 });
 
-const hook = await Bun.file(
-  fileURLToPath(new URL("../src/ui/use-run-status.ts", import.meta.url)),
-).text();
-
-/**
- * A source-text guard. There is NO DOM harness in this repo (no jsdom, no
- * happy-dom, no testing-library), so `useRunStatus` cannot be instantiated.
- *
- * A POSITIVE grep is admissible only when it claims REACHABILITY and nothing
- * more, with the invariant itself asserted directly beside it: the `toContain`
- * says only "the hook calls the shared path builder", and what that builder
- * must produce is then asserted on its own return value, two lines down.
- */
-describe("useRunStatus source guards", () => {
-  it("reads the produced-file set from the authoritative endpoint, filtered", () => {
-    // Two halves, because neither alone can see the whole claim. The hook does
-    // not spell the URL out — it and `fetchRunFiles` share one builder — so
-    // the invariant itself is asserted directly on that builder, and only the
-    // fact that the hook REACHES it stays a grep: without a DOM harness nothing
-    // can observe the call. Dropping `purpose` (or the `runId` this list is
-    // keyed on) would list files the run merely CONSUMED as its own.
-    expect(hook).toContain("runProducedFilesPath(runId)");
+describe("the produced-file read", () => {
+  it("names the run and asks for what runs output, never what it only consumed", () => {
     const path = runProducedFilesPath("run_abc");
     expect(path).toContain("purpose=agent_output");
     expect(path).toContain("runId=run_abc");

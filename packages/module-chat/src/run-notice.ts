@@ -19,7 +19,6 @@ export const runNoticeSchema = z.object({
   packageId: z.string().nullable(),
   /** The run's terminal status. */
   status: z.string(),
-  /** What the run published, if anything. */
   files: z.array(z.object({ id: z.string().min(1), name: z.string(), size: z.number() })),
 });
 export type RunNotice = z.infer<typeof runNoticeSchema>;

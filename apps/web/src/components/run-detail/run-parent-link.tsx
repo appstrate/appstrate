@@ -15,10 +15,7 @@ import { SkeletonLine } from "../skeleton-line";
 
 type Run = components["schemas"]["Run"];
 
-/**
- * The run that launched this one (`origin_run_id`, what the parent's `RunChildrenCard` lists),
- * linked when its page opens for the reader.
- */
+/** The run that launched this one (`origin_run_id`), linked when its page opens for the reader. */
 export function RunParentLink({ run }: { run: EnrichedRun }) {
   const orgId = useCurrentOrgId();
   const qc = useQueryClient();
@@ -41,14 +38,7 @@ export function RunParentLink({ run }: { run: EnrichedRun }) {
   return <ParentLink parent={query.data} elsewhere={query.data.spaceId !== run.spaceId} />;
 }
 
-function ParentLink({
-  parent,
-  elsewhere,
-}: {
-  parent: Run;
-  /** It ran in another space than the run it launched. */
-  elsewhere: boolean;
-}) {
+function ParentLink({ parent, elsewhere }: { parent: Run; elsewhere: boolean }) {
   const { t } = useTranslation("agents");
   const href = useRunPageHref(parent);
   const agentName = useRunAgentName({ spanning: elsewhere });

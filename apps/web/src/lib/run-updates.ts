@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * The organization stream's `run_update` frames (`useGlobalRunSync`, one stream per tab), for
- * what follows single runs outside the query cache: the chat's launched runs.
- */
+/** The organization stream's `run_update` frames (`useGlobalRunSync`), for the runs a chat launched. */
 
 import type { FollowRuns, RunFollower } from "@appstrate/module-chat/ui";
 import type { RunUpdateEvent } from "@appstrate/shared-types";

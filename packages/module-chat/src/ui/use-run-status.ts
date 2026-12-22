@@ -2,25 +2,26 @@
 
 /**
  * Follow a launched run's status in the chat: the run resource, read at mount and each time the
- * host's organization stream opens, that stream's updates until it ends, and the AUTHORITATIVE list of what it produced
- * (`GET /api/files?runId=…&purpose=agent_output`): once it ended, and each time its transcript
- * announces a file while it runs (`refreshFiles`). The transcript itself is read by the shared
- * renderer (`NestedRunBlock`), which follows a running run.
- * It opens no connection of its own: a browser holds few per origin, a thread any number of runs.
+ * host's organization stream opens, that stream's updates until it ends, and the AUTHORITATIVE
+ * list of what it produced, read once it ended and each time its transcript announces a file
+ * while it runs (`refreshFiles`). The transcript itself is the shared renderer's
+ * (`NestedRunBlock`). It opens no connection of its own: a browser holds few per origin, a thread
+ * any number of runs.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo } from "react";
+import { useQuery, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { runProducedFilesPath } from "@appstrate/core/start-run-client";
 import { canReadRuns } from "@appstrate/core/permissions";
 import { useChatTransport } from "./runtime-context.ts";
 import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
-import { readPageWithRetry } from "@appstrate/ui/transcript/use-transcript";
 import {
   requestInSpace,
   mergeRunFiles,
   parseRunResource,
   producedFilesFromFileList,
   type ChatRunFile,
+  type ProducedFileList,
   type RunUpdate,
 } from "./run-events.ts";
 import type { RunStatus } from "@appstrate/core/run-status";
@@ -35,8 +36,8 @@ interface RunStatusStream {
   /** The run's own failure message (`runs.error`), once reported. */
   error: string | undefined;
   /**
-   * Files this run PRODUCED (`/api/files`), read once it ended and on `refreshFiles`. The caller
-   * unions it with the files its launch result lists, never replaces them.
+   * Files this run PRODUCED (`/api/files`). The caller unions it with the files its launch result
+   * lists, never replaces them.
    */
   producedFiles: ChatRunFile[];
   /** The read held more rows than its page (the route clamps `limit` to 100): the line says so. */
@@ -61,9 +62,30 @@ export function runReadAccess(has: (permission: string) => boolean): RunReadAcce
   return { runs: canReadRuns(has), files: has("files:read") };
 }
 
-/** How far a run is: a read and a frame may land in either order, and a status only moves on. */
+/** How far a run is. */
 const progress = (status: RunStatus | undefined): number =>
   isTerminalRunStatus(status) ? 2 : status === "running" ? 1 : 0;
+
+/** `held` moved on to `next`. A read and a frame may land in either order: a status only moves on. */
+function laterRun(held: RunUpdate | undefined, next: RunUpdate): RunUpdate {
+  if (held && progress(next.status) < progress(held.status)) return held;
+  return {
+    id: next.id,
+    status: next.status,
+    packageId: next.packageId ?? held?.packageId,
+    startedAt: next.startedAt ?? held?.startedAt,
+    duration: next.duration ?? held?.duration,
+    error: next.error ?? held?.error,
+  };
+}
+
+/** Reads a query again now, in place of a read under way: that one may have left too early. */
+function readAgain(client: QueryClient, queryKey: QueryKey, refetch: () => unknown): void {
+  void client.cancelQueries({ queryKey, exact: true }, { silent: true, revert: false });
+  void refetch();
+}
+
+const NO_FILES: ChatRunFile[] = [];
 
 /**
  * @param runId       the launched run id (`run_…`), or undefined to stay idle.
@@ -83,118 +105,72 @@ export function useRunStatus(
   access: RunReadAccess,
 ): RunStatusStream {
   const transport = useChatTransport();
-  const { runs: readsRuns, files: readsFiles } = access;
-  const [status, setStatus] = useState<RunStatus | undefined>(
-    isTerminalRunStatus(initialStatus) ? initialStatus : undefined,
+  const client = useQueryClient();
+  const readsRun = !!runId && !!transport && access.runs;
+  const readsFiles = readsRun && access.files;
+  const orgId = transport?.orgId;
+  const readSpaceId = spaceId ?? transport?.spaceId;
+  const runKey = useMemo(
+    () => ["chat", "run", orgId, readSpaceId, runId],
+    [orgId, readSpaceId, runId],
   );
-  const [packageId, setPackageId] = useState<string | undefined>(undefined);
-  const [startedAt, setStartedAt] = useState<string | undefined>(undefined);
-  const [duration, setDuration] = useState<number | undefined>(undefined);
-  const [error, setError] = useState<string | undefined>(undefined);
-  const [producedFiles, setProducedFiles] = useState<ChatRunFile[]>([]);
-  const [producedFilesTruncated, setProducedFilesTruncated] = useState(false);
-  const refreshRef = useRef<(() => void) | null>(null);
-  const refreshFiles = useCallback(() => refreshRef.current?.(), []);
+  const filesKey = useMemo(() => [...runKey, "files"], [runKey]);
+  const read = async (path: string): Promise<unknown> =>
+    (await requestInSpace(transport!.request, spaceId)(path)).json();
 
-  // Every field above is derived from ONE run. The effect re-subscribes when
-  // `runId` changes but cannot clear them (an effect body may not call
-  // `setState` here), so the reset is React's documented render-phase
-  // adjustment. It
-  // re-renders before anything is painted, so the previous run's values never
-  // reach the screen. Without it a line whose `runId` moves between two real
-  // ids renders run A's chips, status and timings under run B.
-  const [subscribedRunId, setSubscribedRunId] = useState(runId);
-  if (subscribedRunId !== runId) {
-    setSubscribedRunId(runId);
-    setStatus(isTerminalRunStatus(initialStatus) ? initialStatus : undefined);
-    setPackageId(undefined);
-    setStartedAt(undefined);
-    setDuration(undefined);
-    setError(undefined);
-    setProducedFiles([]);
-    setProducedFilesTruncated(false);
-  }
+  const { data: run, refetch: refetchRun } = useQuery({
+    queryKey: runKey,
+    queryFn: async () => {
+      const answer = parseRunResource(await read(`/api/runs/${encodeURIComponent(runId!)}`));
+      return laterRun(client.getQueryData<RunUpdate>(runKey), answer);
+    },
+    enabled: readsRun,
+    initialData:
+      runId && isTerminalRunStatus(initialStatus)
+        ? { id: runId, status: initialStatus }
+        : undefined,
+    // Nothing follows the run while no line shows it: what is cached may be behind.
+    staleTime: 0,
+  });
+  const over = isTerminalRunStatus(run?.status);
 
   useEffect(() => {
-    if (!runId || !readsRuns || !transport) return;
-    const reads = new AbortController();
-    let cancelled = false;
-    let last: RunStatus | undefined = isTerminalRunStatus(initialStatus)
-      ? initialStatus
-      : undefined;
-    let filesRead = false;
-    let unfollow: (() => void) | undefined;
-    const request = requestInSpace(transport.request, spaceId);
+    if (!readsRun || over) return;
+    return transport.followRuns({
+      onUpdate: (update) => {
+        if (update.id !== runId) return;
+        client.setQueryData<RunUpdate>(runKey, (held) => laterRun(held, update));
+      },
+      onOpen: () => readAgain(client, runKey, refetchRun),
+    });
+  }, [transport, client, readsRun, over, runId, runKey, refetchRun]);
 
-    const readProducedFiles = async (): Promise<void> => {
-      if (!readsFiles) return;
-      try {
-        const res = await request(runProducedFilesPath(runId));
-        const page = producedFilesFromFileList(await res.json(), runId);
-        if (!page || cancelled) return;
-        if (page.files.length > 0) setProducedFiles((prev) => mergeRunFiles(prev, page.files));
-        if (page.hasMore) setProducedFilesTruncated(true);
-      } catch {
-        // ignore — the launch result's files remain
-      }
-    };
-    refreshRef.current = () => void readProducedFiles();
-
-    const apply = (run: RunUpdate): void => {
-      if (cancelled || run.id !== runId || progress(run.status) < progress(last)) return;
-      last = run.status;
-      setStatus(run.status);
-      if (run.packageId) setPackageId(run.packageId);
-      if (run.startedAt) setStartedAt(run.startedAt);
-      if (typeof run.duration === "number") setDuration(run.duration);
-      if (run.error) setError(run.error);
-      if (!isTerminalRunStatus(run.status)) return;
-      unfollow?.();
-      if (filesRead) return;
-      filesRead = true;
-      void readProducedFiles();
-    };
-
-    const readRun = async (): Promise<void> => {
-      try {
-        const res = await readPageWithRetry(
-          () => request(`/api/runs/${encodeURIComponent(runId)}`),
-          reads.signal,
-        );
-        const run = parseRunResource(await res.json());
-        if (run) apply(run);
-      } catch {
-        // ignore: the stream's updates remain
-      }
-    };
-
-    // Followed before it is read, so no update falls between the two.
-    if (!isTerminalRunStatus(last)) {
-      unfollow = transport.followRuns({ onUpdate: apply, onOpen: () => void readRun() });
-    }
-    void readRun();
-
-    return () => {
-      cancelled = true;
-      reads.abort();
-      refreshRef.current = null;
-      unfollow?.();
-    };
-    // initialStatus is read once at subscribe time; runId is the real identity.
-    // `transport` moves with the host's scoping context (organization, role preview): the run is
-    // read again under the new authority.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [runId, transport, readsRuns, readsFiles, spaceId]);
+  const { data: produced, refetch: refetchFiles } = useQuery({
+    queryKey: filesKey,
+    queryFn: async (): Promise<ProducedFileList> => {
+      const page = producedFilesFromFileList(await read(runProducedFilesPath(runId!)), runId!);
+      const held = client.getQueryData<ProducedFileList>(filesKey);
+      return {
+        files: mergeRunFiles(held?.files ?? [], page.files),
+        hasMore: page.hasMore || held?.hasMore === true,
+      };
+    },
+    enabled: readsFiles && over,
+    staleTime: 0,
+  });
+  const refreshFiles = useCallback(() => {
+    if (readsFiles) readAgain(client, filesKey, refetchFiles);
+  }, [client, readsFiles, filesKey, refetchFiles]);
 
   return {
-    status,
-    packageId: packageId ?? initialPackageId,
-    startedAt,
-    duration,
-    error,
-    producedFiles,
-    producedFilesTruncated,
-    runDenied: !readsRuns,
+    status: over || !isTerminalRunStatus(initialStatus) ? run?.status : initialStatus,
+    packageId: run?.packageId ?? initialPackageId,
+    startedAt: run?.startedAt ?? undefined,
+    duration: run?.duration ?? undefined,
+    error: run?.error ?? undefined,
+    producedFiles: produced?.files ?? NO_FILES,
+    producedFilesTruncated: produced?.hasMore === true,
+    runDenied: !access.runs,
     refreshFiles,
   };
 }
