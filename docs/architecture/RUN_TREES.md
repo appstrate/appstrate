@@ -31,8 +31,11 @@ parent's; the actor's permissions in the space are re-read (`actorPermissions`):
 `agents:run`, for an inline child too, since a child holding only what its parent holds grants its
 author nothing. The payer is the one the parent's launch door computed, handed down in memory with
 the hosted scope: `runs.payer_user_id` does not serve, being null on a parent the organization's
-model serves. An inline child also runs on the parent's model, generation settings and run size,
-which `start_run` has no argument for.
+model serves. An inline child runs on the parent's model, generation settings and run size, a named
+one on its agent's. The call's `modelId` and `reasoning_level` go over either, as a request's own
+`modelId` and `generation` do at the REST doors: an inherited setting the child's model refuses is
+dropped, one the call sets is a 400. A run holds no tool that lists models, so the 404 of an unknown
+`modelId` names those the actor may launch on, if it holds `models:read` (`assertChildModel`).
 
 A parent launched with an API key (`runs.api_key_id`) holds what a request with that key would hold
 now (`findLiveApiKey`, `effectivePermissions`): its creator's role in the space under the key's
@@ -73,7 +76,9 @@ process does not host cannot launch (`409 run_tree_parent_not_hosted`).
 ## Scope of an inline child
 
 An inline child whose manifest names no dependency holds what its parent holds (its integrations,
-their tools, its skills), except `start_run` and `cancel_run`; one that names any holds those only.
+their tools, its skills), except `start_run` and `cancel_run`; one that names any holds those only,
+each integration with its parent's tools and configuration where its own sets none: the
+integration's `default_tools` may hold one its parent lacks, which would refuse the launch.
 `inheritDependencies` (`services/run-tree.ts`) writes that into the manifest in `launchInlineChild`,
 from the parent's hosted scope: the tools its specs expose, so defaults, blocks and hidden tools are
 already applied and an integration the parent started without is left out, at the versions the
@@ -123,7 +128,8 @@ has one sandbox, the root's, and under a `separate` child the shared ones use th
   `/internal/integration-calls` with it, so the ingestion route judges the child as it judges any
   run. At its end only its own records are waited for. See `SIDECAR.md`, **Calling run**.
 - **Files.** What the platform places for a sharer (skills, input files, large results) goes under
-  `.runs/<runId>/`, in the usual layout; its prompt states those paths. A sharer whose own
+  `.runs/<runId>/`, in the usual layout; its prompt states those paths, and names the folder only
+  when its skills or input files are there. A sharer whose own
   integrations give it no workspace gets nothing placed. Who publishes `outputs/`:
   `FILES.md`, "`workspace/outputs/` sweep".
 - **Size.** The child runs on the owner's machine: its plan takes the owner's resources and records
@@ -150,7 +156,9 @@ conclude in (`childDeadline`). A launch that leaves the child under a second is 
 row (`409 run_tree_deadline_passed`). The child's loop (`run-launcher/in-process.ts`) turns it into
 its timeout when it starts, `min(own, time left)` (`secondsLeft`), so the time spent in the run
 queue and booting counts; a child still queued at its deadline ends as `timeout` without calling its
-model. Its own children's deadlines follow from the one it got.
+model. An inline child whose manifest states no `timeout` is given the time left at its launch
+(`launchInlineChild`), under the platform's ceiling, rather than the 300 s default. Its own children's
+deadlines follow from the one it got.
 
 When a run is finalized, the CAS winner calls `cancelLivingChildren` (`run-event-ingestion.ts`):
 each living member whose `origin_run_id` is that run is cancelled through `cancelRun`

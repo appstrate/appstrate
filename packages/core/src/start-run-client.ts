@@ -6,7 +6,11 @@ import { encodePackageIdPath, parseScopedName, toSlug } from "./naming.ts";
 import { terminalRunStatusValues } from "./run-status.ts";
 import { PLATFORM_INTEGRATION_ID, PLATFORM_INTEGRATION_RANGE } from "./integration.ts";
 import { AFPS_SCHEMA_URLS, AFPS_SCHEMA_VERSION } from "./validation.ts";
-import type { ModelGenerationSettings } from "./model-generation.ts";
+import {
+  MODEL_REASONING_LEVELS,
+  modelReasoningLevelSchema,
+  type ModelGenerationSettings,
+} from "./model-generation.ts";
 
 /**
  * Fallback wait ceiling for a caller that has no deadline of its own.
@@ -95,7 +99,7 @@ export type StartRunHeaders = Headers | Record<string, string> | Array<[string, 
  */
 export const RUN_CONNECT_OFFERS_HEADER = "X-Appstrate-Connect-Offers";
 
-/** The model an inline launch runs on, and its generation override. */
+/** The model a user chose for the inline runs a conversation launches, and its generation override. */
 export interface InlineRunModel {
   modelId: string;
   generation?: ModelGenerationSettings;
@@ -115,11 +119,10 @@ export interface StartRunClientOptions {
    */
   connectOffers?: boolean;
   /**
-   * The model an INLINE launch runs on, and its generation override, written into
-   * the `POST /api/runs/inline` body as `modelId` / `generation`. A caller option,
-   * never a tool argument: the model driving `start_run` cannot choose what a
-   * run costs. Ignored for `kind: "agent"`, whose model is its author's (or the
-   * cascade's) choice. The route judges it like any explicit `modelId`.
+   * The model the USER chose for inline launches, and its generation override, written into the
+   * `POST /api/runs/inline` body as `modelId` / `generation`. It wins over the `modelId` and
+   * `reasoning_level` arguments: a call that names another is refused before the launch. Ignored
+   * for `kind: "agent"`. The route judges it like any explicit `modelId`.
    */
   inlineRunModel?: InlineRunModel;
 }
@@ -129,6 +132,10 @@ export type StartRunRequest = {
   input?: Record<string, unknown>;
   /** The map's values are the launch's to validate. */
   connectionOverrides?: Record<string, unknown>;
+  /** The org model id the call names, for the launch to look up. */
+  modelId?: string;
+  /** The generation settings the call sets, over the stored ones. */
+  generation?: ModelGenerationSettings;
 } & (
   | { kind: "agent"; packageId: string; version?: string }
   | {
@@ -292,6 +299,8 @@ const START_RUN_ARGUMENT_NAMES: ReadonlySet<string> = new Set([
   "prompt",
   "connection_overrides",
   "context_files",
+  "modelId",
+  "reasoning_level",
 ]);
 
 /**
@@ -647,6 +656,27 @@ function waitQueryForRemainingMs(remainingMs: number): string {
   return String(Math.max(0, Math.floor(remainingMs / 1000)));
 }
 
+/** The tool's `modelId` and `reasoning_level` arguments, as the launch bodies carry them. */
+function modelArguments(
+  args: Record<string, unknown>,
+): Pick<StartRunRequest, "modelId" | "generation"> | { error: string; argument: string } {
+  const { modelId, reasoning_level: level } = args;
+  if (modelId !== undefined && !asString(modelId)) {
+    return { error: "`modelId` must be the id of a model, as a string.", argument: "modelId" };
+  }
+  const parsed = modelReasoningLevelSchema.optional().safeParse(level);
+  if (!parsed.success) {
+    return {
+      error: `\`reasoning_level\` must be one of ${MODEL_REASONING_LEVELS.map((l) => `\`${l}\``).join(", ")}.`,
+      argument: "reasoning_level",
+    };
+  }
+  return {
+    ...(modelId !== undefined ? { modelId: modelId as string } : {}),
+    ...(parsed.data ? { generation: { reasoning_level: parsed.data } } : {}),
+  };
+}
+
 /** Check a `start_run` call's arguments and shape its launch; nothing is sent. */
 export function shapeStartRun(
   rawArgs: unknown,
@@ -676,8 +706,14 @@ export function shapeStartRun(
     return refuseArguments("invalid_argument", contextFilesArg.error, ["context_files"]);
   }
 
+  const model = modelArguments(args);
+  if ("error" in model) {
+    return refuseArguments("invalid_argument", model.error, [model.argument]);
+  }
+
   const contextFiles = contextFilesArg.uris;
   const shared = {
+    ...model,
     ...(inputArg.input ? { input: inputArg.input } : {}),
     ...(connectionOverrides.overrides
       ? { connectionOverrides: connectionOverrides.overrides }
@@ -762,14 +798,38 @@ export function shapeStartRun(
   return refuseUnusable(args, ["kind"], "`kind` must be 'agent' or 'inline'.");
 }
 
+/** Refuse a model or a level that is not the one the user chose for the conversation's inline runs. */
+function refuseOverUserModel(
+  { modelId, generation }: StartRunRequest,
+  chosen: InlineRunModel,
+): StartRunFailureResult | undefined {
+  const level = generation?.reasoning_level;
+  const chosenLevel = chosen.generation?.reasoning_level;
+  const refused = [
+    ...(modelId && modelId !== chosen.modelId ? ["modelId"] : []),
+    ...(level && chosenLevel && level !== chosenLevel ? ["reasoning_level"] : []),
+  ];
+  if (refused.length === 0) return undefined;
+  return refuseArguments(
+    "invalid_argument",
+    "The user chose that inline runs use this conversation's model and settings: launch again " +
+      `without ${refused.map((name) => `\`${name}\``).join(" and ")}.`,
+    refused,
+  );
+}
+
 function launchCall(
   request: StartRunRequest,
   inlineRunModel: InlineRunModel | undefined,
 ): { path: string; body: Record<string, unknown> } {
   const { input, connectionOverrides } = request;
+  const modelId = inlineRunModel?.modelId ?? request.modelId;
+  const generation = { ...request.generation, ...inlineRunModel?.generation };
   const shared = {
     ...(input ? { input } : {}),
     ...(connectionOverrides ? { connection_overrides: connectionOverrides } : {}),
+    ...(modelId ? { modelId } : {}),
+    ...(Object.keys(generation).length > 0 ? { generation } : {}),
   };
   if (request.kind === "agent") {
     const { packageId, version } = request;
@@ -785,8 +845,6 @@ function launchCall(
       ...shared,
       // Forwarded verbatim: the route resolves each URI through the file ACL.
       ...(contextFiles ? { context_files: contextFiles } : {}),
-      ...(inlineRunModel ? { modelId: inlineRunModel.modelId } : {}),
-      ...(inlineRunModel?.generation ? { generation: inlineRunModel.generation } : {}),
     },
   };
 }
@@ -801,7 +859,10 @@ export async function launchStartRun(
 
   const shaped = shapeStartRun(rawArgs);
   if (!shaped.ok) return shaped;
-  const { path, body } = launchCall(shaped.request, opts.inlineRunModel);
+  const chosen = shaped.request.kind === "inline" ? opts.inlineRunModel : undefined;
+  const refusal = chosen && refuseOverUserModel(shaped.request, chosen);
+  if (refusal) return refusal;
+  const { path, body } = launchCall(shaped.request, chosen);
   // Launch-only: `waitForStartRunCompletion` polls with `opts.headers`, so the
   // opt-in cannot leak onto a request that has no 409 to enrich.
   const headers = jsonHeaders(opts.headers);

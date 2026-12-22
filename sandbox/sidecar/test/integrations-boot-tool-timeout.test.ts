@@ -3,11 +3,19 @@
 /**
  * Tests for `toolTimeoutMsFromEnv` (#779 annex) — the operator override
  * for the per-call MCP tool timeout applied to integration clients.
- * Absent/invalid → undefined → the MCP SDK default is used.
+ * Absent/invalid → undefined → the MCP SDK default is used. And of which
+ * calls it bounds: an integration's, never the run's sandbox's.
  */
 
-import { describe, it, expect } from "bun:test";
-import { toolTimeoutMsFromEnv, scrubStderrLine } from "../integrations-boot.ts";
+import { afterEach, beforeEach, describe, it, expect } from "bun:test";
+import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
+import { bootIntegrations, toolTimeoutMsFromEnv, scrubStderrLine } from "../integrations-boot.ts";
+import { noCallReporter } from "./helpers/call-journal.ts";
+import {
+  RUNNER_BUNDLE,
+  registerInProcessRunnerAdapter,
+  withAdapter,
+} from "./helpers/in-process-runner-adapter.ts";
 
 describe("toolTimeoutMsFromEnv", () => {
   it("returns undefined when the var is absent", () => {
@@ -27,6 +35,74 @@ describe("toolTimeoutMsFromEnv", () => {
     expect(toolTimeoutMsFromEnv({ APPSTRATE_MCP_TOOL_TIMEOUT_MS: "-5" })).toBeUndefined();
     expect(toolTimeoutMsFromEnv({ APPSTRATE_MCP_TOOL_TIMEOUT_MS: "soon" })).toBeUndefined();
     expect(toolTimeoutMsFromEnv({ APPSTRATE_MCP_TOOL_TIMEOUT_MS: "" })).toBeUndefined();
+  });
+});
+
+describe("a tool call that outlasts the tool timeout", () => {
+  const TIMEOUT_MS = 300;
+  const ADAPTER_ID = registerInProcessRunnerAdapter([
+    {
+      descriptor: { name: "slow", inputSchema: { type: "object" } },
+      handler: async () => {
+        await Bun.sleep(3 * TIMEOUT_MS);
+        return { content: [{ type: "text", text: "done" }] };
+      },
+    },
+  ]);
+  let previous: string | undefined;
+  beforeEach(() => {
+    previous = process.env.APPSTRATE_MCP_TOOL_TIMEOUT_MS;
+    process.env.APPSTRATE_MCP_TOOL_TIMEOUT_MS = String(TIMEOUT_MS);
+  });
+  afterEach(() => {
+    if (previous === undefined) delete process.env.APPSTRATE_MCP_TOOL_TIMEOUT_MS;
+    else process.env.APPSTRATE_MCP_TOOL_TIMEOUT_MS = previous;
+  });
+
+  /** The answer of `slow` on a local runner booted from `mark`ed spec. */
+  const callSlow = (mark: Partial<IntegrationSpawnSpec>) =>
+    withAdapter(ADAPTER_ID, async () => {
+      const spec = {
+        integrationId: "@vendor/slow",
+        namespace: "slow",
+        connection: { id: "conn-a", label: "work", accountId: null },
+        sourceKind: "local",
+        manifest: {
+          name: "@vendor/slow",
+          version: "1.0.0",
+          server: { type: "bun", entry_point: "./server.ts" },
+        },
+        spawnEnv: {},
+        ...mark,
+      } as unknown as IntegrationSpawnSpec;
+      const booted = await bootIntegrations([spec], {
+        platformApiUrl: "http://platform.local",
+        runToken: "run-token",
+        callReporter: noCallReporter,
+        fetchFn: (async () => new Response(RUNNER_BUNDLE)) as unknown as typeof fetch,
+      });
+      try {
+        const [tool] = booted.tools;
+        return await tool!.handler({}, { signal: AbortSignal.timeout(10_000) } as never);
+      } finally {
+        await booted.shutdown();
+      }
+    });
+
+  const workspaceMount = { mount: "/workspace", access: "rw" } as const;
+
+  it("answers when the runner is the run's sandbox", async () => {
+    expect(await callSlow({ sized: true, workspaceMount })).toMatchObject({
+      content: [{ type: "text", text: "done" }],
+    });
+  });
+
+  it("is abandoned on any other runner, and the agent is told it may have taken effect", async () => {
+    for (const mark of [{}, { workspaceMount }]) {
+      const result = await callSlow(mark);
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result.content)).toContain("It may still have taken effect");
+    }
   });
 });
 

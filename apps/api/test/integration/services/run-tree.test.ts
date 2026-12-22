@@ -247,6 +247,13 @@ describe("run trees", () => {
     endUserId: null,
   });
 
+  /** A second model of the organization, which is not its default. */
+  async function secondModel(): Promise<string> {
+    const key = await seedOrgModelProviderKey({ orgId: ctx.orgId, providerId: "anthropic" });
+    const upstream = getModelProvider("anthropic")!.featuredModels[0]!;
+    return createOrgModel(ctx.orgId, "Second model", upstream, ctx.user.id, key.configId!);
+  }
+
   const inline = (manifest: Record<string, unknown> = inlineAgentManifest()) => ({
     kind: "inline" as const,
     manifest,
@@ -363,6 +370,39 @@ describe("run trees", () => {
       const parent = await hostedParent(own);
       const { runId } = await launch(parent.id, inline());
       expect(await rowOf(runId)).toMatchObject(own);
+    });
+
+    it("a child, named or inline, runs on the model and level its launch names", async () => {
+      const modelId = await secondModel();
+      const parent = await hostedParent({ generationConfig: { reasoning_level: "low" } });
+      const generation = { reasoning_level: "high" as const };
+      for (const request of [{ kind: "agent" as const, packageId: agentId }, inline()]) {
+        const { runId } = await launch(parent.id, { ...request, modelId, generation });
+        expect(await rowOf(runId)).toMatchObject({
+          modelId,
+          generationConfig: generation,
+          generationConfigOverride: generation,
+        });
+      }
+    });
+
+    it("refuses a child on an unknown model, naming those its actor may read", async () => {
+      const modelId = await secondModel();
+      const detailFor = async (overrides: RunOverrides) => {
+        const parent = await hostedParent(overrides);
+        const refusal = launch(parent.id, { ...inline(), modelId: "gpt-nope" });
+        const { code, message } = await refusal.then(
+          () => ({ code: "launched", message: "" }),
+          (err: { code: string; message: string }) => err,
+        );
+        expect(code).toBe("not_found");
+        return message;
+      };
+      expect(await detailFor({})).toContain(`${modelId} (Second model)`);
+      const endUser = await seedEndUser({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId });
+      const blind = await detailFor({ userId: null, endUserId: endUser.id });
+      expect(blind).toContain("Omit `modelId`");
+      expect(blind).not.toContain(modelId);
     });
 
     it("limits the launches of a whole tree, whichever of its runs asks, before any other work", async () => {
@@ -553,6 +593,24 @@ describe("run trees", () => {
       expect(await refusalCode(launch(parent.id, inline()))).toBe("run_tree_deadline_passed");
       expect(await childrenOf(parent.id)).toEqual([]);
     });
+
+    it("gives an inline child the time its parent has left, unless it states a timeout", async () => {
+      const parent = await hostedParent({}, { deadlineAt: Date.now() + 600_000 });
+      const timeoutOf = async (manifest: Record<string, unknown>) => {
+        const { runId } = await launch(parent.id, inline(manifest));
+        const [row] = await db
+          .select({ manifest: packages.draftManifest })
+          .from(packages)
+          .where(eq(packages.id, (await rowOf(runId)).packageId!));
+        return (row!.manifest as { timeout?: number }).timeout;
+      };
+      const { timeout: _timeout, ...untimed } = inlineAgentManifest();
+      const given = await timeoutOf(untimed);
+      // Its parent's 600 s, less the 10 s its parent keeps to conclude.
+      expect(given).toBeLessThanOrEqual(590);
+      expect(given).toBeGreaterThan(560);
+      expect(await timeoutOf({ ...untimed, timeout: 45 })).toBe(45);
+    });
   });
 
   describe("an inline child's scope", () => {
@@ -592,6 +650,10 @@ describe("run trees", () => {
       expect(await refusalCode(launch(parent.id, inline(platformChild(["log", "note"]))))).toBe(
         "run_tree_tool_not_held",
       );
+
+      // Named without its tools, the integration comes with the parent's, not with its defaults.
+      const { integrations_configuration: _tools, ...named } = platformChild([]);
+      expect((await launch(parent.id, inline(named))).runId).toBeString();
 
       const older = await hostedParent(
         { resolvedIntegrationVersions: { [PLATFORM]: { version: "1.0.0", source: "version" } } },

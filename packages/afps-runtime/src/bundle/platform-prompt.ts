@@ -673,6 +673,11 @@ function timeoutBullet(seconds: number): string {
   );
 }
 
+/** Whether anything is written for the run in its workspace: its skills, its input files. */
+function hasPlacedFiles({ skills, uploads }: PlatformPromptOptions): boolean {
+  return [skills?.loaded, skills?.announced, uploads].some((placed) => placed && placed.length > 0);
+}
+
 /**
  * The `## System` lines after the identity, for a run whose workspace is a
  * sandbox reached through its tools: the facts of the sandbox's machine
@@ -712,8 +717,11 @@ function renderRemoteSandboxEnvironment(sections: string[], opts: PlatformPrompt
     );
     sections.push(
       (closed
-        ? "- **Shell tools**: `file`, `zip` and `unzip` are installed. "
-        : "- **Shell tools**: `file`, `zip`, `unzip`, `git` and `curl` are installed. ") +
+        ? "- **Shell tools**: `rg`, `fd`, `jq`, `file`, `zip` and `unzip` are installed. "
+        : "- **Shell tools**: `rg`, `fd`, `jq`, `file`, `zip`, `unzip`, `git` and `curl` are installed. ") +
+        "`grep`, `sed`, `find` and `date` are the GNU ones. " +
+        "Prefer `rg` to search in files and `fd` to find them. A search that failed looks like one " +
+        "that found nothing: never discard its errors. " +
         "You are not root: system packages cannot be added during the run.",
     );
   }
@@ -722,7 +730,9 @@ function renderRemoteSandboxEnvironment(sections: string[], opts: PlatformPrompt
     opts.sharedWorkspaceRoot
       ? "- **Workspace**: your file and terminal tools act on the workspace of the run that launched you; every path is relative to its root. " +
           "That run, and others it launched, may be working in it at the same time and nothing locks a file: write to paths of your own, and change another run's file only when your task says so. " +
-          `The files placed for you are under \`${opts.sharedWorkspaceRoot}\`. ` +
+          (hasPlacedFiles(opts)
+            ? `The files placed for you are under \`${opts.sharedWorkspaceRoot}\`. `
+            : "") +
           "What you write stays there after your run ends: hand your work back by naming its paths in your result."
       : "- **Workspace**: your file and terminal tools act on the run's workspace; every path is relative to its root. " +
           "The workspace is destroyed when your run ends: do NOT rely on it for persistence.",

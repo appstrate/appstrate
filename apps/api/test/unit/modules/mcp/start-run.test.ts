@@ -329,6 +329,8 @@ describe("start_run", () => {
       if (name === "input") probe.input = {};
       if (name === "connection_overrides") probe.connection_overrides = {};
       if (name === "context_files") probe.context_files = [];
+      if (name === "modelId") probe.modelId = "model_x";
+      if (name === "reasoning_level") probe.reasoning_level = "high";
 
       const res = await tool.handler(probe, noExtra);
       const payload = parseResult(res);

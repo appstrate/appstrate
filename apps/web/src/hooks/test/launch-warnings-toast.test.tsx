@@ -113,7 +113,7 @@ describe("launch warnings, wired", () => {
     expect(warned.mock.calls[0]![0]).toBe("Ce run s'exécute sans l'intégration @acme/gmail");
   });
 
-  it("toasts each warning about the skills on its own", async () => {
+  it("toasts each warning about the run itself on its own", async () => {
     stubs.push(
       spyOn(client, "POST").mockResolvedValue({
         data: {
@@ -121,6 +121,7 @@ describe("launch warnings, wired", () => {
           warnings: [
             { field: "skills.@acme/pdf", code: "skill_scripts_need_sandbox", message: "x" },
             { field: "skills", code: "skills_fill_context", message: "x" },
+            { field: "timeout", code: "timeout_capped", message: "x" },
           ],
         },
       }),
@@ -133,6 +134,7 @@ describe("launch warnings, wired", () => {
     expect(warned.mock.calls.map(([message]: unknown[]) => message)).toEqual([
       "Le skill @acme/pdf ne peut pas exécuter ses scripts",
       "Les skills chargés au démarrage prennent plus d'un quart du contexte du modèle",
+      "Le timeout de l'agent dépasse le plafond de l'instance",
     ]);
   });
 

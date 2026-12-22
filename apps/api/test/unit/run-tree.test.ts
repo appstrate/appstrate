@@ -294,9 +294,27 @@ describe("inheritDependencies", () => {
     expect(bundleSkills(bundle).size).toBe(3);
   });
 
-  it("leaves a manifest that names one, or is malformed, as it is", () => {
+  it("gives a manifest that names integrations its parent's tools of those, its own list winning", () => {
+    const parent = {
+      integrationVersions: {},
+      tools: new Map([
+        [GMAIL, new Set(["search", "send"])],
+        [PLATFORM, new Set(["log", "start_run", "cancel_run"])],
+      ]),
+    };
+    const dependencies = { integrations: { [PLATFORM]: "^1.0.0", [SLACK]: "^1.0.0" } };
+    expect(inherit({ dependencies }, parent)).toEqual({
+      dependencies,
+      integrations_configuration: { [PLATFORM]: { tools: ["log"] } },
+    });
+    const own = { [PLATFORM]: { tools: ["start_run"] } };
+    expect(
+      inherit({ dependencies, integrations_configuration: own }, parent).integrations_configuration,
+    ).toEqual(own);
+  });
+
+  it("leaves a manifest that names only skills, or is malformed, as it is", () => {
     for (const manifest of [
-      { dependencies: { integrations: { [GMAIL]: "^1.0.0" } } },
       { dependencies: { skills: { "@acme/summarize": "^1.0.0" } } },
       { dependencies: { integrations: [] } },
       { dependencies: "none" },

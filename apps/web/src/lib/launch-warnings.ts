@@ -242,3 +242,14 @@ export function skillsContextToast(
     description: i18n.t("launchWarnings.skillsContextCause", { ns: "agents" }),
   };
 }
+
+/** The toast of a run that ends before the time its agent declares, or `null`. */
+export function timeoutToast(
+  warnings: readonly LaunchWarning[],
+): { message: string; description: string } | null {
+  if (!warnings.some((w) => w.code === "timeout_capped")) return null;
+  return {
+    message: i18n.t("launchWarnings.timeoutCapped", { ns: "agents" }),
+    description: i18n.t("launchWarnings.timeoutCappedCause", { ns: "agents" }),
+  };
+}

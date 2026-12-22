@@ -407,6 +407,30 @@ describe("validateAgentIntegrationScopes — uses the catalog, not the policy ta
     expect(errors[0]!.field).toBe("integrations_configuration.@me/integ.tools");
   });
 
+  it("names the tools the integration exposes, 40 at most, never a hidden one", () => {
+    const refusal = (serverTools: Array<{ name: string }>) =>
+      validateAgentIntegrationScopes(
+        { id: "@me/integ", tools: ["doesnt_exist"] },
+        localSourceManifest({ connectToolName: "login", serverTools }),
+      )[0]!.message;
+    expect(refusal([{ name: "kv_set" }, { name: "login" }, { name: "kv_get" }])).toBe(
+      'Tool "doesnt_exist" is not exposed by integration @me/integ, which exposes: kv_get, kv_set',
+    );
+    const many = Array.from({ length: 45 }, (_, i) => ({ name: `tool_${i}` }));
+    expect(refusal(many)).toEndWith(" and 5 more");
+  });
+
+  it("says a tool of the run itself is never selected", () => {
+    for (const tool of ["publish_file", "output", "read_resource"]) {
+      const [error] = validateAgentIntegrationScopes(
+        { id: "@me/integ", tools: [tool] },
+        localSourceManifest({ serverTools: [{ name: "kv_set" }] }),
+      );
+      expect(error!.code).toBe("unknown_tool");
+      expect(error!.message).toContain("belongs to the run itself and is never selected");
+    }
+  });
+
   it("rejects a hidden tool even if the server advertises it", () => {
     const errors = validateAgentIntegrationScopes(
       { id: "@me/integ", tools: ["login"] },

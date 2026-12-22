@@ -243,6 +243,22 @@ describe("platform prompt forms", () => {
     }
   });
 
+  it("a shared workspace names the run's own folder only when something is placed there", () => {
+    const bullet = (placed: Partial<Parameters<typeof renderPlatformPrompt>[0]>) =>
+      renderPlatformPrompt({
+        template: "Do it.",
+        context: { runId: "run_x", input: {} } as never,
+        hostedWorkspace: "sandbox",
+        sharedWorkspaceRoot: ".runs/run_x/",
+        ...placed,
+      }).systemPrompt;
+    expect(bullet({})).not.toContain("The files placed for you");
+    expect(bullet({ uploads: [] })).not.toContain("The files placed for you");
+    expect(
+      bullet({ uploads: [{ name: "a.txt", path: ".runs/run_x/files/a.txt", size: 1 } as never] }),
+    ).toContain("The files placed for you are under `.runs/run_x/`.");
+  });
+
   it("a shared workspace: whose it is, that nothing locks it, where this run's files are, and who publishes", () => {
     const { systemPrompt } = render("sandbox", { sharedWorkspaceRoot: ".runs/run_x/" });
     expect(systemPrompt).toContain("share with other runs");
@@ -336,7 +352,7 @@ describe("platform prompt forms", () => {
 
     it("the shell tools, when the baked tools are there", () => {
       expect(sandbox({ runsInAgentImage: true })).toContain(
-        "- **Shell tools**: `file`, `zip`, `unzip`, `git` and `curl` are installed.",
+        "- **Shell tools**: `rg`, `fd`, `jq`, `file`, `zip`, `unzip`, `git` and `curl` are installed.",
       );
       expect(sandbox()).not.toContain("**Shell tools**");
     });

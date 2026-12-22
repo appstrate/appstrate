@@ -117,7 +117,7 @@ describe("resolveModelGenerationSettings", () => {
         }),
         override: { reasoning_level: "high" },
       }),
-    ).toThrow("does not support reasoning level 'high'");
+    ).toThrow("does not support reasoning level 'high': it takes minimal");
   });
 
   it("rejects a known-incompatible temperature and reasoning pair", () => {

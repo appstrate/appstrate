@@ -129,7 +129,10 @@ describe("full persona invariants", () => {
 
   it("gives work on common material to one lead run, whose children share its workspace", () => {
     expect(FULL).toContain("ONE lead run");
-    expect(FULL).toContain("a subset of its parent's integrations, tools and skills");
+    expect(FULL).toContain("launch each child with a `display_name` and a `prompt` alone");
+    expect(FULL).toContain("read each child's report whole");
+    expect(FULL).toContain("check at its source every finding it puts forward");
+    expect(FULL).toContain("a run that declares none has 300 seconds");
     expect(FULL).toContain("hand back paths, never contents");
     expect(FULL).toContain('{"tools": ["log", "start_run", "cancel_run"]}');
   });
@@ -140,9 +143,12 @@ describe("full persona invariants", () => {
     expect(FULL).not.toContain("outputs/report.md");
   });
 
-  it("keeps the sub-agent effort ceiling (cap, stop criterion, output last)", () => {
-    expect(FULL).toMatch(/at most 3 searches/);
-    expect(FULL).toMatch(/stop criterion/);
+  it("sizes a run to the request: a ceiling for one fact, a high level and no ceiling for an audit", () => {
+    expect(FULL).toMatch(/leave `reasoning_level` out\. For one fact.*at most 3 searches/);
+    expect(FULL).toMatch(
+      /An audit, a complete review.*`reasoning_level: "high"`, on the lead run above all.*Write no ceiling/,
+    );
+    expect(FULL).toMatch(/say in each child's `prompt` what it must cover and when it is done/);
     expect(FULL).toMatch(/mandatory last action/);
   });
 

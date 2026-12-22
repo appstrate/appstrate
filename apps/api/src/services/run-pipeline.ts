@@ -70,6 +70,7 @@ import type { LaunchSpacesLookup } from "../lib/launch-spaces.ts";
 import type { FileReference } from "./run-launcher/types.ts";
 import { preflightGateApiError, runPreflightGates } from "./run-preflight-gates.ts";
 import { bundledSkillsFillContextWarnings, skillScriptWarnings } from "./skill-launch-warnings.ts";
+import { timeoutLaunchWarnings } from "./run-limits.ts";
 import type { RunSize } from "@appstrate/db/schema";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { runWithSpan } from "@appstrate/core/telemetry";
@@ -218,7 +219,7 @@ export async function resolveRunPreflight(params: {
   launchSpaces?: LaunchSpacesLookup;
   /**
    * The run executes on a remote runner (`POST /api/runs/remote`), which has a workspace of its
-   * own: no `skill_scripts_need_sandbox`.
+   * own and applies no timeout: no `skill_scripts_need_sandbox`, no `timeout_capped`.
    */
   remoteRunner?: true;
   noServeWithoutConnection?: boolean;
@@ -289,6 +290,7 @@ export async function resolveRunPreflight(params: {
   if (params.remoteRunner) return warnings;
   return [
     ...warnings,
+    ...timeoutLaunchWarnings(agent.manifest),
     ...(await skillScriptWarnings({
       agentManifest: agent.manifest as Record<string, unknown>,
       orgId,

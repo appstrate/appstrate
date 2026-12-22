@@ -47,11 +47,15 @@ import { join } from "node:path";
 import { resourceReadWithinLimits } from "@appstrate/core/mcp-result";
 import { extensionForMime } from "@appstrate/core/naming";
 import type { CallToolResult } from "@appstrate/mcp-transport";
+import { INLINE_CAP_CHARS } from "./large-result/token-budget.ts";
 import { loadPiCodingAgentSdk } from "./pi-sdk.ts";
 import { localWorkspacePort, type WorkspacePort } from "./workspace-port.ts";
 
 /** Workspace-relative directory spilled resources land in. */
 const SPILL_DIR = "resources";
+
+/** How much of a spilled text its pointer quotes: enough to recognise it, never to stand for it. */
+const EXCERPT_CHARS = 500;
 
 export interface ResourceSpillOptions {
   signal?: AbortSignal;
@@ -212,16 +216,33 @@ async function writeAndPointer(
   const base = ensureExtension(basenameFromUri(inner.uri, index), inner.mimeType);
   const written = await writeSpill(base, bytes, ctx);
   if (!written) return null;
-  let preview = "";
-  if (typeof inner.text === "string") {
-    const firstLine = inner.text.split("\n", 1)[0]!.slice(0, 120);
-    if (firstLine) preview = ` — first line: ${JSON.stringify(firstLine)}`;
-  }
   return {
     type: "text",
-    text: pointerText(`resource ${inner.uri ?? "(no uri)"}`, written.rel, bytes, inner.mimeType, {
-      note: preview,
-    }),
+    text: pointerText(
+      `resource ${inner.uri ?? "(no uri)"}`,
+      written.rel,
+      bytes,
+      inner.mimeType,
+      typeof inner.text === "string" ? textExcerpt(inner.text) : {},
+    ),
+  };
+}
+
+/**
+ * What the pointer of a spilled text says of its content. A model that is only told where a text
+ * went goes on as if it had read it: the pointer says what it was not shown, and in what parts to
+ * read it, since a part over the inline cap would be spilled again.
+ */
+function textExcerpt(text: string): { note?: string; readHint?: string } {
+  if (text.length === 0) return {};
+  if (text.length <= EXCERPT_CHARS) return { note: `. Its whole content: ${JSON.stringify(text)}` };
+  return {
+    note:
+      `. You have NOT been shown its content, only how it starts: ` +
+      `${JSON.stringify(text.slice(0, EXCERPT_CHARS))}`,
+    readHint:
+      `read it before you use or report what it says, in parts under ${INLINE_CAP_CHARS} ` +
+      `characters (a longer result is saved to a file again)`,
   };
 }
 

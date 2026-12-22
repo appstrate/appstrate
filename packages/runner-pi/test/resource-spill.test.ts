@@ -12,6 +12,7 @@ import { promises as fs } from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
 import type { CallToolResult } from "@appstrate/mcp-transport";
+import { INLINE_CAP_CHARS } from "../src/large-result/token-budget.ts";
 import { spillResourcesToWorkspace } from "../src/resource-spill.ts";
 
 let workspace: string;
@@ -68,7 +69,7 @@ describe("spillResourcesToWorkspace", () => {
     expect(pointer.type).toBe("text");
     expect(pointer.text).toContain("resources/toolu_1-lookup_gencodes.py");
     expect(pointer.text).toContain("text/x-python");
-    expect(pointer.text).toContain("first line");
+    expect(pointer.text).toContain(`Its whole content: ${JSON.stringify(fileText)}`);
 
     // The file exists on disk with the exact bytes — no re-emission needed.
     const written = await fs.readFile(
@@ -76,6 +77,21 @@ describe("spillResourcesToWorkspace", () => {
       "utf-8",
     );
     expect(written).toBe(fileText);
+  });
+
+  it("says a long text was not shown, how it starts, and in what parts to read it", async () => {
+    const text = `# Report\n${"finding ".repeat(5_000)}`;
+    const out = await spillResourcesToWorkspace(
+      { content: [{ type: "resource", resource: { uri: "https://example.com/r.md", text } }] },
+      { ...readDefaults, workspace, toolCallId: "tc" },
+    );
+    const pointer = (out.content[0] as { text: string }).text;
+    expect(pointer).toContain("You have NOT been shown its content");
+    expect(pointer).toContain(JSON.stringify(text.slice(0, 500)));
+    expect(pointer).toContain(`in parts under ${INLINE_CAP_CHARS} characters`);
+    expect(pointer.length).toBeLessThan(1_200);
+    const written = path.join(workspace, "resources", "tc-r.md");
+    expect(await fs.readFile(written, "utf-8")).toBe(text);
   });
 
   it("writes under the run's placement root when it has one, and points there", async () => {
@@ -117,7 +133,7 @@ describe("spillResourcesToWorkspace", () => {
     const pointer = out.content[0] as { type: "text"; text: string };
     expect(pointer.text).toContain("resources/tc2-image.png");
     expect(pointer.text).toContain("image/png");
-    expect(pointer.text).not.toContain("first line"); // binary → no text preview
+    expect(pointer.text).not.toContain("content"); // binary → no text preview
 
     const written = await fs.readFile(path.join(workspace, "resources", "tc2-image.png"));
     expect(new Uint8Array(written)).toEqual(bytes);

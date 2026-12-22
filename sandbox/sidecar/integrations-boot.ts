@@ -446,10 +446,11 @@ export function scrubStderrLine(line: string): string {
 
 /**
  * Operator override for the per-call MCP tool timeout applied to
- * integration clients. Absent/invalid → `undefined` → the
- * MCP SDK default applies. Third-party servers that do a cold OAuth refresh
- * on their first tool call can legitimately need more. The key is in
- * `SIDECAR_OPERATOR_ENV_KEYS`, so the platform forwards it into the sidecar.
+ * integration clients, the run's sandbox excepted ({@link withoutCallTimeout}).
+ * Absent/invalid → `undefined` → the MCP SDK default applies. Third-party
+ * servers that do a cold OAuth refresh on their first tool call can
+ * legitimately need more. The key is in `SIDECAR_OPERATOR_ENV_KEYS`, so the
+ * platform forwards it into the sidecar.
  */
 export function toolTimeoutMsFromEnv(env: NodeJS.ProcessEnv = process.env): number | undefined {
   const raw = env.APPSTRATE_MCP_TOOL_TIMEOUT_MS;
@@ -706,7 +707,9 @@ async function startLocalIntegration(params: {
   const connectMs = performance.now() - connectStart;
   // A MITM-delivered runner's upstream requests are journaled by the listener, one row each; any
   // other runner's are invisible to the sidecar, so each `tools/call` it answers is one row.
-  const journaled = params.journal && !mitm ? journalToolCalls(base, params.journal) : base;
+  // The sized runner mounting the workspace is the run's machine (`providesWorkspace`).
+  const client = spec.sized && spec.workspaceMount ? withoutCallTimeout(base) : base;
+  const journaled = params.journal && !mitm ? journalToolCalls(client, params.journal) : client;
   const wrapped = params.onCredentialRejected
     ? reportCredentialRejections(journaled, params.onCredentialRejected)
     : journaled;
@@ -744,6 +747,21 @@ async function registerLocalIntegration(
     allocatedNs: registration.namespace,
     toolCount: host.routeCount() - sizeBefore,
     registration,
+  };
+}
+
+/** The largest delay a timer holds; past it a timer fires at once. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/**
+ * The calls of the run's machine without the sidecar's silence limit: a command lasts as long as
+ * its own `timeout` or the run allows. The platform ends the call at the run's limit
+ * (`sandboxCallTimeoutMs`), and that cancel reaches the runner.
+ */
+function withoutCallTimeout(client: AppstrateMcpClient): AppstrateMcpClient {
+  return {
+    ...client,
+    callTool: (args, options) => client.callTool(args, { ...options, timeoutMs: MAX_TIMER_MS }),
   };
 }
 

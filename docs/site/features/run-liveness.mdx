@@ -26,7 +26,7 @@ When the watchdog fails a run it also stops the sandbox, because a runner that s
 
 ## Timeouts
 
-Each agent has a `timeout` (seconds) in its manifest. Without one the run gets 300 seconds. The platform clamps it to `timeout_ceiling_seconds` (1800 by default, set through `PLATFORM_RUN_LIMITS`). The agent detail shows the value a run will really get as `effective_timeout_seconds`, and importing an agent warns when the ceiling lowers its declared value.
+Each agent has a `timeout` (seconds) in its manifest. Without one the run gets 300 seconds. The platform clamps it to `timeout_ceiling_seconds` (1800 by default, set through `PLATFORM_RUN_LIMITS`). The agent detail shows the value a run will really get as `effective_timeout_seconds`, and both importing and launching an agent warn when the ceiling lowers its declared value (the launch with [`timeout_capped`](/api/errors#code-timeout-capped)). An inline child run without one gets the time its parent has left ([Child runs](/features/tools#child-runs)).
 
 A run that exceeds its timeout ends with status `timeout`.
 

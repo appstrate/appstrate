@@ -174,6 +174,19 @@ describe("validateManifest", () => {
     expect(result.errors[0]).toContain("dependencies.integrations");
   });
 
+  it("says where a dependency's options go when they stand in place of its version range", () => {
+    const integrations = { "@appstrate/sandbox": { version: "^1.0.0", tools: ["bash"] } };
+    const skills = { "@acme/tone": { version: "^1.0.0", on_demand: true } };
+    const result = validateManifest(validAgentManifest({ dependencies: { integrations, skills } }));
+    expect(result.valid).toBe(false);
+    const [integration, skill] = ["integrations", "skills"].map((kind) =>
+      result.errors.find((error) => error.startsWith(`dependencies.${kind}.`))!,
+    );
+    expect(integration).toContain('its version range alone, such as "^1.0.0"');
+    expect(integration).toContain('go in `integrations_configuration["<package id>"]`');
+    expect(skill).toContain('go in `skills_configuration["<package id>"]`');
+  });
+
   it("rejects every retired dependency key at once", () => {
     const result = validateManifest(
       validAgentManifest({ dependencies: { tools: {}, providers: {}, skills: {} } }),

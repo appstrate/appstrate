@@ -1136,6 +1136,8 @@
   "launchWarnings.cause.other_other": "The agent is told they are unavailable.",
   "launchWarnings.skillsContext": "The skills loaded at start take more than a quarter of the model's context",
   "launchWarnings.skillsContextCause": "Set to “On demand” those needed only in some cases.",
+  "launchWarnings.timeoutCapped": "The agent's timeout is above this instance's ceiling",
+  "launchWarnings.timeoutCappedCause": "Its runs end at that ceiling, before the declared duration.",
   "launchWarnings.skillScripts_one": "The skill {{names}} cannot run its scripts",
   "launchWarnings.skillScripts_other": "The skills {{names}} cannot run their scripts",
   "launchWarnings.skillScriptsCause_one": "This agent runs without a sandbox: declare the Sandbox integration so the skill can run its scripts.",

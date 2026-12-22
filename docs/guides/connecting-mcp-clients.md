@@ -391,6 +391,13 @@ bill a run you could never read. It declares the inline kind and its arguments
 (`manifest`, `prompt`, `context_files`) only to a caller who also holds
 `agents:write`; anyone else is offered `kind:"agent"` alone.
 
+`modelId` (an `id` of `listModels`) and `reasoning_level` (`off`, `minimal`,
+`low`, `medium`, `high`, `xhigh`, `max`) choose the model of the run and how far
+it goes. They are the `modelId` and `generation.reasoning_level` of the run
+endpoints, judged the same way: an unknown model is a 404, a level the model does
+not take a 400. Omitted, an agent keeps its own settings, and an inline run gets
+the organization's default model at `medium`.
+
 Its `structuredContent` follows the tool's declared `outputSchema` (the
 `StartRunResult` component of the OpenAPI spec), and the server refuses to
 answer anything else: `{ id, packageId, status, done, warnings }`, plus
