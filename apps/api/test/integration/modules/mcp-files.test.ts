@@ -456,7 +456,7 @@ describe("mcp resources/read (appfile://)", () => {
 
   it("returns metadata only for a binary file over the 700 KiB blob limit", async () => {
     const runId = await seedRun(scope);
-    const big = "B".repeat(700 * 1024 + 16); // non-textual mime, over the blob ceiling
+    const big = "\0".repeat(700 * 1024 + 16); // binary, over the blob ceiling
     const docId = await publishDoc(scope, runId, "big.bin", "application/octet-stream", big);
 
     const { envelope } = await rpc(
@@ -1066,7 +1066,7 @@ describe("the content_url of an oversized MCP file read", () => {
   it("serves a file of another space to a session that reached it", async () => {
     const other = await seedSpace({ orgId: ctx.orgId, name: "Autre", visibility: "closed" });
     const otherScope = { orgId: ctx.orgId, spaceId: other.id };
-    const big = "B".repeat(700 * 1024 + 16);
+    const big = "\0".repeat(700 * 1024 + 16);
     const docId = await publishDoc(
       otherScope,
       await seedRun(otherScope),

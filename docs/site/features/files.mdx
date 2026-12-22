@@ -46,7 +46,7 @@ The agent's input schema marks a field as a file (`format: "uri"` with a `conten
 
 The byte count must match the declared `size`, and binary types are checked by magic-byte sniffing. Add `sha256` to the reservation to have the checksum enforced end to end. Each caller can hold 50 unused uploads at once (`UPLOAD_MAX_ACTIVE_PER_ACTOR`), and an organization 2 GiB of staged uploads (`UPLOAD_STAGING_MAX_BYTES_PER_ORG`).
 
-When the run starts, uploads are copied into durable files and the stored input is rewritten from `upload://` to `appfile://`. They are listed in the agent's prompt: under `./files/` in its workspace when the run has one (`.runs/<run id>/files/` for a [child run](/features/tools#child-runs) sharing its parent's), otherwise as URIs the agent reads with `read_resource`. An [inline run](/features/runs#inline-runs) can also mount existing files with `context_files`.
+When the run starts, uploads are copied into durable files and the stored input is rewritten from `upload://` to `appfile://`. They are listed in the agent's prompt: under `./files/` in its workspace when the run has one (`.runs/<run id>/files/` for a [child run](/features/tools#child-runs) sharing its parent's), otherwise as URIs the agent reads with `read_resource`. An [inline run](/features/runs#inline-runs) can also mount existing files with `context_files`. A run that launches [child runs](/features/tools#child-runs) reads the text files they publish with `read_resource`, by their `appfile://` URI.
 
 ## Getting deliverables out
 

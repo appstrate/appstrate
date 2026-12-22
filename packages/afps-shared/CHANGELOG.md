@@ -29,6 +29,8 @@ consumer's publish rather than the first user's `npm install`.
   `Basic` `Proxy-Authorization` (the `UpstreamProxy` type), or a refusal reason that never
   quotes the value. The platform's env schema and the sidecar apply this one rule.
   `upstreamProxyAddress(proxy)` gives its `host:port`, IPv6 bracketed.
+- `TEXT_SHAPED_MEDIA_TYPES` (`mime`) gains `application/x-sql`, the type a `.sql` name maps to: such
+  a file or response body is read as text (#2748).
 
 ## [0.14.1] — 2026-11-24
 

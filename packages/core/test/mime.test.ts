@@ -37,6 +37,10 @@ describe("isTextShapedMime", () => {
     }
   });
 
+  it("accepts the type Bun gives a `.sql` file", () => {
+    expect(isTextShapedContentType(Bun.file("dump.sql").type)).toBe(true);
+  });
+
   it("accepts RFC 6839 structured suffixes", () => {
     for (const m of [
       "application/vnd.api+json",
