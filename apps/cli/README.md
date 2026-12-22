@@ -798,6 +798,8 @@ Agent parameters are supplied with `--input <json>` / `--input-file <path>`. Rem
 
 A field the editor **locked** cannot be set at launch: naming it in `--input` / `--input-file` is a hard error (`Field '<name>' is locked on this agent and cannot be set at launch`), not a silently dropped value — the same rule the server's `locked_input_field` enforces. Leave it out and the stored value applies.
 
+A local run registered on the instance (`--report`) sends your input with the registration, and the instance resolves and validates it as it does for a remote run. Under `--no-inherit` the run therefore executes without the stored values that its page shows, and naming a locked field refuses the registration.
+
 The resolved result is then validated against the agent's `input` schema before anything executes, through the same validator the platform uses. A required field answered by no layer, or a value of the wrong type, exits non-zero with the offending field named rather than reaching the agent as an empty render.
 
 **Remote runs and process lifetime**

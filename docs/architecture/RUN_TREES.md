@@ -109,13 +109,15 @@ process does not host cannot launch (`409 run_tree_parent_not_hosted`).
 ## Scope of an inline child
 
 An inline child whose manifest names no dependency holds what its parent holds (its integrations,
-their tools, its skills), except `start_run` and `cancel_run`; one that names any holds those only,
-each integration with its parent's tools and configuration where its own sets none: the
+their tools, the skills it is told of), except `start_run` and `cancel_run`; one that names any
+holds those only, each integration with its parent's tools and configuration where its own sets none: the
 integration's `default_tools` may hold one its parent lacks, which would refuse the launch.
 `inheritDependencies` (`services/run-tree.ts`) writes that into the manifest in `launchInlineChild`,
 from the parent's hosted scope: the tools its specs expose, so defaults, blocks and hidden tools are
 already applied and an integration the parent started without is left out, at the versions the
-parent resolved. A skill the parent does not load whole is `on_demand` in the child.
+parent resolved. A skill the parent does not load whole is `on_demand` in the child. One its prompt
+leaves out (`disable-model-invocation: true`, reached only through another skill) is not declared:
+it is in the child's bundle through that skill, as in its parent's.
 The working copies the parent runs (`runs.dependency_overrides` at `draft`) are the
 child's too, and so is the rest of its `integrations_configuration` (`scopes`), `required` aside.
 Where `refuse_broader_connections` is on, a child asking for less than its parent's connection

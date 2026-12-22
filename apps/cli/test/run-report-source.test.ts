@@ -46,6 +46,8 @@ const SNAPSHOT = {
   bundle: { name: "@scope/agent", version: "1.0.0" },
 };
 
+const REPORT_OPTIONS = { mode: "true", fallback: "abort", input: {} } as const;
+
 const SUCCESS_BODY = {
   id: "run_test_1234567890",
   url: "https://app.example.com/api/runs/run_test/events",
@@ -135,7 +137,7 @@ describe("startReportSession — source discrimination", () => {
     const session = await startReportSession(
       { kind: "inline", bundle: makeBundle() },
       REPORT_CTX,
-      { mode: "true", fallback: "abort" },
+      REPORT_OPTIONS,
       SNAPSHOT,
     );
     expect(session?.mcpUrl).toBe("https://app.example.com/gateway/reports/tools");
@@ -159,6 +161,7 @@ describe("startReportSession — source discrimination", () => {
           makeBundle(),
           { kind: "path", path: "./agent.afps", label: "./agent.afps" },
           REPORT_CTX,
+          {},
         );
       await expect(resolve("abort")).rejects.toThrow(
         `Invalid ${endpoint} service URL for this run origin
@@ -182,7 +185,7 @@ describe("startReportSession — source discrimination", () => {
         startReportSession(
           { kind: "inline", bundle: makeBundle() },
           REPORT_CTX,
-          { mode: "true", fallback: "abort" },
+          REPORT_OPTIONS,
           SNAPSHOT,
         ),
       ).rejects.toThrow(`Invalid ${endpoint} service URL`);
@@ -195,15 +198,46 @@ describe("startReportSession — source discrimination", () => {
       makeBundle(),
       { kind: "path", path: "./agent.afps", label: "./agent.afps" },
       REPORT_CTX,
+      {},
     );
     expect(stub.calls[0]!.body.contextSnapshot).toMatchObject({ cliVersion: CLI_VERSION });
+  });
+
+  it("sends the caller's input, which the instance resolves and validates", async () => {
+    const input = { request: "A quote for 12 units", note: null };
+    for (const bundleSource of [
+      { kind: "path", path: "./agent.afps", label: "./agent.afps" },
+      {
+        kind: "bytes",
+        bytes: new Uint8Array(),
+        label: "@scope/agent",
+        packageId: "@scope/agent",
+        version: "1.0.0",
+        registryStage: "published",
+        spec: undefined,
+        integrity: "sha256-bundle-hash",
+      },
+    ] as const) {
+      await resolveReportSession(
+        { bundle: bundleSource.label, report: "true", json: true },
+        makeBundle(),
+        bundleSource,
+        REPORT_CTX,
+        input,
+      );
+    }
+    expect(stub.calls.map(({ body }) => (body.source as { kind: string }).kind)).toEqual([
+      "inline",
+      "registry",
+    ]);
+    expect(stub.calls.map(({ body }) => body.input)).toEqual([input, input]);
   });
 
   it("states the runner protocol it speaks on the launch", async () => {
     await startReportSession(
       { kind: "inline", bundle: makeBundle() },
       REPORT_CTX,
-      { mode: "true", fallback: "abort" },
+      REPORT_OPTIONS,
       SNAPSHOT,
     );
     expect(stub.calls[0]!.headers.get(RUNNER_PROTOCOL_HEADER)).toBe(RUNNER_PROTOCOL_VERSION);
@@ -211,12 +245,7 @@ describe("startReportSession — source discrimination", () => {
 
   it("posts kind: inline with manifest+prompt for path-mode bundles", async () => {
     const reportSource: ReportSource = { kind: "inline", bundle: makeBundle() };
-    await startReportSession(
-      reportSource,
-      REPORT_CTX,
-      { mode: "true", fallback: "abort" },
-      SNAPSHOT,
-    );
+    await startReportSession(reportSource, REPORT_CTX, REPORT_OPTIONS, SNAPSHOT);
 
     expect(stub.calls).toHaveLength(1);
     const src = (
@@ -236,12 +265,7 @@ describe("startReportSession — source discrimination", () => {
       spec: "1.0.0",
       integrity: "sha256-bundle-hash",
     };
-    await startReportSession(
-      reportSource,
-      REPORT_CTX,
-      { mode: "true", fallback: "abort" },
-      SNAPSHOT,
-    );
+    await startReportSession(reportSource, REPORT_CTX, REPORT_OPTIONS, SNAPSHOT);
 
     expect(stub.calls).toHaveLength(1);
     const src = (
@@ -274,15 +298,10 @@ describe("startReportSession — source discrimination", () => {
     await startReportSession(
       reportSource,
       REPORT_CTX,
-      { mode: "true", fallback: "abort", connectionOverrides },
+      { ...REPORT_OPTIONS, connectionOverrides },
       SNAPSHOT,
     );
-    await startReportSession(
-      reportSource,
-      REPORT_CTX,
-      { mode: "true", fallback: "abort" },
-      SNAPSHOT,
-    );
+    await startReportSession(reportSource, REPORT_CTX, REPORT_OPTIONS, SNAPSHOT);
 
     expect(stub.calls[0]!.body.connection_overrides).toEqual(connectionOverrides);
     expect("connection_overrides" in stub.calls[1]!.body).toBe(false);
@@ -295,12 +314,7 @@ describe("startReportSession — source discrimination", () => {
       packageId: "@scope/agent",
       stage: "draft",
     };
-    await startReportSession(
-      reportSource,
-      REPORT_CTX,
-      { mode: "true", fallback: "abort" },
-      SNAPSHOT,
-    );
+    await startReportSession(reportSource, REPORT_CTX, REPORT_OPTIONS, SNAPSHOT);
 
     const src = stub.calls[0]!.body.source as { stage: string; spec?: string };
     expect(src.stage).toBe("draft");
@@ -323,12 +337,7 @@ describe("startReportSession — integration readiness", () => {
 
   it("returns the registration's warnings", async () => {
     stub = installStubFetch(() => ok({ ...SUCCESS_BODY, warnings: [WARNING] }));
-    const session = await startReportSession(
-      SOURCE,
-      REPORT_CTX,
-      { mode: "true", fallback: "abort" },
-      SNAPSHOT,
-    );
+    const session = await startReportSession(SOURCE, REPORT_CTX, REPORT_OPTIONS, SNAPSHOT);
     expect(session.warnings).toEqual([WARNING]);
   });
 
@@ -347,8 +356,7 @@ describe("startReportSession — integration readiness", () => {
     return out;
   }
 
-  const session = () =>
-    startReportSession(SOURCE, REPORT_CTX, { mode: "true", fallback: "abort" }, SNAPSHOT);
+  const session = () => startReportSession(SOURCE, REPORT_CTX, REPORT_OPTIONS, SNAPSHOT);
 
   it("announces the run with its warnings under --json", async () => {
     stub = installStubFetch(() => ok({ ...SUCCESS_BODY, warnings: [WARNING] }));
@@ -427,12 +435,9 @@ describe("startReportSession — integration readiness", () => {
           { status: 409, headers: { "Content-Type": "application/problem+json" } },
         ),
     );
-    const err = await startReportSession(
-      SOURCE,
-      REPORT_CTX,
-      { mode: "true", fallback: "abort" },
-      SNAPSHOT,
-    ).catch((e: unknown) => e);
+    const err = await startReportSession(SOURCE, REPORT_CTX, REPORT_OPTIONS, SNAPSHOT).catch(
+      (e: unknown) => e,
+    );
     expect(err).toBeInstanceOf(ReportStartError);
     expect((err as ReportStartError).responseSnippet).toBe(
       "@appstrate/gmail: Integration '@appstrate/gmail' is not connected (required_integration_unbound)" +
@@ -507,6 +512,7 @@ describe("resolveReportSession — --connection needs a registered run", () => {
       makeBundle(),
       { kind: "path", path: "./agent.afps", label: "./agent.afps" },
       context,
+      {},
     );
   }
 

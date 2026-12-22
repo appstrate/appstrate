@@ -136,6 +136,8 @@ Every `{{field}}` in the target, the headers and a text body is encoded for the 
 
 Pass `{ "fromFile": "outputs/report.pdf" }` as the body to send a workspace file without putting its bytes in the model's context. The platform reads the file from the run's workspace through the sandbox's sidecar, so `fromFile` exists only when the run has a workspace. The path is workspace-relative, and a path that escapes the workspace or goes through a symlink is refused.
 
+A file whose name ends in `.json` is sent with `Content-Type: application/json` unless the call sets that header (Preview). The name alone decides, whatever the file holds. Any other file is sent with no `Content-Type`: set the one the service expects in `headers`.
+
 The file is sent in one request, so it is capped at 10 MiB by default (`SIDECAR_MAX_REQUEST_BODY_BYTES`, with a hard ceiling of 100 MiB). A file over the cap, a missing file or a refused path comes back as a tool error the model can act on, not as a failed run. For anything larger use `api_upload`.
 
 ### Receiving a file: `responseMode.toFile`
@@ -153,6 +155,20 @@ Without `toFile`, large responses still stay out of the model's context. A text 
 ### Status and failure codes
 
 Without `toFile`, the result starts with a line `[api_call status=<code>]`, so the model sees the upstream HTTP status; an empty body leaves that line alone (Preview). With `toFile`, the descriptor carries `status`.
+
+When a service answers 400 or above with a text body, the descriptor also carries `excerpt`, the first 500 characters of that body, so the model reads why the call was refused without opening the file (Preview):
+
+```json
+{
+  "kind": "file",
+  "path": "outputs/items.json",
+  "size": 30,
+  "status": 422,
+  "excerpt": "{\"error\":\"Unknown field name\"}"
+}
+```
+
+When a service says how long to wait before the next call (`Retry-After`), the model gets it in seconds, one day at most: `[api_call status=429 retry_after=30]`, or `retry_after` in the descriptor (Preview). The platform does not wait or retry by itself.
 
 A response over the instance's size limit (50 MiB by default, `max_response_bytes` of `CREDENTIAL_PROXY_LIMITS`) is cut there when it is text. The model is told so beside the body, never inside it: `[response truncated by the proxy's size limit]` under the status line, or `"truncated": true` in the descriptor. A binary response over the limit (PDF, image, archive, or one that declares no type) fails the call with `upstream_response_too_large`, with or without `toFile`, and nothing is written.
 

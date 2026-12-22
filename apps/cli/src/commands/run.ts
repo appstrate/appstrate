@@ -286,7 +286,8 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
   const storedInput: StoredInputLayer | undefined = inheritedConfig.inherited
     ? { values: inheritedConfig.inputValues, lockedFields: inheritedConfig.lockedInputFields }
     : undefined;
-  const input = resolveLocalInput(bundle, await resolveInput(opts), storedInput);
+  const callerInput = await resolveInput(opts);
+  const input = resolveLocalInput(bundle, callerInput, storedInput);
   validateLocalInput(bundle, input);
 
   // ─── 6. ExecutionContext + prompt inputs ──────────────────────────
@@ -315,7 +316,13 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
   }
 
   // ─── 6a. Optional: register run + build reporting session ─────────
-  const reportSession = await resolveReportSession(opts, bundle, bundleSource, resolverInputs);
+  const reportSession = await resolveReportSession(
+    opts,
+    bundle,
+    bundleSource,
+    resolverInputs,
+    callerInput,
+  );
 
   // ─── 6b. Build the integration api_call resolver ──────────────────
   // Serverless `apiCall` integrations (the unified integration
@@ -1080,11 +1087,12 @@ async function resolveReportSession(
   bundle: Awaited<ReturnType<typeof readBundleFromFile>>,
   bundleSource: BundleSource,
   resolverInputs: SpacedRemoteResolverInputs | LocalResolverInputs | null,
+  callerInput: Record<string, unknown>,
 ): Promise<ReportSession | null> {
   let session: ReportSession | null = null;
   let failure: ReportConfigError | ReportStartError | null = null;
   try {
-    session = await registerReportSession(opts, bundle, bundleSource, resolverInputs);
+    session = await registerReportSession(opts, bundle, bundleSource, resolverInputs, callerInput);
   } catch (err) {
     if (!(err instanceof ReportConfigError || err instanceof ReportStartError)) throw err;
     if (opts.reportFallback !== "console") throw err;
@@ -1118,6 +1126,7 @@ async function registerReportSession(
   bundle: Awaited<ReturnType<typeof readBundleFromFile>>,
   bundleSource: BundleSource,
   resolverInputs: SpacedRemoteResolverInputs | LocalResolverInputs | null,
+  callerInput: Record<string, unknown>,
 ): Promise<ReportSession | null> {
   const mode: ReportMode = opts.report ?? "auto";
   const fallback: ReportFallback = opts.reportFallback ?? "abort";
@@ -1158,6 +1167,7 @@ async function registerReportSession(
     {
       mode,
       fallback,
+      input: callerInput,
       ttlSeconds: opts.sinkTtl,
       connectionOverrides: opts.connectionOverrides,
     },

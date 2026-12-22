@@ -73,6 +73,7 @@
     "./ssrf": "./src/ssrf.ts",
     "./sse": "./src/sse.ts",
     "./www-authenticate": "./src/www-authenticate.ts",
+    "./retry-after": "./src/retry-after.ts",
     "./cache": "./src/cache.ts",
     "./map-with-concurrency": "./src/map-with-concurrency.ts",
     "./html": "./src/html.ts",

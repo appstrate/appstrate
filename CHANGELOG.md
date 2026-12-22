@@ -115,9 +115,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Runs
 
 - In a run the platform executes, the agent sees the HTTP status of every `api_call` response again: the result starts with a line `[api_call status=<code>]`, where an empty 204, 404 or 3xx read as a tool that returned nothing. The body follows as before. A redirect off `authorized_uris`, returned unfollowed since #2154, now gives its `Location` too (`location` in a `responseMode.toFile` descriptor), so the agent can fetch a signed URL such as GitHub Actions logs. A call that fills in a credential `{{field}}` is still refused that redirect.
+- An agent that writes an `api_call` response to a file (`responseMode.toFile`) sees why a call was refused: for a status of 400 or above, the descriptor carries `excerpt`, the first 500 characters of a text error body. It gave only a status and a size, so the agent had to open the file to learn its mistake. `appstrate run` shows it too.
+- In a run the platform executes, an agent sees how long a service asks it to wait (`Retry-After`), in seconds: `[api_call status=429 retry_after=30]`, or `retry_after` in the descriptor of a response written to a file. The header was dropped, so a throttled agent could not know when to call again.
 - A run that calls `output` in the same message as other tools lets those finish before it ends. They were cut off, so a report written to `outputs/` beside `output` was missing from a run marked successful.
 - A binary response an `api_call` writes to a workspace file (`responseMode.toFile`) is written whole again. In runs executed by the platform, since 1.0.0-beta.77, a PDF, an image, a spreadsheet or any other body that is not text was written as an empty file, reported with status 200 and `size: 0`. A binary response over the platform's limit (`CREDENTIAL_PROXY_LIMITS.max_response_bytes`, 50 MiB by default) is now refused with `upstream_response_too_large` instead of being cut.
 - An `api_call` takes a JSON object as its `body` again, sent as `application/json` unless the call sets the header. Runs executed by the platform refused it since 1.0.0-beta.77, asking for base64 instead; `appstrate run` now takes it too.
+- An `api_call` whose body is a workspace file named `*.json` (`{ fromFile: "record.json" }`) is sent as `application/json` unless the call sets a `Content-Type`, in runs executed by the platform and in `appstrate run`. It went out with no `Content-Type`, and many services then answer 400, 415 or 422 as if the body were empty. The file's name decides, not its content; any other file still goes out with the header the call sets, or none.
 - An agent is told that a child run has the `output` tool only when its manifest declares an `output` schema: it could ask for a call the child had no tool for.
 - `appstrate run @scope/agent --local` resolves its model preset with an API key alone (`APPSTRATE_API_KEY`), where it stopped on `Profile "default" is not logged in`. `APPSTRATE_ORG_ID` is no longer required: the key carries its organization. The presets are read with the run's own credential and from its instance: with a key set beside a logged-in profile, they came from the profile's instance and organization. A key limited by `scopes` needs `models:read` in addition to `llm-proxy:call`.
 
@@ -186,6 +189,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The organization's OAuth client form shows its list of permissions.
 - Emptying a field of an end user clears it, and removing a metadata row removes the key.
 - Creating an organization stops the instance from showing `/claim`.
+- A conversation is tied only to the spaces it uses: those it acts in, reads from, or whose entries a search returns. **Context of every space**, on by default, tied it from the first message to every space holding an integration or an agent, so it was listed under each of them and hidden once its author lost access to one. Ties already recorded stay.
 
 ## [1.0.0-beta.77] - 2026-12-21
 
