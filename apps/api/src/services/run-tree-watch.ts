@@ -41,7 +41,7 @@ import type { RunSeat } from "./run-loop/run-gate.ts";
 /** The longest a single wait is armed (`setTimeout`'s ceiling): the watch's close ends it first. */
 const WAIT_BOUND_MS = 2 ** 31 - 1;
 
-/** A failed read is tried again for some 15 s, then its failure is told. */
+/** A failed read of an end or of the tree is tried again for some 15 s, then its failure is told. */
 const READ_MAX_ATTEMPTS = 6;
 const READ_BACKOFF = { baseMs: 500, capMs: 8_000 };
 
@@ -51,6 +51,9 @@ const READ_BACKOFF = { baseMs: 500, capMs: 8_000 };
  * too: a shorter limit would have the parent judge sound work, and it is alerted only once.
  */
 const SILENCE_MS = 5 * 60_000;
+
+/** A failed look is not tried again at once: the ends ready beside it are told first. */
+const LOOK_RETRY_MS = 15_000;
 
 export interface ChildLaunch {
   launched(runId: string, warnings: ResolutionFieldError[]): void;
@@ -164,7 +167,7 @@ export function watchRunTree(
       if (!child.end) child.lookAt = at;
     };
     try {
-      const progress = await retried(() => readChildProgress(scope, runId));
+      const progress = await read(() => readChildProgress(scope, runId));
       const now = Date.now();
       const [self, ...below] = progress?.runs ?? [];
       // Its end is on its way.
@@ -194,7 +197,7 @@ export function watchRunTree(
         parentRunId: run.id,
         error: getErrorMessage(err),
       });
-      return lookAgain(alertDueAt(runId, Date.now()));
+      return lookAgain(Date.now() + LOOK_RETRY_MS);
     }
   };
 

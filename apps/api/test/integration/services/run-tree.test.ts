@@ -1424,26 +1424,67 @@ describe("run trees", () => {
       expect(await next).toMatchObject({ ends: [{ runId: child.id }], alerts: [] });
     });
 
-    it("a failed look is no alert and no end: the child is looked at again, by its deadline", async () => {
+    it("a failed look is no alert and no end: it is taken again 15 s later, past the deadline mark too", async () => {
       let down = true;
       const { parent, watch, timer, armedMs } = await watchedParent({
         read: (query) =>
           down && isLook(query) ? Promise.reject(new Error("connection refused")) : query(),
         sleep: async () => {},
       });
-      // Silent already, and a tenth of its 460 seconds is left in 54.
-      const { child, host } = await hostedChild(parent.id, { age: minutes(6), left: 100_000 });
+      // A tenth of its 440 seconds was left 4 seconds ago.
+      const { child, host } = await hostedChild(parent.id, { age: 400_000, left: 40_000 });
       host();
       follow(watch, child.id);
       const next = watch.next(signal());
-      expect(await armedMs()).toBeWithin(50_000, 54_001);
+      expect(await armedMs()).toBeWithin(14_000, 15_001);
       down = false;
-      shiftClock(55_000);
+      shiftClock(15_000);
       timer.armed!.ring();
       expect(await next).toMatchObject({
         ends: [],
         alerts: [{ runId: child.id, reason: "deadline" }],
       });
+    });
+
+    it("gives an end already known at once while the look at another child fails", async () => {
+      const { parent, watch } = await watchedParent({
+        read: (query) =>
+          isLook(query) ? Promise.reject(new Error("connection refused")) : query(),
+        // A read tried again would hold the end back for good.
+        sleep: () => new Promise(() => {}),
+      });
+      const ended = await hostedChild(parent.id);
+      follow(watch, ended.child.id);
+      await endRun(ended.child.id);
+      await waitUntil("the end", async () => watch.ends().length === 1);
+      const due = await hostedChild(parent.id, { age: minutes(6) });
+      due.host();
+      follow(watch, due.child.id);
+      const news = await Promise.race([
+        watch.next(signal()),
+        Bun.sleep(1_000).then(() => "held back"),
+      ]);
+      expect(news).toMatchObject({ ends: [{ runId: ended.child.id }], alerts: [] });
+    });
+
+    it("alerts of no child whose row has ended, its end not read yet", async () => {
+      for (const due of [{ age: minutes(6) }, { age: 95_000, left: 5_000 }]) {
+        const read = Promise.withResolvers<void>();
+        const { parent, watch, armedMs } = await watchedParent({
+          read: async (query) => {
+            if (query.toString().includes("readChildRun")) await read.promise;
+            return query();
+          },
+        });
+        const { child, host } = await hostedChild(parent.id, due);
+        host();
+        follow(watch, child.id);
+        await endRun(child.id);
+        const next = watch.next(signal());
+        expect(await armedMs()).toBeWithin(minutes(4.9), minutes(5) + 1);
+        read.resolve();
+        expect(await next).toMatchObject({ ends: [{ runId: child.id }], alerts: [] });
+      }
     });
   });
 

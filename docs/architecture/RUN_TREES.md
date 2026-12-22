@@ -257,11 +257,11 @@ The runner gets the children through a port (`ChildRunPort`, `@appstrate/runner-
   `child_run_ended` step; so does an alert, below. Then comes the missing-`output` re-prompt, then
   the finalize. A loop that delivered its `output` or failed waits no more.
 - **The notice** presents the results as data, not instructions. While runs are still open it says
-  how many, and to open and check the files these results name before ending the turn: told only how
-  to wait, a model left the report a result named unread. When none is open, it says to finish the
-  task now. The ends of the notices queued before it count as told: Pi delivers them first, and what
-  it does not deliver is taken back with this one. A result and an `error` are each bounded at
-  `RUN_RESULT_INLINE_MAX_BYTES`.
+  how many, and to open and check the files these results name, those it can reach, before ending
+  the turn: told only how to wait, a model left the report a result named unread. When none is open,
+  it says to finish the task now. The ends of the notices queued before it count as told: Pi
+  delivers them first, and what it does not deliver is taken back with this one. A result and an
+  `error` are each bounded at `RUN_RESULT_INLINE_MAX_BYTES`.
 - **Alerts.** A parent waiting between its turns (`ChildRunPort.next`) is alerted at most once about
   each followed child still running, for the first of two reasons. `silent`: it is
   `running`, holds its run-gate slot, has no run below it alive, and nothing was recorded in its
@@ -273,8 +273,9 @@ The runner gets the children through a port (`ChildRunPort`, `@appstrate/runner-
   has not started arms none, `onRunHosted`). A parent is never interrupted by an alert, and one that
   never waits is told of nothing but ends. A look that needs an alert ends the wait; the parent takes
   its slot back, then looks again, so what it is told is true as it is told. A look that cannot be
-  read is logged and taken again after `SILENCE_MS`, or when the child's deadline is near if that is
-  sooner, and is never an end.
+  read is logged and taken again after 15 s (`LOOK_RETRY_MS`): it is never an end, and never holds
+  back one. An alert needs a slot to be told: when silent children hold every slot of the gate, the
+  parent hears of them only once a slot is free.
 - **Telling an alert.** It is told in a wake-up turn, with the ends ready by then, and recorded as a
   `child_run_alert` step (level `warn`: `message`, `reason`, `run`). It closes nothing: the child
   stays open and its end is told as any other. None is told of a child whose end is known or whose
