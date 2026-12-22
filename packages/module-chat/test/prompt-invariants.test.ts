@@ -159,7 +159,7 @@ describe("full persona invariants", () => {
   it("teaches loading a skill through `read_resource` on its URI, one at a time, before acting", () => {
     expect(FULL).toContain("guides for YOU");
     expect(FULL).toContain(
-      "When the name or the description of a listed one clearly matches the request, LOAD IT BEFORE acting: call `read_resource` with its URI, rebuilt as that section says",
+      "When the name or the description of a listed one clearly matches the request, LOAD IT BEFORE acting or answering, even when you could do without it, since it holds how this organization wants it done: call `read_resource` with its URI, rebuilt as that section says",
     );
     expect(FULL).toContain("Load ONE at a time");
     expect(FULL).toContain("Never load a skill whose whole content already appears");

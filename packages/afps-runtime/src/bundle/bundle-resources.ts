@@ -15,6 +15,7 @@
 import semver from "semver";
 import { decodeSkillMarkdown, parseSkillFrontmatter } from "@appstrate/afps-shared/companion-files";
 import { parseManifestSkills, type ManifestSkillEntry } from "@appstrate/core/dependencies";
+import { isModelInvocable } from "@appstrate/core/skill-uri";
 import type { Bundle, BundlePackage } from "./types.ts";
 import { parsePackageIdentity } from "./types.ts";
 import { readIntegrationRefs } from "../resolvers/integration-api-call.ts";
@@ -125,7 +126,7 @@ export function skillsFromBundle(bundle: Bundle): BundleSkills {
     const skill = { packageId, version, name: name || packageId, description, content };
     if (onDemand.get(packageId) === false) {
       loaded.set(packageId, skill);
-    } else if (onDemand.has(packageId) || fields["disable-model-invocation"] !== true) {
+    } else if (onDemand.has(packageId) || isModelInvocable(fields)) {
       announced.push(skill);
     }
   }
