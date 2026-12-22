@@ -263,6 +263,23 @@
         "additionalProperties": {}
       }
     },
+    "skills_configuration": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^@[a-z0-9]([a-z0-9-]*[a-z0-9])?\\/[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "on_demand": {
+            "type": "boolean",
+            "description": "Whether the model reads the skill's SKILL.md when it needs it, instead of having it in context from the start of an execution (default false). See AFPS §4.5."
+          }
+        },
+        "additionalProperties": {}
+      }
+    },
     "input": {
       "type": "object",
       "properties": {

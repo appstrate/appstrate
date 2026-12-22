@@ -42,6 +42,13 @@
  * threshold pinned at zero).
  */
 
+/** Anthropic's ratio for offline estimates of English text. */
+export const CHARS_PER_TOKEN = 3.5;
+
+export function estimateTokens(text: string): number {
+  return Math.ceil(text.length / CHARS_PER_TOKEN);
+}
+
 /**
  * Limits of a model nothing else sizes: the runner builds it with these, and the chat's
  * gauge sizes a catalog row the same way. Never left undefined: pi-ai clamps `maxTokens`

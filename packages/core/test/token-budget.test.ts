@@ -3,9 +3,20 @@
 import { describe, it, expect } from "bun:test";
 import {
   deriveResponseReserveTokens,
+  estimateTokens,
   isUsableMaxOutputTokens,
   RESERVE_FLOOR_TOKENS,
 } from "@appstrate/core/token-budget";
+
+describe("estimateTokens", () => {
+  it("counts 3.5 UTF-16 code units a token, rounded up", () => {
+    expect(estimateTokens("")).toBe(0);
+    expect(estimateTokens("a")).toBe(1);
+    expect(estimateTokens("abcd")).toBe(2);
+    expect(estimateTokens("x".repeat(350))).toBe(100);
+    expect(estimateTokens("😀😀😀😀")).toBe(3);
+  });
+});
 
 describe("isUsableMaxOutputTokens", () => {
   it("accepts a positive cap strictly below the window", () => {

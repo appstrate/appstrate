@@ -386,6 +386,23 @@ describe("validateManifest", () => {
     expect(result.valid).toBe(false);
   });
 
+  it("accepts skills_configuration for declared skills only (§4.5)", () => {
+    const configured = (skills_configuration: Record<string, unknown>) =>
+      validateManifest(
+        validAgentManifest({
+          dependencies: { skills: { "@test/yearly": "^1.0.0" } },
+          skills_configuration,
+        }),
+      );
+    expect(configured({ "@test/yearly": { on_demand: true } }).valid).toBe(true);
+    expect(configured({ "@test/yearly": { on_demand: "yes" } }).valid).toBe(false);
+    const orphan = configured({ "@test/orphan": { on_demand: true } });
+    expect(orphan.valid).toBe(false);
+    expect(orphan.errors.join()).toContain(
+      'skills_configuration["@test/orphan"] has no matching dependencies.skills["@test/orphan"] entry',
+    );
+  });
+
   it("agent with built-in skill using wildcard version", () => {
     const result = validateManifest(
       validAgentManifest({

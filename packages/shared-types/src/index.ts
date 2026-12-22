@@ -391,6 +391,8 @@ export interface ResourceEntry {
   required?: boolean;
   /** Limit on `api_call`; absent = none. Integration resources only. */
   api_access?: ApiAccess;
+  /** Announced at start, read when needed; absent = loaded at start. Skill resources only. */
+  on_demand?: boolean;
 }
 
 // --- Run Types ---

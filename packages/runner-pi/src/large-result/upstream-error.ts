@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Appstrate
 
+import { estimateTokens } from "@appstrate/core/token-budget";
 import { isMcpProtocolError, ProtocolError, scrubSecretMaterial } from "@appstrate/mcp-transport";
-import { estimateTokens, INLINE_CAP_TOKENS } from "./token-budget.ts";
+import { INLINE_CAP_TOKENS } from "./token-budget.ts";
 import { cutToInlineCap } from "./tool-output-spill.ts";
 
 /**

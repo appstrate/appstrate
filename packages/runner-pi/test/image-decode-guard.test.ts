@@ -319,7 +319,6 @@ describe("imageDecodeGuardExtension", () => {
         agentDir: join(root, "agent"),
         systemPrompt: "Platform prompt",
         extensionFactories: [],
-        skillPaths: [],
       });
       const guards = loader
         .getExtensions()

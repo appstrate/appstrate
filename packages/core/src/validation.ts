@@ -5,6 +5,7 @@ import { z } from "zod";
 import {
   agentManifestObjectSchema as afpsAgentManifestObjectSchema,
   refineIntegrationsConfiguration,
+  refineSkillsConfiguration,
   skillManifestSchema as afpsSkillManifestSchema,
   tokenEndpointAuthMethodEnum as afpsTokenEndpointAuthMethodEnum,
   type dependenciesSchema as afpsDependenciesSchema,
@@ -199,10 +200,10 @@ const agentManifestObjectSchema = afpsAgentManifestObjectSchema.extend({
   license: z.string().optional(),
   // Mirror the AFPS canonical: `repository` accepts string OR `{ type, url, directory? }`.
   repository: repositoryFieldSchema.optional(),
-  // `dependencies` and `integrations_configuration` are inherited verbatim
-  // from the canonical AFPS `agentManifestSchema` (§4.1 flat semver-range
-  // maps + §4.4 per-integration config, including the rule that every
-  // `integrations_configuration` key matches a declared integration dep).
+  // `dependencies`, `integrations_configuration` and `skills_configuration`
+  // are inherited verbatim from the canonical AFPS `agentManifestSchema` (§4.1
+  // flat semver-range maps, §4.4 and §4.5 per-dependency config, including the
+  // rule that every configuration key matches a declared dependency).
   // We do not override those fields here to avoid drifting from the spec.
   // The §4.4 `tools` wildcard (`string[] | "*"`) is supported by
   // the canonical schema as of @afps-spec/schema@0.5.0; no local widening is
@@ -212,13 +213,14 @@ const agentManifestObjectSchema = afpsAgentManifestObjectSchema.extend({
 
 /**
  * The agent manifest schema: the AFPS base object plus the cross-field rule
- * Zod cannot express structurally (orphan integration configuration).
+ * Zod cannot express structurally (orphan integration or skill configuration).
  */
 export const agentManifestSchema = agentManifestObjectSchema.superRefine((m, ctx) => {
-  // AFPS §4.4 — re-apply the canonical orphan-key rule (the base AFPS schema
-  // is the plain object here so it stays extendable; the rule lives in the
-  // shared `refineIntegrationsConfiguration` to avoid drift).
+  // AFPS §4.4 and §4.5: re-apply the canonical orphan-key rules (the base AFPS
+  // schema is the plain object here so it stays extendable; the rules live in
+  // the schema package to avoid drift).
   refineIntegrationsConfiguration(m, ctx);
+  refineSkillsConfiguration(m, ctx);
   for (const [id, config] of Object.entries(asRecord(m.integrations_configuration))) {
     const limit = apiAccessValue(config);
     if (limit === undefined) continue;

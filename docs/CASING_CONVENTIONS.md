@@ -523,7 +523,7 @@ Authority: `afps-spec/packages/schema/src/schemas.ts`; Appstrate extensions are 
 
 **Dependencies subkeys**: `skills`, `integrations`
 
-**Agent extras**: `integrations_configuration.{id}.{tools, scopes, auth_key, required}`, `input`, `output`, `timeout`
+**Agent extras**: `integrations_configuration.{id}.{tools, scopes, auth_key, required}`, `skills_configuration.{id}.on_demand`, `input`, `output`, `timeout`
 
 **Wrapper (input/output)**: `schema`, `file_constraints`, `ui_hints`, `property_order`
 
