@@ -492,9 +492,10 @@ PID 1 sets `fs.protected_symlinks=1`, `fs.protected_hardlinks=1`,
 other process runs: the runner uids share `/tmp`. The sidecar does not: the
 supervisor gives it a private `HOME` (0700) and its own `TMPDIR` (0711 —
 traversable, not listable), where it keeps everything it creates through
-`tmpdir()`; a runner reads its bundle, the run CA and a fallback
-`delivery.files` credential there by the path it was handed, the credential
-file being its own uid's alone (0400, `appstrate-runner-exec --own`).
+`tmpdir()`; a runner reads its bundle and the run CA there by the path it was
+handed. The supervisor also gives it `/run/secrets` (0711), the directory an
+integration's `delivery.files` declares; each credential file there is its own
+runner's uid's alone (`appstrate-runner-exec --own`).
 
 The `appstrate_fc` table also carries a host-side `output`-hook chain. Its
 first rule lets only the daemon's own uid open a connection to a guest's

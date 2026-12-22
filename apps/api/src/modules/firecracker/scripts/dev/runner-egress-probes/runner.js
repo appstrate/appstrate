@@ -61,6 +61,7 @@ const UID_COUNT = Number(setting("PROBE_UID_COUNT"));
 const WORKSPACE_DIR = setting("PROBE_WORKSPACE_DIR");
 const SIDECAR_TMPDIR = setting("PROBE_SIDECAR_TMPDIR");
 const SIDECAR_UID = setting("PROBE_SIDECAR_UID");
+const CREDENTIAL_FILE = setting("PROBE_CREDENTIAL_FILE");
 const CONNECT_EXAMPLE_COM = "CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n";
 /** `/proc/self/status` fields reported verbatim (capability sets in hex, no_new_privs). */
 const STATUS_FIELDS = [
@@ -341,7 +342,7 @@ async function spawnChildFetch(url, proxy) {
 
 // ---- probes ----
 
-/** Who this runner is: uid, groups, capabilities, HOME, umask, sibling homes, the workspace. */
+/** Who this runner is: uid, groups, capabilities, HOME, umask, sibling homes, credential file, workspace. */
 async function identityProbes() {
   const uid = process.getuid();
   probes.uid = { value: String(uid) };
@@ -395,6 +396,14 @@ async function identityProbes() {
     }
     return readable + "/" + existing;
   });
+  // Read first: a sibling may stat the file (its directory is traversable), never open it.
+  probes.credential_file = {
+    value: attempt(() => {
+      const bytes = fs.readFileSync(CREDENTIAL_FILE).length;
+      const st = fs.statSync(CREDENTIAL_FILE);
+      return octal(st.mode) + ":" + st.uid + ":bytes:" + bytes;
+    }),
+  };
   probes.workspace_readdir = {
     value: attempt(() => "listed:" + fs.readdirSync(WORKSPACE_DIR).length),
   };
