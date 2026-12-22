@@ -35,7 +35,6 @@ const READS = ["integrations:read", "integrations:configure", "agents:read"];
 
 const USAGE: IntegrationUsage = {
   calls_recorded: true,
-  retention_days: 90,
   calls_recorded_since: "2026-09-23T10:00:00.000Z",
   totals: {
     calls: 1200,
@@ -278,13 +277,6 @@ describe("the usage in « Tous les espaces »", () => {
     expect(renderTab(withdrawn).html).toContain("caller=%40acme%2Ftriage&amp;space=spc_b#usage");
   });
 
-  it("adds no space to a row when a single one is counted", () => {
-    const usage = { ...USAGE, callers: [{ ...USAGE.callers[0]!, spaceId: "spc_b" }] };
-    const { html } = renderTab({ ...configuresStudioOnly, usage });
-    expect(html).toContain("caller=%40acme%2Ftriage#usage");
-    expect(html).not.toContain("space=");
-  });
-
   it("asks for the unused access where the reader reads some agents, but does not count them", () => {
     const { html, asked } = renderTab({
       ...configuresStudioOnly,
@@ -465,16 +457,16 @@ describe("the period", () => {
     expect(renderTab({ usage: USAGE, period: "7d" }).html).toContain("Du 15 déc. au 21 déc.");
   });
 
-  it("says since when, where recording began inside it or less is kept", () => {
+  it("says since when, where recording began inside it, once", () => {
     // The usage's own: the unused access may date fewer spaces.
-    const recent = { ...USAGE, calls_recorded_since: "2026-12-02T10:00:00.000Z" };
+    const since = "2026-12-02T10:00:00.000Z";
+    const recent = { ...USAGE, calls_recorded_since: since };
     expect(renderTab({ usage: recent, access: ACCESS }).html).toContain(
       "L’historique des appels commence le 02/12/2026.",
     );
     expect(renderTab({ usage: USAGE, access: ACCESS }).html).not.toContain("commence le");
-    expect(renderTab({ usage: { ...recent, retention_days: 30 }, period: "90d" }).html).toContain(
-      "Les appels sont conservés 30 jours : ceux comptés ici partent du 02/12/2026.",
-    );
+    const none = renderTab({ usage: { ...NO_CALL, calls_recorded_since: since } }).html;
+    expect(none.split("commence le 02/12/2026").length - 1).toBe(1);
   });
 });
 

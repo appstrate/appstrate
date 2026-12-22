@@ -12,8 +12,6 @@ import { dayOfPeriod, USAGE_PERIODS, type UsagePeriod } from "./usage-period";
 export type CallOrigin = IntegrationUsage["callers"][number]["origin"];
 
 const DEFAULT_PERIOD: UsagePeriod = "30d";
-/** The names the API takes (`observedToolNameSchema`, whose module is not one for the browser). */
-const isToolName = (name: string) => name !== "" && name.length <= 128 && !name.includes("\0");
 /** The call open in the panel over the list: a change of view leaves it behind. */
 export const CALL_PARAM = "call";
 
@@ -41,25 +39,6 @@ export const NO_FILTER = {
 
 const isOrigin = (value: string): value is CallOrigin => Object.keys(CALLER_LABELS).includes(value);
 
-const dayIn = (day: string | null | undefined, period: UsagePeriod, now: number, zone: string) =>
-  day && dayOfPeriod(day, period, now, zone) ? day : undefined;
-
-/** `view` after a change; a day the new period does not hold goes, and a space not `offered`. */
-export function changeUsageView(
-  view: UsageView,
-  patch: Partial<UsageView>,
-  offered: readonly string[],
-  now: number,
-  timeZone: string,
-): UsageView {
-  const next = { ...view, ...patch };
-  return {
-    ...next,
-    day: dayIn(next.day, next.period, now, timeZone),
-    spaces: next.spaces.filter((id) => offered.includes(id)),
-  };
-}
-
 /** A value the page cannot show reads as absent; `offered`: the spaces it may narrow to. */
 export function readUsageView(
   params: URLSearchParams,
@@ -69,13 +48,13 @@ export function readUsageView(
 ): UsageView {
   const period = readList(params.get("period"), USAGE_PERIODS)[0] ?? DEFAULT_PERIOD;
   if (params.get("view") !== "calls") return { view: "summary", period, ...NO_FILTER };
-  const tool = params.get("tool");
+  const day = params.get("day");
   const caller = params.get("caller");
   return {
     view: "calls",
     period,
-    day: dayIn(params.get("day"), period, now, timeZone),
-    tool: tool !== null && isToolName(tool) ? tool : undefined,
+    day: day && dayOfPeriod(day, period, now, timeZone) ? day : undefined,
+    tool: params.get("tool") || undefined,
     caller: caller && (isPackageId(caller) || isOrigin(caller)) ? caller : undefined,
     spaces: [...new Set(readList(params.get(SPACE_PARAM), offered))],
     failed: params.get("failed") === "true",

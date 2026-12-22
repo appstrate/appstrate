@@ -13,7 +13,7 @@
 import { describe, it, expect } from "bun:test";
 import { useState } from "react";
 import { KeysetListFooter, ListFooter, ListToolbar, type FilterSpec } from "../list-toolbar.tsx";
-import { activeFilters, filterRowOpen, readerFiltered } from "../../lib/list-filters.ts";
+import { filterRowOpen, readerFiltered } from "../../lib/list-filters.ts";
 import { pickValue, toggleValue } from "../../lib/toggle-value.ts";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { render } from "../../test/render.tsx";
@@ -160,23 +160,10 @@ it("keeps the row a filtered link opened once « Réinitialiser » empties it", 
   expect(html).not.toContain("Réinitialiser");
 });
 
-describe("a filter set from outside the bar", () => {
-  const onDay = (day: string) => filters({ status: [day] });
-
-  it("opens the row, one the reader shut included", () => {
-    expect(filterRowOpen(null, onDay("failed"))).toBe(true);
-    const shut = { open: false, under: activeFilters(filters()) };
-    expect(filterRowOpen(shut, onDay("failed"))).toBe(true);
-    expect(
-      filterRowOpen({ open: false, under: activeFilters(onDay("failed")) }, onDay("timeout")),
-    ).toBe(true);
-  });
-
-  it("leaves a shut row shut when it is taken off", () => {
-    expect(filterRowOpen({ open: false, under: activeFilters(onDay("failed")) }, filters())).toBe(
-      false,
-    );
-  });
+it("opens the row for a filter set from outside the bar, unless the reader shut it", () => {
+  const onDay = filters({ status: ["failed"] });
+  expect(filterRowOpen(null, onDay)).toBe(true);
+  expect(filterRowOpen(false, onDay)).toBe(false);
 });
 
 describe("a default value", () => {
@@ -219,9 +206,8 @@ describe("a default value", () => {
   });
 
   it("leaves the reader's choice in charge", () => {
-    const shut = { open: false, under: activeFilters([spaceFilter]) };
-    expect(filterRowOpen(shut, [spaceFilter])).toBe(false);
-    expect(filterRowOpen({ open: true, under: "" }, filters())).toBe(true);
+    expect(filterRowOpen(false, [spaceFilter])).toBe(false);
+    expect(filterRowOpen(true, filters())).toBe(true);
   });
 
   it("counts a custom pick as the reader's filter, with the reset", () => {

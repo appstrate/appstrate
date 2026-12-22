@@ -11,13 +11,12 @@ import { connectionCalls, packageVersions, runs, spaces } from "@appstrate/db/sc
 import { parseManifestIntegrations } from "@appstrate/core/dependencies";
 import { isRuntimeBoundIntegration } from "@appstrate/core/integration";
 import { observedToolNameSchema } from "@appstrate/core/sidecar-types";
-import { getEnv } from "@appstrate/env";
 import type { CallOrigin } from "../lib/call-origin.ts";
 import { isUnknownTimeZone } from "../lib/db-helpers.ts";
 import { invalidRequest } from "../lib/errors.ts";
 import { getPackageDisplayName } from "../lib/package-helpers.ts";
 import type { SpacesScope } from "../lib/scope.ts";
-import { selectorlessLaunchManifests, selectorlessVersionId } from "./agent-version-resolver.ts";
+import { selectorlessLaunchManifests } from "./agent-version-resolver.ts";
 import {
   callFailed,
   callOrigin,
@@ -81,8 +80,6 @@ interface UsageTool extends CallFigures {
 export interface ConnectionUsage {
   /** {@link recordsCalls}: when false, the figures are empty and say nothing. */
   calls_recorded: boolean;
-  /** How long the journal keeps a call. */
-  retention_days: number;
   /** The oldest row kept for the spaces read, any integration; NULL when none is. */
   calls_recorded_since: string | null;
   totals: UsageTotals;
@@ -188,7 +185,6 @@ export async function readConnectionUsage(
   const { totals, days, callers, tools } = row!;
   return {
     calls_recorded: recordsCalls(filters.integrationId),
-    retention_days: getEnv().CONNECTION_CALLS_RETENTION_DAYS,
     calls_recorded_since: since?.toISOString() ?? null,
     totals,
     previous,
@@ -344,7 +340,6 @@ export async function readUnusedAccess(
       )
       .groupBy(connectionCalls.spaceId, runs.packageId, connectionCalls.toolName),
   ]);
-  const versionIds = agents.map(selectorlessVersionId);
   const [manifests, versions] = await Promise.all([
     selectorlessLaunchManifests(agents),
     db
@@ -353,11 +348,13 @@ export async function readUnusedAccess(
       .where(
         inArray(
           packageVersions.id,
-          versionIds.filter((id) => id !== null),
+          agents.flatMap((agent) => agent.latestVersionId ?? []),
         ),
       ),
   ]);
-  const publishedAt = new Map(versions.map((v) => [v.id, v.createdAt.toISOString()]));
+  const publishedAt = new Map<number | null, string>(
+    versions.map((v) => [v.id, v.createdAt.toISOString()]),
+  );
   const recorded = recordsCalls(integrationId);
 
   let unattributed = 0;
@@ -384,7 +381,7 @@ export async function readUnusedAccess(
         spaceId,
         agent_package_id: agent.id,
         name: getPackageDisplayName(agent),
-        version_created_at: publishedAt.get(versionIds[i]!) ?? null,
+        version_created_at: publishedAt.get(agent.latestVersionId) ?? null,
       };
       const called = toolsUsed.get(keyOf(spaceId, agent.id));
       if (!called) {

@@ -2,13 +2,6 @@
 
 /** The geometry and the reading of a chart of calls per day (`DailyCallsChart`). */
 
-export interface DailyCalls {
-  /** Calendar day, `YYYY-MM-DD`. */
-  date: string;
-  calls: number;
-  failed: number;
-}
-
 const ROUND_STEPS = [1, 1.5, 2, 2.5, 3, 4, 5, 7.5, 10];
 
 /** The axis' top: the smallest round number over `max` whose half is a round whole number too. */
@@ -20,11 +13,6 @@ export function scaleTop(max: number): number {
   return 2 * step * unit;
 }
 
-/** Each segment's height, in percent of the plot. */
-export function barSegments({ calls, failed }: DailyCalls, top: number) {
-  return { succeeded: ((calls - failed) / top) * 100, failed: (failed / top) * 100 };
-}
-
 const MAX_TICKS = 4;
 
 /** The days the axis names: the first, the last and evenly spaced ones between. */
@@ -32,13 +20,6 @@ export function tickIndexes(days: number): number[] {
   const ticks = Math.min(days, MAX_TICKS);
   return Array.from({ length: ticks }, (_, i) =>
     ticks === 1 ? 0 : Math.round((i * (days - 1)) / (ticks - 1)),
-  );
-}
-
-export function sumCalls(days: readonly DailyCalls[]): Pick<DailyCalls, "calls" | "failed"> {
-  return days.reduce(
-    (sum, day) => ({ calls: sum.calls + day.calls, failed: sum.failed + day.failed }),
-    { calls: 0, failed: 0 },
   );
 }
 

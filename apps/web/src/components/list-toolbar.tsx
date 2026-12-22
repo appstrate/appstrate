@@ -29,7 +29,7 @@ import { Check, Circle, Filter, PlusCircle, SlidersHorizontal, X } from "lucide-
 import { cn } from "@appstrate/ui/cn";
 import { pickValue, toggleValue } from "../lib/toggle-value";
 import { formatNumber } from "../lib/format-number";
-import { activeFilters, filterRowOpen, readerFiltered, type RowChoice } from "../lib/list-filters";
+import { filterRowOpen, readerFiltered } from "../lib/list-filters";
 import { TOOLBAR_UTILITY } from "../lib/toolbar-button";
 import { Badge } from "@appstrate/ui/components/badge";
 import { Button } from "@appstrate/ui/components/button";
@@ -290,11 +290,10 @@ export function ListToolbar({
   // Defaults count too: the badge and the open row are what explain a short list.
   const activeCount = filters.reduce((total, filter) => total + filter.values.length, 0);
 
-  const [choice, setChoice] = useState<RowChoice | null>(null);
+  const [choice, setChoice] = useState<boolean | null>(null);
   const open = filterRowOpen(choice, filters);
-  const choose = (next: boolean) => setChoice({ open: next, under: activeFilters(filters) });
   // A row the filters opened is shut by the reader alone, never by the last filter going.
-  if (open && !choice?.open && readerFiltered(filters)) choose(true);
+  if (choice === null && readerFiltered(filters)) setChoice(true);
 
   return (
     <div className="@container/bar mb-3 flex flex-col gap-2">
@@ -315,7 +314,7 @@ export function ListToolbar({
             aria-label={t("toolbar.filters")}
             title={t("toolbar.filters")}
             className={cn(TOOLBAR_UTILITY, "aria-expanded:bg-accent")}
-            onClick={() => choose(!open)}
+            onClick={() => setChoice(!open)}
           >
             <Filter />
             <span className="hidden @xl/bar:inline">{t("toolbar.filters")}</span>

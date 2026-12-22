@@ -6,7 +6,7 @@
  * a deleted organization leave here too, when their window closes.
  */
 
-import { and, asc, gt, lt, lte, max, min } from "drizzle-orm";
+import { asc, inArray, lt } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { connectionCalls } from "@appstrate/db/schema";
 import { getEnv } from "@appstrate/env";
@@ -14,59 +14,37 @@ import { createQueue } from "../infra/queue/index.ts";
 import type { JobQueue } from "../infra/queue/index.ts";
 import { logger } from "../lib/logger.ts";
 
-/** Rows one pass of the sweep reads, and so the most one DELETE removes. */
+/** The most rows one DELETE removes. */
 export const SWEEP_BATCH_SIZE = 5_000;
 
 /**
- * Deletes the rows recorded more than `CONNECTION_CALLS_RETENTION_DAYS` ago and returns how many.
- * The window is read here, not carried by the job: Redis holds the next one, built with the value of
- * the process that scheduled it. No index leads on `created_at`: the sweep walks the primary key
- * from its start, one autocommitted batch at a time.
- *
- * Invariant: `created_at` follows `id`, up to the overlap of concurrent inserts, so a whole batch
- * with no expired row means none lies beyond it. Inside a batch the order does not matter: each row
- * is judged on its own date. `afterId` only grows, so the walk ends; a row it leaves behind (its id
- * taken before the walk, committed after) is met again by the next sweep, as is what `stop`,
- * read between two batches, leaves.
+ * Deletes the rows recorded more than `CONNECTION_CALLS_RETENTION_DAYS` ago, one autocommitted batch
+ * at a time, and returns how many. The window is read here, not carried by the job: Redis holds the
+ * next one, built with the value of the process that scheduled it. No index leads on `created_at`:
+ * the last batch reads the whole journal, once a day.
  */
-export async function sweepExpiredConnectionCalls(stop?: AbortSignal): Promise<number> {
+export async function sweepExpiredConnectionCalls(): Promise<number> {
   const retentionDays = getEnv().CONNECTION_CALLS_RETENTION_DAYS;
   const cutoff = new Date(Date.now() - retentionDays * 86_400_000);
+  const expired = db
+    .select({ id: connectionCalls.id })
+    .from(connectionCalls)
+    .where(lt(connectionCalls.createdAt, cutoff))
+    .orderBy(asc(connectionCalls.id))
+    .limit(SWEEP_BATCH_SIZE);
+
   let deleted = 0;
-  let afterId = 0;
-
-  while (!stop?.aborted) {
-    const batch = db
-      .select({ id: connectionCalls.id, createdAt: connectionCalls.createdAt })
-      .from(connectionCalls)
-      .where(gt(connectionCalls.id, afterId))
-      .orderBy(asc(connectionCalls.id))
-      .limit(SWEEP_BATCH_SIZE)
-      .as("batch");
-    const [bounds] = await db
-      .select({ lastId: max(batch.id), oldest: min(batch.createdAt) })
-      .from(batch);
-    if (!bounds?.lastId || !bounds.oldest || bounds.oldest >= cutoff) break;
-
-    // Both ends are known ids: Postgres reads this range of the primary key, never the whole table.
+  let batch: number;
+  do {
     const rows = await db
       .delete(connectionCalls)
-      .where(
-        and(
-          gt(connectionCalls.id, afterId),
-          lte(connectionCalls.id, bounds.lastId),
-          lt(connectionCalls.createdAt, cutoff),
-        ),
-      )
+      .where(inArray(connectionCalls.id, expired))
       .returning({ id: connectionCalls.id });
-    deleted += rows.length;
-    afterId = bounds.lastId;
-  }
+    batch = rows.length;
+    deleted += batch;
+  } while (batch === SWEEP_BATCH_SIZE);
 
-  logger.info(`Call journal retention sweep ${stop?.aborted ? "stopped" : "finished"}`, {
-    deleted,
-    retentionDays,
-  });
+  logger.info("Call journal retention sweep finished", { deleted, retentionDays });
   return deleted;
 }
 
@@ -76,8 +54,6 @@ const SCHEDULER_ID = "connection-calls-retention-daily";
 const DAILY_CRON = "37 3 * * *"; // 03:37 UTC, off-peak, away from the other schedulers.
 
 let retentionQueue: JobQueue<Record<string, never>> | null = null;
-/** Aborted at shutdown: closing the queue waits for the sweep in progress. */
-let stop = new AbortController();
 
 async function getQueue(): Promise<JobQueue<Record<string, never>>> {
   if (!retentionQueue) {
@@ -89,11 +65,10 @@ async function getQueue(): Promise<JobQueue<Record<string, never>>> {
 /** Start the worker + register the daily repeatable scheduler. */
 export async function initConnectionCallsRetentionWorker(): Promise<void> {
   const queue = await getQueue();
-  stop = new AbortController();
 
   queue.process(
     async () => {
-      await sweepExpiredConnectionCalls(stop.signal);
+      await sweepExpiredConnectionCalls();
     },
     { concurrency: 1 },
   );
@@ -109,7 +84,6 @@ export async function initConnectionCallsRetentionWorker(): Promise<void> {
 
 /** Graceful shutdown — part of the boot.ts shutdown ordering. */
 export async function shutdownConnectionCallsRetentionWorker(): Promise<void> {
-  stop.abort();
   await retentionQueue?.shutdown();
   retentionQueue = null;
 }

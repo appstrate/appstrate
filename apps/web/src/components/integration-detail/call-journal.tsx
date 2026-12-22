@@ -114,6 +114,7 @@ export function CallJournal({
           <DailyCallsChart
             compact
             days={counted.data.days}
+            totals={counted.data.totals}
             chosenDay={view.day}
             failedOnly={view.failed}
             dayHref={(date) => hrefOf({ day: date === view.day ? undefined : date })}

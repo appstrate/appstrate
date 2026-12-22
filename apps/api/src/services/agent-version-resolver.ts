@@ -216,17 +216,6 @@ export async function resolveAgentRunManifest(
   };
 }
 
-interface LaunchableRow {
-  source: string | null;
-  draftManifest: unknown;
-  latestVersionId: number | null;
-}
-
-/** The published version {@link selectorlessLaunchManifests} judges; null for a draft or a system agent. */
-export function selectorlessVersionId({ source, latestVersionId }: LaunchableRow): number | null {
-  return source === "system" ? null : latestVersionId;
-}
-
 /**
  * Per row (input order), the manifest a launch WITHOUT a version selector judges — the omitted
  * branch of {@link selectRunVersion}: a system agent's own definition, else the `latest` published
@@ -235,13 +224,19 @@ export function selectorlessVersionId({ source, latestVersionId }: LaunchableRow
  * query for every row; `latestVersionId` is the row's `latest` dist-tag target.
  */
 export async function selectorlessLaunchManifests(
-  rows: readonly LaunchableRow[],
+  rows: readonly {
+    source: string | null;
+    draftManifest: unknown;
+    latestVersionId: number | null;
+  }[],
 ): Promise<Record<string, unknown>[]> {
+  const versionIdOf = (row: (typeof rows)[number]) =>
+    row.source === "system" ? null : row.latestVersionId;
   const manifests = await getVersionManifests(
-    rows.map(selectorlessVersionId).filter((id): id is number => id != null),
+    rows.map(versionIdOf).filter((id): id is number => id != null),
   );
   return rows.map((row) => {
-    const versionId = selectorlessVersionId(row);
+    const versionId = versionIdOf(row);
     return asRecord(versionId == null ? row.draftManifest : manifests.get(versionId));
   });
 }

@@ -331,7 +331,6 @@ describe("integration usage", () => {
     });
     expect(body).toEqual({
       calls_recorded: true,
-      retention_days: 90,
       calls_recorded_since: null,
       totals: {
         calls: 0,

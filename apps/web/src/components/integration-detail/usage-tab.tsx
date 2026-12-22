@@ -31,18 +31,10 @@ import {
   dayOfPeriod,
   readerTimeZone,
   usageRange,
-  USAGE_PERIOD_DAYS,
   USAGE_PERIODS,
   type UsagePeriod,
-  type UsageRange,
 } from "../../lib/usage-period";
-import {
-  changeUsageView,
-  isNarrowed,
-  readUsageView,
-  usageHref,
-  type UsageView,
-} from "../../lib/usage-view";
+import { isNarrowed, readUsageView, usageHref, type UsageView } from "../../lib/usage-view";
 import { DetailSectionCard } from "../detail-section-card";
 import { CollectionTabs } from "../detail-tabs";
 import { Waiting } from "../loading-skeletons";
@@ -114,8 +106,7 @@ function useUsageView(spaces: CountedSpaces) {
   const timeZone = readerTimeZone();
   const params = new URLSearchParams(location.search);
   const view = readUsageView(params, offered, now, timeZone);
-  const hrefOf = (patch: Partial<UsageView>) =>
-    usageHref(params, changeUsageView(view, patch, offered, now, timeZone));
+  const hrefOf = (patch: Partial<UsageView>) => usageHref(params, { ...view, ...patch });
   const range = usageRange(view.period, now, timeZone);
   return {
     view,
@@ -153,18 +144,14 @@ function UsagePanel({
   const { t } = useTranslation("settings");
   const { view, range, callsRange, dates, hrefOf, change } = useUsageView(spaces);
   const usage = useIntegrationUsage(packageId, range);
-  const history = historyText(t, usage.data, view.period, range);
+  const { calls_recorded_since: since, totals } = usage.data ?? {};
+  const recordedSince =
+    since && t("integration.usage.recordedSince", { date: formatDateField(since, "date") });
   const empty = (
     <EmptyState
       icon={ChartColumn}
       message={t("integration.usage.empty", dates)}
-      hint={
-        usage.data?.calls_recorded_since
-          ? t("integration.usage.recordedSince", {
-              date: formatDateField(usage.data.calls_recorded_since, "date"),
-            })
-          : t("integration.usage.emptyHint")
-      }
+      hint={recordedSince || t("integration.usage.emptyHint")}
     />
   );
 
@@ -211,7 +198,9 @@ function UsagePanel({
             {t("integration.usage.period.dates", dates)}
           </p>
         </div>
-        {history && <p className="text-muted-foreground text-xs">{history}</p>}
+        {since && !!totals?.calls && new Date(since) > range.start && (
+          <p className="text-muted-foreground text-xs">{recordedSince}</p>
+        )}
         {notCounted.length > 0 && (
           <div className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
             <span>{t("integration.usage.notCounted")}</span>
@@ -302,26 +291,6 @@ function UsageSummary({
   );
 }
 
-/** Why the period holds less than its length: the operator keeps less, or the history starts inside it. */
-function historyText(
-  t: TFunction,
-  usage: IntegrationUsage | undefined,
-  period: UsagePeriod,
-  range: UsageRange,
-): string | null {
-  if (!usage?.calls_recorded_since) return null;
-  const date = formatDateField(usage.calls_recorded_since, "date");
-  if (usage.retention_days < USAGE_PERIOD_DAYS[period])
-    return t("integration.usage.kept", {
-      count: usage.retention_days,
-      value: formatNumber(usage.retention_days),
-      date,
-    });
-  return new Date(usage.calls_recorded_since) > range.start
-    ? t("integration.usage.recordedSince", { date })
-    : null;
-}
-
 const PERIOD_LABELS: Record<UsagePeriod, string> = {
   "7d": "integration.usage.period.7d",
   "30d": "integration.usage.period.30d",
@@ -381,7 +350,11 @@ function UsageBody({
         <>
           <DetailSectionCard title={t("integration.usage.chart.title")} icon={ChartColumn}>
             {usage ? (
-              <DailyCallsChart days={usage.days} dayHref={(day) => callsHref({ day })} />
+              <DailyCallsChart
+                days={usage.days}
+                totals={usage.totals}
+                dayHref={(day) => callsHref({ day })}
+              />
             ) : (
               <DailyCallsChartSkeleton />
             )}

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import { barSegments, dayAtKey, scaleTop, tickIndexes } from "../daily-calls.ts";
+import { dayAtKey, scaleTop, tickIndexes } from "../daily-calls.ts";
 
 describe("scaleTop", () => {
   it("is round, holds the busiest day, and has a whole half", () => {
@@ -12,15 +12,6 @@ describe("scaleTop", () => {
       expect(top).toBeGreaterThanOrEqual(max);
       expect(Number.isInteger(top / 2)).toBe(true);
     }
-  });
-});
-
-describe("barSegments", () => {
-  it("splits a day's bar between its succeeded and its failed calls", () => {
-    expect(barSegments({ date: "2026-12-09", calls: 20, failed: 5 }, 40)).toEqual({
-      succeeded: 37.5,
-      failed: 12.5,
-    });
   });
 });
 

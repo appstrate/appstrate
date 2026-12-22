@@ -853,8 +853,6 @@
   "integration.usage.period.30d": "30 jours",
   "integration.usage.period.90d": "90 jours",
   "integration.usage.period.dates": "Du {{from}} au {{to}}",
-  "integration.usage.kept_one": "Les appels sont conservés {{value}} jour : ceux comptés ici partent du {{date}}.",
-  "integration.usage.kept_other": "Les appels sont conservés {{value}} jours : ceux comptés ici partent du {{date}}.",
   "integration.usage.recordedSince": "L’historique des appels commence le {{date}}.",
   "integration.usage.notCounted": "Espaces non comptés (votre rôle n’y permet pas de configurer l’intégration) :",
   "integration.usage.inactive": "Cette intégration n’est pas activée dans cet espace : les chiffres comptent les appels déjà enregistrés.",

@@ -99,7 +99,8 @@ interface CardProps {
 /** One row per caller and, across spaces, per space: an agent called from two of them has two. */
 export function CallersCard({ usage, callsHref }: CardProps) {
   const { t } = useTranslation("settings");
-  const spaceColumn = useSpaceColumn<Caller>(useSpansSpaces());
+  const spanning = useSpansSpaces();
+  const spaceColumn = useSpaceColumn<Caller>(spanning);
   const rows = usage?.callers ?? [];
   const nameOf = (row: Caller) =>
     row.name ?? row.agent_package_id ?? t(CALLER_LABELS[row.origin], { count: row.calls });
@@ -143,7 +144,10 @@ export function CallersCard({ usage, callsHref }: CardProps) {
         rows={rows}
         rowKey={(row) => `${row.spaceId} ${row.origin} ${row.agent_package_id ?? ""}`}
         rowHref={(row) =>
-          callsHref({ caller: row.agent_package_id ?? row.origin, spaces: [row.spaceId] })
+          callsHref({
+            caller: row.agent_package_id ?? row.origin,
+            spaces: spanning ? [row.spaceId] : [],
+          })
         }
         rowLabel={nameOf}
         isLoading={!usage}

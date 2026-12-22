@@ -19651,7 +19651,7 @@ export interface operations {
                             name: string;
                             /**
                              * Format: date-time
-                             * @description When the version judged was published; null for an agent judged on its draft and for one that ships with the platform.
+                             * @description When the version judged was published; null for an agent never published, judged on its draft.
                              */
                             version_created_at: string | null;
                         }[];
@@ -19663,7 +19663,7 @@ export interface operations {
                             name: string;
                             /**
                              * Format: date-time
-                             * @description When the version judged was published; null for an agent judged on its draft and for one that ships with the platform.
+                             * @description When the version judged was published; null for an agent never published, judged on its draft.
                              */
                             version_created_at: string | null;
                             tools: string[];
@@ -19732,7 +19732,6 @@ export interface operations {
                     /**
                      * @example {
                      *       "calls_recorded": true,
-                     *       "retention_days": 90,
                      *       "calls_recorded_since": "2026-09-23T03:11:09.114Z",
                      *       "totals": {
                      *         "calls": 42,
@@ -19794,8 +19793,6 @@ export interface operations {
                     "application/json": {
                         /** @description Whether the platform records the calls of this integration. False for one whose tools run inside the platform (`@appstrate/platform`): every figure is then empty, whatever it was called. */
                         calls_recorded: boolean;
-                        /** @description How long a call is kept. */
-                        retention_days: number;
                         /**
                          * Format: date-time
                          * @description The oldest call kept for the spaces read, any integration; null when none is. The answer covers nothing before it.
@@ -28506,7 +28503,7 @@ export interface operations {
                             name: string;
                             /**
                              * Format: date-time
-                             * @description When the version judged was published; null for an agent judged on its draft and for one that ships with the platform.
+                             * @description When the version judged was published; null for an agent never published, judged on its draft.
                              */
                             version_created_at: string | null;
                         }[];
@@ -28518,7 +28515,7 @@ export interface operations {
                             name: string;
                             /**
                              * Format: date-time
-                             * @description When the version judged was published; null for an agent judged on its draft and for one that ships with the platform.
+                             * @description When the version judged was published; null for an agent never published, judged on its draft.
                              */
                             version_created_at: string | null;
                             tools: string[];
@@ -28586,7 +28583,6 @@ export interface operations {
                     /**
                      * @example {
                      *       "calls_recorded": true,
-                     *       "retention_days": 90,
                      *       "calls_recorded_since": "2026-09-23T03:11:09.114Z",
                      *       "totals": {
                      *         "calls": 42,
@@ -28648,8 +28644,6 @@ export interface operations {
                     "application/json": {
                         /** @description Whether the platform records the calls of this integration. False for one whose tools run inside the platform (`@appstrate/platform`): every figure is then empty, whatever it was called. */
                         calls_recorded: boolean;
-                        /** @description How long a call is kept. */
-                        retention_days: number;
                         /**
                          * Format: date-time
                          * @description The oldest call kept for the spaces read, any integration; null when none is. The answer covers nothing before it.

@@ -12,17 +12,14 @@ import type { TFunction } from "i18next";
 import { Link, type To } from "react-router";
 import { cn } from "@appstrate/ui/cn";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
-import {
-  barSegments,
-  dayAtKey,
-  scaleTop,
-  sumCalls,
-  tickIndexes,
-  type DailyCalls,
-} from "../../lib/daily-calls";
+import type { IntegrationUsage } from "../../hooks/use-integration-usage";
+import { dayAtKey, scaleTop, tickIndexes } from "../../lib/daily-calls";
 import { formatDay } from "../../lib/format-date";
 import { formatNumber } from "../../lib/format-number";
 import { SkeletonLine } from "../skeleton-line";
+
+type Day = IntegrationUsage["days"][number];
+type Figures = Pick<Day, "calls" | "failed">;
 
 const NOT_FAILED = "bg-primary";
 const FAILED = "bg-destructive";
@@ -30,11 +27,7 @@ const PLOT_HEIGHT = "h-40";
 const COMPACT_HEIGHT = "h-18";
 
 /** « 26 appels, dont 11 en échec », or « 11 échecs » where only the failures are counted. */
-function figuresText(
-  t: TFunction,
-  { calls, failed }: Pick<DailyCalls, "calls" | "failed">,
-  failedOnly: boolean,
-) {
+function figuresText(t: TFunction, { calls, failed }: Figures, failedOnly: boolean) {
   if (failedOnly)
     return t("integration.usage.failures", { count: failed, value: formatNumber(failed) });
   const counted = t("integration.usage.calls", { count: calls, value: formatNumber(calls) });
@@ -43,7 +36,7 @@ function figuresText(
     : counted;
 }
 
-function dayText(t: TFunction, day: DailyCalls, failedOnly: boolean) {
+function dayText(t: TFunction, day: Day, failedOnly: boolean) {
   return t("integration.usage.chart.day", {
     day: formatDay(day.date, "long"),
     figures: figuresText(t, day, failedOnly),
@@ -52,13 +45,15 @@ function dayText(t: TFunction, day: DailyCalls, failedOnly: boolean) {
 
 export function DailyCallsChart({
   days,
+  totals,
   dayHref,
   compact = false,
   chosenDay,
   failedOnly = false,
 }: {
   /** Every day of the period, those without a call included. */
-  days: readonly DailyCalls[];
+  days: readonly Day[];
+  totals: Figures;
   /** Where a day leads: its calls. */
   dayHref: (date: string) => To;
   /** Above the list of these calls: lower. */
@@ -98,7 +93,7 @@ export function DailyCallsChart({
         <p className="min-h-5 text-sm tabular-nums" data-testid="daily-calls-readout">
           {labels[active ?? chosen] ??
             t("integration.usage.chart.total", {
-              figures: figuresText(t, sumCalls(days), failedOnly),
+              figures: figuresText(t, totals, failedOnly),
             })}
         </p>
         <ul className="text-muted-foreground flex items-center gap-4 text-xs">
@@ -197,8 +192,9 @@ export function DailyCallsChart({
 }
 
 /** One failure among thousands stays visible: a failed segment is never under 3 px. */
-function DayBar({ day, top }: { day: DailyCalls; top: number }) {
-  const { succeeded, failed } = barSegments(day, top);
+function DayBar({ day, top }: { day: Day; top: number }) {
+  const failed = (day.failed / top) * 100;
+  const succeeded = ((day.calls - day.failed) / top) * 100;
   return (
     <span className="mx-auto flex h-full max-w-10 flex-col justify-end gap-0.5">
       {failed > 0 && (

@@ -35,7 +35,6 @@ const READS = ["integrations:read", "integrations:configure", "agents:read", "ru
 
 const usageOf = (calls: number, failed = 0): IntegrationUsage => ({
   calls_recorded: true,
-  retention_days: 90,
   calls_recorded_since: "2026-09-23T10:00:00.000Z",
   totals: {
     calls,
@@ -73,7 +72,6 @@ type Query = Record<string, unknown>;
 function renderCalls({
   search = "",
   spanning = false,
-  grants = READS,
   calls = [CALL],
   hasMore = false,
   next,
@@ -86,7 +84,6 @@ function renderCalls({
 }: {
   search?: string;
   spanning?: boolean;
-  grants?: string[];
   calls?: IntegrationCall[] | null;
   hasMore?: boolean;
   /** The second page, loaded. */
@@ -107,7 +104,7 @@ function renderCalls({
     rest: `integrations/${packageId}` as const,
     search: `?view=calls${search && `&${search}`}#usage`,
   };
-  const client = () => memberSpaceClient([testSpace("spc_a", grants), testSpace("spc_b", grants)]);
+  const client = () => memberSpaceClient([testSpace("spc_a", READS), testSpace("spc_b", READS)]);
   // A first pass finds what the page asks for, a second one draws it answered.
   const probe = client();
   renderInSpace(node, { ...options, queryClient: probe });
@@ -161,13 +158,6 @@ function renderCalls({
 }
 
 describe("what the calls ask for", () => {
-  it("nothing, for a role that does not configure the integration", () => {
-    const { html, list, usageQueries } = renderCalls({ grants: ["integrations:read"] });
-    expect(html).toContain('role="note"');
-    expect(list).toBeUndefined();
-    expect(usageQueries).toEqual([]);
-  });
-
   it("the summary's own read and the list, unfiltered or on a day", () => {
     const { list, usageQueries } = renderCalls({});
     expect(usageQueries).toHaveLength(1);

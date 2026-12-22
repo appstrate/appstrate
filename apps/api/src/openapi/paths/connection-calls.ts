@@ -399,7 +399,6 @@ const usageSchema = {
   type: "object",
   required: [
     "calls_recorded",
-    "retention_days",
     "calls_recorded_since",
     "totals",
     "previous",
@@ -411,7 +410,6 @@ const usageSchema = {
   ],
   properties: {
     calls_recorded: callsRecordedSchema("every figure is then empty, whatever it was called."),
-    retention_days: { type: "integer", minimum: 1, description: "How long a call is kept." },
     calls_recorded_since: callsRecordedSinceSchema,
     totals: {
       type: "object",
@@ -516,8 +514,7 @@ const unusedAgentProperties = {
     type: ["string", "null"],
     format: "date-time",
     description:
-      "When the version judged was published; null for an agent judged on its draft and for one " +
-      "that ships with the platform.",
+      "When the version judged was published; null for an agent never published, judged on its draft.",
   },
 } as const;
 
@@ -593,7 +590,6 @@ const figuresResponses = <Schema, Example>(description: string, schema: Schema, 
 
 const usageResponses = figuresResponses("The integration's usage over the period.", usageSchema, {
   calls_recorded: true,
-  retention_days: 90,
   calls_recorded_since: "2026-09-23T03:11:09.114Z",
   totals: {
     calls: 42,

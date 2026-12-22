@@ -852,8 +852,6 @@
   "integration.usage.period.30d": "30 days",
   "integration.usage.period.90d": "90 days",
   "integration.usage.period.dates": "{{from}} to {{to}}",
-  "integration.usage.kept_one": "Calls are kept for {{value}} day: those counted here start on {{date}}.",
-  "integration.usage.kept_other": "Calls are kept for {{value}} days: those counted here start on {{date}}.",
   "integration.usage.recordedSince": "The call history starts on {{date}}.",
   "integration.usage.notCounted": "Spaces not counted (your role there does not let you configure the integration):",
   "integration.usage.inactive": "This integration is not turned on in this space: the figures count the calls already recorded.",

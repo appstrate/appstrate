@@ -3,7 +3,6 @@
 import { describe, expect, it } from "bun:test";
 import {
   callFilters,
-  changeUsageView,
   isNarrowed,
   NO_FILTER,
   readUsageView,
@@ -58,8 +57,6 @@ describe("the address of the usage", () => {
       "day=2026-11-01",
       "day=2026-12-22",
       "tool=",
-      `tool=${"x".repeat(129)}`,
-      "tool=a%00b",
       "caller=robot",
       "space=spc_c,nope",
       "failed=false",
@@ -69,18 +66,6 @@ describe("the address of the usage", () => {
     expect(read("view=other&failed=true")).toEqual(SUMMARY);
     expect(read("view=calls&space=spc_c,spc_b").spaces).toEqual(["spc_b"]);
   });
-
-  it("changes the period under the filters, all but a day it no longer holds", () => {
-    const change = (patch: Partial<UsageView>) => changeUsageView(FULL, patch, SPACES, NOW, "UTC");
-    expect(change({ period: "30d" })).toEqual({ ...FULL, period: "30d" });
-    expect(change({ period: "7d" })).toEqual({ ...FULL, period: "7d", day: undefined });
-  });
-});
-
-it("narrows to no space the page does not offer", () => {
-  const patch = { spaces: ["spc_c", "spc_b"] };
-  expect(changeUsageView(CALLS, patch, SPACES, NOW, "UTC").spaces).toEqual(["spc_b"]);
-  expect(changeUsageView(CALLS, patch, [], NOW, "UTC").spaces).toEqual([]);
 });
 
 it("is narrowed by any filter, a day alone included, not by its period", () => {

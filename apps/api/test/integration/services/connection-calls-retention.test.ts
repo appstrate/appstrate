@@ -73,19 +73,6 @@ describe("sweepExpiredConnectionCalls", () => {
     expect(await agesLeft()).toEqual([RECENT, 1]);
   });
 
-  it("stops between two batches once the process stops, the rest left to the next sweep", async () => {
-    await seedCalls(Array<number>(SWEEP_BATCH_SIZE + 3).fill(EXPIRED));
-    const stop = new AbortController();
-
-    const sweep = sweepExpiredConnectionCalls(stop.signal);
-    stop.abort();
-    expect(await sweep).toBe(SWEEP_BATCH_SIZE);
-    expect(await agesLeft()).toEqual([EXPIRED, EXPIRED, EXPIRED]);
-
-    expect(await sweepExpiredConnectionCalls(stop.signal)).toBe(0);
-    expect(await sweepExpiredConnectionCalls()).toBe(3);
-  });
-
   it("judges each row on its own date where ids and dates disagree around the boundary", async () => {
     await seedCalls([EXPIRED, RECENT, EXPIRED, RECENT, 1, EXPIRED, 1]);
 
@@ -94,17 +81,10 @@ describe("sweepExpiredConnectionCalls", () => {
   });
 
   it("crosses a batch boundary with recent rows left behind it", async () => {
-    // The first batch keeps one row and the expired ones resume in the second.
-    await seedCalls([RECENT, ...Array<number>(SWEEP_BATCH_SIZE).fill(EXPIRED), RECENT]);
+    await seedCalls([RECENT, ...Array<number>(SWEEP_BATCH_SIZE + 1).fill(EXPIRED), RECENT]);
 
-    expect(await sweepExpiredConnectionCalls()).toBe(SWEEP_BATCH_SIZE);
+    expect(await sweepExpiredConnectionCalls()).toBe(SWEEP_BATCH_SIZE + 1);
     expect(await agesLeft()).toEqual([RECENT, RECENT]);
-  });
-
-  it("reads no further than the first batch with nothing expired", async () => {
-    await seedCalls([...Array<number>(SWEEP_BATCH_SIZE).fill(RECENT), EXPIRED]);
-
-    expect(await sweepExpiredConnectionCalls()).toBe(0);
   });
 
   it("keeps a deleted organization's rows until their window closes", async () => {

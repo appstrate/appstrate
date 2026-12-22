@@ -54,13 +54,9 @@ export interface ConnectionCallView {
   host: string | null;
   outcome: string;
   duration_ms: number;
-  /** The JSON-RPC method of an MCP exchange; NULL for a plain HTTP call. */
   mcp_method: string | null;
-  /** The upstream tool of a `tools/call`. */
   tool_name: string | null;
-  /** Whether the tool of a `tools/call` failed; NULL when its server gave no answer. */
   tool_error: boolean | null;
-  /** The action of the run (`runId`) the call was made for, as its transcript names it. */
   tool_call_id: string | null;
   /** The platform request that made the call; NULL for a call a run's sidecar reported. */
   request_id: string | null;
