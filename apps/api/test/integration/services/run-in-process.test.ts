@@ -15,6 +15,7 @@ import { and, asc, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import {
   auditEvents,
+  chatSessions,
   files,
   llmUsage,
   packages,
@@ -58,6 +59,8 @@ import {
   createRunResourceResolver,
   describeRunResources,
 } from "../../../src/services/run-loop/bundle-resources.ts";
+import { fileUri } from "@appstrate/core/file-uri";
+import { createFileFromStream } from "../../../src/services/files.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { runTranscript } from "../../helpers/transcript.ts";
@@ -1655,13 +1658,14 @@ describe("read_resource resolver", () => {
 });
 
 describe("read_resource, for a run that can launch runs", () => {
-  it("serves the whole result of a run it launched, and offers it to no other run", async () => {
+  it("serves the results and files of the runs below it, and offers them to no other run", async () => {
     const store = createLargeResultStore({ maxBytesPerOwner: 1 << 20, maxTotalBytes: 1 << 22 });
     const owner = { orgId: "org", spaceId: "spc", kind: "run" as const, id: "run_mine" };
     const plain = { runId: "run_mine", bundle: buildBundle(AGENT_MANIFEST), files: [] };
     const launcher = {
       ...plain,
       readChildResult: async (id: string) => (id === "run_child" ? '{"n":1}' : null),
+      readChildFile: async (id: string) => (id === "file_childfile" ? { text: "notes" } : null),
     };
     const uri = "appstrate://run-result/run_child";
     expect((await createRunResourceResolver(launcher, store, owner)(uri))?.text).toBe('{"n":1}');
@@ -1670,6 +1674,15 @@ describe("read_resource, for a run that can launch runs", () => {
     expect(await createRunResourceResolver(plain, store, owner)(uri)).toBeNull();
     expect(describeRunResources(launcher)).toContain("appstrate://run-result/");
     expect(describeRunResources(plain)).not.toContain("run-result");
+
+    const file = "appfile://file_childfile";
+    expect((await createRunResourceResolver(launcher, store, owner)(file))?.text).toBe("notes");
+    expect(
+      await createRunResourceResolver(launcher, store, owner)("appfile://file_strangers"),
+    ).toBeNull();
+    expect(await createRunResourceResolver(plain, store, owner)(file)).toBeNull();
+    expect(describeRunResources(launcher)).toContain("appfile://");
+    expect(describeRunResources(plain)).not.toContain("appfile://");
   });
 });
 
@@ -1677,8 +1690,9 @@ describe("a run of a tree", () => {
   const PLATFORM = "@appstrate/platform";
   const CHILD_IS_TOLD = "this run was launched by another run";
 
-  it("is told that its last message is its result, and reads the results of the runs it launched", async () => {
-    const runId = await seedPendingRun();
+  it("is told that its last message is its result, and reads the results and files of the runs it launched", async () => {
+    const parent = await seedPendingRun({ status: "running" });
+    const runId = await seedPendingRun({ originRunId: parent, rootRunId: parent });
     const childResult = { output: { invoices: 42 } };
     const child = await seedRun({
       packageId: AGENT,
@@ -1689,8 +1703,18 @@ describe("a run of a tree", () => {
       rootRunId: runId,
       result: childResult,
     });
-    const uri = `appstrate://run-result/${child.id}`;
-    model.turns.push({ toolCall: { name: "read_resource", args: { uri } } }, { text: "All done." });
+    const { row: file } = await createFileFromStream(
+      { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+      child.id,
+      { userId: null, endUserId: null },
+      null,
+      { name: "notes.md", mime: "text/markdown", body: new Blob(["late payers"]).stream() },
+    );
+    model.turns.push(
+      { toolCall: { name: "read_resource", args: { uri: `appstrate://run-result/${child.id}` } } },
+      { toolCall: { name: "read_resource", args: { uri: fileUri(file.id) } } },
+      { text: "All done." },
+    );
     const spec: IntegrationSpawnSpec = {
       integrationId: PLATFORM,
       namespace: "appstrate_platform",
@@ -1710,8 +1734,27 @@ describe("a run of a tree", () => {
     expect(asked).toContain("appstrate://run-result/");
     // It launches runs itself: ending its turn is how it waits for them.
     expect(asked).toContain("it is how you wait");
-    const { messages } = model.requests[1]!.body as { messages: Array<{ content: unknown }> };
-    expect(JSON.stringify(messages.at(-1))).toContain("invoices");
+    const lastTold = (request: number) => {
+      const { messages } = model.requests[request]!.body as { messages: unknown[] };
+      return JSON.stringify(messages.at(-1));
+    };
+    expect(lastTold(1)).toContain("invoices");
+    expect(lastTold(2)).toContain("late payers");
+  });
+
+  it("a run launched by a conversation is told that its last message goes there", async () => {
+    const sessionId = "chs_launcher";
+    await db.insert(chatSessions).values({
+      id: sessionId,
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      userId: ctx.user.id,
+    });
+    await launch(await seedPendingRun({ originChatSessionId: sessionId }), buildPlan());
+    const asked = JSON.stringify(model.requests[0]!.body);
+    expect(asked).toContain("goes to the conversation that launched this run");
+    expect(asked).toContain("this run was launched by a conversation");
+    expect(asked).not.toContain(CHILD_IS_TOLD);
   });
 
   it("alone is told any of it", async () => {
@@ -1725,6 +1768,7 @@ describe("a run of a tree", () => {
     expect(asked).toHaveLength(2);
     for (const body of asked) {
       expect(body).not.toContain(CHILD_IS_TOLD);
+      expect(body).not.toContain("this run was launched by a conversation");
       expect(body).not.toContain("appstrate://run-result/");
       expect(body).not.toContain("refused while a run launched from this run");
       expect(body).not.toContain("it is how you wait");

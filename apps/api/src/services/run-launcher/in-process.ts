@@ -23,7 +23,7 @@ import {
   specApiAccess,
   specTools,
 } from "../run-tree.ts";
-import { readChildResultText } from "../run-tree-tools.ts";
+import { readChildFile, readChildResultText } from "../run-tree-tools.ts";
 import { watchRunTree, type RunTreeWatch } from "../run-tree-watch.ts";
 import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
@@ -38,6 +38,7 @@ import { readToolIntegration } from "@appstrate/mcp-transport";
 import type { ExecutionContext } from "@appstrate/afps-runtime/types";
 import type { TerminalRunResult } from "@appstrate/afps-runtime/runner";
 import { transcriptEntryEvent } from "@appstrate/afps-runtime/events";
+import type { RunLauncher } from "@appstrate/afps-runtime/bundle";
 import {
   PLATFORM_MODEL_TRANSPORT,
   PiRunner,
@@ -239,6 +240,8 @@ interface RunHostRow {
   apiKeyId: string | null;
   runOrigin: RunToolHost["runOrigin"];
   runSize: RunSize | null;
+  rootRunId: string | null;
+  originChatSessionId: string | null;
   resolvedConnections: RunToolHost["resolvedConnections"];
   resolvedIntegrationVersions: RunToolHost["resolvedIntegrationVersions"];
 }
@@ -248,6 +251,7 @@ async function loadRunHost(input: InProcessRunInput): Promise<{
   host: RunToolHost | null;
   startedAt: Date | undefined;
   runSize: RunSize | null;
+  launchedBy: RunLauncher | undefined;
 }> {
   const [row] = (await db
     .select({
@@ -259,13 +263,16 @@ async function loadRunHost(input: InProcessRunInput): Promise<{
       apiKeyId: runs.apiKeyId,
       runOrigin: runs.runOrigin,
       runSize: runs.runSize,
+      rootRunId: runs.rootRunId,
+      originChatSessionId: runs.originChatSessionId,
       resolvedConnections: runs.resolvedConnections,
       resolvedIntegrationVersions: runs.resolvedIntegrationVersions,
     })
     .from(runs)
     .where(and(eq(runs.id, input.runId), eq(runs.orgId, input.orgId)))) as RunHostRow[];
   const runSize = row?.runSize ?? null;
-  if (!row?.packageId) return { host: null, startedAt: row?.startedAt, runSize };
+  const launchedBy = row?.rootRunId ? "run" : row?.originChatSessionId ? "conversation" : undefined;
+  if (!row?.packageId) return { host: null, startedAt: row?.startedAt, runSize, launchedBy };
   const host: RunToolHost = {
     id: input.runId,
     orgId: input.orgId,
@@ -281,7 +288,7 @@ async function loadRunHost(input: InProcessRunInput): Promise<{
     resolvedConnections: row.resolvedConnections,
     resolvedIntegrationVersions: row.resolvedIntegrationVersions,
   };
-  return { host, startedAt: row.startedAt, runSize };
+  return { host, startedAt: row.startedAt, runSize, launchedBy };
 }
 
 /**
@@ -538,7 +545,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     safetyNet = setTimeout(() => expire(plan.timeout), plan.timeout * 1000 + bootGraceMs);
 
     const specs = plan.integrations ?? [];
-    const { host, startedAt, runSize } = await loadRunHost(input);
+    const { host, startedAt, runSize, launchedBy } = await loadRunHost(input);
     if (!host && specs.length > 0) {
       throw new Error(`Run ${runId} has no row its integrations could act for`);
     }
@@ -701,13 +708,17 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       bundle: plan.bundle,
       files: workspace ? [] : (plan.files ?? []),
       ...(launchesRuns
-        ? { readChildResult: (childId: string) => readChildResultText(orgId, runId, childId) }
+        ? {
+            readChildResult: (childId: string) => readChildResultText(orgId, runId, childId),
+            readChildFile: (fileId: string, signal?: AbortSignal) =>
+              readChildFile(orgId, runId, fileId, signal),
+          }
         : {}),
     };
     const { systemPrompt, task } = buildPlatformPrompt(input.context, plan, {
       ...(startedAt ? { launchedAt: startedAt } : {}),
       sharedRoot: placementRoot,
-      launchedByRun: deadlineAt !== undefined,
+      ...(launchedBy ? { launchedBy } : {}),
       launchesRuns,
     });
     const bound = await bindModel(input, deps, fail);

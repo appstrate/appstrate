@@ -385,9 +385,11 @@ bill a run you could never read. It declares the inline kind and its arguments
 Its `structuredContent` follows the tool's declared `outputSchema` (the
 `StartRunResult` component of the OpenAPI spec), and the server refuses to
 answer anything else: `{ id, packageId, status, done, warnings }`, plus
-`result`, `error` and `files` once the run is over. `done` is the only thing
-that tells a finished run from one still going; `error` is always the run's own
-failure, and `warnings` is `[]` when the launch reported none.
+`result`, `error` and `files` once the run is over. `result` is the run's
+`{ output }` or, when it called no `output`, `{ message }`, the text of its last
+message (`final_message` on `getRun`). `done` is the only thing that tells a
+finished run from one still going; `error` is always the run's own failure, and
+`warnings` is `[]` when the launch reported none.
 
 How long it waits is its `wait` argument, in seconds, counted from the start of
 the call (launch included): 50 when omitted, at most 1800 (a larger value is

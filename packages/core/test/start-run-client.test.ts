@@ -4,6 +4,7 @@ import { describe, expect, it } from "bun:test";
 import {
   fetchRunFiles,
   launchStartRun,
+  projectStartRunPayload,
   shapeStartRun,
   START_RUN_MAX_MS,
   RUN_CONNECT_OFFERS_HEADER,
@@ -121,6 +122,22 @@ describe("start_run client", () => {
         warnings: [],
       },
     ]);
+  });
+
+  it("gives a run's last message as its result when it gave none, once it ended", () => {
+    const run = { id: "run_1", packageId: "@acme/writer", status: "success", result: null };
+    const said = { ...run, final_message: "Found 3 invoices." };
+    const base = { id: "run_1", packageId: "@acme/writer", status: "success", done: true };
+    expect(projectStartRunPayload(said, true)).toEqual({
+      ...base,
+      result: { message: "Found 3 invoices." },
+    });
+    expect(projectStartRunPayload({ ...run, final_message: null }, true)).toEqual(base);
+    expect(projectStartRunPayload({ ...said, result: { output: { n: 3 } } }, true)).toEqual({
+      ...base,
+      result: { output: { n: 3 } },
+    });
+    expect(projectStartRunPayload(said, false)).toEqual({ ...base, done: false });
   });
 
   // #1830: the run resource the poll reads does not repeat the launch warnings,

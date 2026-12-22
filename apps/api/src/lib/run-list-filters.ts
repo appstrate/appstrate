@@ -19,7 +19,7 @@ const MAX_RUN_NUMBER = 2_147_483_647;
 /**
  * Keys of a run row that `?fields=` may select: every key of the list row,
  * `Record` making a field added to `EnrichedRun` without being listed here a
- * type error. `inline_manifest` / `inline_prompt` only exist on the detail read.
+ * type error. `inline_manifest`, `inline_prompt` and `final_message` only exist on the detail read.
  */
 const RUN_LIST_FIELD_FLAGS = {
   id: true,
@@ -76,7 +76,10 @@ const RUN_LIST_FIELD_FLAGS = {
   unread: true,
   file_counts: true,
   package_ephemeral: true,
-} satisfies Record<Exclude<keyof EnrichedRun, "inline_manifest" | "inline_prompt">, true>;
+} satisfies Record<
+  Exclude<keyof EnrichedRun, "inline_manifest" | "inline_prompt" | "final_message">,
+  true
+>;
 
 const RUN_LIST_FIELDS = Object.keys(RUN_LIST_FIELD_FLAGS);
 

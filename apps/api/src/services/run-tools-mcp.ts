@@ -429,20 +429,24 @@ const defineRunTools = (): RunTool[] => [
     description:
       "Launch a child run of this run and get its result. " +
       '`{"kind": "inline", "manifest": {"display_name": "…"}, "prompt": "…"}` is enough: the child ' +
-      "can do what this run can, with the same tools, skills, connections and model, in the same " +
-      "workspace if this run has one, except launch runs. It knows of the task only what `prompt` " +
-      'says. `kind: "agent"` launches an agent of this space (`scope` + `name`) with its own tools.\n\n' +
+      "can do what this run can, except launch runs, with the same tools, skills, connections, model " +
+      'and workspace. `kind: "agent"` launches an agent of this space (`scope` + `name`) with its ' +
+      "own tools. A child knows only what this call gives it and receives nothing more once " +
+      "launched: launch one that needs another's result after that result has come, and give it that " +
+      "result or its files.\n\n" +
       "Several calls in one turn run side by side. A call waits for its child to end and returns its " +
       "result (its `output`, or else its last message) and the files it published. With " +
       "`wait: false` it returns once the child is launched: end your turn with one short sentence " +
-      "and no tool call, and a message brings you that result when the child ends. This run does " +
-      "not end while a child is running: cancel with `cancel_run` one you no longer need. At most " +
-      `${RUN_TREE_MAX_LIVING_DESCENDANTS} runs of this run's tree run at once.\n\n` +
+      "and no tool call, and a message brings you that result when the child ends. Launch a failed " +
+      "child again only with what made it fail changed; otherwise go on without it and say that it " +
+      "failed. This run does not end while a child is running: cancel with `cancel_run` one you no " +
+      `longer need. At most ${RUN_TREE_MAX_LIVING_DESCENDANTS} runs of this run's tree run at once.\n\n` +
       "In the shared workspace nothing is locked: give children running side by side paths of their " +
-      'own, or `workspace: "separate"`, a workspace of its own. What they write under `./outputs/` ' +
-      "is published when the run that owns the workspace ends.\n\n" +
-      "To give an inline child less, name in `manifest.dependencies` (`integrations`, `skills`: " +
-      "package id to version range) which of this run's it holds: it then holds those only. " +
+      'own, or `workspace: "separate"`. What they write under `./outputs/` is published when the run ' +
+      "that owns the workspace ends.\n\n" +
+      "To give an inline child less, name what it holds of this run's in `manifest.dependencies`, " +
+      'as objects: `{"integrations": {"@scope/name": "^1.0.0"}, "skills": {}}`. It then holds those ' +
+      "only. " +
       '`manifest.integrations_configuration["@scope/name"].tools` lists the only tools it holds of ' +
       "one, without the prefix your own tool names carry; a child launches runs only when " +
       "`start_run` is listed there. `manifest.output.schema` makes it return that shape.",
@@ -475,12 +479,7 @@ const defineRunTools = (): RunTool[] => [
         .enum(["shared", "separate"])
         .optional()
         .describe('Run in this run\'s workspace ("shared", the default) or in one of its own'),
-      wait: z
-        .boolean()
-        .optional()
-        .describe(
-          "Wait for the child to end (default true); false returns once it is launched, and its end is told in a message",
-        ),
+      wait: z.boolean().optional().describe("Wait for the child to end (default true)"),
     }),
     run: async (args, { run }, call) => {
       if (!call.toolCallId) return errorResult("start_run: this call has no tool call id");

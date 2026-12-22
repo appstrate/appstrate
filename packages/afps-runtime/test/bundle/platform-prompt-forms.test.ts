@@ -13,6 +13,7 @@ import {
   renderPlatformPrompt,
   type HostedWorkspace,
   type PlatformPrompt,
+  type RunLauncher,
 } from "../../src/bundle/platform-prompt.ts";
 import type { Bundle, BundlePackage, PackageIdentity } from "../../src/bundle/types.ts";
 
@@ -64,7 +65,7 @@ function render(
   machine: {
     sandboxEgress?: "open" | "closed";
     sharedWorkspaceRoot?: string;
-    launchedByRun?: boolean;
+    launchedBy?: RunLauncher;
     launchesRuns?: boolean;
     outputSchema?: Record<string, unknown>;
   } = {},
@@ -107,7 +108,7 @@ describe("platform prompt forms", () => {
     };
 
     it("tells a run launched by another one, with no output schema, that its last message is read", () => {
-      const { contract } = communication({ launchedByRun: true });
+      const { contract } = communication({ launchedBy: "run" });
       expect(contract).toBe(
         "**Your last message, and only that one, goes to the run that launched this one.** The user " +
           "does not see anything you write as plain text — outside a tool call. The platform may " +
@@ -117,7 +118,26 @@ describe("platform prompt forms", () => {
           "What the user must receive from this run itself, such as a file, goes through a tool that " +
           "conveys it.",
       );
-      expect(communication({ launchedByRun: true, launchesRuns: true }).contract).toBe(contract);
+      expect(communication({ launchedBy: "run", launchesRuns: true }).contract).toBe(contract);
+    });
+
+    it("tells a run launched by a conversation the same, its assistant answering from that message", () => {
+      const { contract, ending } = communication({ launchedBy: "conversation" });
+      expect(contract).toBe(
+        "**Your last message, and only that one, goes to the conversation that launched this run, " +
+          "whose assistant answers the user from it.** The user does not see anything you write as " +
+          "plain text — outside a tool call. The platform may retain it as a debug execution trace " +
+          "for run operators, but what you write before your last message is delivered to no one.\n\n" +
+          "Every result, finding, question, or error that conversation needs MUST be in your last " +
+          "message. What the user must receive from this run itself, such as a file, goes through a " +
+          "tool that conveys it.",
+      );
+      expect(ending).toBe(
+        "**A turn without a tool call ends the run.** Once the work is done, end your turn with " +
+          "your result as text and no tool call: this run was launched by a conversation, and your " +
+          "last message is the result that conversation receives. Put in it everything that " +
+          "conversation needs. Never call a tool to say that you are finished.",
+      );
     });
 
     it("tells every other run that only its tools reach the user", () => {
@@ -127,9 +147,10 @@ describe("platform prompt forms", () => {
         { outputSchema },
         { launchesRuns: true },
         { launchesRuns: true, outputSchema },
-        { launchedByRun: true, outputSchema },
-        { launchedByRun: true, launchesRuns: true, outputSchema },
-      ]) {
+        { launchedBy: "run", outputSchema },
+        { launchedBy: "run", launchesRuns: true, outputSchema },
+        { launchedBy: "conversation", outputSchema },
+      ] as const) {
         expect(communication(machine).contract).toBe(contract);
       }
     });
@@ -154,11 +175,12 @@ describe("platform prompt forms", () => {
       const output = 'deliver the result with `output`, as "Output Format" below says. ';
       for (const [machine, ending] of [
         [{}, ends + sentence + finished],
-        [{ launchedByRun: true }, ends + result + finished],
+        [{ launchedBy: "run" }, ends + result + finished],
         [{ outputSchema }, `${ends}Before that, ${output}${finished}`],
-        [{ launchedByRun: true, outputSchema }, `${ends}Before that, ${output}${finished}`],
+        [{ launchedBy: "run", outputSchema }, `${ends}Before that, ${output}${finished}`],
+        [{ launchedBy: "conversation", outputSchema }, `${ends}Before that, ${output}${finished}`],
         [{ launchesRuns: true }, endsOnceAlone + sentence + waiting],
-        [{ launchesRuns: true, launchedByRun: true }, endsOnceAlone + result + waiting],
+        [{ launchesRuns: true, launchedBy: "run" }, endsOnceAlone + result + waiting],
         [
           { launchesRuns: true, outputSchema },
           `${endsOnceAlone}Once none is left, and before you end your turn, ${output}${waiting}`,

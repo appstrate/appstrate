@@ -56,8 +56,9 @@ before the run is created: a parent stopped mid-launch creates no child.
 
 The files an `input` names, and the `context_files` of an inline child, are resolved for the
 parent's actor by the run endpoints' own code (`resolveRunInput`, `input-parser.ts`), under
-those permissions; a file the parent run itself received or published needs no `files:read`, and a
-file of another space is accepted only when the parent received it.
+those permissions; a file the parent run itself received or published, or one a run below it
+published, needs no `files:read`, and a file of another space is accepted only when the parent
+received it.
 
 The parent's hosted scope (deadline, payer, skills, tools and `api_call` limit per integration, its
 seat at the run gate, the watch of its children and the sandbox it offers them) is held in memory by the process hosting its
@@ -164,16 +165,24 @@ A waiting `start_run` reads the child's terminal through `waitForRunTerminal`
 by another instance is observed too. The wait is bounded by the parent's deadline and ends when the
 parent's tool call is aborted. The result (`readChildRun`, `run-tree-tools.ts`) is the `start_run`
 payload: status, the child's `output` when it called it, else its last assistant message
-(`readLastAssistantText`), its error, and the files it published. A result past
+(`readFinalMessage`, which `GET /api/runs/{id}` serves as `final_message`), its error, and the files it published. A result past
 `RUN_RESULT_INLINE_MAX_BYTES` is cut, an error too; a cut result names the URI to read it whole with
 `read_resource`, `appstrate://run-result/<runId>` (`run-loop/bundle-resources.ts`): only the run
-that launched the child reads it. With `wait: false` the call returns the launch (`id`, `packageId`,
+that launched the child reads it. A text file the child published, or a run launched below it, is
+read the same way at the `appfile://` URI its result lists (`readChildFile`, `run-tree-tools.ts`).
+Descent authorises it, with no `files:read` asked; any other file is "not found", an input of the
+child included. A file that is not text, or over 16 MiB, is refused in words that say which run can
+open it. With `wait: false` the call returns the launch (`id`, `packageId`,
 `status`, `done: false`) and a `message` saying how to wait. Read while the child runs, that URI
 answers that its end will be told (`readChildResultText`). The prompt tells a child with no `output`
-tool that its last message is its result, and a run that launches runs how it waits (`renderEnding`,
+tool that its last message is its result, as it tells a run a conversation launched (`launchedBy`),
+and a run that launches runs how it waits (`renderEnding`,
 `@appstrate/afps-runtime` `platform-prompt.ts`). Every text that tells a run to wait names what to
 write, "end your turn with one short sentence and no tool call": told only to end its turn, a model
 with nothing to write calls a tool instead.
+
+A launched run receives nothing more: `start_run`'s description, the chat's prompt and its wake-up
+message say to launch a run that needs another's result only after that result has come.
 
 ## Notices and the waiting parent
 
@@ -197,9 +206,12 @@ The runner gets the children through a port (`ChildRunPort`, `@appstrate/runner-
   still cannot be read is told as such (`status: null`, an `error` saying so); a tree that cannot be
   read fails the run.
 - **Live loop.** An end ready while the loop streams is steered in (`session.steer`): Pi delivers it
-  at the next turn boundary. It is recorded as a `child_run_ended` step, and told, when Pi delivers
+  at the next turn boundary, with every other notice queued by then in one request
+  (`steeringMode: "all"`). It is recorded as a `child_run_ended` step, and told, when Pi delivers
   it (`message_start` of the steered text). A steer queued after Pi's last turn boundary is taken
-  back once the prompt settles and goes to the next wake-up turn.
+  back once the prompt settles and goes to the next wake-up turn. A failed turn takes back
+  every notice queued, as Pi would otherwise send another request for them; when Pi recovers (its
+  retry, a compaction), its next good answer steers them in again.
 - **Settled loop.** After the task's prompt settles, `createChildRunNotices().settle` waits while a
   run is open: a child's entry, or a deeper descendant alive (the tree's rows, walked from the run).
   Each batch of ends ready starts a wake-up turn (`session.prompt`, every tool), recorded as a
@@ -207,8 +219,8 @@ The runner gets the children through a port (`ChildRunPort`, `@appstrate/runner-
   delivered its `output` or failed waits no more.
 - **The notice** presents the results as data, not instructions, and says how many runs are still
   open, or, when none is, to finish the task now. The ends of the notices queued before it count as
-  told: Pi delivers them first, and what it does not deliver is taken back with this one. A result and an `error` are each bounded at
-  `RUN_RESULT_INLINE_MAX_BYTES`.
+  told: Pi delivers them first, and what it does not deliver is taken back with this one. A result
+  and an `error` are each bounded at `RUN_RESULT_INLINE_MAX_BYTES`.
 - **`output`** is refused while a run is open, naming them (`outputRefusal`). Such a refusal does
   not count toward the tool's refusal limit; as many of them in a row, with no other call succeeding
   and no end told in between, fail the run.
@@ -217,7 +229,7 @@ The runner gets the children through a port (`ChildRunPort`, `@appstrate/runner-
   A deadline warning is steered into any streaming turn, a wake-up turn included; past the first
   one's mark, each wake-up notice states the time left.
 - **Final answer.** Without `output`, a run's answer is the last text after the last
-  `child_run_ended` step (`readLastAssistantText`): what it said before waiting is not one.
+  `child_run_ended` step (`readFinalMessage`): what it said before waiting is not one.
 
 ## Run gate seat
 

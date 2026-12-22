@@ -44822,7 +44822,7 @@
             "const": true
           },
           "result": {
-            "description": "The run's output payload. Absent when `truncated` replaces it."
+            "description": "What the run gave: `{ output }`, the payload of its `output` call, or, when it made none, `{ message }`, the text of its last message. Absent when it gave neither, and when `truncated` replaces it."
           },
           "error": {
             "type": "string",
@@ -46588,6 +46588,10 @@
           "inline_prompt": {
             "type": ["string", "null"],
             "description": "Inline runs only. Snapshot of the prompt submitted at run time. Null once the shadow has been compacted."
+          },
+          "final_message": {
+            "type": ["string", "null"],
+            "description": "Absent from run lists. The text of the agent's last message, on a run that ended without calling `output`. `null` while the run is in flight, when `result` holds an output, and when the run's last turn carries no text."
           },
           "unread": {
             "type": "boolean",
@@ -53000,6 +53004,10 @@
           "inline_prompt": {
             "type": ["string", "null"],
             "description": "Inline runs only. Snapshot of the prompt submitted at run time. Null once the shadow has been compacted."
+          },
+          "final_message": {
+            "type": ["string", "null"],
+            "description": "Absent from run lists. The text of the agent's last message, on a run that ended without calling `output`. `null` while the run is in flight, when `result` holds an output, and when the run's last turn carries no text."
           },
           "unread": {
             "type": "boolean",

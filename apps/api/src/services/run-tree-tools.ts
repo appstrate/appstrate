@@ -20,15 +20,21 @@ import {
   type StartRunFile,
 } from "@appstrate/core/start-run-client";
 import { AGENT_OUTPUT_FILE_PURPOSE, fileUri } from "@appstrate/core/file-uri";
-import { isPlainObject } from "@appstrate/core/safe-json";
+import { MAX_SOURCE_BYTES } from "@appstrate/runner-pi/large-result";
 import { ApiError, conflict } from "../lib/errors.ts";
 import type { Actor } from "../lib/actor.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import { getRun } from "./state/runs.ts";
-import { readLastAssistantText } from "./state/transcript.ts";
+import { readFinalMessage } from "./state/transcript.ts";
 import { waitForRunTerminal } from "./run-wait.ts";
 import { descendantIds, hostedRunTreeScope } from "./run-tree.ts";
-import { runResultUri } from "./run-loop/bundle-resources.ts";
+import {
+  isReadable,
+  readFileText,
+  runResultUri,
+  type ResourceText,
+} from "./run-loop/bundle-resources.ts";
+import { readStoredFileBytes } from "./files.ts";
 import { cancelRun } from "./run-cancel.ts";
 import { recordAudit } from "./audit.ts";
 import { launchChildRun, type ChildWorkspace, type RunTreeCaller } from "./run-tree-launch.ts";
@@ -39,17 +45,13 @@ export interface RunTreeToolOutcome {
   isError: boolean;
 }
 
-/**
- * What a child run delivers to its parent: the payload of its `output` call, or else the text of
- * its last assistant message.
- */
+/** What an ended child delivers to its parent: the `result` of its `start_run` payload. */
 export async function childRunResult(
   orgId: string,
   run: { id: string; result?: unknown },
 ): Promise<unknown> {
-  if (isPlainObject(run.result) && run.result.output !== undefined) return run.result;
-  const message = await readLastAssistantText({ orgId }, run.id);
-  return message === null ? undefined : { message };
+  const finalMessage = await readFinalMessage({ orgId }, run);
+  return projectStartRunPayload({ ...run, final_message: finalMessage }, true).result;
 }
 
 function isDescendant(orgId: string, runId: string, ancestorId: string) {
@@ -94,6 +96,49 @@ export async function readChildResultText(
     throw new Error(`Run '${runId}' ended \`${run.status}\` and delivered no result.`);
   }
   return JSON.stringify(result, null, 2);
+}
+
+/**
+ * A text file published by a run that descends from `parentRunId`, or null for any other file: an
+ * unknown one, another run's, an input. Throws, in the words its model reads, for one with no text
+ * to read. Descent is the whole authorisation: a parent reads what its tree delivers.
+ */
+export async function readChildFile(
+  orgId: string,
+  parentRunId: string,
+  fileId: string,
+  signal?: AbortSignal,
+): Promise<ResourceText | null> {
+  const [file] = await db
+    .select({
+      name: files.name,
+      type: files.mime,
+      size: files.size,
+      storageKey: files.storageKey,
+    })
+    .from(files)
+    .where(
+      and(
+        eq(files.id, fileId),
+        eq(files.orgId, orgId),
+        eq(files.purpose, AGENT_OUTPUT_FILE_PURPOSE),
+        inArray(files.runId, descendantIds(orgId, parentRunId)),
+      ),
+    )
+    .limit(1);
+  if (!file) return null;
+  if (!isReadable(file)) {
+    const why =
+      file.size > MAX_SOURCE_BYTES
+        ? `is over ${MAX_SOURCE_BYTES / 2 ** 20} MiB, too large to read here`
+        : `is not text (${file.type}) and cannot be read here`;
+    throw new Error(
+      `'${file.name}' ${why}. Only a run with a sandbox can open it: an inline child that holds ` +
+        "your sandbox, given this URI in `context_files`, or an agent of this space that has one " +
+        "and takes a file in its `input`. With neither, go on without its content and say so.",
+    );
+  }
+  return readFileText(file, () => readStoredFileBytes(file, signal), signal);
 }
 
 /** How many published files a child's result lists, as the MCP server's `start_run` lists them. */

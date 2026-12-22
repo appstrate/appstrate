@@ -66,7 +66,7 @@ import { type Actor, actorFilter } from "../../lib/actor.ts";
 import { runReadCondition } from "../../lib/run-visibility.ts";
 import { readsAgentContent, type SpaceGrant } from "../../lib/permissions.ts";
 import { countsByPackage, recordRunFinished, unreadRunCondition } from "./run-reads.ts";
-import { appendTranscriptEntry, type TranscriptOwner } from "./transcript.ts";
+import { appendTranscriptEntry, readFinalMessage, type TranscriptOwner } from "./transcript.ts";
 import { ApiError, conflict, forbidden, invalidRequest, notFound } from "../../lib/errors.ts";
 import { getPlatformRunLimits } from "../run-limits.ts";
 import { detachOrDeleteContainedFiles } from "../files.ts";
@@ -2204,6 +2204,9 @@ export async function getRunFull(
     ),
     inline_manifest: inlineManifest,
     inline_prompt: inlinePrompt,
+    final_message: ACTIVE_RUN_STATUSES.has(row.run.status)
+      ? null
+      : await readFinalMessage({ orgId }, row.run),
   };
 }
 

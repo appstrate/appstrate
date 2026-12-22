@@ -290,6 +290,8 @@ export type EnrichedRun = RunWireDto & {
   inline_manifest?: Record<string, unknown> | null;
   /** For inline runs only — snapshot of the prompt submitted at run time. Null after compaction. */
   inline_prompt?: string | null;
+  /** Detail read only — the last message of an ended run that gave no `output`, else null. */
+  final_message?: string | null;
 };
 
 // --- App Config Types ---

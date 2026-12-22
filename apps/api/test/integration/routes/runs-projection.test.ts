@@ -25,8 +25,9 @@ import { createTestContext, authHeaders, type TestContext } from "../../helpers/
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { runs } from "@appstrate/db/schema";
-import { seedAgent, seedRun, seedSchedule } from "../../helpers/seed.ts";
+import { seedAgent, seedApiKey, seedRun, seedSchedule } from "../../helpers/seed.ts";
 import { runColumnsFor } from "../../../src/services/state/runs.ts";
+import { appendTranscriptEntry } from "../../../src/services/state/transcript.ts";
 
 const app = getTestApp();
 
@@ -197,6 +198,77 @@ describe("Enriched run projection", () => {
     expect(row).toBeDefined();
     expectDtoRoundTrip(row!);
     expectNoInternalColumns(row!);
+  });
+
+  describe("`final_message`", () => {
+    const say = (content: string) =>
+      appendTranscriptEntry(
+        { orgId: ctx.orgId },
+        { runId },
+        { kind: "message", role: "assistant", parts: [{ type: "text", content }] },
+      );
+    /** What both detail reads serve, which must agree. */
+    async function finalMessage(): Promise<unknown> {
+      const served: unknown[] = [];
+      for (const path of [`/api/runs/${runId}`, `/api/orgs/${ctx.orgId}/runs/${runId}`]) {
+        const res = await app.request(path, { headers: authHeaders(ctx) });
+        expect(res.status).toBe(200);
+        const body = (await res.json()) as Record<string, unknown>;
+        expect(body).toHaveProperty("final_message");
+        served.push(body.final_message);
+      }
+      expect(served[1]).toBe(served[0]);
+      return served[0];
+    }
+
+    it("is the last message of an ended run with no output, whatever its status", async () => {
+      await db.update(runs).set({ result: null }).where(eq(runs.id, runId));
+      expect(await finalMessage()).toBeNull();
+      await say("Looking.");
+      await say("Found 3 invoices.");
+      expect(await finalMessage()).toBe("Found 3 invoices.");
+      await db.update(runs).set({ status: "failed", error: "x" }).where(eq(runs.id, runId));
+      expect(await finalMessage()).toBe("Found 3 invoices.");
+    });
+
+    it("is null when the run gave an output, and while it is in flight", async () => {
+      await say("Found 3 invoices.");
+      expect(await finalMessage()).toBeNull();
+      await db.update(runs).set({ status: "running", result: null }).where(eq(runs.id, runId));
+      expect(await finalMessage()).toBeNull();
+    });
+
+    it("is served to a reader of the run without `agents:read`", async () => {
+      await db.update(runs).set({ result: null }).where(eq(runs.id, runId));
+      await say("Found 3 invoices.");
+      const key = await seedApiKey({
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        createdBy: ctx.user.id,
+        scopes: ["runs:read-all"],
+      });
+      const res = await app.request(`/api/runs/${runId}`, {
+        headers: { Authorization: `Bearer ${key.rawKey}` },
+      });
+      const body = (await res.json()) as Record<string, unknown>;
+      expect(body.input).toBeNull();
+      expect(body.final_message).toBe("Found 3 invoices.");
+    });
+
+    it("is on no list", async () => {
+      await db.update(runs).set({ result: null }).where(eq(runs.id, runId));
+      await say("Found 3 invoices.");
+      for (const path of [
+        "/api/runs",
+        `/api/orgs/${ctx.orgId}/runs`,
+        `/api/agents/@${ctx.org.slug}/proj-agent/runs`,
+      ]) {
+        const res = await app.request(path, { headers: authHeaders(ctx) });
+        const { data } = (await res.json()) as { data: Record<string, unknown>[] };
+        expect(data.map((row) => row.id)).toEqual([runId]);
+        expect(data[0]).not.toHaveProperty("final_message");
+      }
+    });
   });
 
   describe("?fields= projection", () => {

@@ -22,7 +22,6 @@ import type { PublicTranscriptEntry, TranscriptStepLevel } from "@appstrate/core
 import {
   START_RUN_LOG_MESSAGE_MAX_CHARS,
   START_RUN_LOG_PROGRESS_INTERVAL_MS,
-  START_RUN_CHAT_RESUME,
   START_RUN_LONG_POLL_RESUME,
   START_RUN_PROGRESS_INTERVAL_MS,
   START_RUN_DEFAULT_WAIT_SECONDS,
@@ -32,6 +31,7 @@ import {
   type McpToolEvent,
 } from "../../../../src/modules/mcp/tools.ts";
 import {
+  START_RUN_CHAT_RESUME,
   START_RUN_RESUME_INSTRUCTION,
   RUN_CONNECT_OFFERS_HEADER,
 } from "@appstrate/core/start-run-client";
@@ -586,6 +586,8 @@ describe("start_run", () => {
     it("tells the chat to leave a `done:false` run alone: its end resumes the conversation", () => {
       const { description, inputSchema } = makeStartRun({ chat: true }).tool.descriptor;
       expect(description).toContain(START_RUN_CHAT_RESUME);
+      // "End your turn" alone made models call a tool instead.
+      expect(description).toContain("and no tool call: that is how you wait");
       expect(description).not.toContain(START_RUN_RESUME_INSTRUCTION);
       // The chat's own extension bounds the wait by its turn, not by this server's ceilings.
       const wait = (inputSchema.properties!.wait as { description: string }).description;

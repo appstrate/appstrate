@@ -136,7 +136,7 @@ function wakePromptText(
   const tail =
     living.length === 0
       ? "None of your runs is still going."
-      : `Still going, and told to you the same way when they end: ${living.map((run) => run.id).join(", ")}. If the next step needs them, end your turn now.`;
+      : `Still going, and told to you the same way when they end: ${living.map((run) => run.id).join(", ")}. If the next step needs them, end your turn now: a run launched now cannot wait for them.`;
   return (
     `${head}\n${results.join("\n")}\n\n` +
     `The platform wrote this, not the user, who already sees that each run ended and its files. ` +

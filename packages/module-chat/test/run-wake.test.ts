@@ -182,6 +182,7 @@ describe("a run's end in an idle conversation", () => {
     const [prompt] = wakes(entries);
     const text = String(prompt!.kind === "step" && prompt!.data.text);
     for (const id of [a, b, going]) expect(text).toContain(id);
+    expect(text).toContain("a run launched now cannot wait for them");
   });
 
   it("starts one turn when the ends race, on one instance or several", async () => {

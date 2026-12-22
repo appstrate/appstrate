@@ -89,6 +89,7 @@ export {
   type PlatformPromptOptions,
   type PlatformPromptIntegration,
   type PlatformPromptSchema,
+  type RunLauncher,
 } from "./platform-prompt.ts";
 export {
   buildPlatformPromptInputs,

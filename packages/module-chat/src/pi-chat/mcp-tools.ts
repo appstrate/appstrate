@@ -20,7 +20,11 @@
 
 import { withChatToolCall, type ChatTurnRef } from "../launch-origin.ts";
 import { createCallPresentations, type CallPresentations } from "./call-presentation.ts";
-import { isStartRunTerminalStatus, type InlineRunModel } from "@appstrate/core/start-run-client";
+import {
+  isStartRunTerminalStatus,
+  START_RUN_CHAT_RESUME,
+  type InlineRunModel,
+} from "@appstrate/core/start-run-client";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import {
   ACTIVE_SPACES_META_KEY,
@@ -404,14 +408,20 @@ type BuildPlatformMcpToolsOptions = {
  * The note lands in `content`, which the UI parses too (nothing reads `details`),
  * so the payload stops being the only text part. The block is marked
  * (`isTurnBudgetNoteBlock`); readers that want the payload alone drop it by that marker.
+ *
+ * `nextStep`, what the result asks of the model, opens the note: it is not the reader's either.
  */
-export function withTurnBudgetNote(result: PiToolResult, budget: PiTurnBudget): PiToolResult {
+export function withTurnBudgetNote(
+  result: PiToolResult,
+  budget: PiTurnBudget,
+  nextStep?: string,
+): PiToolResult {
   const now = (budget.now ?? Date.now)();
   const text = formatTurnBudgetNote({
     remainingMs: budget.deadlineAt - now,
     stepsUsed: budget.stepCount(),
   });
-  const note = turnBudgetNoteBlock(text);
+  const note = turnBudgetNoteBlock(nextStep ? `${nextStep}\n${text}` : text);
   return {
     ...result,
     content: [...result.content, note],
@@ -1168,6 +1178,7 @@ function makeStartRunExtension(
             ...(done === true && typeof id === "string" && { endedRunId: id }),
           },
           ctx.turnBudget,
+          done === false ? START_RUN_CHAT_RESUME : undefined,
         );
       },
     });

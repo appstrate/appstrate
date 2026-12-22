@@ -33,6 +33,7 @@ import {
   renderPlatformPrompt,
   UNAVAILABLE_INTEGRATION_REASONS,
   type PlatformPrompt,
+  type RunLauncher,
 } from "@appstrate/afps-runtime/bundle";
 import { providesWorkspace } from "@appstrate/core/integration";
 import { getEnv } from "@appstrate/env";
@@ -54,8 +55,8 @@ interface PlatformPromptFacts {
   launchedAt?: Date;
   /** Set for a run sharing another's workspace: where its own files are placed in it. */
   sharedRoot?: string;
-  /** Another run launched it with `start_run`, and receives its result. */
-  launchedByRun?: boolean;
+  /** What launched it and receives its result. */
+  launchedBy?: RunLauncher;
   /** It holds `start_run`. */
   launchesRuns?: boolean;
 }
@@ -63,12 +64,7 @@ interface PlatformPromptFacts {
 export function buildPlatformPrompt(
   context: ExecutionContext,
   plan: AppstrateRunPlan,
-  {
-    launchedAt,
-    sharedRoot = "",
-    launchedByRun = false,
-    launchesRuns = false,
-  }: PlatformPromptFacts = {},
+  { launchedAt, sharedRoot = "", launchedBy, launchesRuns = false }: PlatformPromptFacts = {},
 ): PlatformPrompt {
   const sandbox = specsProvideWorkspace(plan.bundle, localSpecs(plan));
   // Where `placeRunFiles` (`@appstrate/runner-pi`) writes each input file in the workspace.
@@ -98,7 +94,7 @@ export function buildPlatformPrompt(
     ...(sandbox ? sandboxMachine(plan) : {}),
     ...(sandbox && sharedRoot ? { sharedWorkspaceRoot: sharedRoot } : {}),
     ...(launchedAt ? { launchedAt } : {}),
-    ...(launchedByRun ? { launchedByRun } : {}),
+    ...(launchedBy ? { launchedBy } : {}),
     ...(launchesRuns ? { launchesRuns } : {}),
     ...(uploads && uploads.length > 0 ? { uploads } : {}),
     availableIntegrationIds: spawnedIds,

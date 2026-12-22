@@ -13,11 +13,12 @@
  *   it from `./files/`. The launch authorised each file against the launcher's access; the run
  *   reads only its copy;
  * - when it can launch runs, `appstrate://run-result/…`: the whole result of a run it launched,
- *   which the model received cut.
+ *   which the model received cut; and `appfile://…`: a text file one of its descendants published.
  *
  * Nothing here touches the host's file system.
  */
 
+import { parseFileUri } from "@appstrate/core/file-uri";
 import type { Bundle, PromptViewUpload } from "@appstrate/afps-runtime/bundle";
 import { bundleResourceKinds, readBundleResource } from "@appstrate/afps-runtime/bundle";
 import {
@@ -34,7 +35,7 @@ import type { FileReference } from "../run-launcher/types.ts";
 type LargeResultStore = ReturnType<typeof createLargeResultStore>;
 
 /** The text of a resource, as `read_resource` serves it. */
-interface ResourceText {
+export interface ResourceText {
   text: string;
   mimeType?: string;
 }
@@ -49,6 +50,11 @@ interface RunResources {
    * a run it did not launch. Absent for a run that can launch none.
    */
   readChildResult?: (runId: string) => Promise<string | null>;
+  /**
+   * A text file one of its descendants published, by file id, throwing why it has no text to read;
+   * null for any other file. Absent for a run that can launch none.
+   */
+  readChildFile?: (fileId: string, signal?: AbortSignal) => Promise<ResourceText | null>;
 }
 
 const RUN_RESULT_URI_PREFIX = "appstrate://run-result/";
@@ -62,8 +68,26 @@ const runInputUri = (file: FileReference) =>
   `${RUN_INPUT_URI_PREFIX}${encodeURIComponent(file.workspaceName)}`;
 
 /** Text the reader serves: a binary file has no text to chunk, a larger one is not loaded. */
-const isReadable = (file: FileReference) =>
+export const isReadable = (file: { type: string; size: number }) =>
   isTextShapedMime(normalizeMime(file.type)) && file.size <= MAX_SOURCE_BYTES;
+
+/** The text of a readable file, whose bytes `read` loads; null when they are gone. */
+export function readFileText(
+  file: { type: string; size: number },
+  read: () => Promise<Uint8Array | null>,
+  signal?: AbortSignal,
+): Promise<ResourceText | null> {
+  return boundedSourceRead(
+    file.size,
+    async () => {
+      const bytes = await read();
+      return bytes
+        ? { text: new TextDecoder().decode(bytes), mimeType: normalizeMime(file.type) }
+        : null;
+    },
+    signal,
+  );
+}
 
 /** A run's input files as the prompt lists them: by URI, or as unreadable here. */
 export function listRunInputFiles(files: readonly FileReference[]): PromptViewUpload[] {
@@ -87,6 +111,9 @@ export function describeRunResources(resources: RunResources): string {
       : []),
     ...(resources.readChildResult
       ? ["a child run's result you received cut, in whole (`appstrate://run-result/…`)"]
+      : []),
+    ...(resources.readChildFile
+      ? ["a text file published by a child run, or by a run launched below it (`appfile://…`)"]
       : []),
     "a tool result too large to show inline (`appstrate://tool-output/…`)",
   ];
@@ -114,15 +141,15 @@ export function createRunResourceResolver(
       const text = await resources.readChildResult(uri.slice(RUN_RESULT_URI_PREFIX.length));
       return text === null ? null : { text, mimeType: "application/json" };
     }
+    const fileId = parseFileUri(uri);
+    if (fileId) return (await resources.readChildFile?.(fileId, signal)) ?? null;
     const file = byUri.get(uri);
     if (!file || !isReadable(file)) return null;
-    const mimeType = normalizeMime(file.type);
-    return boundedSourceRead(
-      file.size,
+    return readFileText(
+      file,
       async () => {
         const stream = await downloadRunFileStream(resources.runId, file.workspaceName);
-        const bytes = stream ? await readExactBytes(stream, file.size, signal) : null;
-        return bytes ? { text: new TextDecoder().decode(bytes), mimeType } : null;
+        return stream ? readExactBytes(stream, file.size, signal) : null;
       },
       signal,
     );

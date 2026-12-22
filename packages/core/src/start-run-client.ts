@@ -27,6 +27,16 @@ export const START_RUN_RESUME_INSTRUCTION =
   "with `getRun` on its `id`.";
 
 /**
+ * The same for the chat, which each such result repeats: "end your turn" alone makes models call a
+ * tool instead, so it says what to write.
+ */
+export const START_RUN_CHAT_RESUME =
+  "The run goes on without you: when it ends, a new turn of this conversation brings you its " +
+  "result. Launch a run that needs that result in that later turn, not now. With nothing else to " +
+  "do, end your turn with one short sentence telling the user what is under way, and no tool " +
+  "call: that is how you wait. Neither a second launch nor `getRun` makes the result come sooner.";
+
+/**
  * Inline ceiling for a run's `result`, and for its `error`, inside a tool result (≈8k tokens):
  * nothing else bounds them in a model's context. Not lower, because reading a cut result whole
  * costs a round-trip.
@@ -476,7 +486,8 @@ export function isStartRunTerminalStatus(status: unknown): boolean {
 /**
  * Project a run record onto the documented start_run payload —
  * `{ id, packageId, status, done, result?, error? }` (`result`/`error` only once
- * `done`). The full run resource also carries operational fields
+ * `done`). A run that gave no `result` has its last message for one, `{ message }`
+ * (`final_message` of the run resource). The full run resource also carries operational fields
  * (cost, token usage, timestamps) the model has no use for: the
  * chat UI already renders live progress and metrics from the run's SSE stream,
  * and a model that sees a cost or a duration tends to quote it back at the
@@ -494,7 +505,9 @@ export function projectStartRunPayload(
     done,
   };
   if (!done) return payload;
+  const message = asString(run?.final_message);
   if (run?.result !== undefined && run.result !== null) payload.result = run.result;
+  else if (message) payload.result = { message };
   const error = asString(run?.error);
   if (error) payload.error = error;
   return payload;

@@ -184,14 +184,16 @@ export interface PlatformPromptOptions {
   /** When the run was launched: stated in the task, never in the cached system prompt. */
   launchedAt?: Date;
 
-  /** Another run launched this one, and receives its `output`, or else its last message. */
-  launchedByRun?: boolean;
+  /** What launched this run and receives its `output`, or else its last message. */
+  launchedBy?: RunLauncher;
 
   /** It can launch runs: ending a turn while one of them runs waits for it. */
   launchesRuns?: boolean;
 }
 
 export type HostedWorkspace = "sandbox" | "none";
+
+export type RunLauncher = "run" | "conversation";
 
 // The context-free-filename vocabulary lives in `@appstrate/core/naming`: three
 // prompts in three packages issue that instruction, and `module-chat` cannot
@@ -220,9 +222,18 @@ export interface PlatformPrompt {
   task: string;
 }
 
+/** What the prompt calls the launcher that receives a run's last message. */
+const LAUNCHERS: Record<RunLauncher, { by: string; receiver: string }> = {
+  run: { by: "another run", receiver: "the run that launched this one" },
+  conversation: {
+    by: "a conversation",
+    receiver: "the conversation that launched this run, whose assistant answers the user from it",
+  },
+};
+
 /** How a run ends: one that is not told keeps calling tools to say that it is done. */
 function renderEnding(
-  opts: Pick<PlatformPromptOptions, "outputSchema" | "launchedByRun" | "launchesRuns">,
+  opts: Pick<PlatformPromptOptions, "outputSchema" | "launchedBy" | "launchesRuns">,
 ): string {
   const ends = opts.launchesRuns
     ? "**A turn without a tool call ends the run once no run you launched is still running.**"
@@ -230,10 +241,10 @@ function renderEnding(
   const last = opts.outputSchema
     ? (opts.launchesRuns ? "Once none is left, and before you end your turn, " : "Before that, ") +
       'deliver the result with `output`, as "Output Format" below says.'
-    : opts.launchedByRun
+    : opts.launchedBy
       ? "Once the work is done, end your turn with your result as text and no tool call: this run " +
-        "was launched by another run, and your last message is the result that run receives. Put " +
-        "in it everything that run needs."
+        `was launched by ${LAUNCHERS[opts.launchedBy].by}, and your last message is the result that ` +
+        `${opts.launchedBy} receives. Put in it everything that ${opts.launchedBy} needs.`
       : "Once the work is done and everything the user needs went through a tool, end your turn " +
         "with one short sentence and no tool call.";
   const waiting = opts.launchesRuns
@@ -245,17 +256,17 @@ function renderEnding(
   return `${ends} ${last} ${waiting}`;
 }
 
-/** Who reads what the agent writes: the user its tool calls, a launching run the last message. */
+/** Who reads what the agent writes: the user its tool calls, the run's launcher the last message. */
 function renderAudience(
-  opts: Pick<PlatformPromptOptions, "outputSchema" | "launchedByRun">,
+  opts: Pick<PlatformPromptOptions, "outputSchema" | "launchedBy">,
 ): string[] {
-  if (opts.launchedByRun && !opts.outputSchema) {
+  if (opts.launchedBy && !opts.outputSchema) {
     return [
-      "**Your last message, and only that one, goes to the run that launched this one.** The user " +
-        "does not see anything you write as plain text — outside a tool call. The platform may " +
+      `**Your last message, and only that one, goes to ${LAUNCHERS[opts.launchedBy].receiver}.** ` +
+        "The user does not see anything you write as plain text — outside a tool call. The platform may " +
         "retain it as a debug execution trace for run operators, but what you write before your " +
         "last message is delivered to no one.\n",
-      "Every result, finding, question, or error that run needs MUST be in your last message. " +
+      `Every result, finding, question, or error that ${opts.launchedBy} needs MUST be in your last message. ` +
         "What the user must receive from this run itself, such as a file, goes through a tool that " +
         "conveys it.\n",
     ];

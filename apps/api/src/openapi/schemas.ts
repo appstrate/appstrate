@@ -862,7 +862,8 @@ export const schemas = {
       ...START_RUN_COMMON_PROPERTIES,
       done: { type: "boolean", const: true },
       result: {
-        description: "The run's output payload. Absent when `truncated` replaces it.",
+        description:
+          "What the run gave: `{ output }`, the payload of its `output` call, or, when it made none, `{ message }`, the text of its last message. Absent when it gave neither, and when `truncated` replaces it.",
       },
       error: { type: "string", description: "The run's own failure; never a wait outcome." },
       files: {
@@ -1825,8 +1826,8 @@ export const schemas = {
     // Every field a run response carries unconditionally. The list/detail/
     // create handlers all route through `mapEnrichedRun` (services/state/runs.ts),
     // so the enriched join fields (`user_name`, `connections_used`, …) are as
-    // guaranteed as the base columns. Only `inline_manifest` / `inline_prompt`
-    // are detail-only (added by `getRunFull`) and stay optional. Keeping this
+    // guaranteed as the base columns. Only `inline_manifest`, `inline_prompt` and
+    // `final_message` are detail-only (added by `getRunFull`) and stay optional. Keeping this
     // list exhaustive lets the SPA consume the generated `Run` type with no
     // cast and lets verify-openapi step 7 guard it against `EnrichedRun` drift.
     required: [
@@ -2124,6 +2125,11 @@ export const schemas = {
         type: ["string", "null"],
         description:
           "Inline runs only. Snapshot of the prompt submitted at run time. Null once the shadow has been compacted.",
+      },
+      final_message: {
+        type: ["string", "null"],
+        description:
+          "Absent from run lists. The text of the agent's last message, on a run that ended without calling `output`. `null` while the run is in flight, when `result` holds an output, and when the run's last turn carries no text.",
       },
       unread: {
         type: "boolean",

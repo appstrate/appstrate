@@ -11,6 +11,7 @@ import { db } from "@appstrate/db/client";
 import { prefixedId } from "@appstrate/db/ids";
 import { fileLinks, files, runs } from "@appstrate/db/schema";
 import { ACTIVE_RUN_STATUSES } from "@appstrate/db/run-status";
+import { AGENT_OUTPUT_FILE_PURPOSE } from "@appstrate/core/file-uri";
 import type { InlineRunBody } from "@appstrate/core/platform-types";
 import { apiAccessValue } from "@appstrate/core/api-access";
 import { API_META_KEY, type ConnectionOverrides } from "@appstrate/core/integration";
@@ -53,6 +54,7 @@ import { recordAudit } from "./audit.ts";
 import { checkRunTreeRateLimit } from "./org-run-rate-limit.ts";
 import { getInlineRunLimits } from "./run-limits.ts";
 import {
+  descendantIds,
   hostedRunTreeScope,
   inheritDependencies,
   undeclaredByParent,
@@ -172,10 +174,10 @@ async function runnerPermissions(
 }
 
 /**
- * The files the parent's actor may give the child: those it reads in the run's space, and those the
- * parent run itself holds, received or published, whatever `held` says of files. One it received
- * may live in another space (a chat upload lives in its author's personal one). The container ACL
- * applies to both.
+ * The files the parent's actor may give the child: those it reads in the run's space, and, whatever
+ * `held` says of files, those the parent run itself received or published and those its descendants
+ * published. One it received may live in another space (a chat upload lives in its author's personal
+ * one). The container ACL applies to both.
  */
 function childInputCaller(
   caller: RunTreeCaller,
@@ -201,7 +203,14 @@ function childInputCaller(
             eq(files.orgId, orgId),
             inArray(files.id, [...ids]),
             // An upload is contained in the run that received it; any other file is linked to it.
-            or(eq(files.runId, caller.runId), isNotNull(fileLinks.fileId)),
+            or(
+              eq(files.runId, caller.runId),
+              isNotNull(fileLinks.fileId),
+              and(
+                eq(files.purpose, AGENT_OUTPUT_FILE_PURPOSE),
+                inArray(files.runId, descendantIds(orgId, caller.runId)),
+              ),
+            ),
           ),
         );
       const ownIds = new Set(own.map((file) => file.id));

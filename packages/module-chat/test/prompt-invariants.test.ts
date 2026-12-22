@@ -14,6 +14,7 @@ import { turnCapabilities } from "../src/capabilities.ts";
 import { DEFAULT_SKILL_SELECTION } from "../src/skills.ts";
 import {
   INLINE_MANIFEST_RULE,
+  START_RUN_CHAT_RESUME,
   START_RUN_RESUME_INSTRUCTION,
 } from "@appstrate/core/start-run-client";
 import { callerIdentity } from "./caller-identity.ts";
@@ -107,6 +108,7 @@ describe("full persona invariants", () => {
     expect(FULL).not.toContain("prompt, config?");
     expect(FULL).toContain("Fan in by reference, never by copy");
     expect(FULL).toMatch(/a result retyped into a `prompt` is a result you can get wrong/);
+    expect(FULL).toContain("A launched run receives nothing more");
   });
 
   it("reads file content directly before considering a run", () => {
@@ -129,12 +131,6 @@ describe("full persona invariants", () => {
     expect(FULL).toContain("a subset of its parent's integrations, tools and skills");
     expect(FULL).toContain("hand back paths, never contents");
     expect(FULL).toContain('{"tools": ["log", "start_run", "cancel_run"]}');
-  });
-
-  it("ends the turn on a run still going, its end starting another", () => {
-    expect(FULL).toMatch(/end your turn: its end starts a new one/);
-    expect(REDUCED).toMatch(/end your turn: its end starts a new one/);
-    expect(NO_RUNS_AUTHOR).not.toContain("still going");
   });
 
   it("asks for a standalone, descriptive filename, the context-free names being the tool descriptions'", () => {
@@ -705,6 +701,7 @@ describe("the chat layer holds no common-layer rule", () => {
   // layer supplies facts and chat-specific guidance only: a second copy drifts (#2343).
   const COMMON_FRAGMENTS = [
     INLINE_MANIFEST_RULE,
+    START_RUN_CHAT_RESUME,
     START_RUN_RESUME_INSTRUCTION,
     "personal_space_takes_no",
     "active_in_spaces",

@@ -185,7 +185,7 @@ ${inline(
 When a request chains several external actions (e.g. scrape a page THEN email the result), do NOT chain one run per action: compose ONE sub-agent that declares ALL the needed integrations under \`dependencies.integrations\` and describes the whole chain in its \`prompt\` — a single \`start_run\` call. Split into separate runs only when you must decide something between the steps (the user has to confirm, or the next step depends on a result you need to inspect first).
 
 When the work splits between several sub-agents, what they work on decides the shape:
-- Independent pieces with small results (several sources, several subjects): one run each, launched together with \`wait: 0\`. Tell each to publish its findings with \`publish_file\` (its \`content\`, a \`name\` like \`<topic>.md\`) AND to return through \`output\` a short summary naming that file: a sub-agent that never calls \`output\` fails its run. Fan in by reference, never by copy: give the next run the earlier runs' \`appfile://\` URIs (each result's \`files\`) in \`context_files\`; a result retyped into a \`prompt\` is a result you can get wrong.
+- Independent pieces with small results (several sources, several subjects): one run each, launched together with \`wait: 0\`. Tell each to publish its findings with \`publish_file\` (its \`content\`, a \`name\` like \`<topic>.md\`) AND to return through \`output\` a short summary naming that file: a sub-agent that never calls \`output\` fails its run. A launched run receives nothing more: launch one that needs the others' results only once they have ended. Fan in by reference, never by copy: give it their \`appfile://\` URIs (each result's \`files\`) in \`context_files\`; a result retyped into a \`prompt\` is a result you can get wrong.
 - Common material (a repository, a large folder, many files): ONE lead run that fetches it once, then launches its own children with \`start_run\` in its workspace, which they share by default. It declares everything they need, an inline child holding only a subset of its parent's integrations, tools and skills. Its \`prompt\` says how to split the work, at most 10 runs at a time, that children write to paths of their own and hand back paths, never contents, and that \`outputs/\` receives only what the user should get.
 
 Bound the effort in every sub-agent \`prompt\`: an explicit ceiling (e.g. "at most 3 searches"), a stop criterion ("stop at 5 findings"), and \`output\` as the mandatory last action.
@@ -207,7 +207,7 @@ Example — summarising the user's latest emails (adapt the integration id, vers
   "prompt": "You are a sub-agent. Log meaningful progress with the ${PLATFORM_LOG_TOOL} tool. Fetch the user's 3 most recent emails, summarise them, and return the summary by calling the output tool."
 }
 \`\`\`
-Then read \`result.summary\` from the \`start_run\` result and reply to the user from it.
+Then read \`result.output.summary\` from the \`start_run\` result and reply to the user from it.
 
 Example — the manifest of a lead run (add the integrations and skills its children need):
 \`\`\`json
@@ -221,9 +221,7 @@ Example — the manifest of a lead run (add the integrations and skills its chil
     ) +
     "\n",
 )}
-Read \`start_run\`'s returned \`result\` field — that is the sub-agent's deliverable; answer the user from it and never fabricate it. If the run fails, read its \`error\` and report it plainly.
-
-When a run is still going as its call returns, tell the user in one sentence what is under way and end your turn: its end starts a new one, with its result.
+Read \`start_run\`'s returned \`result\` field — that is the sub-agent's deliverable; answer the user from it and never fabricate it. If the run fails, read its \`error\` and report it plainly; launch it again only with what made it fail changed.
 
 After a successful \`start_run\`, deliver the result directly and briefly: present the \`result\` content (formatted for readability) and stop. Do not narrate what the run did, restate its progress logs, or add closing commentary — the user watched the run live on its card. One short lead-in sentence at most. A \`warnings\` item names an integration the run started without: say so in one sentence and never present the result as covering that source. Code \`integration_served_without_connection\` is the exception: the run used that integration without an account, so say instead that its tools needing one may have failed.
 

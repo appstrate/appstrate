@@ -108,6 +108,7 @@ A **remote run** (`runOrigin: "remote"`) executes the agent on the caller's host
 A finished run exposes:
 
 - `result.output`: the structured value passed to the `output` tool, validated against `output.schema` when one exists. It is `null` while the run is in flight or when no output was emitted.
+- `final_message`: the text of the agent's last message, when the run ended without calling `output`; `null` otherwise. Only `GET /api/runs/{id}` and its organization-wide twin serve it, not the run lists.
 - `error`: a message when the run did not succeed, kept verbatim for debugging.
 - `model_error`: for a run that failed on a model call, a `category` (`credential_unavailable`, `rate_limited`, `upstream_unavailable`, `invalid_request` or `unknown`), whether it is `retryable`, and the provider's `status` and `message`. It is `null` on every other run. Branch on it, not on the `error` text.
 - **Files**: deliverables the agent wrote under `./outputs/` or published with `publish_file` (see [Files](/features/files)). `file_counts` gives the number of input and output files. `artifacts` summarises the end-of-run sweep (`complete` or `partial`, with the names of any files that could not be stored).

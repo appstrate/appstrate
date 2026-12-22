@@ -10,6 +10,7 @@ import { db } from "@appstrate/db/client";
 import { chatSessions, packages, runs, transcriptEntries } from "@appstrate/db/schema";
 import { toPgSafe } from "@appstrate/db/pg-safe";
 import { isTruncationMarker } from "@appstrate/core/bounded-content";
+import { isPlainObject } from "@appstrate/core/safe-json";
 import {
   TRANSCRIPT_ENTRY_BYTE_LIMIT,
   type TranscriptEntry,
@@ -286,10 +287,7 @@ const LAST_ASSISTANT_TEXT_SCAN = 20;
  * reader. A child run's end starts a turn, so what the run said before it (that it waits) is no
  * answer. `null` when that turn carries no text.
  */
-export async function readLastAssistantText(
-  scope: OrgScope,
-  runId: string,
-): Promise<string | null> {
+async function readLastAssistantText(scope: OrgScope, runId: string): Promise<string | null> {
   const rows = await db
     .select({ entry: transcriptEntries.entry })
     .from(transcriptEntries)
@@ -321,4 +319,13 @@ export async function readLastAssistantText(
     if (text) return text;
   }
   return null;
+}
+
+/** What an ended run delivers when it gave no `output`: its last message. `null` when it gave one. */
+export async function readFinalMessage(
+  scope: OrgScope,
+  run: { id: string; result?: unknown },
+): Promise<string | null> {
+  if (isPlainObject(run.result) && run.result.output !== undefined) return null;
+  return readLastAssistantText(scope, run.id);
 }

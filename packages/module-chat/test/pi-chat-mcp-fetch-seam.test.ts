@@ -19,7 +19,11 @@
 
 import { describe, expect, it } from "bun:test";
 import type { ExtensionAPI } from "@appstrate/runner-pi";
+import { isTurnBudgetNoteBlock } from "@appstrate/core/chat-turn-metadata";
+import { START_RUN_CHAT_RESUME } from "@appstrate/core/start-run-client";
+import { toolResultFailed, unwrapToolResult } from "@appstrate/ui/transcript/tool-result";
 import { buildPlatformMcpTools } from "../src/pi-chat/mcp-tools.ts";
+import { chatToolResponse } from "../src/pi-chat/tool-response.ts";
 import { openTurnLargeResults } from "../src/pi-chat/large-results.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
 import { modernMcpHandler } from "@appstrate/mcp-transport/testing";
@@ -177,6 +181,7 @@ describe("buildPlatformMcpTools fetch seam", () => {
       const payload = JSON.parse(result.content[0]!.text) as Record<string, unknown>;
       expect(payload.id).toBe(RUN_ID);
       expect(payload.status).toBe("success");
+      expect(result.content[1]!.text).toStartWith("[turn budget]");
 
       // And the seam saw them by name, so this fails on a silent re-route too.
       const seen = transport.seen;
@@ -208,7 +213,31 @@ describe("buildPlatformMcpTools fetch seam", () => {
       });
       const payload = JSON.parse(result.content[0]!.text) as Record<string, unknown>;
       expect(payload).toMatchObject({ id: RUN_ID, done: false });
+      // Its next step opens the budget note, which no reader of the thread sees.
+      expect(result.content[1]!.text).toStartWith(`${START_RUN_CHAT_RESUME}\n[turn budget]`);
+      expect(result.content.slice(1).map(isTurnBudgetNoteBlock)).toEqual([true]);
+      // The thread still reads the run off the result, as one still going.
+      const response = chatToolResponse("start_run", result, false).response;
+      expect(unwrapToolResult(response)).toEqual(payload);
+      expect(toolResultFailed(response)).toBe(false);
       expect(transport.seen.some((h) => h.url.startsWith(`/api/runs/${RUN_ID}`))).toBe(false);
+    } finally {
+      await built.close();
+    }
+  });
+
+  it("gives a refused launch no next step", async () => {
+    const built = await buildTurn(seamFetch());
+
+    try {
+      const { pi, tools } = capturePi();
+      for (const factory of built.extensionFactories) factory(pi);
+      const startRun = tools.find((t) => t.name === "start_run")!;
+      for (const refused of [{ kind: "agent" }, { kind: "agent", wait: -1 }]) {
+        const result = await startRun.execute("call_1", { ...refused, space_id: "spc_1" });
+        expect(JSON.parse(result.content[0]!.text)).toHaveProperty("error");
+        expect(result.content[1]!.text).toStartWith("[turn budget]");
+      }
     } finally {
       await built.close();
     }

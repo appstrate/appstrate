@@ -20,10 +20,8 @@ import {
   RUN_LAUNCH_WARNING_CODES,
   INSUFFICIENT_SCOPES_REMEDIES,
 } from "@appstrate/core/integration";
-import {
-  START_RUN_CHAT_RESUME,
-  START_RUN_LONG_POLL_RESUME,
-} from "../../../../src/modules/mcp/tools.ts";
+import { START_RUN_CHAT_RESUME } from "@appstrate/core/start-run-client";
+import { START_RUN_LONG_POLL_RESUME } from "../../../../src/modules/mcp/tools.ts";
 import { registerTestPlatformApp } from "../../../helpers/platform-app.ts";
 import { instructionsFor, orgSpace, orgWideInstructionsFor } from "./helpers.ts";
 

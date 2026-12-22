@@ -28,6 +28,7 @@ import type { ApiAccess } from "@appstrate/core/api-access";
 import { transcriptStep } from "@appstrate/afps-runtime/events";
 import { RUN_RESULT_INLINE_MAX_BYTES } from "@appstrate/core/start-run-client";
 import { fileUri } from "@appstrate/core/file-uri";
+import { MAX_SOURCE_BYTES } from "@appstrate/runner-pi/large-result";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, memberHolding, type TestContext } from "../../helpers/auth.ts";
@@ -55,6 +56,7 @@ import {
 import { hang } from "../../helpers/scripted-model.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { createFileFromStream } from "../../../src/services/files.ts";
+import { runFilePublisher } from "../../../src/services/run-loop/run-file-publisher.ts";
 import { getModelProvider } from "../../../src/services/model-providers/registry.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import {
@@ -71,6 +73,7 @@ import { launchChildRun, type ChildRunRequest } from "../../../src/services/run-
 import {
   cancelDescendantRun,
   childRunResult,
+  readChildFile,
   readChildResultText,
   readChildRun,
   startChildRun,
@@ -494,15 +497,22 @@ describe("run trees", () => {
 
         // What the parent run itself received or holds asks nothing of the key.
         await db.insert(fileLinks).values({ fileId, consumerRunId: blind.id, orgId: ctx.orgId });
-        await launch(blind.id, withFile(fileId));
-        const { row: held } = await createFileFromStream(
-          { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
-          blind.id,
-          by,
-          null,
-          { name: "own.txt", mime: "text/plain", body: new Blob(["own"]).stream() },
-        );
-        await launch(blind.id, withFile(held.id));
+        const { runId: child } = await launch(blind.id, withFile(fileId));
+        const publishedBy = async (runId: string) => {
+          const { row } = await createFileFromStream(
+            { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+            runId,
+            by,
+            null,
+            { name: "own.txt", mime: "text/plain", body: new Blob([runId]).stream() },
+          );
+          return row.id;
+        };
+        await launch(blind.id, withFile(await publishedBy(blind.id)));
+        // Nor does what a run below it published; another tree's file still does.
+        await launch(blind.id, withFile(await publishedBy(child)));
+        const elsewhere = await publishedBy((await hostedParent(by)).id);
+        expect(await refusalCode(launch(blind.id, withFile(elsewhere)))).toBe("not_found");
       }
     });
 
@@ -1465,6 +1475,131 @@ describe("run trees", () => {
     expect(living).toContain("a message brings you its result");
     expect(await answer(grandchild.id)).toContain("launched by one of your child runs");
     expect(await answer(silent.id)).toContain("ended `failed` and delivered no result");
+  });
+
+  describe("a file a child published", () => {
+    async function publish(
+      runId: string,
+      file: { name: string; mime: string; bytes: string | Uint8Array<ArrayBuffer> } = {
+        name: "notes.md",
+        mime: "text/markdown",
+        bytes: "# Findings",
+      },
+      of: TestContext = ctx,
+    ): Promise<string> {
+      const { row } = await createFileFromStream(
+        { orgId: of.orgId, spaceId: of.defaultSpaceId },
+        runId,
+        { userId: of.user.id, endUserId: null },
+        null,
+        { name: file.name, mime: file.mime, body: new Blob([file.bytes]).stream() },
+      );
+      return row.id;
+    }
+
+    async function family(overrides: RunOverrides = {}) {
+      const parent = await hostedParent();
+      const ended = { rootRunId: parent.id, status: "success" as const, ...overrides };
+      const child = await seedLivingRun({ originRunId: parent.id, ...ended });
+      const grandchild = await seedLivingRun({ originRunId: child.id, ...ended });
+      return { parent, child, grandchild };
+    }
+
+    it("is read by the runs above it, and given on to another child", async () => {
+      const { parent, child, grandchild } = await family();
+      for (const publisher of [child, grandchild]) {
+        const fileId = await publish(publisher.id);
+        expect(await readChildFile(ctx.orgId, parent.id, fileId)).toEqual({
+          text: "# Findings",
+          mimeType: "text/markdown",
+        });
+        const { runId } = await launch(parent.id, {
+          ...inline(),
+          contextFiles: [fileUri(fileId)],
+        });
+        const consumed = await db
+          .select({ fileId: fileLinks.fileId })
+          .from(fileLinks)
+          .where(eq(fileLinks.consumerRunId, runId));
+        expect(consumed).toEqual([{ fileId }]);
+      }
+    });
+
+    it("is readable text when it published it as `content` under an extension of no known type", async () => {
+      const parent = await hostedParent();
+      const child = await seedLivingRun({ originRunId: parent.id, rootRunId: parent.id });
+      const { uploader } = runFilePublisher(
+        { id: child.id, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+        new AbortController().signal,
+        null,
+      );
+      for (const [name, text, mimeType] of [
+        ["x.py", "print('\u00e9t\u00e9')\n", "text/plain"],
+        ["page.unknown", "<!doctype html><script>alert(1)</script>", "text/plain"],
+        ["schema.sql", "select 1;", "application/x-sql"],
+      ] as const) {
+        const { id } = await uploader.content(text, name);
+        const [stored] = await db.select({ mime: files.mime }).from(files).where(eq(files.id, id));
+        expect(stored).toEqual({ mime: mimeType });
+        expect(await readChildFile(ctx.orgId, parent.id, id)).toEqual({ text, mimeType });
+      }
+    });
+
+    it("is unknown to any other run, as is a file no descendant published", async () => {
+      const { parent, child, grandchild } = await family();
+      const stranger = await seedLivingRun({ status: "success" });
+      const mcpLaunched = await seedLivingRun({ originRunId: parent.id, status: "success" });
+      const received = await publish(child.id, { name: "in.txt", mime: "text/plain", bytes: "in" });
+      await db.update(files).set({ purpose: "user_upload" }).where(eq(files.id, received));
+
+      const ofChild = await publish(child.id);
+      const unknown: Array<[reader: string, fileId: string]> = [
+        [parent.id, await publish(stranger.id)],
+        [parent.id, await publish(mcpLaunched.id)],
+        [parent.id, await publish(parent.id)],
+        [parent.id, received],
+        [parent.id, "file_00000000000000000000"],
+        [grandchild.id, ofChild],
+        [stranger.id, ofChild],
+      ];
+      for (const [reader, fileId] of unknown) {
+        expect(await readChildFile(ctx.orgId, reader, fileId)).toBeNull();
+      }
+
+      const other = await createTestContext({ orgSlug: "otherorg" });
+      const theirs = { orgId: other.orgId, spaceId: other.defaultSpaceId, userId: other.user.id };
+      const theirParent = await seedLivingRun(theirs);
+      const theirChild = await seedLivingRun({
+        ...theirs,
+        originRunId: theirParent.id,
+        rootRunId: theirParent.id,
+      });
+      const theirFile = await publish(theirChild.id, undefined, other);
+      expect(await readChildFile(other.orgId, theirParent.id, theirFile)).not.toBeNull();
+      expect(await readChildFile(ctx.orgId, theirParent.id, theirFile)).toBeNull();
+      expect(await readChildFile(ctx.orgId, parent.id, theirFile)).toBeNull();
+    });
+
+    it("with no text to read, or too large, says who can open it", async () => {
+      const { parent, child } = await family();
+      const refusal = (fileId: string) =>
+        readChildFile(ctx.orgId, parent.id, fileId).then(
+          () => "",
+          (err: Error) => err.message,
+        );
+      const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+      const image = await publish(child.id, { name: "chart.png", mime: "image/png", bytes: png });
+      expect(await refusal(image)).toStartWith("'chart.png' is not text (image/png)");
+      expect(await refusal(image)).toContain("`context_files`");
+
+      const large = await publish(child.id);
+      await db
+        .update(files)
+        .set({ size: MAX_SOURCE_BYTES + 1 })
+        .where(eq(files.id, large));
+      expect(await refusal(large)).toStartWith("'notes.md' is over 16 MiB");
+      expect(await refusal(large)).toContain("`context_files`");
+    });
   });
 
   it("an oversized error is cut where the child's state is read, for its call and its notice alike", async () => {

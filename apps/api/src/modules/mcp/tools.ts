@@ -53,6 +53,7 @@ import {
   waitForStartRunCompletion,
   INLINE_MANIFEST_RULE,
   START_RUN_MAX_MS,
+  START_RUN_CHAT_RESUME,
   START_RUN_RESUME_INSTRUCTION,
   takeStartRunWait,
   type StartRunFile,
@@ -1802,12 +1803,7 @@ const RUN_LAUNCH_WARNING_PHRASE =
   "the run started, but no integration it declares gives it a workspace, so that skill's " +
   "scripts cannot run";
 
-/** What a `done:false` result asks of the chat, whose conversation the run's end resumes. */
-export const START_RUN_CHAT_RESUME =
-  "The run goes on without you: never launch it again, never poll it with `getRun`. When it ends, " +
-  "its result is given to you in a new turn of this conversation.";
-
-/** The same for any other caller, which nothing tells that the run ended. */
+/** What a `done:false` result asks of any other caller, which nothing tells that the run ended. */
 export const START_RUN_LONG_POLL_RESUME = `${START_RUN_RESUME_INSTRUCTION} \`query: { wait: true }\` holds that read until the run ends.`;
 
 /** At most one log notification per period; a line arriving within it waits, replaced by any newer one. */
@@ -2010,7 +2006,8 @@ function buildStartRunTool(ctx: McpToolContext, inline: boolean): AppstrateToolD
       " and returns " +
       "`{ id, packageId, status, done:true, result?, error?, warnings, files?" +
       (ctx.orgSpaces ? ", space" : "") +
-      " }` when the run reaches a terminal status; `error` is the run's own failure" +
+      " }` when the run reaches a terminal status; `result` is the run's `{ output }` or, when it " +
+      "gave none, `{ message }`, its last message; `error` is the run's own failure" +
       (ctx.orgSpaces ? " and `space` the space it ran in" : "") +
       ". `warnings` (`[]` when none) names declared " +
       "integrations, each with the code that state raises as an error " +
@@ -2087,7 +2084,7 @@ function buildStartRunTool(ctx: McpToolContext, inline: boolean): AppstrateToolD
             "Seconds this call waits for the run to end, launch included: " +
             (chat
               ? "as long as your turn allows when omitted, and never longer; `0` returns right " +
-                "after the launch. "
+                "after the launch. Leave it out when you need the result to go on. "
               : `${START_RUN_DEFAULT_WAIT_SECONDS} when omitted, at most ` +
                 `${START_RUN_MAX_WAIT_SECONDS} (a larger value is clamped to it); \`0\` returns ` +
                 "right after the launch. Set it only when you know your client keeps a tool call " +

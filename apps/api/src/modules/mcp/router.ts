@@ -98,13 +98,13 @@ import {
   deriveMcpSurface,
   FORWARDED_AUTH_HEADERS,
   START_RUN_DEFAULT_WAIT_SECONDS,
-  START_RUN_CHAT_RESUME,
   START_RUN_LONG_POLL_RESUME,
   WARNING_CODES_PHRASE,
   type Dispatch,
   type McpObserver,
   type McpSurface,
 } from "./tools.ts";
+import { START_RUN_CHAT_RESUME } from "@appstrate/core/start-run-client";
 import { SERVED_WITHOUT_CONNECTION_DISTINCTION } from "./agent-prompt-render.ts";
 import { buildOperationIndex, buildOrgWideOperationIndex, operationIdGranted } from "./catalog.ts";
 import { buildSkillServer } from "./skills.ts";
