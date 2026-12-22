@@ -5,7 +5,7 @@ import { eq, and, desc, count, inArray, ne, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { packages, packageVersions, packageDistTags } from "@appstrate/db/schema";
 import { logger } from "../lib/logger.ts";
-import { ApiError, conflict } from "../lib/errors.ts";
+import { ApiError, conflict, invalidRequest } from "../lib/errors.ts";
 import {
   uploadPackageZip,
   downloadVersionZip,
@@ -1025,7 +1025,7 @@ async function resolvePublishedDeps(scope: string, name: string): Promise<DepEnt
 
 /**
  * Walk the dep graph rooted at `packageId` with `directDeps`, rejecting any
- * cycle with a structured error carrying the cycle path. Wraps
+ * cycle with a 400 carrying the cycle path. Wraps
  * {@link detectCycle} for the publish path; the self-dep fast-path (a package
  * declaring itself in its own deps) is handled by `detectCycle` directly.
  */
@@ -1034,7 +1034,7 @@ async function assertNoCycle(packageId: string, directDeps: DepEntry[]): Promise
   const result = await detectCycle(packageId, directDeps, resolvePublishedDeps);
   if (result.hasCycle) {
     const path = result.cyclePath?.join(" → ") ?? packageId;
-    throw new Error(`Circular dependency detected: ${path}`);
+    throw invalidRequest(`Circular dependency detected: ${path}`, "dependencies");
   }
 }
 

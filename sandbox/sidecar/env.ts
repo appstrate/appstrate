@@ -34,7 +34,7 @@ export interface SidecarEnv {
   upstreamProxy: UpstreamProxy | null;
   /** `CONNECT_RESULT_KEY`, required with `CONNECT_LOGIN_JSON` (connect mode). */
   connectResultKey?: Buffer;
-  /** `SIDECAR_WORKSPACE_JSON`: where the gateway reaches the workspace; absent = no workspace. */
+  /** `SIDECAR_WORKSPACE_JSON`: where the run's workspace is; absent = no workspace. */
   workspace?: SidecarWorkspace;
   /** `SIDECAR_RUNNER_RESOURCES_JSON`: the run size, for the sized runner only. */
   runnerResources?: SidecarRunnerResources;

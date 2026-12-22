@@ -1054,7 +1054,7 @@ const authStatusSchema = {
       type: "array",
       items: { type: "string" },
       description:
-        "What a new connection of this auth requests when its kickoff sends no `scopes`: the auth's manifest `required_scopes` and the scopes of the integration's `default_tools`.",
+        "What a new connection of this auth requests when its kickoff sends no `scopes`: the auth's manifest `required_scopes` and the scopes of the integration's `default_tools`, those of the tools blocked here left out.",
     },
     resource: {
       type: ["string", "null"],
@@ -1103,7 +1103,7 @@ const authStatusSchema = {
 
 const toolCatalogEntrySchema = {
   type: "object",
-  required: ["name", "status", "organization_status", "origin", "modified"],
+  required: ["name", "status", "organization_status", "unblocked_status", "origin", "modified"],
   properties: {
     name: { type: "string" },
     description: { type: "string" },
@@ -1118,6 +1118,12 @@ const toolCatalogEntrySchema = {
       enum: ["available", "missing", "pending", "blocked"],
       description:
         "What the organization's decisions alone make of the tool, judged against the same listings: `status`, except for a tool only this space blocks, where it is what every space that does not block it reads. `blocked`: the organization blocks it.",
+    },
+    unblocked_status: {
+      type: "string",
+      enum: ["available", "missing", "pending"],
+      description:
+        "What the tool is with every block lifted; `status` when nothing blocks it. `pending` on a blocked tool: lifting its block only sends it to review.",
     },
     block_level: {
       type: "string",
@@ -1320,7 +1326,7 @@ const connectKickoffRelayProperties = {
     type: "array",
     items: { type: "string", pattern: SCOPE_TOKEN_RE.source },
     description:
-      "OAuth scopes to request, each one RFC 6749 §3.3 scope token (no space, quote or backslash). The auth's manifest `required_scopes` is always requested and `scopes` widens it: an empty list requests the required ones alone. Omitted, a new connection also gets the scopes of the integration's `default_tools`. A reconnect also keeps what the target connection already holds. Forward `required_scopes` from a readiness `integrations.<id>` error verbatim. Each value must belong to the auth's `scope_catalog` when one is declared (400 `scope_not_in_catalog` otherwise).",
+      "OAuth scopes to request, each one RFC 6749 §3.3 scope token (no space, quote or backslash). The auth's manifest `required_scopes` is always requested and `scopes` widens it: an empty list requests the required ones alone. Omitted, a new connection also gets the scopes of the integration's `default_tools`, except those only a tool blocked in the space needs. A reconnect also keeps what the target connection already holds. Forward `required_scopes` from a readiness `integrations.<id>` error verbatim. Each value must belong to the auth's `scope_catalog` when one is declared (400 `scope_not_in_catalog` otherwise).",
   },
   connection_id: {
     type: "string",
@@ -1380,7 +1386,7 @@ const CREDENTIALS_SCHEMA_400 =
   "Credentials the auth's `credentials.schema` refuses are `validation_failed`, with one `errors[]` entry per `credentials.<field>`: `required` for a value left empty, `invalid_credential` otherwise, the validator's own wording in its `message`.";
 /** How a declarative `connect.login` (AFPS §7.7) refuses, on both connect surfaces. */
 const CONNECT_LOGIN_400 =
-  "A login the service refused is `login_rejected` on `credentials`; on an oauth2 auth, that is a token endpoint answering `invalid_grant`. A malformed OAuth request, unsupported grant type or invalid scope is a configuration refusal (`connection_not_ready`); a transient provider failure asks for a retry. A `login_rejected` says what was refused in the extension member `login_refusal`: `grant` for an oauth2 token request, `integration` for an integration's login tool (a connect-run), whose own untranslated text, if any, is `integration_diagnostic`; it is absent when the service refused the submitted credentials. A credential value the declarative login request cannot carry where it is placed, a `null` included, is `login_input_unencodable` on `credentials.<field>`, and a submitted base URL it may not reach `login_url_refused`, with one `errors[]` entry per `credentials.<field>` the address comes from. None echoes a credential value nor the service's answer. oauth2 declaring `connect.login` and an `issuer`: a `token_endpoint` the issuer's metadata contradicts is `invalid_request`, before anything is sent.";
+  "A login the service refused is `login_rejected` on `credentials`; on an oauth2 auth, that is a token endpoint answering `invalid_grant`. A malformed OAuth request, unsupported grant type or invalid scope is a configuration refusal (`connection_not_ready`); a transient provider failure asks for a retry. A `login_rejected` says what was refused in the extension member `login_refusal`: `grant` for an oauth2 token request, `integration` for an integration's login tool (a connect-run), whose own untranslated text, if any, is `integration_diagnostic`; it is absent when the service refused the submitted credentials. A credential value the declarative login request cannot carry where it is placed, a `null` included, is `login_input_unencodable` on `credentials.<field>`, and a submitted base URL it may not reach `login_url_refused`, with one `errors[]` entry per `credentials.<field>` the address comes from. A connection that lacks a claim the auth lists in `required_identity_claims` is `identity_claims_missing`, whatever the auth's type; its `detail` names the claims, and nothing is stored. None echoes a credential value nor the service's answer. oauth2 declaring `connect.login` and an `issuer`: a `token_endpoint` the issuer's metadata contradicts is `invalid_request`, before anything is sent.";
 const CONNECT_LOGIN_502 =
   "A declarative login (`connect.login`) could not complete: the service could not be reached, or answered 429 or 5xx (`login_upstream_unavailable`). A `Retry-After` the service sent is relayed, as the header and as `retry_after`, except on an oauth2 auth, whose token request relays none. On an oauth2 auth, `login_upstream_unavailable` also covers any other 4xx (a 403 is often a firewall refusing the client), an unusable 2xx (no `access_token`, or a `token_type` absent or other than `Bearer`, compared case-insensitively), and an `issuer` whose metadata cannot be read, refused before anything is sent. On an oauth2 auth, an OAuth client its token endpoint refuses is `oauth_client_rejected`. Once an oauth2 token request may have redeemed the grant — a timeout, a 5xx, an unusable 2xx, or any refusal after a successful token request, whatever its status (400, 404, 500 or 502) — the problem carries the extension member `grant_may_be_redeemed: true` and its detail says so; it is absent when the answer was a 4xx or the request was never sent.";
 const UNUSABLE_OAUTH_CLIENT_403 =
@@ -1424,9 +1430,14 @@ export const toolAdmissionSchema = {
 /** One tool of a tool policy view: its catalog entry as the level judges it, with who decided it. */
 const toolPolicyToolSchema = {
   ...toolCatalogEntrySchema,
-  required: [...toolCatalogEntrySchema.required, "approval", "block"],
+  required: [...toolCatalogEntrySchema.required, "admitted_by_auto", "approval", "block"],
   properties: {
     ...toolCatalogEntrySchema.properties,
+    admitted_by_auto: {
+      type: "boolean",
+      description:
+        "Setting the `tool_admission` rule to `auto` would approve a listed definition of the tool at once. Judged on this view's `listed`; `false` for a tool the organization blocks.",
+    },
     approval: {
       type: ["object", "null"],
       description: "The tool's newest approval, at any definition; `null`: none.",
@@ -2621,6 +2632,7 @@ export const integrationsPaths = {
           headers: STD_RESPONSE_HEADERS,
           content: { "application/json": { schema: integrationClientsListSchema } },
         },
+        "400": { $ref: "#/components/responses/ValidationError" },
         "403": { $ref: "#/components/responses/Forbidden" },
         "404": { $ref: "#/components/responses/NotFound" },
       },

@@ -1150,6 +1150,10 @@ describe("personal spaces — offboarding", () => {
     expect(row.orphanedAt).not.toBeNull();
     expect((await listSpaces(owner)).map((space) => space.id)).toContain(personalId);
     await ageOrphan(personalId);
+    expect(await sweepOrphanedPersonalSpaces(new Date(), AbortSignal.abort())).toEqual({
+      sweptSpaces: 0,
+      failedSpaces: 0,
+    });
     expect(await sweepOrphanedPersonalSpaces()).toEqual({ sweptSpaces: 1, failedSpaces: 0 });
   });
 

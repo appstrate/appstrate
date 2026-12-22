@@ -15,18 +15,16 @@ export type OAuthClient = components["schemas"]["OAuthClientObject"];
 type CreateOAuthClientBody =
   paths["/api/oauth/clients"]["post"]["requestBody"]["content"]["application/json"];
 
-export function useOAuthClients(level?: "org" | "space") {
+export function useOAuthClients(level: "org" | "space") {
   const scope = useOrgOnlyScope();
   const spaceId = useCurrentSpaceId();
-  const isOrg = level === "org";
   return $api.useQuery(
     "get",
     "/api/oauth/clients",
     { params: { header: scope.header } },
     {
-      enabled: isOrg ? scope.enabled : scope.enabled && !!spaceId,
+      enabled: scope.enabled && (level === "org" || !!spaceId),
       select: (e) => {
-        if (!level) return e.data;
         const byLevel = e.data.filter((c) => c.level === level);
         // Space-level clients are org-wide on the wire: keep the current space's only.
         return level === "space" ? byLevel.filter((c) => c.referencedSpaceId === spaceId) : byLevel;
@@ -38,24 +36,22 @@ export function useOAuthClients(level?: "org" | "space") {
 /** Scope vocabulary from `GET /api/oauth/scopes`, so the frontend never hardcodes scope strings. */
 export function useOAuthScopes() {
   const scope = useOrgOnlyScope();
-  const spaceId = useCurrentSpaceId();
   return $api.useQuery(
     "get",
     "/api/oauth/scopes",
     { params: { header: scope.header } },
     {
-      enabled: scope.enabled && !!spaceId,
+      enabled: scope.enabled,
       staleTime: Infinity, // scope list is static within a deploy
       select: (e) => e.data,
     },
   );
 }
 
-export function useCreateOAuthClient(level?: "org" | "space") {
+export function useCreateOAuthClient(level: "org" | "space") {
   const invalidate = useInvalidatePaths("/api/oauth/clients");
   const spaceId = useCurrentSpaceId();
   const orgId = useCurrentOrgId();
-  const isOrg = level === "org";
   return useMutation({
     meta: { errorHandledByCaller: true },
     mutationFn: async (data: {
@@ -70,9 +66,10 @@ export function useCreateOAuthClient(level?: "org" | "space") {
       signupRole?: AssignableOrgRole;
       signupSpaceAssignments?: components["schemas"]["SpaceAssignment"][];
     }) => {
-      const body: CreateOAuthClientBody = isOrg
-        ? { level: "org", referencedOrgId: orgId!, ...data }
-        : { level: "space", referencedSpaceId: spaceId!, ...data };
+      const body: CreateOAuthClientBody =
+        level === "org"
+          ? { level: "org", referencedOrgId: orgId!, ...data }
+          : { level: "space", referencedSpaceId: spaceId!, ...data };
       const { data: created } = await client.POST("/api/oauth/clients", { body });
       if (!created) throw new Error("empty response");
       return created;

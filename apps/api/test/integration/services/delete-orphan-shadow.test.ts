@@ -27,7 +27,7 @@ import { seedPackage, seedRun } from "../../helpers/seed.ts";
 import {
   insertShadowPackage,
   deleteOrphanShadowPackage,
-} from "../../../src/services/inline-run.ts";
+} from "../../../src/services/inline-shadow-package.ts";
 import type { AgentManifest } from "../../../src/types/index.ts";
 
 const manifest = {

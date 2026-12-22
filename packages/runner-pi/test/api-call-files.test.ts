@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Unit tests for the agent-side `api_call` response shaper:
- *   - `responseMode.toFile` writes the body to a workspace path and returns
- *     a `{ kind:"file", path, size, status, sha256 }` descriptor (inline
- *     body and `resource_link` body both).
+ * Unit tests for the workspace side of an `api_call` result:
+ *   - `saveApiCallResponse` writes the upstream bytes to a workspace path and returns
+ *     a `{ kind:"file", path, size, status }` descriptor.
  *   - `withApiCallStatusLine` leads the content with the upstream status, so the LLM sees it.
  *   - `readUpstreamMeta` re-applies the header allowlist to what the wire carries.
  */
@@ -22,28 +21,27 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { UPSTREAM_META_KEY } from "@appstrate/mcp-transport";
-import type { CallToolResult } from "@appstrate/mcp-transport";
+import type { CallToolResult, UpstreamMeta } from "@appstrate/mcp-transport";
 import {
   apiCallSurface,
   readUpstreamMeta,
-  shapeApiCallResponse,
+  saveApiCallResponse,
   withApiCallStatusLine,
 } from "../src/api-call-files.ts";
 import { localWorkspacePort } from "../src/workspace-port.ts";
 
-/** The shaper over a structural result: the fixtures below carry only the fields it reads. */
-const shape = (result: unknown, opts: Parameters<typeof shapeApiCallResponse>[1]) =>
-  shapeApiCallResponse(result as CallToolResult, opts);
 const ws = () => mkdtempSync(join(tmpdir(), "apicall-resp-"));
-const noop = () => {};
-const baseOpts = (workspace: string, toFile?: string) => ({
-  workspace: localWorkspacePort(workspace),
-  ...(toFile ? { toFile } : {}),
-  toolCallId: "tc",
-  runId: "run",
-  emit: noop,
-  readResource: async (uri: string) => ({ contents: [{ uri, text: "" }] }),
-});
+const save = (
+  body: string | Uint8Array,
+  workspace: string,
+  toFile: string,
+  upstream: Partial<UpstreamMeta> = {},
+) =>
+  saveApiCallResponse(
+    typeof body === "string" ? new TextEncoder().encode(body) : body,
+    { status: 200, headers: {}, ...upstream },
+    { workspace: localWorkspacePort(workspace), toFile },
+  );
 
 type Block = { type: string; text?: string; uri?: string };
 const withStatus = (content: Block[], status: number) => ({
@@ -51,88 +49,35 @@ const withStatus = (content: Block[], status: number) => ({
   _meta: { [UPSTREAM_META_KEY]: { status, headers: {} } },
 });
 
-describe("shapeApiCallResponse — responseMode.toFile", () => {
-  it("writes an inline text body to the path and returns a file descriptor", async () => {
+describe("saveApiCallResponse", () => {
+  it("writes the bytes as they are and describes the file twice: structured, and as JSON text", async () => {
     const workspace = ws();
-    const result = withStatus([{ type: "text", text: '{"a":1}' }], 200);
-    const out = await shape(result, baseOpts(workspace, "out.json"));
-    const descriptor = JSON.parse((out.content[0] as { text: string }).text);
-    expect(descriptor.kind).toBe("file");
-    expect(descriptor.path).toBe("out.json");
-    expect(descriptor.size).toBe(7);
-    expect(descriptor.status).toBe(200);
-    expect(descriptor.sha256).toBeUndefined();
-    expect(readFileSync(join(workspace, "out.json"), "utf8")).toBe('{"a":1}');
-  });
-
-  it("emits the descriptor as structuredContent alongside the JSON text fallback", async () => {
-    const workspace = ws();
-    const result = withStatus([{ type: "text", text: '{"a":1}' }], 200);
-    const out = await shape(result, baseOpts(workspace, "out.json"));
-    // Same payload twice per the MCP spec recommendation: machine-readable
-    // structuredContent (matches the tool's outputSchema) + text fallback.
+    // Not UTF-8: decoding it would lose bytes.
+    const bytes = Uint8Array.from({ length: 256 }, (_, i) => i);
+    const out = await save(bytes, workspace, "out.bin");
     expect(out.structuredContent).toEqual({
       kind: "file",
-      path: "out.json",
-      size: 7,
+      path: "out.bin",
+      size: 256,
       status: 200,
     });
     expect(JSON.parse((out.content[0] as { text: string }).text)).toEqual(out.structuredContent);
+    expect(new Uint8Array(readFileSync(join(workspace, "out.bin")))).toEqual(bytes);
   });
 
-  it("resolves a resource_link body via readResource before writing", async () => {
-    const workspace = ws();
-    const result = withStatus([{ type: "resource_link", uri: "appstrate://blob/1" }], 200);
-    const opts = {
-      ...baseOpts(workspace, "t.json"),
-      readResource: async (uri: string) => ({ contents: [{ uri, text: "BIGTRANSCRIPT" }] }),
-    };
-    await shape(result, opts);
-    expect(readFileSync(join(workspace, "t.json"), "utf8")).toBe("BIGTRANSCRIPT");
-  });
-
-  // No byte sequence of a text: 0xff and 0x80 do not survive a UTF-8 round trip.
-  const binary = Uint8Array.from([0x25, 0x50, 0x44, 0x46, 0x00, 0xff, 0x80, 0x0a]);
-  const blob = binary.toBase64();
-  for (const [what, block] of [
-    [
-      "an embedded resource",
-      { type: "resource", resource: { uri: "api-call://x/response", blob } },
-    ],
-    ["an image", { type: "image", data: blob, mimeType: "image/png" }],
-    ["a linked blob", { type: "resource_link", uri: "appstrate://blob/1" }],
-  ] as const) {
-    it(`writes a binary body carried by ${what} byte for byte`, async () => {
-      const workspace = ws();
-      const out = await shape(withStatus([block as Block], 200), {
-        ...baseOpts(workspace, "out.bin"),
-        readResource: async (uri: string) => ({ contents: [{ uri, blob }] }),
-      });
-      expect(out.structuredContent).toMatchObject({ size: binary.byteLength, status: 200 });
-      expect(new Uint8Array(readFileSync(join(workspace, "out.bin")))).toEqual(binary);
+  it("carries an error status, and says when the body was cut", async () => {
+    const out = await save("not fou", ws(), "e.txt", { status: 404, truncated: true });
+    expect(out.structuredContent).toEqual({
+      kind: "file",
+      path: "e.txt",
+      size: 7,
+      status: 404,
+      truncated: true,
     });
-  }
-
-  it("refuses a block that holds no bytes, and writes no file", async () => {
-    const workspace = ws();
-    const block = { type: "resource", resource: { uri: "api-call://x/response" } };
-    const result = withStatus([block], 200);
-    await expect(shape(result, baseOpts(workspace, "out.bin"))).rejects.toThrow("holds no bytes");
-    expect(existsSync(join(workspace, "out.bin"))).toBe(false);
-  });
-
-  it("carries the upstream status (incl. errors) into the descriptor + preserves isError", async () => {
-    const workspace = ws();
-    const result = { ...withStatus([{ type: "text", text: "not found" }], 404), isError: true };
-    const out = await shape(result, baseOpts(workspace, "e.json"));
-    const descriptor = JSON.parse((out.content[0] as { text: string }).text);
-    expect(descriptor.status).toBe(404);
-    expect(descriptor.code).toBeUndefined();
-    expect(out.isError).toBe(true);
   });
 });
 
-describe("shapeApiCallResponse — toFile under a symlinked workspace root", () => {
+describe("saveApiCallResponse — under a symlinked workspace root", () => {
   // macOS process-mode runs: TMPDIR `/var/…` is a symlink to `/private/var/…`.
   const linkedWorkspace = () => {
     const base = ws();
@@ -143,8 +88,7 @@ describe("shapeApiCallResponse — toFile under a symlinked workspace root", () 
 
   it("writes a plain relative path", async () => {
     const { base, workspace } = linkedWorkspace();
-    const result = withStatus([{ type: "text", text: "<kml/>" }], 200);
-    const out = await shape(result, baseOpts(workspace, "garmin/last.kml"));
+    const out = await save("<kml/>", workspace, "garmin/last.kml");
     expect(out.isError).toBeUndefined();
     expect(readFileSync(join(base, "real", "garmin", "last.kml"), "utf8")).toBe("<kml/>");
   });
@@ -161,8 +105,7 @@ describe("shapeApiCallResponse — toFile under a symlinked workspace root", () 
     const { workspace, base } = linkedWorkspace();
     const dir = (outside = mkdtempSync("/tmp/apicall-outside-"));
     symlinkSync(dir, join(base, "real", "out"));
-    const result = withStatus([{ type: "text", text: "x" }], 200);
-    await expect(shape(result, baseOpts(workspace, "out/f.txt"))).rejects.toThrow(
+    await expect(save("x", workspace, "out/f.txt")).rejects.toThrow(
       /target directory is outside the workspace/,
     );
     expect(() => readFileSync(join(dir, "f.txt"))).toThrow();
@@ -172,8 +115,7 @@ describe("shapeApiCallResponse — toFile under a symlinked workspace root", () 
     const { workspace, base } = linkedWorkspace();
     const dir = (outside = mkdtempSync("/tmp/apicall-outside-"));
     symlinkSync(dir, join(base, "real", "out"));
-    const result = withStatus([{ type: "text", text: "x" }], 200);
-    await expect(shape(result, baseOpts(workspace, "out/sub/deeper/f.txt"))).rejects.toThrow(
+    await expect(save("x", workspace, "out/sub/deeper/f.txt")).rejects.toThrow(
       /target directory is outside the workspace/,
     );
     expect(existsSync(join(dir, "sub"))).toBe(false);
@@ -182,8 +124,7 @@ describe("shapeApiCallResponse — toFile under a symlinked workspace root", () 
   it("refuses an absolute path in the other allowed root and creates nothing", async () => {
     const { workspace } = linkedWorkspace();
     const dir = (outside = join("/tmp", `apicall-abs-${crypto.randomUUID()}`));
-    const result = withStatus([{ type: "text", text: "x" }], 200);
-    await expect(shape(result, baseOpts(workspace, join(dir, "y.txt")))).rejects.toThrow(
+    await expect(save("x", workspace, join(dir, "y.txt"))).rejects.toThrow(
       /target directory is outside the workspace/,
     );
     expect(existsSync(dir)).toBe(false);
@@ -191,8 +132,7 @@ describe("shapeApiCallResponse — toFile under a symlinked workspace root", () 
 
   it("creates a deep new path under the linked root", async () => {
     const { base, workspace } = linkedWorkspace();
-    const result = withStatus([{ type: "text", text: "deep" }], 200);
-    const out = await shape(result, baseOpts(workspace, "a/b/c/f.txt"));
+    const out = await save("deep", workspace, "a/b/c/f.txt");
     expect(out.isError).toBeUndefined();
     expect(readFileSync(join(base, "real", "a", "b", "c", "f.txt"), "utf8")).toBe("deep");
   });
@@ -229,6 +169,12 @@ describe("withApiCallStatusLine", () => {
     expect(texts([], 403, { required_scopes: ["a", "b]=x,c"] })).toEqual([
       '[api_call status=403 required_scopes="a b]=x,c"]',
     ]);
+  });
+
+  it("says a body was cut, whatever its media type", () => {
+    const [head, ...rest] = texts(body("partial"), 200, { truncated: true });
+    expect(head).toBe("[api_call status=200]\n[response truncated by the proxy's size limit]");
+    expect(rest).toEqual(["partial"]);
   });
 
   it("gives the `Location` of a 3xx only", () => {

@@ -1691,9 +1691,9 @@ export function hiddenToolNames(
     ...(integration.hidden_tools ?? []),
     ...getConnectToolNames(integration),
   ]);
-  // An upload dispatches every chunk through its sibling `api_call`, so hiding the call hides it.
+  // Hiding an `api_call` hides its `api_upload`.
   for (const config of apiCallConfigs) {
-    if (config.uploadToolName && hidden.has(config.toolName)) hidden.add(config.uploadToolName);
+    for (const name of apiCallGrant(config, "*", hidden).lost) hidden.add(name);
   }
   return hidden;
 }
@@ -1869,24 +1869,44 @@ export function resolveEffectiveToolSelection(
   return readDefaultTools(manifest);
 }
 
+/** What a tool selection gets of one `api_call`/`api_upload` pair ({@link apiCallGrant}). */
+interface ApiCallGrant {
+  call: boolean;
+  upload: boolean;
+  /** Selected names not served, and the `api_upload` a served `api_call` goes without. */
+  lost: string[];
+}
+
 /**
- * The api_call capabilities a tool selection grants: every one under the `"*"` wildcard, else
- * each whose `api_call` or `api_upload` companion the selection names — the pair is granted
- * together, since an upload dispatches every chunk through its sibling api_call. `undefined`
- * grants none. Pass the EFFECTIVE selection ({@link resolveEffectiveToolSelection}).
+ * The one rule on an `api_call`/`api_upload` pair, for the EFFECTIVE `selection`
+ * ({@link resolveEffectiveToolSelection}) and the `withheld` names (blocked, hidden). An upload
+ * dispatches every chunk through its call, so picking an upload that is not withheld grants the
+ * call too, and withholding the call withholds both. `"*"` picks both, `undefined` neither.
  */
+export function apiCallGrant(
+  { toolName, uploadToolName }: Pick<ApiCallConfig, "toolName" | "uploadToolName">,
+  selection: readonly string[] | "*" | undefined,
+  withheld: ReadonlySet<string>,
+): ApiCallGrant {
+  const picks = (name: string) =>
+    isToolsWildcard(selection) || (selection?.includes(name) ?? false);
+  const uploadPicked = uploadToolName !== undefined && picks(uploadToolName);
+  const uploadAllowed = uploadToolName !== undefined && !withheld.has(uploadToolName);
+  const call = !withheld.has(toolName) && (picks(toolName) || (uploadPicked && uploadAllowed));
+  const upload = call && uploadAllowed;
+  const lost: string[] = [];
+  if (picks(toolName) && !call) lost.push(toolName);
+  if (uploadToolName !== undefined && !upload && (uploadPicked || call)) lost.push(uploadToolName);
+  return { call, upload, lost };
+}
+
+/** The `api_call` capabilities a tool selection grants, nothing withheld ({@link apiCallGrant}). */
 export function selectedApiCallConfigs(
   manifest: IntegrationManifest,
   selection: readonly string[] | "*" | undefined,
 ): ApiCallConfig[] {
-  const configs = getApiCallConfigs(manifest);
-  if (isToolsWildcard(selection)) return configs;
-  const picked = new Set(selection ?? []);
-  return configs.filter(
-    (cfg) =>
-      picked.has(cfg.toolName) ||
-      (cfg.uploadToolName !== undefined && picked.has(cfg.uploadToolName)),
-  );
+  const nothing = new Set<string>();
+  return getApiCallConfigs(manifest).filter((cfg) => apiCallGrant(cfg, selection, nothing).call);
 }
 
 /**
@@ -1940,12 +1960,15 @@ export function connectableAuthKeysForAgent(
  * out of `tools_policy[tool].required_scopes[authKey]`, per-auth by
  * construction. An auth declaring no catalog declares no closed set, so nothing
  * is filtered and the IdP arbitrates at consent time.
+ *
+ * A tool of `blockedTools` requires nothing; a scope of `agentScopes` is required all the same.
  */
 export function requiredScopesForAgent(input: {
   manifest: IntegrationManifest;
   authKey: string;
   agentTools: readonly string[] | "*" | undefined;
   agentScopes: readonly string[] | undefined;
+  blockedTools: readonly string[];
 }): string[] {
   const viaExplicit = partitionScopesByAuthCatalog(
     input.manifest.auths?.[input.authKey],
@@ -1961,10 +1984,19 @@ export function authRequiredScopes(manifest: IntegrationManifest, authKey: strin
 
 /**
  * The scopes a connection of `authKey` requests when its caller names none: the auth's
- * `required_scopes` and those the integration's `default_tools` require.
+ * `required_scopes` and those the integration's `default_tools` require, `blockedTools` aside.
  */
-export function defaultConnectionScopes(manifest: IntegrationManifest, authKey: string): string[] {
-  const viaDefaultTools = scopesContributedByTools({ manifest, authKey, agentTools: undefined });
+export function defaultConnectionScopes(
+  manifest: IntegrationManifest,
+  authKey: string,
+  blockedTools: readonly string[],
+): string[] {
+  const viaDefaultTools = scopesContributedByTools({
+    manifest,
+    authKey,
+    agentTools: undefined,
+    blockedTools,
+  });
   return [...new Set([...authRequiredScopes(manifest, authKey), ...viaDefaultTools])];
 }
 
@@ -2006,20 +2038,30 @@ export function partitionScopesByAuthCatalog(
  * tool the manifest does not enumerate declares none); an `api_upload` counts as its
  * `api_call`, which every chunk dispatches through. No selection (`undefined`) is the
  * integration's `default_tools` ({@link resolveEffectiveToolSelection}).
+ *
+ * A tool of `blockedTools` (the blocks holding where the act happens) or a hidden one contributes
+ * nothing: no run can call it. Which `api_call` still counts is {@link apiCallGrant}'s.
  */
 export function scopesContributedByTools(input: {
   manifest: IntegrationManifest;
   authKey: string;
   agentTools: readonly string[] | "*" | undefined;
+  blockedTools: readonly string[];
 }): string[] {
   const { manifest, authKey } = input;
   const agentTools = resolveEffectiveToolSelection(input.agentTools, manifest);
   const table = manifest.tools_policy;
   if (!table || agentTools === undefined) return [];
-  const hidden = hiddenToolNames(manifest);
-  const names = isToolsWildcard(agentTools)
-    ? Object.keys(table).filter((name) => !hidden.has(name))
-    : [...agentTools, ...selectedApiCallConfigs(manifest, agentTools).map((cfg) => cfg.toolName)];
+  const withheld = new Set([...input.blockedTools, ...hiddenToolNames(manifest)]);
+  const lost = new Set(withheld);
+  const calls: string[] = [];
+  for (const cfg of getApiCallConfigs(manifest)) {
+    const grant = apiCallGrant(cfg, agentTools, withheld);
+    if (grant.call) calls.push(cfg.toolName);
+    for (const name of grant.lost) lost.add(name);
+  }
+  const selected = isToolsWildcard(agentTools) ? Object.keys(table) : agentTools;
+  const names = [...selected, ...calls].filter((name) => !lost.has(name));
   return [...new Set(names.flatMap((name) => table[name]?.required_scopes?.[authKey] ?? []))];
 }
 
@@ -2116,6 +2158,7 @@ export function missingScopesForConnection(input: {
   granted: readonly string[];
   agentTools: readonly string[] | "*" | undefined;
   agentScopes: readonly string[] | undefined;
+  blockedTools: readonly string[];
 }): string[] {
   if (input.manifest.auths?.[input.authKey]?.type !== "oauth2") return [];
   const required = requiredScopesForAgent(input);
@@ -2440,6 +2483,8 @@ export interface ConnectionCandidate {
   missingScopes: string[];
   /** Scopes it grants beyond the agent's selection; empty on a row missing some, or unjudged. */
   extraScopes: string[];
+  /** The integration refuses broader connections and this row is one: a run binding it fails. */
+  refusedBroader: boolean;
 }
 
 /** One unresolved integration plus structured detail. */

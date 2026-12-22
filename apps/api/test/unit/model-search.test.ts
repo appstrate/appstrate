@@ -75,6 +75,7 @@ describe("searchOpenRouterModels", () => {
         context_length: 1_000_000,
         top_provider: { max_completion_tokens: 64_000 },
         architecture: { input_modalities: ["text", "image", "file"] },
+        supported_parameters: ["max_tokens", "reasoning", "tools"],
         pricing: {
           prompt: "0.000003",
           completion: "0.000015",
@@ -91,20 +92,21 @@ describe("searchOpenRouterModels", () => {
     expect(model!.contextWindow).toBe(1_000_000);
     expect(model!.maxTokens).toBe(64_000);
     expect(model!.input).toEqual(["text", "image"]);
-    expect(model!.reasoning).toBe(false);
+    expect(model!.reasoning).toBe(true);
     expect(model!.cost!.input).toBeCloseTo(3);
     expect(model!.cost!.output).toBeCloseTo(15);
     expect(model!.cost!.cacheRead).toBeCloseTo(0.3);
     expect(Object.keys(model!.cost!).sort()).toEqual(["cacheRead", "input", "output"]);
   });
 
-  it("maps absent or ill-typed limits to null and text-only input", async () => {
+  it("answers null for every capability the entry does not publish", async () => {
     stubCatalog([
       {
         id: "vendor/bare",
         context_length: "128000",
         top_provider: { max_completion_tokens: null },
         architecture: { input_modalities: ["text"] },
+        supported_parameters: ["max_tokens"],
         pricing: { prompt: "0", completion: "0" },
       },
       { id: "vendor/no-architecture", pricing: {} },
@@ -116,10 +118,12 @@ describe("searchOpenRouterModels", () => {
     expect(bare!.contextWindow).toBeNull();
     expect(bare!.maxTokens).toBeNull();
     expect(bare!.input).toEqual(["text"]);
+    expect(bare!.reasoning).toBeNull();
     // A free model is a real price of 0, not an unpriced one.
     expect(bare!.cost).toEqual({ input: 0, output: 0 });
 
-    expect(noArch!.input).toEqual(["text"]);
+    expect(noArch!.input).toBeNull();
+    expect(noArch!.reasoning).toBeNull();
     expect(noArch!.contextWindow).toBeNull();
     expect(noArch!.maxTokens).toBeNull();
     expect(noArch!.cost).toBeNull();

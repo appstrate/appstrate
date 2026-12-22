@@ -23,6 +23,7 @@ import {
   secondsLeft,
   specApiAccess,
   specTools,
+  type HostedRunTreeScope,
 } from "../run-tree.ts";
 import { readChildFile, readChildResultText } from "../run-tree-tools.ts";
 import { watchRunTree, type RunTreeWatch } from "../run-tree-watch.ts";
@@ -219,8 +220,9 @@ interface InProcessRunInput {
    * the flip wrote nothing (the run was finalised meanwhile): the loop does not start.
    */
   start: () => Promise<boolean>;
-  /** Handed to its children (`HostedRunTreeScope`). */
+  /** Handed to its children (`HostedRunTreeScope`), as is `launchChild`. */
   payerUserId: string | null;
+  launchChild: HostedRunTreeScope["launchChild"];
   /** Grace added to `plan.timeout` before the safety net aborts the loop. */
   timeoutBootGraceMs?: number;
   /** A child run's (`childDeadline`): its loop ends by then, its time in the queue included. */
@@ -588,6 +590,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       configuration: asRecord(rootManifest(plan).integrations_configuration),
       seat,
       children,
+      launchChild: input.launchChild,
       ...(sharedWithChildren ? { sandbox: sharedWithChildren } : {}),
     });
     const workspace: WorkspacePort | null =
@@ -615,7 +618,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
               : {}),
             finishResult: largeResultFinisher(
               budget,
-              workspace ? { workspace: { port: workspace, root: placementRoot, runId } } : {},
+              workspace ? { workspace: { port: workspace, root: placementRoot } } : {},
             ),
             // A sandbox lost mid-run fails the run with its own error; anything else, as an
             // integration that did not start.

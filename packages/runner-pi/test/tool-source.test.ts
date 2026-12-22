@@ -96,8 +96,6 @@ function host(sources: ToolSource[], opts: Partial<ToolSourceHostOptions> = {}) 
   const verdicts: string[] = [];
   const { pi, tools, handlers, callThroughHandlers } = fakePi();
   const { factories, required } = toolSourceFactories(sources, {
-    loopId: "run_1",
-    emit: () => {},
     verdict: async (_source, definition): Promise<ToolDefinitionVerdict> => {
       verdicts.push(definition.fingerprint);
       return "approved";
@@ -522,14 +520,13 @@ describe("a host with no run", () => {
     ]);
   });
 
-  it("emits nothing without an emitter, and hands Pi the fields its finish adds", async () => {
+  it("hands Pi the fields its finish adds", async () => {
     const { source, ready } = fakeSource([def("docs__search")]);
     ready.resolve([def("docs__search")]);
     const { pi, tools } = fakePi();
     const { factories } = toolSourceFactories<PiToolResult & { actedSpaceIds: string[] }>(
       [source],
       {
-        loopId: "turn_1",
         verdict: async () => "approved",
         finishResult: async () => ({
           content: [{ type: "text", text: "ok" }],

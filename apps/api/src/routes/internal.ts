@@ -196,7 +196,6 @@ function assertConnectGrantCoversIntegration(packageId: string, caller: ConnectC
 const EMPTY_CREDENTIALS_WIRE = {
   auths: [] as const,
   deliveryPlans: {},
-  expiresAtEpochMs: {},
 };
 
 /** The `auth_method` of a call a platform run's sidecar journals: its run token. */

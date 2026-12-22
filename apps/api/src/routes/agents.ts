@@ -4,8 +4,8 @@ import { spaceListCaller } from "./integrations.ts";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { AppEnv, LoadedPackage } from "../types/index.ts";
-import { listResponse } from "@appstrate/core/list-query";
-import { closedSet, parseStrictQuery } from "../lib/list-query.ts";
+import { listResponse, parseStrictQuery } from "@appstrate/core/list-query";
+import { closedSet } from "../lib/list-query.ts";
 import { listAgentIndex } from "../services/package-index.ts";
 import {
   listPinnedSlots,

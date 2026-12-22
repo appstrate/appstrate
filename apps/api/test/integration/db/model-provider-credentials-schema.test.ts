@@ -5,6 +5,8 @@
  *   - insert/select round-trip preserves every column
  *   - both blob shapes (api_key + oauth) are accepted (the column is opaque text)
  *   - org_id FK cascades on org delete — credentials don't outlive their org
+ *   - owner_user_id FK cascades on user delete — a personal credential goes with
+ *     its owner, the usage rows it paid for keep its id
  *   - the org_id index makes per-org listing trivially scannable
  *
  * Only the table schema; service-level encryption/decryption is covered in
@@ -13,11 +15,11 @@
 
 import { describe, it, expect, beforeEach } from "bun:test";
 import { db } from "@appstrate/db/client";
-import { modelProviderCredentials, organizations } from "@appstrate/db/schema";
+import { llmUsage, modelProviderCredentials, organizations, user } from "@appstrate/db/schema";
 import { eq } from "drizzle-orm";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext } from "../../helpers/auth.ts";
-import { seedModelConfigFor } from "../../helpers/seed.ts";
+import { seedBareUser, seedModelConfigFor, seedOrgModelProviderKey } from "../../helpers/seed.ts";
 
 describe("model_provider_credentials table schema", () => {
   beforeEach(async () => {
@@ -96,6 +98,34 @@ describe("model_provider_credentials table schema", () => {
       .from(modelProviderCredentials)
       .where(eq(modelProviderCredentials.orgId, ctx.orgId));
     expect(after).toHaveLength(0);
+  });
+
+  it("cascades on owner delete, keeping the organization's credentials and the usage already recorded", async () => {
+    const ctx = await createTestContext({ orgSlug: "mpc-owner" });
+    const ownerUserId = await seedBareUser();
+    const organization = await seedOrgModelProviderKey({ orgId: ctx.orgId });
+    const personal = await seedOrgModelProviderKey({ orgId: ctx.orgId, ownerUserId });
+    await db.insert(llmUsage).values({
+      orgId: ctx.orgId,
+      source: "proxy",
+      requestId: crypto.randomUUID(),
+      credentialId: personal.id,
+      credentialSource: "user",
+      payerUserId: ownerUserId,
+    });
+
+    await db.delete(user).where(eq(user.id, ownerUserId));
+
+    const credentials = await db
+      .select({ id: modelProviderCredentials.id })
+      .from(modelProviderCredentials)
+      .where(eq(modelProviderCredentials.orgId, ctx.orgId));
+    expect(credentials).toEqual([{ id: organization.id }]);
+    const usage = await db
+      .select({ credentialId: llmUsage.credentialId, payerUserId: llmUsage.payerUserId })
+      .from(llmUsage)
+      .where(eq(llmUsage.orgId, ctx.orgId));
+    expect(usage).toEqual([{ credentialId: personal.id, payerUserId: ownerUserId }]);
   });
 
   it("supports multiple credentials of the same providerId in one org (e.g. prod + staging keys)", async () => {

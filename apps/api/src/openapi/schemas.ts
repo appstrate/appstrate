@@ -502,6 +502,7 @@ export const schemas = {
             "scopes_granted",
             "missing_scopes",
             "extra_scopes",
+            "refused_broader",
           ],
           properties: {
             id: { type: "string" },
@@ -539,7 +540,12 @@ export const schemas = {
               type: "array",
               items: { type: "string" },
               description:
-                "Catalog scopes the connection grants beyond the agent's selection, as readiness `candidates[].extra_scopes`; empty when none, when it also misses some, or when breadth is unjudged. Where the integration has `refuse_broader_connections`, a run naming a candidate with a non-empty list fails with `excess_scopes`, and `message` says so. Always empty on the credential proxy, which never refuses one.",
+                "Catalog scopes the connection grants beyond the agent's selection, as readiness `candidates[].extra_scopes`; empty when none, when it also misses some, or when breadth is unjudged. Always empty on the credential proxy.",
+            },
+            refused_broader: {
+              type: "boolean",
+              description:
+                "True when the integration refuses the connection for its `extra_scopes` (`refuse_broader_connections`): a run naming it fails with `excess_scopes`. Always false on the credential proxy, which never refuses one.",
             },
           },
         },
@@ -2855,18 +2861,17 @@ export const schemas = {
   IntegrationCredentialsResponse: {
     type: "object",
     description:
-      "Live credentials + per-auth HTTP delivery plans + per-auth expiries for an active integration. Returned by both `GET /internal/integration-credentials/{scope}/{name}` and `POST .../refresh` (identical shape). Feeds the sidecar's MITM `MitmCredentialSource.current()` + `.deliveryPlans()`. All wire keys are snake_case per AFPS (see `docs/CASING_CONVENTIONS.md` — internal sidecar↔platform endpoints share the Zone 1 default).",
-    required: ["auths", "delivery_plans", "expires_at_epoch_ms"],
+      "Live per-auth HTTP delivery plans, and the upstreams each auth covers, for an active integration. Never the connection's stored fields: a delivery plan holds the one value its header carries. Returned by both `GET /internal/integration-credentials/{scope}/{name}` and `POST .../refresh` (identical shape). Feeds the sidecar's MITM `MitmCredentialSource.current()` + `.deliveryPlans()`. All wire keys are snake_case per AFPS (see `docs/CASING_CONVENTIONS.md` — internal sidecar↔platform endpoints share the Zone 1 default).",
+    required: ["auths", "delivery_plans"],
     properties: {
       auths: {
         type: "array",
         items: {
           type: "object",
-          required: ["auth_key", "auth_type", "fields", "authorized_uris"],
+          required: ["auth_key", "auth_type", "authorized_uris"],
           properties: {
             auth_key: { type: "string" },
             auth_type: { type: "string" },
-            fields: { type: "object", additionalProperties: { type: "string" } },
             authorized_uris: { type: "array", items: { type: "string" } },
           },
         },
@@ -2883,10 +2888,6 @@ export const schemas = {
             allow_server_override: { type: "boolean" },
           },
         },
-      },
-      expires_at_epoch_ms: {
-        type: "object",
-        additionalProperties: { type: ["integer", "null"] },
       },
       rejection_streak: {
         type: "integer",
@@ -3010,6 +3011,7 @@ export const schemas = {
             "missing_scopes",
             "scope_fit",
             "extra_scopes",
+            "refused_broader",
             "is_own",
             "allowed_actions",
           ],
@@ -3044,7 +3046,12 @@ export const schemas = {
               type: "array",
               items: { type: "string" },
               description:
-                "On `scope_fit: broader`, the catalog scopes the connection grants beyond the agent's selection and the auth's manifest `required_scopes`, identity scopes aside; empty otherwise. An integration with `refuse_broader_connections` refuses a run bound to it (`excess_scopes`).",
+                "On `scope_fit: broader`, the catalog scopes the connection grants beyond the agent's selection and the auth's manifest `required_scopes`, identity scopes aside; empty otherwise.",
+            },
+            refused_broader: {
+              type: "boolean",
+              description:
+                "True when the integration refuses the connection for its `extra_scopes` (`refuse_broader_connections`): a run bound to it, a schedule's included, is refused (`excess_scopes`).",
             },
             is_own: { type: "boolean" },
             allowed_actions: connectionActionsSchema,

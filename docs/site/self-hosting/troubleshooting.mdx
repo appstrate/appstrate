@@ -39,9 +39,11 @@ Other cross-field checks that stop the boot:
 
 ## A variable in `.env` has no effect
 
-Two common causes:
+Common causes:
 
-- **Compose does not forward it.** The container only receives the variables named under `appstrate.environment` in the Compose file. Add a bare `- NAME` line. Even the current files do not list every variable (`FILE_MAX_BYTES` is one that they do not), and a file from before 1.0.0-beta.65 lacks more. See [Compose forwards only what it lists](/self-hosting/docker-compose#compose-forwards-only-what-it-lists).
+- **The container was not recreated.** `docker compose restart` keeps the values it started with. Run `docker compose up -d`.
+- **The Compose file sets it.** `environment:` wins over `.env` for the few values the file computes or forces, such as `DATABASE_URL`, `PORT` and `NODE_ENV`. See [What the platform container receives](/self-hosting/docker-compose#what-the-platform-container-receives).
+- **The Compose file comes from an earlier release.** If its `appstrate` service has no `env_file`, only the variables named under `appstrate.environment` reach the container. Replace it with the current file.
 - **The name is wrong.** Appstrate does not recognise renamed variables, and an unknown key is stripped. The boot logs one warning naming a set key whose prefix the platform reads, so look for it in the first log lines ([Unread keys](/self-hosting/environment-variables#unread-keys)). A key with another prefix is not reported. Compare the spelling with [Environment Variables](/self-hosting/environment-variables) and the operator notes of the release.
 
 ## Database connection refused
@@ -101,7 +103,7 @@ Requests that belong to an organization need an `X-Org-Id` header, and space-sco
 ## Sign-in and first-owner problems
 
 - **Sign-up is closed (`signup_disabled`).** The instance runs in closed mode. Ask for an invitation, or see [AUTH_MODES.md](https://github.com/appstrate/appstrate/blob/main/examples/self-hosting/AUTH_MODES.md).
-- **`/claim` answers 410.** The bootstrap token is only redeemable while the instance has no organization. If you set `AUTH_BOOTSTRAP_TOKEN` and it does nothing, check that your Compose file forwards the variable to the container (the files shipped before 1.0.0-beta.65 do not).
+- **`/claim` answers 410.** The bootstrap token is only redeemable while the instance has no organization. If you set `AUTH_BOOTSTRAP_TOKEN` and it does nothing, see [A variable in `.env` has no effect](#a-variable-in-env-has-no-effect).
 - **The owner address cannot register.** An address named in `AUTH_BOOTSTRAP_OWNER_EMAIL` or `AUTH_PLATFORM_ADMIN_EMAILS` is not created by the plain sign-up form. Claim it at `/claim` while the instance has no organization (with `AUTH_BOOTSTRAP_OWNER_EMAIL` set, the claim accepts that address only), or use a magic link (SMTP required) or a Google or GitHub sign-in whose provider asserts the address as verified. The server log states the reason.
 - **A magic link or a Google or GitHub sign-in fails right after an upgrade.** Better Auth 1.7.7, shipped in 1.0.0-beta.65, changed how these in-flight values are stored. A link mailed before the restart is refused and a social sign-in started before it must be started again. Ask for a new link. See [Upgrading](/self-hosting/upgrading#2-read-the-operator-notes-of-every-release-you-skip).
 - **Redeem rate-limited.** `/api/auth/bootstrap/redeem` allows 5 attempts per minute per IP. Behind a proxy, set `TRUST_PROXY`.

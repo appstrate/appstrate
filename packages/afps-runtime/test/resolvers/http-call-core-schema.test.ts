@@ -18,6 +18,7 @@ import {
   apiCallRequestSchema,
   apiCallTargetJsonSchema,
   makeApiCallTool,
+  workspaceApiCallRequestSchema,
   ABSOLUTE_MAX_RESPONSE_SIZE,
 } from "../../src/resolvers/http-call-core.ts";
 import { ResolverError } from "../../src/errors.ts";
@@ -198,6 +199,12 @@ describe("apiCallRequestSchema — valid inputs", () => {
     if (!result.success) return;
     expect(result.data.responseMode?.toFile).toBe("downloads/out.bin");
     expect(result.data.responseMode?.maxInlineBytes).toBe(524288);
+  });
+
+  it("refuses an empty toFile", () => {
+    const args = { target: "https://api.example.com/x", responseMode: { toFile: "" } };
+    expect(apiCallRequestSchema.safeParse(args).success).toBe(false);
+    expect(workspaceApiCallRequestSchema.safeParse(args).success).toBe(false);
   });
 
   it("parses all HTTP methods", () => {

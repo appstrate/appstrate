@@ -14,7 +14,11 @@
  */
 
 import { toggleValue } from "../../lib/toggle-value";
-import { hasOAuthAuth, isToolWithoutPermission } from "../../lib/integration-tool-policy";
+import {
+  blockedToolNames,
+  hasOAuthAuth,
+  isToolWithoutPermission,
+} from "../../lib/integration-tool-policy";
 import { type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronRight } from "lucide-react";
@@ -195,14 +199,20 @@ function IntegrationToolPanel({ packageId, spaceId, entry, onChange }: Integrati
 
   // Inferred OAuth scopes, each with the tools that require it ("required by: …"): what
   // `scopesContributedByTools` infers from the effective selection, asked one tool at a time. Under
-  // the wildcard every `tools_policy` entry counts.
+  // the wildcard every `tools_policy` entry counts. A tool blocked in the space requires nothing.
   const inferredScopes = new Map<string, string[]>();
+  const blockedTools = blockedToolNames(fullCatalog);
   const scopeTools = wildcardSelected
     ? Object.keys(detail.manifest.tools_policy ?? {})
     : arrayTools;
   for (const toolName of scopeTools) {
     const scopes = authEntries.flatMap(([authKey]) =>
-      scopesContributedByTools({ manifest: detail.manifest, authKey, agentTools: [toolName] }),
+      scopesContributedByTools({
+        manifest: detail.manifest,
+        authKey,
+        agentTools: [toolName],
+        blockedTools,
+      }),
     );
     for (const scope of scopes) {
       const existing = inferredScopes.get(scope) ?? [];

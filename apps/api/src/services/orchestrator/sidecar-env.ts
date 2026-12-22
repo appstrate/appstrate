@@ -6,9 +6,9 @@
  *
  * Two layers:
  *   - {@link buildBaseSidecarEnv} — the common per-run block (PORT,
- *     RUN_TOKEN, PLATFORM_API_URL, WORKSPACE_HANDLE_JSON, then the
- *     spec-driven assignments). Topology-owned differences are explicit
- *     params: the starting env, the port, and whether `RUN_ID` is stamped.
+ *     RUN_TOKEN, PLATFORM_API_URL, then the spec-driven assignments).
+ *     Topology-owned differences are explicit params: the starting env, the
+ *     port, and whether `RUN_ID` is stamped.
  *   - {@link applySpecToSidecarEnv} — ONLY the env vars derived from the
  *     `SidecarLaunchSpec` whose semantics are identical across topologies.
  *
@@ -24,7 +24,6 @@ import {
   SIDECAR_WORKSPACE_ENV,
   type SidecarLaunchSpec,
 } from "@appstrate/core/sidecar-types";
-import type { WorkspaceHandle } from "@appstrate/core/platform-types";
 
 interface BaseSidecarEnvParams {
   spec: SidecarLaunchSpec;
@@ -36,13 +35,6 @@ interface BaseSidecarEnvParams {
   /** Sidecar listen port, as the env string (`"8080"` in-container and in-guest). */
   port: string;
   platformApiUrl: string;
-  /**
-   * Handed to the sidecar as WORKSPACE_HANDLE_JSON so its integration
-   * runtime adapter can mount/wire the same shared surface into runner
-   * workloads that opt in via the integration `_meta["dev.appstrate/workspace"]`.
-   * Absent for a sandbox without a workspace: the variable is not set.
-   */
-  workspace?: WorkspaceHandle;
   /**
    * When set, emitted as RUN_ID so the sidecar can stamp
    * `appstrate.run=<runId>` on integration runner containers it spawns
@@ -63,9 +55,6 @@ export function buildBaseSidecarEnv(params: BaseSidecarEnvParams): Record<string
     RUN_TOKEN: params.spec.runToken,
     ...(params.runId !== undefined ? { RUN_ID: params.runId } : {}),
     PLATFORM_API_URL: params.platformApiUrl,
-    ...(params.workspace !== undefined
-      ? { WORKSPACE_HANDLE_JSON: JSON.stringify(params.workspace) }
-      : {}),
   };
   // Forward the operator's internal-egress allowlist to the sidecar under the
   // same name, so a host the platform-side checks just exempted (internal model
@@ -114,7 +103,7 @@ export function applySpecToSidecarEnv(
   if (spec.connectResultKey) {
     target.CONNECT_RESULT_KEY = spec.connectResultKey;
   }
-  // Where the sidecar's workspace gateway reaches the run's workspace.
+  // Where the run's workspace is, for the sidecar's gateway and the runners that opted in.
   if (spec.workspace) {
     target[SIDECAR_WORKSPACE_ENV] = JSON.stringify(spec.workspace);
   }

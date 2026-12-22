@@ -29,6 +29,7 @@ const CANDIDATE = {
   scopes_granted: [],
   missing_scopes: [],
   extra_scopes: [],
+  refused_broader: false,
 };
 
 const GMAIL = "@acme/gmail";

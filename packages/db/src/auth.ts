@@ -62,19 +62,19 @@ async function hasPendingInvitationByEmail(email: string): Promise<boolean> {
 /**
  * Post-bootstrap side-effect hook. Fires once `createBootstrapOrg`
  * has actually inserted the org row — never on the idempotent no-op path.
- * apps/api wires this at boot to (a) emit `onOrgCreate` so the billing module's
- * free-tier gate and other module listeners observe the bootstrap org, and (b) provision
- * the default space + hello-world agent so the post-signup onboarding
- * path lands on a usable space, mirroring `POST /api/orgs`.
+ * apps/api wires at boot what follows any organization's creation
+ * (`services/org-created.ts`: `onOrgCreate`, the hello-world agent). It logs its own failures and
+ * never throws.
  *
  * Lives as an injection slot rather than a direct call because the
- * platform service layer (spaces, default-agent, module event bus)
+ * platform service layer (default-agent, module event bus)
  * lives in `apps/api`, which `packages/db` cannot import without inverting
  * the dependency graph.
  */
 export interface PostBootstrapOrgInfo {
   orgId: string;
   slug: string;
+  defaultSpaceId: string;
   userId: string;
   userEmail: string;
 }
@@ -116,27 +116,13 @@ async function maybeBootstrapOrgForOwner(
       orgId: result.orgId,
       slug: result.slug,
     });
-    const postBootstrap = postBootstrapOrgHook.get();
-    if (postBootstrap) {
-      // Side effects (event emit, default space, default agent) run in
-      // apps/api. Failures here are logged but never break signup — the
-      // org itself is already committed.
-      try {
-        await postBootstrap({
-          orgId: result.orgId,
-          slug: result.slug,
-          userId,
-          userEmail: email,
-        });
-      } catch (err) {
-        logger.error("auth: post-bootstrap hook failed", {
-          userId,
-          email,
-          orgId: result.orgId,
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
-    }
+    await postBootstrapOrgHook.get()?.({
+      orgId: result.orgId,
+      slug: result.slug,
+      defaultSpaceId: result.defaultSpaceId,
+      userId,
+      userEmail: email,
+    });
   } catch (err) {
     logger.error("auth: bootstrap org creation failed", {
       userId,

@@ -47,7 +47,7 @@ import type { LoadedPackage } from "../types/index.ts";
 import { resolveAgentRunManifest } from "./agent-version-resolver.ts";
 import { integrationsResolvedForRun } from "./integration-connection-resolver.ts";
 import { getPackage } from "./package-catalog.ts";
-import { seedPinnedIntegrationManifests } from "./run-pipeline.ts";
+import { seedPinnedIntegrationManifests } from "./run-integration-versions.ts";
 import { disableSchedules } from "./schedules-naming-connection.ts";
 import { parseManifestIntegrations } from "@appstrate/core/dependencies";
 import { fetchIntegrationManifest } from "./integration-service.ts";

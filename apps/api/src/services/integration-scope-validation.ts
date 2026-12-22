@@ -239,7 +239,7 @@ function approvableSelection(
  * this intersects the effective selection with the resolved catalog instead of
  * measuring its length. `default_tools: ["foo"]` where `foo` is listed in
  * `hidden_tools`, or absent from the local server's `tools`, is a non-empty
- * selection that registers nothing — the boot gate's exact failure condition.
+ * selection that gives a run nothing to call.
  *
  * `catalog` MUST be the same `resolveIntegrationToolCatalog` result the subset
  * check below uses (it already subtracts `hidden_tools` and adds the synthetic

@@ -16,7 +16,6 @@ import {
 import { piToolResultOrThrow, type PiToolContent, type PiToolResult } from "./pi-tool-result.ts";
 import { unsafeSchema, type ExtensionFactory } from "./pi-sdk.ts";
 import { spillResourcesToWorkspace } from "./resource-spill.ts";
-import type { RuntimeEventEmitter } from "./runtime-event.ts";
 import { registerIntegrationTool, type ToolPresenter } from "./tool-integration.ts";
 
 /**
@@ -138,22 +137,17 @@ export interface McpToolForwardOptions {
   tool: AppstrateTool;
   /** The name called on the server. Default: `tool.name`. */
   upstreamName?: string;
-  runId: string;
   /** Workspace root resources spill under. */
   workspace: string;
-  emit: RuntimeEventEmitter;
   /** Adapts a call's arguments and result. Default: forwarded verbatim. */
   plan?: (args: Record<string, unknown>, signal?: AbortSignal) => Promise<McpToolCallPlan>;
   /** How a call is shown in the transcript. */
   present?: ToolPresenter;
 }
 
-/**
- * A Pi tool forwarding each call to an MCP client, between `integration_tool.called` and
- * `integration_tool.completed` events.
- */
+/** A Pi tool forwarding each call to an MCP client. */
 export function mcpToolForwardFactory(opts: McpToolForwardOptions): ExtensionFactory {
-  const { mcp, tool, runId, emit } = opts;
+  const { mcp, tool } = opts;
   return (pi) => {
     registerIntegrationTool(
       pi,
@@ -164,41 +158,21 @@ export function mcpToolForwardFactory(opts: McpToolForwardOptions): ExtensionFac
         description: tool.description ?? `Integration tool: ${tool.name}`,
         parameters: unsafeSchema<Record<string, unknown>>(tool.inputSchema),
         async execute(toolCallId, params, signal) {
-          const startedAt = Date.now();
-          const event = { runId, tool: tool.name, toolCallId };
-          emit({ type: "integration_tool.called", ...event, timestamp: startedAt });
-          const completed = (isError: boolean) =>
-            emit({
-              type: "integration_tool.completed",
-              ...event,
-              durationMs: Date.now() - startedAt,
-              isError,
-              timestamp: Date.now(),
-            });
           const args = (params as Record<string, unknown>) ?? {};
-          const outcome = await (async () => {
-            const call = opts.plan ? await opts.plan(args, signal) : { args };
-            if ("error" in call) return call;
-            // Requesting progress makes the client's per-call timeout an idle one, restarted by each
-            // notification: a long call that reports progress is kept alive within Pi's `signal`.
-            const result = await mcp.callTool(
-              { name: opts.upstreamName ?? tool.name, arguments: call.args },
-              { ...(signal ? { signal } : {}), onProgress: () => {}, toolCallId },
-            );
-            return { call, result: mirrorStructuredContent(assistantVisibleMcpResult(result)) };
-          })().catch((err: unknown) => {
-            completed(true);
-            throw err;
-          });
-          if ("error" in outcome) {
-            completed(true);
+          const call: McpToolCallPlan = opts.plan ? await opts.plan(args, signal) : { args };
+          if ("error" in call) {
             return callToolResultToPi({
-              content: [{ type: "text", text: outcome.error }],
+              content: [{ type: "text", text: call.error }],
               isError: true,
             });
           }
-          const { call, result } = outcome;
-          completed(result.isError === true);
+          // Requesting progress makes the client's per-call timeout an idle one, restarted by each
+          // notification: a long call that reports progress is kept alive within Pi's `signal`.
+          const raw = await mcp.callTool(
+            { name: opts.upstreamName ?? tool.name, arguments: call.args },
+            { ...(signal ? { signal } : {}), onProgress: () => {}, toolCallId },
+          );
+          const result = mirrorStructuredContent(assistantVisibleMcpResult(raw));
           if (call.finish) return call.finish(result, toolCallId, signal);
           // Resources become workspace files before the adapter flattens them: embedded `resource`
           // blocks, and `resource_link` blocks read through `resources/read`.
@@ -206,8 +180,6 @@ export function mcpToolForwardFactory(opts: McpToolForwardOptions): ExtensionFac
             workspace: opts.workspace,
             ...(signal && { signal }),
             toolCallId,
-            emit,
-            runId,
             readResource: (uri) => mcp.readResource({ uri }, { ...(signal && { signal }) }),
           });
           return callToolResultToPi(spilled);

@@ -388,7 +388,7 @@ own group), and the script prints per organization and store what it rewrites.
 
 If that boot's system-package sync fails for the sandbox, the window stays open. The sync is not
 all-or-nothing: each package's upsert catches its own failure (`Failed to sync canonical system
-package`, `services/system-packages.ts`), and `bootServing` only logs a failure of the whole pass
+package`, `services/system-packages-sync.ts`), and `bootServing` only logs a failure of the whole pass
 (`Could not sync system packages`), so the platform serves with every other system package. Every
 agent saved meanwhile without the sandbox then counts as pending, and the next boot refuses. The
 operator fixes the sync's cause from that log line, and runs the script again before restarting,

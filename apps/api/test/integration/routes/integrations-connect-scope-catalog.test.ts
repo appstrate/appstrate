@@ -18,9 +18,11 @@
 
 import { describe, it, expect, beforeEach } from "bun:test";
 import { getTestApp } from "../../helpers/app.ts";
-import { truncateAll } from "../../helpers/db.ts";
+import { integrationToolBlocks } from "@appstrate/db/schema";
+import { db, truncateAll } from "../../helpers/db.ts";
+import { insertToolBlocks, orgPolicyTarget, policyTarget } from "../../helpers/tool-policy.ts";
 import { createTestContext, authHeaders, type TestContext } from "../../helpers/auth.ts";
-import { seedPackage } from "../../helpers/seed.ts";
+import { seedPackage, seedSpace } from "../../helpers/seed.ts";
 import type { IntegrationManifest } from "@appstrate/core/integration";
 import { readConnectToken } from "../../../src/services/connect/connect-session.ts";
 
@@ -238,6 +240,34 @@ describe("connect/oauth2 — scopes of a new connection", () => {
     // An empty list is a statement: the required scopes alone.
     expect(await asked({ scopes: [] })).toEqual(["openid"]);
     expect(await asked({ scopes: ["gmail.send"] })).toEqual(["openid", "gmail.send"]);
+  });
+
+  it("leaves out the scopes of a default tool blocked in the space or by the organization", async () => {
+    const detail = async () => {
+      const res = await app.request(`/api/integrations/${INTEGRATION}`, {
+        headers: authHeaders(ctx),
+      });
+      const { auths } = (await res.json()) as { auths: { auth_key: string; scopes: string[] }[] };
+      return auths.find((auth) => auth.auth_key === "catalogued")!.scopes;
+    };
+    for (const target of [policyTarget(ctx, INTEGRATION), orgPolicyTarget(ctx, INTEGRATION)]) {
+      await insertToolBlocks(target, ["read_mail"]);
+      expect(await asked({})).toEqual(["openid"]);
+      expect(await detail()).toEqual(["openid"]);
+      // A scope the caller names is requested all the same.
+      expect(await asked({ scopes: ["gmail.readonly"] })).toEqual(["openid", "gmail.readonly"]);
+      await db.delete(integrationToolBlocks);
+    }
+    expect(await asked({})).toEqual(["openid", "gmail.readonly"]);
+    expect(await detail()).toEqual(["openid", "gmail.readonly"]);
+  });
+
+  it("counts no block of another space", async () => {
+    const other = await seedSpace({ orgId: ctx.orgId, name: "Other" });
+    await insertToolBlocks(policyTarget({ ...ctx, defaultSpaceId: other.id }, INTEGRATION), [
+      "read_mail",
+    ]);
+    expect(await asked({})).toEqual(["openid", "gmail.readonly"]);
   });
 
   it("keeps an empty list in the hosted link's claims, apart from an absent one", async () => {

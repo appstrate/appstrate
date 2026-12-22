@@ -75,17 +75,12 @@ import {
   ApiError,
   notFound,
   conflict,
-  invalidRequest,
   forbidden,
   type ResolutionFieldError,
 } from "../lib/errors.ts";
 import { mapWithConcurrency } from "@appstrate/core/map-with-concurrency";
 import { proxyProblem } from "../lib/proxy-status.ts";
-import {
-  evaluateJsonPath,
-  JsonPathSyntaxError,
-  parseJsonPath,
-} from "@appstrate/afps-shared/jsonpath";
+import { evaluateJsonPath, JsonPathSyntaxError } from "@appstrate/afps-shared/jsonpath";
 import type { OrgScope, SpaceScope } from "../lib/scope.ts";
 import { actorFromIds, actorInsert, actorFilter, actorOwns } from "../lib/actor.ts";
 import {
@@ -164,6 +159,7 @@ import { codeUnitOrder } from "../lib/code-unit-order.ts";
 import {
   actorIdentityOf,
   candidateOf,
+  UNJUDGED_CANDIDATE,
   proxyRequirement,
   resolveConnections,
   toLaunchOverrides,
@@ -504,7 +500,7 @@ export async function selectConnection(
   let named = namedConnectionId?.toLowerCase() ?? null;
   const identity = actorIdentityOf(context.actor);
   const candidatesOf = (set: readonly SelectableRow[]) =>
-    set.map((r) => candidateOf(identity, r, [], []));
+    set.map((r) => candidateOf(identity, r, UNJUDGED_CANDIDATE));
   const { run, reach } = context;
   const param = connectionParam(context.naming);
   let rows: SelectableRow[];
@@ -969,6 +965,10 @@ export async function assertIntegrationActive(packageId: string, spaceId: string
  * `identityLabel`: the `account_id` claim, else `email`/`account_email`, the readable identity a
  * new connection is named after. `accountId`: that identity, else the opaque `sub` (it keys the
  * account but names nothing), else `"default"`.
+ *
+ * Throws 400 `identity_claims_missing`, naming them all, when a `required_identity_claims` (AFPS
+ * §7.4: the names the source uses) is empty or absent both in the source and in the mapped claims:
+ * a caller has no identity to store without having passed this check.
  */
 export function extractIdentity(
   manifest: IntegrationManifest,
@@ -985,6 +985,18 @@ export function extractIdentity(
   for (const [outKey, path] of Object.entries(mapping)) {
     const value = evaluateIdentityPath(source, path, authKey, outKey);
     if (value !== undefined) claims[outKey] = value;
+  }
+  const isBlank = (value: unknown) => value === undefined || value === null || value === "";
+  const missing = (auth.required_identity_claims ?? []).filter(
+    (claim) => isBlank(source[claim]) && isBlank(claims[claim]),
+  );
+  if (missing.length > 0) {
+    throw new ApiError({
+      status: 400,
+      code: "identity_claims_missing",
+      title: "Identity Claims Missing",
+      detail: `This connection does not provide the identity information the integration requires: ${missing.map((claim) => `'${claim}'`).join(", ")}.`,
+    });
   }
   const identityLabel =
     (typeof claims.account_id === "string" && claims.account_id) ||
@@ -1014,56 +1026,6 @@ function evaluateIdentityPath(
       cause: err,
     });
   }
-}
-
-/**
- * AFPS §7.4: every `required_identity_claims` (OIDC claim names) must be non-empty in the bag keyed
- * by AFPS keys — through any AFPS key whose path names it, else the bag's own key of that name
- * (login `identity_outputs` merge verbatim). One error lists them all.
- */
-export function assertRequiredIdentityClaims(
-  manifest: IntegrationManifest,
-  authKey: string,
-  identityClaims: Record<string, unknown>,
-): void {
-  const auth = lookupAuth(manifest, authKey) as AfpsManifestAuth;
-  const required = auth.required_identity_claims;
-  if (!Array.isArray(required) || required.length === 0) return;
-
-  const mapping = auth.identity_claims ?? {};
-  // OIDC claim name → the AFPS keys whose single-member path (`"$.sub"`) names it.
-  const oidcToAfpsKeys = new Map<string, string[]>();
-  for (const [afpsKey, path] of Object.entries(mapping)) {
-    const segments = parseJsonPath(path);
-    const claim = segments[0];
-    if (segments.length !== 1 || typeof claim !== "string") continue;
-    const list = oidcToAfpsKeys.get(claim);
-    if (list) list.push(afpsKey);
-    else oidcToAfpsKeys.set(claim, [afpsKey]);
-  }
-
-  const isPresent = (value: unknown): boolean =>
-    value !== undefined && value !== null && value !== "";
-
-  const missing: string[] = [];
-  for (const oidcClaim of required) {
-    const afpsKeys = oidcToAfpsKeys.get(oidcClaim);
-    if (afpsKeys && afpsKeys.length > 0) {
-      if (afpsKeys.some((k) => isPresent(identityClaims[k]))) continue;
-      missing.push(oidcClaim);
-      continue;
-    }
-    // Unmapped: a direct hit on the bag (source-keyed claims of the login engine, or no mapping).
-    if (isPresent(identityClaims[oidcClaim])) continue;
-    missing.push(oidcClaim);
-  }
-
-  if (missing.length === 0) return;
-  const list = missing.map((n) => `'${n}'`).join(", ");
-  const plural = missing.length === 1 ? "claim" : "claims";
-  throw invalidRequest(
-    `Integration auth requires identity ${plural} ${list} but the IdP did not return ${missing.length === 1 ? "it" : "them"}.`,
-  );
 }
 
 // ─────────────────────────────────────────────
@@ -3389,7 +3351,11 @@ export async function getIntegrationAuthStatuses(
   );
   const allConnections = await listIntegrationConnections(scope, packageId, caller, orgRole);
   const levels = await readPackageSettingLayers(scope, packageId);
-  const { catalog: toolCatalog, snapshots } = await loadEffectiveToolCatalog({
+  const {
+    catalog: toolCatalog,
+    policy,
+    snapshots,
+  } = await loadEffectiveToolCatalog({
     orgId: scope.orgId,
     spaceId: scope.spaceId,
     packageId,
@@ -3405,7 +3371,7 @@ export async function getIntegrationAuthStatuses(
       auth_key: key,
       type: auth.type,
       required: integrationRequired || appstrateAuthRequired(auth),
-      scopes: defaultConnectionScopes(manifest, key),
+      scopes: defaultConnectionScopes(manifest, key, policy.blocks),
       resource,
       connections: keyConnections,
       // Usable connections, shared ones included (`listIntegrationConnections`): under

@@ -10,14 +10,14 @@
  */
 
 import { isValidSkillName, SKILL_NAME_MAX_LENGTH } from "@appstrate/afps-shared/companion-files";
-import {
-  CONNECTION_RESOLUTION_WARNING_CODES,
-  RUN_LAUNCH_WARNING_CODES,
-  type RunLaunchWarningCode,
-} from "@appstrate/core/integration";
 import { parseScopedName, toSlug } from "@appstrate/core/naming";
 import { isFileField, type JSONSchemaObject, type SchemaWrapper } from "@appstrate/core/form";
 import { partitionInputFields, type AgentInputSettings } from "@appstrate/core/input-resolution";
+import {
+  RUN_LAUNCH_WARNING_PHRASE,
+  SERVED_WITHOUT_CONNECTION_DISTINCTION,
+  WARNING_CODES_PHRASE,
+} from "../../lib/launch-warnings-text.ts";
 
 /** Every launch prompt's name starts with it: it says "this launches a metered run". */
 const AGENT_PROMPT_PREFIX = "run-";
@@ -110,25 +110,6 @@ const fileStep = (space: string | undefined): string =>
 
 const code = (warningCode: string): string => `\`${warningCode}\``;
 
-/** How a launch `warnings` item reads: one code is an integration used, the others absent. */
-export const SERVED_WITHOUT_CONNECTION_DISTINCTION =
-  "`integration_served_without_connection` alone means the run used the integration without " +
-  "an account (its tools that need one may have failed); every other code means the run " +
-  "started without it";
-
-const RUN_LAUNCH_WARNING_MEANINGS: Record<RunLaunchWarningCode, string> = {
-  skill_scripts_need_sandbox:
-    "no integration it declares gives it a workspace, so the scripts of the skill `field` names " +
-    "cannot run",
-  skills_fill_context:
-    "the skills loaded in its system prompt take more than a quarter of its model's context window",
-};
-
-/** The launch warnings about the run itself rather than an integration, each with its meaning. */
-export const RUN_LAUNCH_WARNING_PHRASE = RUN_LAUNCH_WARNING_CODES.map(
-  (c) => `${code(c)}, ${RUN_LAUNCH_WARNING_MEANINGS[c]}`,
-).join("; ");
-
 /**
  * The launch instructions for one agent in one space. `request` is the user's
  * free-text request, from which the model builds `input`; absent, the request
@@ -182,7 +163,7 @@ export function renderAgentPrompt(view: AgentLaunchView, request?: string): stri
         "finished run.",
       "- `connect_url`, `must_choose_connection`, `insufficient_scopes` or `excess_scopes`: " +
         "follow the Appstrate server's instructions.",
-      `- \`warnings\` items (${CONNECTION_RESOLUTION_WARNING_CODES.map(code).join(", ")}): ` +
+      `- \`warnings\` items (${WARNING_CODES_PHRASE}): ` +
         `${SERVED_WITHOUT_CONNECTION_DISTINCTION}. Say so with the result; do not retry. They ` +
         `carry no link: connect a ${code("not_connected")} or ${code("auth_key_mismatch")} one ` +
         "only if the user asks, with `initiateIntegrationConnect` through `invoke_operation`, " +

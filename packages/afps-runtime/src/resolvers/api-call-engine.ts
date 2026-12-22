@@ -44,6 +44,9 @@ export const HOP_BY_HOP_HEADERS: ReadonlySet<string> = new Set([
   "upgrade",
 ]);
 
+/** Upstream response headers no caller is shown: a cookie can be the credential. The jar keeps them. */
+export const RESPONSE_COOKIE_HEADERS: ReadonlySet<string> = new Set(["set-cookie", "set-cookie2"]);
+
 /** Caller headers minus Host, Content-Length, hop-by-hop and `Connection`-named ones (a credential
  * excepted). The one caller-header rule. Throws {@link InvalidHeaderValueError} on a value that is
  * no HTTP field value, before `Headers` can quote it in its own TypeError. */

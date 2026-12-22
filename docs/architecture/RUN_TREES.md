@@ -43,6 +43,10 @@ run, so a child of a run launched with one is judged on its actor's role alone.
 `startChildRun` (`services/run-tree-tools.ts`) shapes the call with `shapeStartRun`
 (`@appstrate/core/start-run-client`), the half of `launchStartRun` that sends nothing: argument
 checks, the inline manifest's envelope and the result's shape are the MCP server's `start_run`'s.
+The launch's `warnings` are part of that shape (`withLaunchWarnings`): on the launched child, on the
+end the call returns, and on the end the parent is told, for which the watch keeps them since the
+child's row does not. Both tools describe them in the same words (`lib/launch-warnings-text.ts`).
+A launch that failed after creating its child returned no warnings: that child's end has none.
 With `childRun`, the materialized manifest gets no default `output` schema, so a child may answer in
 text, and no `@appstrate/platform`: what the child holds is decided once, below.
 `workspace` and `wait` are the native tool's own: its `wait` is a boolean, the MCP server's a number
@@ -61,9 +65,10 @@ published, needs no `files:read`, and a file of another space is accepted only w
 received it.
 
 The parent's hosted scope (deadline, payer, skills, tools and `api_call` limit per integration, its
-seat at the run gate, the watch of its children and the sandbox it offers them) is held in memory by the process hosting its
-loop (`holdRunTreeScope`, registered in `run-launcher/in-process.ts`); a run this process does not
-host cannot launch (`409 run_tree_parent_not_hosted`).
+seat at the run gate, the watch of its children, `launchChildRun`, which `run-pipeline.ts` hands
+down for `start_run` to call, and the sandbox it offers them) is held in memory by the process
+hosting its loop (`holdRunTreeScope`, registered in `run-launcher/in-process.ts`); a run this
+process does not host cannot launch (`409 run_tree_parent_not_hosted`).
 
 ## Scope of an inline child
 

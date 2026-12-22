@@ -491,7 +491,7 @@ export interface paths {
         };
         /**
          * List API keys
-         * @description List active (non-revoked) API keys for the current space (scoped by X-Space-Id).
+         * @description List the active API keys, neither revoked nor expired, of the current space (scoped by X-Space-Id).
          */
         get: operations["listApiKeys"];
         put?: never;
@@ -1375,7 +1375,7 @@ export interface paths {
         head?: never;
         /**
          * Update an end-user
-         * @description Update end-user name, email, externalId, or metadata. An absent field is left unchanged; `null` clears `name`, `email` or `externalId`. `metadata` is merged key by key into the stored value.
+         * @description Update end-user name, email, externalId, or metadata. An absent field is left unchanged; `null` clears `name`, `email` or `externalId`. `metadata` is merged key by key into the stored value (RFC 7396): `null` removes a key.
          */
         patch: operations["updateEndUser"];
         trace?: never;
@@ -1409,7 +1409,7 @@ export interface paths {
         };
         /**
          * Get file metadata
-         * @description Fetch a file's metadata, including the derived `downloadable` flag and — for a previewable file — a freshly minted `preview_url`. The file resolves in its own space, which may differ from `X-Space-Id`, when the request reaches it: a session or an organization-audience token every space where it holds a role, an API key or a space-audience token its own space, a credential bound to a set of spaces (a chat turn's) the one space the request entered, plus its own conversation's uploads (the credential matrix is in `docs/architecture/SPACES.md`). Anything else is indistinguishable from a missing file (404). Reading it needs `files:read` in the file's space. On top of it access is inherited from the file's container. A credential whose scopes omit `files:read` is refused (403).
+         * @description Fetch a file's metadata, including what the caller may do with it (`capabilities`) and — for a previewable file — a freshly minted `preview_url`. The file resolves in its own space, which may differ from `X-Space-Id`, when the request reaches it: a session or an organization-audience token every space where it holds a role, an API key or a space-audience token its own space, a credential bound to a set of spaces (a chat turn's) the one space the request entered, plus its own conversation's uploads (the credential matrix is in `docs/architecture/SPACES.md`). Anything else is indistinguishable from a missing file (404). Reading it needs `files:read` in the file's space. On top of it access is inherited from the file's container. A credential whose scopes omit `files:read` is refused (403).
          */
         get: operations["getFile"];
         put?: never;
@@ -1433,7 +1433,7 @@ export interface paths {
         };
         /**
          * Download file content
-         * @description Download the file bytes with `Content-Disposition: attachment`. The file resolves in its own space, which may differ from `X-Space-Id`, when the request reaches it: a session or an organization-audience token every space where it holds a role, an API key or a space-audience token its own space, a credential bound to a set of spaces (a chat turn's) the one space the request entered, plus its own conversation's uploads (the credential matrix is in `docs/architecture/SPACES.md`). Anything else is indistinguishable from a missing file (404). Reading it needs `files:read` in the file's space. A credential whose scopes omit `files:read` is refused (403). When object storage supports it (S3 with a public endpoint), responds `307` with a short-lived presigned `Location`; otherwise proxy-streams the bytes (`200`). Also gated by the per-file `downloadable` flag — a user upload is served only to its creator (403 otherwise).
+         * @description Download the file bytes with `Content-Disposition: attachment`. The file resolves in its own space, which may differ from `X-Space-Id`, when the request reaches it: a session or an organization-audience token every space where it holds a role, an API key or a space-audience token its own space, a credential bound to a set of spaces (a chat turn's) the one space the request entered, plus its own conversation's uploads (the credential matrix is in `docs/architecture/SPACES.md`). Anything else is indistinguishable from a missing file (404). Reading it needs `files:read` in the file's space. A credential whose scopes omit `files:read` is refused (403). When object storage supports it (S3 with a public endpoint), responds `307` with a short-lived presigned `Location`; otherwise proxy-streams the bytes (`200`). Also gated by the file's `capabilities.download` — a user upload is served only to its creator (403 otherwise).
          */
         get: operations["getFileContent"];
         put?: never;
@@ -2993,7 +2993,7 @@ export interface paths {
         };
         /**
          * Search OpenRouter models
-         * @description Search available models on OpenRouter. Results include model capabilities (context window, max tokens, input modalities). Rate limited to 10 requests per minute.
+         * @description Search available models on OpenRouter. Results include the capabilities OpenRouter publishes (context window, max tokens, input modalities, reasoning); one it does not publish is `null`. Rate limited to 10 requests per minute.
          */
         get: operations["searchOpenRouterModels"];
         put?: never;
@@ -6487,8 +6487,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Fetch live credentials + HTTP delivery plans for an active integration
-         * @description Sidecar-only. Auth via Bearer run token. Backs the MITM `MitmCredentialSource.current()` + `.deliveryPlans()` calls for ONE of the connections this run bound to the integration (named by the required `connection_id`) — returns per-auth resolved credentials + `HttpDeliveryPlan` derived from the integration's `manifest.auths.{key}.delivery.http` declaration. OAuth2 tokens are proactively refreshed when within `OAUTH_REFRESH_LEAD_MS` of expiry. Verifies that the run's agent declares this integration in `dependencies.integrations`, that the integration is ACTIVE in the run's space, AND that the run's kickoff snapshot bound this connection. On the RUN path a `200` always carries a usable credential surface — the only EMPTY payload this endpoint serves is the connect-run one described below. Every state where a credential was expected but could not be produced fails instead — `400` when the selector is missing or names a connection outside the run's bound set, `404` when the named connection is no longer reachable by the actor (deleted/unshared since kickoff), `409` when the pinned manifest version no longer declares the connection's auth, `410` when the credential is dead. The sidecar reads an empty payload as *no `delivery.http` auths, skip the MITM listener*, so answering `200` for a broken state boots the run with zero credentials and every upstream call leaves uncredentialed. One caller is authorised differently: an ephemeral CONNECT run (`run_at: "link"` orchestrated `connect.tool` login) has no run row and no agent to walk, so it is authorised against the launcher-published grant naming the single integration it is connecting, and always receives the EMPTY payload — it exists to MINT the credential, its login secret arrives out of band, and the session it captures is installed in-process.
+         * Fetch the live HTTP delivery plans of an active integration
+         * @description Sidecar-only. Auth via Bearer run token. Backs the MITM `MitmCredentialSource.current()` + `.deliveryPlans()` calls for ONE of the connections this run bound to the integration (named by the required `connection_id`) — returns, per auth, the upstreams it covers and the `HttpDeliveryPlan` derived from the integration's `manifest.auths.{key}.delivery.http` declaration. OAuth2 tokens are proactively refreshed when within `OAUTH_REFRESH_LEAD_MS` of expiry. Verifies that the run's agent declares this integration in `dependencies.integrations`, that the integration is ACTIVE in the run's space, AND that the run's kickoff snapshot bound this connection. On the RUN path a `200` always carries a usable credential surface — the only EMPTY payload this endpoint serves is the connect-run one described below. Every state where a credential was expected but could not be produced fails instead — `400` when the selector is missing or names a connection outside the run's bound set, `404` when the named connection is no longer reachable by the actor (deleted/unshared since kickoff), `409` when the pinned manifest version no longer declares the connection's auth, `410` when the credential is dead. The sidecar reads an empty payload as *no `delivery.http` auths, skip the MITM listener*, so answering `200` for a broken state boots the run with zero credentials and every upstream call leaves uncredentialed. One caller is authorised differently: an ephemeral CONNECT run (`run_at: "link"` orchestrated `connect.tool` login) has no run row and no agent to walk, so it is authorised against the launcher-published grant naming the single integration it is connecting, and always receives the EMPTY payload — it exists to MINT the credential, its login secret arrives out of band, and the session it captures is installed in-process.
          */
         get: operations["getIntegrationCredentials"];
         put?: never;
@@ -7488,21 +7488,20 @@ export interface components {
                  * @enum {string}
                  */
                 scope_fit: "exact" | "unjudged" | "broader" | "missing";
-                /** @description On `scope_fit: broader`, the catalog scopes the connection grants beyond the agent's selection and the auth's manifest `required_scopes`, identity scopes aside; empty otherwise. An integration with `refuse_broader_connections` refuses a run bound to it (`excess_scopes`). */
+                /** @description On `scope_fit: broader`, the catalog scopes the connection grants beyond the agent's selection and the auth's manifest `required_scopes`, identity scopes aside; empty otherwise. */
                 extra_scopes: string[];
+                /** @description True when the integration refuses the connection for its `extra_scopes` (`refuse_broader_connections`): a run bound to it, a schedule's included, is refused (`excess_scopes`). */
+                refused_broader: boolean;
                 is_own: boolean;
                 /** @description What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches), `share_all_team_spaces` (all current and future team spaces, organization owners and admins only) or `unshare_here` (withdraw it from the current space). */
                 allowed_actions: ("rename" | "reconnect" | "share" | "share_all_team_spaces" | "unshare_here")[];
             }[];
         };
-        /** @description Live credentials + per-auth HTTP delivery plans + per-auth expiries for an active integration. Returned by both `GET /internal/integration-credentials/{scope}/{name}` and `POST .../refresh` (identical shape). Feeds the sidecar's MITM `MitmCredentialSource.current()` + `.deliveryPlans()`. All wire keys are snake_case per AFPS (see `docs/CASING_CONVENTIONS.md` — internal sidecar↔platform endpoints share the Zone 1 default). */
+        /** @description Live per-auth HTTP delivery plans, and the upstreams each auth covers, for an active integration. Never the connection's stored fields: a delivery plan holds the one value its header carries. Returned by both `GET /internal/integration-credentials/{scope}/{name}` and `POST .../refresh` (identical shape). Feeds the sidecar's MITM `MitmCredentialSource.current()` + `.deliveryPlans()`. All wire keys are snake_case per AFPS (see `docs/CASING_CONVENTIONS.md` — internal sidecar↔platform endpoints share the Zone 1 default). */
         IntegrationCredentialsResponse: {
             auths: {
                 auth_key: string;
                 auth_type: string;
-                fields: {
-                    [key: string]: string;
-                };
                 authorized_uris: string[];
             }[];
             delivery_plans: {
@@ -7512,9 +7511,6 @@ export interface components {
                     value: string;
                     allow_server_override: boolean;
                 };
-            };
-            expires_at_epoch_ms: {
-                [key: string]: number | null;
             };
             /** @description Consecutive upstream rejections counted against this non-OAuth2 connection; omitted when none. The sidecar journals its next successful call on the credential with that credential's revision (`POST /internal/integration-calls`), which ends the streak. */
             rejection_streak?: number;
@@ -8784,8 +8780,10 @@ export interface components {
                 scopes_granted: string[];
                 /** @description Scopes the agent's selected tools require that the connection lacks; empty when it covers them. A run naming a candidate with a non-empty list fails with `insufficient_scopes`. Always empty on the credential proxy, which selects no tool. */
                 missing_scopes: string[];
-                /** @description Catalog scopes the connection grants beyond the agent's selection, as readiness `candidates[].extra_scopes`; empty when none, when it also misses some, or when breadth is unjudged. Where the integration has `refuse_broader_connections`, a run naming a candidate with a non-empty list fails with `excess_scopes`, and `message` says so. Always empty on the credential proxy, which never refuses one. */
+                /** @description Catalog scopes the connection grants beyond the agent's selection, as readiness `candidates[].extra_scopes`; empty when none, when it also misses some, or when breadth is unjudged. Always empty on the credential proxy. */
                 extra_scopes: string[];
+                /** @description True when the integration refuses the connection for its `extra_scopes` (`refuse_broader_connections`): a run naming it fails with `excess_scopes`. Always false on the credential proxy, which never refuses one. */
+                refused_broader: boolean;
             }[];
             /** @description Populated on `needs_reconnection`, `insufficient_scopes` and `excess_scopes` (the connection to take out of the binding). On `needs_reconnection` with a replacement `remedy`, it identifies the connection to replace. Otherwise its owner may forward it as the connect kickoff's `connection_id`, with no `scopes`, so the existing connection is reconnected in place (what it holds plus the auth's manifest `required_scopes`) rather than duplicated. On `insufficient_scopes`, forwarding it upgrades that connection, which widens every agent that uses it: only under `remedy: upgrade_or_new`. Populated on `auth_serves_no_selected_tool` too, naming the connection an explicit set (pin, org default, run or schedule override) binds whose auth exposes none of the agent's selected tools: the remedy is taking it out of the set, not a connect flow. */
             connection_id?: string;
@@ -12431,8 +12429,6 @@ export interface operations {
                         bootstrap?: {
                             orgId?: string;
                             org_slug?: string;
-                            /** @description Optional advisory codes — e.g. `default_space_provisioning_failed` when the post-bootstrap default-space/agent hook failed. The owner+org are still committed; the operator can self-heal via /api/spaces. */
-                            warnings?: string[];
                         };
                     };
                 };
@@ -14053,7 +14049,7 @@ export interface operations {
             /** @description Upstream response (status code, headers, body forwarded verbatim, except `Set-Cookie`, which is never relayed: upstream cookies are kept in the server-side jar scoped by `X-Session-Id` and replayed on later calls). Buffered responses include `X-Truncated` when the body exceeded the platform truncation cap; streamed responses (when the upstream sends `Transfer-Encoding: chunked` or a `Content-Length` over `max_streamed_body_size`) do not carry this header. Any other upstream status is relayed the same way (`default`). */
             200: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     /** @description Set to `true` when the buffered upstream body was truncated to `CREDENTIAL_PROXY_LIMITS.max_response_bytes`. Absent on streamed responses. */
                     "X-Truncated"?: "true";
@@ -14066,7 +14062,7 @@ export interface operations {
             /** @description Missing or malformed control header, `invalid_request` — a header the caller sent is no valid HTTP field value before any substitution (the detail names the header, never the value) —, a finished `X-Run-Id` run, `connection_not_in_run` — `X-Connection-Id` names a connection the `X-Run-Id` run did not bind —, `connection_not_in_org_default` — no `X-Run-Id`, and it names a connection outside the integration's enforced org default — or `unresolved_placeholder` — the target, a header or the substituted body names a `{{field}}` the connection does not hold. */
             400: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14077,7 +14073,7 @@ export interface operations {
             /** @description The caller's credential was refused (problem body, `WWW-Authenticate` challenge, `Proxy-Status: appstrate; error=proxy_internal_response`), or the upstream refused the connection's (relayed body, `Proxy-Status: appstrate; received-status=401`, no challenge). On a relayed streaming-upload 401, `X-Auth-Refreshed: true` means the forced refresh served a credential to retry with but the body could not be replayed — the caller replays the call itself. A relayed 401 the forced refresh could not recover from carries `X-Appstrate-Credential-Status`. */
             401: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     /** @description Set by the platform (never relayed from the upstream) on a relayed 401 after a forced refresh that left the rejected credential in place. An RFC 8941 Item: `in_use; cause=<cause>[; failures=<n>; max-failures=<max>]` — the credential stays in use, and `failures` counts this rejection toward `INTEGRATION_REFRESH_MAX_FAILURES` when it was counted — or `needs_reconnection; cause=<cause>` — the connection is now flagged `needs_reconnection` and its owner must reconnect it. `cause` is the credential-failure vocabulary (`refresh_token_revoked`, `unrefreshable`, `upstream_transient`, …). Absent: no refresh verdict, the upstream refused the request itself. */
                     "X-Appstrate-Credential-Status"?: string;
@@ -14092,7 +14088,7 @@ export interface operations {
             /** @description Forbidden. `unauthorized_target` — the target carries userinfo (`user:pass@host`), or is not in `authorized_uris`, or, on a call that substitutes a `{{credential_field}}`, a redirect hop is not (any other call gets that 3xx back unfollowed), or the connection does not render the declared list (`Proxy-Status` error `http_request_denied`); `blocked_target` — it resolves into a blocked network range (`destination_ip_prohibited`); `credential_exfiltration_refused` — the call carries a credential and the allowlist does not name its hosts: it is empty or has an entry that leaves the host to the caller, or every entry matching the target reaches it through a wildcard past the registrable domain written under it, judged with the Public Suffix List (the message then names the host to list) (`http_request_denied`); `call_permission_required` — no `X-Run-Id`, an enforced org default governs the integration in this space and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`http_request_denied`); `credential_proxy_closed` — no `X-Run-Id`, and the space's `credential_proxy_open` is `false`, whatever the caller's role (`proxy_internal_response`); `tool_blocked_in_space` — the connection's auth backs an `api_call` tool the space or the organization blocked, or (on a streamed upload, `X-Stream-Request`) an `api_upload` tool one of them blocked; `remote_mcp_endpoint_not_proxied` — `X-Target` is the connection's remote MCP endpoint (same origin and path, query and trailing slash ignored; the whole origin of an SSE endpoint): that server is reached through its tools, which apply the space's tool policy (a redirect hop that would be followed onto it is refused too, as `unauthorized_target`); `forbidden` — the principal lacks the permission of the path the call takes (`credential-proxy:call` with `X-Run-Id`, `credential-proxy:call-own` or `credential-proxy:call` without), session bound to a different principal, cookie session used, or `X-Run-Id` names another actor's run or a run the platform executes; `api_access_refused` — with `X-Run-Id`, the run's agent limits this integration's `api_call` (`integrations_configuration.<id>._meta["dev.appstrate/api"]`) and the method, a method- or URL-override header, a `_method` query key or the target is outside that limit (a redirect outside it is returned unfollowed); the message names what is allowed (`http_request_denied`). */
             403: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14103,7 +14099,7 @@ export interface operations {
             /** @description `credential_not_found` — no credentials or connection for the requested integration: the `X-Run-Id` run bound none, or (no run) the caller reaches none in this space or `X-Connection-Id` names nothing the caller reaches there (see `X-Connection-Id`) — the body is the same whether the id is another member's connection out of reach or no connection at all —, or the integration has no published version; `not_found` when `X-Run-Id` names no run of this space, or when the integration is not active in this space. */
             404: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14114,7 +14110,7 @@ export interface operations {
             /** @description `must_choose_connection` — no `X-Connection-Id` and no single candidate: the `X-Run-Id` run bound several connections to the integration, or (no run) the caller owns several, an org default holds several, or a caller holding `credential-proxy:call` owns none while a shared one is a candidate. `errors[0].candidate_connections` lists what the caller may name (the run's bound set, else the org default's set, else the caller's own connections — with those shared into the space for a caller holding `credential-proxy:call`, never another member's otherwise), with `label`, `account_id`, `owned_by_actor`, `needs_reconnection`; retry with one `id` in `X-Connection-Id`. `needs_reconnection` — the connection that would be bound (the run's bound one included) needs its owner to reconnect it. `pinned_connection_unavailable` — no `X-Run-Id`: a member of the ORG DEFAULT that binds the call is out of the caller's reach (this path applies no agent pin); `errors[0].source` names the layer, `org_default_enforced` or `org_default`. */
             409: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14125,7 +14121,7 @@ export interface operations {
             /** @description Request body (streaming upload) exceeds MAX_STREAMED_BODY_SIZE (100 MB). */
             413: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14137,7 +14133,7 @@ export interface operations {
             /** @description `session_store_unavailable` — the upstream WAS called and answered, but the cookies it set could not be saved to the session's server-side jar, so its response is withheld and later calls of the session would miss them. Not a `503`: the call took effect upstream, so a blind retry repeats it (`Proxy-Status` error `proxy_internal_error`). `internal_error` — an unexpected failure of the proxy itself. */
             500: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14148,7 +14144,7 @@ export interface operations {
             /** @description `upstream_unresolvable` — the target's host has no DNS answer (`Proxy-Status` error `dns_error`); `upstream_unreachable` — the connection to it failed, or the relayed body broke off after its headers (`destination_unavailable`); `credential_unusable` — a value of the connection cannot be sent where the call places it: a header it is substituted or injected into would not be a valid HTTP field value, or a `{{field}}` of the target, a header or the body takes a value its place cannot carry (or leaves a path segment empty). Nothing was sent; the detail names the header or the `{{field}}`, never the value (`proxy_configuration_error`). */
             502: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14159,7 +14155,7 @@ export interface operations {
             /** @description `encryption_key_unavailable` — the connection's stored credential is encrypted under a key id missing from the platform's keyring. Operator configuration: nothing was sent, the connection is not flagged, and the call succeeds once the key is restored (`Proxy-Status` error `proxy_configuration_error`). */
             503: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14170,7 +14166,7 @@ export interface operations {
             /** @description `upstream_timeout` — the upstream did not answer, or did not finish a buffered body, within the 30 s deadline (`Proxy-Status` error `http_response_timeout`). */
             504: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14181,7 +14177,7 @@ export interface operations {
             /** @description An upstream response relayed verbatim at the upstream's own status (a status listed above included) with its headers and body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. `Set-Cookie` is never relayed. */
             default: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14239,7 +14235,7 @@ export interface operations {
             /** @description Upstream response (status code, headers, body forwarded verbatim, except `Set-Cookie`, which is never relayed: upstream cookies are kept in the server-side jar scoped by `X-Session-Id` and replayed on later calls). Buffered responses include `X-Truncated` when the body exceeded the platform truncation cap; streamed responses (when the upstream sends `Transfer-Encoding: chunked` or a `Content-Length` over `max_streamed_body_size`) do not carry this header. Any other upstream status is relayed the same way (`default`). */
             200: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     /** @description Set to `true` when the buffered upstream body was truncated to `CREDENTIAL_PROXY_LIMITS.max_response_bytes`. Absent on streamed responses. */
                     "X-Truncated"?: "true";
@@ -14252,7 +14248,7 @@ export interface operations {
             /** @description Missing or malformed control header, `invalid_request` — a header the caller sent is no valid HTTP field value before any substitution (the detail names the header, never the value) —, a finished `X-Run-Id` run, `connection_not_in_run` — `X-Connection-Id` names a connection the `X-Run-Id` run did not bind —, `connection_not_in_org_default` — no `X-Run-Id`, and it names a connection outside the integration's enforced org default — or `unresolved_placeholder` — the target, a header or the substituted body names a `{{field}}` the connection does not hold. */
             400: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14263,7 +14259,7 @@ export interface operations {
             /** @description The caller's credential was refused (problem body, `WWW-Authenticate` challenge, `Proxy-Status: appstrate; error=proxy_internal_response`), or the upstream refused the connection's (relayed body, `Proxy-Status: appstrate; received-status=401`, no challenge). On a relayed streaming-upload 401, `X-Auth-Refreshed: true` means the forced refresh served a credential to retry with but the body could not be replayed — the caller replays the call itself. A relayed 401 the forced refresh could not recover from carries `X-Appstrate-Credential-Status`. */
             401: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     /** @description Set by the platform (never relayed from the upstream) on a relayed 401 after a forced refresh that left the rejected credential in place. An RFC 8941 Item: `in_use; cause=<cause>[; failures=<n>; max-failures=<max>]` — the credential stays in use, and `failures` counts this rejection toward `INTEGRATION_REFRESH_MAX_FAILURES` when it was counted — or `needs_reconnection; cause=<cause>` — the connection is now flagged `needs_reconnection` and its owner must reconnect it. `cause` is the credential-failure vocabulary (`refresh_token_revoked`, `unrefreshable`, `upstream_transient`, …). Absent: no refresh verdict, the upstream refused the request itself. */
                     "X-Appstrate-Credential-Status"?: string;
@@ -14278,7 +14274,7 @@ export interface operations {
             /** @description Forbidden. `unauthorized_target` — the target carries userinfo (`user:pass@host`), or is not in `authorized_uris`, or, on a call that substitutes a `{{credential_field}}`, a redirect hop is not (any other call gets that 3xx back unfollowed), or the connection does not render the declared list (`Proxy-Status` error `http_request_denied`); `blocked_target` — it resolves into a blocked network range (`destination_ip_prohibited`); `credential_exfiltration_refused` — the call carries a credential and the allowlist does not name its hosts: it is empty or has an entry that leaves the host to the caller, or every entry matching the target reaches it through a wildcard past the registrable domain written under it, judged with the Public Suffix List (the message then names the host to list) (`http_request_denied`); `call_permission_required` — no `X-Run-Id`, an enforced org default governs the integration in this space and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`http_request_denied`); `credential_proxy_closed` — no `X-Run-Id`, and the space's `credential_proxy_open` is `false`, whatever the caller's role (`proxy_internal_response`); `tool_blocked_in_space` — the connection's auth backs an `api_call` tool the space or the organization blocked, or (on a streamed upload, `X-Stream-Request`) an `api_upload` tool one of them blocked; `remote_mcp_endpoint_not_proxied` — `X-Target` is the connection's remote MCP endpoint (same origin and path, query and trailing slash ignored; the whole origin of an SSE endpoint): that server is reached through its tools, which apply the space's tool policy (a redirect hop that would be followed onto it is refused too, as `unauthorized_target`); `forbidden` — the principal lacks the permission of the path the call takes (`credential-proxy:call` with `X-Run-Id`, `credential-proxy:call-own` or `credential-proxy:call` without), session bound to a different principal, cookie session used, or `X-Run-Id` names another actor's run or a run the platform executes; `api_access_refused` — with `X-Run-Id`, the run's agent limits this integration's `api_call` (`integrations_configuration.<id>._meta["dev.appstrate/api"]`) and the method, a method- or URL-override header, a `_method` query key or the target is outside that limit (a redirect outside it is returned unfollowed); the message names what is allowed (`http_request_denied`). */
             403: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14289,7 +14285,7 @@ export interface operations {
             /** @description `credential_not_found` — no credentials or connection for the requested integration: the `X-Run-Id` run bound none, or (no run) the caller reaches none in this space or `X-Connection-Id` names nothing the caller reaches there (see `X-Connection-Id`) — the body is the same whether the id is another member's connection out of reach or no connection at all —, or the integration has no published version; `not_found` when `X-Run-Id` names no run of this space, or when the integration is not active in this space. */
             404: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14300,7 +14296,7 @@ export interface operations {
             /** @description `must_choose_connection` — no `X-Connection-Id` and no single candidate: the `X-Run-Id` run bound several connections to the integration, or (no run) the caller owns several, an org default holds several, or a caller holding `credential-proxy:call` owns none while a shared one is a candidate. `errors[0].candidate_connections` lists what the caller may name (the run's bound set, else the org default's set, else the caller's own connections — with those shared into the space for a caller holding `credential-proxy:call`, never another member's otherwise), with `label`, `account_id`, `owned_by_actor`, `needs_reconnection`; retry with one `id` in `X-Connection-Id`. `needs_reconnection` — the connection that would be bound (the run's bound one included) needs its owner to reconnect it. `pinned_connection_unavailable` — no `X-Run-Id`: a member of the ORG DEFAULT that binds the call is out of the caller's reach (this path applies no agent pin); `errors[0].source` names the layer, `org_default_enforced` or `org_default`. */
             409: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14311,7 +14307,7 @@ export interface operations {
             /** @description Request body (streaming upload) exceeds MAX_STREAMED_BODY_SIZE (100 MB). */
             413: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14323,7 +14319,7 @@ export interface operations {
             /** @description `session_store_unavailable` — the upstream WAS called and answered, but the cookies it set could not be saved to the session's server-side jar, so its response is withheld and later calls of the session would miss them. Not a `503`: the call took effect upstream, so a blind retry repeats it (`Proxy-Status` error `proxy_internal_error`). `internal_error` — an unexpected failure of the proxy itself. */
             500: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14334,7 +14330,7 @@ export interface operations {
             /** @description `upstream_unresolvable` — the target's host has no DNS answer (`Proxy-Status` error `dns_error`); `upstream_unreachable` — the connection to it failed, or the relayed body broke off after its headers (`destination_unavailable`); `credential_unusable` — a value of the connection cannot be sent where the call places it: a header it is substituted or injected into would not be a valid HTTP field value, or a `{{field}}` of the target, a header or the body takes a value its place cannot carry (or leaves a path segment empty). Nothing was sent; the detail names the header or the `{{field}}`, never the value (`proxy_configuration_error`). */
             502: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14345,7 +14341,7 @@ export interface operations {
             /** @description `encryption_key_unavailable` — the connection's stored credential is encrypted under a key id missing from the platform's keyring. Operator configuration: nothing was sent, the connection is not flagged, and the call succeeds once the key is restored (`Proxy-Status` error `proxy_configuration_error`). */
             503: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14356,7 +14352,7 @@ export interface operations {
             /** @description `upstream_timeout` — the upstream did not answer, or did not finish a buffered body, within the 30 s deadline (`Proxy-Status` error `http_response_timeout`). */
             504: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14367,7 +14363,7 @@ export interface operations {
             /** @description An upstream response relayed verbatim at the upstream's own status (a status listed above included) with its headers and body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. `Set-Cookie` is never relayed. */
             default: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14425,7 +14421,7 @@ export interface operations {
             /** @description Upstream response (status code, headers, body forwarded verbatim, except `Set-Cookie`, which is never relayed: upstream cookies are kept in the server-side jar scoped by `X-Session-Id` and replayed on later calls). Buffered responses include `X-Truncated` when the body exceeded the platform truncation cap; streamed responses (when the upstream sends `Transfer-Encoding: chunked` or a `Content-Length` over `max_streamed_body_size`) do not carry this header. Any other upstream status is relayed the same way (`default`). */
             200: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     /** @description Set to `true` when the buffered upstream body was truncated to `CREDENTIAL_PROXY_LIMITS.max_response_bytes`. Absent on streamed responses. */
                     "X-Truncated"?: "true";
@@ -14438,7 +14434,7 @@ export interface operations {
             /** @description Missing or malformed control header, `invalid_request` — a header the caller sent is no valid HTTP field value before any substitution (the detail names the header, never the value) —, a finished `X-Run-Id` run, `connection_not_in_run` — `X-Connection-Id` names a connection the `X-Run-Id` run did not bind —, `connection_not_in_org_default` — no `X-Run-Id`, and it names a connection outside the integration's enforced org default — or `unresolved_placeholder` — the target, a header or the substituted body names a `{{field}}` the connection does not hold. */
             400: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14449,7 +14445,7 @@ export interface operations {
             /** @description The caller's credential was refused (problem body, `WWW-Authenticate` challenge, `Proxy-Status: appstrate; error=proxy_internal_response`), or the upstream refused the connection's (relayed body, `Proxy-Status: appstrate; received-status=401`, no challenge). On a relayed streaming-upload 401, `X-Auth-Refreshed: true` means the forced refresh served a credential to retry with but the body could not be replayed — the caller replays the call itself. A relayed 401 the forced refresh could not recover from carries `X-Appstrate-Credential-Status`. */
             401: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     /** @description Set by the platform (never relayed from the upstream) on a relayed 401 after a forced refresh that left the rejected credential in place. An RFC 8941 Item: `in_use; cause=<cause>[; failures=<n>; max-failures=<max>]` — the credential stays in use, and `failures` counts this rejection toward `INTEGRATION_REFRESH_MAX_FAILURES` when it was counted — or `needs_reconnection; cause=<cause>` — the connection is now flagged `needs_reconnection` and its owner must reconnect it. `cause` is the credential-failure vocabulary (`refresh_token_revoked`, `unrefreshable`, `upstream_transient`, …). Absent: no refresh verdict, the upstream refused the request itself. */
                     "X-Appstrate-Credential-Status"?: string;
@@ -14464,7 +14460,7 @@ export interface operations {
             /** @description Forbidden. `unauthorized_target` — the target carries userinfo (`user:pass@host`), or is not in `authorized_uris`, or, on a call that substitutes a `{{credential_field}}`, a redirect hop is not (any other call gets that 3xx back unfollowed), or the connection does not render the declared list (`Proxy-Status` error `http_request_denied`); `blocked_target` — it resolves into a blocked network range (`destination_ip_prohibited`); `credential_exfiltration_refused` — the call carries a credential and the allowlist does not name its hosts: it is empty or has an entry that leaves the host to the caller, or every entry matching the target reaches it through a wildcard past the registrable domain written under it, judged with the Public Suffix List (the message then names the host to list) (`http_request_denied`); `call_permission_required` — no `X-Run-Id`, an enforced org default governs the integration in this space and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`http_request_denied`); `credential_proxy_closed` — no `X-Run-Id`, and the space's `credential_proxy_open` is `false`, whatever the caller's role (`proxy_internal_response`); `tool_blocked_in_space` — the connection's auth backs an `api_call` tool the space or the organization blocked, or (on a streamed upload, `X-Stream-Request`) an `api_upload` tool one of them blocked; `remote_mcp_endpoint_not_proxied` — `X-Target` is the connection's remote MCP endpoint (same origin and path, query and trailing slash ignored; the whole origin of an SSE endpoint): that server is reached through its tools, which apply the space's tool policy (a redirect hop that would be followed onto it is refused too, as `unauthorized_target`); `forbidden` — the principal lacks the permission of the path the call takes (`credential-proxy:call` with `X-Run-Id`, `credential-proxy:call-own` or `credential-proxy:call` without), session bound to a different principal, cookie session used, or `X-Run-Id` names another actor's run or a run the platform executes; `api_access_refused` — with `X-Run-Id`, the run's agent limits this integration's `api_call` (`integrations_configuration.<id>._meta["dev.appstrate/api"]`) and the method, a method- or URL-override header, a `_method` query key or the target is outside that limit (a redirect outside it is returned unfollowed); the message names what is allowed (`http_request_denied`). */
             403: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14475,7 +14471,7 @@ export interface operations {
             /** @description `credential_not_found` — no credentials or connection for the requested integration: the `X-Run-Id` run bound none, or (no run) the caller reaches none in this space or `X-Connection-Id` names nothing the caller reaches there (see `X-Connection-Id`) — the body is the same whether the id is another member's connection out of reach or no connection at all —, or the integration has no published version; `not_found` when `X-Run-Id` names no run of this space, or when the integration is not active in this space. */
             404: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14486,7 +14482,7 @@ export interface operations {
             /** @description `must_choose_connection` — no `X-Connection-Id` and no single candidate: the `X-Run-Id` run bound several connections to the integration, or (no run) the caller owns several, an org default holds several, or a caller holding `credential-proxy:call` owns none while a shared one is a candidate. `errors[0].candidate_connections` lists what the caller may name (the run's bound set, else the org default's set, else the caller's own connections — with those shared into the space for a caller holding `credential-proxy:call`, never another member's otherwise), with `label`, `account_id`, `owned_by_actor`, `needs_reconnection`; retry with one `id` in `X-Connection-Id`. `needs_reconnection` — the connection that would be bound (the run's bound one included) needs its owner to reconnect it. `pinned_connection_unavailable` — no `X-Run-Id`: a member of the ORG DEFAULT that binds the call is out of the caller's reach (this path applies no agent pin); `errors[0].source` names the layer, `org_default_enforced` or `org_default`. */
             409: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14497,7 +14493,7 @@ export interface operations {
             /** @description Request body (streaming upload) exceeds MAX_STREAMED_BODY_SIZE (100 MB). */
             413: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14509,7 +14505,7 @@ export interface operations {
             /** @description `session_store_unavailable` — the upstream WAS called and answered, but the cookies it set could not be saved to the session's server-side jar, so its response is withheld and later calls of the session would miss them. Not a `503`: the call took effect upstream, so a blind retry repeats it (`Proxy-Status` error `proxy_internal_error`). `internal_error` — an unexpected failure of the proxy itself. */
             500: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14520,7 +14516,7 @@ export interface operations {
             /** @description `upstream_unresolvable` — the target's host has no DNS answer (`Proxy-Status` error `dns_error`); `upstream_unreachable` — the connection to it failed, or the relayed body broke off after its headers (`destination_unavailable`); `credential_unusable` — a value of the connection cannot be sent where the call places it: a header it is substituted or injected into would not be a valid HTTP field value, or a `{{field}}` of the target, a header or the body takes a value its place cannot carry (or leaves a path segment empty). Nothing was sent; the detail names the header or the `{{field}}`, never the value (`proxy_configuration_error`). */
             502: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14531,7 +14527,7 @@ export interface operations {
             /** @description `encryption_key_unavailable` — the connection's stored credential is encrypted under a key id missing from the platform's keyring. Operator configuration: nothing was sent, the connection is not flagged, and the call succeeds once the key is restored (`Proxy-Status` error `proxy_configuration_error`). */
             503: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14542,7 +14538,7 @@ export interface operations {
             /** @description `upstream_timeout` — the upstream did not answer, or did not finish a buffered body, within the 30 s deadline (`Proxy-Status` error `http_response_timeout`). */
             504: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14553,7 +14549,7 @@ export interface operations {
             /** @description An upstream response relayed verbatim at the upstream's own status (a status listed above included) with its headers and body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. `Set-Cookie` is never relayed. */
             default: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14606,7 +14602,7 @@ export interface operations {
             /** @description Upstream response (status code, headers, body forwarded verbatim, except `Set-Cookie`, which is never relayed: upstream cookies are kept in the server-side jar scoped by `X-Session-Id` and replayed on later calls). Buffered responses include `X-Truncated` when the body exceeded the platform truncation cap; streamed responses (when the upstream sends `Transfer-Encoding: chunked` or a `Content-Length` over `max_streamed_body_size`) do not carry this header. Any other upstream status is relayed the same way (`default`). */
             200: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     /** @description Set to `true` when the buffered upstream body was truncated to `CREDENTIAL_PROXY_LIMITS.max_response_bytes`. Absent on streamed responses. */
                     "X-Truncated"?: "true";
@@ -14619,7 +14615,7 @@ export interface operations {
             /** @description Missing or malformed control header, `invalid_request` — a header the caller sent is no valid HTTP field value before any substitution (the detail names the header, never the value) —, a finished `X-Run-Id` run, `connection_not_in_run` — `X-Connection-Id` names a connection the `X-Run-Id` run did not bind —, `connection_not_in_org_default` — no `X-Run-Id`, and it names a connection outside the integration's enforced org default — or `unresolved_placeholder` — the target, a header or the substituted body names a `{{field}}` the connection does not hold. */
             400: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14630,7 +14626,7 @@ export interface operations {
             /** @description The caller's credential was refused (problem body, `WWW-Authenticate` challenge, `Proxy-Status: appstrate; error=proxy_internal_response`), or the upstream refused the connection's (relayed body, `Proxy-Status: appstrate; received-status=401`, no challenge). On a relayed streaming-upload 401, `X-Auth-Refreshed: true` means the forced refresh served a credential to retry with but the body could not be replayed — the caller replays the call itself. A relayed 401 the forced refresh could not recover from carries `X-Appstrate-Credential-Status`. */
             401: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     /** @description Set by the platform (never relayed from the upstream) on a relayed 401 after a forced refresh that left the rejected credential in place. An RFC 8941 Item: `in_use; cause=<cause>[; failures=<n>; max-failures=<max>]` — the credential stays in use, and `failures` counts this rejection toward `INTEGRATION_REFRESH_MAX_FAILURES` when it was counted — or `needs_reconnection; cause=<cause>` — the connection is now flagged `needs_reconnection` and its owner must reconnect it. `cause` is the credential-failure vocabulary (`refresh_token_revoked`, `unrefreshable`, `upstream_transient`, …). Absent: no refresh verdict, the upstream refused the request itself. */
                     "X-Appstrate-Credential-Status"?: string;
@@ -14645,7 +14641,7 @@ export interface operations {
             /** @description Forbidden. `unauthorized_target` — the target carries userinfo (`user:pass@host`), or is not in `authorized_uris`, or, on a call that substitutes a `{{credential_field}}`, a redirect hop is not (any other call gets that 3xx back unfollowed), or the connection does not render the declared list (`Proxy-Status` error `http_request_denied`); `blocked_target` — it resolves into a blocked network range (`destination_ip_prohibited`); `credential_exfiltration_refused` — the call carries a credential and the allowlist does not name its hosts: it is empty or has an entry that leaves the host to the caller, or every entry matching the target reaches it through a wildcard past the registrable domain written under it, judged with the Public Suffix List (the message then names the host to list) (`http_request_denied`); `call_permission_required` — no `X-Run-Id`, an enforced org default governs the integration in this space and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`http_request_denied`); `credential_proxy_closed` — no `X-Run-Id`, and the space's `credential_proxy_open` is `false`, whatever the caller's role (`proxy_internal_response`); `tool_blocked_in_space` — the connection's auth backs an `api_call` tool the space or the organization blocked, or (on a streamed upload, `X-Stream-Request`) an `api_upload` tool one of them blocked; `remote_mcp_endpoint_not_proxied` — `X-Target` is the connection's remote MCP endpoint (same origin and path, query and trailing slash ignored; the whole origin of an SSE endpoint): that server is reached through its tools, which apply the space's tool policy (a redirect hop that would be followed onto it is refused too, as `unauthorized_target`); `forbidden` — the principal lacks the permission of the path the call takes (`credential-proxy:call` with `X-Run-Id`, `credential-proxy:call-own` or `credential-proxy:call` without), session bound to a different principal, cookie session used, or `X-Run-Id` names another actor's run or a run the platform executes; `api_access_refused` — with `X-Run-Id`, the run's agent limits this integration's `api_call` (`integrations_configuration.<id>._meta["dev.appstrate/api"]`) and the method, a method- or URL-override header, a `_method` query key or the target is outside that limit (a redirect outside it is returned unfollowed); the message names what is allowed (`http_request_denied`). */
             403: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14656,7 +14652,7 @@ export interface operations {
             /** @description `credential_not_found` — no credentials or connection for the requested integration: the `X-Run-Id` run bound none, or (no run) the caller reaches none in this space or `X-Connection-Id` names nothing the caller reaches there (see `X-Connection-Id`) — the body is the same whether the id is another member's connection out of reach or no connection at all —, or the integration has no published version; `not_found` when `X-Run-Id` names no run of this space, or when the integration is not active in this space. */
             404: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14667,7 +14663,7 @@ export interface operations {
             /** @description `must_choose_connection` — no `X-Connection-Id` and no single candidate: the `X-Run-Id` run bound several connections to the integration, or (no run) the caller owns several, an org default holds several, or a caller holding `credential-proxy:call` owns none while a shared one is a candidate. `errors[0].candidate_connections` lists what the caller may name (the run's bound set, else the org default's set, else the caller's own connections — with those shared into the space for a caller holding `credential-proxy:call`, never another member's otherwise), with `label`, `account_id`, `owned_by_actor`, `needs_reconnection`; retry with one `id` in `X-Connection-Id`. `needs_reconnection` — the connection that would be bound (the run's bound one included) needs its owner to reconnect it. `pinned_connection_unavailable` — no `X-Run-Id`: a member of the ORG DEFAULT that binds the call is out of the caller's reach (this path applies no agent pin); `errors[0].source` names the layer, `org_default_enforced` or `org_default`. */
             409: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14678,7 +14674,7 @@ export interface operations {
             /** @description Request body (streaming upload) exceeds MAX_STREAMED_BODY_SIZE (100 MB). */
             413: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14690,7 +14686,7 @@ export interface operations {
             /** @description `session_store_unavailable` — the upstream WAS called and answered, but the cookies it set could not be saved to the session's server-side jar, so its response is withheld and later calls of the session would miss them. Not a `503`: the call took effect upstream, so a blind retry repeats it (`Proxy-Status` error `proxy_internal_error`). `internal_error` — an unexpected failure of the proxy itself. */
             500: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14701,7 +14697,7 @@ export interface operations {
             /** @description `upstream_unresolvable` — the target's host has no DNS answer (`Proxy-Status` error `dns_error`); `upstream_unreachable` — the connection to it failed, or the relayed body broke off after its headers (`destination_unavailable`); `credential_unusable` — a value of the connection cannot be sent where the call places it: a header it is substituted or injected into would not be a valid HTTP field value, or a `{{field}}` of the target, a header or the body takes a value its place cannot carry (or leaves a path segment empty). Nothing was sent; the detail names the header or the `{{field}}`, never the value (`proxy_configuration_error`). */
             502: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14712,7 +14708,7 @@ export interface operations {
             /** @description `encryption_key_unavailable` — the connection's stored credential is encrypted under a key id missing from the platform's keyring. Operator configuration: nothing was sent, the connection is not flagged, and the call succeeds once the key is restored (`Proxy-Status` error `proxy_configuration_error`). */
             503: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14723,7 +14719,7 @@ export interface operations {
             /** @description `upstream_timeout` — the upstream did not answer, or did not finish a buffered body, within the 30 s deadline (`Proxy-Status` error `http_response_timeout`). */
             504: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14734,7 +14730,7 @@ export interface operations {
             /** @description An upstream response relayed verbatim at the upstream's own status (a status listed above included) with its headers and body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. `Set-Cookie` is never relayed. */
             default: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14792,7 +14788,7 @@ export interface operations {
             /** @description Upstream response (status code, headers, body forwarded verbatim, except `Set-Cookie`, which is never relayed: upstream cookies are kept in the server-side jar scoped by `X-Session-Id` and replayed on later calls). Buffered responses include `X-Truncated` when the body exceeded the platform truncation cap; streamed responses (when the upstream sends `Transfer-Encoding: chunked` or a `Content-Length` over `max_streamed_body_size`) do not carry this header. Any other upstream status is relayed the same way (`default`). */
             200: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     /** @description Set to `true` when the buffered upstream body was truncated to `CREDENTIAL_PROXY_LIMITS.max_response_bytes`. Absent on streamed responses. */
                     "X-Truncated"?: "true";
@@ -14805,7 +14801,7 @@ export interface operations {
             /** @description Missing or malformed control header, `invalid_request` — a header the caller sent is no valid HTTP field value before any substitution (the detail names the header, never the value) —, a finished `X-Run-Id` run, `connection_not_in_run` — `X-Connection-Id` names a connection the `X-Run-Id` run did not bind —, `connection_not_in_org_default` — no `X-Run-Id`, and it names a connection outside the integration's enforced org default — or `unresolved_placeholder` — the target, a header or the substituted body names a `{{field}}` the connection does not hold. */
             400: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14816,7 +14812,7 @@ export interface operations {
             /** @description The caller's credential was refused (problem body, `WWW-Authenticate` challenge, `Proxy-Status: appstrate; error=proxy_internal_response`), or the upstream refused the connection's (relayed body, `Proxy-Status: appstrate; received-status=401`, no challenge). On a relayed streaming-upload 401, `X-Auth-Refreshed: true` means the forced refresh served a credential to retry with but the body could not be replayed — the caller replays the call itself. A relayed 401 the forced refresh could not recover from carries `X-Appstrate-Credential-Status`. */
             401: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     /** @description Set by the platform (never relayed from the upstream) on a relayed 401 after a forced refresh that left the rejected credential in place. An RFC 8941 Item: `in_use; cause=<cause>[; failures=<n>; max-failures=<max>]` — the credential stays in use, and `failures` counts this rejection toward `INTEGRATION_REFRESH_MAX_FAILURES` when it was counted — or `needs_reconnection; cause=<cause>` — the connection is now flagged `needs_reconnection` and its owner must reconnect it. `cause` is the credential-failure vocabulary (`refresh_token_revoked`, `unrefreshable`, `upstream_transient`, …). Absent: no refresh verdict, the upstream refused the request itself. */
                     "X-Appstrate-Credential-Status"?: string;
@@ -14831,7 +14827,7 @@ export interface operations {
             /** @description Forbidden. `unauthorized_target` — the target carries userinfo (`user:pass@host`), or is not in `authorized_uris`, or, on a call that substitutes a `{{credential_field}}`, a redirect hop is not (any other call gets that 3xx back unfollowed), or the connection does not render the declared list (`Proxy-Status` error `http_request_denied`); `blocked_target` — it resolves into a blocked network range (`destination_ip_prohibited`); `credential_exfiltration_refused` — the call carries a credential and the allowlist does not name its hosts: it is empty or has an entry that leaves the host to the caller, or every entry matching the target reaches it through a wildcard past the registrable domain written under it, judged with the Public Suffix List (the message then names the host to list) (`http_request_denied`); `call_permission_required` — no `X-Run-Id`, an enforced org default governs the integration in this space and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`http_request_denied`); `credential_proxy_closed` — no `X-Run-Id`, and the space's `credential_proxy_open` is `false`, whatever the caller's role (`proxy_internal_response`); `tool_blocked_in_space` — the connection's auth backs an `api_call` tool the space or the organization blocked, or (on a streamed upload, `X-Stream-Request`) an `api_upload` tool one of them blocked; `remote_mcp_endpoint_not_proxied` — `X-Target` is the connection's remote MCP endpoint (same origin and path, query and trailing slash ignored; the whole origin of an SSE endpoint): that server is reached through its tools, which apply the space's tool policy (a redirect hop that would be followed onto it is refused too, as `unauthorized_target`); `forbidden` — the principal lacks the permission of the path the call takes (`credential-proxy:call` with `X-Run-Id`, `credential-proxy:call-own` or `credential-proxy:call` without), session bound to a different principal, cookie session used, or `X-Run-Id` names another actor's run or a run the platform executes; `api_access_refused` — with `X-Run-Id`, the run's agent limits this integration's `api_call` (`integrations_configuration.<id>._meta["dev.appstrate/api"]`) and the method, a method- or URL-override header, a `_method` query key or the target is outside that limit (a redirect outside it is returned unfollowed); the message names what is allowed (`http_request_denied`). */
             403: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14842,7 +14838,7 @@ export interface operations {
             /** @description `credential_not_found` — no credentials or connection for the requested integration: the `X-Run-Id` run bound none, or (no run) the caller reaches none in this space or `X-Connection-Id` names nothing the caller reaches there (see `X-Connection-Id`) — the body is the same whether the id is another member's connection out of reach or no connection at all —, or the integration has no published version; `not_found` when `X-Run-Id` names no run of this space, or when the integration is not active in this space. */
             404: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14853,7 +14849,7 @@ export interface operations {
             /** @description `must_choose_connection` — no `X-Connection-Id` and no single candidate: the `X-Run-Id` run bound several connections to the integration, or (no run) the caller owns several, an org default holds several, or a caller holding `credential-proxy:call` owns none while a shared one is a candidate. `errors[0].candidate_connections` lists what the caller may name (the run's bound set, else the org default's set, else the caller's own connections — with those shared into the space for a caller holding `credential-proxy:call`, never another member's otherwise), with `label`, `account_id`, `owned_by_actor`, `needs_reconnection`; retry with one `id` in `X-Connection-Id`. `needs_reconnection` — the connection that would be bound (the run's bound one included) needs its owner to reconnect it. `pinned_connection_unavailable` — no `X-Run-Id`: a member of the ORG DEFAULT that binds the call is out of the caller's reach (this path applies no agent pin); `errors[0].source` names the layer, `org_default_enforced` or `org_default`. */
             409: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14864,7 +14860,7 @@ export interface operations {
             /** @description Request body (streaming upload) exceeds MAX_STREAMED_BODY_SIZE (100 MB). */
             413: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14876,7 +14872,7 @@ export interface operations {
             /** @description `session_store_unavailable` — the upstream WAS called and answered, but the cookies it set could not be saved to the session's server-side jar, so its response is withheld and later calls of the session would miss them. Not a `503`: the call took effect upstream, so a blind retry repeats it (`Proxy-Status` error `proxy_internal_error`). `internal_error` — an unexpected failure of the proxy itself. */
             500: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14887,7 +14883,7 @@ export interface operations {
             /** @description `upstream_unresolvable` — the target's host has no DNS answer (`Proxy-Status` error `dns_error`); `upstream_unreachable` — the connection to it failed, or the relayed body broke off after its headers (`destination_unavailable`); `credential_unusable` — a value of the connection cannot be sent where the call places it: a header it is substituted or injected into would not be a valid HTTP field value, or a `{{field}}` of the target, a header or the body takes a value its place cannot carry (or leaves a path segment empty). Nothing was sent; the detail names the header or the `{{field}}`, never the value (`proxy_configuration_error`). */
             502: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14898,7 +14894,7 @@ export interface operations {
             /** @description `encryption_key_unavailable` — the connection's stored credential is encrypted under a key id missing from the platform's keyring. Operator configuration: nothing was sent, the connection is not flagged, and the call succeeds once the key is restored (`Proxy-Status` error `proxy_configuration_error`). */
             503: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14909,7 +14905,7 @@ export interface operations {
             /** @description `upstream_timeout` — the upstream did not answer, or did not finish a buffered body, within the 30 s deadline (`Proxy-Status` error `http_response_timeout`). */
             504: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -14920,7 +14916,7 @@ export interface operations {
             /** @description An upstream response relayed verbatim at the upstream's own status (a status listed above included) with its headers and body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. `Set-Cookie` is never relayed. */
             default: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -15108,7 +15104,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description `validation_failed` — an unknown query parameter, an empty `integration_package_id` or `name`, or a `connection_id` that is not a uuid (`errors[]` names each). */
+            /** @description `invalid_request` — an unknown query parameter, an empty `integration_package_id` or `name`, or a `connection_id` that is not a uuid (`param` names it). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -15202,7 +15198,7 @@ export interface operations {
             /** @description `forbidden` — the principal holds neither `credential-proxy:call-own` nor `credential-proxy:call`, or authenticates with a session cookie or another credential the bearer-only proxy refuses (the chat's MCP loopback bearer included); `credential_proxy_closed` — the space's `credential_proxy_open` is `false`, whatever the caller's role; `call_permission_required` — an enforced org default governs the integration and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`Proxy-Status` error `http_request_denied`); the proxy's refusals of the server URL, before anything is sent: `unauthorized_target` (`http_request_denied`), `blocked_target` (`destination_ip_prohibited`), `credential_exfiltration_refused` (`http_request_denied`). `blocked_target` also answers the egress guard refusing a redirect hop, after the first hop was sent; for an integration declaring no auths, also plain `http` to a host the operator does not trust, on the server URL (nothing sent) or a hop; `tool_blocked_in_space` — the space or the organization blocked that tool (declared or not), before any exchange. */
             403: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -15231,7 +15227,7 @@ export interface operations {
             /** @description `integration_not_remote` — the integration is not backed by a remote MCP server; `sync_transport_unsupported` — its server uses the SSE transport, only Streamable HTTP is called; `remote_url_unrenderable` — its server URL is built from the connection's variables and they do not render it; `upstream_invalid_params` — the server answered the `tools/call` JSON-RPC error -32602 (Invalid params): it refused the arguments or the tool name (`mcp_error: { code, message }`, its message untrusted text; `Proxy-Status: appstrate; error=http_request_error; received-status=<status>`, the HTTP status it came in). */
             422: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -15272,7 +15268,7 @@ export interface operations {
             /** @description `bad_gateway` — the MCP server failed the exchange (`Proxy-Status` error `http_protocol_error`, with `received-status=<status>` when it answered), a 403 without `insufficient_scope` to a call carrying no credential included; `upstream_authentication_required` — it asked for a credential (`upstream_status`: 401, or 403 with `error="insufficient_scope"`) of an integration declaring no `auths`: declare the authentication its provider documents on the integration (`Proxy-Status: appstrate; error=http_protocol_error; received-status=<401|403>`; nothing is flagged); `upstream_connection_required` — it asked for a credential (`upstream_status`: 401, or 403 with `error="insufficient_scope"`) of an integration whose connection is optional, called without one since none is in reach: connect an account on the integration (`errors[0]` is the `not_connected` item, its `required_scopes` gaining the challenge's `scope` values the auth's `scope_catalog` declares, all of them without a catalog, with a `connect_url` under `X-Appstrate-Connect-Offers: 1`; the same `Proxy-Status`; nothing is flagged); `upstream_credential_rejected` — it refused the connection's credential (`upstream_status`: 401 or 403, `Proxy-Status: appstrate; received-status=<401|403>`; `credential: { status, cause, detail, failures?, max_failures? }` when the proxy's forced refresh judged the rejection, as `X-Appstrate-Credential-Status` states it on `/proxy`: `needs_reconnection` — the connection is now flagged and its owner must reconnect it, `in_use` — it stays in use); `upstream_mcp_error` — it answered a JSON-RPC error other than a -32602 to the `tools/call` (a -32602 to the handshake included: MCP's answer to an unsupported protocol version; `mcp_error: { code, message }`, its message untrusted text; `Proxy-Status` error `http_protocol_error` and `received-status=<status>`, the HTTP status it came in); `upstream_response_too_large` — the tool ran, but its answer exceeds the exchange bound (at most 2 MiB, lower when the proxy's `max_response_bytes` is), answered as JSON or as an event stream (`http_response_body_size`); the proxy's own `upstream_unresolvable` (`Proxy-Status` error `dns_error`), `upstream_unreachable` (`destination_unavailable`) and `credential_unusable` (`proxy_configuration_error`). */
             502: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -15312,7 +15308,7 @@ export interface operations {
             /** @description `encryption_key_unavailable` — the connection's stored credential is encrypted under a key id missing from the platform's keyring; nothing was sent (`Proxy-Status` error `proxy_configuration_error`); `tool_catalog_unavailable` — the server's catalog could not be read to judge a tool holding an approval, nothing was sent; retry once a listing reads it. */
             503: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -15323,7 +15319,7 @@ export interface operations {
             /** @description `upstream_timeout` — the MCP server did not answer within the call's 45 s deadline, the tool may have run (`Proxy-Status` error `http_response_timeout`). */
             504: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -15622,7 +15618,7 @@ export interface operations {
                     email?: string | null;
                     /** @description Your system's unique identifier for this end-user */
                     externalId?: string | null;
-                    /** @description Key-value metadata. Max 50 keys, key length 1–40 chars, values: string (max 500), number, boolean, or null. */
+                    /** @description Key-value metadata to merge. Key length 1–40 chars, values: string (max 500), number, boolean, or `null` to remove the key. A patch that leaves more than 50 keys is refused, unless it adds nothing to the number already stored. */
                     metadata?: {
                         [key: string]: string | number | boolean | null;
                     };
@@ -15751,25 +15747,19 @@ export interface operations {
                             size: number;
                             /** @description SHA-256 of the bytes (hex). OMITTED (absent) when the caller lacks the `metadata` capability, so a private upload's content hash is never disclosed to a non-creator. */
                             sha256?: string;
-                            /** @description Whether `/content` will serve the bytes to the current caller: an agent output is downloadable by anyone who can read the container; a user upload only by its creator. Flat mirror of `capabilities.download`. */
-                            downloadable: boolean;
-                            /** @description The caller's full access-capability set for this file — the single source the UI drives its download/preview/keep/delete affordances from. */
+                            /** @description What the caller may do with this file. Present on every row. */
                             capabilities: {
-                                /** @description The caller can resolve this file at all (container ACL). */
-                                visible: boolean;
                                 /** @description The caller may see the real name, mime and sha256. When false the row serves an opaque reference (generic name + mime, no sha256). */
                                 metadata: boolean;
-                                /** @description The caller may fetch the bytes (`/content`). */
+                                /** @description The caller may fetch the bytes (`/content`): an agent output is downloadable by anyone who can read its container; a user upload only by its creator. */
                                 download: boolean;
-                                /** @description The caller may render an in-browser preview (download + a previewable mime). */
+                                /** @description The caller may render an in-browser preview (download + a previewable mime, see `preview_kind`). The signed `preview_url` is minted only on the single-file GET. */
                                 preview: boolean;
                                 /** @description The caller may pin/clear the retention deadline. */
                                 keep: boolean;
                                 /** @description The caller may delete the file. */
                                 delete: boolean;
                             };
-                            /** @description Whether the caller can open an in-browser preview of this file (a readable file of a previewable kind — see `preview_kind`). Present on every row; the signed `preview_url` is minted only on the single-file GET (below). */
-                            previewable: boolean;
                             /**
                              * @description How this file previews, or null when not previewable: `html` (sandboxed iframe, active content), `image` (inline `<img>`), `pdf` (native-viewer iframe), `text` (plaintext). Present on every row.
                              * @enum {string|null}
@@ -15842,25 +15832,19 @@ export interface operations {
                         size: number;
                         /** @description SHA-256 of the bytes (hex). OMITTED (absent) when the caller lacks the `metadata` capability, so a private upload's content hash is never disclosed to a non-creator. */
                         sha256?: string;
-                        /** @description Whether `/content` will serve the bytes to the current caller: an agent output is downloadable by anyone who can read the container; a user upload only by its creator. Flat mirror of `capabilities.download`. */
-                        downloadable: boolean;
-                        /** @description The caller's full access-capability set for this file — the single source the UI drives its download/preview/keep/delete affordances from. */
+                        /** @description What the caller may do with this file. Present on every row. */
                         capabilities: {
-                            /** @description The caller can resolve this file at all (container ACL). */
-                            visible: boolean;
                             /** @description The caller may see the real name, mime and sha256. When false the row serves an opaque reference (generic name + mime, no sha256). */
                             metadata: boolean;
-                            /** @description The caller may fetch the bytes (`/content`). */
+                            /** @description The caller may fetch the bytes (`/content`): an agent output is downloadable by anyone who can read its container; a user upload only by its creator. */
                             download: boolean;
-                            /** @description The caller may render an in-browser preview (download + a previewable mime). */
+                            /** @description The caller may render an in-browser preview (download + a previewable mime, see `preview_kind`). The signed `preview_url` is minted only on the single-file GET. */
                             preview: boolean;
                             /** @description The caller may pin/clear the retention deadline. */
                             keep: boolean;
                             /** @description The caller may delete the file. */
                             delete: boolean;
                         };
-                        /** @description Whether the caller can open an in-browser preview of this file (a readable file of a previewable kind — see `preview_kind`). Present on every row; the signed `preview_url` is minted only on the single-file GET (below). */
-                        previewable: boolean;
                         /**
                          * @description How this file previews, or null when not previewable: `html` (sandboxed iframe, active content), `image` (inline `<img>`), `pdf` (native-viewer iframe), `text` (plaintext). Present on every row.
                          * @enum {string|null}
@@ -15875,7 +15859,7 @@ export interface operations {
                         createdAt: string;
                         /**
                          * Format: uri
-                         * @description Absolute URL of a hardened, cookie-less preview (short-lived signed token in the query). Minted ONLY on this single-file GET — the list rows and the `keep` response carry `previewable` instead. Non-null only for a previewable file. Load in a `sandbox="allow-scripts"` iframe: for an `html` file that iframe is the ONLY context in which the markup is served as active HTML, whether or not the instance configures a separate `USERCONTENT_URL` preview origin. Any other loading context — a top-level navigation to the same URL above all — is served as inert `text/plain` source, because a top-level agent document can navigate itself and so cannot be contained. Minted on the `USERCONTENT_URL` origin when the instance configures a separate preview domain, else same-origin.
+                         * @description Absolute URL of a hardened, cookie-less preview (short-lived signed token in the query). Minted ONLY on this single-file GET — the list rows and the `keep` response carry `capabilities.preview` instead. Non-null only for a previewable file. Load in a `sandbox="allow-scripts"` iframe: for an `html` file that iframe is the ONLY context in which the markup is served as active HTML, whether or not the instance configures a separate `USERCONTENT_URL` preview origin. Any other loading context — a top-level navigation to the same URL above all — is served as inert `text/plain` source, because a top-level agent document can navigate itself and so cannot be contained. Minted on the `USERCONTENT_URL` origin when the instance configures a separate preview domain, else same-origin.
                          */
                         preview_url?: string | null;
                     };
@@ -16035,25 +16019,19 @@ export interface operations {
                         size: number;
                         /** @description SHA-256 of the bytes (hex). OMITTED (absent) when the caller lacks the `metadata` capability, so a private upload's content hash is never disclosed to a non-creator. */
                         sha256?: string;
-                        /** @description Whether `/content` will serve the bytes to the current caller: an agent output is downloadable by anyone who can read the container; a user upload only by its creator. Flat mirror of `capabilities.download`. */
-                        downloadable: boolean;
-                        /** @description The caller's full access-capability set for this file — the single source the UI drives its download/preview/keep/delete affordances from. */
+                        /** @description What the caller may do with this file. Present on every row. */
                         capabilities: {
-                            /** @description The caller can resolve this file at all (container ACL). */
-                            visible: boolean;
                             /** @description The caller may see the real name, mime and sha256. When false the row serves an opaque reference (generic name + mime, no sha256). */
                             metadata: boolean;
-                            /** @description The caller may fetch the bytes (`/content`). */
+                            /** @description The caller may fetch the bytes (`/content`): an agent output is downloadable by anyone who can read its container; a user upload only by its creator. */
                             download: boolean;
-                            /** @description The caller may render an in-browser preview (download + a previewable mime). */
+                            /** @description The caller may render an in-browser preview (download + a previewable mime, see `preview_kind`). The signed `preview_url` is minted only on the single-file GET. */
                             preview: boolean;
                             /** @description The caller may pin/clear the retention deadline. */
                             keep: boolean;
                             /** @description The caller may delete the file. */
                             delete: boolean;
                         };
-                        /** @description Whether the caller can open an in-browser preview of this file (a readable file of a previewable kind — see `preview_kind`). Present on every row; the signed `preview_url` is minted only on the single-file GET (below). */
-                        previewable: boolean;
                         /**
                          * @description How this file previews, or null when not previewable: `html` (sandboxed iframe, active content), `image` (inline `<img>`), `pdf` (native-viewer iframe), `text` (plaintext). Present on every row.
                          * @enum {string|null}
@@ -16649,7 +16627,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Invalid body, CSRF token, credentials or variables. Credentials the auth's `credentials.schema` refuses are `validation_failed`, with one `errors[]` entry per `credentials.<field>`: `required` for a value left empty, `invalid_credential` otherwise, the validator's own wording in its `message`. oauth2: any other 400 refusal of the flow is `connection_not_ready`, with a generic detail. A login the service refused is `login_rejected` on `credentials`; on an oauth2 auth, that is a token endpoint answering `invalid_grant`. A malformed OAuth request, unsupported grant type or invalid scope is a configuration refusal (`connection_not_ready`); a transient provider failure asks for a retry. A `login_rejected` says what was refused in the extension member `login_refusal`: `grant` for an oauth2 token request, `integration` for an integration's login tool (a connect-run), whose own untranslated text, if any, is `integration_diagnostic`; it is absent when the service refused the submitted credentials. A credential value the declarative login request cannot carry where it is placed, a `null` included, is `login_input_unencodable` on `credentials.<field>`, and a submitted base URL it may not reach `login_url_refused`, with one `errors[]` entry per `credentials.<field>` the address comes from. None echoes a credential value nor the service's answer. oauth2 declaring `connect.login` and an `issuer`: a `token_endpoint` the issuer's metadata contradicts is `invalid_request`, before anything is sent. The page session survives and the form can be submitted again, unless an oauth2 `connect.login` token request was sent (a `login_rejected` from the token endpoint, a refusal after it). */
+            /** @description Invalid body, CSRF token, credentials or variables. Credentials the auth's `credentials.schema` refuses are `validation_failed`, with one `errors[]` entry per `credentials.<field>`: `required` for a value left empty, `invalid_credential` otherwise, the validator's own wording in its `message`. oauth2: any other 400 refusal of the flow is `connection_not_ready`, with a generic detail. A login the service refused is `login_rejected` on `credentials`; on an oauth2 auth, that is a token endpoint answering `invalid_grant`. A malformed OAuth request, unsupported grant type or invalid scope is a configuration refusal (`connection_not_ready`); a transient provider failure asks for a retry. A `login_rejected` says what was refused in the extension member `login_refusal`: `grant` for an oauth2 token request, `integration` for an integration's login tool (a connect-run), whose own untranslated text, if any, is `integration_diagnostic`; it is absent when the service refused the submitted credentials. A credential value the declarative login request cannot carry where it is placed, a `null` included, is `login_input_unencodable` on `credentials.<field>`, and a submitted base URL it may not reach `login_url_refused`, with one `errors[]` entry per `credentials.<field>` the address comes from. A connection that lacks a claim the auth lists in `required_identity_claims` is `identity_claims_missing`, whatever the auth's type; its `detail` names the claims, and nothing is stored. None echoes a credential value nor the service's answer. oauth2 declaring `connect.login` and an `issuer`: a `token_endpoint` the issuer's metadata contradicts is `invalid_request`, before anything is sent. The page session survives and the form can be submitted again, unless an oauth2 `connect.login` token request was sent (a `login_rejected` from the token endpoint, a refusal after it). */
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             /** @description oauth2: the authorization server's client could not be provisioned or is refused (`connection_not_ready`); the detail is generic, the operator-facing reason stays on the server log. An authorization server that does not advertise PKCE S256 keeps its own code, `authorization_server_pkce_unsupported`. oauth2 declaring `connect.login`: the auth's OAuth client cannot be used: one whose secret cannot be decrypted is `forbidden` (403). */
@@ -16900,7 +16878,7 @@ export interface operations {
                             type: "oauth2" | "api_key" | "basic" | "mtls" | "custom";
                             /** @description Whether the integration cannot serve a run without a connection: true on every auth when its `_meta["dev.appstrate/connection"].requirement` is `required`, and on an auth carrying the per-auth form `_meta["dev.appstrate/auth"].required: true`; false otherwise. Unrelated to an agent's `integrations_configuration.<id>.required`. */
                             required: boolean;
-                            /** @description What a new connection of this auth requests when its kickoff sends no `scopes`: the auth's manifest `required_scopes` and the scopes of the integration's `default_tools`. */
+                            /** @description What a new connection of this auth requests when its kickoff sends no `scopes`: the auth's manifest `required_scopes` and the scopes of the integration's `default_tools`, those of the tools blocked here left out. */
                             scopes: string[];
                             /** @description RFC 8707 resource indicator declared by the manifest (`auths.{key}.resource`). AFPS §7.3 name — matches the RFC. */
                             resource: string | null;
@@ -17023,6 +17001,11 @@ export interface operations {
                              * @enum {string}
                              */
                             organization_status: "available" | "missing" | "pending" | "blocked";
+                            /**
+                             * @description What the tool is with every block lifted; `status` when nothing blocks it. `pending` on a blocked tool: lifting its block only sends it to review.
+                             * @enum {string}
+                             */
+                            unblocked_status: "available" | "missing" | "pending";
                             /**
                              * @description A `blocked` tool only: who blocked it. `organization`: an organization block, which holds in every space and which no space can lift (it wins when both levels block). `space`: this space's own block.
                              * @enum {string}
@@ -17201,6 +17184,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -17335,7 +17319,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Invalid body or credentials. Credentials the auth's `credentials.schema` refuses are `validation_failed`, with one `errors[]` entry per `credentials.<field>`: `required` for a value left empty, `invalid_credential` otherwise, the validator's own wording in its `message`. A login the service refused is `login_rejected` on `credentials`; on an oauth2 auth, that is a token endpoint answering `invalid_grant`. A malformed OAuth request, unsupported grant type or invalid scope is a configuration refusal (`connection_not_ready`); a transient provider failure asks for a retry. A `login_rejected` says what was refused in the extension member `login_refusal`: `grant` for an oauth2 token request, `integration` for an integration's login tool (a connect-run), whose own untranslated text, if any, is `integration_diagnostic`; it is absent when the service refused the submitted credentials. A credential value the declarative login request cannot carry where it is placed, a `null` included, is `login_input_unencodable` on `credentials.<field>`, and a submitted base URL it may not reach `login_url_refused`, with one `errors[]` entry per `credentials.<field>` the address comes from. None echoes a credential value nor the service's answer. oauth2 declaring `connect.login` and an `issuer`: a `token_endpoint` the issuer's metadata contradicts is `invalid_request`, before anything is sent. */
+            /** @description Invalid body or credentials. Credentials the auth's `credentials.schema` refuses are `validation_failed`, with one `errors[]` entry per `credentials.<field>`: `required` for a value left empty, `invalid_credential` otherwise, the validator's own wording in its `message`. A login the service refused is `login_rejected` on `credentials`; on an oauth2 auth, that is a token endpoint answering `invalid_grant`. A malformed OAuth request, unsupported grant type or invalid scope is a configuration refusal (`connection_not_ready`); a transient provider failure asks for a retry. A `login_rejected` says what was refused in the extension member `login_refusal`: `grant` for an oauth2 token request, `integration` for an integration's login tool (a connect-run), whose own untranslated text, if any, is `integration_diagnostic`; it is absent when the service refused the submitted credentials. A credential value the declarative login request cannot carry where it is placed, a `null` included, is `login_input_unencodable` on `credentials.<field>`, and a submitted base URL it may not reach `login_url_refused`, with one `errors[]` entry per `credentials.<field>` the address comes from. A connection that lacks a claim the auth lists in `required_identity_claims` is `identity_claims_missing`, whatever the auth's type; its `detail` names the claims, and nothing is stored. None echoes a credential value nor the service's answer. oauth2 declaring `connect.login` and an `issuer`: a `token_endpoint` the issuer's metadata contradicts is `invalid_request`, before anything is sent. */
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             /** @description Insufficient permissions. oauth2 declaring `connect.login`: the auth's OAuth client cannot be used: one whose secret cannot be decrypted is `forbidden` (403). */
@@ -17428,7 +17412,7 @@ export interface operations {
         requestBody?: {
             content: {
                 "application/json": {
-                    /** @description OAuth scopes to request, each one RFC 6749 §3.3 scope token (no space, quote or backslash). The auth's manifest `required_scopes` is always requested and `scopes` widens it: an empty list requests the required ones alone. Omitted, a new connection also gets the scopes of the integration's `default_tools`. A reconnect also keeps what the target connection already holds. Forward `required_scopes` from a readiness `integrations.<id>` error verbatim. Each value must belong to the auth's `scope_catalog` when one is declared (400 `scope_not_in_catalog` otherwise). */
+                    /** @description OAuth scopes to request, each one RFC 6749 §3.3 scope token (no space, quote or backslash). The auth's manifest `required_scopes` is always requested and `scopes` widens it: an empty list requests the required ones alone. Omitted, a new connection also gets the scopes of the integration's `default_tools`, except those only a tool blocked in the space needs. A reconnect also keeps what the target connection already holds. Forward `required_scopes` from a readiness `integrations.<id>` error verbatim. Each value must belong to the auth's `scope_catalog` when one is declared (400 `scope_not_in_catalog` otherwise). */
                     scopes?: string[];
                     /**
                      * Format: uuid
@@ -17516,7 +17500,7 @@ export interface operations {
         requestBody?: {
             content: {
                 "application/json": {
-                    /** @description OAuth scopes to request, each one RFC 6749 §3.3 scope token (no space, quote or backslash). The auth's manifest `required_scopes` is always requested and `scopes` widens it: an empty list requests the required ones alone. Omitted, a new connection also gets the scopes of the integration's `default_tools`. A reconnect also keeps what the target connection already holds. Forward `required_scopes` from a readiness `integrations.<id>` error verbatim. Each value must belong to the auth's `scope_catalog` when one is declared (400 `scope_not_in_catalog` otherwise). */
+                    /** @description OAuth scopes to request, each one RFC 6749 §3.3 scope token (no space, quote or backslash). The auth's manifest `required_scopes` is always requested and `scopes` widens it: an empty list requests the required ones alone. Omitted, a new connection also gets the scopes of the integration's `default_tools`, except those only a tool blocked in the space needs. A reconnect also keeps what the target connection already holds. Forward `required_scopes` from a readiness `integrations.<id>` error verbatim. Each value must belong to the auth's `scope_catalog` when one is declared (400 `scope_not_in_catalog` otherwise). */
                     scopes?: string[];
                     /**
                      * Format: uuid
@@ -18619,7 +18603,7 @@ export interface operations {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
                     "Appstrate-Version": components["headers"]["AppstrateVersion"];
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -18632,7 +18616,7 @@ export interface operations {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
                     "Appstrate-Version": components["headers"]["AppstrateVersion"];
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -19031,7 +19015,7 @@ export interface operations {
                             type: "oauth2" | "api_key" | "basic" | "mtls" | "custom";
                             /** @description Whether the integration cannot serve a run without a connection: true on every auth when its `_meta["dev.appstrate/connection"].requirement` is `required`, and on an auth carrying the per-auth form `_meta["dev.appstrate/auth"].required: true`; false otherwise. Unrelated to an agent's `integrations_configuration.<id>.required`. */
                             required: boolean;
-                            /** @description What a new connection of this auth requests when its kickoff sends no `scopes`: the auth's manifest `required_scopes` and the scopes of the integration's `default_tools`. */
+                            /** @description What a new connection of this auth requests when its kickoff sends no `scopes`: the auth's manifest `required_scopes` and the scopes of the integration's `default_tools`, those of the tools blocked here left out. */
                             scopes: string[];
                             /** @description RFC 8707 resource indicator declared by the manifest (`auths.{key}.resource`). AFPS §7.3 name — matches the RFC. */
                             resource: string | null;
@@ -19154,6 +19138,11 @@ export interface operations {
                              * @enum {string}
                              */
                             organization_status: "available" | "missing" | "pending" | "blocked";
+                            /**
+                             * @description What the tool is with every block lifted; `status` when nothing blocks it. `pending` on a blocked tool: lifting its block only sends it to review.
+                             * @enum {string}
+                             */
+                            unblocked_status: "available" | "missing" | "pending";
                             /**
                              * @description A `blocked` tool only: who blocked it. `organization`: an organization block, which holds in every space and which no space can lift (it wins when both levels block). `space`: this space's own block.
                              * @enum {string}
@@ -19296,6 +19285,11 @@ export interface operations {
                              */
                             organization_status: "available" | "missing" | "pending" | "blocked";
                             /**
+                             * @description What the tool is with every block lifted; `status` when nothing blocks it. `pending` on a blocked tool: lifting its block only sends it to review.
+                             * @enum {string}
+                             */
+                            unblocked_status: "available" | "missing" | "pending";
+                            /**
                              * @description A `blocked` tool only: who blocked it. `organization`: an organization block, which holds in every space and which no space can lift (it wins when both levels block). `space`: this space's own block.
                              * @enum {string}
                              */
@@ -19312,6 +19306,8 @@ export interface operations {
                                     [key: string]: string[];
                                 };
                             };
+                            /** @description Setting the `tool_admission` rule to `auto` would approve a listed definition of the tool at once. Judged on this view's `listed`; `false` for a tool the organization blocks. */
+                            admitted_by_auto: boolean;
                             /** @description The tool's newest approval, at any definition; `null`: none. */
                             approval: {
                                 /** @description Who approved it; `null` for an approval a listing made on its own (`tool_admission`) or whose author was deleted. */
@@ -19579,7 +19575,7 @@ export interface operations {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
                     "Appstrate-Version": components["headers"]["AppstrateVersion"];
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -20086,10 +20082,8 @@ export interface operations {
             /** @description Upstream response forwarded verbatim. For streaming requests (`stream: true`), the response is `text/event-stream`; otherwise `application/json`. */
             200: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
-                    /** @description RFC 9211. This proxy's member is present only when the response cache is enabled (non-streaming 2xx responses): `appstrate-llm-proxy; hit` when served from cache, `appstrate-llm-proxy; fwd=uri-miss; stored` when the upstream was called and the result stored — appended after any member an upstream cache set. */
-                    "Cache-Status"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -20102,7 +20096,7 @@ export interface operations {
             /** @description Validation error — malformed body, missing/empty `model`, model preset not enabled for this org, preset's protocol does not match this endpoint (use the corresponding endpoint for its protocol instead), the preset's provider is an OAuth subscription with no proxyable gateway (connect an API-key provider instead), or request body exceeds the per-call `LLM_PROXY_LIMITS.max_request_bytes` cap (default 10 MiB). `usage_context_required` — a platform-provided model called without a valid `X-Run-Id` or the first-party chat loopback while a metering module is loaded. */
             400: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -20113,7 +20107,7 @@ export interface operations {
             /** @description The caller's credential was refused (problem body, `WWW-Authenticate` challenge, `Proxy-Status: appstrate; error=proxy_internal_response`), or the provider refused the model's key (relayed body, `Proxy-Status: appstrate; received-status=401`, no challenge). */
             401: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     "WWW-Authenticate": components["headers"]["WWWAuthenticate"];
                     [name: string]: unknown;
@@ -20126,7 +20120,7 @@ export interface operations {
             /** @description A metering module's `beforeUsage` hook refused the call for payment (e.g. credits exhausted); `code` is the module's. RFC 9457 problem+json. */
             402: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -20137,7 +20131,7 @@ export interface operations {
             /** @description Forbidden — principal lacks `llm-proxy:call`, a non-bearer auth method was used (cookie sessions and any unknown/unrecognized auth strategy are rejected; bearer only), or a metering module's `beforeUsage` hook refused the call on another ground (`code` is the module's). `blocked_target` — the model's upstream resolves into a blocked network range (`Proxy-Status` error `destination_ip_prohibited`). */
             403: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -20148,7 +20142,7 @@ export interface operations {
             /** @description `org_deleting` — the organization's deletion is reserved, so no new metered usage is admitted. `model_credential_required` — the preset is an model no connection of its configuration serves for the caller (the organization has none that serves it and the caller has no usable personal one; a run: the connection it launched with is gone). RFC 9457 problem+json. */
             409: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -20159,7 +20153,7 @@ export interface operations {
             /** @description Request body exceeds the global `API_BODY_LIMIT_BYTES` cap (enforced by the body-limit middleware). */
             413: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -20172,7 +20166,7 @@ export interface operations {
             /** @description `upstream_unresolvable` — the model's upstream host has no DNS answer (`Proxy-Status` error `dns_error`); `upstream_unreachable` — the connection to it failed (`destination_unavailable`). Names neither the host nor the cause. No usage recorded. */
             502: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -20183,7 +20177,7 @@ export interface operations {
             /** @description `encryption_key_unavailable` — the model's connection is encrypted under a key id missing from the platform's keyring. Operator configuration; nothing is sent upstream and no usage is recorded (`Proxy-Status` error `proxy_configuration_error`). */
             503: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -20194,7 +20188,7 @@ export interface operations {
             /** @description `upstream_timeout` — the upstream sent no response headers in time: `LLM_PROXY_FIRST_RESPONSE_TIMEOUT_MS` (default 60 s) for a streaming request, 10 min otherwise (`Proxy-Status` error `http_response_timeout`). No usage recorded. */
             504: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -20205,7 +20199,7 @@ export interface operations {
             /** @description An upstream provider error, relayed verbatim at the upstream's own status (any non-2xx, a status listed above included) with its body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. No usage recorded. */
             default: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -20242,10 +20236,8 @@ export interface operations {
             /** @description Upstream response forwarded verbatim. For streaming requests (`stream: true`), the response is `text/event-stream`; otherwise `application/json`. */
             200: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
-                    /** @description RFC 9211. This proxy's member is present only when the response cache is enabled (non-streaming 2xx responses): `appstrate-llm-proxy; hit` when served from cache, `appstrate-llm-proxy; fwd=uri-miss; stored` when the upstream was called and the result stored — appended after any member an upstream cache set. */
-                    "Cache-Status"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -20258,7 +20250,7 @@ export interface operations {
             /** @description Validation error — malformed body, missing/empty `model`, model preset not enabled for this org, preset's protocol does not match this endpoint (use the corresponding endpoint for its protocol instead), the preset's provider is an OAuth subscription with no proxyable gateway (connect an API-key provider instead), or request body exceeds the per-call `LLM_PROXY_LIMITS.max_request_bytes` cap (default 10 MiB). `usage_context_required` — a platform-provided model called without a valid `X-Run-Id` or the first-party chat loopback while a metering module is loaded. */
             400: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -20269,7 +20261,7 @@ export interface operations {
             /** @description The caller's credential was refused (problem body, `WWW-Authenticate` challenge, `Proxy-Status: appstrate; error=proxy_internal_response`), or the provider refused the model's key (relayed body, `Proxy-Status: appstrate; received-status=401`, no challenge). */
             401: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     "WWW-Authenticate": components["headers"]["WWWAuthenticate"];
                     [name: string]: unknown;
@@ -20282,7 +20274,7 @@ export interface operations {
             /** @description A metering module's `beforeUsage` hook refused the call for payment (e.g. credits exhausted); `code` is the module's. RFC 9457 problem+json. */
             402: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -20293,7 +20285,7 @@ export interface operations {
             /** @description Forbidden — principal lacks `llm-proxy:call`, a non-bearer auth method was used (cookie sessions and any unknown/unrecognized auth strategy are rejected; bearer only), or a metering module's `beforeUsage` hook refused the call on another ground (`code` is the module's). `blocked_target` — the model's upstream resolves into a blocked network range (`Proxy-Status` error `destination_ip_prohibited`). */
             403: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -20304,7 +20296,7 @@ export interface operations {
             /** @description `org_deleting` — the organization's deletion is reserved, so no new metered usage is admitted. `model_credential_required` — the preset is an model no connection of its configuration serves for the caller (the organization has none that serves it and the caller has no usable personal one; a run: the connection it launched with is gone). RFC 9457 problem+json. */
             409: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -20315,7 +20307,7 @@ export interface operations {
             /** @description Request body exceeds the global `API_BODY_LIMIT_BYTES` cap (enforced by the body-limit middleware). */
             413: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -20328,7 +20320,7 @@ export interface operations {
             /** @description `upstream_unresolvable` — the model's upstream host has no DNS answer (`Proxy-Status` error `dns_error`); `upstream_unreachable` — the connection to it failed (`destination_unavailable`). Names neither the host nor the cause. No usage recorded. */
             502: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -20339,7 +20331,7 @@ export interface operations {
             /** @description `encryption_key_unavailable` — the model's connection is encrypted under a key id missing from the platform's keyring. Operator configuration; nothing is sent upstream and no usage is recorded (`Proxy-Status` error `proxy_configuration_error`). */
             503: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -20350,7 +20342,7 @@ export interface operations {
             /** @description `upstream_timeout` — the upstream sent no response headers in time: `LLM_PROXY_FIRST_RESPONSE_TIMEOUT_MS` (default 60 s) for a streaming request, 10 min otherwise (`Proxy-Status` error `http_response_timeout`). No usage recorded. */
             504: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -20361,7 +20353,7 @@ export interface operations {
             /** @description An upstream provider error, relayed verbatim at the upstream's own status (any non-2xx, a status listed above included) with its body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. No usage recorded. */
             default: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -20398,10 +20390,8 @@ export interface operations {
             /** @description Upstream response forwarded verbatim. For streaming requests (`stream: true`), the response is `text/event-stream`; otherwise `application/json`. */
             200: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
-                    /** @description RFC 9211. This proxy's member is present only when the response cache is enabled (non-streaming 2xx responses): `appstrate-llm-proxy; hit` when served from cache, `appstrate-llm-proxy; fwd=uri-miss; stored` when the upstream was called and the result stored — appended after any member an upstream cache set. */
-                    "Cache-Status"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -20414,7 +20404,7 @@ export interface operations {
             /** @description Validation error — malformed body, missing/empty `model`, model preset not enabled for this org, preset's protocol does not match this endpoint (use the corresponding endpoint for its protocol instead), the preset's provider is an OAuth subscription with no proxyable gateway (connect an API-key provider instead), or request body exceeds the per-call `LLM_PROXY_LIMITS.max_request_bytes` cap (default 10 MiB). `usage_context_required` — a platform-provided model called without a valid `X-Run-Id` or the first-party chat loopback while a metering module is loaded. */
             400: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -20425,7 +20415,7 @@ export interface operations {
             /** @description The caller's credential was refused (problem body, `WWW-Authenticate` challenge, `Proxy-Status: appstrate; error=proxy_internal_response`), or the provider refused the model's key (relayed body, `Proxy-Status: appstrate; received-status=401`, no challenge). */
             401: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     "WWW-Authenticate": components["headers"]["WWWAuthenticate"];
                     [name: string]: unknown;
@@ -20438,7 +20428,7 @@ export interface operations {
             /** @description A metering module's `beforeUsage` hook refused the call for payment (e.g. credits exhausted); `code` is the module's. RFC 9457 problem+json. */
             402: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -20449,7 +20439,7 @@ export interface operations {
             /** @description Forbidden — principal lacks `llm-proxy:call`, a non-bearer auth method was used (cookie sessions and any unknown/unrecognized auth strategy are rejected; bearer only), or a metering module's `beforeUsage` hook refused the call on another ground (`code` is the module's). `blocked_target` — the model's upstream resolves into a blocked network range (`Proxy-Status` error `destination_ip_prohibited`). */
             403: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -20460,7 +20450,7 @@ export interface operations {
             /** @description `org_deleting` — the organization's deletion is reserved, so no new metered usage is admitted. `model_credential_required` — the preset is an model no connection of its configuration serves for the caller (the organization has none that serves it and the caller has no usable personal one; a run: the connection it launched with is gone). RFC 9457 problem+json. */
             409: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -20471,7 +20461,7 @@ export interface operations {
             /** @description Request body exceeds the global `API_BODY_LIMIT_BYTES` cap (enforced by the body-limit middleware). */
             413: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -20484,7 +20474,7 @@ export interface operations {
             /** @description `upstream_unresolvable` — the model's upstream host has no DNS answer (`Proxy-Status` error `dns_error`); `upstream_unreachable` — the connection to it failed (`destination_unavailable`). Names neither the host nor the cause. No usage recorded. */
             502: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -20495,7 +20485,7 @@ export interface operations {
             /** @description `encryption_key_unavailable` — the model's connection is encrypted under a key id missing from the platform's keyring. Operator configuration; nothing is sent upstream and no usage is recorded (`Proxy-Status` error `proxy_configuration_error`). */
             503: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -20506,7 +20496,7 @@ export interface operations {
             /** @description `upstream_timeout` — the upstream sent no response headers in time: `LLM_PROXY_FIRST_RESPONSE_TIMEOUT_MS` (default 60 s) for a streaming request, 10 min otherwise (`Proxy-Status` error `http_response_timeout`). No usage recorded. */
             504: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -20517,7 +20507,7 @@ export interface operations {
             /** @description An upstream provider error, relayed verbatim at the upstream's own status (any non-2xx, a status listed above included) with its body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. No usage recorded. */
             default: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -20554,10 +20544,8 @@ export interface operations {
             /** @description Upstream response forwarded verbatim. For streaming requests (`stream: true`), the response is `text/event-stream`; otherwise `application/json`. */
             200: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
-                    /** @description RFC 9211. This proxy's member is present only when the response cache is enabled (non-streaming 2xx responses): `appstrate-llm-proxy; hit` when served from cache, `appstrate-llm-proxy; fwd=uri-miss; stored` when the upstream was called and the result stored — appended after any member an upstream cache set. */
-                    "Cache-Status"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -20570,7 +20558,7 @@ export interface operations {
             /** @description Validation error — malformed body, missing/empty `model`, model preset not enabled for this org, preset's protocol does not match this endpoint (use the corresponding endpoint for its protocol instead), the preset's provider is an OAuth subscription with no proxyable gateway (connect an API-key provider instead), or request body exceeds the per-call `LLM_PROXY_LIMITS.max_request_bytes` cap (default 10 MiB). `usage_context_required` — a platform-provided model called without a valid `X-Run-Id` or the first-party chat loopback while a metering module is loaded. */
             400: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -20581,7 +20569,7 @@ export interface operations {
             /** @description The caller's credential was refused (problem body, `WWW-Authenticate` challenge, `Proxy-Status: appstrate; error=proxy_internal_response`), or the provider refused the model's key (relayed body, `Proxy-Status: appstrate; received-status=401`, no challenge). */
             401: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     "WWW-Authenticate": components["headers"]["WWWAuthenticate"];
                     [name: string]: unknown;
@@ -20594,7 +20582,7 @@ export interface operations {
             /** @description A metering module's `beforeUsage` hook refused the call for payment (e.g. credits exhausted); `code` is the module's. RFC 9457 problem+json. */
             402: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -20605,7 +20593,7 @@ export interface operations {
             /** @description Forbidden — principal lacks `llm-proxy:call`, a non-bearer auth method was used (cookie sessions and any unknown/unrecognized auth strategy are rejected; bearer only), or a metering module's `beforeUsage` hook refused the call on another ground (`code` is the module's). `blocked_target` — the model's upstream resolves into a blocked network range (`Proxy-Status` error `destination_ip_prohibited`). */
             403: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -20616,7 +20604,7 @@ export interface operations {
             /** @description `org_deleting` — the organization's deletion is reserved, so no new metered usage is admitted. `model_credential_required` — the preset is an model no connection of its configuration serves for the caller (the organization has none that serves it and the caller has no usable personal one; a run: the connection it launched with is gone). RFC 9457 problem+json. */
             409: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -20627,7 +20615,7 @@ export interface operations {
             /** @description Request body exceeds the global `API_BODY_LIMIT_BYTES` cap (enforced by the body-limit middleware). */
             413: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -20640,7 +20628,7 @@ export interface operations {
             /** @description `upstream_unresolvable` — the model's upstream host has no DNS answer (`Proxy-Status` error `dns_error`); `upstream_unreachable` — the connection to it failed (`destination_unavailable`). Names neither the host nor the cause. No usage recorded. */
             502: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -20651,7 +20639,7 @@ export interface operations {
             /** @description `encryption_key_unavailable` — the model's connection is encrypted under a key id missing from the platform's keyring. Operator configuration; nothing is sent upstream and no usage is recorded (`Proxy-Status` error `proxy_configuration_error`). */
             503: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -20662,7 +20650,7 @@ export interface operations {
             /** @description `upstream_timeout` — the upstream sent no response headers in time: `LLM_PROXY_FIRST_RESPONSE_TIMEOUT_MS` (default 60 s) for a streaming request, 10 min otherwise (`Proxy-Status` error `http_response_timeout`). No usage recorded. */
             504: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -20673,7 +20661,7 @@ export interface operations {
             /** @description An upstream provider error, relayed verbatim at the upstream's own status (any non-2xx, a status listed above included) with its body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. No usage recorded. */
             default: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -22050,6 +22038,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -22932,7 +22921,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description A `limit`, or an `offset` where the list takes one, outside its declared range (`param` names it), or an unknown `fields` entry. */
+            /** @description A `limit`, or an `offset` where the list takes one, outside its declared range, an unknown `fields` entry, or an unknown parameter (`param` names it). */
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
@@ -23663,10 +23652,10 @@ export interface operations {
                             contextWindow?: number | null;
                             /** @description Max output tokens */
                             maxTokens?: number | null;
-                            /** @description Supported input types */
-                            input?: ("text" | "image")[];
-                            /** @description Whether model supports reasoning */
-                            reasoning?: boolean;
+                            /** @description Supported input types; null when not published */
+                            input?: ("text" | "image")[] | null;
+                            /** @description Whether the model reasons; null when not published */
+                            reasoning?: boolean | null;
                             /** @description Cost in USD per million tokens (input/output/cacheRead/cacheWrite), or null when pricing is missing */
                             cost?: {
                                 input?: number;
@@ -23679,6 +23668,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             429: components["responses"]["RateLimited"];
@@ -26178,6 +26168,11 @@ export interface operations {
                              */
                             organization_status: "available" | "missing" | "pending" | "blocked";
                             /**
+                             * @description What the tool is with every block lifted; `status` when nothing blocks it. `pending` on a blocked tool: lifting its block only sends it to review.
+                             * @enum {string}
+                             */
+                            unblocked_status: "available" | "missing" | "pending";
+                            /**
                              * @description A `blocked` tool only: who blocked it. `organization`: an organization block, which holds in every space and which no space can lift (it wins when both levels block). `space`: this space's own block.
                              * @enum {string}
                              */
@@ -26194,6 +26189,8 @@ export interface operations {
                                     [key: string]: string[];
                                 };
                             };
+                            /** @description Setting the `tool_admission` rule to `auto` would approve a listed definition of the tool at once. Judged on this view's `listed`; `false` for a tool the organization blocks. */
+                            admitted_by_auto: boolean;
                             /** @description The tool's newest approval, at any definition; `null`: none. */
                             approval: {
                                 /** @description Who approved it; `null` for an approval a listing made on its own (`tool_admission`) or whose author was deleted. */
@@ -27751,7 +27748,7 @@ export interface operations {
     listChatSessions: {
         parameters: {
             query?: {
-                /** @description Page size. Out-of-range or non-numeric values fall back to 100. */
+                /** @description Page size. Anything but an integer from 1 to 100 is a 400. */
                 limit?: number;
                 /** @description Keep the conversations that touched this space or no space yet; the space is one the caller must read with `chat:read` (else a 400 naming `spaceId`). The cursor and the page size apply within the filtered list. */
                 spaceId?: string;
@@ -28105,7 +28102,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description `after` or `limit` malformed or out of range (`param` names it). */
+            /** @description `after` or `limit` malformed or out of range, or an unknown parameter (`param` names it). */
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
@@ -28179,25 +28176,19 @@ export interface operations {
                             size: number;
                             /** @description SHA-256 of the bytes (hex). OMITTED (absent) when the caller lacks the `metadata` capability, so a private upload's content hash is never disclosed to a non-creator. */
                             sha256?: string;
-                            /** @description Whether `/content` will serve the bytes to the current caller: an agent output is downloadable by anyone who can read the container; a user upload only by its creator. Flat mirror of `capabilities.download`. */
-                            downloadable: boolean;
-                            /** @description The caller's full access-capability set for this file — the single source the UI drives its download/preview/keep/delete affordances from. */
+                            /** @description What the caller may do with this file. Present on every row. */
                             capabilities: {
-                                /** @description The caller can resolve this file at all (container ACL). */
-                                visible: boolean;
                                 /** @description The caller may see the real name, mime and sha256. When false the row serves an opaque reference (generic name + mime, no sha256). */
                                 metadata: boolean;
-                                /** @description The caller may fetch the bytes (`/content`). */
+                                /** @description The caller may fetch the bytes (`/content`): an agent output is downloadable by anyone who can read its container; a user upload only by its creator. */
                                 download: boolean;
-                                /** @description The caller may render an in-browser preview (download + a previewable mime). */
+                                /** @description The caller may render an in-browser preview (download + a previewable mime, see `preview_kind`). The signed `preview_url` is minted only on the single-file GET. */
                                 preview: boolean;
                                 /** @description The caller may pin/clear the retention deadline. */
                                 keep: boolean;
                                 /** @description The caller may delete the file. */
                                 delete: boolean;
                             };
-                            /** @description Whether the caller can open an in-browser preview of this file (a readable file of a previewable kind — see `preview_kind`). Present on every row; the signed `preview_url` is minted only on the single-file GET (below). */
-                            previewable: boolean;
                             /**
                              * @description How this file previews, or null when not previewable: `html` (sandboxed iframe, active content), `image` (inline `<img>`), `pdf` (native-viewer iframe), `text` (plaintext). Present on every row.
                              * @enum {string|null}
@@ -28266,25 +28257,19 @@ export interface operations {
                         size: number;
                         /** @description SHA-256 of the bytes (hex). OMITTED (absent) when the caller lacks the `metadata` capability, so a private upload's content hash is never disclosed to a non-creator. */
                         sha256?: string;
-                        /** @description Whether `/content` will serve the bytes to the current caller: an agent output is downloadable by anyone who can read the container; a user upload only by its creator. Flat mirror of `capabilities.download`. */
-                        downloadable: boolean;
-                        /** @description The caller's full access-capability set for this file — the single source the UI drives its download/preview/keep/delete affordances from. */
+                        /** @description What the caller may do with this file. Present on every row. */
                         capabilities: {
-                            /** @description The caller can resolve this file at all (container ACL). */
-                            visible: boolean;
                             /** @description The caller may see the real name, mime and sha256. When false the row serves an opaque reference (generic name + mime, no sha256). */
                             metadata: boolean;
-                            /** @description The caller may fetch the bytes (`/content`). */
+                            /** @description The caller may fetch the bytes (`/content`): an agent output is downloadable by anyone who can read its container; a user upload only by its creator. */
                             download: boolean;
-                            /** @description The caller may render an in-browser preview (download + a previewable mime). */
+                            /** @description The caller may render an in-browser preview (download + a previewable mime, see `preview_kind`). The signed `preview_url` is minted only on the single-file GET. */
                             preview: boolean;
                             /** @description The caller may pin/clear the retention deadline. */
                             keep: boolean;
                             /** @description The caller may delete the file. */
                             delete: boolean;
                         };
-                        /** @description Whether the caller can open an in-browser preview of this file (a readable file of a previewable kind — see `preview_kind`). Present on every row; the signed `preview_url` is minted only on the single-file GET (below). */
-                        previewable: boolean;
                         /**
                          * @description How this file previews, or null when not previewable: `html` (sandboxed iframe, active content), `image` (inline `<img>`), `pdf` (native-viewer iframe), `text` (plaintext). Present on every row.
                          * @enum {string|null}
@@ -28299,7 +28284,7 @@ export interface operations {
                         createdAt: string;
                         /**
                          * Format: uri
-                         * @description Absolute URL of a hardened, cookie-less preview (short-lived signed token in the query). Minted ONLY on this single-file GET — the list rows and the `keep` response carry `previewable` instead. Non-null only for a previewable file. Load in a `sandbox="allow-scripts"` iframe: for an `html` file that iframe is the ONLY context in which the markup is served as active HTML, whether or not the instance configures a separate `USERCONTENT_URL` preview origin. Any other loading context — a top-level navigation to the same URL above all — is served as inert `text/plain` source, because a top-level agent document can navigate itself and so cannot be contained. Minted on the `USERCONTENT_URL` origin when the instance configures a separate preview domain, else same-origin.
+                         * @description Absolute URL of a hardened, cookie-less preview (short-lived signed token in the query). Minted ONLY on this single-file GET — the list rows and the `keep` response carry `capabilities.preview` instead. Non-null only for a previewable file. Load in a `sandbox="allow-scripts"` iframe: for an `html` file that iframe is the ONLY context in which the markup is served as active HTML, whether or not the instance configures a separate `USERCONTENT_URL` preview origin. Any other loading context — a top-level navigation to the same URL above all — is served as inert `text/plain` source, because a top-level agent document can navigate itself and so cannot be contained. Minted on the `USERCONTENT_URL` origin when the instance configures a separate preview domain, else same-origin.
                          */
                         preview_url?: string | null;
                     };
@@ -30828,7 +30813,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation error or import failure. RFC 9457 problem+json with `code` one of `validation_failed`, `invalid_request`, `type_mismatch` (existing package has a different type), `unexpected_package_type` (the archive is not the `type` asked for), `post_install_failed`, or a ZIP parse code (e.g. `missing_manifest`). A skill whose SKILL.md violates AFPS §3.3 answers `validation_failed` with the offending rule as the first `errors[]` entry's `code`; for a bundle the rule applies to the ROOT package only, never to a carried dependency copy. A package id under a scope the platform owns — `@appstrate/` (system packages) or `@inline/` (inline runs' shadow packages) — answers `scope_reserved` (`param: manifest.name`); a system package itself is never created by an organization. */
+            /** @description Validation error. RFC 9457 problem+json with `code` one of `validation_failed`, `invalid_request` (including a circular dependency), `type_mismatch` (existing package has a different type), `unexpected_package_type` (the archive is not the `type` asked for), or a ZIP parse code (e.g. `missing_manifest`). A skill whose SKILL.md violates AFPS §3.3 answers `validation_failed` with the offending rule as the first `errors[]` entry's `code`; for a bundle the rule applies to the ROOT package only, never to a carried dependency copy. A package id under a scope the platform owns — `@appstrate/` (system packages) or `@inline/` (inline runs' shadow packages) — answers `scope_reserved` (`param: manifest.name`); a system package itself is never created by an organization. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -30921,7 +30906,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation error or a post-install/version-creation failure. RFC 9457 problem+json with `code` one of `validation_failed`, `invalid_request`, `unexpected_package_type` (the root is not the `type` asked for), or `post_install_failed`. A skill whose SKILL.md violates AFPS §3.3 answers `validation_failed` with the offending rule as the first `errors[]` entry's `code`; for a bundle the rule applies to the ROOT package only, never to a carried dependency copy. A package id under a scope the platform owns — `@appstrate/` (system packages) or `@inline/` (inline runs' shadow packages) — answers `scope_reserved` (`param: manifest.name`); a system package itself is never created by an organization. */
+            /** @description Validation error. RFC 9457 problem+json with `code` one of `validation_failed`, `invalid_request` (including a circular dependency), or `unexpected_package_type` (the root is not the `type` asked for). A skill whose SKILL.md violates AFPS §3.3 answers `validation_failed` with the offending rule as the first `errors[]` entry's `code`; for a bundle the rule applies to the ROOT package only, never to a carried dependency copy. A package id under a scope the platform owns — `@appstrate/` (system packages) or `@inline/` (inline runs' shadow packages) — answers `scope_reserved` (`param: manifest.name`); a system package itself is never created by an organization. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -30988,7 +30973,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation error or GitHub import error (invalid URL, repo too large, rate limited, etc.) or an import failure after fetch. RFC 9457 problem+json. `code` is a GitHub-fetch code (`INVALID_URL`, `NOT_FOUND`, `RATE_LIMITED`, `GITHUB_ERROR`, `REPO_TOO_LARGE`, `EMPTY_PATH`, `TOO_MANY_FILES`, `TOO_LARGE`, `FILE_TOO_LARGE`, `DOWNLOAD_FAILED`), a validation code (`validation_failed`, `invalid_request`), or an import code (`type_mismatch`, `unexpected_package_type`, `post_install_failed`). A skill whose SKILL.md violates AFPS §3.3 answers `validation_failed` with the offending rule as the first `errors[]` entry's `code`; for a bundle the rule applies to the ROOT package only, never to a carried dependency copy. A package id under a scope the platform owns — `@appstrate/` (system packages) or `@inline/` (inline runs' shadow packages) — answers `scope_reserved` (`param: manifest.name`); a system package itself is never created by an organization. */
+            /** @description Validation error or GitHub import error (invalid URL, repo too large, rate limited, etc.) or a refusal of the fetched package. RFC 9457 problem+json. `code` is a GitHub-fetch code (`INVALID_URL`, `NOT_FOUND`, `RATE_LIMITED`, `GITHUB_ERROR`, `REPO_TOO_LARGE`, `EMPTY_PATH`, `TOO_MANY_FILES`, `TOO_LARGE`, `FILE_TOO_LARGE`, `DOWNLOAD_FAILED`), a validation code (`validation_failed`, `invalid_request`), or an import code (`type_mismatch`, `unexpected_package_type`). A skill whose SKILL.md violates AFPS §3.3 answers `validation_failed` with the offending rule as the first `errors[]` entry's `code`; for a bundle the rule applies to the ROOT package only, never to a carried dependency copy. A package id under a scope the platform owns — `@appstrate/` (system packages) or `@inline/` (inline runs' shadow packages) — answers `scope_reserved` (`param: manifest.name`); a system package itself is never created by an organization. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -34772,7 +34757,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description `after` or `limit` malformed or out of range (`param` names it). */
+            /** @description `after` or `limit` malformed or out of range, or an unknown parameter (`param` names it). */
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
@@ -36643,6 +36628,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -37012,11 +36998,11 @@ export interface operations {
                     "application/json": {
                         /** @description New webhook secret (whsec_ prefix). Consumers should migrate to this value before `rotationWindowEndsAt`. */
                         secret: string;
-                        /** @description Previous secret. Remains valid for delivery verification until the rotation window closes. */
+                        /** @description The secret deliveries were signed with until this call: after an earlier rotation whose window closed, that rotation's secret. Deliveries stay signed with it until the rotation window closes. */
                         secretPrevious: string;
                         /**
                          * Format: date-time
-                         * @description After this timestamp, the next delivery promotes `secret` and retires `secretPrevious`.
+                         * @description After this timestamp, deliveries are signed with `secret` only and `secretPrevious` is retired.
                          */
                         rotationWindowEndsAt: string;
                     };
@@ -37356,7 +37342,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Live credentials + delivery plans + per-auth expiries. */
+            /** @description Live delivery plans and the upstreams each auth covers. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -37440,7 +37426,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Refreshed credentials + delivery plans + per-auth expiries. */
+            /** @description Refreshed delivery plans and the upstreams each auth covers. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -37524,10 +37510,8 @@ export interface operations {
             /** @description Upstream response forwarded verbatim. For streaming requests (`stream: true`), the response is `text/event-stream`; otherwise `application/json`. */
             200: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
-                    /** @description RFC 9211. This proxy's member is present only when the response cache is enabled (non-streaming 2xx responses): `appstrate-llm-proxy; hit` when served from cache, `appstrate-llm-proxy; fwd=uri-miss; stored` when the upstream was called and the result stored — appended after any member an upstream cache set. */
-                    "Cache-Status"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -37540,7 +37524,7 @@ export interface operations {
             /** @description Validation error — malformed or empty body, a field the proxy cannot meter, or the run's model is not served by this endpoint. */
             400: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -37551,7 +37535,7 @@ export interface operations {
             /** @description The caller's credential was refused (problem body, `WWW-Authenticate` challenge, `Proxy-Status: appstrate; error=proxy_internal_response`), or the provider refused the model's key (relayed body, `Proxy-Status: appstrate; received-status=401`, no challenge). */
             401: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     "WWW-Authenticate": components["headers"]["WWWAuthenticate"];
                     [name: string]: unknown;
@@ -37564,7 +37548,7 @@ export interface operations {
             /** @description The run is not running, is remote-origin, or its model is not a platform-provided model pinned at launch. */
             403: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -37576,7 +37560,7 @@ export interface operations {
             /** @description `org_deleting` — the organization's deletion is reserved, so no new metered usage is admitted. `model_credential_required` — the preset is an model no connection of its configuration serves for the caller (the organization has none that serves it and the caller has no usable personal one; a run: the connection it launched with is gone). RFC 9457 problem+json. */
             409: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -37587,7 +37571,7 @@ export interface operations {
             /** @description Request body exceeds `LLM_PROXY_LIMITS.max_request_bytes`. */
             413: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -37600,7 +37584,7 @@ export interface operations {
             /** @description `upstream_unresolvable` — the model's upstream host has no DNS answer (`Proxy-Status` error `dns_error`); `upstream_unreachable` — the connection to it failed (`destination_unavailable`). Names neither the host nor the cause. No usage recorded. */
             502: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -37611,7 +37595,7 @@ export interface operations {
             /** @description `upstream_timeout` — the upstream sent no response headers in time: `LLM_PROXY_FIRST_RESPONSE_TIMEOUT_MS` (default 60 s) for a streaming request, 10 min otherwise (`Proxy-Status` error `http_response_timeout`). No usage recorded. */
             504: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -37622,7 +37606,7 @@ export interface operations {
             /** @description An upstream provider error, relayed verbatim at the upstream's own status (any non-2xx, a status listed above included) with its body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. No usage recorded. */
             default: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -37651,10 +37635,8 @@ export interface operations {
             /** @description Upstream response forwarded verbatim. For streaming requests (`stream: true`), the response is `text/event-stream`; otherwise `application/json`. */
             200: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
-                    /** @description RFC 9211. This proxy's member is present only when the response cache is enabled (non-streaming 2xx responses): `appstrate-llm-proxy; hit` when served from cache, `appstrate-llm-proxy; fwd=uri-miss; stored` when the upstream was called and the result stored — appended after any member an upstream cache set. */
-                    "Cache-Status"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -37667,7 +37649,7 @@ export interface operations {
             /** @description Validation error — malformed or empty body, a field the proxy cannot meter, or the run's model is not served by this endpoint. */
             400: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -37678,7 +37660,7 @@ export interface operations {
             /** @description The caller's credential was refused (problem body, `WWW-Authenticate` challenge, `Proxy-Status: appstrate; error=proxy_internal_response`), or the provider refused the model's key (relayed body, `Proxy-Status: appstrate; received-status=401`, no challenge). */
             401: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     "WWW-Authenticate": components["headers"]["WWWAuthenticate"];
                     [name: string]: unknown;
@@ -37691,7 +37673,7 @@ export interface operations {
             /** @description The run is not running, is remote-origin, or its model is not a platform-provided model pinned at launch. */
             403: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -37703,7 +37685,7 @@ export interface operations {
             /** @description `org_deleting` — the organization's deletion is reserved, so no new metered usage is admitted. `model_credential_required` — the preset is an model no connection of its configuration serves for the caller (the organization has none that serves it and the caller has no usable personal one; a run: the connection it launched with is gone). RFC 9457 problem+json. */
             409: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -37714,7 +37696,7 @@ export interface operations {
             /** @description Request body exceeds `LLM_PROXY_LIMITS.max_request_bytes`. */
             413: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -37727,7 +37709,7 @@ export interface operations {
             /** @description `upstream_unresolvable` — the model's upstream host has no DNS answer (`Proxy-Status` error `dns_error`); `upstream_unreachable` — the connection to it failed (`destination_unavailable`). Names neither the host nor the cause. No usage recorded. */
             502: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -37738,7 +37720,7 @@ export interface operations {
             /** @description `upstream_timeout` — the upstream sent no response headers in time: `LLM_PROXY_FIRST_RESPONSE_TIMEOUT_MS` (default 60 s) for a streaming request, 10 min otherwise (`Proxy-Status` error `http_response_timeout`). No usage recorded. */
             504: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -37749,7 +37731,7 @@ export interface operations {
             /** @description An upstream provider error, relayed verbatim at the upstream's own status (any non-2xx, a status listed above included) with its body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. No usage recorded. */
             default: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -37778,10 +37760,8 @@ export interface operations {
             /** @description Upstream response forwarded verbatim. For streaming requests (`stream: true`), the response is `text/event-stream`; otherwise `application/json`. */
             200: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
-                    /** @description RFC 9211. This proxy's member is present only when the response cache is enabled (non-streaming 2xx responses): `appstrate-llm-proxy; hit` when served from cache, `appstrate-llm-proxy; fwd=uri-miss; stored` when the upstream was called and the result stored — appended after any member an upstream cache set. */
-                    "Cache-Status"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -37794,7 +37774,7 @@ export interface operations {
             /** @description Validation error — malformed or empty body, a field the proxy cannot meter, or the run's model is not served by this endpoint. */
             400: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -37805,7 +37785,7 @@ export interface operations {
             /** @description The caller's credential was refused (problem body, `WWW-Authenticate` challenge, `Proxy-Status: appstrate; error=proxy_internal_response`), or the provider refused the model's key (relayed body, `Proxy-Status: appstrate; received-status=401`, no challenge). */
             401: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     "WWW-Authenticate": components["headers"]["WWWAuthenticate"];
                     [name: string]: unknown;
@@ -37818,7 +37798,7 @@ export interface operations {
             /** @description The run is not running, is remote-origin, or its model is not a platform-provided model pinned at launch. */
             403: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -37830,7 +37810,7 @@ export interface operations {
             /** @description `org_deleting` — the organization's deletion is reserved, so no new metered usage is admitted. `model_credential_required` — the preset is an model no connection of its configuration serves for the caller (the organization has none that serves it and the caller has no usable personal one; a run: the connection it launched with is gone). RFC 9457 problem+json. */
             409: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -37841,7 +37821,7 @@ export interface operations {
             /** @description Request body exceeds `LLM_PROXY_LIMITS.max_request_bytes`. */
             413: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -37854,7 +37834,7 @@ export interface operations {
             /** @description `upstream_unresolvable` — the model's upstream host has no DNS answer (`Proxy-Status` error `dns_error`); `upstream_unreachable` — the connection to it failed (`destination_unavailable`). Names neither the host nor the cause. No usage recorded. */
             502: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -37865,7 +37845,7 @@ export interface operations {
             /** @description `upstream_timeout` — the upstream sent no response headers in time: `LLM_PROXY_FIRST_RESPONSE_TIMEOUT_MS` (default 60 s) for a streaming request, 10 min otherwise (`Proxy-Status` error `http_response_timeout`). No usage recorded. */
             504: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -37876,7 +37856,7 @@ export interface operations {
             /** @description An upstream provider error, relayed verbatim at the upstream's own status (any non-2xx, a status listed above included) with its body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. No usage recorded. */
             default: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -37905,10 +37885,8 @@ export interface operations {
             /** @description Upstream response forwarded verbatim. For streaming requests (`stream: true`), the response is `text/event-stream`; otherwise `application/json`. */
             200: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
-                    /** @description RFC 9211. This proxy's member is present only when the response cache is enabled (non-streaming 2xx responses): `appstrate-llm-proxy; hit` when served from cache, `appstrate-llm-proxy; fwd=uri-miss; stored` when the upstream was called and the result stored — appended after any member an upstream cache set. */
-                    "Cache-Status"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -37921,7 +37899,7 @@ export interface operations {
             /** @description Validation error — malformed or empty body, a field the proxy cannot meter, or the run's model is not served by this endpoint. */
             400: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -37932,7 +37910,7 @@ export interface operations {
             /** @description The caller's credential was refused (problem body, `WWW-Authenticate` challenge, `Proxy-Status: appstrate; error=proxy_internal_response`), or the provider refused the model's key (relayed body, `Proxy-Status: appstrate; received-status=401`, no challenge). */
             401: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     "WWW-Authenticate": components["headers"]["WWWAuthenticate"];
                     [name: string]: unknown;
@@ -37945,7 +37923,7 @@ export interface operations {
             /** @description The run is not running, is remote-origin, or its model is not a platform-provided model pinned at launch. */
             403: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -37957,7 +37935,7 @@ export interface operations {
             /** @description `org_deleting` — the organization's deletion is reserved, so no new metered usage is admitted. `model_credential_required` — the preset is an model no connection of its configuration serves for the caller (the organization has none that serves it and the caller has no usable personal one; a run: the connection it launched with is gone). RFC 9457 problem+json. */
             409: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -37968,7 +37946,7 @@ export interface operations {
             /** @description Request body exceeds `LLM_PROXY_LIMITS.max_request_bytes`. */
             413: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -37981,7 +37959,7 @@ export interface operations {
             /** @description `upstream_unresolvable` — the model's upstream host has no DNS answer (`Proxy-Status` error `dns_error`); `upstream_unreachable` — the connection to it failed (`destination_unavailable`). Names neither the host nor the cause. No usage recorded. */
             502: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -37992,7 +37970,7 @@ export interface operations {
             /** @description `upstream_timeout` — the upstream sent no response headers in time: `LLM_PROXY_FIRST_RESPONSE_TIMEOUT_MS` (default 60 s) for a streaming request, 10 min otherwise (`Proxy-Status` error `http_response_timeout`). No usage recorded. */
             504: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };
@@ -38003,7 +37981,7 @@ export interface operations {
             /** @description An upstream provider error, relayed verbatim at the upstream's own status (any non-2xx, a status listed above included) with its body, marked `Proxy-Status: appstrate; received-status=<n>` — which is how a caller tells it from the proxy's own problem document. No usage recorded. */
             default: {
                 headers: {
-                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
+                    /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. */
                     "Proxy-Status"?: string;
                     [name: string]: unknown;
                 };

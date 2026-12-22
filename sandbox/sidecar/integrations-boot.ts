@@ -50,6 +50,7 @@ import {
   integrationSpawnSpecsSchema,
   type SidecarIntegrationSpec,
   type SidecarRunnerResources,
+  type SidecarWorkspace,
   type UnavailableTool,
 } from "@appstrate/core/sidecar-types";
 import { SidecarEnvError } from "./env.ts";
@@ -100,7 +101,6 @@ import "./integration-runtime-adapter-process.ts";
  */
 export type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 
-import type { WorkspaceHandle } from "@appstrate/core/platform-types";
 import type { UpstreamProxy } from "@appstrate/afps-shared/upstream-proxy";
 
 /**
@@ -116,40 +116,6 @@ function safeUrlForLog(url: string): string {
   } catch {
     return "<unparseable>";
   }
-}
-
-/**
- * Decode the workspace handle from the sandbox backend's
- * `WORKSPACE_HANDLE_JSON` env var. Returns `null` when the var is
- * absent or malformed — the sidecar then degrades to no-workspace
- * (any opt-in local server runs without workspace access, logged as a
- * warning at spawn time). Strict shape validation: a foreign-shaped
- * JSON triggers a one-time warn but doesn't abort boot.
- */
-function decodeWorkspaceHandle(): WorkspaceHandle | null {
-  const raw = process.env.WORKSPACE_HANDLE_JSON;
-  if (!raw) return null;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch (err) {
-    logger.warn("WORKSPACE_HANDLE_JSON: failed to parse; degrading to no-workspace", {
-      error: err instanceof Error ? err.message : String(err),
-    });
-    return null;
-  }
-  if (!parsed || typeof parsed !== "object") return null;
-  const handle = parsed as { kind?: unknown; name?: unknown; path?: unknown };
-  if (handle.kind === "volume" && typeof handle.name === "string" && handle.name.length > 0) {
-    return { kind: "volume", name: handle.name };
-  }
-  if (handle.kind === "directory" && typeof handle.path === "string" && handle.path.length > 0) {
-    return { kind: "directory", path: handle.path };
-  }
-  logger.warn("WORKSPACE_HANDLE_JSON: unrecognised shape; degrading to no-workspace", {
-    kind: typeof handle.kind === "string" ? handle.kind : "<missing>",
-  });
-  return null;
 }
 
 /**
@@ -524,13 +490,11 @@ async function startLocalIntegration(params: {
    */
   mitm: { ca: RunCaMaterials; source: IntegrationCredentialsSource } | null;
   /**
-   * Per-run shared workspace handle decoded from the sidecar's
-   * `WORKSPACE_HANDLE_JSON` env var (set by the sandbox backend).
-   * Passed verbatim to `adapter.spawn`; the adapter wires it into the
-   * runner only when the spec's `workspaceMount` is also set (opt-in
-   * by the integration's `_meta["dev.appstrate/workspace"]`).
+   * The run's workspace, `null` when it has none. The adapter hands it to the
+   * runner only when the spec's `workspaceMount` is also set (opt-in by the
+   * integration's `_meta["dev.appstrate/workspace"]`).
    */
-  workspaceHandle: WorkspaceHandle | null;
+  workspace: SidecarWorkspace | null;
   /** The run size, which the adapter gives the `sized` runner only. */
   resources?: SidecarRunnerResources;
   /** The instance's `PROXY_URL`, which a `network: "proxy"` runner's forward proxy chains to. */
@@ -698,7 +662,7 @@ async function startLocalIntegration(params: {
     spec,
     bundleRoot: root,
     egress: egressCtx,
-    workspaceHandle: params.workspaceHandle,
+    workspace: params.workspace,
     ...(params.resources ? { resources: params.resources } : {}),
     // Scrub ONCE, at the point third-party bytes enter the process, so both
     // consumers get the same masked line. Scrubbing only the report copy left
@@ -720,7 +684,7 @@ async function startLocalIntegration(params: {
   // MCP Roots (static: the run's one workspace volume is never remounted): a Roots-aware server
   // bounds its filesystem operations to the shared root instead of trusting its CWD.
   const roots =
-    spec.workspaceMount && params.workspaceHandle
+    spec.workspaceMount && params.workspace
       ? [
           {
             uri: `file://${spec.workspaceMount.mount}`,
@@ -935,6 +899,8 @@ export async function bootIntegrations(
     readiness?: IntegrationReadiness;
     /** The specs' namespaces are the platform's slots (see `McpHostOptions.givenNamespaces`). */
     givenNamespaces?: boolean;
+    /** The run's workspace, handed to every runner whose spec carries a `workspaceMount`. */
+    workspace?: SidecarWorkspace;
     /** The run size, given to the runner of the spec marked `sized` and to no other. */
     runnerResources?: SidecarRunnerResources;
     /** The instance's `PROXY_URL`, which a `network: "proxy"` runner's forward proxy chains to. */
@@ -1006,10 +972,6 @@ export async function bootIntegrations(
   const adapterCtx = await adapter.prepare(runId);
   const adapterPrepareMs = performance.now() - adapterPrepareStart;
   onAdapterPrepared?.(adapter);
-  // Decode the workspace handle once for the whole run — same handle is
-  // shared by every runner whose integration declared
-  // `_meta["dev.appstrate/workspace"]`.
-  const workspaceHandle = decodeWorkspaceHandle();
   logger.info("integration runtime selected", {
     adapter: adapter.id,
     listenerBindHost: adapterCtx.listenerBindHost,
@@ -1121,7 +1083,7 @@ export async function bootIntegrations(
         adapterCtx,
         bundleFetchOpts,
         mitm,
-        workspaceHandle,
+        workspace: bundleFetchOpts.workspace ?? null,
         ...(bundleFetchOpts.runnerResources ? { resources: bundleFetchOpts.runnerResources } : {}),
         ...(bundleFetchOpts.upstreamProxy ? { upstreamProxy: bundleFetchOpts.upstreamProxy } : {}),
         logLabel: "integration",
@@ -1369,8 +1331,8 @@ export async function runConnectOnce(
       // connect-run never reaches an agent — the integration spawns only
       // long enough to mint a session, so workspace exposure is a
       // non-goal. Strip any `workspaceMount` the resolver attached so the
-      // runtime adapter sees no opt-in: passing the mount + a null handle
-      // would otherwise trip the adapter's "declared mount but no handle"
+      // runtime adapter sees no opt-in: passing the mount without a workspace
+      // would otherwise trip the adapter's "declared mount but no workspace"
       // ERROR on every connect run for a workspace-opted-in local server.
       spec: spec.workspaceMount ? { ...spec, workspaceMount: undefined } : spec,
       runId,
@@ -1378,9 +1340,7 @@ export async function runConnectOnce(
       adapterCtx,
       bundleFetchOpts,
       mitm: { ca, source },
-      // Always pass null to keep the connect-run path workspace-free
-      // regardless of the sandbox backend's env.
-      workspaceHandle: null,
+      workspace: null,
       // connect-run always mounts the MITM listener (it provides egress too),
       // so the plain-egress fallback never applies here.
       logLabel: "connect-run",

@@ -10,14 +10,16 @@ import type { ModelCost, ModelInputModality } from "@appstrate/core/module";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { ApiError } from "../lib/errors.ts";
 import { logger } from "../lib/logger.ts";
+import { readServedModelHints } from "./model-providers/served-model-hints.ts";
 
+/** A capability is `null` when OpenRouter publishes none: unanswered, never a default. */
 export interface SearchedModel {
   id: string;
   name: string;
   contextWindow: number | null;
   maxTokens: number | null;
-  input: ModelInputModality[];
-  reasoning: boolean;
+  input: ModelInputModality[] | null;
+  reasoning: boolean | null;
   cost: ModelCost | null;
 }
 
@@ -60,16 +62,15 @@ export async function searchOpenRouterModels(query: string): Promise<SearchedMod
       const published = (rate: number): boolean => rate >= 0;
       const hasValidPricing = published(promptPerToken) && published(completionPerToken);
 
+      const hints = readServedModelHints(m);
+
       return {
         id: String(m.id ?? ""),
         name: String(m.name || m.id || ""),
-        contextWindow: typeof m.context_length === "number" ? m.context_length : null,
-        maxTokens:
-          typeof m.top_provider?.max_completion_tokens === "number"
-            ? m.top_provider.max_completion_tokens
-            : null,
-        input: m.architecture?.input_modalities?.includes?.("image") ? ["text", "image"] : ["text"],
-        reasoning: false,
+        contextWindow: hints.contextWindow ?? null,
+        maxTokens: hints.maxTokens ?? null,
+        input: hints.input ?? null,
+        reasoning: hints.reasoning ?? null,
         // An unreported rate stays ABSENT, never `0`: `classifyTokenPricing`
         // reads a stored `0` as a real (free) price.
         cost: hasValidPricing

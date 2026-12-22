@@ -4,7 +4,9 @@
 
 import {
   acquiresByConnectLogin,
+  connectToolName,
   getApiCallConfigs,
+  getAppstrateConnectMeta,
   getIntegrationSourceKind,
   getRemoteSource,
   isUnauthenticatedIntegration,
@@ -145,6 +147,42 @@ export function runnerEgressFor(
     authorizedUris: [...authorizedUris],
     declaredUris: [...(auth.authorized_uris ?? [])],
     allowAllUris,
+  };
+}
+
+/**
+ * What the sidecar needs to run an auth's `connect.tool` login and bound its runner, the same for a
+ * dashboard connect and a run start. `null` when the auth names no login tool, or has no
+ * `delivery.http` to inject the captured session into.
+ */
+export function buildConnectLogin(
+  authKey: string,
+  auth: AfpsManifestAuth,
+  variables: Readonly<Record<string, string>>,
+  inputs: Record<string, string>,
+): {
+  connectLogin: NonNullable<IntegrationSpawnSpec["connectLogin"]>;
+  egress: IntegrationSpawnSpec["egress"];
+} | null {
+  const toolName = connectToolName(auth);
+  const deliveryHttp = auth.delivery?.http;
+  if (toolName === undefined || !deliveryHttp) return null;
+  const { produces, reauth_on: reauthOn } = getAppstrateConnectMeta(auth.connect) ?? {};
+  // A connect auth's entries carry no credential field, only variables (AFPS §7.9).
+  const authorizedUris = renderAuthAuthorizedUris(auth, {}, variables);
+  return {
+    connectLogin: {
+      toolName,
+      ...(produces ? { produces } : {}),
+      authKey,
+      authType: auth.type,
+      authorizedUris,
+      deliveryHttp,
+      variables: { ...variables },
+      inputs,
+      ...(reauthOn ? { reauthOn: [...reauthOn] } : {}),
+    },
+    egress: runnerEgressFor(auth, authorizedUris),
   };
 }
 

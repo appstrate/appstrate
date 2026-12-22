@@ -350,22 +350,13 @@ placed after them, then start it.
 Run each as `PGLITE_DATA_DIR=./data/pglite bun scripts/migration/<script>.ts`,
 then with `--apply` (use the `PGLITE_DATA_DIR` of your `.env` if it sets one).
 
-### Keeping `docker-compose.yml` in sync
+### Your `.env` and the platform container
 
-Env defaults live in the platform's schema, not the compose file. An older
-on-disk `docker-compose.yml` can still pin a stale default (e.g. `MODULES`)
-that masks newer schema values. `appstrate doctor` flags this under a
-**Compose drift** section when it detects a local install. To strip the
-stale duplicated defaults — backing up the file first and preserving any
-edits you made (extra services, mounts, comments) — run:
-
-```bash
-appstrate install --upgrade-compose          # ~/appstrate
-appstrate install --upgrade-compose --dir /srv/appstrate
-```
-
-It never touches `.env` or runs Docker; restart the stack afterwards
-(`docker compose up -d`) to apply.
+The `appstrate` service receives the whole `.env` through `env_file`, so a
+variable you add there applies after `docker compose up -d`. Defaults live in
+the platform's schema, not in the compose file. The rules (which values the
+compose file forces, quoting, a missing `.env`) are in
+[Docker Compose](https://docs.appstrate.com/self-hosting/docker-compose#what-the-platform-container-receives).
 
 ## Configuration
 

@@ -155,6 +155,28 @@ describe("platform prompt forms", () => {
       }
     });
 
+    it("tells a run on the user's machine that the user reads its messages, and its last one is the result", () => {
+      const section = (machine: Parameters<typeof render>[1]) =>
+        render(undefined, machine)
+          .systemPrompt.split("### Communication\n")[1]!
+          .split("\n\n")
+          .slice(0, 2);
+      const audience =
+        "**The user reads every message you write, in the terminal output of this run, and cannot " +
+        "reply.** Tell them, as plain text, the findings and errors they need to know.";
+      expect(section({})).toEqual([
+        audience,
+        "**A turn without a tool call ends the run.** Once the work is done, end your turn with " +
+          "your result as text and no tool call: your last message is the result the user reads. " +
+          "Never call a tool to say that you are finished.",
+      ]);
+      expect(section({ outputSchema })).toEqual([
+        audience,
+        "**A turn without a tool call ends the run.** Before that, deliver the result with " +
+          '`output`, as "Output Format" below says. Never call a tool to say that you are finished.',
+      ]);
+    });
+
     it("says how the run ends", () => {
       const ends = "**A turn without a tool call ends the run.** ";
       const endsOnceAlone =

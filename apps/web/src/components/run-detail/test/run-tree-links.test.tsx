@@ -286,7 +286,7 @@ describe("a child's line in the Journal", () => {
     const queries = queryClient.getQueryCache().getAll().length;
     const html = journal(queryClient);
     expect(html).toContain('data-run-id="run_c"');
-    expect(html).toContain("Annulé");
+    expect(html).toContain("annulé");
     const lists = queryClient.getQueryCache().findAll({ queryKey: listOf(queryClient).queryKey });
     expect(lists).toHaveLength(1);
     expect(queryClient.getQueryCache().getAll().length).toBe(queries);

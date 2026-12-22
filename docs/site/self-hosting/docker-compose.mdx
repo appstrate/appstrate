@@ -54,7 +54,7 @@ EOF
 
 `CONNECTION_ENCRYPTION_KEY` must be 32 bytes, base64-encoded. `UPLOAD_SIGNING_SECRET`, `RUN_TOKEN_SECRET` and `CONNECT_SESSION_SECRET` must be at least 16 characters. Keep a copy of `CONNECTION_ENCRYPTION_KEY`: losing it makes every stored credential unreadable. The tier templates need only `POSTGRES_PASSWORD` and the five application secrets, plus `MINIO_ROOT_PASSWORD` on Tier 3 (`POSTGRES_USER` defaults to `appstrate`, and Tier 1 and 2 have no MinIO).
 
-Select the Docker sandbox backend, which runs the terminal and file tools and the integrations that run locally. The Compose files pass `SANDBOX_ADAPTER` through with no fallback: left unset, the instance runs only agents with no local integration and refuses the others at launch.
+Select the Docker sandbox backend, which runs the terminal and file tools and the integrations that run locally. The Compose files give `SANDBOX_ADAPTER` no fallback: left unset, the instance runs only agents with no local integration and refuses the others at launch.
 
 ```bash
 echo "SANDBOX_ADAPTER=docker" >> .env
@@ -97,22 +97,32 @@ The first start pulls the platform, the sidecar and the six MCP runner images. C
 
 </Steps>
 
-## Compose forwards only what it lists
+## What the platform container receives
 
-The `appstrate` service gets its configuration from the `environment:` list of the Compose file, not from the whole `.env`. A variable that is not named there never reaches the container, whatever `.env` says.
+The `appstrate` service takes the whole `.env` beside the Compose file, through `env_file`. Every variable of [Environment Variables](/self-hosting/environment-variables) applies once it is in `.env` and the container is recreated with `docker compose up -d` (`docker compose restart` keeps the old values). No other service receives the file.
 
-The root file and the three tier templates forward the variables most installs set: the `AUTH_*` closed-mode settings including `AUTH_BOOTSTRAP_TOKEN`, `EGRESS_ALLOW_INTERNAL_HOSTS`, SMTP, Google and GitHub sign-in, `PLATFORM_RUN_LIMITS` and `INLINE_RUN_LIMITS`, `PROXY_URL`, `MODEL_CATALOG_URL`, and the two proxy limits `LLM_PROXY_LIMITS` and `CREDENTIAL_PROXY_LIMITS` (Preview). The two sets differ a little: only the root file forwards the `STRIPE_*` and `EE_*` variables of the commercial module, and only the tier templates forward `FIRECRACKER_RUNNER_URL`, `FIRECRACKER_RUNNER_TOKEN` and `FIRECRACKER_RUNNER_TLS_REQUIRED`. The current files also forward `INTEGRATION_OAUTH_CIMD` and the `MICROSOFT_*` sign-in variables.
+The `environment:` list of the same service wins over `.env`. It holds only what the Compose file computes, requires or forces:
 
-Some variables are still not forwarded by the root file or by any file in `examples/self-hosting/`, for example `FILE_MAX_BYTES` and `STORAGE_DELETION_WORKER_INTERVAL_MS`. Before relying on a variable, check that it appears under `appstrate.environment`. If it does not, add a bare `- NAME` line to pass it through from `.env`:
+- the five secrets it refuses to start without (`BETTER_AUTH_SECRET`, `CONNECTION_ENCRYPTION_KEY`, `UPLOAD_SIGNING_SECRET`, `RUN_TOKEN_SECRET`, `CONNECT_SESSION_SECRET`), with the value of `.env`;
+- the addresses and credentials of the bundled services: `DATABASE_URL`, `REDIS_URL` where Redis is bundled, `S3_ENDPOINT` and `AWS_*` where MinIO is (the root file accepts an `S3_ENDPOINT` of your own), and `FS_STORAGE_PATH`, the mounted volume, on Tier 1 and 2;
+- where MinIO is bundled, `S3_BUCKET` and `S3_REGION`, and everywhere `BUN_CONFIG_MAX_HTTP_REQUESTS`: the value of `.env`, or a default when it has none;
+- `PORT` (3000 inside the container; the `PORT` of `.env` is the host port), `DOCKER_SOCKET` and `NODE_ENV=production`;
+- the sidecar and runner images, all at `APPSTRATE_VERSION`.
 
-```yaml
-services:
-  appstrate:
-    environment:
-      - FILE_MAX_BYTES
+Four rules about the file:
+
+- **It must exist.** Compose refuses to start without it. A variable exported in your shell does not reach the container by itself, and does not replace the value `.env` gives it. To take a value from the shell, reference it in `.env`: `SMTP_PASS=${SMTP_PASS}`. The names the Compose file reads itself, written `${NAME}` in it, are the exception: there the shell wins over `.env`. They are the five secrets, `POSTGRES_*`, `MINIO_ROOT_*`, `S3_BUCKET` and `S3_REGION` where MinIO is bundled, `PORT`, `APPSTRATE_VERSION`, `BUN_CONFIG_MAX_HTTP_REQUESTS` and the few others you see in your file. Unset them in your shell before you run Compose.
+- **Quote JSON and secrets with single quotes.** Compose replaces `$NAME` in an unquoted or double-quoted value, and cuts an unquoted value at a space followed by `#`. Between single quotes the value is literal.
+- **An empty value counts as unset.** `SMTP_HOST=` leaves the default in place. Where a variable can be switched off, its row names the word to write, such as `off`.
+- **On Tier 1 and 2, `S3_BUCKET` switches file storage** from the volume to that bucket. Set it only with the region, endpoint and `AWS_*` credentials of a bucket you run.
+
+To see the result before you start the stack, run the command below. It prints your secrets, so do not paste its output anywhere.
+
+```bash
+docker compose config appstrate
 ```
 
-A Compose file that predates 1.0.0-beta.65 forwards less. It does not pass `AUTH_BOOTSTRAP_TOKEN`, `EGRESS_ALLOW_INTERNAL_HOSTS` or `MODEL_CATALOG_URL`, and its tier templates also omit the SMTP and Google and GitHub sign-in variables, the run limits and the proxy setting (fixed in #1726). If you keep such a file, either replace it with the current one (diff it against yours first) or add the missing lines yourself. `appstrate install` on an existing directory rewrites the file for you, see [Upgrading](/self-hosting/upgrading).
+A Compose file with no `env_file` comes from an earlier release: it hands the container only the variables named under `appstrate.environment`, and ignores the others without a word. Replace it with the current one (diff it against yours first). `appstrate install` on an existing directory rewrites the file for you, see [Upgrading](/self-hosting/upgrading).
 
 ## Pin a version
 
@@ -136,7 +146,7 @@ curl http://localhost:3000/health
 
 ## First owner
 
-Open the dashboard and follow [Auth modes](https://github.com/appstrate/appstrate/blob/main/examples/self-hosting/AUTH_MODES.md). In the default open mode you sign up and create the first organization. For a private instance, set the `AUTH_*` closed-mode variables and an `AUTH_BOOTSTRAP_TOKEN` in `.env`, and claim the instance at `<APP_URL>/claim` (the current Compose files forward the token, see [above](#compose-forwards-only-what-it-lists)).
+Open the dashboard and follow [Auth modes](https://github.com/appstrate/appstrate/blob/main/examples/self-hosting/AUTH_MODES.md). In the default open mode you sign up and create the first organization. For a private instance, set the `AUTH_*` closed-mode variables and an `AUTH_BOOTSTRAP_TOKEN` in `.env`, and claim the instance at `<APP_URL>/claim`.
 
 ## Persistent data
 

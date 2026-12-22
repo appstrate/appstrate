@@ -614,10 +614,10 @@ describe("resolveAppstratePort on upgrade (skip preflight, inherit from .env)", 
     expect(out).toBe(3000);
   });
 
-  it("ignores --port on upgrade (mergeEnv existing-wins semantics)", async () => {
+  it("ignores --port on upgrade (the installed .env keeps its line)", async () => {
     const port = await holdEphemeralPort(servers);
     // User passes --port 4000, but the existing .env has PORT=<held>.
-    // mergeEnv would keep <held>, so we must too — returning 4000
+    // The upgrade keeps <held>, so we must too — returning 4000
     // here would bind the stack to a port the compose file won't use.
     const out = await resolveAppstratePort(
       "4000",
@@ -639,7 +639,7 @@ describe("resolveAppstratePort on upgrade (skip preflight, inherit from .env)", 
     // `detectInstallMode` returns `upgrade` on `hasCompose` alone (it
     // also treats a half-installed dir as upgrade to avoid clobbering
     // the user's work). But without a `.env` there's nothing to
-    // inherit: `mergeEnv({}, fresh) === fresh`, so the stack is about
+    // inherit: the `.env` is written whole, so the stack is about
     // to come up on fresh ports. We genuinely need the preflight.
     const port = await holdEphemeralPort(servers);
     await expect(
@@ -893,7 +893,7 @@ describe("resolveBootstrapEmail (issue #228) — non-interactive paths", () => {
       nonInteractive: true,
     });
     expect(result.bootstrapOwnerEmail).toBe("admin@acme.com");
-    // `mergeEnv` keeps whatever token `.env` holds; one minted here would be
+    // The upgrade keeps whatever token `.env` holds; one minted here would be
     // printed to the operator and then refused at /claim.
     expect(result.bootstrapToken).toBeUndefined();
     const notes: string[] = [];
@@ -939,7 +939,7 @@ describe("resolveBootstrapEmail (issue #228) — non-interactive paths", () => {
     expect(result).toEqual({});
   });
 
-  it("returns empty on upgrade without env var (mergeEnv preserves existing .env)", async () => {
+  it("returns empty on upgrade without env var (the installed .env stays)", async () => {
     delete process.env.APPSTRATE_BOOTSTRAP_OWNER_EMAIL;
     const result = await resolveBootstrapEmail({
       tier: 3,
@@ -1667,7 +1667,7 @@ describe("resolveAppUrl (issue #822) — non-interactive paths", () => {
     ).rejects.toThrow(/origin only/);
   });
 
-  it("upgrade inherits the existing APP_URL from .env (mergeEnv — existing wins)", async () => {
+  it("upgrade inherits the existing APP_URL from .env (the installed line stays)", async () => {
     const existing = {
       hasEnv: true,
       hasCompose: true,
@@ -1769,7 +1769,7 @@ describe("assertLoopbackPortMatches (issue #822) — loopback port-mismatch guar
  * tier that reaches the per-tier installer — the value that decides which
  * `docker-compose.yml` template gets written. Getting it wrong is data
  * loss on a self-hosted box: swapping the template drops/adds services
- * (MinIO, Postgres) while `mergeEnv` keeps the old storage config, hiding
+ * (MinIO, Postgres) while `.env` keeps the old storage config, hiding
  * every stored package, upload and run artifact.
  *
  * The DI seam (`InstallCommandDeps`) stops the flow at the two terminal
@@ -1831,6 +1831,7 @@ describe("installCommand tier inheritance", () => {
       tier0Installed: false,
       tier0RunBackend: undefined as unknown,
       keepInstalledBackend: undefined as boolean | undefined,
+      leavesBundledMinio: undefined as boolean | undefined,
       infos: [] as string[],
       probeCalls: 0,
     };
@@ -1844,6 +1845,7 @@ describe("installCommand tier inheritance", () => {
         installDockerTier: async (_dir, tier, _port, _appUrl, dockerOpts) => {
           captured.dockerTier = tier;
           captured.keepInstalledBackend = dockerOpts.keepInstalledBackend;
+          captured.leavesBundledMinio = dockerOpts.leavesBundledMinio;
         },
         isDockerAvailable: async () => {
           captured.probeCalls += 1;
@@ -1862,7 +1864,7 @@ describe("installCommand tier inheritance", () => {
   it("inherits an existing Tier 3 install under --yes, skipping the tier default entirely", async () => {
     // The #829 hazard: the --yes default is Tier 2. Re-running on a Tier 3
     // deployment must keep Tier 3 — the Tier 2 template has no MinIO, while
-    // mergeEnv keeps the S3 config, so every stored object goes unreachable.
+    // `.env` keeps the S3 config, so every stored object goes unreachable.
     const dir = makeInstall({ "docker-compose.yml": COMPOSE.tier3, ".env": DOCKER_ENV });
     const c = await runInstall(dir);
     expect(c.dockerTier).toBe(3);
@@ -1909,6 +1911,20 @@ describe("installCommand tier inheritance", () => {
     const fresh = await runInstall(makeInstall({}), { tier: "3" });
     expect(fresh.dockerTier).toBe(3);
     expect(fresh.keepInstalledBackend).toBe(false);
+  });
+
+  it("leaves the bundled MinIO only when an installed Tier 3 is rewritten to a lower tier", async () => {
+    const installed = (compose: string) =>
+      makeInstall({ "docker-compose.yml": compose, ".env": DOCKER_ENV });
+    const lowered = await runInstall(installed(COMPOSE.tier3), { tier: "2" });
+    expect(lowered.dockerTier).toBe(2);
+    expect(lowered.leavesBundledMinio).toBe(true);
+
+    expect((await runInstall(installed(COMPOSE.tier3))).leavesBundledMinio).toBe(false);
+    // A Tier 1 install may name an S3 bucket of the operator's own: it is kept.
+    expect((await runInstall(installed(COMPOSE.tier1), { tier: "2" })).leavesBundledMinio).toBe(
+      false,
+    );
   });
 
   it("an upgrade of a tier-0 install names no backend", async () => {

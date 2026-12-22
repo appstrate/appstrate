@@ -15,8 +15,7 @@
  * Reproducibility contract:
  *   - A draft OR published agent run resolves `dependencies.skills`
  *     against the registry. The same manifest pin means the same bytes
- *     on every run, matching the export path (`assembleAgentBundle` in
- *     package-storage.ts).
+ *     on every run, matching the export path (`assembleAgentBundle`).
  *   - An unsatisfiable skill pin (including a never-published dependency)
  *     surfaces as a `DEPENDENCY_UNRESOLVED` BundleError from the bundle
  *     builder — never a silent draft fallback.

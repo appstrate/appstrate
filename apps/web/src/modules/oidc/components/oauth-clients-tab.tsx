@@ -25,7 +25,7 @@ import { OAuthClientFormModal, type CreatedSecret } from "./oauth-client-form-mo
 import { useOAuthClientColumns } from "./oauth-client-columns";
 
 interface OAuthClientsTabProps {
-  level?: "org" | "space";
+  level: "org" | "space";
 }
 
 export function OAuthClientsTab({ level }: OAuthClientsTabProps) {

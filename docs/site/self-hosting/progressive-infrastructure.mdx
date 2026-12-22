@@ -65,12 +65,13 @@ Opt-in, append them to `MODULES`:
 
 Disable what you do not use to reduce the attack surface. Keep `oidc` if you use the CLI, since `appstrate login` goes through it. The authoritative default is the `MODULES` row in [Environment Variables](/self-hosting/environment-variables), and module authoring is covered in the [modules README](https://github.com/appstrate/appstrate/blob/main/apps/api/src/modules/README.md).
 
-The Compose files pass `MODULES` through from `.env` and leave the default to the platform. An older on-disk Compose file can still pin a stale default that masks a newer one. `appstrate doctor` reports this under **Compose drift**, and `appstrate install --upgrade-compose` strips the stale defaults (it backs the file up and never touches `.env`).
+With Docker Compose, set `MODULES` in `.env`. Left unset, the platform's default applies. A Compose file kept from an earlier release can still pin an old list: delete its `MODULES` line, or replace the file (see [Upgrading](/self-hosting/upgrading)).
 
 ## Moving between tiers
 
 - **Adding Redis, or S3 for new installs**: set the variable and restart. The adapters swap at the next boot, and schedules are re-synced from the database.
 - **Tier 0 to PostgreSQL**: the repository ships no export tool for a PGlite directory. Set `DATABASE_URL` and restart for a fresh, empty schema. Migrations run at boot on both PGlite and PostgreSQL.
+- **Tier 3 to a lower tier with the installer**: `appstrate install --tier 2` removes `S3_BUCKET` and `S3_REGION` from `.env`, because MinIO is no longer deployed, and files go to the volume. Objects are not copied back.
 - **Filesystem to S3 on an instance that already holds files**: objects are not copied for you. Plan the copy yourself before switching `S3_BUCKET`.
 
 Migrations are applied automatically at boot and there is no built-in rollback. See [Upgrading](/self-hosting/upgrading).

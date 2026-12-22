@@ -47,7 +47,7 @@ The response is `{ id, key, keyPrefix, scopes }` and the only time `key` is retu
 
 The key format is `apst_` followed by 30 random characters and a 6 character checksum, so a leaked key can be recognised by secret scanners. `keyPrefix` (`apst_` plus 8 characters) identifies a key in lists without exposing it.
 
-`GET /api/api-keys/available-scopes` returns the scopes you can grant in the current space, and `GET /api/api-keys` lists the active (not revoked) keys of the space with `id`, `name`, `keyPrefix`, `scopes`, `created_by`, `created_by_name`, `expiresAt`, `lastUsedAt`, `revokedAt` and `createdAt`.
+`GET /api/api-keys/available-scopes` returns the scopes you can grant in the current space, and `GET /api/api-keys` lists the active keys of the space (neither revoked nor expired) with `id`, `name`, `keyPrefix`, `scopes`, `created_by`, `created_by_name`, `expiresAt`, `lastUsedAt`, `revokedAt` and `createdAt`.
 
 ## Using a key
 

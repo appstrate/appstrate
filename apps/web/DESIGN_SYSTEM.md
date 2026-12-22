@@ -1295,7 +1295,7 @@ name them (`tool-presentation.ts`), lookups behind a switch the panel keeps. Eac
 drawn with the thread's own step line (`CallLine`, `@appstrate/ui/transcript/call-step`, which
 the thread's `ToolCallLine` draws too), here a disclosure (`CallStep`): the bare 16px icon in
 the line's muted tone, label, id, chevron, a failure said by the small red cross named by its
-outcome (its message in the detail only), and the call's detail (`ToolResponseDetail`, `@appstrate/ui/transcript/tool-response-detail`) opening
+outcome (its message in the detail only), and the call's detail (`ToolCallDetail`, `@appstrate/ui/transcript/tool-response-detail`) opening
 inline under it, led by « Voir dans le fil ». Each turn's heading counts its calls with the group
 line's own words (`activityCounts`); a call opened from the thread or the Summary opens on its line
 of Tools, in view, listed even when it is a lookup the switch hides. Runs draws each run on two

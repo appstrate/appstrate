@@ -24,7 +24,8 @@ import { getEnv } from "@appstrate/env";
 import { mintSinkCredentials, type SinkCredentials } from "../lib/mint-sink-credentials.ts";
 import type { LoadedPackage } from "../types/index.ts";
 import type { Actor } from "../lib/actor.ts";
-import { extractRunAgentDenorm, freezeRunSpawnDependencies } from "./run-pipeline.ts";
+import { extractRunAgentDenorm } from "../lib/package-helpers.ts";
+import { freezeRunSpawnDependencies } from "./run-integration-versions.ts";
 import {
   missingIntegrationConnection,
   resolveRunConnectionsOrError,

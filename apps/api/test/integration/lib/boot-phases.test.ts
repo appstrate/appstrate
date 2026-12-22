@@ -17,16 +17,7 @@ import {
   markRunCapacityReady,
 } from "../../../src/services/orchestrator/agent-runtime-readiness.ts";
 import { shutdownScheduleWorker } from "../../../src/services/scheduler.ts";
-import { shutdownInlineCompactionWorker } from "../../../src/services/inline-compaction.ts";
-import { stopRunWatchdog } from "../../../src/services/run-watchdog.ts";
-import { stopRuntimeImageWarmer } from "../../../src/services/orchestrator/runtime-image-warmer.ts";
-import { stopSandboxReconciler } from "../../../src/services/orchestrator/sandbox-reconciler.ts";
-import { shutdownConnectionCallsRetentionWorker } from "../../../src/services/connection-calls-retention.ts";
-import { shutdownPersonalSpaceSweeperWorker } from "../../../src/services/personal-space-sweeper.ts";
-import { shutdownPairingCleanupWorker } from "../../../src/services/model-providers/pairing-cleanup-worker.ts";
-import { stopUploadGc } from "../../../src/services/uploads.ts";
-import { stopFileGc } from "../../../src/services/files.ts";
-import { stopStorageDeletionWorker } from "../../../src/services/storage-deletion.ts";
+import { stopPeriodicJobs } from "../../../src/lib/periodic-job.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { _setSandboxBackendForTesting } from "../../../src/services/orchestrator/sandbox-backends.ts";
 
@@ -39,19 +30,7 @@ describe("boot phases after the port is bound", () => {
     // the preload left them (runtime not initialised, run capacity ready).
     _resetAgentRuntimeReadinessForTesting();
     markRunCapacityReady();
-    stopRuntimeImageWarmer();
-    await stopSandboxReconciler();
-    stopUploadGc();
-    stopFileGc();
-    stopStorageDeletionWorker();
-    await Promise.all([
-      shutdownScheduleWorker(),
-      shutdownInlineCompactionWorker(),
-      stopRunWatchdog(),
-      shutdownConnectionCallsRetentionWorker(),
-      shutdownPersonalSpaceSweeperWorker(),
-      shutdownPairingCleanupWorker(),
-    ]);
+    await Promise.all([shutdownScheduleWorker(), stopPeriodicJobs(5_000)]);
   });
 
   it("bootRunCapacity() keeps refusing launches until the first initialize() ends", async () => {
@@ -88,7 +67,7 @@ describe("boot phases after the port is bound", () => {
     await phase;
     expect(() => assertRunCapacityReady()).not.toThrow();
     // The sandbox reconciler's first pass comes after the backend's initialize().
-    await stopSandboxReconciler();
+    await stopPeriodicJobs(5_000);
     expect(calls).toEqual(["cleanupOrphans", "initialize", "listSandboxes"]);
   });
 

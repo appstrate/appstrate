@@ -111,6 +111,7 @@ export function isRunCall(item: ToolCallItem): boolean {
 /**
  * What a run's header says of it: « en cours · 12 étapes » while it is known to go, its outcome
  * once over (`ended`: its own transcript ended, whatever the outcome the call states).
+ * `waiting`: the host reports it `pending`, which a call's stored `pending` does not prove.
  * `steps` is counted only once its transcript was read (the run was opened).
  */
 export function runSummary(
@@ -119,17 +120,25 @@ export function runSummary(
     status,
     launching,
     running,
+    waiting = false,
     ended,
     steps,
-  }: { status?: string; launching: boolean; running: boolean; ended: boolean; steps?: number },
+  }: {
+    status?: string;
+    launching: boolean;
+    running: boolean;
+    waiting?: boolean;
+    ended: boolean;
+    steps?: number;
+  },
 ): string {
   // Neither a terminal status nor a run known to go: what is known is left unsaid.
   const head = launching
     ? t("run.starting")
     : isTerminalRunStatus(status)
-      ? t(`run.status.${status}`)
+      ? t(`common:status.${status}`)
       : running
-        ? t("transcript.run.running")
+        ? t(waiting ? "common:status.pending" : "common:status.running")
         : ended
           ? t("transcript.run.ended")
           : null;

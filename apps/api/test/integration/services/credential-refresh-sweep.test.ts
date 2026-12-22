@@ -28,10 +28,7 @@ import { seedTestModelProviders } from "../../helpers/model-providers.ts";
 import { createMockOAuthServer } from "../../helpers/oauth-server.ts";
 import { logger } from "../../../src/lib/logger.ts";
 import { createApiKeyCredential } from "../../../src/services/model-providers/credentials.ts";
-import {
-  scanCredentialRefreshes,
-  shutdownCredentialRefreshSweep,
-} from "../../../src/services/credential-refresh-sweep.ts";
+import { scanCredentialRefreshes } from "../../../src/services/credential-refresh-sweep.ts";
 
 const HOUR = 60 * 60_000;
 
@@ -40,7 +37,6 @@ const mockServer = createMockOAuthServer();
 
 afterAll(async () => {
   mockServer.stop();
-  await shutdownCredentialRefreshSweep();
   await restoreDiscoveredModules();
 });
 
@@ -157,6 +153,14 @@ describe("credential refresh sweep — integration connections", () => {
       expect(decryptCredentialsToStringMap((await readRow(id)).credentialsEncrypted)).toMatchObject(
         { access_token: "fresh_token" },
       );
+    });
+
+    it("starts no exchange once told to stop", async () => {
+      await publish();
+      await seedConnection({ expiresInMs: -HOUR });
+
+      expect((await scanCredentialRefreshes(AbortSignal.abort())).integrations).toBe(1);
+      expect(mockServer.tokenRequests()).toHaveLength(0);
     });
 
     it("refreshes an org-level connection (no space)", async () => {

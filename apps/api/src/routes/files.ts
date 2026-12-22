@@ -4,7 +4,7 @@
  * Files API — gallery listing, metadata, content download, delete.
  *
  *   GET    /api/files             → list (files:read, actor-filtered)
- *   GET    /api/files/:id         → metadata DTO (+ derived `downloadable`)
+ *   GET    /api/files/:id         → metadata DTO (+ derived `capabilities`)
  *   GET    /api/files/:id/content → 307 → presigned GET, or proxy-stream
  *   DELETE /api/files/:id         → delete (files:delete perm OR creator)
  *
@@ -124,7 +124,7 @@ export function createFilesRouter() {
   );
 
   // GET /api/files/:id/content — download the bytes. Gated by the derived
-  // `downloadable` flag (a user upload is served only to its creator). 307 to a
+  // `capabilities.download` (a user upload is served only to its creator). 307 to a
   // presigned GET when storage supports it (S3 with a public endpoint), else
   // proxy-stream. Content-Disposition: attachment.
   router.get("/files/:id/content", rateLimit(120), requireCeiling("files", "read"), async (c) => {
@@ -304,7 +304,7 @@ export function createFilePreviewRouter() {
     // no-op there.
     if (row.purpose === "user_upload") {
       const tokenActor = actorFromIds(payload.u ?? null, payload.eu ?? null);
-      if (!tokenActor || !getFileCapabilities(row, tokenActor, { visible: true }).download) {
+      if (!tokenActor || !getFileCapabilities(row, tokenActor).download) {
         throw unauthorized("Preview token does not authorize this file");
       }
     }

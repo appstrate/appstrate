@@ -68,6 +68,7 @@ import { and, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { db, isEmbeddedDb } from "@appstrate/db/client";
 import { runs } from "@appstrate/db/schema";
 import { logger } from "../lib/logger.ts";
+import type { PeriodicJob } from "../lib/periodic-job.ts";
 import { stopAndFinalize } from "./run-cancel.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { cancelOrphanedTreeRuns, listOrphanedTreeRuns } from "./run-tree.ts";
@@ -94,44 +95,31 @@ interface RunWatchdogConfig {
   readonly maxFinalizesPerTick: number;
 }
 
-let watchdogTimer: ReturnType<typeof setTimeout> | null = null;
-let stopped = false;
-
-export async function startRunWatchdog(config: RunWatchdogConfig): Promise<void> {
-  stopped = false;
-  logger.info("run watchdog started", {
-    intervalSeconds: config.intervalSeconds,
-    stallThresholdSeconds: config.stallThresholdSeconds,
-  });
-  scheduleNext(config);
-}
-
-export async function stopRunWatchdog(): Promise<void> {
-  stopped = true;
-  if (watchdogTimer) {
-    clearTimeout(watchdogTimer);
-    watchdogTimer = null;
-  }
-}
-
-function scheduleNext(config: RunWatchdogConfig): void {
-  if (stopped) return;
-  // Small per-replica jitter (±15%) on the tick interval keeps multi-
-  // replica deployments from hammering the advisory lock in lockstep.
+export function runWatchdogJob(config: RunWatchdogConfig): PeriodicJob {
+  // Small per-process jitter (±15%) on the interval keeps multi-replica
+  // deployments from hammering the advisory lock in lockstep.
   const jitter = 1 + (Math.random() - 0.5) * 0.3;
-  const delayMs = Math.round(config.intervalSeconds * 1000 * jitter);
-  watchdogTimer = setTimeout(() => {
-    void runWatchdogTick(config).finally(() => scheduleNext(config));
-  }, delayMs);
+  return {
+    name: "run-watchdog",
+    everyMs: Math.round(config.intervalSeconds * 1000 * jitter),
+    // The boot orphan pass has just ended the runs already silent.
+    runAtStart: false,
+    run: (stop) => runWatchdogTick(config, stop),
+  };
 }
 
 /**
  * Single watchdog sweep: find stalled runs, finalize each as `failed`,
- * return the number of rows finalized. Exported for tests — production
- * code calls {@link startRunWatchdog} which schedules ticks on a loop.
+ * return the number of rows finalized. Once `stop` is aborted, the run being
+ * finalized is the last: the next sweep, here or on another replica, takes the
+ * rest. Exported for tests — production code goes through {@link runWatchdogJob}.
  */
-export async function runWatchdogTick(config: RunWatchdogConfig): Promise<number> {
-  const finalized = await sweepStalledRuns(config);
+export async function runWatchdogTick(
+  config: RunWatchdogConfig,
+  stop?: AbortSignal,
+): Promise<number> {
+  const finalized = await sweepStalledRuns(config, stop);
+  if (stop?.aborted) return finalized;
   // Then the child runs outliving their parent, which never delay a stalled run's end.
   try {
     await cancelOrphanedTreeRuns(
@@ -179,7 +167,7 @@ async function underSweepLock<T>(read: (executor: Executor) => Promise<T[]>): Pr
   });
 }
 
-async function sweepStalledRuns(config: RunWatchdogConfig): Promise<number> {
+async function sweepStalledRuns(config: RunWatchdogConfig, stop?: AbortSignal): Promise<number> {
   let candidates: WatchdogCandidate[];
   try {
     candidates = await collectCandidates(config);
@@ -194,6 +182,7 @@ async function sweepStalledRuns(config: RunWatchdogConfig): Promise<number> {
 
   let finalized = 0;
   for (const candidate of candidates) {
+    if (stop?.aborted) break;
     try {
       const message = stalledRunMessage(candidate, config.stallThresholdSeconds);
       if (await stopAndFinalize(candidate.id, "failed", message)) finalized++;

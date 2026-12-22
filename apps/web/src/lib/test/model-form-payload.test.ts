@@ -64,6 +64,7 @@ describe("buildModelFormPayload — capabilities", () => {
   const explicit = (overrides: Partial<ManualRowFields> = {}) =>
     build({
       fields: { ...CUSTOM, capabilitiesExplicit: true, ...overrides },
+      dirtyFields: { capabilitiesExplicit: true },
       capabilities: "explicit",
     });
 
@@ -80,6 +81,44 @@ describe("buildModelFormPayload — capabilities", () => {
 
   it("reads an unticked box as `false`, not as an unanswered question", () => {
     expect(explicit()).toMatchObject({ input: ["text"], reasoning: false });
+  });
+
+  it("leaves the boxes nobody touched as stored when the row opened with its capabilities on", () => {
+    // The endpoint published a context window only: an unticked box is "not known", not `false`.
+    const renamed = build({
+      fields: { ...CUSTOM, capabilitiesExplicit: true, label: "Qwen", contextWindow: "32768" },
+      dirtyFields: { label: true },
+      capabilities: "explicit",
+    });
+    expect(renamed).toEqual({
+      label: "Qwen",
+      modelId: "qwen3:8b",
+      contextWindow: 32768,
+      maxTokens: null,
+    });
+  });
+
+  it.each<[string, Partial<ManualRowFields>, Partial<ModelFormData>]>([
+    ["reasoning", { reasoning: true }, { reasoning: true }],
+    ["inputImage", { inputImage: true }, { input: ["text", "image"] }],
+  ])("ships the %s box alone once it is the one changed", (field, overrides, shipped) => {
+    expect(
+      build({
+        fields: { ...CUSTOM, capabilitiesExplicit: true, ...overrides },
+        dirtyFields: { [field]: true },
+        capabilities: "explicit",
+      }),
+    ).toEqual({ modelId: "qwen3:8b", contextWindow: null, maxTokens: null, ...shipped });
+  });
+
+  it("ships the boxes on screen when the row is pointed at another model", () => {
+    expect(
+      build({
+        fields: { ...CUSTOM, capabilitiesExplicit: true },
+        dirtyFields: { modelId: true },
+        capabilities: "explicit",
+      }),
+    ).toMatchObject({ input: ["text"], reasoning: false });
   });
 
   it("clears the modalities when neither box is ticked (the server refuses an empty array)", () => {
@@ -130,6 +169,7 @@ describe("buildModelFormPayload — explicit capabilities on a catalogued model"
   ) =>
     build({
       fields: { ...PREFILLED, ...overrides },
+      dirtyFields: Object.fromEntries(Object.keys(overrides).map((field) => [field, true])),
       capabilities: "explicit",
       catalogEntry,
     });
@@ -155,7 +195,11 @@ describe("buildModelFormPayload — explicit capabilities on a catalogued model"
   });
 
   it("ships all four for an endpoint no catalog describes", () => {
-    const data = build({ fields: PREFILLED, capabilities: "explicit" });
+    const data = build({
+      fields: PREFILLED,
+      dirtyFields: { capabilitiesExplicit: true },
+      capabilities: "explicit",
+    });
     expect(data).toMatchObject({
       input: ["text", "image"],
       contextWindow: 200000,
@@ -294,6 +338,11 @@ describe("rowToEntry — what a row ships, per describer", () => {
         endpointCapabilities: { contextWindow: 32768, reasoning: false },
       }),
       { modelId: "m", contextWindow: 32768, reasoning: false },
+    ],
+    [
+      "search: a capability OpenRouter does not publish is left to the server",
+      row({ id: "m", origin: "search", label: "Bare", contextWindow: 32768, source: "endpoint" }),
+      { label: "Bare", modelId: "m", contextWindow: 32768 },
     ],
     [
       "search: everything, the rate included",

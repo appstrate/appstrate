@@ -11,7 +11,7 @@
 
 import { describe, it, expect, beforeEach, afterAll } from "bun:test";
 import { eq } from "drizzle-orm";
-import { setPostBootstrapOrgHook, _authHookSlotsForTesting } from "@appstrate/db/auth";
+import { _authHookSlotsForTesting } from "@appstrate/db/auth";
 import { getTestApp } from "../helpers/app.ts";
 import { restoreAfterSuite } from "../helpers/auth.ts";
 import { useAuthEnv } from "../helpers/auth-env.ts";
@@ -36,7 +36,6 @@ async function redeem(body: Record<string, unknown>) {
 }
 
 restoreAfterSuite(_authHookSlotsForTesting.realmResolver);
-restoreAfterSuite(_authHookSlotsForTesting.postBootstrapOrg);
 
 describe("POST /api/auth/bootstrap/redeem", () => {
   beforeEach(async () => {
@@ -48,11 +47,6 @@ describe("POST /api/auth/bootstrap/redeem", () => {
     // accumulate consumption across cases.
     resetRateLimiters();
     await flushRedis();
-    // Wire the post-hook so the redeem route has a destination for its
-    // best-effort default-space provisioning. We don't assert on it here
-    // (covered in auth-bootstrap-org.test.ts) — we just need it not to
-    // be a no-op that hides a regression in the default path.
-    setPostBootstrapOrgHook(async () => {});
     setEnv({
       AUTH_BOOTSTRAP_TOKEN: VALID_TOKEN,
       AUTH_DISABLE_SIGNUP: "true",

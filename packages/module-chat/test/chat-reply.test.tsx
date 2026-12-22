@@ -213,7 +213,7 @@ describe("a run the reply launched", () => {
       turnEndEntry("e_end"),
     ]);
     expect(html).toContain('data-run-id="run_1"');
-    expect(html).toContain("run.status.success");
+    expect(html).toContain("common:status.success");
     expect(html).toContain('aria-expanded="false"');
     expect(html).toContain('href="/o/acme/s/all/agents/@acme/digest/runs/run_1"');
     expect(statusRegions(html)).toBe(0);

@@ -15,9 +15,9 @@ import {
 import { notFound } from "../lib/errors.ts";
 import { getSpaceScope, spacesOf, type SpacesScope } from "../lib/scope.ts";
 import { setCursorLinkHeader } from "../lib/pagination-link.ts";
-import { parseListLimit } from "@appstrate/core/list-query";
+import { parseListLimit, parseStrictQuery } from "@appstrate/core/list-query";
 import { z } from "zod";
-import { closedSet, parseEmptyQuery, parseStrictQuery } from "../lib/list-query.ts";
+import { closedSet, parseEmptyQuery } from "../lib/list-query.ts";
 
 /**
  * The feed's ceiling: the feed is the recipient's own, so no role grant is asked

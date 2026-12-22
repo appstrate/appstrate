@@ -3,8 +3,8 @@
 /**
  * The words a transcript is drawn with. The package carries no i18n runtime: each host (the run
  * Journal, the chat) provides one translate function, bound to the namespace both read (`chat`,
- * whose `tool.*`, `reasoning.*` and `transcript.*` families these components name), and the
- * language numbers and durations are written in.
+ * whose `tool.*`, `reasoning.*` and `transcript.*` families these components name, beside the run
+ * statuses' `common:status.*`), and the language numbers and durations are written in.
  */
 
 import { createContext, useContext } from "react";

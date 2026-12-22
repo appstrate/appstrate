@@ -347,6 +347,13 @@ through to the chain above — so a typo degrades silently. `apps/api/test/unit/
 pins every shipped mapping against a payload taken from the provider's docs for
 exactly that reason.
 
+`required_identity_claims` lists the claims a connection must have, by their name in
+the payload. The connect is refused (400 `identity_claims_missing`, nothing stored) when
+one is empty or absent both at the top level of the payload and among the mapped keys.
+Every mode that resolves an identity is held to it: OAuth, `connect.login`, a
+`connect.tool` run at `link`, and typed fields, whose payload is the submitted fields. A
+`connect.tool` with `run_at: "run-start"` resolves none, so the field has no effect there.
+
 The payload is assembled from three layers, earlier layers winning:
 
 1. the token response body;
@@ -389,7 +396,8 @@ selected tools (`tools_policy[t].required_scopes[authKey]`, `api_call` included)
 the `default_tools` an agent inherits, or `tools: "*"` (every `tools_policy`
 entry). A new connection whose kickoff sends no `scopes` gets `required_scopes` ∪ the
 scopes of the integration's `default_tools`; a reconnect keeps what the
-connection already holds. An existing connection is never widened
+connection already holds. A tool blocked in the space or by the organization counts for
+none of these. An existing connection is never widened
 on its own when an agent asks for more: the run answers `insufficient_scopes`, and
 the remedy is a new connection (below).
 

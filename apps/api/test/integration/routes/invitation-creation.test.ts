@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { beforeEach, describe, expect, it } from "bun:test";
+import { beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import { orgInvitations } from "@appstrate/db/schema";
 import type { SpaceAssignment } from "@appstrate/core/permissions";
@@ -72,6 +72,23 @@ describe("Invitation creation preserves pending access", () => {
     expect(pending[0]?.token).toBe(created.token);
     expect(pending[0]?.spaceAssignments).toEqual(created.space_assignments);
     expect((await app.request(`/invite/${created.token}/info`)).status).toBe(200);
+  });
+
+  it("answers a database failure with the neutral 500", async () => {
+    const ctx = await createTestContext();
+    const failing = spyOn(db, "transaction").mockRejectedValueOnce(
+      new Error('Failed query: insert into "org_invitations"'),
+    );
+    try {
+      const response = await invite(ctx, "guest@example.com");
+      expect(response.status).toBe(500);
+      expect(await response.json()).toMatchObject({
+        code: "internal_error",
+        detail: "An internal error occurred",
+      });
+    } finally {
+      failing.mockRestore();
+    }
   });
 
   it("allows a fresh invitation after the previous pending token has expired", async () => {

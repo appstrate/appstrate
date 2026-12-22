@@ -183,6 +183,12 @@ describe("renderEnvFile", () => {
     expect(idxC).toBeGreaterThan(idxB);
   });
 
+  it("quotes a value only when Compose would cut or replace it", () => {
+    const body = renderEnvFile({ ORG: "L'Atelier du Pain", TOKEN: "a$b" });
+    expect(body).toContain("ORG=L'Atelier du Pain\n");
+    expect(body).toContain("TOKEN='a$b'\n");
+  });
+
   it("emits KEY=value lines with no quoting", () => {
     const body = renderEnvFile(sample);
     expect(body).toContain("A_FIRST=aaa\n");

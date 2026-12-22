@@ -53,6 +53,7 @@ const SHARED = {
   scopes_granted: [],
   missing_scopes: [],
   extra_scopes: [],
+  refused_broader: false,
 };
 
 describe("launchWarningsToast", () => {

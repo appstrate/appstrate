@@ -53,7 +53,7 @@ import {
 import { getTestApp } from "../../helpers/app.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import { uploadPackageFiles } from "../../../src/services/package-items/storage.ts";
-import { buildAgentPackage } from "../../../src/services/package-storage.ts";
+import { buildAgentPackage } from "../../../src/services/bundle-assembly.ts";
 import { eq, sql } from "drizzle-orm";
 import { organizations, packageDistTags, packages, spacePackages } from "@appstrate/db/schema";
 import * as storage from "@appstrate/db/storage";

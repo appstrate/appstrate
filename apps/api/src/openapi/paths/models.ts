@@ -428,7 +428,7 @@ export const modelsPaths = {
       tags: ["Models"],
       summary: "Search OpenRouter models",
       description:
-        "Search available models on OpenRouter. Results include model capabilities (context window, max tokens, input modalities). Rate limited to 10 requests per minute.",
+        "Search available models on OpenRouter. Results include the capabilities OpenRouter publishes (context window, max tokens, input modalities, reasoning); one it does not publish is `null`. Rate limited to 10 requests per minute.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         {
@@ -466,13 +466,13 @@ export const modelsPaths = {
                         },
                         maxTokens: { type: ["integer", "null"], description: "Max output tokens" },
                         input: {
-                          type: "array",
+                          type: ["array", "null"],
                           items: { type: "string", enum: [...MODEL_INPUT_MODALITIES] },
-                          description: "Supported input types",
+                          description: "Supported input types; null when not published",
                         },
                         reasoning: {
-                          type: "boolean",
-                          description: "Whether model supports reasoning",
+                          type: ["boolean", "null"],
+                          description: "Whether the model reasons; null when not published",
                         },
                         cost: {
                           type: ["object", "null"],
@@ -509,6 +509,7 @@ export const modelsPaths = {
             },
           },
         },
+        "400": { $ref: "#/components/responses/ValidationError" },
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": { $ref: "#/components/responses/Forbidden" },
         "429": { $ref: "#/components/responses/RateLimited" },

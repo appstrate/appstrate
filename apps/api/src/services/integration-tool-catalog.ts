@@ -6,7 +6,7 @@
  * here.
  */
 
-import { and, desc, eq, isNull, or, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, or, type SQL } from "drizzle-orm";
 import type { PgColumn, SelectedFields } from "drizzle-orm/pg-core";
 import { isToolsWildcard } from "@appstrate/core/dependencies";
 import {
@@ -24,6 +24,7 @@ import { db } from "@appstrate/db/client";
 import {
   integrationToolApprovals,
   integrationToolBlocks,
+  type ToolAdmission,
   type ToolDefinition,
 } from "@appstrate/db/schema";
 import { ApiError } from "../lib/errors.ts";
@@ -45,13 +46,23 @@ export const levelName = (spaceId: string | null): ToolPolicyLevelName =>
 export const atLevel = (column: PgColumn, spaceId: string | null): SQL =>
   spaceId === null ? isNull(column) : eq(column, spaceId);
 
+/** The blocks holding at `level` on `packageIds`: the space's own and the organization's. */
+const blocksHolding = ({ orgId, spaceId }: ToolPolicyLevel, packageIds: readonly string[]) =>
+  and(
+    eq(integrationToolBlocks.orgId, orgId),
+    spaceId === null
+      ? isNull(integrationToolBlocks.spaceId)
+      : or(eq(integrationToolBlocks.spaceId, spaceId), isNull(integrationToolBlocks.spaceId)),
+    inArray(integrationToolBlocks.packageId, [...packageIds]),
+  );
+
 /** The organization's approvals (newest first) of `packageId`, and the blocks holding at `level`. */
 export function toolPolicyQueries(
   executor: Pick<typeof db, "select">,
   level: ToolPolicyLevel,
   packageId: string,
 ) {
-  const { orgId, spaceId } = level;
+  const { orgId } = level;
   return {
     approvals: <T extends SelectedFields>(fields: T) =>
       executor
@@ -69,19 +80,26 @@ export function toolPolicyQueries(
       executor
         .select(fields)
         .from(integrationToolBlocks)
-        .where(
-          and(
-            eq(integrationToolBlocks.orgId, orgId),
-            spaceId === null
-              ? isNull(integrationToolBlocks.spaceId)
-              : or(
-                  eq(integrationToolBlocks.spaceId, spaceId),
-                  isNull(integrationToolBlocks.spaceId),
-                ),
-            eq(integrationToolBlocks.packageId, packageId),
-          ),
-        ),
+        .where(blocksHolding(level, [packageId])),
   };
+}
+
+/** Per integration of `packageIds`, the names of its tools blocked at `level`, in one query. */
+export async function loadBlockedTools(
+  level: ToolPolicyLevel,
+  packageIds: readonly string[],
+): Promise<Map<string, string[]>> {
+  const byPackage = new Map<string, string[]>(packageIds.map((id) => [id, []]));
+  if (packageIds.length === 0) return byPackage;
+  const rows = await db
+    .select({
+      packageId: integrationToolBlocks.packageId,
+      toolName: integrationToolBlocks.toolName,
+    })
+    .from(integrationToolBlocks)
+    .where(blocksHolding(level, packageIds));
+  for (const { packageId, toolName } of rows) byPackage.get(packageId)!.push(toolName);
+  return byPackage;
 }
 
 export interface ToolPolicyRows {
@@ -199,23 +217,6 @@ export function toolBlockedInSpace(
   });
 }
 
-/**
- * What the blocks take away from one `api_call` config: blocking the call removes its upload too (an
- * upload dispatches through its call); blocking the upload alone leaves the call.
- */
-export function apiCallBlocks(
-  cfg: { toolName: string; uploadToolName?: string; uploadProtocols: readonly string[] },
-  blocks: readonly string[],
-): { callBlocked: boolean; uploadBlocked: boolean } {
-  const callBlocked = blocks.includes(cfg.toolName);
-  const uploadBlocked =
-    callBlocked ||
-    (cfg.uploadProtocols.length > 0 &&
-      cfg.uploadToolName !== undefined &&
-      blocks.includes(cfg.uploadToolName));
-  return { callBlocked, uploadBlocked };
-}
-
 /** The refusal of raw HTTP to a remote integration's MCP endpoint: its tools are the way in. */
 export function remoteMcpEndpointNotProxied(integrationId: string): ApiError {
   return new ApiError({
@@ -288,6 +289,59 @@ export function namedToolSelection(
   );
 }
 
+/** One tool at one definition: what an approval and a listing are keyed by. */
+export const toolKey = ({ name, fingerprint }: { name: string; fingerprint: string }) =>
+  `${name}\u0000${fingerprint}`;
+
+export interface ListedDefinition {
+  name: string;
+  fingerprint: string;
+  /** Null past the snapshot's size cap: a definition nobody can review is never approved. */
+  definition: ToolDefinition | null;
+}
+
+/**
+ * What `rule` and the organization's decisions approve on their own of the listed `tools`, and the
+ * approvals those replace. On a closed catalog only: a declared tool's first definition, whatever
+ * the rule, and under `auto` every other one. A changed tool's automatic approvals go, save those
+ * `listedKeys` still lists (two instances behind a templated URL); one that would exceed
+ * {@link MAX_APPROVED_FINGERPRINTS_PER_TOOL} is not approved.
+ */
+export function planToolAdmission<
+  A extends { tool_name: string; fingerprint: string; approved_by: string | null },
+>(input: {
+  rule: ToolAdmission;
+  manifest: IntegrationManifest;
+  /** The organization's approvals. */
+  approvals: readonly A[];
+  organizationBlocks: readonly string[];
+  tools: readonly ListedDefinition[];
+  /** {@link toolKey} of every definition the organization's snapshots list. */
+  listedKeys: ReadonlySet<string>;
+}): { approve: (ListedDefinition & { definition: ToolDefinition })[]; stale: A[] } {
+  const { rule, manifest, tools, listedKeys } = input;
+  const approve: (ListedDefinition & { definition: ToolDefinition })[] = [];
+  const stale: A[] = [];
+  if (!isClosedRemoteCatalog(manifest)) return { approve, stale };
+  const withheld = new Set([...hiddenToolNames(manifest), ...input.organizationBlocks]);
+  const declared = new Set(declaredToolNames(manifest));
+  for (const { definition, ...tool } of tools) {
+    if (definition === null || withheld.has(tool.name)) continue;
+    const held = input.approvals.filter((a) => a.tool_name === tool.name);
+    if (held.some((a) => a.fingerprint === tool.fingerprint)) continue;
+    if (rule !== "auto" && (held.length > 0 || !declared.has(tool.name))) continue;
+    const replaced = held.filter(
+      (a) =>
+        a.approved_by === null &&
+        !listedKeys.has(toolKey({ name: a.tool_name, fingerprint: a.fingerprint })),
+    );
+    if (held.length - replaced.length >= MAX_APPROVED_FINGERPRINTS_PER_TOOL) continue;
+    stale.push(...replaced);
+    approve.push({ ...tool, definition });
+  }
+  return { approve, stale };
+}
+
 type EffectiveToolStatus = "available" | "missing" | "pending" | "blocked";
 /** `declared`: in the manifest's catalog; `approved`: undeclared, approved by the organization; `listed`: only the server lists it. */
 type EffectiveToolOrigin = "declared" | "approved" | "listed";
@@ -296,6 +350,8 @@ export interface EffectiveToolEntry extends IntegrationToolCatalogEntry {
   status: EffectiveToolStatus;
   /** What the organization's decisions alone make of it: `status`, unless only the space blocks it. */
   organization_status: EffectiveToolStatus;
+  /** What it is with every block lifted. */
+  unblocked_status: Exclude<EffectiveToolStatus, "blocked">;
   origin: EffectiveToolOrigin;
   /** Holding an approval: a listed fingerprint is not approved. Declared, holding none: a listed definition changed. */
   modified: boolean;
@@ -368,7 +424,7 @@ export function resolveEffectiveToolCatalog(
     origin: EffectiveToolOrigin,
   ): EffectiveToolEntry => {
     const listed = listings.get(entry.name);
-    let status: EffectiveToolStatus;
+    let status: EffectiveToolEntry["unblocked_status"];
     let modified = false;
     if (!listed) {
       status = absenceIsMissing ? "missing" : "available";
@@ -383,11 +439,20 @@ export function resolveEffectiveToolCatalog(
       }
     }
     const byOrganization = blockedByOrganization.has(entry.name);
-    const organization_status = byOrganization ? "blocked" : status;
-    if (!blocked.has(entry.name))
-      return { ...entry, status, organization_status, origin, modified };
-    const block_level = byOrganization ? "organization" : "space";
-    return { ...entry, status: "blocked", organization_status, origin, modified, block_level };
+    const judged = {
+      ...entry,
+      status,
+      organization_status: byOrganization ? ("blocked" as const) : status,
+      unblocked_status: status,
+      origin,
+      modified,
+    };
+    if (!blocked.has(entry.name)) return judged;
+    return {
+      ...judged,
+      status: "blocked",
+      block_level: byOrganization ? "organization" : "space",
+    };
   };
 
   // Hidden tools are not approvable: the server may list them, the space never sees them.
@@ -429,13 +494,17 @@ export async function loadEffectiveToolCatalog(input: {
   packageId: string;
   manifest: IntegrationManifest;
   connectionIds: readonly (string | null)[];
-}): Promise<{ catalog: EffectiveToolEntry[]; snapshots: ToolSnapshot[] }> {
+}): Promise<{
+  catalog: EffectiveToolEntry[];
+  policy: ToolSpacePolicy;
+  snapshots: ToolSnapshot[];
+}> {
   const [policy, snapshots] = await Promise.all([
     loadToolPolicy({ orgId: input.orgId, spaceId: input.spaceId }, input.packageId, input.manifest),
     readToolSnapshots(input),
   ]);
   const catalog = resolveEffectiveToolCatalog({ integration: input.manifest, policy, snapshots });
-  return { catalog, snapshots };
+  return { catalog, policy, snapshots };
 }
 
 /**

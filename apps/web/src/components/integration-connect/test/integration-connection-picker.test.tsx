@@ -84,6 +84,7 @@ function candidate(id: string, label: string): Candidate {
     missing_scopes: [],
     scope_fit: "unjudged",
     extra_scopes: [],
+    refused_broader: false,
     is_own: true,
     allowed_actions: [],
   };
@@ -128,18 +129,10 @@ const DETAIL_KEY = $api.queryOptions("get", "/api/integrations/{packageId}", {
   },
 }).queryKey;
 
-/** An integration refusing broader connections at neither level, unless said. */
-function detailOf(refused = { space: false, organization: false }) {
-  return {
-    manifest: MANIFEST,
-    auths: [],
-    refuse_broader_connections: refused.space,
-    organization: { refuse_broader_connections: refused.organization },
-  };
-}
+const DETAIL = { manifest: MANIFEST, auths: [] };
 
-function withDetail(qc: QueryClient, refused?: Parameters<typeof detailOf>[0]): QueryClient {
-  qc.setQueryData(DETAIL_KEY, detailOf(refused));
+function withDetail(qc: QueryClient): QueryClient {
+  qc.setQueryData(DETAIL_KEY, DETAIL);
   return qc;
 }
 
@@ -165,9 +158,8 @@ function renderPicker(
   runBlocking: boolean,
   persistence?: Persistence,
   required = false,
-  refused?: { space: boolean; organization: boolean },
 ): string {
-  const qc = withDetail(new QueryClient(), refused);
+  const qc = withDetail(new QueryClient());
   qc.setQueryData(READINESS_KEY, readiness(res, runBlocking, required));
   return render(
     <IntegrationConnectionPicker
@@ -185,6 +177,7 @@ const EDIT = `member-pick-edit-${INTEGRATION}`;
 const LOCKED = `member-pick-locked-${INTEGRATION}`;
 
 const NO_STATUSES: IntegrationAuthStatus[] = [];
+const NO_BLOCKS: string[] = [];
 
 function PickerProbe({
   persistence,
@@ -193,8 +186,8 @@ function PickerProbe({
   authStatuses = NO_STATUSES,
   agentTools,
   agentScopes,
+  blockedTools = NO_BLOCKS,
   openPopup,
-  refusesBroader,
   onPicker,
 }: {
   persistence: ConnectionPickerPersistence;
@@ -203,8 +196,8 @@ function PickerProbe({
   authStatuses?: IntegrationAuthStatus[];
   agentTools?: string[] | "*";
   agentScopes?: string[];
+  blockedTools?: string[];
   openPopup?: ConnectionPickerDeps["openPopup"];
-  refusesBroader?: boolean;
   onPicker: (picker: ConnectionPicker | null) => void;
 }) {
   onPicker(
@@ -216,9 +209,9 @@ function PickerProbe({
         authStatuses,
         agentTools,
         agentScopes,
+        blockedTools,
         persistence,
         version,
-        refusesBroader,
       },
       openPopup ? { openPopup } : {},
     ),
@@ -1567,7 +1560,7 @@ describe("IntegrationConnectionPicker — scopes against the agent", () => {
       auth_key: "primary",
       type: "oauth2",
       required: true,
-      scopes: [],
+      scopes: ["read"],
       resource: null,
       connections: [],
       ready: true,
@@ -1601,10 +1594,9 @@ describe("IntegrationConnectionPicker — scopes against the agent", () => {
       manifest?: IntegrationManifestView;
       agentTools?: string[] | "*";
       agentScopes?: string[];
+      blockedTools?: string[];
       openPopup?: OpenPopup;
       pinned?: string[];
-      refusesBroader?: boolean;
-      inert?: boolean;
     } = {},
   ): ConnectionPicker {
     const qc = new QueryClient();
@@ -1615,7 +1607,6 @@ describe("IntegrationConnectionPicker — scopes against the agent", () => {
         member_pinned_connection_ids: opts.pinned ?? null,
       }),
     );
-    verdict.integrations[0]!.inert = opts.inert ?? false;
     qc.setQueryData(READINESS_KEY, verdict);
     const pickers: Array<ConnectionPicker | null> = [];
     render(
@@ -1625,8 +1616,8 @@ describe("IntegrationConnectionPicker — scopes against the agent", () => {
         authStatuses={CONNECTABLE}
         agentTools={opts.agentTools}
         agentScopes={opts.agentScopes}
+        blockedTools={opts.blockedTools}
         openPopup={opts.openPopup}
-        refusesBroader={opts.refusesBroader}
         onPicker={(p) => pickers.push(p)}
       />,
       { queryClient: qc },
@@ -1921,37 +1912,46 @@ describe("IntegrationConnectionPicker — scopes against the agent", () => {
   });
 
   it("refuses a bound broader connection where the integration does, naming its extra scopes", () => {
-    const conn = broad(WEB);
-    const picker = pickerOver([conn], { pinned: [WEB], refusesBroader: true });
+    const conn = { ...broad(WEB), refused_broader: true };
+    const picker = pickerOver([conn], { pinned: [WEB] });
     expect(picker.problems).toEqual([{ kind: "excessScopes", conn }]);
     expect(picker.grantedBeyond).toEqual([]);
     const line = t("excessScopesLine", { name: WEB, scopes: "Labels" });
     expect(fieldsHtml(picker)).toContain(`member-pick-modal-excess-warning-${WEB}`);
     expect(fieldsHtml(picker)).toContain(line);
-    // The resolver judges no inert requirement.
-    const inert = pickerOver([conn], { pinned: [WEB], refusesBroader: true, inert: true });
-    expect(inert.problems).toEqual([]);
+    // Broader is no problem on its own: the server says which one is refused.
+    expect(pickerOver([broad(WEB)], { pinned: [WEB] }).problems).toEqual([]);
+  });
+
+  it("connects without the scopes only a blocked tool of the agent needs", () => {
+    const manifest = {
+      ...OAUTH,
+      tools_policy: { send_mail: { required_scopes: { primary: ["send"] } } },
+    } as unknown as IntegrationManifestView;
+    const asks = (blockedTools: string[]) =>
+      pickerOver([], { manifest, agentTools: ["send_mail"], blockedTools }).connectsWithAgentScopes(
+        "primary",
+      );
+    expect(asks([])).toBe(true);
+    expect(asks(["send_mail"])).toBe(false);
   });
 
   it("offers a refused broader connection a new one, never an upgrade", () => {
-    const conn = broad(WEB);
-    const picker = withConnect(pickerOver([conn], { refusesBroader: true }));
+    const conn = { ...broad(WEB), refused_broader: true };
+    const picker = withConnect(pickerOver([conn]));
     const html = render(<>{actionsOf({ kind: "excessScopes", conn }, picker)}</>);
     expect(html).toContain(`member-pick-new-for-agent-${WEB}`);
     expect(html).not.toContain(`member-pick-upgrade-${WEB}`);
   });
 
-  it.each([
-    { space: true, organization: false },
-    { space: false, organization: true },
-  ])("says the refusal in the cell, whichever level sets it (%o)", (refused) => {
+  it("says the refusal in the cell", () => {
     const res = resolution({
-      candidates: [broad(WEB)],
+      candidates: [{ ...broad(WEB), refused_broader: true }],
       resolved_connection_ids: [WEB],
       error_code: "excess_scopes",
     });
     for (const locked of [res, { ...res, admin_pinned_connection_ids: [WEB] }]) {
-      const html = renderPicker(locked, true, undefined, false, refused);
+      const html = renderPicker(locked, true);
       expect(html).toContain(`member-pick-excess-warning-${WEB}`);
       // The seeded manifest declares no catalog: the raw scope.
       expect(html).toContain(t("excessScopesLine", { name: WEB, scopes: "labels" }));

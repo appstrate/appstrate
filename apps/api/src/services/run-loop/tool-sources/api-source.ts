@@ -52,7 +52,7 @@ import {
   apiCallSurface,
   apiUploadCallThrough,
   portFileReader,
-  shapeApiCallResponse,
+  saveApiCallResponse,
   type ApiCallSurface,
   type ToolSource,
   type WorkspacePort,
@@ -144,17 +144,12 @@ function apiUploadTool(spec: IntegrationSpawnSpec, cfg: ApiCallSpec): ApiUploadT
 }
 
 /**
- * The tools of `spec`'s `api_call` server: every one it lists (the
- * platform already kept only what the selection grants and the space does not block), its
- * `api_upload` hidden with its `api_call`.
+ * `spec` as its `api_call` tools are exposed: the launch kept only those the run is granted, and
+ * what the spec withholds is its server's.
  */
 function apiToolsSpec(spec: IntegrationSpawnSpec): IntegrationSpawnSpec {
-  const hidden = new Set(spec.hiddenTools ?? []);
-  for (const cfg of spec.apiCalls ?? []) {
-    if (hidden.has(cfg.toolName)) hidden.add(apiUploadToolNameFor(cfg.toolName));
-  }
-  const { toolAllowlist: _selection, ...rest } = spec;
-  return { ...rest, ...(hidden.size > 0 ? { hiddenTools: [...hidden] } : {}) };
+  const { toolAllowlist: _selection, hiddenTools: _hidden, blockedTools: _blocked, ...rest } = spec;
+  return rest;
 }
 
 /** A run's sticky cookies: the proxy's jar store, and the release of every jar it holds. */
@@ -236,22 +231,23 @@ export function apiToolSource(input: {
     if (!parsed.success) throw new Error(invalidApiCallArguments(parsed.error));
     // Past the run's ceiling the call waits its turn; the run's abort takes it out of the queue.
     const slot = await input.inFlight.acquire(callSignal);
-    let result: CallToolResult;
+    const toFile = planned.responseToFile;
     try {
-      result = await callApi(spec, run, parsed.data, input.cookies, callSignal, toolCallId);
+      return await callApi(
+        spec,
+        run,
+        parsed.data,
+        input.cookies,
+        callSignal,
+        toolCallId,
+        workspace && toFile !== undefined
+          ? (bytes, upstream) =>
+              saveApiCallResponse(bytes, upstream, { workspace, toFile, signal: callSignal })
+          : (bytes, upstream) => inlineResponse(spec.integrationId, bytes, upstream),
+      );
     } finally {
       slot.release();
     }
-    if (!workspace || planned.responseToFile === undefined) return result;
-    return shapeApiCallResponse(result, {
-      workspace,
-      toFile: planned.responseToFile,
-      signal: callSignal,
-      // Read only to spill a result kept aside, which a written response never is.
-      toolCallId: "",
-      runId: run.id,
-      readResource: (uri) => Promise.reject(new Error(`${uri} is not kept by this call`)),
-    });
   };
 
   return {
@@ -324,6 +320,12 @@ async function runUpload(
   return { content: [{ type: "text", text: JSON.stringify(result) }], isError: !result.ok };
 }
 
+/** Turns an upstream body into the call's result, while its bytes are held. */
+type DeliverResponse = (
+  bytes: Uint8Array,
+  upstream: UpstreamMeta,
+) => CallToolResult | Promise<CallToolResult>;
+
 async function callApi(
   spec: IntegrationSpawnSpec,
   run: ApiCallRun,
@@ -331,6 +333,7 @@ async function callApi(
   cookies: RunCookieJar,
   signal: AbortSignal,
   toolCallId: string | undefined,
+  deliver: DeliverResponse,
 ): Promise<CallToolResult> {
   const integrationId = spec.integrationId;
   const { value: body, contentType: bodyContentType } = await requestBody(
@@ -423,7 +426,6 @@ async function callApi(
     if (err instanceof ApiError) throw new Error(err.message, { cause: err });
     throw err;
   }
-  const contentType = result.headers.get("content-type");
   const upstream: UpstreamMeta = {
     status: result.status,
     headers: Object.fromEntries(
@@ -431,36 +433,48 @@ async function callApi(
     ),
   };
   const declared = result.headers.get("content-length") ?? "";
-  let content: CallToolResult["content"][number];
+  let received = false;
   try {
     // A large body holds a process-wide slot while it is buffered and turned into the result.
-    content = await withBufferedBody(
+    return await withBufferedBody(
       result.body,
       /^\d+$/.test(declared) ? Number(declared) : null,
       signal,
-      (bytes) =>
-        responseBlock(
-          integrationId,
-          bytes,
-          contentType,
-          result.truncated ? "\n[response truncated by the proxy's size limit]" : "",
-        ),
+      (bytes) => {
+        received = true;
+        journal(result.connectionId, String(result.status));
+        // `truncated` is known only once the body is read. A cut text stays useful; a cut binary
+        // would only be a corrupt file.
+        if (result.truncated && !isTextShapedContentType(result.headers.get("content-type"))) {
+          throw new Error(
+            `upstream_response_too_large: the request was sent and answered HTTP ${result.status}, ` +
+              `but its binary body is over the ${maxResponseBytes}-byte limit and was not kept. ` +
+              "Ask for a smaller part of it.",
+          );
+        }
+        return deliver(bytes, { ...upstream, ...(result.truncated ? { truncated: true } : {}) });
+      },
     );
   } catch (err) {
+    // The upstream answered: a body over the limit or a failed workspace write names its own reason.
+    if (received) throw err;
     // The credential went out: the failure is the upstream's, unless the call was stopped.
     const failed = bodyReadError(err, result.redactedHost, result.connectionId);
     journal(result.connectionId, stoppedOutcome(signal) ?? failed.code);
     throw new Error(`${failed.code}: ${failed.message}`, { cause: err });
   }
-  journal(result.connectionId, String(result.status));
-  // A cut text says so at its end; a cut binary would only be a corrupt file.
-  if (result.truncated && content.type !== "text") {
-    throw new Error(
-      `upstream_response_too_large: the request was sent and answered HTTP ${result.status}, but its ` +
-        `binary body is over the ${maxResponseBytes}-byte limit and was not kept. Ask for a smaller part of it.`,
-    );
-  }
-  return { content: [content], _meta: { [UPSTREAM_META_KEY]: upstream } };
+}
+
+/** The body for the model, its status on `_meta` for the run's result finisher. */
+function inlineResponse(
+  integrationId: string,
+  bytes: Uint8Array,
+  upstream: UpstreamMeta,
+): CallToolResult {
+  return {
+    content: [responseBlock(integrationId, bytes, upstream)],
+    _meta: { [UPSTREAM_META_KEY]: upstream },
+  };
 }
 
 /**
@@ -471,11 +485,11 @@ async function callApi(
 function responseBlock(
   integrationId: string,
   bytes: Uint8Array,
-  contentType: string | null,
-  truncated: string,
+  { headers }: UpstreamMeta,
 ): CallToolResult["content"][number] {
+  const contentType = headers["content-type"] ?? null;
   if (bytes.byteLength === 0 || isTextShapedContentType(contentType)) {
-    return { type: "text", text: new TextDecoder().decode(bytes) + truncated };
+    return { type: "text", text: new TextDecoder().decode(bytes) };
   }
   const mimeType = contentType ?? "application/octet-stream";
   if (isRasterImageMime(mimeType)) {

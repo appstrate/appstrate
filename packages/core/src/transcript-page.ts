@@ -7,6 +7,7 @@
  */
 
 import type { Context } from "hono";
+import { z } from "zod";
 import { invalidRequest } from "./api-errors.ts";
 import { listResponse, parseListLimit } from "./list-query.ts";
 import { setAfterLinkHeader } from "./pagination-link.ts";
@@ -30,6 +31,12 @@ export function parseTranscriptPosition(
   }
   return position;
 }
+
+/** The query of a transcript page; the values are `respondTranscriptPage`'s to check. */
+export const transcriptPageQuerySchema = z.strictObject({
+  after: z.string().optional(),
+  limit: z.string().optional(),
+});
 
 /**
  * The page after `?after=` (the last entry id the caller holds), at most `?limit=`, as the API

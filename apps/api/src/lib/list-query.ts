@@ -15,12 +15,12 @@
 import type { Context } from "hono";
 import { z } from "zod";
 import { zFilePurposeEnum } from "@appstrate/db/schema";
-import { parseListLimit, type ListPagination } from "@appstrate/core/list-query";
+import { parseListLimit, parseStrictQuery, type ListPagination } from "@appstrate/core/list-query";
 import { scopedNameRegex } from "@appstrate/core/validation";
 import type { AppEnv } from "../types/index.ts";
 import type { ListFilesFilters } from "../services/files.ts";
 import { assertSpaceId } from "./ids.ts";
-import { invalidRequest, parseBody, zodIssuesToFieldErrors } from "./errors.ts";
+import { invalidRequest } from "./errors.ts";
 
 /**
  * The query of a list that reads none: any parameter is a 400 naming it, so a
@@ -29,19 +29,6 @@ import { invalidRequest, parseBody, zodIssuesToFieldErrors } from "./errors.ts";
 export function parseEmptyQuery(c: Context): void {
   const [name] = Object.keys(c.req.queries());
   if (name !== undefined) throw invalidRequest(`Unknown query parameter '${name}'`, name);
-}
-
-/**
- * The query of a list read through `schema` (a `.strict()` object): an unknown
- * parameter or an invalid value is one 400 naming the parameter.
- */
-export function parseStrictQuery<S extends z.ZodType>(c: Context, schema: S): z.output<S> {
-  const parsed = schema.safeParse(c.req.query());
-  if (!parsed.success) {
-    const [issue] = zodIssuesToFieldErrors(parsed.error.issues);
-    throw invalidRequest(issue!.message, issue!.field);
-  }
-  return parsed.data;
 }
 
 /**
@@ -175,7 +162,7 @@ const listFilesQuerySchema = z
  * misspelled filter is a 400, never a silently widened listing.
  */
 export function parseListFilesQuery(c: Context<AppEnv>): ListFilesFilters {
-  const parsed = parseBody(listFilesQuerySchema, c.req.query());
+  const parsed = parseStrictQuery(c, listFilesQuerySchema);
   const filters: ListFilesFilters = {};
   if (parsed.purpose) filters.purpose = parsed.purpose;
   if (parsed.runId) filters.runId = parsed.runId;

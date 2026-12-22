@@ -196,7 +196,7 @@ export const envSchema = z
     // connect flow. Required: the hosted portal is the primary UI surface for
     // connecting integrations, so a deployment without this secret would boot
     // "successfully" with its main connect button dead. The
-    // installer generates it, upgrades backfill it via `mergeEnv`, and the
+    // installer generates it, upgrades append it to `.env`, and the
     // self-hosting compose templates loud-fail without it. Same comma-separated
     // keyring rotation as the upload secret; each key ≥16 chars. Keep separate
     // from BETTER_AUTH_SECRET / the upload secret so each can rotate
@@ -485,22 +485,6 @@ export const envSchema = z
           .filter(Boolean),
       ),
     PORT: z.coerce.number().int().positive().default(3000),
-    /**
-     * `/api/llm-proxy/*` response cache mode. Opt-in — default `off` keeps
-     * every API-key call hitting upstream verbatim.
-     *
-     *   - `off`     — cache layer skipped entirely.
-     *   - `simple`  — exact-match request hashing; cache hit on byte-
-     *                 identical body. Backed by Redis when `REDIS_URL` is
-     *                 set, in-memory per-process otherwise.
-     */
-    LLM_PROXY_CACHE_MODE: z.enum(["off", "simple"]).default("off"),
-    /**
-     * Per-entry TTL (seconds) for cached `/api/llm-proxy/*` responses
-     * when `LLM_PROXY_CACHE_MODE !== "off"`. Default 3600 (1h). Ignored
-     * when cache is off.
-     */
-    LLM_PROXY_CACHE_MAX_AGE: z.coerce.number().int().nonnegative().default(3600),
     /**
      * Operator overrides for the two `/api/llm-proxy/*` upstream deadlines.
      * Unset → the compiled defaults in

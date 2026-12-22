@@ -66,14 +66,8 @@ import type { AppEnv } from "../types/index.ts";
 import { logger } from "../lib/logger.ts";
 import { ApiError, badGateway, invalidRequest, internalError, notFound } from "../lib/errors.ts";
 import { readJsonBody } from "@appstrate/core/request-body";
-import { listResponse } from "@appstrate/core/list-query";
-import { parseListPagination } from "@appstrate/core/list-query";
-import {
-  parseStrictQuery,
-  parseFieldSelection,
-  paginate,
-  projectFields,
-} from "../lib/list-query.ts";
+import { listResponse, parseListPagination, parseStrictQuery } from "@appstrate/core/list-query";
+import { parseFieldSelection, paginate, projectFields } from "../lib/list-query.ts";
 import { setOffsetLinkHeader } from "../lib/pagination-link.ts";
 import { popupHtmlClose, popupHtmlError } from "../lib/oauth-popup-html.ts";
 import { negotiatePopupLanguage, popupText, type PopupKey } from "../lib/popup-i18n.ts";
@@ -120,7 +114,7 @@ import {
 } from "../services/integration-service.ts";
 import { discoverRemoteIntegration } from "../services/integration-discovery.ts";
 import { syncIntegrationFromServer } from "../services/integration-server-sync.ts";
-import { levelName } from "../services/integration-tool-catalog.ts";
+import { levelName, loadBlockedTools } from "../services/integration-tool-catalog.ts";
 import { assertScopesInAuthCatalog, listScopeSets } from "../services/integration-scope-sets.ts";
 import { readToolSnapshots } from "../services/integration-tool-snapshot-reads.ts";
 import {
@@ -624,6 +618,8 @@ export async function clientList(
   return { ...list, overrides: overridesAmong(spaces, choices, (choice) => choice.clientRef) };
 }
 
+const clientListQuerySchema = z.strictObject({ connection_id: z.string().optional() });
+
 /**
  * `?connection_id=` of a space's client list: the caller's own connection to reconnect from that
  * space, whose new client must meet its {@link ReconnectClientNeeds}; 404 for a connection the
@@ -635,7 +631,7 @@ async function reconnectReach(
   packageId: string,
   authKey: string,
 ): Promise<ReconnectClientNeeds | undefined> {
-  const connectionId = c.req.query("connection_id");
+  const { connection_id: connectionId } = parseStrictQuery(c, clientListQuerySchema);
   if (connectionId === undefined) return undefined;
   if (!("spaceId" in scope)) {
     throw invalidRequest("connection_id filters a space's client list only", "connection_id");
@@ -959,19 +955,23 @@ type ConnectSessionClaims = NonNullable<ReturnType<typeof readConnectToken>>;
 /**
  * The scopes a connect requests: the auth's `required_scopes`, the caller's, and — on a reconnect —
  * those already granted on the target connection, so an upgrade never silently shrinks. A new
- * connection whose caller sends no `scopes` takes those the integration's `default_tools` require;
- * an empty list asks for the required ones alone.
+ * connection whose caller sends no `scopes` takes those the integration's `default_tools` not
+ * blocked in the space require; an empty list asks for the required ones alone.
  */
-function connectScopes(
+async function connectScopes(
+  { scope, integrationId, authKey }: Pick<ConnectContext, "scope" | "integrationId" | "authKey">,
   manifest: IntegrationManifestDef,
-  authKey: string,
   requested: readonly string[] | undefined,
   target: ReconnectTarget | null,
-): string[] {
+): Promise<string[]> {
   const baseline =
     target || requested
       ? authRequiredScopes(manifest, authKey)
-      : defaultConnectionScopes(manifest, authKey);
+      : defaultConnectionScopes(
+          manifest,
+          authKey,
+          (await loadBlockedTools(scope, [integrationId])).get(integrationId)!,
+        );
   return [...new Set([...baseline, ...(requested ?? []), ...(target?.scopesGranted ?? [])])];
 }
 
@@ -1023,7 +1023,7 @@ async function beginHostedOAuth(
         })
       : null;
     if (claims.connection_id && !target) return { connectionGone: true };
-    scopes = connectScopes(manifest, claims.auth_key, claims.scopes, target);
+    scopes = await connectScopes(ctx, manifest, claims.scopes, target);
     const strategy = resolveStrategy(auth);
     if (!strategy.begin) throw new Error(`auth type '${auth.type}' has no begin`);
     begin = strategy.begin.bind(strategy);
@@ -1389,25 +1389,17 @@ export function createIntegrationsRouter() {
         scopesUnrequested: unrequested,
       });
     } catch (err) {
-      logger.error("Integration OAuth callback persistence failed", {
+      const code = err instanceof ApiError ? err.code : undefined;
+      // A refusal over the account itself says why: the person can sign in with another one.
+      const accountRefusal =
+        code === "identity_mismatch" || code === "identity_claims_missing" ? code : null;
+      logger[accountRefusal ? "warn" : "error"]("Integration OAuth callback persistence failed", {
         err: String(err),
       });
-      // Surface the actionable identity-mismatch message verbatim (reconnect
-      // authenticated a different account) instead of the generic fallback.
-      if (err instanceof ApiError && err.code === "identity_mismatch") {
-        return c.html(
-          popupHtmlError(language, say("apiError.identity_mismatch"), {
-            state,
-            packageId: result.packageId,
-          }),
-        );
-      }
-      return c.html(
-        popupHtmlError(language, say("connectPopup.saveFailed"), {
-          state,
-          packageId: result.packageId,
-        }),
+      const sentence = say(
+        accountRefusal ? `apiError.${accountRefusal}` : "connectPopup.saveFailed",
       );
+      return c.html(popupHtmlError(language, sentence, { state, packageId: result.packageId }));
     }
     return c.html(
       popupHtmlClose(language, { state, packageId: result.packageId }, scopesDenied, unrequested),
@@ -1735,7 +1727,12 @@ export function createIntegrationsRouter() {
       assertScopesInAuthCatalog(auth, authKey, body.scopes);
       // The kickoff deliberately does NOT walk the space's agents: scope upgrades are an explicit,
       // per-agent action. Endpoint validation + client lookup live in OAuth2Strategy.begin.
-      const scopes = connectScopes(manifest, authKey, body.scopes, target);
+      const scopes = await connectScopes(
+        { scope, integrationId: packageId, authKey },
+        manifest,
+        body.scopes,
+        target,
+      );
       const strategy = resolveStrategy(auth);
       if (!strategy.begin) {
         throw internalError();

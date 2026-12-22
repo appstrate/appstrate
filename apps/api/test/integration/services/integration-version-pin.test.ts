@@ -26,7 +26,7 @@ import {
   resolvedIntegrationVersionToDescriptor,
   type IntegrationManifestCache,
 } from "../../../src/services/integration-service.ts";
-import { freezeRunSpawnDependencies } from "../../../src/services/run-pipeline.ts";
+import { freezeRunSpawnDependencies } from "../../../src/services/run-integration-versions.ts";
 import { ApiError } from "../../../src/lib/errors.ts";
 import type { LoadedPackage } from "../../../src/types/index.ts";
 import { truncateAll } from "../../helpers/db.ts";

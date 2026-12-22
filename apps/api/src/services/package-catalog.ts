@@ -9,8 +9,8 @@ import type { AgentManifest, LoadedPackage } from "../types/index.ts";
 import { asRecord } from "@appstrate/core/safe-json";
 import { orgOrSystemFilter, notEphemeralFilter } from "../lib/package-helpers.ts";
 import { extractSkillIdsFromManifest, parseDraftManifest } from "../lib/manifest-utils.ts";
-import { isPackageReadableInSpace } from "../lib/package-access.ts";
 import { placedSql } from "./package-activation.ts";
+import { isPackageReadableInSpace } from "./package-placement.ts";
 import type { DbOrTx } from "../lib/db-helpers.ts";
 
 interface DbPackageRow {

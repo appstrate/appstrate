@@ -33,7 +33,6 @@ function makePayload(token: string): IntegrationCredentialsWire {
       {
         authKey: "primary",
         authType: "api_key",
-        fields: { apiKey: token },
         authorizedUris: ["https://api.test.appstrate.dev/**"],
       },
     ],
@@ -45,7 +44,6 @@ function makePayload(token: string): IntegrationCredentialsWire {
         allowServerOverride: false,
       },
     },
-    expiresAtEpochMs: { primary: null },
   };
 }
 
@@ -62,7 +60,6 @@ function makeWireJson(token: string): Record<string, unknown> {
       {
         auth_key: "primary",
         auth_type: "api_key",
-        fields: { apiKey: token },
         authorized_uris: ["https://api.test.appstrate.dev/**"],
       },
     ],
@@ -74,7 +71,6 @@ function makeWireJson(token: string): Record<string, unknown> {
         allow_server_override: false,
       },
     },
-    expires_at_epoch_ms: { primary: null },
   };
 }
 
@@ -92,7 +88,6 @@ describe("createIntegrationCredentialsSource", () => {
     });
     const cur = source.current();
     expect(cur.auths.length).toBe(1);
-    expect(cur.auths[0]!.fields.apiKey).toBe("tok-1");
     expect(source.deliveryPlans().primary?.value).toBe("tok-1");
   });
 
@@ -118,7 +113,7 @@ describe("createIntegrationCredentialsSource", () => {
       fetchFn,
     });
 
-    expect(source.current().auths[0]!.fields.apiKey).toBe("tok-1");
+    expect(source.deliveryPlans().primary?.value).toBe("tok-1");
     const ok = await source.refreshOnUnauthorized("primary", undefined);
     expect(ok).toBe(true);
     expect(calls.length).toBe(1);
@@ -127,7 +122,6 @@ describe("createIntegrationCredentialsSource", () => {
       "http://api/internal/integration-credentials/@test/integ/refresh?connection_id=conn-a",
     );
     expect(calls[0]!.headers.Authorization).toBe("Bearer run-tok");
-    expect(source.current().auths[0]!.fields.apiKey).toBe("tok-2");
     expect(source.deliveryPlans().primary?.value).toBe("tok-2");
   });
 
@@ -207,7 +201,7 @@ describe("createIntegrationCredentialsSource", () => {
     });
     expect(await source.refreshOnUnauthorized("primary", undefined)).toBe(false);
     // Payload unchanged.
-    expect(source.current().auths[0]!.fields.apiKey).toBe("tok-1");
+    expect(source.deliveryPlans().primary?.value).toBe("tok-1");
   });
 
   // 502 on a non-oauth2 auth is the platform counting the rejection: the POST
@@ -310,11 +304,10 @@ describe("createIntegrationCredentialsSource — setSessionOutputs (per-auth)", 
   function twoAuthPayload(): IntegrationCredentialsWire {
     return {
       auths: [
-        { authKey: "session", authType: "custom", fields: {}, authorizedUris: ["https://x/**"] },
+        { authKey: "session", authType: "custom", authorizedUris: ["https://x/**"] },
         {
           authKey: "apikey",
           authType: "api_key",
-          fields: { apiKey: "KEEP" },
           authorizedUris: ["https://x/**"],
         },
       ],
@@ -326,7 +319,6 @@ describe("createIntegrationCredentialsSource — setSessionOutputs (per-auth)", 
           allowServerOverride: false,
         },
       },
-      expiresAtEpochMs: { apikey: null },
     };
   }
 
@@ -343,8 +335,7 @@ describe("createIntegrationCredentialsSource — setSessionOutputs (per-auth)", 
       {
         authKey: "session",
         authType: "custom",
-        fields: { session_token: "SESS" },
-        authorizedUris: ["https://x/**"],
+        authorizedUris: ["https://x/session/**"],
       },
       { headerName: "Cookie", headerPrefix: "session=", value: "SESS", allowServerOverride: false },
     );
@@ -352,9 +343,9 @@ describe("createIntegrationCredentialsSource — setSessionOutputs (per-auth)", 
     const cur = source.current();
     const byKey = Object.fromEntries(cur.auths.map((a) => [a.authKey, a]));
     // Sibling api_key auth survives untouched.
-    expect(byKey.apikey?.fields.apiKey).toBe("KEEP");
+    expect(byKey.apikey?.authorizedUris).toEqual(["https://x/**"]);
     // Captured session replaced the connect.tool auth entry.
-    expect(byKey.session?.fields.session_token).toBe("SESS");
+    expect(byKey.session?.authorizedUris).toEqual(["https://x/session/**"]);
     expect(cur.auths.length).toBe(2);
 
     // Both delivery plans are injectable — the MITM sink on either
@@ -378,7 +369,6 @@ describe("createIntegrationCredentialsSource — setSessionOutputs (per-auth)", 
         {
           authKey: "session",
           authType: "custom",
-          fields: { session_token: val },
           authorizedUris: ["https://x/**"],
         },
         { headerName: "Cookie", headerPrefix: "session=", value: val, allowServerOverride: false },
@@ -465,7 +455,7 @@ describe("createIntegrationCredentialsSource — connect.tool re-login (P3)", ()
 
     expect(await source.refreshOnUnauthorized("primary", undefined)).toBe(true);
     expect(postCalls).toBe(1);
-    expect(source.current().auths[0]!.fields.apiKey).toBe("tok-2");
+    expect(source.deliveryPlans().primary?.value).toBe("tok-2");
   });
 
   it("applies cooldown + in-flight dedup to the re-login path", async () => {
@@ -690,7 +680,7 @@ describe("fetchInitialIntegrationCredentials", () => {
       "http://api/internal/integration-credentials/@scope/name?connection_id=conn-a",
     );
     expect(seen.auth).toBe("Bearer tok");
-    expect(out.auths[0]!.fields.apiKey).toBe("tok-x");
+    expect(out.deliveryPlans.primary?.value).toBe("tok-x");
   });
 
   it("CONTROL — omits the query entirely when there is no connection (connect run)", async () => {
@@ -758,7 +748,7 @@ describe("fetchInitialIntegrationCredentials", () => {
     // have credentials". This is the EXACT wire the platform's connect branch
     // emits (`serializeIntegrationCredentialsWire` of an empty wire), fed
     // through the real deserialization boundary into the real source.
-    const emptyWire = { auths: [], delivery_plans: {}, expires_at_epoch_ms: {} };
+    const emptyWire = { auths: [], delivery_plans: {} };
     const fetchFn = (async () =>
       new Response(JSON.stringify(emptyWire), { status: 200 })) as unknown as typeof fetch;
     const initialPayload = await fetchInitialIntegrationCredentials("@scope/name", "conn-a", {
@@ -787,7 +777,6 @@ describe("fetchInitialIntegrationCredentials", () => {
       {
         authKey: "session",
         authType: "custom",
-        fields: { session_token: "sess-1" },
         authorizedUris: ["https://api.example.test/**"],
       },
       {

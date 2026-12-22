@@ -110,8 +110,8 @@ interface PortOverrides {
  * firecracker module and points at the runner daemon.
  *
  * Only the two `runner*` values are secrets/deployment-specific; they are
- * preserved across upgrades by `mergeEnv` (existing wins) like every other
- * generated secret.
+ * preserved across upgrades like every other generated secret, unless the
+ * operator names the backend again.
  */
 export interface RunBackendEnv {
   adapter: "docker" | "firecracker";
@@ -315,11 +315,18 @@ export function generateEnvForTier(
 }
 
 /**
- * Render an `EnvVars` dict to a `.env` file body. Values are written
- * verbatim (no quoting) because every generator above returns URL/
- * ASCII-safe output — no whitespace, no `#`, no `"`. Keys are sorted
- * so the output is stable across invocations (easier to diff when
- * re-generating).
+ * One `.env` line that Docker Compose reads back as `value`. Quoted only when needed: the
+ * generated values never are, an operator's (org name, runner token) can be.
+ */
+export function envLine(key: string, value: string): string {
+  const literal = /[$#\r\n]|^['"\s]|\s$/.test(value);
+  return `${key}=${literal ? `'${value.replaceAll("'", "\\'")}'` : value}`;
+}
+
+/**
+ * Render an `EnvVars` dict to the `.env` body of a fresh install (an
+ * upgrade edits the installed text instead: `upgradeEnvText`). Keys are
+ * sorted so the output is stable across invocations.
  *
  * Footer branches on the closed-mode shape:
  *   - `AUTH_BOOTSTRAP_TOKEN` set → token-redemption pointer for the operator.
@@ -330,7 +337,7 @@ export function generateEnvForTier(
 export function renderEnvFile(env: EnvVars): string {
   const lines = Object.keys(env)
     .sort()
-    .map((key) => `${key}=${env[key]}`);
+    .map((key) => envLine(key, env[key]!));
   let closedModeFooter: string;
   if (env.AUTH_BOOTSTRAP_TOKEN) {
     closedModeFooter =

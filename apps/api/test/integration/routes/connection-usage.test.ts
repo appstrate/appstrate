@@ -466,7 +466,8 @@ describe("integration usage", () => {
     const refusal = async (query: Record<string, string>) =>
       (await get(`${spaceDoor}?${period(query)}`)).json();
     expect(await refusal({ agent_package_id: "nope" })).toMatchObject({
-      detail: "agent_package_id: must be a package id (@scope/name)",
+      code: "invalid_request",
+      param: "agent_package_id",
     });
     expect(await refusal({ timezone: "US/Pacific-New" })).toMatchObject({ param: "timezone" });
   });

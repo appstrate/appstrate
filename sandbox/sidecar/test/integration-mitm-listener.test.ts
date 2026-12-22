@@ -102,7 +102,6 @@ async function makeCaBundle() {
 function payload(
   authKey: string,
   authType: string,
-  fields: Record<string, string>,
   authorizedUris: string[],
 ): IntegrationCredentialsPayload {
   return {
@@ -110,7 +109,6 @@ function payload(
       {
         authKey,
         authType,
-        fields: Object.freeze({ ...fields }),
         authorizedUris: Object.freeze([...authorizedUris]),
       },
     ],
@@ -288,9 +286,7 @@ describe("MITM listener — strip + inject end-to-end", () => {
       caKeyPem: bundle.pems.caKeyPem,
     });
 
-    const pl = payload("vendor", "oauth2", { access_token: "fresh-token" }, [
-      `https://api.test.local/**`,
-    ]);
+    const pl = payload("vendor", "oauth2", [`https://api.test.local/**`]);
     const dp: Record<string, HttpDeliveryPlan> = {
       vendor: plan("Authorization", "fresh-token"),
     };
@@ -373,7 +369,7 @@ describe("MITM listener — strip + inject end-to-end", () => {
       caKeyPem: bundle.pems.caKeyPem,
     });
 
-    const pl = payload("vendor", "oauth2", { access_token: "fresh" }, [
+    const pl = payload("vendor", "oauth2", [
       "https://api.other.local/**", // does NOT match
     ]);
     const dp: Record<string, HttpDeliveryPlan> = { vendor: plan("Authorization", "fresh") };
@@ -434,9 +430,7 @@ describe("MITM listener — 401 refresh + retry", () => {
     const dp: Record<string, HttpDeliveryPlan> = {
       vendor: plan("Authorization", activeToken),
     };
-    const pl = payload("vendor", "oauth2", { access_token: activeToken }, [
-      "https://api.test.local/**",
-    ]);
+    const pl = payload("vendor", "oauth2", ["https://api.test.local/**"]);
 
     const creds: MitmCredentialSource = {
       current: () => pl,
@@ -515,7 +509,7 @@ describe("MITM listener — 401 refresh + retry", () => {
         allowServerOverride: false,
       },
     };
-    const pl = payload("vendor", "api_key", { api_key: "secret" }, ["https://api.test.local/**"]);
+    const pl = payload("vendor", "api_key", ["https://api.test.local/**"]);
 
     const creds: MitmCredentialSource = {
       current: () => pl,
@@ -575,7 +569,7 @@ describe("MITM listener — 401 refresh + retry", () => {
           allowServerOverride: false,
         },
       };
-      const pl = payload("vendor", "api_key", { api_key: "secret" }, ["https://api.test.local/**"]);
+      const pl = payload("vendor", "api_key", ["https://api.test.local/**"]);
       const creds: MitmCredentialSource = {
         current: () => pl,
         deliveryPlans: () => dp,
@@ -639,7 +633,7 @@ describe("MITM listener — 401 refresh + retry", () => {
           allowServerOverride: false,
         },
       };
-      const pl = payload("vendor", "api_key", { api_key: "secret" }, [
+      const pl = payload("vendor", "api_key", [
         "https://api.test.local/**",
         "https://rebind.test.local/**",
       ]);
@@ -714,7 +708,7 @@ describe("MITM listener — 401 refresh + retry", () => {
           allowServerOverride: false,
         },
       };
-      const pl = payload("vendor", "api_key", { api_key: "secret" }, ["https://api.test.local/**"]);
+      const pl = payload("vendor", "api_key", ["https://api.test.local/**"]);
       const revisions = ["rev-a", "rev-b", "rev-c"];
       const refreshed: Array<string | undefined> = [];
       const reported: Array<string | undefined> = [];
@@ -774,9 +768,7 @@ describe("MITM listener — 401 refresh + retry", () => {
       });
       let refreshCalls = 0;
       const dp: Record<string, HttpDeliveryPlan> = { vendor: plan("Authorization", "tok") };
-      const pl = payload("vendor", "oauth2", { access_token: "tok" }, [
-        "https://api.test.local/**",
-      ]);
+      const pl = payload("vendor", "oauth2", ["https://api.test.local/**"]);
       const creds: MitmCredentialSource = {
         current: () => pl,
         deliveryPlans: () => dp,
@@ -833,9 +825,7 @@ describe("MITM listener — connect.tool re-login (P3)", () => {
       const dp: Record<string, HttpDeliveryPlan> = {
         vendor: plan("X-Session", activeToken, ""),
       };
-      const pl = payload("vendor", "custom", { session: activeToken }, [
-        "https://api.test.local/**",
-      ]);
+      const pl = payload("vendor", "custom", ["https://api.test.local/**"]);
 
       const creds: MitmCredentialSource = {
         current: () => pl,
@@ -906,7 +896,7 @@ describe("MITM listener — connect.tool re-login (P3)", () => {
     const dp: Record<string, HttpDeliveryPlan> = {
       vendor: plan("X-Session", "stale", ""),
     };
-    const pl = payload("vendor", "custom", { session: "stale" }, ["https://api.test.local/**"]);
+    const pl = payload("vendor", "custom", ["https://api.test.local/**"]);
 
     const creds: MitmCredentialSource = {
       current: () => pl,
@@ -970,7 +960,7 @@ describe("MITM listener — connect.tool re-login (P3)", () => {
       let reauthCalls = 0;
 
       const dp: Record<string, HttpDeliveryPlan> = { vendor: plan("X-Session", "stale", "") };
-      const pl = payload("vendor", "custom", { session: "stale" }, ["https://api.test.local/**"]);
+      const pl = payload("vendor", "custom", ["https://api.test.local/**"]);
 
       const creds: MitmCredentialSource = {
         current: () => pl,
@@ -1028,7 +1018,7 @@ describe("MITM listener — connect.tool re-login (P3)", () => {
     const dp: Record<string, HttpDeliveryPlan> = {
       vendor: plan("X-Session", "stale", ""),
     };
-    const pl = payload("vendor", "custom", { session: "stale" }, ["https://api.test.local/**"]);
+    const pl = payload("vendor", "custom", ["https://api.test.local/**"]);
 
     const creds: MitmCredentialSource = {
       current: () => pl,
@@ -1085,7 +1075,7 @@ describe("MITM listener — telemetry", () => {
     const events: MitmListenerEvent[] = [];
 
     const creds: MitmCredentialSource = {
-      current: () => payload("v", "oauth2", { access_token: "t" }, ["https://api.test.local/**"]),
+      current: () => payload("v", "oauth2", ["https://api.test.local/**"]),
       deliveryPlans: () => ({ v: plan("Authorization", "t") }),
     };
 
@@ -1133,7 +1123,7 @@ describe("MITM listener — SSRF floor", () => {
       });
       const events: MitmListenerEvent[] = [];
       const creds: MitmCredentialSource = {
-        current: () => payload("v", "oauth2", { access_token: "t" }, ["https://**/**"]),
+        current: () => payload("v", "oauth2", ["https://**/**"]),
         deliveryPlans: () => ({ v: plan("Authorization", "t") }),
       };
       const recorded = makeRecordingFetch(async () => new Response("ok", { status: 200 }));
@@ -1189,7 +1179,7 @@ describe("MITM listener — SSRF floor", () => {
       });
       const events: MitmListenerEvent[] = [];
       const creds: MitmCredentialSource = {
-        current: () => payload("v", "oauth2", { access_token: "t" }, ["https://**/**"]),
+        current: () => payload("v", "oauth2", ["https://**/**"]),
         deliveryPlans: () => ({ v: plan("Authorization", "t") }),
       };
       const recorded = makeRecordingFetch(async () => new Response("ok", { status: 200 }));
@@ -1236,7 +1226,7 @@ describe("MITM listener — SSRF floor", () => {
     });
     const events: MitmListenerEvent[] = [];
     const creds: MitmCredentialSource = {
-      current: () => payload("v", "oauth2", { access_token: "t" }, ["https://**/**"]),
+      current: () => payload("v", "oauth2", ["https://**/**"]),
       deliveryPlans: () => ({ v: plan("Authorization", "t") }),
     };
     const recorded = makeRecordingFetch(async () => new Response("ok", { status: 200 }));
@@ -1285,7 +1275,7 @@ describe("MITM listener — SSRF floor", () => {
       });
       const events: MitmListenerEvent[] = [];
       const creds: MitmCredentialSource = {
-        current: () => payload("v", "oauth2", { access_token: "t" }, ["https://rebind.example/**"]),
+        current: () => payload("v", "oauth2", ["https://rebind.example/**"]),
         deliveryPlans: () => ({ v: plan("Authorization", "t") }),
       };
       const recorded = makeRecordingFetch(async () => new Response("ok", { status: 200 }));
@@ -1332,7 +1322,7 @@ describe("MITM listener — SSRF floor", () => {
     });
     const events: MitmListenerEvent[] = [];
     const creds: MitmCredentialSource = {
-      current: () => payload("v", "oauth2", { access_token: "t" }, ["https://gone.example/**"]),
+      current: () => payload("v", "oauth2", ["https://gone.example/**"]),
       deliveryPlans: () => ({ v: plan("Authorization", "t") }),
     };
     const recorded = makeRecordingFetch(async () => new Response("ok", { status: 200 }));
@@ -1377,7 +1367,7 @@ describe("MITM listener — SSRF floor", () => {
       caKeyPem: bundle.pems.caKeyPem,
     });
     const creds: MitmCredentialSource = {
-      current: () => payload("v", "oauth2", { access_token: "t" }, ["https://hop.example/**"]),
+      current: () => payload("v", "oauth2", ["https://hop.example/**"]),
       deliveryPlans: () => ({ v: plan("Authorization", "t") }),
     };
     const recorded = makeRecordingFetch(
@@ -1421,7 +1411,7 @@ describe("MITM listener — SSRF floor", () => {
         caKeyPem: bundle.pems.caKeyPem,
       });
       const creds: MitmCredentialSource = {
-        current: () => payload("v", "oauth2", { access_token: "t" }, ["https://pin.example/**"]),
+        current: () => payload("v", "oauth2", ["https://pin.example/**"]),
         deliveryPlans: () => ({ v: plan("Authorization", "t") }),
       };
       // No injected `fetch`: the production transport, observed at the runtime's own `fetch`.
@@ -1511,7 +1501,7 @@ describe("MITM listener — egress allowlist (#1458)", () => {
         },
       },
       credentials: {
-        current: () => payload("v", "oauth2", { access_token: "t" }, ["https://api.test.local/**"]),
+        current: () => payload("v", "oauth2", ["https://api.test.local/**"]),
         deliveryPlans: () => ({ v: plan("Authorization", "t") }),
       },
       resolveHostFn: stubResolveHost,
@@ -1689,7 +1679,7 @@ describe("MITM listener — egress allowlist (#1458)", () => {
       const { listener, caCertPem, calls } = await setup({
         egressPolicy: runnerPolicy(authorizedUris),
         credentials: {
-          current: () => payload("v", "oauth2", { access_token: "t" }, authorizedUris),
+          current: () => payload("v", "oauth2", authorizedUris),
           deliveryPlans: () => ({ v: plan("Authorization", "t") }),
         },
       });
@@ -1730,7 +1720,7 @@ describe("MITM listener — egress allowlist (#1458)", () => {
     const ctx = await setup({
       egressPolicy: compileRunnerEgressPolicy(egress, (h) => h === "internal.test"),
       credentials: {
-        current: () => payload("v", "oauth2", { access_token: "t" }, uris),
+        current: () => payload("v", "oauth2", uris),
         deliveryPlans: () => ({ v: plan("Authorization", "t") }),
       },
       resolveHostFn,
@@ -1833,7 +1823,7 @@ describe("MITM listener — per-SNI inner servers are off the loopback", () => {
         caKeyPem: bundle.pems.caKeyPem,
       }),
       credentials: {
-        current: () => payload("v", "oauth2", { access_token: "t" }, ["https://api.test.local/**"]),
+        current: () => payload("v", "oauth2", ["https://api.test.local/**"]),
         deliveryPlans: () => ({ v: plan("Authorization", "t") }),
       },
       resolveHostFn: stubResolveHost,

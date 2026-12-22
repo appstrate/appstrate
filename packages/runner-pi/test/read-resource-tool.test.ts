@@ -321,7 +321,7 @@ describe("largeResultFinisher with a workspace", () => {
   const finisher = (port = memoryWorkspace()) => {
     const store = createLargeResultStore({ maxBytesPerOwner: 1 << 20, maxTotalBytes: 1 << 20 });
     const finish = largeResultFinisher(store.open(owner), {
-      workspace: { port, runId: "run_1" },
+      workspace: { port },
     });
     return { port, store, finish };
   };
@@ -340,17 +340,20 @@ describe("largeResultFinisher with a workspace", () => {
     expect(text).not.toContain(READ_RESOURCE_TOOL);
   });
 
-  it("keeps an api_call's status line inline, out of the file its large body goes to", async () => {
+  it("keeps an api_call's status line and truncation notice inline, out of the file its large body goes to", async () => {
     const { port, finish } = finisher();
     const large = JSON.stringify({ rows: "r".repeat(INLINE_CAP_TOKENS * 4) });
     const finished = await finish(
       {
         content: [{ type: "text", text: large }],
-        _meta: { [UPSTREAM_META_KEY]: { status: 200, headers: {} } },
+        _meta: { [UPSTREAM_META_KEY]: { status: 200, headers: {}, truncated: true } },
       },
       { ...ctx, servesApiCalls: true },
     );
-    expect(finished.content[0]).toEqual({ type: "text", text: "[api_call status=200]" });
+    expect(finished.content[0]).toEqual({
+      type: "text",
+      text: "[api_call status=200]\n[response truncated by the proxy's size limit]",
+    });
     expect(port.text([...port.files.keys()][0]!)).toBe(large);
   });
 

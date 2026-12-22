@@ -21,8 +21,8 @@ import { seedPackage, seedPackageVersion } from "../../helpers/seed.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import * as storage from "@appstrate/db/storage";
 import { computeIntegrity } from "@appstrate/core/integrity";
-import { assembleAgentBundle } from "../../../src/services/package-storage.ts";
 import {
+  assembleAgentBundle,
   buildBundleForAgentExport,
   buildBundleFromAgentDraft,
 } from "../../../src/services/bundle-assembly.ts";

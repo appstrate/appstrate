@@ -79,21 +79,7 @@ import type {
 import type { ModelCredentialOwner, ModelPayer } from "@appstrate/core/model-payer";
 import type { SandboxEgress } from "@appstrate/core/sandbox-egress";
 
-/**
- * Stripe-canonical list envelope for HTTP list responses.
- *
- * Wire format: `{ object: "list", data: T[], hasMore: boolean, total?, limit? }`.
- * `total` is the full row count (offset pagination); `limit` is the page size
- * echoed by cursor-style endpoints (e.g. end-users). Both optional so every
- * list endpoint variant fits the single canonical shape.
- */
-export interface ListEnvelope<T> {
-  object: "list";
-  data: T[];
-  hasMore: boolean;
-  total?: number;
-  limit?: number;
-}
+export type { ListEnvelope } from "@appstrate/core/list-query";
 
 import type { RunStatus as _RunStatus } from "@appstrate/core/run-status";
 import type { PricingStatus as _PricingStatus } from "@appstrate/db/pricing-status";

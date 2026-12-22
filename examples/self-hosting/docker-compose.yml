@@ -213,12 +213,12 @@ services:
     # own Docker network can't be auto-detected).
     extra_hosts:
       - "host.docker.internal:host-gateway"
-    # All optional env vars live in `.env.example` (the operator contract).
-    # Defaults are defined ONCE in `packages/env/src/index.ts` (Zod schema)
-    # and passthrough below means an unset host env falls back to that
-    # single source of truth. Only deployment-specific values (infra
-    # plumbing, required secrets, intentional overrides, defensive
-    # workarounds) are declared here.
+    # Everything an operator sets arrives through `env_file`: a variable added to
+    # `.env` reaches the platform with no edit here. Only this service gets it.
+    # `environment:` wins over `env_file`, so it holds only what this file computes
+    # or must force.
+    env_file:
+      - .env
     environment:
       # ── Required secrets (loud-fail when missing) ────────────────
       - BETTER_AUTH_SECRET=${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET in .env}
@@ -232,152 +232,34 @@ services:
       - S3_ENDPOINT=http://minio:9000
       - AWS_ACCESS_KEY_ID=${MINIO_ROOT_USER:-minioadmin}
       - AWS_SECRET_ACCESS_KEY=${MINIO_ROOT_PASSWORD}
-      # Switches the platform into S3 mode (env-specific).
+      # Switches the platform into S3 mode, on the bundled MinIO.
       - S3_BUCKET=${S3_BUCKET:-appstrate}
       - S3_REGION=${S3_REGION:-us-east-1}
-      # ── Coupled to YAML semantics ────────────────────────────────
-      # PORT mirrors the `ports:` mapping above; DOCKER_SOCKET mirrors
-      # the `volumes:` mount; SIDECAR_IMAGE couples to APPSTRATE_VERSION
-      # and the GHCR registry (overrides the code default which points at
-      # Docker Hub).
+      # ── Coupled to this file ─────────────────────────────────────
+      # PORT mirrors the `ports:` mapping above, DOCKER_SOCKET the `volumes:`
+      # mount below.
       - PORT=3000
       - DOCKER_SOCKET=/var/run/docker.sock
-      # How sidecars reach the platform. Unset: the platform detects its Docker network.
-      - PLATFORM_API_URL
-      - SIDECAR_IMAGE=ghcr.io/appstrate/appstrate-sidecar:${APPSTRATE_VERSION:-1.0.0-beta.77}
-      # Per-integration MCP runner images. The sidecar `docker create`s one of
-      # these per LOCAL AFPS integration; the refs are forwarded into the
-      # sidecar via SIDECAR_OPERATOR_ENV_KEYS. Without them the sidecar falls
-      # back to bare `appstrate-mcp-runner-*:latest` tags, which the daemon
-      # tries — and fails — to pull from Docker Hub, so every local
-      # integration dies at boot. Same APPSTRATE_VERSION coupling as above.
-      - RUNNER_IMAGE_PI=ghcr.io/appstrate/appstrate-mcp-runner-pi:${APPSTRATE_VERSION:-1.0.0-beta.77}
-      - RUNNER_IMAGE_NODE=ghcr.io/appstrate/appstrate-mcp-runner-node:${APPSTRATE_VERSION:-1.0.0-beta.77}
-      - RUNNER_IMAGE_PYTHON=ghcr.io/appstrate/appstrate-mcp-runner-python:${APPSTRATE_VERSION:-1.0.0-beta.77}
-      - RUNNER_IMAGE_BUN=ghcr.io/appstrate/appstrate-mcp-runner-bun:${APPSTRATE_VERSION:-1.0.0-beta.77}
-      - RUNNER_IMAGE_UV=ghcr.io/appstrate/appstrate-mcp-runner-uv:${APPSTRATE_VERSION:-1.0.0-beta.77}
-      - RUNNER_IMAGE_BINARY=ghcr.io/appstrate/appstrate-mcp-runner-binary:${APPSTRATE_VERSION:-1.0.0-beta.77}
-      # ── Sandbox backend (no fallback) ────────────────────────────
-      # SANDBOX_ADAPTER names the backend that starts a run's sandbox
-      # (`appstrate install` writes `docker`, or `firecracker`). Passed
-      # through with NO fallback: unset or empty means no sandbox, and a
-      # run that needs one is refused at launch naming this variable.
-      - SANDBOX_ADAPTER=${SANDBOX_ADAPTER}
-      # Sandbox network ceiling (`open` | `closed`); the schema owns the default.
-      - SANDBOX_EGRESS
-      # ── Capacity caps (operator-tunable passthrough) ─────────────
-      # The platform reads the `api_call` request-body cap itself;
-      # `pickOperatorSidecarEnv` (packages/runner-pi) forwards the MCP
-      # envelope cap from the platform's `process.env` into spawned
-      # sidecars. Without these lines the operator cannot override the
-      # defaults via .env.
-      - SIDECAR_MAX_REQUEST_BODY_BYTES
-      - SIDECAR_MAX_MCP_ENVELOPE_BYTES
-      # ── Passthroughs ─────────────────────────────────────────────
-      # Defaults live in `packages/env/src/index.ts`. Unset host env
-      # falls back to the Zod schema's single source of truth.
-      - APP_URL
-      - TRUSTED_ORIGINS
-      # Hop count of the reverse proxy chain in front of this container. With
-      # an HTTPS APP_URL the schema refuses to boot on "false".
-      - TRUST_PROXY
-      - LOG_LEVEL
-      - MODULES
-      # Live model catalog channel, or `off` (docs/ENV.md). Passthrough: the schema owns the default.
-      - MODEL_CATALOG_URL
-      - SYSTEM_PROVIDER_KEYS
-      # Shared OAuth clients the deployment offers for adoption.
-      - SYSTEM_INTEGRATIONS
-      # Separate origin for agent-generated HTML previews. Unset => previews are
-      # served same-origin on APP_URL (hardened, but a weaker XSS posture). It
-      # grants NO behavioural exemption: agent HTML is rendered as ACTIVE content
-      # only inside the dashboard's sandboxed iframe, in EVERY mode. What a
-      # configured value buys is isolation — its own cookie jar, storage
-      # partition and process — which is why boot FAILS unless its host differs
-      # from APP_URL's. Point it at a second domain resolving to this server.
-      - USERCONTENT_URL
-      - AUTH_DISABLE_SIGNUP
-      - AUTH_DISABLE_ORG_CREATION
-      - AUTH_PLATFORM_ADMIN_EMAILS
-      - AUTH_ALLOWED_SIGNUP_DOMAINS
-      - AUTH_BOOTSTRAP_OWNER_EMAIL
-      - AUTH_BOOTSTRAP_ORG_NAME
-      # One-shot token the installer writes to `.env`; the first owner redeems it
-      # at /claim. Empty/unset = no pending token (normal signup flow).
-      - AUTH_BOOTSTRAP_TOKEN
-      - BETTER_AUTH_SECRETS
-      - CONNECTION_ENCRYPTION_KEY_ID
-      - CONNECTION_ENCRYPTION_KEYS
-      - AFPS_TRUST_ROOT
-      - AFPS_SIGNATURE_POLICY
-      - REMOTE_RUN_SINK_DEFAULT_TTL_SECONDS
-      - REMOTE_RUN_SINK_MAX_TTL_SECONDS
-      - RUN_HEARTBEAT_INTERVAL_SECONDS
-      - RUN_STALL_THRESHOLD_SECONDS
-      - RUN_WATCHDOG_INTERVAL_SECONDS
-      - RUN_BOOT_DEADLINE_SECONDS
-      - RUN_LOOP_MAX_CONCURRENCY
-      - RUNTIME_IMAGE_WARM_INTERVAL_SECONDS
+      # A `.env` written for development must not turn off the production checks.
+      - NODE_ENV=production
       # Bun's own ceiling on the process's concurrent outbound fetches
       # (default 256; past it a fetch queues silently). The run loops and chat
       # loops this process hosts each hold a model stream, on top of the LLM
       # proxy and integration calls, so it is raised well above what
       # RUN_LOOP_MAX_CONCURRENCY + CHAT_PI_MAX_CONCURRENCY allow.
       - BUN_CONFIG_MAX_HTTP_REQUESTS=${BUN_CONFIG_MAX_HTTP_REQUESTS:-1024}
-      # ── Optional operator settings, documented in `.env.example` ──
-      # Bare passthroughs: an unset host variable stays unset in the container
-      # (the schema owns every default), so none of these changes behaviour
-      # until the operator sets it.
-      - COOKIE_DOMAIN
-      - PROXY_URL
-      - OIDC_INSTANCE_CLIENTS
-      # Comma-separated hostnames trusted on a private address (SSRF allowlist).
-      - EGRESS_ALLOW_INTERNAL_HOSTS
-      # Integration OAuth clients: `off` = always DCR, never a client metadata document.
-      - INTEGRATION_OAUTH_CIMD
-      - INTEGRATION_REFRESH_MAX_FAILURES
-      - INTEGRATION_REFRESH_GRACE_SECONDS
-      # Social login (opt-in).
-      - GOOGLE_CLIENT_ID
-      - GOOGLE_CLIENT_SECRET
-      - GITHUB_CLIENT_ID
-      - GITHUB_CLIENT_SECRET
-      - MICROSOFT_CLIENT_ID
-      - MICROSOFT_CLIENT_SECRET
-      - MICROSOFT_TENANT_ID
-      # SMTP (email verification, magic links, invitations).
-      - SMTP_HOST
-      - SMTP_PORT
-      - SMTP_USER
-      - SMTP_PASS
-      - SMTP_FROM
-      - LEGAL_TERMS_URL
-      - LEGAL_PRIVACY_URL
-      # Run limits (validated by apps/api/src/services/run-limits.ts).
-      - PLATFORM_RUN_LIMITS
-      - INLINE_RUN_LIMITS
-      - CONNECTION_CALLS_RETENTION_DAYS
-      - LLM_PROXY_LIMITS
-      - CREDENTIAL_PROXY_LIMITS
-      - REMOTE_RUN_REPLAY_WINDOW_SECONDS
-      - REMOTE_RUN_BUFFER_FLUSH_MS
-      - REMOTE_RUN_EVENT_LIMITS
-      - WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS
-      - API_BODY_LIMIT_BYTES
-      - S3_PUBLIC_ENDPOINT
-      # ── Observability (OpenTelemetry, optional) ──────────────────
-      # Off by default; a complete no-op until enabled. Enabling needs
-      # @appstrate/module-observability in MODULES plus an endpoint (the vars
-      # are read from process.env by the module). Full guide:
-      # docs/architecture/OBSERVABILITY.md
-      - OTEL_ENABLED
-      - OTEL_EXPORTER_OTLP_ENDPOINT
-      - OTEL_SERVICE_NAME
-      - OTEL_TRUST_INCOMING_TRACE
-      # Read straight from process.env by the OTLP exporters (not in the
-      # Zod schema, hence no default to duplicate):
-      - OTEL_EXPORTER_OTLP_HEADERS
-      - OTEL_EXPORTER_OTLP_PROTOCOL
+      # ── Bound to APPSTRATE_VERSION ───────────────────────────────
+      # The sidecar `docker create`s one runner image per LOCAL AFPS
+      # integration. Without these refs it falls back to bare
+      # `appstrate-mcp-runner-*:latest` tags, which the daemon tries — and
+      # fails — to pull from Docker Hub.
+      - SIDECAR_IMAGE=ghcr.io/appstrate/appstrate-sidecar:${APPSTRATE_VERSION:-1.0.0-beta.77}
+      - RUNNER_IMAGE_PI=ghcr.io/appstrate/appstrate-mcp-runner-pi:${APPSTRATE_VERSION:-1.0.0-beta.77}
+      - RUNNER_IMAGE_NODE=ghcr.io/appstrate/appstrate-mcp-runner-node:${APPSTRATE_VERSION:-1.0.0-beta.77}
+      - RUNNER_IMAGE_PYTHON=ghcr.io/appstrate/appstrate-mcp-runner-python:${APPSTRATE_VERSION:-1.0.0-beta.77}
+      - RUNNER_IMAGE_BUN=ghcr.io/appstrate/appstrate-mcp-runner-bun:${APPSTRATE_VERSION:-1.0.0-beta.77}
+      - RUNNER_IMAGE_UV=ghcr.io/appstrate/appstrate-mcp-runner-uv:${APPSTRATE_VERSION:-1.0.0-beta.77}
+      - RUNNER_IMAGE_BINARY=ghcr.io/appstrate/appstrate-mcp-runner-binary:${APPSTRATE_VERSION:-1.0.0-beta.77}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       # Co-located Firecracker runner socket dir (UDS transport): mounted at

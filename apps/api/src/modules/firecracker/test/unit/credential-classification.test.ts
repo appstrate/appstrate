@@ -41,8 +41,6 @@ const CLASSIFIED_NON_SECRET: readonly string[] = [
   "RUN_ID",
   // Platform base URL — reachable-address configuration, no credential.
   "PLATFORM_API_URL",
-  // Workspace handle (volume name / host path) — resource locator, no credential.
-  "WORKSPACE_HANDLE_JSON",
   // Integration runtime adapter selector (docker/process) — layered by each
   // orchestrator after the base build; plain configuration.
   "INTEGRATION_RUNTIME_ADAPTER",
@@ -61,7 +59,7 @@ const CLASSIFIED_NON_SECRET: readonly string[] = [
   // Operator-trusted internal egress hostnames (comma list, forwarded from the
   // platform's EGRESS_ALLOW_INTERNAL_HOSTS) — network policy, no credential.
   "EGRESS_ALLOW_INTERNAL_HOSTS",
-  // Where the workspace gateway reaches the workspace — a path, no credential.
+  // Where the run's workspace is — a path, no credential.
   "SIDECAR_WORKSPACE_JSON",
   // Namespace allocation mode — a literal, plain configuration.
   "SIDECAR_NAMESPACES",

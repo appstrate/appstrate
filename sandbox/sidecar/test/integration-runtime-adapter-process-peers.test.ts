@@ -197,7 +197,7 @@ describe("process adapter — runner uids and peer attribution", () => {
       spec: localSpec(integrationId, connectionId),
       bundleRoot,
       egress: null,
-      workspaceHandle: null,
+      workspace: null,
       onStderrLine: () => {},
     });
   }
@@ -457,7 +457,7 @@ describe("process adapter — transparent egress plane (#779)", () => {
       spec: localSpec(integrationId, connectionId),
       bundleRoot,
       egress,
-      workspaceHandle: null,
+      workspace: null,
       onStderrLine: () => {},
     });
   }

@@ -9,8 +9,6 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { QueryClient } from "@tanstack/react-query";
-import { $api } from "../../api/client.ts";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { render } from "../../test/render.tsx";
 import type { ConnectionChoice } from "../../lib/connection-choice.ts";
@@ -41,6 +39,7 @@ const CHOICES: ConnectionChoice[] = [
         scopes_granted: [],
         missing_scopes: [],
         extra_scopes: [],
+        refused_broader: false,
       },
       {
         id: "c_team",
@@ -51,6 +50,7 @@ const CHOICES: ConnectionChoice[] = [
         scopes_granted: [],
         missing_scopes: [],
         extra_scopes: [],
+        refused_broader: false,
       },
     ],
   },
@@ -161,37 +161,18 @@ describe("ScheduleActorConnectionChoice", () => {
     expect(renderChoice({})).not.toContain("font-mono");
   });
 
-  it("leaves a refused save's broader candidate out where the integration refuses it", () => {
+  it("leaves out a refused save's candidate the server says too broad, with nothing else read", () => {
     const [gmail] = CHOICES;
     const [work, team] = gmail!.candidates;
-    const choices = [{ ...gmail!, candidates: [work!, { ...team!, extra_scopes: ["send"] }] }];
-    const offered = (refuses: boolean) => {
-      const queryClient = new QueryClient();
-      queryClient.setQueryData(
-        $api.queryOptions("get", "/api/integrations/{packageId}", {
-          params: {
-            path: { packageId: GMAIL },
-            header: { "X-Org-Id": undefined, "X-Space-Id": undefined },
-          },
-        }).queryKey,
-        {
-          manifest: {},
-          auths: [],
-          refuse_broader_connections: refuses,
-          organization: { refuse_broader_connections: false },
-        },
-      );
-      const html = render(
+    const offered = (refused_broader: boolean) =>
+      render(
         <ScheduleActorConnectionChoice
-          choices={choices}
+          choices={[{ ...gmail!, candidates: [work!, { ...team!, refused_broader }] }]}
           integrations={REQUIRED}
           value={{}}
           onChange={() => {}}
         />,
-        { queryClient },
-      );
-      return html.includes("sched-choice-pick-option-c_team");
-    };
+      ).includes("sched-choice-pick-option-c_team");
     expect(offered(false)).toBe(true);
     expect(offered(true)).toBe(false);
   });
@@ -313,6 +294,7 @@ function cand(id: string, over: Partial<Cand> = {}): Cand {
     missing_scopes: [],
     scope_fit: "unjudged",
     extra_scopes: [],
+    refused_broader: false,
     is_own: false,
     allowed_actions: [],
     ...over,
@@ -378,11 +360,11 @@ describe("sharedChoices", () => {
 
   it("marks a connection broader than the agent, unofferable where it is refused", () => {
     const [group] = sharedChoices(
-      [entry([cand("a"), cand("b", { scope_fit: "broader", extra_scopes: ["send"] })])],
+      [entry([cand("a"), cand("b", { scope_fit: "broader", refused_broader: true })])],
       ACTOR,
       {},
     );
-    expect(group!.candidates.map((c) => c.extra_scopes)).toEqual([[], ["send"]]);
+    expect(group!.candidates.map((c) => c.refused_broader)).toEqual([false, true]);
   });
 
   it("caps the choice at the per-integration maximum less the locked ones", () => {

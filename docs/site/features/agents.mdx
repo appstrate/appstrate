@@ -14,7 +14,7 @@ An agent is an [AFPS package](/features/packages) of type `agent`. It is made of
 
 At run time Appstrate assembles the agent, its [skills](/features/skills), its [integrations](/integrations/how-integrations-work) and the [tools](/features/tools) they bring, starts a sandbox when one of its integrations runs locally (see [Sandbox and Sidecar](/features/sandbox-and-sidecar)), and lets the model loop until it calls the `output` tool, finishes, fails, or hits the timeout.
 
-Plain text the model writes outside a tool call is never delivered to the user; only a run launched by a [run](/features/tools#child-runs) or by a [chat conversation](/using-appstrate/chat) that calls no `output` returns its last message, to what launched it. Results leave the run through tools: `output` for structured data, `log` for progress, and `publish_file` for files, plus, when the run has a workspace, files written under `./outputs/` (see [Files](/features/files)).
+On a run the platform hosts, plain text the model writes outside a tool call is never delivered to the user; only a run launched by a [run](/features/tools#child-runs) or by a [chat conversation](/using-appstrate/chat) that calls no `output` returns its last message, to what launched it (Preview). In a [remote run](/features/runs#remote-runs) started with `appstrate run`, the user reads the model's messages in the terminal. On a hosted run, results leave through tools: `output` for structured data, `log` for progress, and `publish_file` for files, plus, when the run has a workspace, files written under `./outputs/` (see [Files](/features/files)).
 
 ## Drafts, versions and where an agent lives
 
@@ -121,7 +121,7 @@ The fields the platform reads:
 | `output.schema`                           | JSON Schema 2020-12 for the result. If set, the run has the `output` tool.                                                                                                                                                                                                                                                                      |
 | `dependencies.skills` / `integrations`    | Flat maps of package id to semver range.                                                                                                                                                                                                                                                                                                        |
 | `integrations_configuration.<id>`         | Per-integration selection: `tools`, `scopes`, `auth_key`, and the [`api_call` limit](/integrations/how-integrations-work#limit-what-api_call-can-do) (Preview). Every key must match a declared integration dependency.                                                                                                                         |
-| `skills_configuration.<id>`               | `on_demand: true` leaves only the skill's name, description and location in the prompt until the agent needs it. Every key must match a declared skill dependency.                                                                                                                                                                              |
+| `skills_configuration.<id>`               | `on_demand: true` leaves only the skill's name, description and location in the prompt until the agent needs it (Preview). Every key must match a declared skill dependency.                                                                                                                                                                    |
 | `icon`, `_meta["dev.appstrate/ui"].color` | Optional visual identity of the agent in the web app: `icon` is `lucide:<name>`, `emoji:<emoji>` or an inline `data:image/webp` or `data:image/png` image, `color` is `neutral`, `transparent` (no tile colour), `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink` or `orange`. Without a `color`, one is derived from the agent id. |
 
 The platform validates manifests on every write path.
@@ -131,13 +131,13 @@ The platform validates manifests on every write path.
 `prompt.md` is your text. The platform prepends a preamble built from the run context, so the model sees, when they apply:
 
 - when the run has a sandbox, its environment (ephemeral container, network access, timeout, workspace layout);
-- the skills the agent declares, each with its whole `SKILL.md`; those marked `on_demand`, and those another skill depends on, by `description` with the address the agent reads them at when it needs them (see [Skills](/features/skills#using-a-skill-in-an-agent));
-- a catalog of the integrations started for the run (name, description and the `integration://` URI of its `INTEGRATION.md` when it ships one). The agent reads that file with `read_resource` before its first call to that integration;
-- the run's launch date and time, in UTC, then the **User Input** and **Files** of this run;
+- the skills the agent declares, each with its whole `SKILL.md` (Preview); those marked `on_demand`, and those another skill depends on, by `description` with the address the agent reads them at when it needs them (see [Skills](/features/skills#using-a-skill-in-an-agent));
+- a catalog of the integrations started for the run (name, description and the `integration://` URI of its `INTEGRATION.md` when it ships one). The agent reads that file with `read_resource` (Preview) before its first call to that integration;
+- the run's launch date and time, in UTC (Preview), then the **User Input** and **Files** of this run;
 - the **Checkpoint** and **Pinned Slots** left by earlier runs (see [Memory](/features/memory));
 - a **Deliverables** section telling it to publish the files it writes for the user with `publish_file` and, when the run has a workspace, to put the files its code produces under `./outputs/`;
 - the **Output Format**, with the full schema, when `output.schema` is declared;
-- how the run ends: with a turn that calls no tool, once the work is done and `output` is delivered when there is one. A run that launched [child runs](/features/tools#child-runs) still in progress waits for them by ending its turn.
+- how the run ends: with a turn that calls no tool, once the work is done and `output` is delivered when there is one. A run that launched [child runs](/features/tools#child-runs) still in progress waits for them by ending its turn (Preview).
 
 Tools are not listed in the prompt. The model discovers them through MCP, each tool carrying its own description. Write the prompt as the task and constraints, not as a tool manual.
 

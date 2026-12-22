@@ -24,6 +24,8 @@ const tool = (name: string, part: Partial<PolicyTool> = {}): PolicyTool => ({
   description: `Tool ${name}`,
   status: "available",
   organization_status: "available",
+  unblocked_status: "available",
+  admitted_by_auto: false,
   origin: "declared",
   modified: false,
   approval: null,
@@ -132,7 +134,7 @@ describe("IntegrationToolsTab", () => {
   describe("turning a blocked tool back on", () => {
     type Row = Parameters<ToolTable>[0]["rows"][number];
     /** The item under review once the switch of the blocked `search` is turned on. */
-    const turnedOn = (origin: PolicyTool["origin"]) => {
+    const turnedOn = (unblocked_status: PolicyTool["unblocked_status"]) => {
       const block = {
         blocked_by: "u_1",
         blocked_at: "2026-12-02T00:00:00.000Z",
@@ -142,7 +144,12 @@ describe("IntegrationToolsTab", () => {
         ...POLICY,
         listed: [{ name: "search", fingerprint: "fp", definition: { name: "search" } }],
         tools: [
-          tool("search", { status: "blocked", organization_status: "blocked", origin, block }),
+          tool("search", {
+            status: "blocked",
+            organization_status: "blocked",
+            unblocked_status,
+            block,
+          }),
         ],
       };
       let turned = false;
@@ -176,16 +183,59 @@ describe("IntegrationToolsTab", () => {
         response: new Response(),
       })) as never);
       try {
-        expect(turnedOn("listed")).toMatchObject({ name: "search", fingerprint: "fp" });
+        expect(turnedOn("pending")).toMatchObject({ name: "search", fingerprint: "fp" });
         await Bun.sleep(0);
         expect(unblock).not.toHaveBeenCalled();
-        expect(turnedOn("declared")).toBeUndefined();
+        expect(turnedOn("available")).toBeUndefined();
         await Bun.sleep(0);
         expect(unblock).toHaveBeenCalledTimes(1);
       } finally {
         unblock.mockRestore();
       }
     });
+  });
+
+  it("confirms the rule that approves everything with the tools the server says it admits", () => {
+    /** The tools the confirmation names once « Tout approuver » is picked; `null`: none asked. */
+    const confirmed = (admitted_by_auto: boolean): string | null => {
+      const policy = { ...POLICY, tools: [tool("a", { admitted_by_auto }), tool("b")] };
+      let changed = false;
+      let shown: string | null = null;
+      function Probe() {
+        const tree = IntegrationToolsTab({
+          packageId: "@acme/notes",
+          detail: { manifest: manifest({}), allow_undeclared_tools: false },
+          policy,
+          remote: true,
+          decides: true,
+          forkable: false,
+        });
+        if (!changed) {
+          changed = true;
+          findElement<{ onChange: (rule: string) => void }>(
+            tree,
+            ({ props }) => props.value === "review" && "onChange" in props,
+          )!.props.onChange("auto");
+        }
+        const list = findElement<{ children: { key: string }[] }>(
+          tree,
+          ({ props }) => props["data-testid"] === "tool-rule-admitted",
+        );
+        shown = list ? list.props.children.map((item) => item.key).join() : null;
+        return null;
+      }
+      const put = spyOn(client, "PUT").mockImplementation((async () => ({
+        response: new Response(),
+      })) as never);
+      try {
+        renderInOrganization(<Probe />);
+      } finally {
+        put.mockRestore();
+      }
+      return shown;
+    };
+    expect(confirmed(true)).toBe("a");
+    expect(confirmed(false)).toBeNull();
   });
 
   describe("approving every pending tool at once", () => {

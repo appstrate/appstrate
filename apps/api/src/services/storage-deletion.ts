@@ -30,6 +30,7 @@ import { getErrorMessage } from "@appstrate/core/errors";
 import { getEnv } from "@appstrate/env";
 import { prefixedId } from "@appstrate/db/ids";
 import { logger } from "../lib/logger.ts";
+import type { PeriodicJob } from "../lib/periodic-job.ts";
 import { listResponse } from "@appstrate/core/list-query";
 import { olderThanTimestampCursor, type DbOrTx } from "../lib/db-helpers.ts";
 import type { ListEnvelope } from "@appstrate/shared-types";
@@ -143,6 +144,11 @@ interface ProcessStorageDeletionDeps {
   downloadFile?: (bucket: string, path: string) => Promise<Uint8Array | null>;
   /** Random source for backoff jitter (test seam). */
   rand?: () => number;
+  /**
+   * Once aborted, the job in progress is the last. The claimed ones left out
+   * stay leased, and a later pass takes them when the lease expires.
+   */
+  stop?: AbortSignal;
 }
 
 /** Outcome of one worker pass. */
@@ -277,6 +283,7 @@ export async function processStorageDeletionJobs(
   //        transaction of its own, see above), then settle it with a single
   //        autocommit UPDATE, guarded on the claim this pass owns.
   for (const job of claimedJobs) {
+    if (deps.stop?.aborted) break;
     const owned = and(
       eq(storageDeletionJobs.id, job.id),
       eq(storageDeletionJobs.attempts, job.attempts),
@@ -447,60 +454,20 @@ export async function retryStorageDeletionJob(id: string): Promise<boolean> {
   return reset.length > 0;
 }
 
-// ---------------------------------------------------------------------------
-// Periodic worker lifecycle
-// ---------------------------------------------------------------------------
-
-let workerTimer: ReturnType<typeof setInterval> | null = null;
-let passInFlight = false;
-
 /**
- * Start the periodic storage-deletion worker: an immediate first pass (drains
- * any boot-time backlog) then a pass every `STORAGE_DELETION_WORKER_INTERVAL_MS`.
- * Safe to call multiple times.
- *
- * Passes are single-flight WITHIN a process: a pass that outlives the interval
- * (degraded storage backend) must not have the next tick start a second pass
- * against the same backlog. The claim's `SKIP LOCKED` lease would keep the two
- * passes on disjoint rows (they run on separate pool connections), so this is
- * not a correctness guard — it bounds concurrency: during a storage outage every
- * pass runs long, and letting each tick pile on another in-flight pass would
- * multiply the connections and the doomed delete calls against an already-sick
- * backend instead of simply falling behind.
+ * Drains the outbox. The first pass takes any boot-time backlog. Each pass
+ * waits for the one before: on a degraded storage backend, piling passes up
+ * would multiply the doomed delete calls instead of simply falling behind.
  */
-export function startStorageDeletionWorker(): void {
-  if (workerTimer) return;
-  const runPass = (): void => {
-    if (passInFlight) {
-      logger.warn("Storage deletion worker pass skipped — previous pass still running");
-      return;
-    }
-    passInFlight = true;
-    processStorageDeletionJobs()
-      .then((r) => {
-        if (r.completed > 0 || r.failed > 0)
-          logger.info("Storage deletion worker pass", {
-            claimed: r.claimed,
-            completed: r.completed,
-            failed: r.failed,
-          });
-      })
-      .catch((err) => {
-        logger.warn("Storage deletion worker pass failed", { error: getErrorMessage(err) });
-      })
-      .finally(() => {
-        passInFlight = false;
-      });
+export function storageDeletionJob(): PeriodicJob {
+  return {
+    name: "storage-deletion",
+    everyMs: getEnv().STORAGE_DELETION_WORKER_INTERVAL_MS,
+    runAtStart: true,
+    run: async (stop) => {
+      const { claimed, completed, failed } = await processStorageDeletionJobs({ stop });
+      if (completed > 0 || failed > 0)
+        logger.info("Storage deletion worker pass", { claimed, completed, failed });
+    },
   };
-  runPass();
-  workerTimer = setInterval(runPass, getEnv().STORAGE_DELETION_WORKER_INTERVAL_MS);
-  workerTimer.unref?.();
-}
-
-/** Stop the periodic worker. Called from the shutdown handler. */
-export function stopStorageDeletionWorker(): void {
-  if (workerTimer) {
-    clearInterval(workerTimer);
-    workerTimer = null;
-  }
 }

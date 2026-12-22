@@ -23,9 +23,7 @@ const fileSchema = {
     "name",
     "mime",
     "size",
-    "downloadable",
     "capabilities",
-    "previewable",
     "preview_kind",
     "expiresAt",
     "createdAt",
@@ -61,46 +59,32 @@ const fileSchema = {
         "SHA-256 of the bytes (hex). OMITTED (absent) when the caller lacks the `metadata` " +
         "capability, so a private upload's content hash is never disclosed to a non-creator.",
     },
-    downloadable: {
-      type: "boolean",
-      description:
-        "Whether `/content` will serve the bytes to the current caller: an agent output is " +
-        "downloadable by anyone who can read the container; a user upload only by its creator. " +
-        "Flat mirror of `capabilities.download`.",
-    },
     capabilities: {
       type: "object",
-      description:
-        "The caller's full access-capability set for this file — the single source the UI " +
-        "drives its download/preview/keep/delete affordances from.",
-      required: ["visible", "metadata", "download", "preview", "keep", "delete"],
+      description: "What the caller may do with this file. Present on every row.",
+      required: ["metadata", "download", "preview", "keep", "delete"],
       properties: {
-        visible: {
-          type: "boolean",
-          description: "The caller can resolve this file at all (container ACL).",
-        },
         metadata: {
           type: "boolean",
           description:
             "The caller may see the real name, mime and sha256. When false the row serves an " +
             "opaque reference (generic name + mime, no sha256).",
         },
-        download: { type: "boolean", description: "The caller may fetch the bytes (`/content`)." },
+        download: {
+          type: "boolean",
+          description:
+            "The caller may fetch the bytes (`/content`): an agent output is downloadable by " +
+            "anyone who can read its container; a user upload only by its creator.",
+        },
         preview: {
           type: "boolean",
           description:
-            "The caller may render an in-browser preview (download + a previewable mime).",
+            "The caller may render an in-browser preview (download + a previewable mime, see " +
+            "`preview_kind`). The signed `preview_url` is minted only on the single-file GET.",
         },
         keep: { type: "boolean", description: "The caller may pin/clear the retention deadline." },
         delete: { type: "boolean", description: "The caller may delete the file." },
       },
-    },
-    previewable: {
-      type: "boolean",
-      description:
-        "Whether the caller can open an in-browser preview of this file (a readable file " +
-        "of a previewable kind — see `preview_kind`). Present on every row; the signed " +
-        "`preview_url` is minted only on the single-file GET (below).",
     },
     preview_kind: {
       type: ["string", "null"],
@@ -136,7 +120,7 @@ const fileWithPreviewSchema = {
       description:
         "Absolute URL of a hardened, cookie-less preview (short-lived signed token in the " +
         "query). Minted ONLY on this single-file GET — the list rows and the `keep` " +
-        "response carry `previewable` instead. Non-null only for a previewable file. " +
+        "response carry `capabilities.preview` instead. Non-null only for a previewable file. " +
         'Load in a `sandbox="allow-scripts"` iframe: for an `html` file that iframe is ' +
         "the ONLY context in which the markup is served as active HTML, whether or not the " +
         "instance configures a separate `USERCONTENT_URL` preview origin. Any other loading " +
@@ -327,7 +311,7 @@ export const filesPaths = {
       tags: ["Files"],
       summary: "Get file metadata",
       description:
-        "Fetch a file's metadata, including the derived `downloadable` flag and — for a " +
+        "Fetch a file's metadata, including what the caller may do with it (`capabilities`) and — for a " +
         "previewable file — a freshly minted `preview_url`. " +
         FILE_BY_ID_READ +
         " On top of it access is inherited from the file's container. A credential whose " +
@@ -425,7 +409,7 @@ export const filesPaths = {
         FILE_BY_ID_READ +
         " A credential whose scopes omit `files:read` is refused (403). When object storage supports it (S3 with a public " +
         "endpoint), responds `307` with a short-lived presigned `Location`; otherwise " +
-        "proxy-streams the bytes (`200`). Also gated by the per-file `downloadable` flag " +
+        "proxy-streams the bytes (`200`). Also gated by the file's `capabilities.download` " +
         "— a user upload is served only to its creator (403 otherwise).",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },

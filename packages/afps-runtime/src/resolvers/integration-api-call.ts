@@ -63,6 +63,7 @@ import type { HostResolver } from "@appstrate/afps-shared/ssrf-dns";
 import { forwardableHeaders } from "./api-call-engine.ts";
 import type { ApiCallFailureCode } from "./api-call-failure-codes.ts";
 import { runApiCall } from "./api-call-sequence.ts";
+import { cookieScope, type CookieJar } from "./cookie-jar.ts";
 import { ApiCallFailureError, ResolverError } from "../errors.ts";
 import {
   planHttpDeliveryInjection,
@@ -454,6 +455,8 @@ export class LocalIntegrationResolver implements IntegrationApiCallResolver {
     // Matching uses the list rendered for this connection; the SSRF pin and cookie
     // siblings use the declared one, so a connection-supplied host is never trusted.
     const authorizedUris = renderAuthorizedUris(meta.authorizedUris, entry.fields, entry.variables);
+    // The run's sticky cookies: the agent is never shown one, so it cannot send one back.
+    const jar: CookieJar = new Map();
     return async (req, ctx) => {
       const fields = entry.fields;
 
@@ -526,6 +529,7 @@ export class LocalIntegrationResolver implements IntegrationApiCallResolver {
         },
         // The caller's own machine and network: a host the manifest names literally is theirs.
         internalHost: () => true,
+        cookies: (literalAllowlist) => cookieScope(jar, meta.name, literalAllowlist),
         ...(this.fetchImpl ? { fetchFn: this.fetchImpl } : {}),
         ...(this.resolveHost ? { resolveHost: this.resolveHost } : {}),
       });

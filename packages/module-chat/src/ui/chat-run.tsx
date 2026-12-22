@@ -19,12 +19,7 @@ import { isTerminalRunStatus, runCallLabel } from "@appstrate/ui/transcript/run-
 import { useCanIn, useChatHost } from "./runtime-context.ts";
 import { REVEAL_RING_CLASS, useRevealAnchor } from "./reveal-tool-call.ts";
 import { runReadAccess, useRunStatus } from "./use-run-status.ts";
-import {
-  extractRunFiles,
-  mergeRunFiles,
-  runStatusLineKey,
-  type ChatRunFile,
-} from "./run-events.ts";
+import { extractRunFiles, mergeRunFiles, type ChatRunFile } from "./run-events.ts";
 import { FileAttachment } from "./file-attachment.tsx";
 import { AgentGlyph } from "./agent-glyph.tsx";
 import { useKnownAgent } from "./use-chat-commands.ts";
@@ -88,7 +83,7 @@ export function ChatRunBlock({
       : undefined;
   const anchor = useRevealAnchor(item.callId, runId);
   const announcement = terminal
-    ? t(runStatusLineKey(status))
+    ? t(`common:status.${status}`)
     : call.launchFailed
       ? t("run.launchFailed")
       : denied

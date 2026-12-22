@@ -7,12 +7,8 @@
  */
 
 import { asRecord } from "@appstrate/core/safe-json";
-import {
-  type ReviewItem,
-  type ToolAdmission,
-  type ToolDefinition,
-  type ToolPolicy,
-} from "./integration-tool-policy";
+import { defaultConnectionScopes, type IntegrationManifest } from "@appstrate/core/integration";
+import type { ToolDefinition, ToolPolicy } from "./integration-tool-policy";
 import type { ToolStatus } from "./tool-status";
 
 /** Who decided and when; `by` null: nobody (an automatic approval, or a deleted author). */
@@ -97,45 +93,20 @@ export function toolRowDeeds(
 }
 
 /**
- * Whether lifting the organization's block of a tool would only send it to review: what
- * `resolveEffectiveToolCatalog` (the API's) would call `pending`. `open`: undeclared tools are allowed.
- */
-export function unblockNeedsReview(
-  name: string,
-  policy: Pick<ToolPolicy, "tools" | "listed" | "approvals">,
-  open: boolean,
-): boolean {
-  const listed = policy.listed.filter((tool) => tool.name === name);
-  if (listed.length === 0) return false;
-  const approved = new Set(
-    policy.approvals.filter((a) => a.tool_name === name).map((a) => a.fingerprint),
-  );
-  if (approved.size > 0) return !listed.some((tool) => approved.has(tool.fingerprint));
-  return !open && policy.tools.find((tool) => tool.name === name)?.origin !== "declared";
-}
-
-/**
- * The scopes a connection asks for, per auth: the auth's own, plus those of every tool agents may
- * call. A blocked tool asks for nothing.
+ * What a new connection asks for by default, per OAuth auth of `manifest`: the auth's own scopes
+ * and those of the default tools the organization does not block.
  */
 export function requestedScopes(
-  rows: readonly OrgToolRow[],
-  authScopes: Readonly<Record<string, readonly string[]>>,
+  manifest: IntegrationManifest,
+  policy: Pick<ToolPolicy, "tools">,
 ): { auth: string; scopes: string[] }[] {
-  const byAuth = new Map<string, Set<string>>();
-  const add = (auth: string, scopes: readonly string[]) => {
-    const set = byAuth.get(auth) ?? new Set<string>();
-    for (const scope of scopes) set.add(scope);
-    byAuth.set(auth, set);
-  };
-  for (const [auth, scopes] of Object.entries(authScopes)) add(auth, scopes);
-  for (const row of rows) {
-    if (row.status !== "available") continue;
-    for (const [auth, scopes] of Object.entries(row.permissions ?? {})) add(auth, scopes);
-  }
-  return [...byAuth]
-    .filter(([, scopes]) => scopes.size > 0)
-    .map(([auth, scopes]) => ({ auth, scopes: [...scopes].sort() }));
+  const blocked = policy.tools
+    .filter((tool) => tool.organization_status === "blocked")
+    .map((tool) => tool.name);
+  return Object.entries(manifest.auths ?? {})
+    .filter(([, auth]) => auth.type === "oauth2")
+    .map(([auth]) => ({ auth, scopes: defaultConnectionScopes(manifest, auth, blocked).sort() }))
+    .filter(({ scopes }) => scopes.length > 0);
 }
 
 export interface ToolParam {
@@ -209,13 +180,4 @@ export function paramRows(
 export function definitionDescription(definition: ToolDefinition | undefined): string | null {
   const description = asRecord(definition).description;
   return typeof description === "string" && description.trim() !== "" ? description : null;
-}
-
-/**
- * The tools a change to `rule` approves at once, as the platform does: under `auto`, every pending
- * tool listed at a definition it can read.
- */
-export function admittedByRule(items: readonly ReviewItem[], rule: ToolAdmission): string[] {
-  if (rule !== "auto") return [];
-  return [...new Set(items.filter((item) => item.definition !== null).map((item) => item.name))];
 }

@@ -1944,6 +1944,28 @@ describe("Organizations API", () => {
     );
   });
 
+  it("treats a pending invitation past its expiry as gone: not listed, edited or cancelled", async () => {
+    const ctx = await createTestContext({ orgSlug: "expiredinvorg" });
+    const seed = (email: string, expiresAt: Date) =>
+      seedInvitation({ orgId: ctx.orgId, email, invitedBy: ctx.user.id, expiresAt });
+    const expired = await seed("late@test.com", new Date(Date.now() - 1000));
+    const open = await seed("open@test.com", new Date(Date.now() + 60_000));
+
+    const detail = await app.request(`/api/orgs/${ctx.orgId}`, { headers: orgOnlyHeaders(ctx) });
+    const { invitations } = (await detail.json()) as { invitations: { id: string }[] };
+    expect(invitations.map((invitation) => invitation.id)).toEqual([open.id]);
+
+    const path = `/api/orgs/${ctx.orgId}/invitations/${expired.id}`;
+    const edited = await app.request(path, {
+      method: "PATCH",
+      headers: orgOnlyHeaders(ctx, { "Content-Type": "application/json" }),
+      body: JSON.stringify({ role: "admin" }),
+    });
+    expect(edited.status).toBe(404);
+    const cancelled = await app.request(path, { method: "DELETE", headers: orgOnlyHeaders(ctx) });
+    expect(cancelled.status).toBe(404);
+  });
+
   // Issue #172 — API keys must stay confined to their bound organization.
   // Setup: a user belongs to two orgs (A + B); a key issued in A must
   // never be able to read, enumerate, or mutate B.

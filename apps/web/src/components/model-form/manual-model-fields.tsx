@@ -51,10 +51,10 @@ export function ManualModelFields({
         inputText={inputText}
         inputImage={inputImage}
         reasoning={reasoning}
-        onExplicitChange={(v) => setValue("capabilitiesExplicit", v)}
-        onInputTextChange={(v) => setValue("inputText", v)}
-        onInputImageChange={(v) => setValue("inputImage", v)}
-        onReasoningChange={(v) => setValue("reasoning", v)}
+        onExplicitChange={(v) => setValue("capabilitiesExplicit", v, { shouldDirty: true })}
+        onInputTextChange={(v) => setValue("inputText", v, { shouldDirty: true })}
+        onInputImageChange={(v) => setValue("inputImage", v, { shouldDirty: true })}
+        onReasoningChange={(v) => setValue("reasoning", v, { shouldDirty: true })}
       />
     </>
   );

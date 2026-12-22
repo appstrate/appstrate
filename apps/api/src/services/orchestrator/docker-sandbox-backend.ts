@@ -36,14 +36,16 @@
  */
 
 import { getEnv } from "@appstrate/env";
-import type {
-  SandboxBackend,
-  SandboxCleanupReport,
-  SandboxHandle,
-  SandboxStartSpec,
-  WorkloadResources,
+import {
+  SANDBOX_ID_RE,
+  assertSandboxId,
+  assertSandboxStartSpec,
+  type SandboxBackend,
+  type SandboxCleanupReport,
+  type SandboxHandle,
+  type SandboxStartSpec,
 } from "@appstrate/core/platform-types";
-import type { SidecarLaunchSpec, SidecarWorkspace } from "@appstrate/core/sidecar-types";
+import type { SidecarLaunchSpec } from "@appstrate/core/sidecar-types";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { mapWithConcurrency } from "@appstrate/core/map-with-concurrency";
 import * as docker from "../docker.ts";
@@ -75,21 +77,6 @@ const ENGINE_NOT_READY_MESSAGE =
   "An administrator finds the detail in the platform's logs.";
 
 /**
- * A sandbox id names containers, a network and a volume, and is a label value
- * and a URL path segment: run ids (`run_<uuid>`) and connect ids
- * (`connect_<hex>`) fit, nothing that could reach outside those names does.
- */
-const SANDBOX_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
-
-function assertSandboxId(id: string): void {
-  if (!SANDBOX_ID_PATTERN.test(id)) {
-    throw new Error(
-      `Invalid sandbox id ${JSON.stringify(id)}: expected 1-64 characters of [A-Za-z0-9_-], starting with a letter or digit.`,
-    );
-  }
-}
-
-/**
  * Margin past a recorded deadline before the expiry pass acts, in seconds. It
  * covers clock skew between the platform hosts sharing an engine (each writes
  * deadlines on its own wall clock, which NTP keeps within seconds) and the
@@ -117,26 +104,6 @@ const EXPIRY_SHUTDOWN_WAIT_MS = 5_000;
  * outlasts: a 5 s SIGTERM grace and a few removals.
  */
 const EXPIRY_CALL_TIMEOUT_MS = 15_000;
-
-function checkedLifetime(seconds: number): number {
-  if (!Number.isSafeInteger(seconds) || seconds <= 0) {
-    throw new Error(
-      "Invalid sandbox lifetime: maxLifetimeSeconds must be a positive safe integer.",
-    );
-  }
-  return seconds;
-}
-
-function checkedResources(resources: WorkloadResources): WorkloadResources {
-  const { memoryBytes, nanoCpus } = resources;
-  if (!Number.isSafeInteger(memoryBytes) || memoryBytes <= 0) {
-    throw new Error("Invalid sandbox resources: memoryBytes must be a positive safe integer.");
-  }
-  if (!Number.isSafeInteger(nanoCpus) || nanoCpus <= 0) {
-    throw new Error("Invalid sandbox resources: nanoCpus must be a positive safe integer.");
-  }
-  return { memoryBytes, nanoCpus };
-}
 
 /**
  * The control URL of a sidecar published on the host: the one binding the
@@ -330,7 +297,7 @@ export class DockerSandboxBackend implements SandboxBackend {
       const id = network.Labels["appstrate.run"];
       const raw = network.Labels[SANDBOX_DEADLINE_LABEL];
       const deadline = Number(raw);
-      if (id === undefined || !SANDBOX_ID_PATTERN.test(id)) return [];
+      if (id === undefined || !SANDBOX_ID_RE.test(id)) return [];
       if (raw === undefined || !/^\d+$/.test(raw) || !Number.isSafeInteger(deadline)) return [];
       return (deadline + EXPIRY_MARGIN_SECONDS) * 1000 <= now ? [{ id, deadline }] : [];
     });
@@ -386,15 +353,13 @@ export class DockerSandboxBackend implements SandboxBackend {
 
   async startSandbox(spec: SandboxStartSpec): Promise<SandboxHandle> {
     this.assertEngineConfines();
-    assertSandboxId(spec.id);
-    const resources = spec.resources === null ? null : checkedResources(spec.resources);
-    const lifetime = checkedLifetime(spec.maxLifetimeSeconds);
+    assertSandboxStartSpec(spec);
     const env = getEnv();
 
     try {
       const boundary = await createRunBoundary(spec.id, {
         workspace: spec.workspace,
-        deadline: Math.floor(Date.now() / 1000) + lifetime,
+        deadline: Math.floor(Date.now() / 1000) + spec.maxLifetimeSeconds,
       });
 
       // The workspace and the run size the sidecar gets are the ones decided
@@ -404,41 +369,31 @@ export class DockerSandboxBackend implements SandboxBackend {
       delete launch.workspace;
       delete launch.runnerResources;
 
-      let workspace: SidecarWorkspace | undefined;
       if (boundary.volumeName !== null) {
         const holderId = await docker.createWorkspaceHolder(
           spec.id,
           boundary.volumeName,
           WORKSPACE_MOUNT_PATH,
         );
-        workspace = {
+        launch.workspace = {
           kind: "docker-archive",
           container: holderId,
           volume: boundary.volumeName,
           root: WORKSPACE_MOUNT_PATH,
         };
-        launch.workspace = workspace;
       }
-      if (resources !== null) launch.runnerResources = resources;
+      if (spec.resources !== null) launch.runnerResources = spec.resources;
       // The sidecar keeps its own deadline too; the host's expiry pass is what
       // holds when the sidecar does not.
-      launch.maxLifetimeSeconds = lifetime;
+      launch.maxLifetimeSeconds = spec.maxLifetimeSeconds;
 
       const sidecar = await createRunSidecar({
         runId: spec.id,
         runNetworkId: boundary.networkId,
         spec: launch,
-        // The sidecar runs for exactly the sandbox's life, so its read-only
-        // mount keeps the workspace volume mounted whether or not a runner is.
-        ...(boundary.volumeName !== null
-          ? {
-              workspace: { kind: "volume" as const, name: boundary.volumeName },
-              pinnedWorkspaceVolume: boundary.volumeName,
-            }
-          : {}),
         // The runner image of the `pi` runtime, which the sidecar starts.
         extraEnv: { RUNNER_IMAGE_PI: env.RUNNER_IMAGE_PI },
-        socketOverrides: sidecarSocketOverrides(launch, workspace !== undefined),
+        socketOverrides: sidecarSocketOverrides(launch, launch.workspace !== undefined),
       });
 
       // In a container the platform shares a network with the sidecar and

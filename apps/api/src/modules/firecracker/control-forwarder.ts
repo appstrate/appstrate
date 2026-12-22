@@ -26,8 +26,9 @@
  */
 
 import { getErrorMessage } from "@appstrate/core/errors";
+import { SANDBOX_ID_RE } from "@appstrate/core/platform-types";
 import { logger } from "../../lib/logger.ts";
-import { SANDBOX_ID_RE, sandboxControlPrefix } from "./runner/protocol.ts";
+import { sandboxControlPrefix } from "./runner/protocol.ts";
 import { controlSubpath, relay, relayRefusal, type RelayFetch } from "./runner/relay.ts";
 
 /** How the forwarder reaches the daemon. */

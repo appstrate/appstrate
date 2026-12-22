@@ -21,7 +21,7 @@ import {
   type TestContext,
 } from "../../helpers/auth.ts";
 import { seedAgent, seedRun, seedSpace, seedSpaceMember } from "../../helpers/seed.ts";
-import { insertShadowPackage } from "../../../src/services/inline-run.ts";
+import { insertShadowPackage } from "../../../src/services/inline-shadow-package.ts";
 import { addMemory, upsertPinned } from "../../../src/services/state/package-persistence.ts";
 import type { AgentManifest } from "../../../src/types/index.ts";
 

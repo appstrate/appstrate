@@ -43,13 +43,10 @@ function file(
     packageId: null,
     mime,
     size: 120,
-    downloadable: true,
-    previewable: true,
     preview_kind: previewKind,
     createdAt: "2026-10-16T10:00:00Z",
     expiresAt: "2099-01-01T00:00:00Z",
     capabilities: {
-      visible: true,
       metadata: true,
       preview: true,
       download: true,

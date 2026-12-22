@@ -28,8 +28,7 @@ import {
   requireRunsRead,
 } from "../lib/run-visibility.ts";
 import { callerPermissions, callerSpaceGrant, type SpaceGrant } from "../lib/permissions.ts";
-import { parseStrictQuery } from "../lib/list-query.ts";
-import { parseListLimit } from "@appstrate/core/list-query";
+import { parseListLimit, parseStrictQuery } from "@appstrate/core/list-query";
 import { setCursorLinkHeader } from "../lib/pagination-link.ts";
 import { getPublicAppOrigin } from "../lib/public-url.ts";
 import {
@@ -79,7 +78,7 @@ import { SCOPED_PACKAGE_ROUTE } from "./scoped-package-route.ts";
 import { readJsonBody } from "@appstrate/core/request-body";
 import { CANCELLED_BY_USER } from "@appstrate/core/run-status";
 import { modelGenerationSettingsSchema } from "@appstrate/core/model-generation";
-import { respondTranscriptPage } from "@appstrate/core/transcript-page";
+import { respondTranscriptPage, transcriptPageQuerySchema } from "@appstrate/core/transcript-page";
 import { listTranscriptEntries, runTranscriptWithheld } from "../services/state/transcript.ts";
 
 /**
@@ -263,6 +262,10 @@ export async function respondRunList(c: Context<AppEnv>, orgId: string, grants: 
   setCursorLinkHeader({ c, hasMore: result.hasMore, lastId: result.data.at(-1)?.id });
   return c.json(result);
 }
+
+const runTranscriptQuerySchema = transcriptPageQuerySchema.extend({
+  tool_call_id: z.string().optional(),
+});
 
 /** The query of both run reads: `wait` alone, any other parameter is a 400. */
 const runReadQuerySchema = z.object({ wait: z.string().optional() }).strict();
@@ -574,6 +577,7 @@ export function createRunsRouter() {
   // (no reasoning signature). `after` is the last entry id the caller holds; the CLI's remote tail
   // polls with it.
   router.get("/runs/:id/transcript", requireRunsRead, rateLimit(120), async (c) => {
+    const { tool_call_id } = parseStrictQuery(c, runTranscriptQuerySchema);
     const runId = c.req.param("id")!;
     const scope = getSpaceScope(c);
     const exec = await getRun(scope, runId);
@@ -582,7 +586,7 @@ export function createRunsRouter() {
 
     const withheld = await runTranscriptWithheld(scope, runId, callerPermissions(c));
     // Empty reads as absent, as `after` does.
-    const toolCallId = c.req.query("tool_call_id") || undefined;
+    const toolCallId = tool_call_id || undefined;
     return respondTranscriptPage(c, getPublicAppOrigin(), (page) =>
       listTranscriptEntries({ orgId: scope.orgId }, { runId }, { ...page, toolCallId }, withheld),
     );

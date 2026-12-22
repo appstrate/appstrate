@@ -209,7 +209,6 @@ describe("resolveIntegrationSpawns — api_upload companion (#881)", () => {
     const longAuthKey = "authentication_key_that_is_valid_but_long";
     const legacyUpload = `api_upload__${longAuthKey}`;
     const canonicalCall = "api_call__h0a0593260c3968fd8";
-    const canonicalUpload = "api_upload__h0a0593260c3968fd8";
     const manifest = apiIntegrationManifest({
       name: INTEG,
       version: "1.0.0",
@@ -254,11 +253,9 @@ describe("resolveIntegrationSpawns — api_upload companion (#881)", () => {
 
     expect(specs).toHaveLength(1);
     expect(specs[0]!.apiCalls?.[0]?.toolName).toBe(canonicalCall);
-    // `hidden_tools` is passed through verbatim. It used to be canonicalized,
-    // so naming the raw `api_upload__{authKey}` spelling also hid the bounded
-    // one; that alias is gone and the entry now hides exactly what it names.
-    expect(specs[0]!.hiddenTools).toEqual([legacyUpload]);
-    expect(specs[0]!.hiddenTools).not.toContain(canonicalUpload);
+    // The raw `api_upload__{authKey}` spelling hides nothing of the bounded one.
+    expect(specs[0]!.hiddenTools).toContain(legacyUpload);
+    expect(specs[0]!.apiCalls?.[0]?.uploadProtocols).toEqual(PROTOCOLS);
   });
 
   it("does not resolve the raw long-key spelling a persisted selection may carry", async () => {

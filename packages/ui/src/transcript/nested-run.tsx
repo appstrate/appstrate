@@ -173,12 +173,13 @@ export function NestedRunBlock({
           status,
           launching,
           running: inFlight,
+          waiting: slot?.status === "pending",
           ended,
           ...(read ? { steps: items.length } : {}),
         });
   const failure =
     launchFailed || status === "failed" || status === "timeout"
-      ? { label: launchFailed ? t("run.launchFailed") : t(`run.status.${status}`) }
+      ? { label: launchFailed ? t("run.launchFailed") : t(`common:status.${status}`) }
       : undefined;
   const href =
     runId && spaceId && host?.runHref

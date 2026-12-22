@@ -81,7 +81,6 @@ export type { IntegrationCredentialsWire };
  *   auth_type             → authType
  *   authorized_uris       → authorizedUris
  *   delivery_plans        → deliveryPlans
- *   expires_at_epoch_ms   → expiresAtEpochMs
  *   rejection_streak      → rejectionStreak
  *   credential_revision   → credentialRevision
  *   header_name           → headerName           (per delivery plan)
@@ -94,7 +93,6 @@ function normalizeIntegrationCredentialsWire(raw: unknown): IntegrationCredentia
   const auths: ResolvedAuthCredentials[] = rawAuths.map((a) => ({
     authKey: a.auth_key as string,
     authType: a.auth_type as string,
-    fields: (a.fields ?? {}) as Readonly<Record<string, string>>,
     authorizedUris: (a.authorized_uris ?? []) as readonly string[],
   }));
 
@@ -109,12 +107,9 @@ function normalizeIntegrationCredentialsWire(raw: unknown): IntegrationCredentia
     };
   }
 
-  const expiresAtEpochMs = (r.expires_at_epoch_ms ?? {}) as Record<string, number | null>;
-
   return {
     auths,
     deliveryPlans,
-    expiresAtEpochMs,
     ...(typeof r.rejection_streak === "number" ? { rejectionStreak: r.rejection_streak } : {}),
     ...(typeof r.credential_revision === "string"
       ? { credentialRevision: r.credential_revision }
@@ -160,12 +155,10 @@ export interface IntegrationCredentialsSource extends MitmCredentialSource {
   snapshot(): IntegrationCredentialsWire;
   /**
    * Connect-login primitive (P1) — make a freshly-captured login session
-   * injectable for the rest of the run. Replaces `payload.auths` with the
-   * single supplied `auth`, installs its rendered `plan` under
-   * `deliveryPlans[auth.authKey]`, and records the expiry (epoch ms or
-   * null) in `expiresAtEpochMs[auth.authKey]`. After this call the MITM
-   * listener injects the captured session header on every matching
-   * upstream request.
+   * injectable for the rest of the run. Replaces that auth's entry in
+   * `payload.auths` and installs its rendered `plan` under
+   * `deliveryPlans[auth.authKey]`. After this call the MITM listener injects
+   * the captured session header on every matching upstream request.
    */
   setSessionOutputs(auth: ResolvedAuthCredentials, plan: HttpDeliveryPlan): void;
   /**
@@ -257,44 +250,6 @@ export interface IntegrationCredentialsSource extends MitmCredentialSource {
   streakEndingRevision(credentialRevision: string | undefined): string | undefined;
   /** The record carrying `credentialRevision` did not land: the streak is pending again. */
   streakNotEnded(credentialRevision: string): void;
-}
-
-/**
- * Coerce an auth's `expiresAt` into an absolute epoch-ms timestamp.
- *
- * Accepted shapes:
- *   - ISO-8601 string (`"2026-01-01T00:00:00Z"`) → `Date.parse()`.
- *   - Numeric string of an absolute epoch in ms (`"1735689600000"`) →
- *     `Number()`.
- *   - Numeric/string `expires_in` in seconds-from-now (`60`, `"60"`) →
- *     `Date.now() + n * 1000`. Disambiguated by magnitude: values below
- *     `EPOCH_MS_THRESHOLD` (1e12, ~Sep 2001) are treated as seconds-from-now
- *     since no real absolute epoch-ms or ISO date parses that low.
- *   - `null` / `undefined` / unparseable → `null` (treated as never-expiring
- *     by upstream callers).
- *
- * `Date.parse` alone answers `NaN` for a numeric string, which would leave the
- * listener with no expiry signal.
- */
-export function coerceExpiresAtToEpochMs(value: unknown): number | null {
-  if (value === null || value === undefined) return null;
-  const EPOCH_MS_THRESHOLD = 1e12; // ~2001-09-09; below this we assume seconds-from-now.
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) return null;
-    return value < EPOCH_MS_THRESHOLD ? Date.now() + value * 1000 : value;
-  }
-  if (typeof value === "string") {
-    if (value === "") return null;
-    // Try numeric first (covers `"60"` seconds-from-now and `"1735689600000"`).
-    if (/^-?\d+(\.\d+)?$/.test(value)) {
-      const n = Number(value);
-      if (!Number.isFinite(n)) return null;
-      return n < EPOCH_MS_THRESHOLD ? Date.now() + n * 1000 : n;
-    }
-    const parsed = Date.parse(value);
-    return Number.isFinite(parsed) ? parsed : null;
-  }
-  return null;
 }
 
 /**
@@ -525,16 +480,12 @@ export function createIntegrationCredentialsSource(
     // untouched. The source is shared across consumers (MITM listener +
     // connect-login), so a multi-auth integration whose connect.tool auth
     // mints a session here must NOT lose the other auths' credentials. The
-    // captured auth's delivery plan + expiry are keyed by authKey so the
-    // planner / listener pick them up on the next request.
+    // captured auth's delivery plan is keyed by authKey so the
+    // planner / listener pick it up on the next request.
     payload = {
       ...payload,
       auths: [...payload.auths.filter((a) => a.authKey !== auth.authKey), auth],
       deliveryPlans: { ...payload.deliveryPlans, [auth.authKey]: plan },
-      expiresAtEpochMs: {
-        ...payload.expiresAtEpochMs,
-        [auth.authKey]: coerceExpiresAtToEpochMs(auth.expiresAt),
-      },
     };
     logger.info("integration session outputs installed", {
       ...logCtx,

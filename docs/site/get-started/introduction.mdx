@@ -64,7 +64,7 @@ Each run's agent loop runs in the platform. The platform calls the model and ser
 - **Isolated runs.** A sandbox for each run that runs commands or local integrations, created and destroyed with it. Logs stream live and are kept for replay.
 - **Integrations.** Connect external services with OAuth 2.0 (with discovery and PKCE), API key, basic auth, mTLS or custom credentials. Appstrate ships a catalog of system integrations, and you can [write your own](/integrations/custom-integrations) as an AFPS package, backed by an MCP server or a plain HTTP API.
 - **Chat.** A conversational assistant in the dashboard that acts with your own permissions: it can run your agents, read your runs and files, and connect accounts. See [Chat](/using-appstrate/chat).
-- **Skills.** Reusable `SKILL.md` instructions, loaded at the start of an agent's runs, or when they are needed in the chat and for the skills an agent marks `on_demand`.
+- **Skills.** Reusable `SKILL.md` instructions, loaded at the start of an agent's runs, or when they are needed in the chat and for the skills an agent marks `on_demand` (Preview).
 - **Scheduling.** Cron schedules with timezones. With Redis they are distributed and fire exactly once.
 - **AFPS packages.** Agents, skills and integrations are all versioned [AFPS packages](/features/packages) you can import, publish and share.
 - **Spaces, roles and end-users.** An organization holds spaces, each with its own agents, runs, schedules and API keys, and role-based access. [End-users](/features/end-users) let a product you build run agents on behalf of its own customers.

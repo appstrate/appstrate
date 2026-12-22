@@ -24,7 +24,7 @@ For a private deployment, use **closed mode**: signup is disabled, organizations
 - Open `<APP_URL>/claim`, paste the token and choose the owner email and password. The root organization is created in the same step.
 - Remove `AUTH_BOOTSTRAP_TOKEN` from `.env` once the instance is claimed.
 
-The token only works if the container receives it, and a Compose file forwards only the variables it lists. The Compose files shipped since 1.0.0-beta.65 list `AUTH_BOOTSTRAP_TOKEN`. A file that predates that release does not: add a bare `- AUTH_BOOTSTRAP_TOKEN` line under `appstrate.environment` and restart before you open `/claim` (see [Compose forwards only what it lists](/self-hosting/docker-compose#compose-forwards-only-what-it-lists)).
+The token only works if the container receives it. The current Compose files hand it the whole `.env`; a file kept from an earlier release may not, so replace it before you open `/claim` (see [Docker Compose](/self-hosting/docker-compose#what-the-platform-container-receives)).
 
 Two rules about the named accounts:
 

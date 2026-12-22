@@ -37,7 +37,7 @@ Agents are **prompt-driven**: the AI agent interprets the goal and, given a sand
 
 - **Autonomous AI agents** — Each run drives a Pi Coding Agent loop in the platform, with only the tools of the integrations it declares
 - **Flexible authentication** — Connect external services with OAuth 2.0 (RFC 8414 discovery + RFC 8707 resource indicators + PKCE), API key, basic auth, mTLS, and custom credential flows
-- **Sandboxed runs** — A run that needs a terminal, files or a local MCP server gets a sandbox (Docker containers or a Firecracker microVM), created and destroyed with the run
+- **Sandboxed runs** — A run that needs a terminal, files or a local MCP server gets a sandbox (Docker containers or a Firecracker microVM), created for the run and destroyed with it. Its child runs share it unless launched with a separate one
 - **Hardware-isolated execution** (opt-in) — Run each sandbox in a dedicated [Firecracker](https://firecracker-microvm.github.io/) microVM for a KVM hardware boundary around the code a run executes, instead of shared-kernel containers. A workload escape compromises a throwaway guest kernel, not the host. See [Firecracker architecture](./docs/architecture/FIRECRACKER.md)
 - **Credential isolation** — Credentials are injected by the platform, or by the sandbox's sidecar for a local integration; the agent never sees a raw credential
 - **Cron scheduling** — Schedule agents with cron expressions, distributed lock prevents duplicates
@@ -47,7 +47,6 @@ Agents are **prompt-driven**: the AI agent interprets the goal and, given a sand
 - **Multi-tenant** — Organization-based isolation with role-based access (owner/admin/member/guest), per-space membership and space roles
 - **API keys** — Programmatic access via `apst_*` prefixed API keys
 - **OpenAPI documentation** — every endpoint documented at `/api/openapi.json` + Swagger UI at `/api/docs` (coverage enforced by `bun run verify:openapi`)
-- **Connection profiles** — Share connection sets across agents
 - **Egress proxy** — One instance-wide upstream route for a run's `api_call`s and its sandbox's outbound traffic (`PROXY_URL`, set by the operator)
 
 ## Self-Hosting
@@ -225,7 +224,6 @@ The API is organized into 30+ route domains. The live endpoint count is whatever
 | **Realtime**            | SSE streams for run monitoring (with `Last-Event-ID` resume)                                                                    |
 | **Schedules**           | Cron-based agent scheduling                                                                                                     |
 | **Connections**         | OAuth 2.0 / API key / basic / mTLS / custom service connections                                                                 |
-| **Connection Profiles** | Shared connection sets across agents                                                                                            |
 | **Integrations**        | Integration package configuration (OAuth 2.0 + discovery, API key, basic, mTLS, custom; `source.kind = local \| remote \| api`) |
 | **Model Provider Keys** | Org-level LLM model provider API key management (OpenAI, Anthropic, etc.) — distinct from AFPS integrations                     |
 | **API Keys**            | Programmatic access tokens (`apst_*`)                                                                                           |
@@ -241,7 +239,6 @@ The API is organized into 30+ route domains. The live endpoint count is whatever
 | **Models**              | Org-level LLM model configuration and testing                                                                                   |
 | **Health**              | Health check                                                                                                                    |
 | **Spaces**              | Primary scoping boundary — scopes agents, runs, schedules, webhooks, connections, packages, end-users                           |
-| **Space Profiles**      | Space-scoped connection profile management                                                                                      |
 | **End-Users**           | External end-user management for headless API (cursor pagination via `startingAfter`/`endingBefore`)                            |
 | **Webhooks**            | Run event webhooks with HMAC signing (Standard Webhooks)                                                                        |
 | **Credential Proxy**    | Credential injection outside the sandbox: a remote run's calls, calls outside a run, the listing of what those reach            |

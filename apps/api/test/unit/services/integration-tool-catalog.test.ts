@@ -213,6 +213,17 @@ describe("resolveEffectiveToolCatalog — undeclared tools on a closed catalog",
     expect(one(m, "u", policy(approvals), [snap({ u: {} })]).status).toBe("pending");
     expect(one(m, "u", policy(approvals.slice(1)), [snap({ u: {} })]).status).toBe("available");
   });
+  it("says what the tool is once every block is lifted: to review, or runnable again", () => {
+    const listed = [snap({ x: {}, d: {} })];
+    const unblocked = (p: ReturnType<typeof policy>, name = "x") => one(m, name, p, listed);
+    expect(unblocked(policy([], ["x"], ["x"]))).toMatchObject({
+      status: "blocked",
+      unblocked_status: "pending",
+    });
+    expect(unblocked(policy([["x", FP_A]], ["x"])).unblocked_status).toBe("available");
+    expect(unblocked(policy([["x", FP_B]], [], ["x"])).unblocked_status).toBe("pending");
+    expect(unblocked(policy([], ["d"]), "d").unblocked_status).toBe("available");
+  });
   it("blocked wins over approval", () => {
     expect(one(m, "u", policy([["u", FP_A]], ["u"]), [snap({ u: {} })]).status).toBe("blocked");
   });

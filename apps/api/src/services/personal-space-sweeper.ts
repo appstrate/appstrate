@@ -19,9 +19,8 @@
  * this job — and this job is not the only tested route into that routine.
  */
 
-import { createQueue } from "../infra/queue/index.ts";
-import type { JobQueue } from "../infra/queue/index.ts";
 import { logger } from "../lib/logger.ts";
+import type { PeriodicJob } from "../lib/periodic-job.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { emptyAndDeletePersonalSpace, listSweepablePersonalSpaces } from "./spaces.ts";
 import { recordSharesRemoved } from "./connection-shares.ts";
@@ -38,17 +37,20 @@ interface SweepResult {
  * organization's worth of drafts is not a single unit of work, and a space that
  * refuses (a package that cannot be re-homed, a storage enqueue that fails)
  * must not hold back the rest. A failure is left for the next pass — every step
- * of the routine is idempotent, so retrying costs nothing.
- *
- * Safe to call outside a BullMQ job context; the tests invoke it directly.
+ * of the routine is idempotent, so retrying costs nothing. Once `stop` is
+ * aborted, the space in progress is the last.
  */
-export async function sweepOrphanedPersonalSpaces(now = new Date()): Promise<SweepResult> {
+export async function sweepOrphanedPersonalSpaces(
+  now = new Date(),
+  stop?: AbortSignal,
+): Promise<SweepResult> {
   const due = await listSweepablePersonalSpaces(now);
   if (due.length === 0) return { sweptSpaces: 0, failedSpaces: 0 };
 
   let sweptSpaces = 0;
   let failedSpaces = 0;
   for (const space of due) {
+    if (stop?.aborted) break;
     try {
       const { counts, removedShares } = await emptyAndDeletePersonalSpace(space.orgId, space.id);
       await recordSharesRemoved(null, space.orgId, removedShares, "space_deleted");
@@ -73,46 +75,9 @@ export async function sweepOrphanedPersonalSpaces(now = new Date()): Promise<Swe
   return { sweptSpaces, failedSpaces };
 }
 
-// ---------------------------------------------------------------------------
-// BullMQ worker
-// ---------------------------------------------------------------------------
-
-const QUEUE_NAME = "personal-space-sweeper";
-const JOB_NAME = "sweep-orphaned-personal-spaces";
-const SCHEDULER_ID = "personal-space-sweeper-hourly";
-const HOURLY_CRON = "17 * * * *"; // off the hour, away from the other schedulers.
-
-let sweeperQueue: JobQueue<Record<string, never>> | null = null;
-
-async function getQueue(): Promise<JobQueue<Record<string, never>>> {
-  if (!sweeperQueue) {
-    sweeperQueue = await createQueue<Record<string, never>>(QUEUE_NAME);
-  }
-  return sweeperQueue;
-}
-
-/** Start the worker + register the hourly repeatable scheduler. */
-export async function initPersonalSpaceSweeperWorker(): Promise<void> {
-  const queue = await getQueue();
-
-  queue.process(
-    async () => {
-      await sweepOrphanedPersonalSpaces();
-    },
-    { concurrency: 1 },
-  );
-
-  await queue.upsertScheduler(
-    SCHEDULER_ID,
-    { pattern: HOURLY_CRON, tz: "UTC" },
-    { name: JOB_NAME, data: {} },
-  );
-
-  logger.info("Personal-space sweeper started", { cron: HOURLY_CRON });
-}
-
-/** Graceful shutdown — part of the boot.ts shutdown ordering. */
-export async function shutdownPersonalSpaceSweeperWorker(): Promise<void> {
-  await sweeperQueue?.shutdown();
-  sweeperQueue = null;
-}
+export const personalSpaceSweeperJob: PeriodicJob = {
+  name: "personal-space-sweeper",
+  schedulerId: "personal-space-sweeper-hourly",
+  cron: "17 * * * *", // off the hour, away from the other schedulers.
+  run: (stop) => sweepOrphanedPersonalSpaces(new Date(), stop),
+};

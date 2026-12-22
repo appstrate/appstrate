@@ -20,7 +20,7 @@ import {
 } from "../integration-credentials-source.ts";
 
 function emptyWire(): IntegrationCredentialsWire {
-  return { auths: [], deliveryPlans: {}, expiresAtEpochMs: {} };
+  return { auths: [], deliveryPlans: {} };
 }
 
 function makeSource() {

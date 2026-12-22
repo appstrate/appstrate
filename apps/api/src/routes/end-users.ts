@@ -15,15 +15,20 @@ import {
   getEndUser,
   updateEndUser,
   deleteEndUser,
+  MAX_METADATA_KEYS,
 } from "../services/end-users.ts";
 import { conflict } from "../lib/errors.ts";
 import { readJsonBody } from "@appstrate/core/request-body";
 import { setCursorLinkHeader } from "../lib/pagination-link.ts";
-import { parseStrictQuery } from "../lib/list-query.ts";
-import { parseListLimit } from "@appstrate/core/list-query";
+import { parseListLimit, parseStrictQuery } from "@appstrate/core/list-query";
 import { recordAuditFromContext } from "../services/audit.ts";
 import { requirePermission } from "../middleware/require-permission.ts";
 import { getSpaceScope } from "../lib/scope.ts";
+
+const endUserMetadataSchema = z.record(
+  z.string().min(1).max(40),
+  z.union([z.string().max(500), z.number(), z.boolean(), z.null()]),
+);
 
 // Strict: reject unknown top-level keys. End-user identity is a sensitive
 // write surface — silently dropping an unexpected field could mask a client
@@ -33,12 +38,11 @@ export const createEndUserSchema = z
     name: z.string().max(200).nullable().optional(),
     email: z.email().nullable().optional(),
     externalId: z.string().max(255).nullable().optional(),
-    metadata: z
-      .record(
-        z.string().min(1).max(40),
-        z.union([z.string().max(500), z.number(), z.boolean(), z.null()]),
+    metadata: endUserMetadataSchema
+      .refine(
+        (obj) => Object.keys(obj).length <= MAX_METADATA_KEYS,
+        `Maximum ${MAX_METADATA_KEYS} metadata keys`,
       )
-      .refine((obj) => Object.keys(obj).length <= 50, "Maximum 50 metadata keys")
       .optional(),
   })
   .strict();
@@ -48,13 +52,8 @@ export const updateEndUserSchema = z
     name: z.string().max(200).nullable().optional(),
     email: z.email().nullable().optional(),
     externalId: z.string().max(255).nullable().optional(),
-    metadata: z
-      .record(
-        z.string().min(1).max(40),
-        z.union([z.string().max(500), z.number(), z.boolean(), z.null()]),
-      )
-      .refine((obj) => Object.keys(obj).length <= 50, "Maximum 50 metadata keys")
-      .optional(),
+    // The key limit applies to the merged result (`updateEndUser`), not to the patch.
+    metadata: endUserMetadataSchema.optional(),
   })
   .strict();
 

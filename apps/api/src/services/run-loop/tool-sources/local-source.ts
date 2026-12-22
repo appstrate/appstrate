@@ -31,8 +31,8 @@ import { connectionOf } from "./api-source.ts";
 import {
   exposeReportedTools,
   exposeSpecTools,
-  noToolExposedError,
   upstreamTool,
+  type StartRefusal,
   type UpstreamTool,
 } from "./exposure.ts";
 
@@ -58,6 +58,7 @@ export function localToolSource(input: {
   spec: IntegrationSpawnSpec;
   run: { id: string; orgId: string; runOrigin: string };
   required: boolean;
+  refuseStart: StartRefusal;
   /** The run's sandbox, starting: nothing here waits for it but `ready` and a call. */
   session: Promise<SandboxSession>;
   /** The connection's stored listing, the integration's for a run binding none. */
@@ -161,11 +162,8 @@ export function localToolSource(input: {
         refusedCount: refused.length,
       });
     }
-    // Each selected tool being unavailable is a degraded run, recorded above; nothing selected
-    // nor listed at all is a misconfigured one.
-    if (exposure.definitions.length === 0 && exposure.unavailable.length === 0) {
-      throw noToolExposedError(spec);
-    }
+    const refusal = input.refuseStart(exposure);
+    if (refusal) throw refusal;
     servedNames = exposure.servedNames;
     return exposure.definitions.map((definition) => ({
       ...definition,

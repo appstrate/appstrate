@@ -13,6 +13,7 @@ import {
   specTools,
   type RunTreeLaunch,
 } from "./run-tree.ts";
+import { launchChildRun } from "./run-tree-launch.ts";
 import { sharedSandboxRefusal, type SharedSandbox } from "./run-loop/shared-sandbox.ts";
 import type { LaunchOrigin } from "@appstrate/core/module";
 import type { ModelPayer } from "@appstrate/core/model-payer";
@@ -30,6 +31,7 @@ import type { DroppedIntegration, UnavailableSelectedTool } from "./integration-
 import { toBundleApiError } from "./run-launcher/bundle-error-mapping.ts";
 import { createRun, recordRunUnavailableTools } from "./state/runs.ts";
 import { warningStep } from "./state/transcript.ts";
+import { synthesiseFinalize } from "./run-event-ingestion.ts";
 import { materializeRunUploads, type PendingUploadMaterialization } from "./files.ts";
 import { requireBoundModel, resolveModelCascade } from "./org-models.ts";
 import { loadCredentialBinding } from "./model-providers/credentials.ts";
@@ -44,20 +46,20 @@ import {
   type LaunchOverrides,
   type ServedWithoutConnection,
 } from "./integration-connection-resolver.ts";
-import {
-  assertIntegrationVersionsResolved,
-  resolveRunIntegrationVersions,
-  type IntegrationManifestCache,
-  type ResolvedIntegrationVersionMap,
+import type {
+  IntegrationManifestCache,
+  ResolvedIntegrationVersionMap,
 } from "./integration-service.ts";
-import { assertDependencyOverrideKeysDeclared } from "../lib/launch-schemas.ts";
+import {
+  freezeRunSpawnDependencies,
+  seedPinnedIntegrationManifests,
+} from "./run-integration-versions.ts";
+import { extractRunAgentDenorm } from "../lib/package-helpers.ts";
 import {
   type ResolvedConnectionMap,
   type RunIntegrationUnbound,
 } from "@appstrate/core/integration";
-import { parseScopedName } from "@appstrate/core/naming";
 import type { ModelCost } from "@appstrate/core/module";
-import type { DbOrTx } from "../lib/db-helpers.ts";
 import { assertSandboxBackend } from "./orchestrator/sandbox-backends.ts";
 import { assertRunCapacityReady } from "./orchestrator/agent-runtime-readiness.ts";
 import { ApiError, type ResolutionFieldError } from "../lib/errors.ts";
@@ -75,29 +77,6 @@ import {
   ModelGenerationError,
   type ModelGenerationSettings,
 } from "@appstrate/core/model-generation";
-
-/**
- * Extract the denormalized @scope and display-name snapshot for a loaded
- * package. Stored on `runs.agent_scope` / `runs.agent_name` so the global
- * /runs view survives rename, delete, and inline-run compaction (after
- * which the manifest is NULLed).
- */
-export function extractRunAgentDenorm(pkg: LoadedPackage): {
-  scope: string | null;
-  name: string | null;
-} {
-  const parsed = parseScopedName(pkg.id);
-  const manifestName =
-    typeof pkg.manifest.display_name === "string"
-      ? pkg.manifest.display_name
-      : typeof pkg.manifest.name === "string"
-        ? pkg.manifest.name
-        : null;
-  return {
-    scope: parsed?.scope ?? null,
-    name: manifestName,
-  };
-}
 
 // ---------------------------------------------------------------------------
 // Types
@@ -317,85 +296,6 @@ export async function resolveRunPreflight(params: {
       manifestCache,
     })),
   ];
-}
-
-/** The manifest memo seeded with the pinned integration manifests — see `resolveRunPreflight`. */
-export async function seedPinnedIntegrationManifests(params: {
-  agent: Pick<LoadedPackage, "manifest">;
-  orgId: string;
-  dependencyOverrides: Record<string, string> | null;
-  manifestCache?: IntegrationManifestCache;
-  executor?: DbOrTx;
-}): Promise<IntegrationManifestCache> {
-  const manifestCache: IntegrationManifestCache = params.manifestCache ?? new Map();
-  await resolveRunIntegrationVersions({
-    agentManifest: params.agent.manifest as Record<string, unknown>,
-    orgId: params.orgId,
-    dependencyOverrides: params.dependencyOverrides,
-    manifestCache,
-    executor: params.executor,
-  });
-  return manifestCache;
-}
-
-// ---------------------------------------------------------------------------
-// Spawn-dependency freeze — shared across origins
-// ---------------------------------------------------------------------------
-
-/**
- * Validate `dependency_overrides` keys and freeze every declared integration's
- * manifest version against PUBLISHED versions honoring its pin (+ overrides).
- *
- * The single point the integration pin is enforced for a run, shared by EVERY
- * origin — platform (`prepareAndExecuteRun`), scheduled (same), and remote
- * (`run-creation.createRun`). Shared, because an origin that does not freeze
- * versions serves the mutable draft on the credential path.
- *
- *   - Rejects an override KEY that names no declared skill/integration with a
- *     400 (the "fails silently on the key axis" trap the value gate can't see).
- *     Every HTTP launch surface has already made that refusal, BEFORE its own
- *     draft-authority gate, so this restates it for the one caller that arrives
- *     with no request behind it: the scheduler's fire.
- *   - Seeds the shared `manifestCache` (when given) so every kickoff reader
- *     threading it honors the pin with no per-caller change.
- *   - Throws a structured `dependency_unresolved` (422) on an unsatisfiable /
- *     never-published pin — never a silent draft fallback.
- *
- * Returns the frozen `{ version, source }` map to persist on
- * `runs.resolved_integration_versions`.
- */
-export async function freezeRunSpawnDependencies(params: {
-  agent: LoadedPackage;
-  /**
-   * The run's org — required tenant boundary for published-version
-   * resolution (defense in depth against a cross-tenant reference).
-   */
-  orgId: string;
-  dependencyOverrides?: Record<string, string> | null;
-  manifestCache?: IntegrationManifestCache;
-}): Promise<ResolvedIntegrationVersionMap> {
-  // The same refusal the HTTP surfaces already made, restated for the callers
-  // that reach here without one: the scheduler's fire, which runs with no
-  // request. Idempotent by construction — a key this rejects never made it
-  // past a launch route.
-  assertDependencyOverrideKeysDeclared(
-    params.agent.manifest as Record<string, unknown>,
-    params.dependencyOverrides,
-  );
-
-  const resolved = await resolveRunIntegrationVersions({
-    agentManifest: params.agent.manifest as Record<string, unknown>,
-    orgId: params.orgId,
-    dependencyOverrides: params.dependencyOverrides ?? null,
-    manifestCache: params.manifestCache,
-  });
-  // Mapped here rather than by each caller: both origins call this outside the
-  // try that maps bundle-layer errors, and an unmapped BundleError is a 500.
-  try {
-    return assertIntegrationVersionsResolved(resolved);
-  } catch (err) {
-    throw toBundleApiError(err) ?? err;
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -753,12 +653,32 @@ export async function prepareAndExecuteRun(
   // Materialize the run's staged uploads into durable `files` rows now the
   // run row exists (deferred from the input-parser by the `files.run_id`
   // FK). NOT best-effort: the persisted run input references these file
-  // ids, so a materialization failure would leave a broken run —
-  // `materializeRunUploads` rolls back the partial batch, fails the run loudly
-  // (via `synthesiseFinalize`), and rethrows, so the caller surfaces the error.
+  // ids, so a materialization failure would leave a broken run. The batch is
+  // rolled back, the run failed here, and the error rethrown for the caller.
   if (params.pendingFiles?.length) {
     if (actor) {
-      await materializeRunUploads({ orgId, spaceId }, actor, runId, agent.id, params.pendingFiles);
+      try {
+        await materializeRunUploads(
+          { orgId, spaceId },
+          actor,
+          runId,
+          agent.id,
+          params.pendingFiles,
+        );
+      } catch (err) {
+        // Its loop has not started: `synthesiseFinalize` fires the terminal
+        // broadcast like any other terminal transition.
+        await synthesiseFinalize(runId, {
+          status: "failed",
+          error: { message: "Failed to persist input files" },
+        }).catch((finErr) => {
+          logger.warn("failed to mark run failed after materialization error", {
+            runId,
+            error: getErrorMessage(finErr),
+          });
+        });
+        throw err;
+      }
     } else {
       // Invariant: an actor-less run should never carry pending uploads (the
       // input-parser only stages them for a real actor). Unreachable today, but
@@ -811,6 +731,7 @@ export async function prepareAndExecuteRun(
     plan,
     integrationsUnbound,
     payerUserId,
+    launchChild: launchChildRun,
     ...(sharedSandbox ? { sharedSandbox } : {}),
     ...(deadlineAt !== undefined ? { deadlineAt } : {}),
     launchSteps,

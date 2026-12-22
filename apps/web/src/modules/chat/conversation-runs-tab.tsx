@@ -90,9 +90,6 @@ function RunDisclosure({
   // A remote run's process runs on its caller's host: the platform cannot signal it.
   const cancellable = active && run.runOrigin !== "remote" && canIn(run.spaceId, "runs:cancel");
 
-  const start = run.started_at
-    ? formatDateField(run.started_at)
-    : t("dashboard.runPending", { ns: "agents" });
   const outcome = runOutcomeText(status, error, t);
 
   return (
@@ -163,7 +160,11 @@ function RunDisclosure({
               />
             </>
           }
-          sub={<span id={subId}>{`${start} · ${outcome}`}</span>}
+          sub={
+            <span id={subId}>
+              {run.started_at ? `${formatDateField(run.started_at)} · ${outcome}` : outcome}
+            </span>
+          }
         />
       </div>
       <CollapsibleContent className={ACTIVITY_CONTENT_CLASS}>

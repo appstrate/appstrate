@@ -16,6 +16,7 @@
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, FilePlus2, ListPlus, Pencil, Plus, Trash2, Undo2, Wrench } from "lucide-react";
+import type { IntegrationManifest } from "@appstrate/core/integration";
 import { asRecord } from "@appstrate/core/safe-json";
 import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
@@ -42,13 +43,7 @@ import {
 import type { ToolSnapshot } from "../../lib/integration-tool-snapshot";
 import { usePanelListParams } from "../../lib/list-params";
 import type { MenuAction } from "../../lib/menu-action";
-import {
-  admittedByRule,
-  orgToolRows,
-  requestedScopes,
-  toolRowDeeds,
-  unblockNeedsReview,
-} from "../../lib/org-tool-governance";
+import { orgToolRows, requestedScopes, toolRowDeeds } from "../../lib/org-tool-governance";
 import { matchesSearch } from "../../lib/strings";
 import { toolBatch } from "../../lib/tool-batch-decision";
 import { scopedAuthKeys, toolStatusFilter } from "../../lib/tool-status";
@@ -213,7 +208,8 @@ export function IntegrationToolsTab({
   };
 
   const policies = edit ? getToolsPolicy(edit.manifest) : null;
-  const auths = getAuths(asRecord(edit?.manifest ?? detail.manifest));
+  const manifest = asRecord(edit?.manifest ?? detail.manifest);
+  const auths = getAuths(manifest);
   // Only an OAuth auth asks for scopes: without one, no tool has any to show.
   const oauth = hasOAuthAuth(auths);
   const rows: ToolTableRow[] = orgToolRows({
@@ -233,12 +229,6 @@ export function IntegrationToolsTab({
   }));
   const byName = new Map(rows.map((row) => [row.name, row]));
   const pending = rows.filter((row) => row.status === "pending");
-  const items = decides
-    ? reviewItems(
-        pending.map((row) => row.name),
-        policy,
-      )
-    : [];
   const { tools: decidable, undecidable } = toolBatch(policy);
   const batch = {
     // The scopes the table shows: the draft's, for its writer.
@@ -251,7 +241,10 @@ export function IntegrationToolsTab({
   const changed = pending.filter((row) => row.changed).length;
   // Approvals a stricter rule never withdraws: a change that grants some is confirmed first.
   const changeRule = (rule: ToolAdmission) => {
-    const admitted = admittedByRule(items, rule);
+    const admitted =
+      rule === "auto"
+        ? policy.tools.filter((tool) => tool.admitted_by_auto).map((tool) => tool.name)
+        : [];
     if (admitted.length === 0) admission.set(rule);
     else setRuleChange({ rule, admitted, open: true });
   };
@@ -261,21 +254,20 @@ export function IntegrationToolsTab({
       matchesSearch(list.search, [row.name, row.description]) &&
       (status.values.length === 0 || status.values.includes(row.status)),
   );
-  const requested = requestedScopes(
-    rows,
-    Object.fromEntries(
-      auths.filter((auth) => auth.type === "oauth2").map((auth) => [auth.key, auth.requiredScopes]),
-    ),
-  );
+  const requested = requestedScopes(manifest as IntegrationManifest, policy);
   const decideReason = decides ? undefined : t("integrationTools.decideReason");
 
   const openReview = (row: ToolTableRow) => {
     const [item] = reviewItems([row.name], policy);
     if (item) setReviewed({ item, row });
   };
+  // Unblocked, these would only go to review: the review opens instead.
+  const reviewedOnUnblock = new Set(
+    policy.tools.filter((tool) => tool.unblocked_status === "pending").map((tool) => tool.name),
+  );
   const onToggle = (row: ToolTableRow, checked: boolean) => {
     if (!checked) setConfirm({ action: "block", name: row.name, open: true });
-    else if (unblockNeedsReview(row.name, policy, detail.allow_undeclared_tools)) openReview(row);
+    else if (reviewedOnUnblock.has(row.name)) openReview(row);
     else writes.unblock(row.name);
   };
 
@@ -512,7 +504,7 @@ export function IntegrationToolsTab({
                 ))
               )}
               <p className="text-muted-foreground text-xs">
-                {t("integrationTools.aside.scopes.blocked")}
+                {t("integrationTools.aside.scopes.hint")}
               </p>
               <ToolsWithoutPermissionNotice
                 names={rows

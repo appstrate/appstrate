@@ -95,7 +95,7 @@ export interface PlatformPromptOptions {
 
   /** Display name of the running platform. Default: `"Appstrate"`. */
   platformName?: string;
-  /** Run timeout in seconds — surfaced in the `## System` section. */
+  /** The timeout the run's host enforces, in seconds — surfaced in the `## System` section. */
   timeoutSeconds?: number;
   /**
    * Size cap (MB) of the RAM-backed workspace, when the runner backs it
@@ -233,7 +233,10 @@ const LAUNCHERS: Record<RunLauncher, { by: string; receiver: string }> = {
 
 /** How a run ends: one that is not told keeps calling tools to say that it is done. */
 function renderEnding(
-  opts: Pick<PlatformPromptOptions, "outputSchema" | "launchedBy" | "launchesRuns">,
+  opts: Pick<
+    PlatformPromptOptions,
+    "outputSchema" | "launchedBy" | "launchesRuns" | "hostedWorkspace"
+  >,
 ): string {
   const ends = opts.launchesRuns
     ? "**A turn without a tool call ends the run once no run you launched is still running.**"
@@ -245,8 +248,11 @@ function renderEnding(
       ? "Once the work is done, end your turn with your result as text and no tool call: this run " +
         `was launched by ${LAUNCHERS[opts.launchedBy].by}, and your last message is the result that ` +
         `${opts.launchedBy} receives. Put in it everything that ${opts.launchedBy} needs.`
-      : "Once the work is done and everything the user needs went through a tool, end your turn " +
-        "with one short sentence and no tool call.";
+      : !opts.hostedWorkspace
+        ? "Once the work is done, end your turn with your result as text and no tool call: your " +
+          "last message is the result the user reads."
+        : "Once the work is done and everything the user needs went through a tool, end your turn " +
+          "with one short sentence and no tool call.";
   const waiting = opts.launchesRuns
     ? "With nothing else to do while a run you launched is still running, end your turn with one " +
       "short sentence and no tool call: that does not end this run, it is how you wait. A message " +
@@ -256,10 +262,19 @@ function renderEnding(
   return `${ends} ${last} ${waiting}`;
 }
 
-/** Who reads what the agent writes: the user its tool calls, the run's launcher the last message. */
+/**
+ * Who reads what the agent writes: in a hosted run, the user its tool calls and the run's launcher
+ * the last message; in the terminal of `appstrate run`, the user every message.
+ */
 function renderAudience(
-  opts: Pick<PlatformPromptOptions, "outputSchema" | "launchedBy">,
+  opts: Pick<PlatformPromptOptions, "outputSchema" | "launchedBy" | "hostedWorkspace">,
 ): string[] {
+  if (!opts.hostedWorkspace) {
+    return [
+      "**The user reads every message you write, in the terminal output of this run, and cannot " +
+        "reply.** Tell them, as plain text, the findings and errors they need to know.\n",
+    ];
+  }
   if (opts.launchedBy && !opts.outputSchema) {
     return [
       `**Your last message, and only that one, goes to ${LAUNCHERS[opts.launchedBy].receiver}.** ` +
@@ -334,9 +349,9 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
   };
 
   // --- Communication contract ---
-  // Weaker models default to "here are your results: …" free text, which no user reads: the
-  // section says who reads what. It names no tool that may be absent: each tool's description
-  // (`tools/list`) teaches its use.
+  // Weaker models default to "here are your results: …" free text, which no user of a hosted run
+  // reads: the section says who reads what. It names no tool that may be absent: each tool's
+  // description (`tools/list`) teaches its use.
   sections.push("### Communication");
   sections.push(...renderAudience(opts), `${renderEnding(opts)}\n`);
   // Batching. Measured on a reference run: 1.24 tool calls per turn,

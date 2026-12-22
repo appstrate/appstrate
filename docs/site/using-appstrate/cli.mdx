@@ -78,7 +78,6 @@ appstrate install --yes --app-url https://appstrate.example.com
 | `--force`                                     | Skip the check for another Compose project running under the same name                                                                                                                                             |
 | `--sandbox-adapter <docker\|firecracker>`     | Sandbox backend, written to `.env` as `SANDBOX_ADAPTER` (default `docker`). `firecracker` (early preview) needs a KVM host with the runner daemon, on Docker tiers. On Tier 0 only an explicit `docker` is written |
 | `--runner-url`, `--runner-token`, `--host-ip` | Firecracker topology options                                                                                                                                                                                       |
-| `--upgrade-compose`                           | Maintenance: clean stale defaults out of an existing `docker-compose.yml`                                                                                                                                          |
 
 What each tier runs, and who can sign up on the new instance, are in [Install](/get-started/install).
 

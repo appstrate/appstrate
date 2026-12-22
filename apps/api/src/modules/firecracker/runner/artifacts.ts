@@ -58,6 +58,7 @@ import { logger as defaultLogger } from "./logger.ts";
  * change to the host↔guest contract:
  *   - config-drive schema (guest-config.ts GuestConfig shape / field names)
  *   - the guest's control surface (control port, the address it admits)
+ *   - a sidecar env key the guest needs that the daemon stops or starts writing
  *   - kernel feature requirements the supervisor depends on (e.g. dropping
  *     or adding a required netfilter option)
  *   - rootfs layout the daemon assumes (init path, mount points, uids)
@@ -73,8 +74,12 @@ import { logger as defaultLogger } from "./logger.ts";
  * egress only and their DNS redirected to the sidecar (NF_CONNTRACK, NF_NAT,
  * NFT_NAT, NFT_REDIR in the guest kernel), and secrets come from MMDS
  * (`credentials.source: "mmds"`).
+ *
+ * Protocol 6: `SIDECAR_WORKSPACE_JSON` is the only description of the workspace
+ * in the sidecar env, for its gateway and for the runners. The sidecar of a
+ * protocol 5 guest would start its runners without the workspace.
  */
-export const GUEST_PROTOCOL_VERSION = 5;
+export const GUEST_PROTOCOL_VERSION = 6;
 
 /** GitHub Release download base for this repo (versioned + `latest`). */
 const DEFAULT_ARTIFACTS_BASE_URL = "https://github.com/appstrate/appstrate/releases";

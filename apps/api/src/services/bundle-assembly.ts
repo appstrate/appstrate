@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Platform-side bundle assembly helpers.
+ * Platform-side bundle assembly, over the runtime primitives.
  *
- * Thin wrappers over the runtime primitives. The export delegates to
- * {@link assembleAgentBundle}, the assembly the run bundle uses; only the
- * import plumbs a catalog of its own.
+ * The run ({@link buildAgentPackage}) and the export share one assembly,
+ * {@link assembleAgentBundle}; only the import plumbs a catalog of its own.
  *
  * Runtime primitives are in `@appstrate/afps-runtime/bundle`:
  *   - `buildBundleFromCatalog` — transitive walk
@@ -15,25 +14,167 @@
 
 import {
   buildBundleFromAfps,
+  buildBundleFromCatalog,
   extractRootFromAfps,
+  formatPackageIdentity,
+  writeBundleToBuffer,
   type Bundle,
   type BundleMetadata,
   type BundlePackage,
 } from "@appstrate/afps-runtime/bundle";
 import { DbPackageCatalog } from "./run-launcher/db-package-catalog.ts";
-import { assembleAgentBundle, downloadVersionZip } from "./package-storage.ts";
+import { RunPackageCatalog } from "./run-launcher/run-package-catalog.ts";
+import { downloadVersionZip } from "./package-storage.ts";
 import {
   assertIntegrationVersionsResolved,
   resolveRunIntegrationVersions,
+  type IntegrationManifestCache,
+  type ResolvedIntegrationVersionMap,
 } from "./integration-service.ts";
 import { getVersionRow, versionArtifactUnavailable } from "./package-versions.ts";
 import { ApiError, notFound } from "../lib/errors.ts";
-import { formatPackageIdentity } from "@appstrate/afps-runtime/bundle";
+import { logger } from "../lib/logger.ts";
 import type { LoadedPackage } from "../types/index.ts";
 
 export interface BundleAssemblyScope {
   orgId: string;
   spaceId: string;
+}
+
+/**
+ * The one assembly of an agent bundle, shared by the run hot path
+ * ({@link buildAgentPackage}) and the export ({@link buildExportBundle}), so both
+ * hand over the same members for the same frozen versions.
+ *
+ * Members are the skills (pins resolved against published versions, per-run
+ * `dependencyOverrides` applied) and the integrations at the version the
+ * caller FROZE in `integrationVersions` — the bundle never resolves an
+ * integration version itself. An integration absent from that map (soft miss:
+ * not found, wrong type, invalid) is skipped with a warning, the same set the
+ * spawn resolver drops.
+ */
+export async function assembleAgentBundle(
+  root: BundlePackage,
+  opts: {
+    orgId: string;
+    integrationVersions: ResolvedIntegrationVersionMap;
+    /** The manifests the run's spawn reads — see `RunPackageCatalog`. A run passes it, an export has no spawn. */
+    spawnManifests?: IntegrationManifestCache;
+    dependencyOverrides?: Record<string, string> | null;
+    /** The bundle will run: apply the AFPS signature policy to every fetch. */
+    forExecution: boolean;
+    metadata?: BundleMetadata;
+    onWarn?: (message: string) => void;
+  },
+): Promise<Bundle> {
+  return buildBundleFromCatalog(
+    root,
+    new RunPackageCatalog({
+      orgId: opts.orgId,
+      dependencyOverrides: opts.dependencyOverrides ?? null,
+      integrationVersions: opts.integrationVersions,
+      ...(opts.spawnManifests ? { spawnManifests: opts.spawnManifests } : {}),
+      forExecution: opts.forExecution,
+    }),
+    {
+      ...(opts.metadata ? { metadata: opts.metadata } : {}),
+      depTypes: ["skills", "integrations"],
+      optionalDepTypes: ["integrations"],
+      ...(opts.onWarn ? { onWarn: opts.onWarn } : {}),
+    },
+  );
+}
+
+interface AgentPackageResult {
+  zip: Buffer;
+  /**
+   * Parsed in-memory bundle — shared with `prompt-builder.ts` so the
+   * platform system prompt derives skills, integrations, and schemas
+   * from the SAME source the run loop will load.
+   */
+  bundle: Bundle;
+}
+
+/**
+ * Build a multi-package `.afps-bundle` for the run hot path.
+ *
+ * The returned ZIP is the canonical bundle format (bundle.json root +
+ * per-package dirs under `packages/@scope/name/version/`). The
+ * loader (`readBundleFromBuffer`, `@appstrate/afps-runtime/bundle`) parses
+ * it directly into a {@link Bundle} the PiRunner + resolvers consume.
+ * Members are the agent, its skills (`SKILL.md`) and its integrations
+ * (`INTEGRATION.md`); see {@link assembleAgentBundle}.
+ *
+ * Skills resolve against PUBLISHED versions honoring each pin
+ * (exact → dist-tag → semver range) — what makes a run reproducible.
+ * A dependency's mutable draft never leaks into a consumer's run unless
+ * the caller explicitly opts that dependency in via `dependencyOverrides`
+ * (the skill-development edit loop). An unsatisfiable pin (including a
+ * never-published dependency) throws `DEPENDENCY_UNRESOLVED` rather than
+ * silently falling back to the draft. Integrations come from the run's
+ * frozen `integrationVersions` (`freezeRunSpawnDependencies`).
+ */
+export async function buildAgentPackage(
+  agent: LoadedPackage,
+  orgId: string,
+  deps: {
+    /** The run's frozen integration versions (`runs.resolved_integration_versions`). */
+    integrationVersions: ResolvedIntegrationVersionMap;
+    /** The run's kickoff manifest cache, which its spawn reads. */
+    manifestCache?: IntegrationManifestCache;
+    /**
+     * Per-run dependency overrides (`{ "@scope/name": "draft" | <spec> }`).
+     * Run-scoped only — never read from the manifest. See {@link RunPackageCatalog}.
+     */
+    dependencyOverrides?: Record<string, string> | null;
+  },
+): Promise<AgentPackageResult> {
+  const manifest = agent.manifest as Record<string, unknown>;
+  const name = typeof manifest.name === "string" ? manifest.name : null;
+  const version = typeof manifest.version === "string" ? manifest.version : null;
+  if (!name || !version || !name.startsWith("@") || !name.includes("/")) {
+    throw new Error(
+      `buildAgentPackage: agent ${agent.id} has no valid scoped name/version in its manifest`,
+    );
+  }
+
+  const rootFiles = new Map<string, Uint8Array>([
+    ["manifest.json", new TextEncoder().encode(JSON.stringify(manifest, null, 2))],
+    ["prompt.md", new TextEncoder().encode(agent.prompt)],
+  ]);
+  const root: BundlePackage = {
+    identity: formatPackageIdentity(name as `@${string}/${string}`, version),
+    manifest,
+    files: rootFiles,
+    integrity: "",
+  };
+
+  // Timing instrumentation: dependency members are fetched here one storage
+  // round-trip at a time (RunPackageCatalog → downloadVersionZip per member).
+  // For an inline run this is the per-run critical-path cost a persisted
+  // agent avoids (it pulls one pre-built versioned ZIP), and the prime
+  // suspect for the inline-vs-persisted latency gap. Logging the duration +
+  // member count makes that measurable in prod instead of guessed.
+  const buildStart = performance.now();
+  const bundle = await assembleAgentBundle(root, {
+    orgId,
+    integrationVersions: deps.integrationVersions,
+    ...(deps.manifestCache ? { spawnManifests: deps.manifestCache } : {}),
+    dependencyOverrides: deps.dependencyOverrides ?? null,
+    forExecution: true,
+    onWarn: (message) => {
+      logger.warn("buildAgentPackage: bundle builder warning", { agentId: agent.id, message });
+    },
+  });
+  logger.info("buildAgentPackage: bundle assembled", {
+    agentId: agent.id,
+    memberCount: bundle.packages.size - 1,
+    durationMs: Math.round(performance.now() - buildStart),
+  });
+
+  const zipBuffer = writeBundleToBuffer(bundle);
+
+  return { zip: Buffer.from(zipBuffer), bundle };
 }
 
 /**

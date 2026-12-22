@@ -21,30 +21,10 @@
 import { z } from "zod";
 import type { ChatRequest } from "./runtime-context.ts";
 import { runStatusValues, type RunStatus } from "@appstrate/core/run-status";
-import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import { fileUri, isFileProducedByRun, parseFileUri } from "@appstrate/core/file-uri";
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import { unwrapMcpResult } from "@appstrate/core/mcp-result";
-
-/**
- * i18n key for the settled state a terminal run's line shows instead of its last
- * log. A KEY, not a sentence: this module ships no literal user-facing text —
- * the line resolves it through the host translator (same pattern as the web
- * shell's `artifactFailureCodeKey`). An unknown/absent status falls back to the
- * generic "finished" key, so a new status can never render a raw key.
- */
-export function runStatusLineKey(status: string | undefined): string {
-  switch (status) {
-    case "success":
-    case "failed":
-    case "timeout":
-    case "cancelled":
-      return `run.status.${status}`;
-    default:
-      return "run.status.done";
-  }
-}
 
 /**
  * The message a terminal run's line shows under it, its outcome's label on the line: the run's own error
@@ -58,17 +38,13 @@ export function runFailureMessage(
   return (status === "failed" || status === "timeout") && error ? error : undefined;
 }
 
-/**
- * A run's outcome as its line reads it, the thread's line and the panel's Runs tab alike: starting,
- * then running, while it goes; once terminal, its own failure message, else its status's label.
- */
+/** A run's outcome in words: its own failure message, else its status's label. */
 export function runOutcomeText(
-  status: RunStatus | undefined,
+  status: RunStatus,
   error: string | undefined,
   t: (key: string) => string,
 ): string {
-  if (!isTerminalRunStatus(status)) return t(status === "running" ? "run.running" : "run.starting");
-  return runFailureMessage(status, error) ?? t(runStatusLineKey(status));
+  return runFailureMessage(status, error) ?? t(`common:status.${status}`);
 }
 
 /** What a run's line reads of the run: from the host's `run_update` frames, and from the resource. */

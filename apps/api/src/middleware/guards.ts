@@ -3,7 +3,7 @@
 import type { Context, Next } from "hono";
 import type { AppEnv } from "../types/index.ts";
 import { getPackage, getPlacedPackage } from "../services/package-catalog.ts";
-import { isInlineShadowPackageId } from "../services/inline-run.ts";
+import { isInlineShadowPackageId } from "../services/inline-shadow-package.ts";
 import {
   agentExecutionBlock,
   assertCatalogPackageAccess,

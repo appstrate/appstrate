@@ -615,7 +615,7 @@ export const orgModels = pgTable(
     input: jsonb("input").$type<ModelInputModality[]>(),
     contextWindow: integer("context_window"), // 200000 | null
     maxTokens: integer("max_tokens"), // 16384 | null
-    reasoning: boolean("reasoning"), // true | null
+    reasoning: boolean("reasoning"), // true | false | null (catalog)
     cost: jsonb("cost").$type<ModelCost>(), // $/M tokens
     enabled: boolean("enabled").notNull().default(true),
     // Model-alias flag (LLM-gateway alias pattern). When true, this row's `id`

@@ -102,6 +102,12 @@ describe("GET /api/webhooks/:id/deliveries pagination", () => {
     expect(max.hasMore).toBe(true);
   });
 
+  it("refuses an unknown parameter by name", async () => {
+    const res = await list("?status=failed");
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ code: "invalid_request", param: "status" });
+  });
+
   it("rejects a cursor that is not a delivery of this webhook", async () => {
     await seedDeliveries(1);
     for (const cursor of ["not-a-uuid", crypto.randomUUID()]) {

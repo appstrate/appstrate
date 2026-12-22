@@ -50,7 +50,6 @@ import {
 interface MutableCredentialsWire {
   auths: ResolvedAuthCredentials[];
   deliveryPlans: Record<string, HttpDeliveryPlan>;
-  expiresAtEpochMs: Record<string, number | null>;
   rejectionStreak?: number;
   credentialRevision?: string;
 }
@@ -120,7 +119,6 @@ export async function resolveLiveIntegrationCredentials(
   const out: MutableCredentialsWire = {
     auths: [],
     deliveryPlans: {},
-    expiresAtEpochMs: {},
   };
 
   const reach = { spaceId: context.spaceId, actor };
@@ -216,7 +214,6 @@ export async function resolveLiveIntegrationCredentials(
     return throwTerminal("credentials_undecryptable");
   }
 
-  let expiresAtEpochMs = connection.expiresAt ? connection.expiresAt.getTime() : null;
   let { credentialRevision } = connection;
 
   const outcome = await refreshConnectionCredential({
@@ -266,7 +263,6 @@ export async function resolveLiveIntegrationCredentials(
     case "refreshed":
       fields = outcome.fields;
       ({ credentialRevision } = outcome);
-      expiresAtEpochMs = outcome.expiresAt ? outcome.expiresAt.getTime() : null;
       break;
   }
 
@@ -286,11 +282,9 @@ export async function resolveLiveIntegrationCredentials(
   out.auths.push({
     authKey,
     authType: authDef.type,
-    fields: Object.freeze({ ...fields }),
     // Rendered from the post-refresh fields.
     authorizedUris: Object.freeze(renderAuthAuthorizedUris(authDef, fields, variables)),
   });
-  out.expiresAtEpochMs[authKey] = expiresAtEpochMs;
   const streak = upstreamRejectionStreak(connection);
   if (streak > 0) out.rejectionStreak = streak;
   out.credentialRevision = credentialRevision;
@@ -351,7 +345,6 @@ function frozenVersionLabel(frozen: ResolvedIntegrationVersion): string {
  *   authType              → auth_type
  *   authorizedUris        → authorized_uris
  *   deliveryPlans         → delivery_plans
- *   expiresAtEpochMs      → expires_at_epoch_ms
  *   rejectionStreak       → rejection_streak
  *   credentialRevision    → credential_revision
  *   headerName            → header_name           (per delivery plan)
@@ -364,7 +357,6 @@ export function serializeIntegrationCredentialsWire(
   const auths = wire.auths.map((a) => ({
     auth_key: a.authKey,
     auth_type: a.authType,
-    fields: a.fields,
     authorized_uris: a.authorizedUris,
   }));
 
@@ -381,7 +373,6 @@ export function serializeIntegrationCredentialsWire(
   return {
     auths,
     delivery_plans,
-    expires_at_epoch_ms: wire.expiresAtEpochMs,
     ...(wire.rejectionStreak !== undefined ? { rejection_streak: wire.rejectionStreak } : {}),
     ...(wire.credentialRevision !== undefined
       ? { credential_revision: wire.credentialRevision }

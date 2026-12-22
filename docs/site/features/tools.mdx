@@ -31,7 +31,7 @@ The runner registers two tools without any declaration:
 | Tool           | Purpose                                                                                                                                                                                                                                                                               |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `output`       | Returns the run's structured result as its `data` argument, whose schema is the agent's `output.schema`, and the call is validated. A successful call ends the run once the tools called in the same message have finished. Present exactly when the agent declares an output schema. |
-| `publish_file` | Publishes a file as a durable run file immediately and returns its `appfile://` URI: text the agent passes with a name (up to 1 MiB), or, when the run has a workspace, a workspace file. Present on every run.                                                                       |
+| `publish_file` | Publishes a file as a durable run file immediately and returns its `appfile://` URI: a workspace file or, on every run, text the agent passes with a name (up to 1 MiB) (Preview).                                                                                                    |
 
 ## Platform tools
 
@@ -45,8 +45,8 @@ The `@appstrate/platform` system integration serves eight tools from the platfor
 | `recall_memory` | Searches the memory archive.                                                                                                                                                                                                         |
 | `run_history`   | Returns the metadata of recent runs.                                                                                                                                                                                                 |
 | `notify`        | Sends an in-app [notification](/features/notifications) (title up to 100 characters, message up to 500) to the run's recipients (whoever launched it, else the organization's owners and admins), once per run. Selected explicitly. |
-| `start_run`     | Launches a [child run](#child-runs) and, by default, waits for its result. Selected explicitly.                                                                                                                                      |
-| `cancel_run`    | Cancels a living child run, or one of its own children. Selected explicitly.                                                                                                                                                         |
+| `start_run`     | Launches a [child run](#child-runs) and, by default, waits for its result. Selected explicitly (Preview).                                                                                                                            |
+| `cancel_run`    | Cancels a living child run, or one of its own children. Selected explicitly (Preview).                                                                                                                                               |
 
 Excerpt of the agent manifest:
 
@@ -59,13 +59,18 @@ Excerpt of the agent manifest:
 
 `note`, `pin` and `recall_memory` are explained in [Memory](/features/memory). Files are covered in [Files](/features/files).
 
-The model's plain text is never delivered to the user. To reach them, an agent must call `output`, `log` or write a file. A run launched by another run ([child run](#child-runs)) or by a [chat conversation](/using-appstrate/chat) that calls no `output` returns its last message to what launched it.
+On a run the platform hosts, the model's plain text is never delivered to the user. To reach them, an agent must call `output`, `log` or write a file. A run launched by another run ([child run](#child-runs)) or by a [chat conversation](/using-appstrate/chat) that calls no `output` returns its last message to what launched it (Preview). A remote run started with `appstrate run` prints the model's messages in the terminal.
 
 ### Child runs
 
+<Callout type="info" title="Preview">
+  Child runs, launched with `start_run` and cancelled with `cancel_run`, are not yet in the latest
+  release.
+</Callout>
+
 An agent that selects `start_run` launches other runs from its own loop, as the same member or end-user, in the same space, paid by the same payer. It launches what the MCP server's `start_run` launches, with the same arguments: `kind: "agent"` with `scope`, `name`, `version` and `input` runs an agent of the space; `kind: "inline"` with `manifest`, `prompt` and `input` runs an inline agent. `connection_overrides` picks connections as on the run endpoints. Files are passed in `input`, and to an inline child also as `context_files`: they must be files its member or end-user may read in this space, or files the calling run itself received or published. Two arguments are its own: `workspace`, and `wait`, a boolean here where the MCP server's is a number of seconds.
 
-- **Waiting.** By default the call returns when the child ends, whatever its duration: the child's `output` when it called it, else its last message, its error, and the files it published. A result too large to show is cut, and the call says how to read the rest with `read_resource`, which also reads the text files published by the runs launched below (up to 16 MiB each). A child receives nothing after its launch: one that needs another's result is launched once that result has come. `wait: false` returns the child's `id` at once, with a `message` telling the agent to end its turn to wait. A waiting call stops when the calling run stops.
+- **Waiting.** By default the call returns when the child ends, whatever its duration: the child's `output` when it called it, else its last message, its error, and the files it published. Every result carries the launch's `warnings`, as the MCP server's `start_run` does: the declared integrations the child started without, or used without an account, and the skills whose scripts it cannot run (`[]` when none). A result too large to show is cut, and the call says how to read the rest with `read_resource`, which also reads the text files published by the runs launched below (up to 16 MiB each). A child receives nothing after its launch: one that needs another's result is launched once that result has come. `wait: false` returns the child's `id` at once, with a `message` telling the agent to end its turn to wait. A waiting call stops when the calling run stops.
 - **Told of each end.** A child whose end the call did not return (launched with `wait: false`, or still running when the call stopped waiting) is told to its parent when it ends, with the same result. A child the run cancels itself is not: the `cancel_run` call returned its end. A parent still working reads it at its next turn; a parent that ended its turn is woken by a new turn with all its tools, ends arriving together in one turn. Each notice says how many runs of its tree still run below it. The run's transcript shows each notice as a step naming those runs with their status.
 - **A parent waits for its children.** A run does not end while a run it launched, or one launched below it, is still running: it stays `running`, and ends by itself once none is. Ending its turn is how it waits; there is no wait tool. Its answer is the last message of its last turn. An agent with an output schema has `output` refused while a run below it is running. The wait counts against the run's own timeout. A run waiting on its children leaves its place in the run queue to other runs, and takes the next free one ahead of the queue.
 - **What a child may hold.** A named agent runs with its own configuration. An inline child whose manifest names no dependency holds what its parent holds (its integrations, their tools, its skills), except `start_run` and `cancel_run`; one that names any holds those only. `{ "display_name": "…" }` is thus a complete manifest: such a child can do what its parent can, launching runs aside, and answers in text unless its manifest declares an `output` schema. It launches runs itself only when `integrations_configuration["@appstrate/platform"].tools` lists `start_run`. An inline child holds nothing its parent lacks: only integrations the parent declares, at the versions the parent resolved, only tools the parent holds, only its skills, and its connections, model, generation settings and run size are the parent's. Where the parent's `api_call` is limited to some methods or URIs, the child's takes the same limit, unless its manifest lists some of the same entries only. A child that asks for more is refused (`run_tree_integration_not_held`, `run_tree_tool_not_held`, `run_tree_api_access_not_held`, `run_tree_skill_not_held`, `run_tree_version_mismatch`, `run_tree_connection_not_held`).
@@ -95,7 +100,7 @@ The agent author picks which tools an agent can use. Excerpt of the agent manife
 ```
 
 - An absent `tools` uses the integration's declared default tools (`api_call` for most system integrations).
-- `tools: []` selects nothing. An agent whose declared integration exposes no callable tool cannot be published, and a draft run fails at boot.
+- `tools: []` selects nothing. An agent whose declared integration exposes no callable tool cannot be published. In a draft run that integration fails to start: the run's log says so and the run goes on without it, or stops if the agent marks it `required`.
 - `tools: "*"` accepts every tool an upstream server advertises, only when the integration allows it.
 - The OAuth scopes requested at connection time are inferred from the selected tools.
 
@@ -111,7 +116,7 @@ For connections, scopes and the catalog, see [Integrations](/integrations/how-in
 
 Like every integration tool, they are advertised as `{namespace}__{tool}`, with a namespace derived from the integration id: `@appstrate/gmail` gives `appstrate_gmail__api_call`.
 
-When an integration opts several auths into `api_call`, each auth gets its own tool, `api_call__<authToken>`. In `integrations_configuration` you select the unprefixed name (`api_call`, or `api_call__<authToken>`), and selecting either tool of the pair, `api_call` or `api_upload`, grants both.
+When an integration opts several auths into `api_call`, each auth gets its own tool, `api_call__<authToken>`. In `integrations_configuration` you select the unprefixed name (`api_call`, or `api_call__<authToken>`), and selecting either tool of the pair, `api_call` or `api_upload`, grants both. Where one is [blocked](/integrations/remote-tool-approvals), blocking `api_call` takes `api_upload` away too, while blocking `api_upload` leaves `api_call` to an agent that selects it.
 
 ### Arguments of `api_call`
 
@@ -141,15 +146,17 @@ When the run has a workspace, pass `{ "responseMode": { "toFile": "outputs/expor
 { "kind": "file", "path": "outputs/export.csv", "size": 48213, "status": 200 }
 ```
 
-Missing parent folders are created. A target that resolves outside the workspace or through a symlink is refused with a tool error. Use it for binary downloads and for any response you want to process with a script rather than read. A binary response over the platform's response limit (50 MiB by default) is refused with `upstream_response_too_large`, never written cut.
+The file holds the bytes the upstream sent, whatever their type or encoding. Missing parent folders are created. A target that resolves outside the workspace or through a symlink is refused with a tool error. Use it for binary downloads and for any response you want to process with a script rather than read.
 
 Without `toFile`, large responses still stay out of the model's context. A text body above the inline cap described earlier, or any text body once the run-wide budget is used up, is kept for the run: written to a file under `resources/` in the workspace, which the model reads with its file tools, or, without a workspace, given as a link the model reads in chunks. With a workspace, a binary body other than an image is written there too.
 
 ### Status and failure codes
 
-Without `toFile`, the result starts with a line `[api_call status=<code>]`, so the model sees the upstream HTTP status; an empty body leaves that line alone. With `toFile`, the descriptor carries `status`.
+Without `toFile`, the result starts with a line `[api_call status=<code>]`, so the model sees the upstream HTTP status; an empty body leaves that line alone (Preview). With `toFile`, the descriptor carries `status`.
 
-A redirect to a URL outside the integration's `authorized_uris` is not followed. The model gets the 3xx and the address it points to, `[api_call status=302 location="https://…"]` or `location` in the descriptor, and can fetch it itself, without the credential, if it has a tool that reaches that host. Such signed URLs often expire quickly (after 1 minute for GitHub Actions logs). A call that fills in a credential `{{field}}` is refused the redirect instead (`unauthorized_target`), as the address could repeat the value.
+A response over the instance's size limit (50 MiB by default, `max_response_bytes` of `CREDENTIAL_PROXY_LIMITS`) is cut there when it is text. The model is told so beside the body, never inside it: `[response truncated by the proxy's size limit]` under the status line, or `"truncated": true` in the descriptor. A binary response over the limit (PDF, image, archive, or one that declares no type) fails the call with `upstream_response_too_large`, with or without `toFile`, and nothing is written.
+
+A redirect to a URL outside the integration's `authorized_uris` is not followed. The model gets the 3xx and the address it points to, `[api_call status=302 location="https://…"]` or `location` in the descriptor, and can fetch it itself, without the credential, if it has a tool that reaches that host (Preview). Such signed URLs often expire quickly (after 1 minute for GitHub Actions logs). A call that fills in a credential `{{field}}` is refused the redirect instead (`unauthorized_target`), as the address could repeat the value.
 
 A call the platform refuses before sending it, or that fails after sending (a timeout, an unreachable host), returns no result: the tool call fails, and its error message starts with the failure's code, for example `blocked_target: …`. The codes are `unauthorized_target`, `blocked_target`, `credential_exfiltration_refused`, `upstream_unresolvable`, `credential_unusable`, `upstream_unreachable` and `upstream_timeout`, with the meanings listed in [Errors](/api/errors#code-unauthorized-target). The credential proxy's HTTP route answers the same codes. A run started with `appstrate run --integrations local` leads the error with the line `[api_call status=0 code=blocked_target]`.
 

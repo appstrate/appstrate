@@ -56,11 +56,13 @@ export interface ModelFormData {
   reasoning?: boolean | null;
 }
 
+type DirtyFields = { [K in keyof ManualRowFields]?: boolean };
+
 export interface ModelFormPayloadInput {
   fields: ManualRowFields;
-  /** RHF `dirtyFields` — the row's name ships only when the operator typed one. */
-  dirtyFields: { [K in keyof ManualRowFields]?: boolean };
-  /** `explicit`: the operator's own values ship (an unticked box included; blank or still-catalog fields do not). `auto`: every field `null`. */
+  /** RHF `dirtyFields`: the row's name and its boxes ship only when the operator changed them. */
+  dirtyFields: DirtyFields;
+  /** `explicit`: the operator's own values ship (blank or still-catalog fields do not). `auto`: every field `null`. */
   capabilities: "explicit" | "auto";
   /** The catalog's values for the id; a field still equal to them is not an answer (shipping it would freeze it as an override, cutting off catalog updates). */
   catalogEntry?: CatalogModelValues;
@@ -83,6 +85,7 @@ function capabilityOverrides(input: {
   capabilities: "explicit" | "auto";
   /** An edit clears what the operator no longer answers (`null`); a create just omits it. */
   isEdit: boolean;
+  dirtyFields?: DirtyFields;
   catalogEntry?: CatalogModelValues;
 }): Pick<ModelFormData, "input" | "contextWindow" | "maxTokens" | "reasoning"> {
   const { fields } = input;
@@ -91,6 +94,13 @@ function capabilityOverrides(input: {
     return { input: null, contextWindow: null, maxTokens: null, reasoning: null };
   }
   const catalog = input.catalogEntry ? catalogValues(input.catalogEntry) : null;
+  // A box has no blank state, so one nobody touched may stand for "not known": an edit omits it,
+  // and `PATCH` keeps what is stored. Turning the toggle on, or naming another model, answers them all.
+  const answers = (...boxes: (keyof CapabilityFields)[]) =>
+    !input.isEdit ||
+    [...boxes, "capabilitiesExplicit" as const, "modelId" as const].some(
+      (field) => input.dirtyFields?.[field] === true,
+    );
   const modalities: ModelInputModality[] = [
     ...(fields.inputText ? (["text"] as const) : []),
     ...(fields.inputImage ? (["image"] as const) : []),
@@ -101,16 +111,16 @@ function capabilityOverrides(input: {
   // value still equal to the catalog's: omitted on a create, `null` on an edit.
   const answered: Pick<ModelFormData, "input" | "contextWindow" | "maxTokens" | "reasoning"> = {};
   if (modalities.length > 0 && !(catalog && sameSet(modalities, catalog.input))) {
-    answered.input = modalities;
+    if (answers("inputText", "inputImage")) answered.input = modalities;
   } else if (input.isEdit) answered.input = null;
   if (contextWindow > 0 && contextWindow !== catalog?.contextWindow) {
     answered.contextWindow = contextWindow;
   } else if (input.isEdit) answered.contextWindow = null;
   if (maxTokens > 0 && maxTokens !== catalog?.maxTokens) answered.maxTokens = maxTokens;
   else if (input.isEdit) answered.maxTokens = null;
-  // A boolean has no blank state: an unticked box IS the answer `false`.
-  if (!catalog || fields.reasoning !== catalog.reasoning) answered.reasoning = fields.reasoning;
-  else if (input.isEdit) answered.reasoning = null;
+  if (!catalog || fields.reasoning !== catalog.reasoning) {
+    if (answers("reasoning")) answered.reasoning = fields.reasoning;
+  } else if (input.isEdit) answered.reasoning = null;
   return answered;
 }
 

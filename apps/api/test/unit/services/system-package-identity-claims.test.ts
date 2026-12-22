@@ -27,10 +27,7 @@ import { describe, it, expect } from "bun:test";
 import { join } from "node:path";
 import { loadSystemPackages } from "@appstrate/core/system-packages";
 import type { IntegrationManifest } from "@appstrate/core/integration";
-import {
-  assertRequiredIdentityClaims,
-  extractIdentity,
-} from "../../../src/services/integration-connections.ts";
+import { extractIdentity } from "../../../src/services/integration-connections.ts";
 
 const ARCHIVE_DIR = join(import.meta.dir, "../../../../../system-packages");
 
@@ -552,9 +549,8 @@ describe("system-package identity_claims → accountId", () => {
     for (const [packageId, testCase] of Object.entries(CASES)) {
       const pkg = declaring.get(packageId);
       if (!pkg) continue;
-      const { identityClaims } = extractIdentity(pkg.manifest, testCase.authKey, testCase.source);
       try {
-        assertRequiredIdentityClaims(pkg.manifest, testCase.authKey, identityClaims);
+        extractIdentity(pkg.manifest, testCase.authKey, testCase.source);
       } catch (err) {
         refused.push(`${packageId}: ${(err as Error).message}`);
       }

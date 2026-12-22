@@ -49,6 +49,14 @@ curl -X PATCH https://your-instance/api/end-users/eu_xxx \
   -H "Content-Type: application/json" \
   -d '{ "metadata": { "plan": "enterprise" } }'
 
+# metadata is merged key by key: null removes a key (Preview), an absent key is unchanged.
+# The 50-key limit applies to the merged result (Preview). An end-user already above it
+# still takes a patch that does not add to its number of keys.
+curl -X PATCH https://your-instance/api/end-users/eu_xxx \
+  -H "Authorization: Bearer apst_your_key" \
+  -H "Content-Type: application/json" \
+  -d '{ "metadata": { "plan": "enterprise", "company": null } }'
+
 # Clear a field (Preview): null clears name, email or externalId, an absent field is unchanged
 curl -X PATCH https://your-instance/api/end-users/eu_xxx \
   -H "Authorization: Bearer apst_your_key" \

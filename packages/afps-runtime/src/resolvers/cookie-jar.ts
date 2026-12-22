@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Appstrate
 
-// Sticky-cookie jar of both credential proxies; rules: SIDECAR.md "Sticky-cookie jar scoping".
+// Sticky-cookie jar of every api_call path; rules: SIDECAR.md "Sticky-cookie jar scoping".
 
 import { hostLiterallyAllowlisted } from "@appstrate/afps-shared/authorized-uris";
 

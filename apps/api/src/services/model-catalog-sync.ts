@@ -16,6 +16,7 @@ import { getErrorMessage } from "@appstrate/core/errors";
 import { PI_SDK_VERSION } from "@appstrate/runner-pi/provider-map";
 import { readBodyUnder } from "../lib/capped-body.ts";
 import { logger } from "../lib/logger.ts";
+import type { PeriodicJob } from "../lib/periodic-job.ts";
 import {
   applyModelCatalog,
   heldModelCatalogSerial,
@@ -43,16 +44,23 @@ async function readText(response: Response, maxBytes: number): Promise<string> {
 
 /**
  * Read the channel's file and serve it. Throws on an unreachable channel or a
- * refused file: the one held stays. `absent`: no file for this Pi version.
+ * refused file, or once `stop` is aborted: the one held stays. `absent`: no file
+ * for this Pi version.
  */
 export async function refreshModelCatalog(
   options: ModelCatalogSyncOptions = {},
+  stop?: AbortSignal,
 ): Promise<"absent" | "unchanged" | "applied"> {
   const base = options.url ?? getEnv().MODEL_CATALOG_URL;
   const fetchImpl = options.fetch ?? fetch;
   const fileUrl = `${base.replace(/\/+$/, "")}/pi-${PI_SDK_VERSION}.json`;
-  const get = (url: string) =>
-    fetchImpl(url, { redirect: "error", signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+  const get = (url: string) => {
+    const timeout = AbortSignal.timeout(FETCH_TIMEOUT_MS);
+    return fetchImpl(url, {
+      redirect: "error",
+      signal: stop ? AbortSignal.any([stop, timeout]) : timeout,
+    });
+  };
 
   const response = await get(fileUrl);
   if (response.status === 404) return "absent";
@@ -82,26 +90,22 @@ export async function refreshModelCatalog(
   return "applied";
 }
 
-let timer: ReturnType<typeof setInterval> | null = null;
-
 /**
- * Read the channel now and every hour, in the background: boot never waits on
- * the network. `MODEL_CATALOG_URL=off` starts nothing. Idempotent.
+ * Reads the channel at start and every hour, in the background: boot never waits
+ * on the network. `null` when `MODEL_CATALOG_URL=off`.
  */
-export function startModelCatalogSync(options: ModelCatalogSyncOptions = {}): void {
-  if (timer || (options.url ?? getEnv().MODEL_CATALOG_URL) === "off") return;
-  const refresh = () =>
-    void refreshModelCatalog(options).catch((err) => {
-      logger.warn("model catalog not refreshed — serving what this process holds", {
-        error: getErrorMessage(err),
-      });
-    });
-  refresh();
-  timer = setInterval(refresh, REFRESH_INTERVAL_MS);
-  timer.unref?.();
-}
-
-export function stopModelCatalogSync(): void {
-  if (timer) clearInterval(timer);
-  timer = null;
+export function modelCatalogSyncJob(options: ModelCatalogSyncOptions = {}): PeriodicJob | null {
+  if ((options.url ?? getEnv().MODEL_CATALOG_URL) === "off") return null;
+  return {
+    name: "model-catalog-sync",
+    everyMs: REFRESH_INTERVAL_MS,
+    runAtStart: true,
+    run: (stop) =>
+      refreshModelCatalog(options, stop).catch((err) => {
+        if (stop.aborted) return;
+        logger.warn("model catalog not refreshed — serving what this process holds", {
+          error: getErrorMessage(err),
+        });
+      }),
+  };
 }

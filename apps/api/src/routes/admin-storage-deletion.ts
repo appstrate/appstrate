@@ -23,12 +23,11 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../types/index.ts";
-import { parseStrictQuery } from "../lib/list-query.ts";
 import { forbidden, notFound } from "../lib/errors.ts";
 import { isPlatformAdmin } from "@appstrate/db/auth-policy";
 import { logger } from "../lib/logger.ts";
 import { rateLimit } from "../middleware/rate-limit.ts";
-import { parseListLimit } from "@appstrate/core/list-query";
+import { parseListLimit, parseStrictQuery } from "@appstrate/core/list-query";
 import { setCursorLinkHeader } from "../lib/pagination-link.ts";
 import { listStorageDeletionJobs, retryStorageDeletionJob } from "../services/storage-deletion.ts";
 

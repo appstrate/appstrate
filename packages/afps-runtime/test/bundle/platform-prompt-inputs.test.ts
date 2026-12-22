@@ -40,7 +40,7 @@ function ctx(overrides: Partial<ExecutionContext> = {}): ExecutionContext {
 }
 
 describe("buildPlatformPromptInputs", () => {
-  it("extracts template + timeout from the root package", () => {
+  it("extracts the template from the root package, and states the timeout its context enforces", () => {
     const root = pkg(
       "@acme/agent@1.0.0",
       { type: "agent", schema_version: "0.1", timeout: 120 },
@@ -48,7 +48,9 @@ describe("buildPlatformPromptInputs", () => {
     );
     const inputs = buildPlatformPromptInputs(bundleOf(root), ctx());
     expect(inputs.template).toBe("HELLO");
-    expect(inputs.timeoutSeconds).toBe(120);
+    expect(inputs).not.toHaveProperty("timeoutSeconds");
+    const timed = buildPlatformPromptInputs(bundleOf(root), { ...ctx(), timeoutSeconds: 60 });
+    expect(timed.timeoutSeconds).toBe(60);
   });
 
   it("derives input / output schemas from the root manifest wrappers", () => {
@@ -126,7 +128,6 @@ describe("buildPlatformPromptInputs", () => {
       {
         type: "agent",
         schema_version: "0.1",
-        timeout: 60,
         output: { schema: { properties: { msg: { type: "string" } }, required: ["msg"] } },
       },
       { "prompt.md": "Do the thing." },
@@ -150,7 +151,11 @@ describe("buildPlatformPromptInputs", () => {
       { "server/index.js": "//" },
     );
     const { systemPrompt: prompt, task } = renderPlatformPrompt(
-      buildPlatformPromptInputs(bundleOf(root, mcp), ctx(), { platformName: "Test" }),
+      buildPlatformPromptInputs(
+        bundleOf(root, mcp),
+        { ...ctx(), timeoutSeconds: 60 },
+        { platformName: "Test" },
+      ),
     );
     expect(prompt).toContain("running on the Test platform");
     expect(prompt).toContain("**Timeout**: You have 60 seconds");

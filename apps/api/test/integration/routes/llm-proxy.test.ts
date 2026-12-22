@@ -30,6 +30,8 @@
 
 import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, spyOn } from "bun:test";
 import type { ModelProviderDefinition } from "@appstrate/core/module";
+import { classifyModelError } from "@appstrate/core/model-error";
+import { isRetryableAssistantError } from "@appstrate/runner-pi";
 import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { llmUsage, modelProviderCredentials } from "@appstrate/db/schema";
@@ -51,7 +53,6 @@ import {
   seedSpace,
 } from "../../helpers/seed.ts";
 import { TEST_OAUTH_MODEL_ID, TEST_OAUTH_PROVIDER_ID } from "../../helpers/test-oauth-provider.ts";
-import { _resetCacheForTesting } from "@appstrate/env";
 import { listOrgModelProviderCredentials } from "../../../src/services/model-providers/credentials.ts";
 import {
   LlmProxyUnsupportedModelError,
@@ -61,29 +62,6 @@ import { openaiResponsesAdapter } from "../../../src/services/llm-proxy/openai-r
 import type { LlmProxyPrincipal } from "../../../src/services/llm-proxy/types.ts";
 import { clearResolvedModelCache } from "../../../src/services/resolved-model-cache.ts";
 import { loadModel } from "../../../src/services/org-models.ts";
-import {
-  CACHE_STATUS_HIT as HIT,
-  CACHE_STATUS_MISS as MISS,
-} from "../../../src/services/llm-proxy/response-cache.ts";
-
-/**
- * Drive the response cache through its ONLY input — the env. There is no
- * runtime setter on `lib/llm-proxy-cache-config.ts` (a mutable process-wide
- * override would be reachable in production), so a test that needs another
- * mode rewrites the vars and drops the cached `getEnv()` snapshot.
- */
-function setCacheEnv(mode: "off" | "simple", maxAge: number): void {
-  process.env.LLM_PROXY_CACHE_MODE = mode;
-  process.env.LLM_PROXY_CACHE_MAX_AGE = String(maxAge);
-  _resetCacheForTesting();
-}
-
-/** Restore the suite-wide default (cache off — the env schema default). */
-function restoreCacheEnv(): void {
-  delete process.env.LLM_PROXY_CACHE_MODE;
-  delete process.env.LLM_PROXY_CACHE_MAX_AGE;
-  _resetCacheForTesting();
-}
 
 const app = getTestApp();
 
@@ -406,6 +384,50 @@ describe("POST /api/llm-proxy/openai-completions/v1/chat/completions", () => {
     expect(((await res.json()) as { code: string }).code).toBe("encryption_key_unavailable");
     expect(res.headers.get("proxy-status")).toBe("appstrate; error=proxy_configuration_error");
     expect(upstreamCalled).toBe(false);
+  });
+
+  it("answers a neutral, logged 500 when the preset cannot be loaded, never a permanent 400", async () => {
+    const h = await buildHarness();
+    clearResolvedModelCache();
+    let upstreamCalled = false;
+    mockUpstream(async () => {
+      upstreamCalled = true;
+      return new Response("should not be called", { status: 599 });
+    });
+    const select = db.select.bind(db) as (fields?: Record<string, unknown>) => unknown;
+    const selects = spyOn(db, "select").mockImplementation(((fields?: Record<string, unknown>) => {
+      if (fields && "configProviderId" in fields) throw new Error("connection terminated: db-host");
+      return select(fields);
+    }) as unknown as typeof db.select);
+    const errors = spyOn(logger, "error").mockImplementation(() => {});
+    try {
+      const res = await app.request("/api/llm-proxy/openai-completions/v1/chat/completions", {
+        method: "POST",
+        headers: authHeaders(h),
+        body: JSON.stringify({ model: h.presetId, messages: [{ role: "user", content: "hi" }] }),
+      });
+      const body = await res.text();
+      expect(res.status).toBe(500);
+      expect(res.headers.get("proxy-status")).toBe("appstrate; error=proxy_internal_error");
+      expect(JSON.parse(body)).toMatchObject({ code: "internal_error" });
+      expect(body).not.toContain("db-host");
+      expect(errors).toHaveBeenCalledWith(
+        "Unhandled error",
+        expect.objectContaining({ error: expect.stringContaining("db-host") }),
+      );
+      // What the run loop and the chat read off this answer.
+      const failure = `${res.status} ${body}`;
+      expect(
+        isRetryableAssistantError({ stopReason: "error", errorMessage: failure } as Parameters<
+          typeof isRetryableAssistantError
+        >[0]),
+      ).toBe(true);
+      expect(classifyModelError({ message: failure }).category).toBe("upstream_unavailable");
+      expect(upstreamCalled).toBe(false);
+    } finally {
+      selects.mockRestore();
+      errors.mockRestore();
+    }
   });
 
   it("returns 400 when the preset uses a different protocol family", async () => {
@@ -984,254 +1006,6 @@ describe("POST /api/llm-proxy/openai-responses/v1/responses — unmetered featur
     expect(problem.param).toBe("background");
     expect(upstreamCalls).toBe(0);
     expect(await db.select().from(llmUsage).where(eq(llmUsage.orgId, h.ctx.orgId))).toEqual([]);
-  });
-});
-
-/**
- * Response-level cache — `services/llm-proxy/response-cache.ts`. Opt-in
- * via `LLM_PROXY_CACHE_MODE`. Tests assert the cache contract
- * independent of the upstream transport: identical (orgId, presetId,
- * apiShape, model, body) → HIT on the second call; differences anywhere
- * in the key → MISS.
- */
-describe("POST /api/llm-proxy/* — response cache", () => {
-  beforeEach(async () => {
-    await truncateAll();
-    await flushRedis();
-    setCacheEnv("simple", 120);
-  });
-
-  afterEach(() => {
-    restoreFetch();
-    restoreCacheEnv();
-  });
-
-  it("reports an RFC 9211 Cache-Status miss on the first call and a hit on an identical second", async () => {
-    const h = await buildHarness();
-    let upstreamCalls = 0;
-
-    mockUpstream(async () => {
-      upstreamCalls += 1;
-      return new Response(
-        JSON.stringify({
-          id: `chatcmpl_${upstreamCalls}`,
-          choices: [{ message: { role: "assistant", content: "ok" } }],
-          usage: { prompt_tokens: 10, completion_tokens: 4 },
-        }),
-        { status: 200, headers: { "content-type": "application/json" } },
-      );
-    });
-
-    const body = JSON.stringify({
-      model: h.presetId,
-      messages: [{ role: "user", content: "cache me" }],
-    });
-
-    const first = await app.request("/api/llm-proxy/openai-completions/v1/chat/completions", {
-      method: "POST",
-      headers: authHeaders(h),
-      body,
-    });
-    expect(first.status).toBe(200);
-    expect(first.headers.get("cache-status")).toBe(MISS);
-    const firstJson = (await first.json()) as { id: string };
-    expect(firstJson.id).toBe("chatcmpl_1");
-
-    const second = await app.request("/api/llm-proxy/openai-completions/v1/chat/completions", {
-      method: "POST",
-      headers: authHeaders(h),
-      body,
-    });
-    expect(second.status).toBe(200);
-    expect(second.headers.get("cache-status")).toBe(HIT);
-    // Served from the cache: handled by the proxy, no status received from the upstream.
-    expect(second.headers.get("proxy-status")).toBe("appstrate");
-    const secondJson = (await second.json()) as { id: string };
-    // Replayed verbatim — same id as the first call, no upstream re-hit.
-    expect(secondJson.id).toBe("chatcmpl_1");
-    expect(upstreamCalls).toBe(1);
-  });
-
-  it("appends its member after the one an upstream cache set", async () => {
-    const h = await buildHarness();
-    mockUpstream(
-      async () =>
-        new Response(
-          JSON.stringify({
-            id: "chatcmpl_1",
-            choices: [{ message: { role: "assistant", content: "ok" } }],
-            usage: { prompt_tokens: 10, completion_tokens: 4 },
-          }),
-          {
-            status: 200,
-            headers: { "content-type": "application/json", "cache-status": "edge; fwd=miss" },
-          },
-        ),
-    );
-    const res = await app.request("/api/llm-proxy/openai-completions/v1/chat/completions", {
-      method: "POST",
-      headers: authHeaders(h),
-      body: JSON.stringify({ model: h.presetId, messages: [{ role: "user", content: "chain" }] }),
-    });
-    expect(res.headers.get("cache-status")).toBe(`edge; fwd=miss, ${MISS}`);
-  });
-
-  it("misses when the request body changes (key includes request payload)", async () => {
-    const h = await buildHarness();
-    let upstreamCalls = 0;
-
-    mockUpstream(async () => {
-      upstreamCalls += 1;
-      return new Response(
-        JSON.stringify({
-          id: `chatcmpl_${upstreamCalls}`,
-          choices: [{ message: { role: "assistant", content: "ok" } }],
-          usage: { prompt_tokens: 10, completion_tokens: 4 },
-        }),
-        { status: 200, headers: { "content-type": "application/json" } },
-      );
-    });
-
-    const callWith = (prompt: string) =>
-      app.request("/api/llm-proxy/openai-completions/v1/chat/completions", {
-        method: "POST",
-        headers: authHeaders(h),
-        body: JSON.stringify({
-          model: h.presetId,
-          messages: [{ role: "user", content: prompt }],
-        }),
-      });
-
-    const a = await callWith("first prompt");
-    expect(a.headers.get("cache-status")).toBe(MISS);
-    const b = await callWith("second prompt");
-    expect(b.headers.get("cache-status")).toBe(MISS);
-    expect(upstreamCalls).toBe(2);
-  });
-
-  it("skips the cache entirely for streaming requests", async () => {
-    const h = await buildHarness({
-      apiShape: "anthropic-messages",
-      baseUrl: "https://api.anthropic.test",
-      modelId: "claude-opus-4-5-20251101",
-      upstreamKey: "sk-ant-42",
-    });
-
-    const sseBody =
-      `event: message_start\n` +
-      `data: {"type":"message_start","message":{"usage":{"input_tokens":5,"output_tokens":1}}}\n\n` +
-      `event: message_delta\n` +
-      `data: {"type":"message_delta","usage":{"output_tokens":3}}\n\n` +
-      `event: message_stop\n` +
-      `data: {"type":"message_stop"}\n\n`;
-
-    let upstreamCalls = 0;
-    mockUpstream(async () => {
-      upstreamCalls += 1;
-      return new Response(sseBody, {
-        status: 200,
-        headers: { "content-type": "text/event-stream" },
-      });
-    });
-
-    const body = JSON.stringify({
-      model: h.presetId,
-      max_tokens: 32,
-      messages: [{ role: "user", content: "hi" }],
-      stream: true,
-    });
-
-    const first = await app.request("/api/llm-proxy/anthropic-messages/v1/messages", {
-      method: "POST",
-      headers: authHeaders(h, { "anthropic-version": "2024-10-01" }),
-      body,
-    });
-    expect(first.status).toBe(200);
-    // Streaming responses are not tagged with cache status — they bypass
-    // the cache layer entirely.
-    expect(first.headers.get("cache-status")).toBeNull();
-    await first.text(); // drain
-
-    const second = await app.request("/api/llm-proxy/anthropic-messages/v1/messages", {
-      method: "POST",
-      headers: authHeaders(h, { "anthropic-version": "2024-10-01" }),
-      body,
-    });
-    expect(second.status).toBe(200);
-    expect(second.headers.get("cache-status")).toBeNull();
-    await second.text();
-    expect(upstreamCalls).toBe(2);
-  });
-
-  it("does not cache upstream error responses (4xx/5xx)", async () => {
-    const h = await buildHarness();
-    let upstreamCalls = 0;
-
-    mockUpstream(async () => {
-      upstreamCalls += 1;
-      return new Response(JSON.stringify({ error: { message: "rate limited" } }), {
-        status: 429,
-        headers: { "content-type": "application/json" },
-      });
-    });
-
-    const body = JSON.stringify({
-      model: h.presetId,
-      messages: [{ role: "user", content: "hi" }],
-    });
-
-    const first = await app.request("/api/llm-proxy/openai-completions/v1/chat/completions", {
-      method: "POST",
-      headers: authHeaders(h),
-      body,
-    });
-    expect(first.status).toBe(429);
-    const second = await app.request("/api/llm-proxy/openai-completions/v1/chat/completions", {
-      method: "POST",
-      headers: authHeaders(h),
-      body,
-    });
-    expect(second.status).toBe(429);
-    // Both requests hit upstream — 4xx bodies must never be cached.
-    expect(upstreamCalls).toBe(2);
-  });
-
-  it('is fully disabled when LLM_PROXY_CACHE_MODE="off" — no header, no replay', async () => {
-    setCacheEnv("off", 0);
-    const h = await buildHarness();
-    let upstreamCalls = 0;
-
-    mockUpstream(async () => {
-      upstreamCalls += 1;
-      return new Response(
-        JSON.stringify({
-          id: `chatcmpl_${upstreamCalls}`,
-          choices: [{ message: { role: "assistant", content: "ok" } }],
-          usage: { prompt_tokens: 5, completion_tokens: 2 },
-        }),
-        { status: 200, headers: { "content-type": "application/json" } },
-      );
-    });
-
-    const body = JSON.stringify({
-      model: h.presetId,
-      messages: [{ role: "user", content: "hi" }],
-    });
-
-    const first = await app.request("/api/llm-proxy/openai-completions/v1/chat/completions", {
-      method: "POST",
-      headers: authHeaders(h),
-      body,
-    });
-    expect(first.headers.get("cache-status")).toBeNull();
-
-    const second = await app.request("/api/llm-proxy/openai-completions/v1/chat/completions", {
-      method: "POST",
-      headers: authHeaders(h),
-      body,
-    });
-    expect(second.headers.get("cache-status")).toBeNull();
-    expect(upstreamCalls).toBe(2);
   });
 });
 

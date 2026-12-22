@@ -10,26 +10,20 @@ services:
 
   appstrate:
     image: "${HEALTH_E2E_IMAGE:-appstrate-health-e2e:local}"
+    # Replaces the checkout's own `.env`, which CI does not have and which must
+    # not reach this container locally.
+    env_file: !override
+      - ${HEALTH_E2E_ENV_FILE:?Run scripts/health-container-e2e.sh}
     environment:
       DOCKER_SOCKET: "${HEALTH_E2E_DOCKER_SOCKET:-/var/run/docker.sock}"
-      # Named, not inherited: the production file passes SANDBOX_ADAPTER through
-      # with no fallback, and this e2e is about the Docker backend's health.
+      # Named, not inherited: SANDBOX_ADAPTER has no fallback, and this e2e is
+      # about the Docker backend's health.
       SANDBOX_ADAPTER: docker
       RUNNER_IMAGE_PI: "${HEALTH_E2E_IMAGE:-appstrate-health-e2e:local}"
       SIDECAR_IMAGE: "${HEALTH_E2E_IMAGE:-appstrate-health-e2e:local}"
-      # MODULES / SYSTEM_PROVIDER_KEYS / SYSTEM_INTEGRATIONS are
-      # deliberately NOT pinned here. They used to be, at values byte-identical
-      # to the Zod defaults in packages/env/src/index.ts — so a module added to
-      # the schema would have left this e2e testing the old set forever (#513,
-      # one level down). docker-compose.yml declares them as bare passthroughs,
-      # so dropping them lets the schema default reach the container and the
-      # e2e follows the platform automatically.
-      #
-      # SYSTEM_INTEGRATIONS was the third, and it outlived the other two by a
-      # release: `verify-compose-defaults` could not see it because CODE_DEFAULTS
-      # in apps/cli/src/lib/compose-defaults.ts never listed the variable. The
-      # extractor reading the literal form is only half the gate — the table it
-      # compares against has to know the variable exists.
+      # MODULES / SYSTEM_PROVIDER_KEYS / SYSTEM_INTEGRATIONS are deliberately NOT
+      # pinned here: the schema defaults reach the container, so this e2e follows
+      # the platform when one of them changes.
       S3_BUCKET: appstrate
       S3_REGION: us-east-1
       S3_ENDPOINT: http://appstrate-minio:9000

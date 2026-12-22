@@ -522,6 +522,8 @@ describe("wizardToolsOutcome", () => {
       // The space's verdict is not the organization's: never the one counted.
       status: "missing" as const,
       organization_status,
+      unblocked_status: "missing" as const,
+      admitted_by_auto: false,
       origin: "listed" as const,
       modified: false,
       approval: null,

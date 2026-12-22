@@ -310,16 +310,14 @@ describe("GET /internal/integration-credentials/:scope/:name", () => {
 
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
-      auths: Array<{ auth_key: string; auth_type: string; fields: Record<string, string> }>;
-      delivery_plans: Record<string, unknown>;
+      auths: Array<Record<string, unknown>>;
+      delivery_plans: Record<string, { value: string }>;
     };
-    expect(body.auths).toHaveLength(1);
-    expect(body.auths[0]!.auth_key).toBe("primary");
-    expect(body.auths[0]!.auth_type).toBe("api_key");
-    // Decrypted credential payload reaches the sidecar — this IS the surface.
-    expect(body.auths[0]!.fields.api_key).toBe("live-secret-value");
-    // Delivery plan derived from manifest.auths.primary.delivery.http.
-    expect(body.delivery_plans.primary).toBeDefined();
+    expect(body.auths).toEqual([
+      { auth_key: "primary", auth_type: "api_key", authorized_uris: expect.any(Array) },
+    ]);
+    // Delivery plan derived from manifest.auths.primary.delivery.http: the only place a secret is.
+    expect(body.delivery_plans.primary!.value).toBe("live-secret-value");
   });
 
   it("DENY: 404 for a REMOTE integration's connection, on read and on refresh: its credentials never leave the platform", async () => {
@@ -501,8 +499,10 @@ describe("GET /internal/integration-credentials/:scope/:name", () => {
         headers: { Authorization: `Bearer ${token}` },
       });
       expect(res.status).toBe(200);
-      const body = (await res.json()) as { auths: Array<{ fields: Record<string, string> }> };
-      return body.auths[0]?.fields.api_key;
+      const body = (await res.json()) as {
+        delivery_plans: Record<string, { value: string }>;
+      };
+      return body.delivery_plans.primary?.value;
     };
 
     expect(await read(first)).toBe("secret-one");
@@ -1156,10 +1156,10 @@ describe("POST /internal/integration-credentials/:scope/:name/refresh", () => {
     );
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
-      auths: Array<{ fields: Record<string, string> }>;
+      delivery_plans: Record<string, { value: string }>;
       credential_revision?: string;
     };
-    expect(body.auths[0]!.fields.api_key).toBe("replaced");
+    expect(body.delivery_plans.primary?.value).toBe("replaced");
     expect(body.credential_revision).not.toBe(held);
     expect(await streakOf(connectionId)).toBe(0);
 
@@ -1510,8 +1510,10 @@ describe("GET /internal/integration-credentials — version-pinned runs", () => 
     });
 
     expect(res.status).toBe(200);
-    const body = (await res.json()) as { auths: Array<{ fields: Record<string, string> }> };
-    expect(body.auths[0]!.fields.api_key).toBe("live-secret-value");
+    const body = (await res.json()) as {
+      delivery_plans: Record<string, { value: string }>;
+    };
+    expect(body.delivery_plans.primary?.value).toBe("live-secret-value");
   });
 
   it("DENY: a dep newly added to the draft is NOT reachable by a run pinned to a version without it", async () => {

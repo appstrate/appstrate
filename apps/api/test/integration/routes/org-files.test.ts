@@ -55,8 +55,7 @@ interface ListedFile {
   id: string;
   spaceId: string;
   name: string;
-  downloadable: boolean;
-  capabilities: { delete: boolean };
+  capabilities: { download: boolean; delete: boolean };
 }
 interface FilePage {
   object: string;
@@ -245,7 +244,7 @@ describe("GET /api/orgs/{orgId}/files", () => {
     // Another member's upload stays opaque to a supervising reader.
     const upload = byId.get(f.unOwnerUpload!)!;
     expect(upload.name).toBe("file");
-    expect(upload.downloadable).toBe(false);
+    expect(upload.capabilities.download).toBe(false);
     expect(byId.get(f.unOwnerOutput!)!.name).toBe("real-name.txt");
   });
 

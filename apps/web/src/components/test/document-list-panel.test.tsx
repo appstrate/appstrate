@@ -36,7 +36,6 @@ describe("the documents panel", () => {
 const file = fileFixture({
   name: "rapport.txt",
   capabilities: {
-    visible: true,
     metadata: true,
     download: true,
     preview: true,
@@ -82,7 +81,6 @@ it("does not offer content actions for an opaque image", () => {
     name: "Fichier privé",
     mime: "image/png",
     capabilities: {
-      visible: true,
       metadata: false,
       download: false,
       preview: false,

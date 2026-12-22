@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import type { ReviewItem, ToolPolicy } from "../integration-tool-policy";
+import type { IntegrationManifest } from "@appstrate/core/integration";
+import type { ToolPolicy } from "../integration-tool-policy";
 import {
-  admittedByRule,
   definitionDescription,
   orgToolRows,
   paramRows,
   requestedScopes,
   toolRowDeeds,
-  unblockNeedsReview,
-  type OrgToolRow,
 } from "../org-tool-governance";
 
 type PolicyTool = ToolPolicy["tools"][number];
@@ -24,6 +22,8 @@ const tool = (
   name,
   status: organizationStatus,
   organization_status: organizationStatus,
+  unblocked_status: organizationStatus === "blocked" ? "available" : organizationStatus,
+  admitted_by_auto: false,
   origin: "listed",
   modified: false,
   approval: null,
@@ -132,79 +132,37 @@ describe("toolRowDeeds", () => {
   });
 });
 
-describe("unblockNeedsReview", () => {
-  const needs = (
-    origin: PolicyTool["origin"],
-    listed: string[],
-    approved: string[],
-    open = false,
-  ): boolean =>
-    unblockNeedsReview(
-      "x",
-      {
-        tools: [
-          tool("other", "available", { origin: "declared" }),
-          tool("x", "blocked", { origin }),
-        ],
-        // Another tool's listing and approval never count for this one.
-        listed: [...listed.map((fingerprint) => ["x", fingerprint]), ["other", "a"]].map(
-          ([name, fingerprint]) => ({ name: name!, fingerprint: fingerprint!, definition: {} }),
-        ),
-        approvals: [...approved.map((fingerprint) => ["x", fingerprint]), ["other", "b"]].map(
-          ([name, fingerprint]) => ({
-            tool_name: name!,
-            fingerprint: fingerprint!,
-            definition: {},
-            approved_by: null,
-            approved_at: "2026-12-01T00:00:00.000Z",
-          }),
-        ),
-      },
-      open,
-    );
-
-  // As the platform judges the tool once unblocked (`resolveEffectiveToolCatalog`).
-  it.each([
-    // origin, listed at, approved at, open catalog, needs a review
-    ["listed", [], [], false, false],
-    ["approved", [], ["a"], false, false],
-    ["approved", ["a"], ["a"], false, false],
-    ["approved", ["a", "b"], ["b"], false, false],
-    ["approved", ["b"], ["a"], false, true],
-    ["approved", ["b"], ["a"], true, true],
-    ["declared", ["b"], ["a"], false, true],
-    ["declared", ["a"], [], false, false],
-    ["listed", ["a"], [], true, false],
-    ["listed", ["a"], [], false, true],
-  ] as const)(
-    "%s, listed at %j, approved at %j, open %p: %p",
-    (origin, listed, approved, open, expected) => {
-      expect(needs(origin, [...listed], [...approved], open)).toBe(expected);
-    },
-  );
-});
-
 describe("requestedScopes", () => {
-  it("unites the auth's own scopes and those of the tools agents may call, none of a blocked one", () => {
-    const rows: OrgToolRow[] = (
-      [
-        ["available", { oauth: ["read", "write"] }],
-        ["blocked", { oauth: ["admin"] }],
-        ["pending", { oauth: ["delete"] }],
-        ["available", { other: ["x"] }],
-      ] as const
-    ).map(([status, permissions], index) => ({
-      name: `t${index}`,
-      status,
-      permissions,
-      changed: false,
-      approval: null,
-      block: null,
-    }));
-    expect(requestedScopes(rows, { oauth: ["openid", "read"], empty: [] })).toEqual([
-      { auth: "oauth", scopes: ["openid", "read", "write"] },
-      { auth: "other", scopes: ["x"] },
+  const manifest = {
+    auths: {
+      oauth: { type: "oauth2", required_scopes: ["openid"] },
+      key: { type: "api_key" },
+      bare: { type: "oauth2" },
+    },
+    default_tools: ["read", "send", "wait"],
+    tools_policy: {
+      read: { required_scopes: { oauth: ["mail.read"] } },
+      send: { required_scopes: { oauth: ["mail.send"] } },
+      wait: { required_scopes: { oauth: ["mail.wait"] } },
+      purge: { required_scopes: { oauth: ["mail.purge"] } },
+    },
+  } as unknown as IntegrationManifest;
+
+  it("asks for the auth's scopes and the default tools', a blocked one's aside", () => {
+    const tools = [
+      tool("read", "available"),
+      tool("send", "blocked"),
+      tool("wait", "pending"),
+      tool("purge", "available"),
+    ];
+    expect(requestedScopes(manifest, { tools })).toEqual([
+      { auth: "oauth", scopes: ["mail.read", "mail.wait", "openid"] },
     ]);
+  });
+
+  it("counts a tool only the working space blocks", () => {
+    const tools = [tool("send", "available", { status: "blocked" })];
+    expect(requestedScopes(manifest, { tools })[0]!.scopes).toContain("mail.send");
   });
 });
 
@@ -247,23 +205,5 @@ describe("paramRows", () => {
     expect(definitionDescription({ description: "Search" })).toBe("Search");
     expect(definitionDescription({ description: "  " })).toBeNull();
     expect(definitionDescription(null)).toBeNull();
-  });
-});
-
-describe("admittedByRule", () => {
-  const item = (name: string, readable = true): ReviewItem => ({
-    name,
-    fingerprint: `fp-${name}`,
-    definition: readable ? { description: name } : null,
-    approved: null,
-  });
-  const items = [item("get"), item("edit"), item("get"), item("huge", false)];
-
-  it("approves nothing under review", () => {
-    expect(admittedByRule(items, "review")).toEqual([]);
-  });
-
-  it("under auto, names each tool with a readable definition once, never one past the size cap", () => {
-    expect(admittedByRule(items, "auto")).toEqual(["get", "edit"]);
   });
 });

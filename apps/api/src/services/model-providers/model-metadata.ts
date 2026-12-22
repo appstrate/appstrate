@@ -11,7 +11,7 @@
 
 import type { CatalogModelEntry } from "@appstrate/shared-types";
 import { MODEL_INPUT_MODALITIES, type ModelInputModality } from "@appstrate/core/module";
-import type { ServedModelHints } from "./model-listing.ts";
+import type { ServedModelHints } from "./served-model-hints.ts";
 import { describeKnownModel, lookupCatalogModel } from "../model-catalog.ts";
 import { getModelProvider } from "./registry.ts";
 

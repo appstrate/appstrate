@@ -50,6 +50,7 @@ import {
   resolveFileAcrossSpaces,
   materializeRunUploads,
   cleanupExpiredFiles,
+  fileGcJob,
   detachOrDeleteContainedFiles,
   reconcileOrgFileBytes,
   setOrgFileStorageLimit,
@@ -62,7 +63,13 @@ import {
   FILES_BUCKET,
 } from "../../../src/services/files.ts";
 import { processStorageDeletionJobs } from "../../../src/services/storage-deletion.ts";
+import { prepareAndExecuteRun } from "../../../src/services/run-pipeline.ts";
+import { loadModulesFromInstances, resetModules } from "../../../src/lib/modules/module-loader.ts";
+import type { AgentManifest } from "../../../src/types/index.ts";
 import { listFilesIn } from "../../helpers/files.ts";
+import { restoreDiscoveredModules } from "../../helpers/test-modules.ts";
+import { inlineAgentManifest, seedDefaultOrgModel } from "../../helpers/run-connection-fixtures.ts";
+import { runTranscript } from "../../helpers/transcript.ts";
 import { deleteEndUser } from "../../../src/services/end-users.ts";
 
 /** Run `fn` with an env var temporarily overridden (cache reset around it). */
@@ -392,10 +399,14 @@ describe("files service + routes", () => {
 
     const meta = await app.request(`/api/files/${doc.id}`, { headers: authHeaders(ctx) });
     expect(meta.status).toBe(200);
-    const dto = (await meta.json()) as { id: string; downloadable: boolean; uri: string };
+    const dto = (await meta.json()) as {
+      id: string;
+      capabilities: { download: boolean };
+      uri: string;
+    };
     expect(dto.id).toBe(doc.id);
     expect(dto.uri).toBe(`appfile://${doc.id}`);
-    expect(dto.downloadable).toBe(true);
+    expect(dto.capabilities.download).toBe(true);
 
     const content = await app.request(`/api/files/${doc.id}/content`, {
       headers: authHeaders(ctx),
@@ -445,8 +456,7 @@ describe("files service + routes", () => {
       headers: authHeaders(ctx),
     });
     expect(undeclared.status).toBe(400);
-    const problem = (await undeclared.json()) as { errors: { field: string }[] };
-    expect(problem.errors.map((e) => e.field)).toEqual(["run_id"]);
+    expect(await undeclared.json()).toMatchObject({ code: "invalid_request", param: "run_id" });
   });
 
   it("searches the complete file collection by name before pagination", async () => {
@@ -1032,10 +1042,10 @@ describe("files service + routes", () => {
     });
   });
 
-  it("materialization I/O failure fails the run and rolls back the partial batch", async () => {
+  it("materialization I/O failure rolls back the partial batch", async () => {
     const runId = await seedRunRow(scope);
     // First upload materializes cleanly; the second id points at nothing → the
-    // whole batch must unwind (first doc deleted) and the run must be failed.
+    // whole batch must unwind (first doc deleted).
     const goodUpload = await stageUpload(
       scope,
       ctx.user.id,
@@ -1053,10 +1063,62 @@ describe("files service + routes", () => {
     const rows = await db.select().from(files).where(eq(files.runId, runId));
     expect(rows).toHaveLength(0);
     expect(await orgBytesUsed(ctx.orgId)).toBe(0);
-    // The run was marked failed with a clear reason.
+  });
+
+  it("a launch whose files cannot be materialized ends its run failed, once, without a loop", async () => {
+    await seedDefaultOrgModel(ctx);
+    const packageId = "@docsorg/reader";
+    const manifest = {
+      ...inlineAgentManifest(),
+      name: packageId,
+      dependencies: {},
+      integrations_configuration: {},
+    } as unknown as AgentManifest;
+    await seedPackage({ id: packageId, orgId: ctx.orgId, draftManifest: manifest });
+    const statuses: string[] = [];
+    resetModules();
+    await loadModulesFromInstances(
+      [
+        {
+          manifest: { id: "status-spy", name: "Status Spy", version: "0.0.0" },
+          async init() {},
+          events: { onRunStatusChange: ({ status }) => void statuses.push(status) },
+        },
+      ],
+      { databaseUrl: null, redisUrl: null, appUrl: "http://localhost" } as never,
+    );
+    const goodUpload = await stageUpload(
+      scope,
+      ctx.user.id,
+      "ok.txt",
+      new TextEncoder().encode("ok"),
+    );
+    const runId = `run_${crypto.randomUUID()}`;
+    try {
+      await expect(
+        prepareAndExecuteRun({
+          runId,
+          agent: { id: packageId, manifest, prompt: "Lis le fichier.", source: "local" },
+          ...scope,
+          actor: userActor,
+          payerUserId: null,
+          pendingFiles: [
+            { uploadId: goodUpload, fileId: `file_${crypto.randomUUID()}` },
+            { uploadId: "upl_does_not_exist", fileId: `file_${crypto.randomUUID()}` },
+          ],
+        }),
+      ).rejects.toMatchObject({ status: 404 });
+    } finally {
+      await restoreDiscoveredModules();
+    }
+
     const [run] = await db.select().from(runs).where(eq(runs.id, runId));
     expect(run!.status).toBe("failed");
     expect(run!.error).toBe("Failed to persist input files");
+    expect(run!.sinkClosedAt).not.toBeNull();
+    expect(statuses).toEqual(["failed"]);
+    expect(await runTranscript(runId)).toEqual([]);
+    expect(await db.select().from(files).where(eq(files.runId, runId))).toHaveLength(0);
   });
 
   it("list visibility: run docs follow run visibility, chat docs stay private, end-users see only own", async () => {
@@ -1280,7 +1342,8 @@ describe("files service + routes", () => {
 
     const meta = await app.request(`/api/files/${upload.id}`, { headers: bHeaders });
     expect(meta.status).toBe(200);
-    expect(((await meta.json()) as { downloadable: boolean }).downloadable).toBe(false);
+    const dto = (await meta.json()) as { capabilities: { download: boolean } };
+    expect(dto.capabilities.download).toBe(false);
 
     const content = await app.request(`/api/files/${upload.id}/content`, { headers: bHeaders });
     expect(content.status).toBe(403);
@@ -1315,7 +1378,6 @@ describe("files service + routes", () => {
         })
       )?.capabilities,
     ).toMatchObject({
-      visible: true,
       metadata: true,
       download: true,
       keep: true,
@@ -1324,11 +1386,10 @@ describe("files service + routes", () => {
     // Other member without `runs:read-all` → the creator's run is not theirs to
     // read, so the file is not theirs to resolve.
     expect(await resolveInSpace(scope, otherActor, upload.id, NO_GRANTS)).toBeNull();
-    // Other member reading the run, not the creator, no grant → visible but OPAQUE.
+    // Other member reading the run, not the creator, no grant → resolved but OPAQUE.
     expect(
       (await resolveInSpace(scope, otherActor, upload.id, READS_EVERY_RUN))?.capabilities,
     ).toMatchObject({
-      visible: true,
       metadata: false,
       download: false,
       preview: false,
@@ -1350,7 +1411,6 @@ describe("files service + routes", () => {
     expect(
       (await resolveInSpace(scope, otherActor, output.id, READS_EVERY_RUN))?.capabilities,
     ).toMatchObject({
-      visible: true,
       metadata: true,
       download: true,
     });
@@ -1838,16 +1898,12 @@ describe("files service + routes", () => {
       name: string;
       mime: string;
       sha256?: string;
-      downloadable: boolean;
-      previewable: boolean;
       preview_url: string | null;
       capabilities: { metadata: boolean; download: boolean; preview: boolean };
     };
     expect(dto.name).toBe("file");
     expect(dto.mime).toBe("application/octet-stream");
     expect(dto.sha256).toBeUndefined();
-    expect(dto.downloadable).toBe(false);
-    expect(dto.previewable).toBe(false);
     expect(dto.preview_url).toBeNull();
     expect(dto.capabilities).toMatchObject({ metadata: false, download: false, preview: false });
 
@@ -2069,8 +2125,7 @@ describe("files service + routes", () => {
       headers: authHeaders(ctx),
     });
     expect(garbage.status).toBe(400);
-    const problem = (await garbage.json()) as { errors: { field: string }[] };
-    expect(problem.errors.map((e) => e.field)).toEqual(["purpose"]);
+    expect(await garbage.json()).toMatchObject({ code: "invalid_request", param: "purpose" });
 
     // A limit above the maximum is refused; an in-range value is honored.
     const over = await app.request(`/api/files?limit=500`, { headers: authHeaders(ctx) });
@@ -2498,6 +2553,39 @@ describe("files service + routes", () => {
     expect(await reconcileOrgFileBytes()).toBe(1);
     expect(await orgBytesUsed(ctx.orgId)).toBe(doc.size);
     expect(await reconcileOrgFileBytes()).toBe(0);
+  });
+
+  it("the file GC repairs the counters on its second pass, not on the one at start", async () => {
+    await db
+      .update(organizations)
+      .set({ filesBytesUsed: 999 })
+      .where(eq(organizations.id, ctx.orgId));
+    const job = fileGcJob();
+    const { signal } = new AbortController();
+
+    await job.run(signal);
+    expect(await orgBytesUsed(ctx.orgId)).toBe(999);
+    await job.run(signal);
+    expect(await orgBytesUsed(ctx.orgId)).toBe(0);
+  });
+
+  it("the file GC starts no batch and repairs no counter once told to stop", async () => {
+    const runId = await seedRunRow(scope);
+    const { row: doc } = await publishStream(scope, runId, "expired.txt", "123456");
+    await db
+      .update(files)
+      .set({ expiresAt: new Date(Date.now() - 60_000) })
+      .where(eq(files.id, doc.id));
+    await db
+      .update(organizations)
+      .set({ filesBytesUsed: 999 })
+      .where(eq(organizations.id, ctx.orgId));
+    const job = fileGcJob();
+
+    await job.run(AbortSignal.abort());
+    await job.run(AbortSignal.abort());
+    expect(await db.select().from(files).where(eq(files.id, doc.id))).toHaveLength(1);
+    expect(await orgBytesUsed(ctx.orgId)).toBe(999);
   });
 
   it("a detached file is not readable by another end-user", async () => {

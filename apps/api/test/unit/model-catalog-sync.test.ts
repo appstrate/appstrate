@@ -5,22 +5,19 @@
  * holds in memory.
  */
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import type { ModelProviderDefinition } from "@appstrate/core/module";
 import { _resetCacheForTesting } from "@appstrate/env";
 import { PI_SDK_VERSION } from "@appstrate/runner-pi/provider-map";
 import coreProvidersModule from "../../src/modules/core-providers/index.ts";
+import { logger } from "../../src/lib/logger.ts";
 import { lookupCatalogModel } from "../../src/services/model-catalog.ts";
 import {
   applyModelCatalog,
   heldModelCatalogSerial,
   ModelCatalogRefused,
 } from "../../src/services/model-catalog-overlay.ts";
-import {
-  refreshModelCatalog,
-  startModelCatalogSync,
-  stopModelCatalogSync,
-} from "../../src/services/model-catalog-sync.ts";
+import { modelCatalogSyncJob, refreshModelCatalog } from "../../src/services/model-catalog-sync.ts";
 import {
   catalogChannel,
   catalogFile,
@@ -55,10 +52,7 @@ describe("live model catalog — the channel", () => {
     channel = catalogChannel(signer);
     channel.state.payload = catalogFile([record], { serial: 100 });
   });
-  afterAll(() => {
-    applyModelCatalog(null);
-    stopModelCatalogSync();
-  });
+  afterAll(() => applyModelCatalog(null));
 
   it("serves the channel's file, and reads it again without re-applying it", async () => {
     expect(offered()).toBe(false);
@@ -124,40 +118,48 @@ describe("live model catalog — the channel", () => {
     expect(offered()).toBe(true);
   });
 
-  it("reads the channel in the background at start, once, and not at all when switched off", async () => {
+  it("reads the channel at start, and is no job when switched off", async () => {
     // Switched off as an operator does it: through the environment, no `url` passed.
     const before = process.env.MODEL_CATALOG_URL;
     process.env.MODEL_CATALOG_URL = "off";
     _resetCacheForTesting();
     try {
-      startModelCatalogSync({ publicKey: signer.publicKey, fetch: channel.fetch });
+      expect(modelCatalogSyncJob()).toBeNull();
     } finally {
       if (before === undefined) delete process.env.MODEL_CATALOG_URL;
       else process.env.MODEL_CATALOG_URL = before;
       _resetCacheForTesting();
     }
-    await Bun.sleep(20);
-    expect(channel.state.requests).toHaveLength(0);
 
-    startModelCatalogSync(options());
-    startModelCatalogSync(options());
-    stopModelCatalogSync();
-    // The read was started, not awaited: let it land.
-    for (let i = 0; i < 50 && !offered(); i++) await Bun.sleep(10);
+    const job = modelCatalogSyncJob(options())!;
+    expect(job).toMatchObject({ everyMs: 60 * 60_000, runAtStart: true });
+    await job.run(new AbortController().signal);
     expect(offered()).toBe(true);
     expect(channel.state.requests).toHaveLength(2);
   });
 
-  it("never throws out of the background read when the channel is down", async () => {
-    let calls = 0;
+  it("drops the fetch in flight once told to stop, and reports no failure", async () => {
+    const stop = new AbortController();
+    const hanging = ((_url: string, init: RequestInit) =>
+      new Promise((_, reject) => {
+        init.signal!.addEventListener("abort", () => reject(init.signal!.reason));
+      })) as unknown as typeof fetch;
+    const warn = spyOn(logger, "warn").mockImplementation(() => {});
+    try {
+      const pass = modelCatalogSyncJob(options({ fetch: hanging }))!.run(stop.signal);
+      stop.abort();
+      await pass;
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("never throws out of a pass when the channel is down", async () => {
     const down = (async () => {
-      calls += 1;
       throw new Error("connect ECONNREFUSED");
     }) as unknown as typeof fetch;
-    startModelCatalogSync(options({ fetch: down }));
-    stopModelCatalogSync();
-    await Bun.sleep(20);
-    expect(calls).toBe(1);
+    await modelCatalogSyncJob(options({ fetch: down }))!.run(new AbortController().signal);
     expect(offered()).toBe(false);
   });
 });

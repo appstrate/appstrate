@@ -436,7 +436,7 @@ describe("OAuth2Strategy — connect.login acquisition", () => {
 
     expect(err).toBeInstanceOf(ApiError);
     expect((err as ApiError).status).toBe(400);
-    expect((err as ApiError).code).toBe("invalid_request");
+    expect((err as ApiError).code).toBe("identity_claims_missing");
     expect((err as ApiError).message).toContain("'email'");
     expect((err as ApiError).message).toContain("may have redeemed the submitted grant");
     expect((err as ApiError).extensions?.grant_may_be_redeemed).toBe(true);

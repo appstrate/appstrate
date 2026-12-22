@@ -13,12 +13,11 @@
  * `test/integration/services/docker-api.test.ts`.)
  */
 
-import { describe, it, expect, afterEach, spyOn } from "bun:test";
+import { describe, it, expect, spyOn } from "bun:test";
 import { logger } from "../../../src/lib/logger.ts";
 import {
   reconcileRuntimeImages,
-  startRuntimeImageWarmer,
-  stopRuntimeImageWarmer,
+  runtimeImageWarmerJob,
 } from "../../../src/services/orchestrator/runtime-image-warmer.ts";
 
 const IMAGES = [
@@ -90,69 +89,45 @@ describe("runtime image warmer", () => {
   });
 });
 
-describe("runtime image warmer loop", () => {
-  // The loop keeps module-level timer state — always retire it, or a leaked
-  // timer keeps firing into the next test's assertions.
-  afterEach(() => stopRuntimeImageWarmer());
-
-  /** Wait until `predicate` holds or the budget expires (keeps tests fast). */
-  async function waitFor(predicate: () => boolean, budgetMs = 500): Promise<void> {
-    const deadline = Date.now() + budgetMs;
-    while (Date.now() < deadline) {
-      if (predicate()) return;
-      await Bun.sleep(1);
-    }
-  }
-
-  it("does nothing at all when the interval disables it", async () => {
+describe("runtime image warmer job", () => {
+  it("is no job at all when the interval disables it", () => {
     // `0` is the documented opt-out for operators who manage image lifetime
-    // themselves — it must create no pin containers, not just skip the timer.
-    let passes = 0;
-    startRuntimeImageWarmer({
-      intervalSeconds: 0,
+    // themselves: it must create no pin containers, not just skip the timer.
+    expect(runtimeImageWarmerJob({ intervalSeconds: 0, images: IMAGES })).toBeNull();
+  });
+
+  it("sweeps at start, and leaves the images that follow once told to stop", async () => {
+    // At start: a process that just booted may already be racing a prune that
+    // happened while it was down.
+    const stop = new AbortController();
+    const seen: string[] = [];
+    const job = runtimeImageWarmerJob({
+      intervalSeconds: 300,
       images: IMAGES,
-      ensureImagePin: async () => {
-        passes++;
+      ensureImagePin: async (_image, slot) => {
+        seen.push(slot);
+        stop.abort();
         return "unchanged";
       },
-    });
-
-    await Bun.sleep(30);
-    expect(passes).toBe(0);
+    })!;
+    expect(job).toMatchObject({ everyMs: 300_000, runAtStart: true });
+    await job.run(stop.signal);
+    expect(seen).toEqual(["pi"]);
   });
 
-  it("sweeps immediately and then keeps sweeping", async () => {
-    // Immediately: a process that just booted may already be racing a prune
-    // that happened while it was down.
-    let passes = 0;
-    startRuntimeImageWarmer({
-      intervalSeconds: 0.01,
-      images: [IMAGES[0]!],
-      ensureImagePin: async () => {
-        passes++;
-        return "unchanged";
-      },
-    });
-
-    await waitFor(() => passes >= 3);
-    expect(passes).toBeGreaterThanOrEqual(3);
-  });
-
-  it("stops sweeping once stopped", async () => {
-    let passes = 0;
-    startRuntimeImageWarmer({
-      intervalSeconds: 0.01,
-      images: [IMAGES[0]!],
-      ensureImagePin: async () => {
-        passes++;
-        return "unchanged";
-      },
-    });
-
-    await waitFor(() => passes >= 1);
-    stopRuntimeImageWarmer();
-    const settled = passes;
-    await Bun.sleep(50);
-    expect(passes).toBe(settled);
+  it("does not wait for a pull still going once told to stop, nor reports it failed", async () => {
+    const stop = new AbortController();
+    const warn = spyOn(logger, "warn").mockImplementation(() => {});
+    try {
+      const pass = reconcileRuntimeImages(
+        { images: IMAGES, ensureImagePin: () => new Promise(() => {}) },
+        stop.signal,
+      );
+      stop.abort();
+      expect(await pass).toEqual({ pinned: [] });
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

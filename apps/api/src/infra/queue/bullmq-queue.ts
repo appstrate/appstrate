@@ -142,13 +142,9 @@ export class BullMQQueue<T> implements JobQueue<T> {
    * `worker.close()` already waits for genuinely active handlers.
    */
   async shutdown(): Promise<void> {
-    // Wait for the blocking client's init sequence (CLIENT SETNAME, INFO, …)
-    // to complete BEFORE close. BullMQ's `RedisConnection.close()` calls
-    // `disconnect()` when status is "initializing" (redis-connection.js:222),
-    // which rejects every in-flight init command with "Connection is closed.".
-    // Those rejections are fire-and-forget inside BullMQ, so they surface as
-    // unhandled rejections that fail bun:test files with a full init→close
-    // lifecycle (model-providers-pairing-cleanup-worker.test.ts).
+    // Let the worker's connection finish its init sequence first: BullMQ
+    // disconnects one that is still "initializing", which rejects its in-flight
+    // commands with "Connection is closed.".
     if (this.worker) {
       try {
         await this.worker.waitUntilReady();

@@ -14,13 +14,10 @@ import {
   type ConnectionPickerPersistence,
   type PickerProblem,
 } from "./use-connection-picker";
-import {
-  refusesBroaderConnections,
-  useIntegrationDetail,
-  useIntegrationReadinessEntry,
-} from "../../hooks/use-integrations";
+import { useIntegrationDetail, useIntegrationReadinessEntry } from "../../hooks/use-integrations";
 import { InfoTip } from "@appstrate/ui/components/info-tip";
 import { unavailableConnectionIds } from "../../lib/connection-set";
+import { blockedToolNames } from "../../lib/integration-tool-policy";
 import { ClearChoiceButton } from "./clear-choice-button";
 import { ConnectionPickerModal } from "./connection-picker-modal";
 import {
@@ -48,7 +45,7 @@ export function IntegrationConnectionPicker({
   ...rest
 }: Omit<
   LoadedPickerProps,
-  "integrationId" | "manifest" | "authStatuses" | "agentTools" | "agentScopes" | "refusesBroader"
+  "integrationId" | "manifest" | "authStatuses" | "agentTools" | "agentScopes" | "blockedTools"
 > & {
   integration: { id: string; tools?: string[] | "*"; scopes?: string[] };
 }) {
@@ -67,7 +64,7 @@ export function IntegrationConnectionPicker({
       authStatuses={detail.auths}
       agentTools={integration.tools}
       agentScopes={integration.scopes}
-      refusesBroader={refusesBroaderConnections(detail)}
+      blockedTools={blockedToolNames(detail.tool_catalog ?? [])}
     />
   );
 }
@@ -262,7 +259,7 @@ function LockedPicker({
   );
   const locked = lockedConnectionIds.flatMap((id) => candidates.find((c) => c.id === id) ?? []);
   const refused: PickerProblem[] = locked
-    .filter(picker.refuses)
+    .filter((c) => c.refused_broader)
     .map((conn) => ({ kind: "excessScopes", conn }));
   const warn = outranked || gatesRun;
   return (

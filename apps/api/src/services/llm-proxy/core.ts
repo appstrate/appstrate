@@ -28,8 +28,6 @@ import {
   type UpstreamFailureCode,
 } from "../../lib/proxy-status.ts";
 import { EncryptionKeyUnavailableError } from "../../lib/stored-credential.ts";
-import { getResponseCacheConfig } from "../../lib/llm-proxy-cache-config.ts";
-import { lookupResponse } from "./response-cache.ts";
 import {
   LLM_FIRST_RESPONSE_TIMEOUT_MS,
   LLM_NON_STREAMING_TIMEOUT_MS,
@@ -87,9 +85,9 @@ interface ProxyCallInputs {
   /** Override the request-body cap. Defaults to 10 MiB. */
   maxRequestBytes?: number;
   /**
-   * Admission seam invoked after the preset is resolved and after a
-   * response-cache miss, but before any upstream request. The route wires this
-   * to the module `beforeUsage` hook with its validated chat/run context.
+   * Admission seam invoked after the preset is resolved, before any upstream
+   * request. The route wires this to the module `beforeUsage` hook with its
+   * validated chat/run context.
    *
    * Invoked for EVERY resolved preset, org-owned ones included. Whether the
    * preset spends a platform-supplied credential is a FACT the seam reports
@@ -103,15 +101,8 @@ interface ProxyCallInputs {
 }
 
 export class LlmProxyUnsupportedModelError extends Error {
-  /**
-   * @param presetId - The preset the caller asked for
-   * @param options - Standard `ErrorOptions`; pass `{ cause }` when raising
-   *   this from a `catch`. The message is a CONCLUSION ("not enabled"), and
-   *   the catch below reaches it for any non-`ApiError` `loadModel` failure —
-   *   a DB outage included. Without the cause that misdiagnosis is unfalsifiable.
-   */
-  constructor(presetId: string, options?: ErrorOptions) {
-    super(`Model preset "${presetId}" is not enabled for this organization.`, options);
+  constructor(presetId: string) {
+    super(`Model preset "${presetId}" is not enabled for this organization.`);
     this.name = "LlmProxyUnsupportedModelError";
   }
 }
@@ -184,49 +175,21 @@ export async function proxyLlmCall(inputs: ProxyCallInputs): Promise<Response> {
 
   // Model-alias swap. When the resolved preset is an alias, the
   // upstream echoes the REAL id in its response `model` field (and may name it
-  // in error prose). Rewrite it back to the alias on every response branch —
-  // and on the cached body — so a caller of `/api/llm-proxy/*` (incl. a
-  // dashboard `jwt_user`) never sees the backing. The request `model` was
-  // already rewritten alias→real by `request.rewriteModel` above (`@appstrate/core/model-swap`).
+  // in error prose). Rewrite it back to the alias on every response branch, so
+  // a caller of `/api/llm-proxy/*` (incl. a dashboard `jwt_user`) never sees
+  // the backing. The request `model` was already rewritten alias→real by
+  // `request.rewriteModel` above (`@appstrate/core/model-swap`).
   // The caller already speaks the backing's protocol, so nothing else is translated.
   const swap: ModelSwap | null = resolved.aliased
     ? { alias: presetId, real: resolved.modelId }
     : null;
 
-  // Response-cache lookup. The cache is keyed on `(orgId, presetId,
-  // apiShape, modelId, requestBody)` so cross-org / cross-preset
-  // requests never collide. Skips streaming (`stream: true`) requests —
-  // SSE replays are far less useful and complicate the contract.
-  // Misses still cost us the key hash, but `lookupResponse` returns
-  // it so the writer side doesn't have to recompute.
-  const cacheConfig = getResponseCacheConfig();
-  let cacheKeyForWrite: string | null = null;
-  if (cacheConfig.enabled && !request.stream) {
-    const probe = await lookupResponse({
-      orgId: inputs.principal.orgId,
-      presetId,
-      apiShape: resolved.apiShape,
-      upstreamModelId: resolved.modelId,
-      requestBody: rewrittenBody,
-    });
-    if (probe.hit) {
-      logger.info("llm-proxy: cache hit", {
-        presetId,
-        cacheKey: probe.cacheKey,
-        orgId: inputs.principal.orgId,
-      });
-      return probe.response;
-    }
-    cacheKeyForWrite = probe.cacheKey;
-  }
-
-  // Cached responses spend no provider tokens. On a cache miss, gate EVERY
-  // proxy call immediately before the upstream request — platform-paid and
-  // BYOK alike. This closes the remote-run path where run creation cannot know
-  // whether the remote runner will later select a system preset, and it stops
-  // the platform from deciding on the metering module's behalf that an
-  // org-credential call is free (the seam reports `credentialSource` and the
-  // module decides).
+  // Gate EVERY proxy call immediately before the upstream request,
+  // platform-paid and BYOK alike. This closes the remote-run path where run
+  // creation cannot know whether the remote runner will later select a system
+  // preset, and it stops the platform from deciding on the metering module's
+  // behalf that an org-credential call is free (the seam reports
+  // `credentialSource` and the module decides).
   await inputs.beforeUpstream?.(resolved, presetId);
 
   const upstreamUrl = joinUpstreamUrl(resolved.baseUrl, inputs.upstreamPath);
@@ -351,8 +314,7 @@ export async function proxyLlmCall(inputs: ProxyCallInputs): Promise<Response> {
     );
   }
 
-  // Forward + meter, weaving in the alias-swap (every branch) and the
-  // response-cache write (non-streaming 2xx).
+  // Forward + meter, weaving in the alias-swap (every branch).
   const relayed = await forwardMeteredResponse(
     upstream,
     inputs.adapter,
@@ -367,9 +329,6 @@ export async function proxyLlmCall(inputs: ProxyCallInputs): Promise<Response> {
     },
     {
       swap,
-      cache: cacheKeyForWrite
-        ? { cacheKey: cacheKeyForWrite, ttlSeconds: cacheConfig.ttlSeconds }
-        : null,
       maxFrameChars: usageFrameBound(maxBytes),
     },
   );
@@ -409,13 +368,10 @@ async function resolvePresetForOrg(
           })
         : await loadModel(orgId, presetId, inputs.payerUserId, { viaProxy: true });
   } catch (err) {
-    // An `ApiError` is `loadModel`'s own verdict (409 `model_provider_unregistered`)
-    // and keeps its status; anything else reads as "not enabled", cause kept.
     if (err instanceof EncryptionKeyUnavailableError) {
       throw proxyProblem("encryption_key_unavailable", err.message);
     }
-    if (err instanceof ApiError) throw err;
-    throw new LlmProxyUnsupportedModelError(presetId, { cause: err });
+    throw err;
   }
   if (!loaded) {
     throw new LlmProxyUnsupportedModelError(presetId);

@@ -21,8 +21,7 @@ import { normalize, join, posix } from "node:path";
 
 import type { SubprocessTransport } from "@appstrate/mcp-transport";
 import { pathsOverlap, workspaceMountCollision } from "@appstrate/core/mcp-server";
-import type { WorkspaceHandle } from "@appstrate/core/platform-types";
-import type { SidecarRunnerResources } from "@appstrate/core/sidecar-types";
+import type { SidecarRunnerResources, SidecarWorkspace } from "@appstrate/core/sidecar-types";
 import type { IntegrationSpawnSpec } from "./integrations-boot.ts";
 import type { PeerAttribution } from "./runner-peers.ts";
 import type { RunnerEgressPolicy } from "./helpers.ts";
@@ -87,15 +86,12 @@ export interface SpawnIntegrationOptions {
    */
   readonly egress: RuntimeEgressContext | null;
   /**
-   * Per-run shared workspace handle decoded from the sidecar's
-   * `WORKSPACE_HANDLE_JSON` env var. Adapters mount/expose it under
-   * the runner's filesystem ONLY when the spec's integration
-   * opted in via `_meta["dev.appstrate/workspace"]` (carried on
-   * `spec.workspaceMount`). `null` when the sandbox backend
-   * provided no workspace handle — adapters then degrade to no-mount and the
-   * opt-in local server runs without workspace access (logged warning).
+   * The run's workspace. Adapters expose it to the runner ONLY when the spec's
+   * integration opted in via `_meta["dev.appstrate/workspace"]` (carried on
+   * `spec.workspaceMount`). `null` when the run has none: an opt-in local
+   * server then runs without it (logged error).
    */
-  readonly workspaceHandle: WorkspaceHandle | null;
+  readonly workspace: SidecarWorkspace | null;
   /**
    * The run size. An adapter that enforces per-runner limits applies it, in place of its default,
    * to the runner of a spec marked `sized` and to no other; one that does not (the process

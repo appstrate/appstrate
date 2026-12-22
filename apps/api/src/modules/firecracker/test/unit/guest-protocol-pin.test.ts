@@ -97,6 +97,19 @@ const CONTRACT_BY_PROTOCOL: Record<number, string[]> = {
     "sidecar.env",
     "sidecar.env.RUN_TOKEN",
   ],
+  // Same drive shape: protocol 6 changed the keys inside `sidecar.env` only.
+  6: [
+    "credentials",
+    "credentials.source",
+    "network",
+    "network.host_ip",
+    "network.platform_ip",
+    "network.platform_port",
+    "sandbox_id",
+    "sidecar",
+    "sidecar.env",
+    "sidecar.env.RUN_TOKEN",
+  ],
 };
 
 describe("guest config ↔ GUEST_PROTOCOL_VERSION pin", () => {

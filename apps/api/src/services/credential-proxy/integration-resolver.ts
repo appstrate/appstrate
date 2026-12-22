@@ -26,8 +26,7 @@ import {
   type AfpsHttpDelivery as ConnectAfpsHttpDelivery,
   type ProxyCredentialsPayload,
 } from "@appstrate/connect";
-import { getApiCallConfigs } from "@appstrate/core/integration";
-import type { McpEndpoint } from "@appstrate/core/mcp-endpoint";
+import { apiCallGrant, getApiCallConfigs } from "@appstrate/core/integration";
 import type { ApiAccess } from "@appstrate/core/api-access";
 import { readRunApiAccess } from "../run-integration-access.ts";
 import { credentialTemplateRefs } from "@appstrate/afps-shared/credential-template";
@@ -46,6 +45,7 @@ import type { SpaceScope } from "../../lib/scope.ts";
 import { attachConnectOffers } from "../connect/preflight-connect-offer.ts";
 import { requireAttributableRun } from "../state/runs.ts";
 import { requireCallerRun } from "./access.ts";
+import type { McpEndpoint } from "./mcp-endpoint.ts";
 import {
   assertIntegrationActive,
   connectionParam,
@@ -60,7 +60,7 @@ import {
   type RunBoundSelection,
 } from "../integration-connections.ts";
 import { renderRemoteSource } from "../integration-manifest-helpers.ts";
-import { apiCallBlocks, loadToolPolicy, toolBlockedInSpace } from "../integration-tool-catalog.ts";
+import { loadToolPolicy, toolBlockedInSpace } from "../integration-tool-catalog.ts";
 import { listSpaceDefaultsForResolver } from "../space-integration-defaults-service.ts";
 import { listActivePackages } from "../space-packages.ts";
 import type { ConnectionVariables } from "../connect/connection-variables.ts";
@@ -234,10 +234,10 @@ export async function resolveIntegrationProxyCredentials(
     if (!policy) return;
     for (const config of getApiCallConfigs(manifest)) {
       if (config.authKey !== authKey) continue;
-      const { callBlocked, uploadBlocked } = apiCallBlocks(config, policy.blocks);
-      if (callBlocked) throw toolBlockedInSpace(input.integrationId, config.toolName, policy);
-      if (input.upload && uploadBlocked) {
-        throw toolBlockedInSpace(input.integrationId, config.uploadToolName!, policy);
+      const { call, upload } = apiCallGrant(config, "*", new Set(policy.blocks));
+      if (!call) throw toolBlockedInSpace(input.integrationId, config.toolName, policy);
+      if (input.upload && config.uploadToolName && !upload) {
+        throw toolBlockedInSpace(input.integrationId, config.uploadToolName, policy);
       }
     }
   };

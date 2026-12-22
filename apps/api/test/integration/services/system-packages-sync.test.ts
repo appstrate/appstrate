@@ -36,11 +36,8 @@
 import { describe, it, expect, beforeEach } from "bun:test";
 import { join } from "node:path";
 import { db, truncateAll } from "../../helpers/db.ts";
-import {
-  syncSystemPackagesToDb,
-  type SystemPackageEntry,
-} from "../../../src/services/system-packages.ts";
-import { loadSystemPackages } from "@appstrate/core/system-packages";
+import { syncSystemPackagesToDb } from "../../../src/services/system-packages-sync.ts";
+import { loadSystemPackages, type SystemPackageEntry } from "@appstrate/core/system-packages";
 import { zipArtifact } from "@appstrate/core/zip";
 import { packages, packageVersions } from "@appstrate/db/schema";
 import { eq, and, inArray } from "drizzle-orm";

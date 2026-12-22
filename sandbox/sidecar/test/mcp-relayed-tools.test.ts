@@ -168,9 +168,7 @@ async function piTools(client: AppstrateMcpClient) {
     mcpToolForwardFactory({
       mcp: client,
       tool,
-      runId: "run_1",
       workspace: "/tmp",
-      emit: () => {},
     })(pi as never);
   }
   return registered;

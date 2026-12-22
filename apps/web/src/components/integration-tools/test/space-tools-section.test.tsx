@@ -18,6 +18,7 @@ const entry = (name: string, part: Partial<ToolCatalogEntry> = {}): ToolCatalogE
   name,
   status: "available",
   organization_status: "available",
+  unblocked_status: "available",
   origin: "declared",
   modified: false,
   ...part,

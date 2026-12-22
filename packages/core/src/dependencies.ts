@@ -231,9 +231,9 @@ export function extractDependencies(manifest: Record<string, unknown>): DepEntry
  *
  * Neither is a shippable end state when it RESOLVES to nothing: an integration
  * declared with an empty effective selection exposes no callable tool, which
- * publish/import refuse (`no_tools_selected`) and the sidecar boot gate turns
- * into a failed run. The way out is to select a tool or to drop the
- * `dependencies.integrations` entry.
+ * publish/import refuse (`no_tools_selected`) and which fails to start in a
+ * run (a required one stops it). The way out is to select a tool or to drop
+ * the `dependencies.integrations` entry.
  */
 export interface ManifestIntegrationEntry {
   id: string;

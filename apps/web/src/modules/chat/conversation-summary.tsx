@@ -47,8 +47,8 @@ const SUMMARY_ROWS = 3;
  * Whether a call reached a connected integration, read off its tool: a call still running or one
  * refused before it resolved carries no subject.
  */
-function reachedIntegration({ toolName }: ConversationToolCall): boolean {
-  return toolName === "call_integration_tool";
+function reachedIntegration({ item }: ConversationToolCall): boolean {
+  return item.name === "call_integration_tool";
 }
 
 /** A line of the summary's activity: 40 px, a touch target like every chat control. */
@@ -200,7 +200,7 @@ function CallLine({
     <button
       type="button"
       className={BUTTON_LINE_CLASS}
-      onClick={() => dispatch({ type: "show-item", item: { kind: "call", id: call.toolCallId } })}
+      onClick={() => dispatch({ type: "show-item", item: { kind: "call", id: call.item.callId } })}
     >
       <SummaryLine
         icon={<ToolCallIcon shown={shown} />}
@@ -434,7 +434,7 @@ function SummaryActivity({
             >
               {reachedRead === "error" ? <ErrorState error={reached.query.error} compact /> : null}
               {callRows.map((call) => (
-                <CallLine key={call.toolCallId} call={call} dispatch={dispatch} />
+                <CallLine key={call.item.callId} call={call} dispatch={dispatch} />
               ))}
             </SummaryGroup>
           ) : null}

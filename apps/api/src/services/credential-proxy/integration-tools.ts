@@ -39,7 +39,6 @@ import { integrationIdentity, type IntegrationIdentity } from "../tool-presentat
 import { logger } from "../../lib/logger.ts";
 import type { ProxyConnectionStatus } from "../integration-connections.ts";
 import {
-  apiCallBlocks,
   declaredToolNames,
   loadToolPolicy,
   unblockedApprovedToolNames,
@@ -317,7 +316,7 @@ function apiCallTools(entry: ListedIntegration): ApiCallTool[] {
     described ? ` ${/[.!?…]$/.test(described) ? described : `${described}.`}` : ""
   }`;
   return configs.flatMap((config): ApiCallTool[] => {
-    if (apiCallBlocks(config, policy.blocks).callBlocked) return [];
+    if (policy.blocks.includes(config.toolName)) return [];
     const name = apiCallToolName(namespace, config.toolName);
     const reached = connections.filter((c) => c.auth_key === config.authKey);
     if (entry.apiCallNames.get(name) !== config.toolName || reached.length === 0) return [];
@@ -447,6 +446,7 @@ async function remoteTools(
           granted: connection.scopes_granted,
           agentTools: [upstream.name],
           agentScopes: [],
+          blockedTools: policy.blocks,
         });
         return scopes.length > 0 ? [[connection.connection_id, scopes]] : [];
       }),

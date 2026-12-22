@@ -1194,7 +1194,8 @@ const canonicalRunsPaths = {
         },
         "400": {
           $ref: "#/components/responses/ValidationError",
-          description: "`after` or `limit` malformed or out of range (`param` names it).",
+          description:
+            "`after` or `limit` malformed or out of range, or an unknown parameter (`param` names it).",
         },
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": { $ref: "#/components/responses/Forbidden" },

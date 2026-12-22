@@ -4,6 +4,7 @@
 
 import {
   GMAIL_PACKAGE_ID,
+  gmailManifest,
   readCredentialRevision,
   readRefreshTarget,
   refreshOf,
@@ -13,7 +14,12 @@ import {
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
-import { seedSpace } from "../../helpers/seed.ts";
+import { seedSpace, seedSpacePackage } from "../../helpers/seed.ts";
+import { bindAllConnections } from "../../helpers/bound-connections.ts";
+import { agentSelectingTools } from "../../helpers/integration-manifests.ts";
+import { resolveIntegrationSpawns } from "../../helpers/spawn-resolver.ts";
+import { fieldsForDelivery } from "../../../src/services/integration-spawn-resolver.ts";
+import type { AfpsManifestAuth } from "../../../src/services/integration-manifest-helpers.ts";
 import { auditEvents, integrationConnections, integrationOauthClients } from "@appstrate/db/schema";
 import { eq } from "drizzle-orm";
 import {
@@ -905,5 +911,129 @@ describe("every credential write stamps refresh_checked_at and returns what it w
     });
     expect(outcome).toMatchObject({ status: "refreshed" });
     expect(await reconnectedAtOf(created.id)).toEqual(earlier);
+  });
+});
+
+describe("run launch — a token delivered by env or file", () => {
+  const TOKEN_FILE = "/run/secrets/token";
+  const ENV_AND_FILE = {
+    env: { GMAIL_TOKEN: { value: "{$credential.access_token}" } },
+    files: { [TOKEN_FILE]: { value: "{$credential.access_token}" } },
+  };
+  const inOneMinute = () => new Date(Date.now() + 60_000);
+
+  let ctx: TestContext;
+  let token: TokenServer;
+
+  beforeEach(async () => {
+    await truncateAll();
+    ctx = await createTestContext({ orgSlug: "launch" });
+    token = startTokenServer();
+    token.setResponse({ access_token: "new-access", expires_in: 3600 });
+  });
+
+  afterEach(() => {
+    token.stop();
+  });
+
+  /** One connection of an integration delivering by `delivery`, and what a launch makes of it. */
+  async function launch(expiresAt: Date | null, delivery: Record<string, unknown> = ENV_AND_FILE) {
+    const clientId = await seedPinnedClient(ctx, token.url, delivery);
+    await seedSpacePackage(ctx.defaultSpaceId, GMAIL_PACKAGE_ID);
+    const connId = await seedRefreshConnection(ctx, clientId, { expiresAt, label: "Work" });
+    const { specs, dropped } = await resolveIntegrationSpawns({
+      spaceId: ctx.defaultSpaceId,
+      actor: { type: "user", id: ctx.user.id },
+      agentManifest: agentSelectingTools(GMAIL_PACKAGE_ID, ["send"]),
+      resolvedConnections: await bindAllConnections(GMAIL_PACKAGE_ID),
+    });
+    return { connId, spec: specs[0], dropped };
+  }
+
+  const delivered = (spec: Awaited<ReturnType<typeof launch>>["spec"]) => ({
+    env: spec!.spawnEnv.GMAIL_TOKEN,
+    file: Buffer.from(spec!.fileMounts![TOKEN_FILE]!.content_b64, "base64").toString("utf8"),
+  });
+
+  it("refreshes a token about to expire, stores it, and delivers the new one", async () => {
+    const { connId, spec } = await launch(inOneMinute());
+
+    expect(delivered(spec)).toEqual({ env: "new-access", file: "new-access" });
+    expect(token.requests()).toBe(1);
+    const stored = decryptCredentialsToStringMap((await fetchEncrypted(connId))!);
+    expect(stored.access_token).toBe("new-access");
+  });
+
+  it("delivers a token still valid as stored", async () => {
+    const { spec } = await launch(new Date(Date.now() + 3_600_000));
+    expect(delivered(spec)).toEqual({ env: "old-access", file: "old-access" });
+    expect(token.requests()).toBe(0);
+  });
+
+  it("leaves a token delivered over http to the on-demand refresh", async () => {
+    const { spec } = await launch(inOneMinute(), {
+      http: { in: "header", name: "Authorization", value: "{$credential.access_token}" },
+    });
+    expect(spec!.httpDelivery).toBe(true);
+    expect(token.requests()).toBe(0);
+  });
+
+  it("drops the connection, saying why, when the provider revoked it", async () => {
+    token.setResponse({ error: "invalid_grant" }, 400);
+
+    const { connId, spec, dropped } = await launch(inOneMinute());
+
+    expect(spec).toBeUndefined();
+    expect(dropped).toEqual([
+      {
+        integrationId: GMAIL_PACKAGE_ID,
+        reason: "no_delivery",
+        connectionLabel: "Work",
+        detail: "the refresh token was revoked upstream (invalid_grant)",
+      },
+    ]);
+    const [row] = await db
+      .select({ needsReconnection: integrationConnections.needsReconnection })
+      .from(integrationConnections)
+      .where(eq(integrationConnections.id, connId));
+    expect(row!.needsReconnection).toBe(true);
+  });
+
+  it("starts with the stored token when the provider fails", async () => {
+    token.setResponse({ error: "server_error" }, 503);
+    const { spec, dropped } = await launch(inOneMinute());
+    expect(dropped).toEqual([]);
+    expect(delivered(spec)).toEqual({ env: "old-access", file: "old-access" });
+  });
+
+  it("stops waiting for a slow provider, whose token is still stored once it answers", async () => {
+    const clientId = await seedPinnedClient(ctx, token.url, ENV_AND_FILE);
+    const connId = await seedRefreshConnection(ctx, clientId, { expiresAt: inOneMinute() });
+    const manifest = gmailManifest(token.url, ENV_AND_FILE);
+    let answer!: () => void;
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    token.setDuringExchange(() => answered);
+
+    const stored = { access_token: "old-access" };
+    const result = await fieldsForDelivery(
+      {
+        connection: { ...(await readRefreshTarget(connId)), authKey: "primary" },
+        integrationId: GMAIL_PACKAGE_ID,
+        manifest,
+        authDef: manifest.auths!.primary as AfpsManifestAuth,
+      },
+      stored,
+      50,
+    );
+    expect(result).toEqual({ fields: stored });
+
+    answer();
+    const deadline = Date.now() + 5_000;
+    let access: string | undefined;
+    while (access !== "new-access" && Date.now() < deadline) {
+      await Bun.sleep(20);
+      access = decryptCredentialsToStringMap((await fetchEncrypted(connId))!).access_token;
+    }
+    expect(access).toBe("new-access");
   });
 });
