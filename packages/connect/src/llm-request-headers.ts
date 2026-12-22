@@ -25,6 +25,7 @@
  */
 
 import { HOP_BY_HOP_HEADERS } from "@appstrate/afps-runtime/resolvers";
+import { METHOD_OVERRIDE_HEADERS, URL_OVERRIDE_HEADERS } from "@appstrate/core/api-access";
 import { isPlatformRequestHeader } from "./platform-request-headers.ts";
 
 const DROPPED = new Set([
@@ -40,11 +41,8 @@ const DROPPED = new Set([
   "accept-encoding",
   "openai-organization",
   "openai-project",
-  "x-http-method-override",
-  "x-http-method",
-  "x-method-override",
-  "x-original-url",
-  "x-rewrite-url",
+  ...METHOD_OVERRIDE_HEADERS,
+  ...URL_OVERRIDE_HEADERS,
 ]);
 
 /** The headers to send upstream; the caller sets its own upstream auth on the result. */

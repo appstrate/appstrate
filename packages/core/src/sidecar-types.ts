@@ -10,6 +10,7 @@
  */
 
 import { deliverySchema } from "@afps-spec/schema";
+import type { ApiAccess } from "./api-access.ts";
 import { z } from "zod";
 import { scopeTokenSchema, type IntegrationManifest } from "./integration.ts";
 import { MAX_REQUIRED_SCOPES } from "./www-authenticate.ts";
@@ -393,6 +394,8 @@ export interface ApiCallSpec {
   allowAllUris?: boolean;
   /** Resumable-upload protocols the tool advertises (may be empty). */
   uploadProtocols?: readonly string[];
+  /** The agent's limit, frozen at launch; absent = none. */
+  apiAccess?: ApiAccess;
 }
 
 /**

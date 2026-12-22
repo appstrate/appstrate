@@ -62,7 +62,7 @@ One termination path ([`lifetime.ts`](./lifetime.ts)) — drain the call journal
 
 ## Connect mode
 
-When `CONNECT_LOGIN_JSON` is set, the sidecar runs one local integration's `login` tool once (`runConnectOnce`) and serves the outcome on `GET /connect/result?wait_ms=`: `{ sealed }`, the captured credential bundle sealed under the per-connect-run key the launcher handed it (`CONNECT_RESULT_KEY`), or `{ error }`, scrubbed. `/mcp` is never started. The spec must be local and carry no `apiCalls`; the sidecar refuses any other before calling the platform.
+When `CONNECT_LOGIN_JSON` is set, the sidecar runs one local integration's `login` tool once (`runConnectOnce`) and serves the outcome on `GET /connect/result?wait_ms=`: `{ sealed }`, the captured credential bundle sealed under the per-connect-run key the launcher handed it (`CONNECT_RESULT_KEY`), or `{ error }`, scrubbed. `/mcp` is never started.
 
 ## What lives outside this README
 

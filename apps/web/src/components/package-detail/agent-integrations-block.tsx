@@ -4,6 +4,9 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Puzzle } from "lucide-react";
 import { Badge } from "@appstrate/ui/components/badge";
+import { InfoTip } from "@appstrate/ui/components/info-tip";
+import type { ApiAccess } from "@appstrate/core/api-access";
+import { API_ACCESS_LABEL_KEYS, apiAccessLevel } from "../../lib/api-access";
 import { cn } from "@appstrate/ui/cn";
 import {
   useAgentConnectionReadiness,
@@ -169,6 +172,7 @@ function SpaceIntegrationRows({
                   packageId={row.entry.id}
                   displayName={displayNameOf(row)}
                   required={row.entry.required === true}
+                  apiAccess={row.entry.api_access}
                   state={row.state}
                 />
               }
@@ -279,6 +283,7 @@ function OrganizationIntegrationRows({
                 packageId={row.entry.id}
                 displayName={row.name}
                 required={row.entry.required === true}
+                apiAccess={row.entry.api_access}
               />
             }
             actions={
@@ -568,21 +573,26 @@ function IntegrationIdentity({
   packageId,
   displayName,
   required,
+  apiAccess,
   state,
 }: {
   packageId: string;
   displayName: string;
   required: boolean;
+  apiAccess: ApiAccess | undefined;
   /** Absent across spaces: the access methods are read from the working space. */
   state?: DetailState;
 }) {
   const { t } = useTranslation("agents");
   return (
     <div className="min-w-0 flex-1">
-      <div className="flex min-w-0 items-center gap-1.5">
-        <Puzzle className="text-muted-foreground size-4 shrink-0" />
-        <span className="min-w-0 truncate text-sm font-medium" title={displayName}>
-          {displayName}
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        {/* One item, so the badges wrap below the name rather than squeeze it. */}
+        <span className="flex max-w-full min-w-0 items-center gap-1.5">
+          <Puzzle className="text-muted-foreground size-4 shrink-0" />
+          <span className="min-w-0 truncate text-sm font-medium" title={displayName}>
+            {displayName}
+          </span>
         </span>
         {required && (
           <Badge
@@ -593,6 +603,7 @@ function IntegrationIdentity({
             {t("detail.integrationRequiredBadge")}
           </Badge>
         )}
+        {apiAccess && <ApiAccessBadge packageId={packageId} access={apiAccess} />}
       </div>
       <div className="text-muted-foreground mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1 text-xs">
         <span className="min-w-0 truncate font-mono" title={packageId}>
@@ -606,6 +617,45 @@ function IntegrationIdentity({
         )}
       </div>
     </div>
+  );
+}
+
+function ApiAccessBadge({ packageId, access }: { packageId: string; access: ApiAccess }) {
+  const { t } = useTranslation("agents");
+  const level = apiAccessLevel(access);
+  return (
+    <span className="flex shrink-0 items-center">
+      <Badge
+        variant={level === "unreadable" ? "destructive" : "outline"}
+        className="text-[0.6rem]"
+        data-testid={`integration-api-access-${packageId}`}
+      >
+        {t(API_ACCESS_LABEL_KEYS[level])}
+      </Badge>
+      <InfoTip>
+        <ApiAccessDetails access={access} />
+      </InfoTip>
+    </span>
+  );
+}
+
+/** What the badge's tip says: the methods and URLs the agent is left with. */
+export function ApiAccessDetails({ access }: { access: ApiAccess }) {
+  const { t } = useTranslation("agents");
+  if (apiAccessLevel(access) === "unreadable") return t("detail.apiAccessUnreadableHint");
+  return (
+    <span className="flex flex-col gap-1 break-words">
+      <span>
+        {t("detail.apiAccessMethods", {
+          methods: access.methods?.join(", ") ?? t("detail.apiAccessAllMethods"),
+        })}
+      </span>
+      <span>
+        {t("detail.apiAccessUris", {
+          uris: access.uris?.join(", ") ?? t("detail.apiAccessAllUris"),
+        })}
+      </span>
+    </span>
   );
 }
 

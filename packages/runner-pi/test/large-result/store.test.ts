@@ -3,10 +3,10 @@
 import { describe, expect, it } from "bun:test";
 import {
   createLargeResultStore,
-  parseBlobUri,
   spillTextIfOverBudget,
   type LargeResultOwner,
 } from "../../src/large-result/index.ts";
+import { parseBlobUri } from "../../src/large-result/blob-store.ts";
 import { INLINE_CAP_TOKENS } from "../../src/large-result/token-budget.ts";
 
 const run: LargeResultOwner = { orgId: "org_a", spaceId: "spc_a", kind: "run", id: "run_1" };

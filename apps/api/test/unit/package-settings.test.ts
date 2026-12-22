@@ -18,11 +18,12 @@ describe("resolvePackageSettings", () => {
       generationConfig: { temperature: 0.2 },
       runSize: "l",
       blockUserConnections: true,
+      refuseBroaderConnections: true,
       values: { a: 1 },
       locked: ["a"],
     };
-    // The block is no setting in force: each level's is read on its own (`userConnectionsBlocked`).
-    const { blockUserConnections: _, ...inForce } = space;
+    // Neither switch is a setting in force: each level's is read on its own.
+    const { blockUserConnections: _, refuseBroaderConnections: __, ...inForce } = space;
     expect(resolvePackageSettings(space, null)).toEqual({
       ...inForce,
       modelIds: ["m-space"],

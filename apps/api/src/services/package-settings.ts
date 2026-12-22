@@ -10,9 +10,11 @@
  *   locked inputs           = the space's alone
  *   block user connections  = either level's block, each lifted for its own governor (SQL only:
  *                              `userConnectionsBlocked`, `resolvePackageSettings` leaves it out)
+ *   refuse broader connections = either level's refusal, lifted by nobody (SQL only:
+ *                              `broaderConnectionsRefused`, left out likewise)
  */
 
-import { and, eq, exists, or, sql, type SQL, type SQLWrapper } from "drizzle-orm";
+import { and, eq, exists, inArray, or, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { alias, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import {
@@ -37,6 +39,7 @@ export interface OrgPackageSettings {
   /** `null`: the default size. */
   runSize: RunSize | null;
   blockUserConnections: boolean;
+  refuseBroaderConnections: boolean;
   /** Default input values: layer 2 of `services/input-resolution.ts`. */
   values: Record<string, unknown>;
 }
@@ -53,6 +56,7 @@ export function emptyOrgSettings(): OrgPackageSettings {
     generationConfig: null,
     runSize: null,
     blockUserConnections: false,
+    refuseBroaderConnections: false,
     values: {},
   };
 }
@@ -70,16 +74,20 @@ export const ORG_SETTINGS_FIELDS = {
   generationConfig: "generationConfig",
   runSize: "runSize",
   blockUserConnections: "blockUserConnections",
+  refuseBroaderConnections: "refuseBroaderConnections",
   inputValues: "values",
 } as const satisfies Record<StoredOrgField, keyof OrgPackageSettings>;
 
 /**
- * The settings a package runs with; the block, which depends on who lifts it, is read apart.
+ * The settings a package runs with; the two connection switches are read apart.
  * `modelIds` are the candidates behind `modelId`, in the order a run tries them (the space's, then
  * the organization's): one that is unavailable when the run starts is skipped to the next level,
  * never to the instance's default.
  */
-export type PackageSettingsInForce = Omit<SpacePackageSettings, "blockUserConnections"> & {
+export type PackageSettingsInForce = Omit<
+  SpacePackageSettings,
+  "blockUserConnections" | "refuseBroaderConnections"
+> & {
   modelIds: string[];
 };
 
@@ -248,6 +256,30 @@ export async function userConnectionsBlockedBy(
   return row?.level ?? null;
 }
 
+/** Of `integrationIds`, those whose broader connections either level refuses in the space. */
+export async function broaderConnectionsRefused(
+  spaceId: string,
+  integrationIds: readonly string[],
+): Promise<Set<string>> {
+  if (integrationIds.length === 0) return new Set();
+  const rows = await db
+    .select({ id: packages.id })
+    .from(packages)
+    .innerJoin(spaces, eq(spaces.id, spaceId))
+    .leftJoin(spacePackages, placementRowJoin(packages.id, spaceId))
+    .leftJoin(orgPackageSettings, orgSettingsJoin(packages.id, spaces.orgId))
+    .where(
+      and(
+        inArray(packages.id, [...integrationIds]),
+        or(
+          eq(spacePackages.refuseBroaderConnections, true),
+          eq(orgPackageSettings.refuseBroaderConnections, true),
+        ),
+      ),
+    );
+  return new Set(rows.map((row) => row.id));
+}
+
 /** The narrowed input document of a `space_packages` row (JSONB: never trust the `$type`). */
 export function readInputSettings(stored: unknown): {
   values: Record<string, unknown>;
@@ -278,6 +310,7 @@ export async function readPackageSettingLayers(
         generationConfig: spacePackages.generationConfig,
         runSize: spacePackages.runSize,
         blockUserConnections: spacePackages.blockUserConnections,
+        refuseBroaderConnections: spacePackages.refuseBroaderConnections,
       },
       organization: {
         packageId: orgPackageSettings.packageId,
@@ -286,6 +319,7 @@ export async function readPackageSettingLayers(
         generationConfig: orgPackageSettings.generationConfig,
         runSize: orgPackageSettings.runSize,
         blockUserConnections: orgPackageSettings.blockUserConnections,
+        refuseBroaderConnections: orgPackageSettings.refuseBroaderConnections,
       },
     })
     .from(packages)
@@ -301,6 +335,7 @@ export async function readPackageSettingLayers(
       generationConfig: space.generationConfig,
       runSize: space.runSize,
       blockUserConnections: space.blockUserConnections === true,
+      refuseBroaderConnections: space.refuseBroaderConnections === true,
       ...readInputSettings(space.inputSettings),
     },
     organization: organization && orgLayerOf(organization),
@@ -313,6 +348,7 @@ export function orgLayerOf(row: {
   generationConfig: ModelGenerationSettings | null;
   runSize: RunSize | null;
   blockUserConnections: boolean | null;
+  refuseBroaderConnections: boolean | null;
   inputValues: unknown;
 }): OrgPackageSettings {
   return {
@@ -320,6 +356,7 @@ export function orgLayerOf(row: {
     generationConfig: row.generationConfig,
     runSize: row.runSize,
     blockUserConnections: row.blockUserConnections === true,
+    refuseBroaderConnections: row.refuseBroaderConnections === true,
     values: asRecord(row.inputValues),
   };
 }

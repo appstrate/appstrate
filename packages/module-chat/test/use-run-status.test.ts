@@ -3,7 +3,7 @@
 import { describe, expect, it } from "bun:test";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { runProducedFilesPath } from "@appstrate/core/start-run-client";
 import type { RunUpdate } from "../src/ui/run-events.ts";
 import {
@@ -246,6 +246,76 @@ describe("useRunStatus", () => {
     await settle();
     expect(persona.calls).toEqual([`/api/runs/${RUN}`]);
     expect(probe.read().status).toBeUndefined();
+    probe.unmount();
+  });
+
+  it("reads the files after the end, not by a read already out when the run ended", async () => {
+    const early = Promise.withResolvers<unknown>();
+    const answers = [early.promise, { object: "list", data: [fileRow("file_1"), fileRow("late")] }];
+    const { transport, stream } = fakeTransport({
+      [`/api/runs/${RUN}`]: () => ({ id: RUN, status: "running" }),
+      [runProducedFilesPath(RUN)]: () => answers.shift(),
+    });
+    const probe = mount(transport, "pending");
+    await settle();
+    act(() => probe.read().refreshFiles());
+    stream.update({ id: RUN, status: "success" });
+    await settle();
+    early.resolve({ object: "list", data: [fileRow("file_1")] });
+    await settle();
+    expect(probe.read().producedFiles.map((f) => f.id)).toEqual(["file_1", "late"]);
+    probe.unmount();
+  });
+
+  it("shows the last page as read: a deleted file goes, and so does the cut", async () => {
+    const answers = [
+      { object: "list", data: [fileRow("file_1"), fileRow("gone")], hasMore: true },
+      { object: "list", data: [fileRow("file_1")], hasMore: false },
+    ];
+    const { transport } = fakeTransport({
+      [`/api/runs/${RUN}`]: () => ({ id: RUN, status: "success" }),
+      [runProducedFilesPath(RUN)]: () => answers.shift(),
+    });
+    const probe = mount(transport, "success");
+    await settle();
+    expect(probe.read().producedFilesTruncated).toBe(true);
+    act(() => probe.read().refreshFiles());
+    await settle();
+    expect(probe.read().producedFiles.map((f) => f.id)).toEqual(["file_1"]);
+    expect(probe.read().producedFilesTruncated).toBe(false);
+    probe.unmount();
+  });
+
+  it("reads a finished run no more when the network comes back", async () => {
+    const { transport, calls } = fakeTransport({
+      [`/api/runs/${RUN}`]: () => ({ id: RUN, status: "success" }),
+      [runProducedFilesPath(RUN)]: () => ({ object: "list", data: [fileRow("file_out")] }),
+    });
+    const probe = mount(transport, "success");
+    await settle();
+    expect(calls).toHaveLength(2);
+    try {
+      act(() => onlineManager.setOnline(false));
+      act(() => onlineManager.setOnline(true));
+      await settle();
+      expect(calls).toHaveLength(2);
+    } finally {
+      onlineManager.setOnline(true);
+      probe.unmount();
+    }
+  });
+
+  it("reads a finished run and its files again under a new authority", async () => {
+    const routes = (id: string) => ({
+      [`/api/runs/${RUN}`]: () => ({ id: RUN, status: "success" }),
+      [runProducedFilesPath(RUN)]: () => ({ object: "list", data: [fileRow(id)] }),
+    });
+    const probe = mount(fakeTransport(routes("owner")).transport, "success");
+    await settle();
+    probe.client.removeQueries();
+    probe.render(fakeTransport(routes("persona")).transport, RUN);
+    await settle();
+    expect(probe.read().producedFiles.map((f) => f.id)).toEqual(["persona"]);
     probe.unmount();
   });
 

@@ -376,6 +376,8 @@ describe("hosted connect portal — dispatch + submit", () => {
       ["integration.connection.created", "user", ctx.user.id, ctx.defaultSpaceId],
     ]);
     expect(trail[0]!.after).toMatchObject({ packageId: "@myorg/gmail", authKey: "api" });
+    // A key is no consent: nothing was requested of a provider.
+    expect(trail[0]!.after).not.toHaveProperty("scopesRequested");
     expect(JSON.stringify(trail)).not.toContain("AKIA");
   });
 });

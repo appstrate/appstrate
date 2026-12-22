@@ -15,7 +15,14 @@
  * through the sandbox's gateway.
  */
 
-import { bundleSkills, holdRunTreeScope, holdsTool, secondsLeft, specTools } from "../run-tree.ts";
+import {
+  bundleSkills,
+  holdRunTreeScope,
+  holdsTool,
+  secondsLeft,
+  specApiAccess,
+  specTools,
+} from "../run-tree.ts";
 import { readChildResultText } from "../run-tree-tools.ts";
 import { watchRunTree, type RunTreeWatch } from "../run-tree-watch.ts";
 import { and, eq } from "drizzle-orm";
@@ -25,6 +32,7 @@ import { getEnv } from "@appstrate/env";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { parseManifestIntegrations } from "@appstrate/core/dependencies";
 import { REMOTE_INTEGRATION_CONNECT_DEADLINE_MS } from "@appstrate/core/sidecar-types";
+import { asRecord } from "@appstrate/core/safe-json";
 import { readDeclaredOutputSchema } from "@appstrate/afps-shared/output-schema";
 import { readToolIntegration } from "@appstrate/mcp-transport";
 import type { ExecutionContext } from "@appstrate/afps-runtime/types";
@@ -364,11 +372,14 @@ async function bindModel(
   };
 }
 
+function rootManifest({ bundle }: AppstrateRunPlan): Record<string, unknown> {
+  return asRecord(bundle.packages.get(bundle.root)?.manifest);
+}
+
 /** Required integrations of the run's root manifest. */
 function requiredIntegrationIds(plan: AppstrateRunPlan): Set<string> {
-  const manifest = plan.bundle.packages.get(plan.bundle.root)?.manifest ?? {};
   return new Set(
-    parseManifestIntegrations(manifest)
+    parseManifestIntegrations(rootManifest(plan))
       .filter((entry) => entry.required === true)
       .map((entry) => entry.id),
   );
@@ -564,6 +575,8 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       payerUserId: input.payerUserId,
       skills: bundleSkills(plan.bundle),
       tools,
+      apiAccess: specApiAccess(specs),
+      configuration: asRecord(rootManifest(plan).integrations_configuration),
       seat,
       children,
       ...(sharedWithChildren ? { sandbox: sharedWithChildren } : {}),
@@ -698,9 +711,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       launchesRuns,
     });
     const bound = await bindModel(input, deps, fail);
-    const outputSchema = readDeclaredOutputSchema(
-      plan.bundle.packages.get(plan.bundle.root)?.manifest,
-    );
+    const outputSchema = readDeclaredOutputSchema(rootManifest(plan));
     const options: PiRunnerOptions = {
       model: bound.model,
       apiKey: bound.apiKey,

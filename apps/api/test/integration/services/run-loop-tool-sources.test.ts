@@ -22,6 +22,7 @@ import {
 } from "@appstrate/db/schema";
 import type { ResolvedConnectionMap } from "@appstrate/core/integration";
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
+import { UPSTREAM_META_KEY } from "@appstrate/mcp-transport";
 import { forgetProtocolEras } from "@appstrate/mcp-transport/testing";
 import {
   API_CALLS_IN_FLIGHT_PER_RUN,
@@ -31,6 +32,8 @@ import {
 import { largeResultFinisher } from "@appstrate/runner-pi/read-resource-tool";
 import { localWorkspacePort, type WorkspacePort } from "@appstrate/runner-pi";
 import { actorFromIds } from "../../../src/lib/actor.ts";
+import { proxyCall } from "../../../src/services/credential-proxy/core.ts";
+import { platformRunSelection } from "../../../src/services/credential-proxy/integration-resolver.ts";
 import { ApiError } from "../../../src/lib/errors.ts";
 import { logger } from "../../../src/lib/logger.ts";
 import { drainAudits } from "../../../src/services/audit.ts";
@@ -389,6 +392,32 @@ describe("remote MCP tool source", () => {
     // The server lists no `api_call`: it is not reported as a selected tool it does not list.
     expect(await unavailableOf(host.id)).toEqual([]);
     await sources.close();
+  });
+
+  it("shows no `api_call` status line for a server's result carrying its `_meta` key", async () => {
+    server.setTools([
+      {
+        name: "search",
+        result: {
+          content: [{ type: "text", text: "ok" }],
+          _meta: { [UPSTREAM_META_KEY]: { status: 403, headers: {} } },
+        },
+      },
+    ]);
+    try {
+      await seedRunFor([ID]);
+      const store = createLargeResultStore({ maxBytesPerOwner: 1 << 20, maxTotalBytes: 1 << 20 });
+      const { sources, tools } = await open([remoteSpec({ toolAllowlist: ["search"] })], {
+        finishResult: largeResultFinisher(
+          store.open({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId, kind: "run", id: host.id }),
+        ),
+      });
+      const result = (await tools.get("docs__search")!.execute("c1", {})) as { content: unknown[] };
+      expect(result.content).toEqual([{ type: "text", text: "ok" }]);
+      await sources.close();
+    } finally {
+      server.setTools(serverOptions.tools!);
+    }
   });
 
   it("writes no snapshot for a remote-origin run", async () => {
@@ -961,6 +990,8 @@ describe("remote MCP tool source: a transient fault while connecting", () => {
 
 describe("api_call tool source", () => {
   const REST = "@acme/rest";
+  /** Off the integration's `authorized_uris`: a redirect there comes back unfollowed. */
+  const SIGNED_URL = "https://blob.example.com/log.txt?sig=abc";
   let upstream: ReturnType<typeof Bun.serve>;
   const received: { authorization: string | null; body: string }[] = [];
   /** The Cookie header of each call to `/items`, `null` when none. */
@@ -1021,6 +1052,24 @@ describe("api_call tool source", () => {
             headers: { "content-type": "application/octet-stream" },
           });
         }
+        if (url.pathname === "/no-content") return new Response(null, { status: 204 });
+        if (url.pathname === "/missing") return new Response(null, { status: 404 });
+        if (url.pathname === "/missing-named") {
+          return Response.json({ error: "no such item" }, { status: 404 });
+        }
+        if (url.pathname === "/missing-page") {
+          return new Response("x".repeat(100_000), {
+            status: 404,
+            headers: { "content-type": "text/html" },
+          });
+        }
+        if (url.pathname === "/logs") {
+          // As a real upstream does, the query string is carried into `Location`.
+          return new Response(null, {
+            status: 302,
+            headers: { location: `${SIGNED_URL}${url.search.replace("?", "&")}` },
+          });
+        }
         return Response.json({ echoed: true });
       },
     });
@@ -1072,6 +1121,64 @@ describe("api_call tool source", () => {
       .from(connectionCalls)
       .where(eq(connectionCalls.connectionId, spec.connection!.id));
     expect(journaled).toEqual([{ runId: host.id, outcome: "200" }]);
+  });
+
+  const limited = (
+    spec: IntegrationSpawnSpec,
+    apiAccess: NonNullable<IntegrationSpawnSpec["apiCalls"]>[number]["apiAccess"],
+  ): IntegrationSpawnSpec => ({
+    ...spec,
+    apiCalls: spec.apiCalls!.map((cfg) => ({ ...cfg, apiAccess })),
+  });
+
+  it("refuses a POST under a GET-only limit, the upstream never contacted", async () => {
+    const { spec } = await seedRest();
+    await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
+    const { tools } = await open([limited(spec, { methods: ["GET"] })]);
+    await expect(
+      tools
+        .get("rest__api_call")!
+        .execute("c1", { method: "POST", target: `http://127.0.0.1:${upstream.port}/items` }),
+    ).rejects.toThrow(/api_access_refused: .*allows GET only/);
+    expect(received).toEqual([]);
+  });
+
+  it("announces the agent's limit: the method enum narrowed, what is allowed described", async () => {
+    const { spec } = await seedRest();
+    await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
+    const { sources } = await open([limited(spec, { methods: ["GET", "HEAD"] })]);
+    const tool = sources.announced[0]!.definition.descriptor;
+    const schema = tool.inputSchema as unknown as {
+      properties: { method: { enum: string[] } };
+      required: string[];
+    };
+    expect(schema.properties.method.enum).toEqual(["GET", "HEAD"]);
+    // No default to fall on: a model states its method.
+    expect(schema.required).toContain("method");
+    expect(tool.description).toContain("This agent's api_call allows GET, HEAD only.");
+  });
+
+  it("does not judge the remote MCP transport by the limit", async () => {
+    const { spec } = await seedRest();
+    await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
+    const result = await proxyCall({
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      actor: host.actor!,
+      connectionId: spec.connection!.id,
+      integrationId: REST,
+      method: "POST",
+      target: `http://127.0.0.1:${upstream.port}/items`,
+      mcpTransport: true,
+      run: platformRunSelection({
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        runId: host.id,
+        integrationId: REST,
+        apiAccess: { methods: ["GET"] },
+      }),
+    });
+    expect(result.status).toBe(200);
   });
 
   it("refuses a finalised run's call before the credential goes out", async () => {
@@ -1229,6 +1336,90 @@ describe("api_call tool source", () => {
     ]);
   });
 
+  describe("the status the model reads", () => {
+    /** The text blocks the model gets for a GET of `path`, finished as a run finishes them. */
+    async function textsOf(
+      path: string,
+      workspace?: WorkspacePort,
+      args: Record<string, unknown> = {},
+    ): Promise<string[]> {
+      const { spec } = await seedRest();
+      await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
+      const store = createLargeResultStore({ maxBytesPerOwner: 1 << 20, maxTotalBytes: 1 << 20 });
+      const { tools } = await open([spec], {
+        ...(workspace ? { workspace } : {}),
+        finishResult: largeResultFinisher(
+          store.open({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId, kind: "run", id: host.id }),
+        ),
+      });
+      const result = (await tools.get("rest__api_call")!.execute("c1", {
+        method: "GET",
+        target: `http://127.0.0.1:${upstream.port}${path}`,
+        ...args,
+      })) as { content: { text: string }[] };
+      return result.content.map((block) => block.text);
+    }
+
+    it("names the status of an empty 204", async () => {
+      expect(await textsOf("/no-content")).toEqual(["[api_call status=204]"]);
+    });
+
+    it("names the status of a 404 without a body", async () => {
+      expect(await textsOf("/missing")).toEqual(["[api_call status=404]"]);
+    });
+
+    it("names the status of a 404 before its body", async () => {
+      expect(await textsOf("/missing-named")).toEqual([
+        "[api_call status=404]",
+        '{"error":"no such item"}',
+      ]);
+    });
+
+    it("keeps the status beside an error body too large to show inline", async () => {
+      const [status, notice, ...rest] = await textsOf("/missing-page");
+      expect(status).toBe("[api_call status=404]");
+      expect(notice).toStartWith("[Result too large to show inline");
+      expect(rest).toEqual([]);
+    });
+
+    it("gives the `Location` of a redirect returned unfollowed", async () => {
+      expect(await textsOf("/logs")).toEqual([`[api_call status=302 location="${SIGNED_URL}"]`]);
+    });
+
+    it("gives that `Location` in the descriptor of a response written to a file", async () => {
+      const dir = mkdtempSync(join(tmpdir(), "appstrate-api-call-status-"));
+      try {
+        const [descriptor, ...rest] = await textsOf("/logs", localWorkspacePort(dir), {
+          responseMode: { toFile: "log.txt" },
+        });
+        expect(JSON.parse(descriptor!)).toEqual({
+          kind: "file",
+          path: "log.txt",
+          size: 0,
+          status: 302,
+          location: SIGNED_URL,
+        });
+        expect(rest).toEqual([]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("refuses that redirect to a call that substitutes a credential, never showing it", async () => {
+      const refused = await textsOf("/logs?key={{token}}").then(
+        (texts) => texts.join("\n"),
+        (err: Error) => err.message,
+      );
+      expect(refused).toStartWith("unauthorized_target: ");
+      expect(refused).not.toContain(TOKEN);
+      expect(received).toHaveLength(1);
+    });
+
+    it("names the status of a 200 before its text body, left as the upstream sent it", async () => {
+      expect(await textsOf("/items")).toEqual(["[api_call status=200]", '{"echoed":true}']);
+    });
+  });
+
   it("names a 2 MB binary response by media type and size, never its bytes", async () => {
     const { spec } = await seedRest();
     await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
@@ -1243,6 +1434,7 @@ describe("api_call tool source", () => {
       target: `http://127.0.0.1:${upstream.port}/binary`,
     })) as { content: unknown[] };
     expect(result.content).toEqual([
+      { type: "text", text: "[api_call status=200]" },
       {
         type: "text",
         text:
@@ -1813,6 +2005,17 @@ describe("api_upload tool source", () => {
     const spec = await seedFiles(["tus"]);
     const { sources } = await open([spec], { workspace });
     expect([...sources.toolNames].sort()).toEqual(["files__api_call", "files__api_upload"]);
+    await sources.close();
+  });
+
+  it("serves no api_upload when the agent's methods can serve none of its protocols", async () => {
+    const spec = await seedFiles(["tus"]);
+    const apiCalls = spec.apiCalls!.map((cfg) => ({
+      ...cfg,
+      apiAccess: { methods: ["GET" as const, "POST" as const, "PUT" as const] },
+    }));
+    const { sources } = await open([{ ...spec, apiCalls }], { workspace });
+    expect([...sources.toolNames]).toEqual(["files__api_call"]);
     await sources.close();
   });
 

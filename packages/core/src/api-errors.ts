@@ -59,8 +59,8 @@ export interface ResolutionFieldError extends ValidationFieldError {
   /**
    * `must_choose_connection` — the connections the caller may pick from, each
    * carrying the fields that tell them apart (`label`, `account_id`,
-   * `owned_by_actor`, `scopes_granted`, `missing_scopes`) and `needs_reconnection` — a dead one
-   * is listed but must be reconnected before a run can use it. Pick some and send their `id`s back
+   * `owned_by_actor`, `scopes_granted`, `missing_scopes`, `extra_scopes`) and
+   * `needs_reconnection` — a dead one is listed but must be reconnected before a run can use it. Pick some and send their `id`s back
    * in the request's `connection_overrides` map. Ids alone would force a second
    * round-trip through the connection list before the caller could choose.
    * On the credential proxy the candidates are the `X-Run-Id` run's bound set
@@ -75,11 +75,14 @@ export interface ResolutionFieldError extends ValidationFieldError {
     needs_reconnection: boolean;
     scopes_granted: string[];
     missing_scopes: string[];
+    extra_scopes: string[];
   }[];
-  /** `needs_reconnection`: the affected row, which a replacement remedy must rebind; `insufficient_scopes`: the under-scoped row; `auth_serves_no_selected_tool`: the member to remove. */
+  /** `needs_reconnection`: the affected row, which a replacement remedy must rebind; `insufficient_scopes` / `excess_scopes`: the refused row; `auth_serves_no_selected_tool`: the member to remove. */
   connection_id?: string;
   /** `insufficient_scopes` — OAuth scopes the selected tools require that the connection lacks. */
   missing_scopes?: string[];
+  /** `excess_scopes` — OAuth scopes the connection grants that the agent does not ask for. */
+  extra_scopes?: string[];
   remedy?: InsufficientScopesRemedy;
   /**
    * The connect-flow codes (`CONNECT_FLOW_CODES`) except `needs_reconnection` — OAuth scopes the
@@ -89,7 +92,7 @@ export interface ResolutionFieldError extends ValidationFieldError {
   /** The connect-flow codes — the auth the connect flow must target (`/auths/{authKey}/connect/...`). */
   auth_key?: string;
   /**
-   * `insufficient_scopes` / `needs_reconnection` — true when the connection
+   * `insufficient_scopes` / `excess_scopes` / `needs_reconnection` — true when the connection
    * belongs to the calling actor. Only its owner may re-consent that row
    * (reconnect, or a chosen upgrade); a foreign-owned one is a read-only error.
    */

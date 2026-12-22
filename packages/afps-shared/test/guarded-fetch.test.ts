@@ -616,6 +616,32 @@ describe("guardedFetch — caller hop contract (validateHop / sensitiveHeaders)"
     expect(call).toBe(1);
   });
 
+  it("tells returnRedirect the method each hop would be sent with", async () => {
+    for (const [status, sent, next] of [
+      [301, "POST", "GET"],
+      [302, "PUT", "PUT"],
+      [303, "DELETE", "GET"],
+      [303, "HEAD", "HEAD"],
+      [307, "POST", "POST"],
+    ] as const) {
+      globalThis.fetch = (async () =>
+        new Response(null, {
+          status,
+          headers: { location: "/b" },
+        })) as unknown as typeof fetch;
+      const seen: string[] = [];
+      await guardedFetch(
+        "https://api.vendor.example/a",
+        { method: sent },
+        {
+          resolve: resolverFor({ "api.vendor.example": ["203.0.113.5"] }),
+          returnRedirect: (_url, _hop, method) => seen.push(method) > 0,
+        },
+      );
+      expect(seen).toEqual([next]);
+    }
+  });
+
   it("aborts on a SAME-host redirect that walks off the allowlisted path", async () => {
     let call = 0;
     globalThis.fetch = (async () => {

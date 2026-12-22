@@ -184,9 +184,7 @@ export async function buildConnectLoginSpec(
     integrationId: execution.integrationId,
     // Use the package ID as the namespace input, as the agent-run spawn resolver does.
     namespace: execution.integrationId,
-    // connect-run only spawns local servers (the connect-login
-    // tool can't run against a remote managed MCP — `runConnectOnce`
-    // hard-rejects `sourceKind === "remote"`).
+    // Any other source is refused above.
     sourceKind: "local",
     manifest: {
       name: execution.manifest.name,

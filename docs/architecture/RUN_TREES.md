@@ -59,8 +59,8 @@ parent's actor by the run endpoints' own code (`resolveRunInput`, `input-parser.
 those permissions; a file the parent run itself received or published needs no `files:read`, and a
 file of another space is accepted only when the parent received it.
 
-The parent's hosted scope (deadline, payer, skills, tools per integration, its seat at the run gate, the
-watch of its children and the sandbox it offers them) is held in memory by the process hosting its
+The parent's hosted scope (deadline, payer, skills, tools and `api_call` limit per integration, its
+seat at the run gate, the watch of its children and the sandbox it offers them) is held in memory by the process hosting its
 loop (`holdRunTreeScope`, registered in `run-launcher/in-process.ts`); a run this process does not
 host cannot launch (`409 run_tree_parent_not_hosted`).
 
@@ -72,7 +72,10 @@ their tools, its skills), except `start_run` and `cancel_run`; one that names an
 from the parent's hosted scope: the tools its specs expose, so defaults, blocks and hidden tools are
 already applied and an integration the parent started without is left out, at the versions the
 parent resolved. The working copies the parent runs (`runs.dependency_overrides` at `draft`) are the
-child's too. A child selects `start_run` in `integrations_configuration`, whose own fields win.
+child's too, and so is the rest of its `integrations_configuration` (`scopes`): where
+`refuse_broader_connections` is on, a child asking for less than its parent's connection grants is
+refused as any agent is. A child selects `start_run` in `integrations_configuration`, whose own
+fields win.
 The rules below judge an inherited scope like a written one.
 
 `childScopeRefusal` (`services/run-tree.ts`) holds the truth table: every integration the child
@@ -81,7 +84,10 @@ holds, the parent holds (a parent holding every tool of an integration admits an
 holding a list refuses every-tool); every skill is the parent's, at its version; every connection
 bound to the child is bound to the parent. It runs in `prepareAndExecuteRun` after the child's
 context is built, before any row. Connections are imposed: the child's `connection_overrides` start
-from the parent's resolved connections. A named child runs with its own scope.
+from the parent's resolved connections. So are `api_call` limits: `imposeApiAccess`
+(`run-tree-launch.ts`) gives the child its parent's `methods` and `uris` where its manifest sets none,
+and a value it sets that the parent's list lacks is refused (`run_tree_api_access_not_held`). A
+named child runs with its own scope.
 
 ## Shared sandbox
 

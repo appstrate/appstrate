@@ -16,6 +16,7 @@ import { ShieldCheck, KeyRound, Plug, Wrench, LayoutGrid, SlidersHorizontal } fr
 import { Button } from "@appstrate/ui/components/button";
 import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
 import { Badge } from "@appstrate/ui/components/badge";
+import { judgesExtraScopes } from "@appstrate/core/integration";
 import { useUrlModal } from "../hooks/use-url-modal";
 import { EDIT_OAUTH_CLIENT_PARAM, integrationClientModalRef } from "../lib/integration-clients";
 import { useTabWithHash } from "../hooks/use-tab-with-hash";
@@ -263,6 +264,14 @@ export function IntegrationConfiguration({
                   packageId={packageId}
                   blocked={detail.block_user_connections}
                   blockedByOrganization={detail.organization.block_user_connections}
+                  broader={
+                    Object.values(detail.manifest.auths ?? {}).some(judgesExtraScopes)
+                      ? {
+                          refused: detail.refuse_broader_connections,
+                          refusedByOrganization: detail.organization.refuse_broader_connections,
+                        }
+                      : undefined
+                  }
                   existingOnly={detail.auths.length === 0}
                   scopeSets={<ScopeSetsSection packageId={packageId} detail={detail} />}
                 />

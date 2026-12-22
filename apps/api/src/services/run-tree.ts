@@ -18,11 +18,16 @@ import {
   type RunStatus,
   type TerminalRunStatus,
 } from "@appstrate/core/run-status";
-import { PLATFORM_INTEGRATION_ID, type ResolvedConnectionMap } from "@appstrate/core/integration";
+import { describeApiAccess, type ApiAccess } from "@appstrate/core/api-access";
+import {
+  API_META_KEY,
+  PLATFORM_INTEGRATION_ID,
+  type ResolvedConnectionMap,
+} from "@appstrate/core/integration";
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { TOOLS_WILDCARD } from "@appstrate/core/dependencies";
-import { isPlainObject } from "@appstrate/core/safe-json";
+import { asRecord, isPlainObject } from "@appstrate/core/safe-json";
 import type { LaunchOrigin } from "@appstrate/core/module";
 import type { Bundle } from "@appstrate/afps-runtime/bundle";
 import { ApiError, conflict } from "../lib/errors.ts";
@@ -37,6 +42,9 @@ import type { RunTreeWatch } from "./run-tree-watch.ts";
 /** A run's tools per integration: the names it may call, or `"*"` for every tool served. */
 type ToolHoldings = ReadonlyMap<string, ReadonlySet<string> | "*">;
 
+/** The limit on a run's `api_call`, per integration that serves it one: `{}` is no limit. */
+type ApiAccessHoldings = ReadonlyMap<string, ApiAccess>;
+
 /** What a hosted run gives a child, held in memory while its loop runs. */
 export interface HostedRunTreeScope {
   /** Epoch milliseconds at which the run's own loop times out. */
@@ -45,6 +53,9 @@ export interface HostedRunTreeScope {
   payerUserId: string | null;
   skills: ReadonlySet<string>;
   tools: ToolHoldings;
+  apiAccess: ApiAccessHoldings;
+  /** Its manifest's `integrations_configuration`. */
+  configuration: Record<string, unknown>;
   /** Its seat at the run gate, given back while a `start_run` call waits. */
   seat: Pick<RunSeat, "whileWaiting">;
   children: Pick<RunTreeWatch, "launch" | "cancel">;
@@ -113,10 +124,19 @@ export function specTools(specs: readonly IntegrationSpawnSpec[]): ToolHoldings 
   return tools;
 }
 
+export function specApiAccess(specs: readonly IntegrationSpawnSpec[]): ApiAccessHoldings {
+  return new Map(
+    specs.flatMap(({ integrationId, apiCalls = [] }) =>
+      apiCalls.map(({ apiAccess = {} }) => [integrationId, apiAccess] as const),
+    ),
+  );
+}
+
 /** Everything an inline child's scope is judged on, the parent's and the child's alike. */
 export interface RunTreeScope {
   integrationVersions: ResolvedIntegrationVersionMap;
   tools: ToolHoldings;
+  apiAccess: ApiAccessHoldings;
   skills: ReadonlySet<string>;
   connections: ResolvedConnectionMap | null;
 }
@@ -159,12 +179,14 @@ const SELECTED_ONLY: ReadonlySet<string> = new Set(["start_run", "cancel_run"]);
 /**
  * An inline child whose manifest names no dependency holds what its parent holds (its integrations,
  * their tools, its skills), except `start_run` and `cancel_run`; one that names any holds those
- * only. A field its own `integrations_configuration` sets wins: such a child selects `start_run`
- * there. `drafts`: the parent's dependencies resolved to their working copy.
+ * only. It takes the rest of its parent's `integrations_configuration` with them (`scopes`), where
+ * a field its own sets wins: such a child selects `start_run` there. `drafts`: the parent's
+ * dependencies resolved to their working copy.
  */
 export function inheritDependencies(
   manifest: Record<string, unknown>,
-  parent: Pick<RunTreeScope, "integrationVersions" | "tools" | "skills">,
+  parent: Pick<RunTreeScope, "integrationVersions" | "tools" | "skills"> &
+    Pick<HostedRunTreeScope, "configuration">,
   drafts: ReadonlySet<string>,
 ): Record<string, unknown> {
   const own = manifest.integrations_configuration ?? {};
@@ -181,7 +203,9 @@ export function inheritDependencies(
     // No version: the definition the platform ships, or a draft.
     integrations[id] = parent.integrationVersions[id]?.version ?? "*";
     const selected = own[id] ?? {};
-    configuration[id] = isPlainObject(selected) ? { tools, ...selected } : selected;
+    configuration[id] = isPlainObject(selected)
+      ? { ...asRecord(parent.configuration[id]), tools, ...selected }
+      : selected;
   }
   const skills = Object.fromEntries(
     [...parent.skills].map((identity) => {
@@ -238,6 +262,7 @@ export function undeclaredByParent(
  * | starts with I, its tools T (or every tool) | starts without I                   | tool        |
  * | starts with every tool of I                | holds a list of I's tools          | tool        |
  * | holds tool t of I                          | does not hold t                    | tool        |
+ * | calls I's API by any method/uri, or by v   | lists methods/uris without v       | api access  |
  * | is bound to connection C for I             | is not bound to C for I            | connection  |
  * | has skill S at version V                   | has S at another version           | version     |
  *
@@ -284,6 +309,27 @@ export function childScopeRefusal(parent: RunTreeScope, child: RunTreeScope): Ap
           missing === "*"
             ? `The child run selects every tool of '${id}', which this run does not hold. List in ${key} only tools this run holds.`
             : `The child run selects the tool '${missing}' of '${id}', which this run does not hold: a child run holds only its parent's tools. Change ${key}, whose default is the integration's \`default_tools\`.`,
+      });
+    }
+  }
+  for (const [id, access] of child.apiAccess) {
+    const held = parent.apiAccess.get(id);
+    const wider = (["methods", "uris"] as const).find((axis) => {
+      const allowed: readonly string[] | undefined = held ? held[axis] : [];
+      const asked: readonly string[] | undefined = access[axis];
+      return allowed !== undefined && !asked?.every((value) => allowed.includes(value));
+    });
+    if (wider !== undefined) {
+      const key = `manifest.integrations_configuration["${id}"]`;
+      return new ApiError({
+        status: 403,
+        code: "run_tree_api_access_not_held",
+        title: "Forbidden",
+        detail:
+          `The child run's \`api_call\` of '${id}' goes past this run's on \`${wider}\`: this run's ` +
+          `${held ? describeApiAccess(held) : "does not exist"}. In \`${key}._meta["${API_META_KEY}"]\`, ` +
+          `give only \`${wider}\` listed here, written the same, or leave \`${wider}\` out to take ` +
+          `this run's. Otherwise select no \`api_call\` or \`api_upload\` in \`${key}.tools\`.`,
       });
     }
   }

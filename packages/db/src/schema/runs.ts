@@ -396,7 +396,7 @@ export const runs = pgTable(
     // The sweep of the ends owed to a conversation (module-chat `owedConversations`).
     index("idx_runs_chat_end_owed")
       .on(table.completedAt)
-      .where(sql`${table.chatEndOwed}`),
+      .where(sql`${table.chatEndOwed} AND ${table.originChatSessionId} IS NOT NULL`),
     index("idx_runs_origin_run_started")
       .on(table.originRunId, table.startedAt)
       .where(sql`${table.originRunId} IS NOT NULL`),

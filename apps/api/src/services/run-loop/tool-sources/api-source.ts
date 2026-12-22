@@ -20,6 +20,11 @@ import type { CallToolResult, Tool } from "@appstrate/mcp-transport";
 import type { z } from "zod";
 import type { ApiCallSpec, IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import { apiUploadToolNameFor, type ResolvedConnectionMap } from "@appstrate/core/integration";
+import {
+  apiUploadProtocolsAllowed,
+  describeApiAccess,
+  narrowApiCallSchema,
+} from "@appstrate/core/api-access";
 import { isRasterImageMime, isTextShapedContentType, normalizeMime } from "@appstrate/core/mime";
 import { isPlatformRequestHeader } from "@appstrate/connect/platform-request-headers";
 import {
@@ -103,8 +108,9 @@ const apiCallDescriptor = (
   description:
     `Make an authenticated request through the "${spec.integrationId}" integration's ` +
     "credential-injecting proxy. Supply method, target URL, optional headers and body. The " +
-    "target must match the integration auth's authorized_uris.",
-  inputSchema: surface.inputSchema as Tool["inputSchema"],
+    "target must match the integration auth's authorized_uris." +
+    (cfg.apiAccess ? ` This agent's api_call ${describeApiAccess(cfg.apiAccess)}.` : ""),
+  inputSchema: narrowApiCallSchema(surface.inputSchema as Tool["inputSchema"], cfg.apiAccess),
 });
 
 type ApiCallArgs = z.infer<typeof inlineApiCallRequestSchema>;
@@ -119,18 +125,19 @@ interface ApiUploadTool {
 
 /**
  * The `api_upload` of `cfg` (`apiUploadToolDescriptor`), or `null`
- * when the auth declares no upload protocol.
+ * when the auth declares no upload protocol the agent's limit can serve.
  */
 function apiUploadTool(spec: IntegrationSpawnSpec, cfg: ApiCallSpec): ApiUploadTool | null {
+  const protocols = apiUploadProtocolsAllowed(cfg.apiAccess, cfg.uploadProtocols ?? []);
   const descriptor = apiUploadToolDescriptor({
     apiCallToolName: cfg.toolName,
     integrationId: spec.integrationId,
-    uploadProtocols: cfg.uploadProtocols,
+    uploadProtocols: protocols,
   });
   if (!descriptor) return null;
   return {
     descriptor: descriptor as Tool,
-    protocols: new Set(cfg.uploadProtocols),
+    protocols: new Set(protocols),
     apiCallToolName: cfg.toolName,
   };
 }
@@ -257,6 +264,7 @@ export function apiToolSource(input: {
   return {
     integrationId: spec.integrationId,
     required: input.required,
+    servesApiCalls: true,
     ...connectionOf(spec),
     announced: exposure.definitions,
     ready: Promise.resolve(exposure.definitions),
@@ -398,6 +406,8 @@ async function callApi(
         spaceId: run.spaceId,
         runId: run.id,
         integrationId,
+        // One limit per integration: every config of the spec carries the same.
+        apiAccess: spec.apiCalls?.[0]?.apiAccess,
       }),
     });
   } catch (err) {

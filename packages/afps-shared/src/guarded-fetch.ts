@@ -144,13 +144,13 @@ export interface GuardedFetchOptions {
   validateHop?: (url: URL, hop: number) => void;
   /**
    * Caller-owned "hand it back" predicate for a redirect hop (hop >= 1),
-   * called with the logical next URL BEFORE `validateHop`, DNS resolution or
-   * any request to it. Returning true ends the chain: the 3xx response that
-   * pointed there is returned as is (status, `Location`, body), unfollowed,
-   * and nothing is sent to that URL. Throwing aborts the exchange as
+   * called with the logical next URL and the method it would be sent with, BEFORE
+   * `validateHop`, DNS resolution or any request to it. Returning true ends the
+   * chain: the 3xx response that pointed there is returned as is (status,
+   * `Location`, body), unfollowed, and nothing is sent to that URL. Throwing aborts the exchange as
    * `validateHop` does.
    */
-  returnRedirect?: (url: URL, hop: number) => boolean;
+  returnRedirect?: (url: URL, hop: number, method: string) => boolean;
   /**
    * Additional header names (case-insensitive) treated as credentials for
    * cross-origin redirect stripping. UNIONED with the builtin
@@ -396,7 +396,16 @@ export async function guardedFetchChain(
       const location = res.headers.get("location")!;
       const next = stripUserInfoAndFragment(new URL(location, current));
       assertHttp(next, hop + 1);
-      if (opts?.returnRedirect?.(next, hop + 1) === true) {
+      // Standard redirect method/body rewriting, per WHATWG fetch
+      // (HTTP-redirect fetch step 11) + RFC 9110 §15.4:
+      //   - 301/302 downgrade POST → GET; every OTHER method is preserved.
+      //   - 303 downgrades everything except GET/HEAD → GET.
+      //   - 307/308 preserve method + body (already dropped above when
+      //     crossing a host boundary).
+      const toGet =
+        ((res.status === 301 || res.status === 302) && method === "POST") ||
+        (res.status === 303 && method !== "GET" && method !== "HEAD");
+      if (opts?.returnRedirect?.(next, hop + 1, toGet ? "GET" : method) === true) {
         return { response: res, finalUrl: current.href, hops: hop, credentialsForwarded };
       }
       // Caller's reachability contract FIRST (cheap, sync, fail-closed): an
@@ -447,20 +456,6 @@ export async function guardedFetchChain(
         }
       }
 
-      // Standard redirect method/body rewriting, per WHATWG fetch
-      // (HTTP-redirect fetch step 11) + RFC 9110 §15.4:
-      //   - 301/302 downgrade POST → GET; every OTHER method is preserved.
-      //   - 303 downgrades everything except GET/HEAD → GET.
-      //   - 307/308 preserve method + body (already dropped above when
-      //     crossing a host boundary).
-      // The 301/302 clause used to read `method !== "HEAD"`, which turned a
-      // 302'd PUT/PATCH/DELETE into a bodyless GET — a request the caller never
-      // made, and a silent one. `@appstrate/afps-runtime`'s credential-proxy
-      // follower always had the conformant rule; this side did not, and the
-      // two disagreed about the same response.
-      const toGet =
-        ((res.status === 301 || res.status === 302) && method === "POST") ||
-        (res.status === 303 && method !== "GET" && method !== "HEAD");
       if (toGet) {
         method = "GET";
         dropBody();

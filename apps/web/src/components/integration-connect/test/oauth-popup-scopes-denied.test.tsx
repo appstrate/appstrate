@@ -2,7 +2,7 @@
 
 /**
  * The connect popup's outcome as its opener hears it: a completion naming scopes the consent
- * left out is told to the user, a full consent is not; a blocked popup and one left open past
+ * left out or added is told to the user, an exact consent is not; a blocked popup and one left open past
  * the deadline are failures said once, and a popup the user closes settles without a word.
  *
  * No DOM: `window` is a stub holding a fake popup, the session mint is stubbed on the typed
@@ -52,11 +52,16 @@ function openPopup() {
 }
 
 /** The callback page finishing the flow, once the opener listens. */
-async function complete(scopesDenied?: string[]) {
+async function complete(scopesDenied?: string[], scopesUnrequested?: string[]) {
   await Bun.sleep(0);
   const channel = new BroadcastChannel(INTEGRATION_CONNECT_CHANNEL);
   channel.postMessage(
-    buildIntegrationConnectCompletion({ ok: true, packageId: PACKAGE, scopesDenied }),
+    buildIntegrationConnectCompletion({
+      ok: true,
+      packageId: PACKAGE,
+      scopesDenied,
+      scopesUnrequested,
+    }),
   );
   channel.close();
 }
@@ -86,6 +91,19 @@ describe("connect popup — a partial consent", () => {
     expect(await done).toBe(true);
     expect(warned).toHaveBeenCalledTimes(1);
     expect(warned.mock.calls[0]![0]).toContain("mail.send, mail.labels");
+  });
+
+  it("names the scopes the provider added, after those it left out", async () => {
+    const done = openPopup();
+    await complete(["mail.send"], ["Mail.ReadWrite", "Files.Read"]);
+
+    expect(await done).toBe(true);
+    expect(warned.mock.calls as unknown[][]).toEqual([
+      [i18nModule.default.t("settings:integration.popup.scopesDenied", { scopes: "mail.send" })],
+      [
+        "Le fournisseur a aussi accordé des autorisations non demandées : Mail.ReadWrite, Files.Read.",
+      ],
+    ]);
   });
 
   it("says nothing after a full consent", async () => {

@@ -9,11 +9,13 @@
 import { describe, expect, it } from "bun:test";
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import type { ResolvedConnectionMap } from "@appstrate/core/integration";
+import type { ApiAccess } from "@appstrate/core/api-access";
 import {
   childDeadline,
   childScopeRefusal,
   inheritDependencies,
   secondsLeft,
+  specApiAccess,
   specTools,
   type RunTreeScope,
 } from "../../src/services/run-tree.ts";
@@ -34,6 +36,7 @@ function scope(overrides: Partial<RunTreeScope> = {}): RunTreeScope {
   return {
     integrationVersions: { [GMAIL]: { version: "1.2.0", source: "version" } },
     tools: new Map([[GMAIL, new Set(["search", "send"])]]),
+    apiAccess: new Map(),
     skills: new Set(["@acme/summarize@1.0.0"]),
     connections: { [GMAIL]: [connection("conn_a")] },
     ...overrides,
@@ -128,6 +131,56 @@ describe("childScopeRefusal", () => {
     expect(codeOf(parent, scope())).toBeNull();
   });
 
+  describe("an `api_call` limit", () => {
+    const READ = ["GET", "HEAD"] as const;
+    const FILES = "https://api.acme.test/files/**";
+    const refusal = (parent: ApiAccess | null, child: ApiAccess) =>
+      childScopeRefusal(
+        scope({ apiAccess: new Map(parent ? [[GMAIL, parent]] : []) }),
+        scope({ apiAccess: new Map([[GMAIL, child]]) }),
+      );
+
+    it.each<[string, ApiAccess, ApiAccess]>([
+      ["any limit under a parent with none", {}, { methods: ["POST"], uris: [FILES] }],
+      ["no limit under a parent with none", {}, {}],
+      [
+        "the parent's",
+        { methods: [...READ], uris: [FILES] },
+        { methods: [...READ], uris: [FILES] },
+      ],
+      ["a narrower one", { methods: [...READ] }, { methods: ["GET"], uris: [FILES] }],
+    ])("passes %s", (_, parent, child) => {
+      expect(refusal(parent, child)).toBeNull();
+    });
+
+    it.each<[string, ApiAccess | null, ApiAccess, "methods" | "uris"]>([
+      ["no limit", { methods: [...READ] }, {}, "methods"],
+      [
+        "a method the parent lacks",
+        { methods: [...READ] },
+        { methods: ["GET", "POST"] },
+        "methods",
+      ],
+      ["no uris", { methods: [...READ], uris: [FILES] }, { methods: ["GET"] }, "uris"],
+      ["a uri within the parent's", { uris: [FILES] }, { uris: [`${FILES}/a`] }, "uris"],
+      ["any call when the parent's limit is unreadable", { methods: [], uris: [] }, {}, "methods"],
+      ["any call when the parent has none", null, { methods: ["GET"] }, "methods"],
+    ])("refuses %s", (_, parent, child, axis) => {
+      const error = refusal(parent, child);
+      expect(error).toMatchObject({ status: 403, code: "run_tree_api_access_not_held" });
+      expect(error?.message).toContain(`on \`${axis}\``);
+    });
+
+    it("says what the parent allows and which key to change", () => {
+      const message = refusal({ methods: [...READ] }, { methods: ["POST"] })?.message;
+      expect(message).toContain(`'${GMAIL}'`);
+      expect(message).toContain("allows GET, HEAD only");
+      expect(message).toContain(
+        `\`manifest.integrations_configuration["${GMAIL}"]._meta["dev.appstrate/api"]\``,
+      );
+    });
+  });
+
   it("refuses a connection the parent is not bound to", () => {
     const child = scope({ connections: { [GMAIL]: [connection("conn_b")] } });
     expect(codeOf(scope(), child)).toBe("run_tree_connection_not_held");
@@ -150,7 +203,8 @@ describe("inheritDependencies", () => {
     manifest: Record<string, unknown>,
     parent: Partial<RunTreeScope> = {},
     drafts: string[] = [],
-  ) => inheritDependencies(manifest, scope(parent), new Set(drafts));
+    configuration: Record<string, unknown> = {},
+  ) => inheritDependencies(manifest, { ...scope(parent), configuration }, new Set(drafts));
 
   it("gives a manifest that names no dependency its parent's, at its parent's versions", () => {
     const completed = {
@@ -166,6 +220,19 @@ describe("inheritDependencies", () => {
         completed,
       );
     }
+  });
+
+  it("takes the rest of its parent's configuration, where its own fields win", () => {
+    const held = { tools: "*", scopes: ["read", "write"], auth_key: "oauth" };
+    const configured = (own?: Record<string, unknown>) =>
+      inherit(own ? { integrations_configuration: { [GMAIL]: own } } : {}, {}, [], {
+        [GMAIL]: held,
+      }).integrations_configuration;
+    const tools = ["search", "send"];
+    expect(configured()).toEqual({ [GMAIL]: { ...held, tools } });
+    expect(configured({ scopes: ["read"] })).toEqual({
+      [GMAIL]: { ...held, tools, scopes: ["read"] },
+    });
   });
 
   it("leaves a manifest that names one, or is malformed, as it is", () => {
@@ -283,5 +350,25 @@ describe("specTools", () => {
   it("holds every tool without an allowlist, whatever another spec of it lists", () => {
     const tools = specTools([spec({ toolAllowlist: ["search"] }), spec({})]);
     expect(tools.get(GMAIL)).toBe("*");
+  });
+});
+
+describe("specApiAccess", () => {
+  it("holds the limit of each integration serving `api_call`, `{}` when it has none", () => {
+    const spec = (integrationId: string, apiCalls?: object[]) =>
+      ({ integrationId, apiCalls }) as unknown as IntegrationSpawnSpec;
+    const limited = { toolName: "api_call", apiAccess: { methods: ["GET"] } };
+    expect(
+      specApiAccess([
+        spec(GMAIL, [limited]),
+        spec(SLACK, [{ toolName: "api_call" }]),
+        spec("@acme/notes"),
+      ]),
+    ).toEqual(
+      new Map<string, ApiAccess>([
+        [GMAIL, { methods: ["GET"] }],
+        [SLACK, {}],
+      ]),
+    );
   });
 });

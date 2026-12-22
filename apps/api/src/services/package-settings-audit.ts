@@ -16,6 +16,20 @@ import { auditDiff, recordAuditsFromContext } from "./audit.ts";
 
 const PACKAGE_SETTINGS_UPDATED = "package.settings_updated";
 
+/** An integration's own event of each connection switch a space's row takes. */
+export const CONNECTION_SWITCH_AUDITS = {
+  blockUserConnections: {
+    action: "integration.block_user_connections.updated",
+    after: (value: boolean): AuditPayload => ({ blocked: value }),
+  },
+  refuseBroaderConnections: {
+    action: "integration.refuse_broader_connections.updated",
+    after: (value: boolean): AuditPayload => ({ refused: value }),
+  },
+} as const;
+
+export type ConnectionSwitch = keyof typeof CONNECTION_SWITCH_AUDITS;
+
 /** One write of a level's settings: `changes` as `auditDiff` takes them, `fields` the input fields it moved. */
 export interface SettingsChange {
   packageId: string;

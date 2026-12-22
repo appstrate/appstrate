@@ -39,6 +39,7 @@ import {
   fieldsToSchema,
 } from "../components/agent-editor/utils";
 import type { ResourceEntry, SchemaField } from "../components/agent-editor/types";
+import { invalidApiAccessIntegration } from "../lib/api-access";
 
 const asNumber = (value: unknown) => (typeof value === "number" ? value : undefined);
 
@@ -74,6 +75,11 @@ function AgentEditorInner({
     initialState,
     packageId,
     tab,
+    // The tools modal refuses an invalid limit: this catches one that was stored that way.
+    validate: (s) => {
+      const integration = invalidApiAccessIntegration(s.manifest);
+      return integration ? { error: t("editor.errorApiAccess", { integration }) } : null;
+    },
   });
   const { state, setState, updateManifest, activeTab } = editor;
 

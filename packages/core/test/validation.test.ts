@@ -281,6 +281,26 @@ describe("validateManifest", () => {
     expect(result.valid).toBe(true);
   });
 
+  it("keeps a well-formed api_call limit, and refuses a malformed one at its path", () => {
+    const withLimit = (limit: unknown) =>
+      validateManifest(
+        validAgentManifest({
+          dependencies: { integrations: { "@test/gmail-mcp": "^1.0.0" } },
+          integrations_configuration: {
+            "@test/gmail-mcp": { _meta: { "dev.appstrate/api": limit } },
+          },
+        }),
+      );
+    const good = withLimit({ methods: ["GET"] });
+    expect(good.valid).toBe(true);
+    expect(JSON.stringify(good.manifest)).toContain('"methods":["GET"]');
+    const bad = withLimit({ methods: ["FETCH"] });
+    expect(bad.valid).toBe(false);
+    expect(bad.errors.join("\n")).toContain(
+      "integrations_configuration.@test/gmail-mcp._meta.dev.appstrate/api.methods.0",
+    );
+  });
+
   it("accepts the tools wildcard '*' in integrations_configuration (issue #547)", () => {
     const result = validateManifest(
       validAgentManifest({

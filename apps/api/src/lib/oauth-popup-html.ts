@@ -71,27 +71,36 @@ function page(
 </script></body></html>`;
 }
 
-/** Success: signal the opener/channel, then close (popup) or confirm (tab); `scopesDenied` is shown long enough to be read. */
+/** Success: signal the opener/channel, then close (popup) or confirm (tab); a scope notice is shown long enough to be read. */
 export function popupHtmlClose(
   language: PopupLanguage,
   detail: OAuthCallbackDetail = {},
   scopesDenied: readonly string[] = [],
+  scopesUnrequested: readonly string[] = [],
 ): string {
-  const partial = scopesDenied.length > 0;
+  const notices = (
+    [
+      ["connectPopup.scopesDenied", scopesDenied],
+      ["connectPopup.scopesUnrequested", scopesUnrequested],
+    ] as const
+  )
+    .filter(([, scopes]) => scopes.length > 0)
+    .map(
+      ([key, scopes]) =>
+        `<p>${escapeHtml(popupText(language, key, { scopes: scopes.join(", ") }))}</p>`,
+    )
+    .join("");
   return page(
     language,
     {
       ok: true,
       state: detail.state,
       packageId: detail.packageId,
-      ...(partial ? { scopesDenied: [...scopesDenied] } : {}),
+      ...(scopesDenied.length > 0 ? { scopesDenied: [...scopesDenied] } : {}),
+      ...(scopesUnrequested.length > 0 ? { scopesUnrequested: [...scopesUnrequested] } : {}),
     },
-    `<p class="ok">&#10003; ${escapeHtml(popupText(language, "connectPopup.connected"))}</p>${
-      partial
-        ? `<p>${escapeHtml(popupText(language, "connectPopup.scopesDenied", { scopes: scopesDenied.join(", ") }))}</p>`
-        : ""
-    }<p>${escapeHtml(popupText(language, "connectPopup.closeBack"))}</p>`,
-    partial ? 5000 : 300,
+    `<p class="ok">&#10003; ${escapeHtml(popupText(language, "connectPopup.connected"))}</p>${notices}<p>${escapeHtml(popupText(language, "connectPopup.closeBack"))}</p>`,
+    notices ? 5000 : 300,
   );
 }
 

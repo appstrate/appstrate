@@ -6,7 +6,6 @@
  * context, kept aside and read in chunks. Nothing here reaches the Pi SDK or pino.
  */
 
-export { parseBlobUri } from "./blob-store.ts";
 export { spillTextIfOverBudget } from "./tool-output-spill.ts";
 export { boundUpstreamError } from "./upstream-error.ts";
 export { setLargeResultLogger } from "./log.ts";

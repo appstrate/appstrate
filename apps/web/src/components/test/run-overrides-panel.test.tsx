@@ -92,6 +92,8 @@ describe("RunOverridesPanel — which integrations get a connection row", () => 
       icon: null,
       manifest: { display_name: "Gmail", auths: { primary: { type: "api_key" } }, ...manifest },
       auths: [],
+      refuse_broader_connections: false,
+      organization: { refuse_broader_connections: false },
       active: true,
     });
     return render(

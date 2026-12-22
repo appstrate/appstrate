@@ -7,6 +7,7 @@ import {
   type ModelErrorReason,
 } from "@appstrate/core/model-error";
 import type { z } from "zod";
+import type { ApiAccess } from "@appstrate/core/api-access";
 import type { ModelCost, ModelInputModality } from "@appstrate/core/module";
 import type { TokenUsage } from "@appstrate/core/token-usage";
 import type {
@@ -386,6 +387,8 @@ export interface ResourceEntry {
   auth_key?: string;
   /** AFPS §4.4 — no run starts without a connection for it. Integration resources only. */
   required?: boolean;
+  /** Limit on `api_call`; absent = none. Integration resources only. */
+  api_access?: ApiAccess;
 }
 
 // --- Run Types ---

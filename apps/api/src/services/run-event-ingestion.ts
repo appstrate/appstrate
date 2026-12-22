@@ -756,16 +756,14 @@ export async function synthesiseFinalize(
   if (terminal.error) result.error = terminal.error;
   if (terminal.durationMs !== undefined) result.durationMs = terminal.durationMs;
 
-  // The synthesis path carries no `result.usage` from the runner (it
-  // never finalized). Reconstruct the terminal usage
-  // from the `runs.tokenUsage` column the `appstrate.metric` side-channel wrote
-  // during the run so the zero-token liveness heuristic in `finalizeRun` sees
-  // the tokens that were actually consumed — otherwise a synthesised `success`
-  // for a run that DID reach the LLM is wrongly flipped to `failed`. (For
-  // non-success terminals, `finalizeRun` performs the same reconstruction
-  // itself; doing it here too keeps the synthesised RunResult self-consistent.)
-  const lastKnownUsage = await readLastKnownUsage(runId);
-  if (lastKnownUsage) result.usage = lastKnownUsage;
+  // The runner never posted its usage. A synthesised `success` carries the last one the
+  // `appstrate.metric` events recorded, or the zero-token liveness heuristic of `finalizeRun`
+  // flips a run that did reach the model to `failed`. Any other terminal carries none:
+  // `finalizeRun` then keeps the row's own, a metric event it drains meanwhile included.
+  if (terminal.status === "success") {
+    const lastKnownUsage = await readLastKnownUsage(runId);
+    if (lastKnownUsage) result.usage = lastKnownUsage;
+  }
 
   await applyRecoveredOutput(run, result);
 

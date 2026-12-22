@@ -17,11 +17,9 @@ import { useChatTransport } from "./runtime-context.ts";
 import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import {
   requestInSpace,
-  mergeRunFiles,
   parseRunResource,
   producedFilesFromFileList,
   type ChatRunFile,
-  type ProducedFileList,
   type RunUpdate,
 } from "./run-events.ts";
 import type { RunStatus } from "@appstrate/core/run-status";
@@ -131,6 +129,8 @@ export function useRunStatus(
         : undefined,
     // Nothing follows the run while no line shows it: what is cached may be behind.
     staleTime: 0,
+    // The stream's `onOpen` reads a live run again; one that is over does not move.
+    refetchOnReconnect: false,
   });
   const over = isTerminalRunStatus(run?.status);
 
@@ -147,20 +147,18 @@ export function useRunStatus(
 
   const { data: produced, refetch: refetchFiles } = useQuery({
     queryKey: filesKey,
-    queryFn: async (): Promise<ProducedFileList> => {
-      const page = producedFilesFromFileList(await read(runProducedFilesPath(runId!)), runId!);
-      const held = client.getQueryData<ProducedFileList>(filesKey);
-      return {
-        files: mergeRunFiles(held?.files ?? [], page.files),
-        hasMore: page.hasMore || held?.hasMore === true,
-      };
-    },
-    enabled: readsFiles && over,
-    staleTime: 0,
+    queryFn: async () =>
+      producedFilesFromFileList(await read(runProducedFilesPath(runId!)), runId!),
+    // Read by `refreshFiles` alone: enabled, the query would join a read that left before the end.
+    enabled: false,
   });
   const refreshFiles = useCallback(() => {
     if (readsFiles) readAgain(client, filesKey, refetchFiles);
   }, [client, readsFiles, filesKey, refetchFiles]);
+  // `transport` moves with the reader's authority, whose host drops what the last one read.
+  useEffect(() => {
+    if (over) refreshFiles();
+  }, [transport, over, refreshFiles]);
 
   return {
     status: over || !isTerminalRunStatus(initialStatus) ? run?.status : initialStatus,

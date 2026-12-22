@@ -14,7 +14,7 @@ import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedSpace } from "../../helpers/seed.ts";
-import { integrationConnections, integrationOauthClients } from "@appstrate/db/schema";
+import { auditEvents, integrationConnections, integrationOauthClients } from "@appstrate/db/schema";
 import { eq } from "drizzle-orm";
 import {
   decryptCredentialsToStringMap,
@@ -30,6 +30,7 @@ import {
   recordIntegrationRefreshFailure,
   saveIntegrationConnection,
 } from "../../../src/services/integration-connections.ts";
+import { drainAudits } from "../../../src/services/audit.ts";
 
 /** An upstream 401 on the credential the connection holds. */
 function rejected(
@@ -324,6 +325,44 @@ describe("refreshConnectionCredential — the refresh and its write-back", () =>
 
     refreshedFields(await refresh(connId));
     expect(await storedScopes(connId)).toEqual(["read", "send"]);
+  });
+
+  const scopeChanges = async () => {
+    await drainAudits(5_000);
+    return db
+      .select()
+      .from(auditEvents)
+      .where(eq(auditEvents.action, "integration.connection.scopes_changed"))
+      .orderBy(auditEvents.id);
+  };
+
+  it("audits a grant the provider changed, before and after", async () => {
+    const connId = await seedConnection(["send", "read"]);
+    token.setResponse({ access_token: "new-access", expires_in: 3600, scope: "read delete" });
+
+    refreshedFields(await refresh(connId));
+
+    expect(await scopeChanges()).toMatchObject([
+      {
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        actorType: "system",
+        resourceType: "integration_connection",
+        resourceId: connId,
+        before: { scopesGranted: ["read", "send"] },
+        after: { scopesGranted: ["delete", "read"] },
+      },
+    ]);
+  });
+
+  it("audits no change for the same set reordered, or a response omitting `scope`", async () => {
+    const connId = await seedConnection(["read", "send"]);
+    token.setResponse({ access_token: "access-2", expires_in: 3600, scope: "send read" });
+    refreshedFields(await refresh(connId));
+    token.setResponse({ access_token: "access-3", expires_in: 3600 });
+    refreshedFields(await refresh(connId));
+
+    expect(await scopeChanges()).toEqual([]);
   });
 
   it("an echoed `scope` holding no token keeps the stored grant and flags nothing", async () => {

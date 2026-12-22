@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import type { CallToolResult } from "@appstrate/mcp-transport";
+import { UPSTREAM_META_KEY, type CallToolResult } from "@appstrate/mcp-transport";
 import {
   READ_RESOURCE_TOOL,
   largeResultFinisher,
@@ -10,7 +10,7 @@ import {
   type ReadResourceToolOptions,
 } from "../src/read-resource-tool.ts";
 import { createLargeResultStore, type LargeResultOwner } from "../src/large-result/index.ts";
-import { INLINE_CAP_TOKENS } from "../src/large-result/token-budget.ts";
+import { estimateTokens, INLINE_CAP_TOKENS } from "../src/large-result/token-budget.ts";
 import { memoryWorkspace } from "./memory-workspace.ts";
 
 interface Registered {
@@ -83,6 +83,18 @@ describe("readResourceToolFactory with a resolver", () => {
     }
     expect(without).toContain("You have no workspace");
     expect(within).toContain("read with the tools of that workspace");
+  });
+
+  it("tells, on a large-result link the loop does not hold, to call the tool again", async () => {
+    for (const hasWorkspace of [false, true]) {
+      const reader = register({ description: "Read.", resolve: async () => null, hasWorkspace });
+      for (const id of ["run_0/01HZX0Q3ABCDEFGHJKMNPQRSTV", `run_1/${crypto.randomUUID()}`, ""]) {
+        const uri = `appstrate://tool-output/${id}`;
+        const read = reader.execute("c", { uri });
+        await expect(read).rejects.toThrow(`${uri} is no longer available`);
+        await expect(read).rejects.toThrow("Call the tool that produced it again");
+      }
+    }
   });
 
   it("fails on an unknown URI and on an invalid request", async () => {
@@ -176,6 +188,34 @@ describe("linkLargeToolResult", () => {
 });
 
 describe("largeResultFinisher", () => {
+  it("cuts an error's embedded texts as one, whatever their number, and names each", async () => {
+    const store = createLargeResultStore({ maxBytesPerOwner: 1 << 22, maxTotalBytes: 1 << 22 });
+    const finish = largeResultFinisher(store.open(owner));
+    const failure = (count: number, size: number): CallToolResult => ({
+      isError: true,
+      content: [
+        { type: "text", text: "Read failed." },
+        ...Array.from({ length: count }, (_, i) => ({
+          type: "resource" as const,
+          resource: { uri: `log://${i}`, text: "e".repeat(size) },
+        })),
+      ],
+    });
+    const messageOf = (result: CallToolResult) =>
+      finish(result, ctx).then(
+        () => "",
+        (err: Error) => err.message,
+      );
+    for (const large of [failure(1, 1 << 20), failure(64, 1 << 14)]) {
+      const message = await messageOf(large);
+      expect(message.startsWith("Read failed.\n[resource log://0\neee")).toBe(true);
+      expect(message).toContain("error output over the inline cap");
+      expect(estimateTokens(message)).toBeLessThanOrEqual(INLINE_CAP_TOKENS);
+    }
+    expect(await messageOf(failure(1, 3))).toBe("Read failed.\n[resource log://0\neee]");
+    expect(store.bytesUsed()).toBe(0);
+  });
+
   it("names a 2 MB binary resource by media type and size, never its bytes", async () => {
     const store = createLargeResultStore({ maxBytesPerOwner: 1 << 20, maxTotalBytes: 1 << 20 });
     const finish = largeResultFinisher(store.open(owner));
@@ -297,6 +337,20 @@ describe("largeResultFinisher with a workspace", () => {
     const text = finished.content.map((b) => (b as { text?: string }).text ?? "").join("\n");
     expect(text).toContain(written[0]!);
     expect(text).not.toContain(READ_RESOURCE_TOOL);
+  });
+
+  it("keeps an api_call's status line inline, out of the file its large body goes to", async () => {
+    const { port, finish } = finisher();
+    const large = JSON.stringify({ rows: "r".repeat(INLINE_CAP_TOKENS * 4) });
+    const finished = await finish(
+      {
+        content: [{ type: "text", text: large }],
+        _meta: { [UPSTREAM_META_KEY]: { status: 200, headers: {} } },
+      },
+      { ...ctx, servesApiCalls: true },
+    );
+    expect(finished.content[0]).toEqual({ type: "text", text: "[api_call status=200]" });
+    expect(port.text([...port.files.keys()][0]!)).toBe(large);
   });
 
   it("copies a binary resource into the workspace instead of naming it unseen", async () => {

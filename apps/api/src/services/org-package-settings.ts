@@ -39,6 +39,7 @@ export interface OrgSettingsPatch {
   ) => ModelGenerationSettings | null | undefined;
   runSize?: RunSize | null;
   blockUserConnections?: boolean;
+  refuseBroaderConnections?: boolean;
   /** Of the stored values, applied to the locked row: the route's merge, held to the input schema. */
   values?: (stored: Record<string, unknown>) => Record<string, unknown>;
 }
@@ -168,13 +169,14 @@ interface SettingOverrides {
   model: SpaceOverride[];
   runSize: SpaceOverride[];
   blockUserConnections: SpaceOverride[];
+  refuseBroaderConnections: SpaceOverride[];
   /** Per input field, only fields some space sets. */
   values: Record<string, ValueOverride[]>;
 }
 
 type OwnRow = Pick<
   typeof spacePackages.$inferSelect,
-  "modelId" | "generationConfig" | "runSize" | "blockUserConnections"
+  "modelId" | "generationConfig" | "runSize" | "blockUserConnections" | "refuseBroaderConnections"
 >;
 
 /**
@@ -193,6 +195,10 @@ const COLUMN_SETTINGS = {
   blockUserConnections: {
     own: (row: OwnRow) => (row.blockUserConnections ? true : undefined),
     inherit: { blockUserConnections: false },
+  },
+  refuseBroaderConnections: {
+    own: (row: OwnRow) => (row.refuseBroaderConnections ? true : undefined),
+    inherit: { refuseBroaderConnections: false },
   },
 } as const;
 
@@ -227,6 +233,7 @@ export async function listSettingOverrides(
     model: [],
     runSize: [],
     blockUserConnections: [],
+    refuseBroaderConnections: [],
     values: {},
   };
   if (visible.length === 0) return overrides;
@@ -237,6 +244,7 @@ export async function listSettingOverrides(
       generationConfig: spacePackages.generationConfig,
       runSize: spacePackages.runSize,
       blockUserConnections: spacePackages.blockUserConnections,
+      refuseBroaderConnections: spacePackages.refuseBroaderConnections,
       inputSettings: spacePackages.inputSettings,
     })
     .from(spacePackages)
