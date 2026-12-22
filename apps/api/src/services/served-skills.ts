@@ -4,7 +4,7 @@
  * The skills of a set of spaces as the platform serves them, for the MCP Skills
  * extension (SEP-2640) of `modules/mcp/skills.ts` and for the package routes
  * `appstrate code sync` reads (`GET /api/packages/skills/served` and
- * `GET /api/packages/skills/served/archive`): one function, so the entries and
+ * `/api/packages/skills/served/archive`): one function, so the entries and
  * the bytes both surfaces serve are the same. Every read goes through
  * `./skill-read.ts`, with the caller's permissions in the skill's space: a
  * skill the chat turn injected is readable at the definition injected, any
@@ -39,7 +39,7 @@ import {
   SKILL_MAX_TOTAL_BYTES,
   type SkillEntry,
 } from "@appstrate/core/skill-uri";
-import { parseSkillUri, type SkillAddress } from "@appstrate/core/skill-address";
+import { parseSkillUri, skillDirectory, type SkillAddress } from "@appstrate/core/skill-address";
 import { mapWithConcurrency } from "@appstrate/core/map-with-concurrency";
 import { PACKAGE_MANIFEST_FILE } from "@appstrate/core/package-files";
 import type { AppEnv } from "../types/index.ts";
@@ -143,6 +143,12 @@ export interface ServedSkills {
    * inside the skill directory; `null` when none is readable there.
    */
   skillFiles: (uri: string) => Promise<Record<string, Uint8Array> | null>;
+  /**
+   * The {@link skillFiles} of several skills, each under its `skillDirectory`; a
+   * skill not readable at its URI has no file. Throws `413
+   * payload_too_large` over `SKILL_MAX_TOTAL_BYTES` in all.
+   */
+  archiveFiles: (uris: readonly string[]) => Promise<Record<string, Uint8Array>>;
 }
 
 /**
@@ -219,6 +225,31 @@ export function buildServedSkills(ctx: ServedSkillsContext): ServedSkills {
   const skillFiles = async (uri: string): Promise<Record<string, Uint8Array> | null> =>
     (await resolveEntry(uri))?.skill.files ?? null;
 
+  const archiveFiles = async (uris: readonly string[]): Promise<Record<string, Uint8Array>> => {
+    const files: Record<string, Uint8Array> = {};
+    let total = 0;
+    // In turn, so that no more than one skill past the limit is ever held.
+    for (const uri of new Set(uris)) {
+      const served = await resolveEntry(uri);
+      if (!served) continue;
+      const directory = skillDirectory({ ...served.address, name: served.skill.name });
+      for (const [path, bytes] of Object.entries(served.skill.files)) {
+        total += bytes.byteLength;
+        files[`${directory}${path}`] = bytes;
+      }
+      if (total > SKILL_MAX_TOTAL_BYTES) {
+        throw new ApiError({
+          status: 413,
+          code: "payload_too_large",
+          title: "Payload Too Large",
+          detail: `The skills named hold more than ${SKILL_MAX_TOTAL_BYTES} bytes together. Name fewer of them per request.`,
+          param: "uris",
+        });
+      }
+    }
+    return files;
+  };
+
   const file = async (uri: string): Promise<Uint8Array | null> => {
     const address = parseSkillUri(uri);
     const served = await resolve(address);
@@ -247,7 +278,7 @@ export function buildServedSkills(ctx: ServedSkillsContext): ServedSkills {
     return entries.filter((entry): entry is SkillEntry => entry !== null);
   };
 
-  return { list, entry, file, skillFiles };
+  return { list, entry, file, skillFiles, archiveFiles };
 }
 
 /**

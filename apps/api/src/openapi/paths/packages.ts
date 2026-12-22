@@ -6,6 +6,7 @@ import {
   REQUEST_ID_ONLY_HEADERS,
 } from "../headers.ts";
 import { ORG_READ_REACH } from "../parameters.ts";
+import { SKILL_ARCHIVE_MAX_SKILLS } from "@appstrate/core/skill-uri";
 
 /** The body of `PUT …/access`: the access now in force and what the offer's activation warns of. */
 const PACKAGE_ACCESS_CONTENT = {
@@ -1248,6 +1249,59 @@ export const packagesPaths = {
         "404": {
           $ref: "#/components/responses/NotFound",
           description: "No skill the caller may read in this space is served at `uri`.",
+        },
+      },
+    },
+    post: {
+      operationId: "getServedSkillsArchive",
+      tags: ["Packages"],
+      summary: "Download every file of several skills as the MCP Skills extension serves them",
+      description:
+        "One ZIP of the files `GET` returns for each skill of `uris`, those of a skill in the " +
+        "directory `<scope>/<package-name>/<name>/` (`<package-name>@draft` for a draft): the path " +
+        "of its `skill://` URI below the space. A skill the caller may not read in this space, or " +
+        `not served at its URI, has no file in the archive. At most ${SKILL_ARCHIVE_MAX_SKILLS} ` +
+        "skills, holding 16 MiB together. Changes nothing. " +
+        SERVED_SKILLS_DESCRIPTION,
+      parameters: [
+        { $ref: "#/components/parameters/XOrgId" },
+        { $ref: "#/components/parameters/XSpaceId" },
+      ],
+      requestBody: {
+        required: true,
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              additionalProperties: false,
+              required: ["uris"],
+              properties: {
+                uris: {
+                  type: "array",
+                  minItems: 1,
+                  maxItems: SKILL_ARCHIVE_MAX_SKILLS,
+                  items: { type: "string", minLength: 1 },
+                  description:
+                    "`skill://` URIs of the `SKILL.md` of the skills (the `uri` of their entries).",
+                },
+              },
+            },
+          },
+        },
+      },
+      responses: {
+        "200": {
+          description: "ZIP archive of the skills' files",
+          content: {
+            "application/zip": { schema: { type: "string", format: "binary" } },
+          },
+        },
+        ...servedSkillErrors,
+        "413": {
+          description: "The skills hold more than 16 MiB together (`payload_too_large`).",
+          content: {
+            "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
+          },
         },
       },
     },

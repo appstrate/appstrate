@@ -4,25 +4,19 @@ import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
 import { GitFork } from "lucide-react";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
-import { Skeleton } from "@appstrate/ui/components/skeleton";
 import type { PackageType } from "@appstrate/core/validation";
 import { usePackagePagePath } from "../../hooks/use-sheet-opens";
 
-/** Whose package this is: system (read-only), a fork's origin, or someone else's draft. An agent never says read-only; its header marks system agents. */
+/** Whose package this is: a fork's origin, or someone else's draft. That a system package is read-only is its sheet's to say, where it is duplicated. */
 export function PackageOwnershipNotice({
   type,
-  isOwned,
   forkedFrom,
   draftReadOnly,
-  pending = false,
 }: {
   type: PackageType;
-  isOwned: boolean;
   forkedFrom: string | null;
   /** Nothing is published and the working copy is not this reader's. */
   draftReadOnly: boolean;
-  /** The package detail (source, origin, draft) is still on its way: the notice's place is held, not left to pop in. */
-  pending?: boolean;
 }) {
   const { t } = useTranslation("agents");
   const packagePage = usePackagePagePath();
@@ -40,8 +34,6 @@ export function PackageOwnershipNotice({
     </span>
   );
 
-  if (pending) return <Skeleton className="mb-4 h-12 w-full rounded-lg" />;
-
   return (
     <>
       {draftReadOnly && (
@@ -49,15 +41,7 @@ export function PackageOwnershipNotice({
           <AlertDescription>{t("detail.draftReadOnly")}</AlertDescription>
         </Alert>
       )}
-      {!isOwned && type !== "agent" && (
-        <Alert variant="info" className="mb-4">
-          <AlertDescription className="flex flex-wrap items-center gap-x-3">
-            <span>{t("ownership.readOnly")}</span>
-            {origin}
-          </AlertDescription>
-        </Alert>
-      )}
-      {isOwned && origin && (
+      {origin && (
         <Alert role="note" icon={GitFork} className="mb-4">
           <AlertDescription>{origin}</AlertDescription>
         </Alert>

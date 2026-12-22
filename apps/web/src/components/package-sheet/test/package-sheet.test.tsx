@@ -40,6 +40,7 @@ const { renderAtAddress } = await import("../../../test/render-at-address.ts");
 const { packageDetailQueryOptions } = await import("../../../hooks/use-packages.ts");
 const { useCurrentSpaceId } = await import("../../../hooks/use-scope.ts");
 const { PackageReadSpace } = await import("../../package-read-space.tsx");
+const { SkillDetailPage } = await import("../../../pages/skill-detail.tsx");
 const { PackageSheetPage } = await import("../../../pages/package-sheet.tsx");
 const { usePackageActions } = await import("../../package-detail/use-package-actions.tsx");
 const { sheetTabsOf } = await import("../sheet-tabs.ts");
@@ -217,6 +218,30 @@ describe("the sheet's trail", () => {
       `/o/acme/packages/${SKILL_ID}`,
     ]);
     expect(trail[trail.length - 1]?.label).toBe("Notes");
+  });
+});
+
+describe("a system package's read-only notice", () => {
+  const readOnly = t("ownership.readOnly");
+  const row = skillRow({ source: "system", home_space_id: null, home_writable: false });
+  const detail = skillDetail({ source: "system", home_space_id: null, home_writable: false });
+
+  it("is the sheet's, whose menu duplicates it, and says nothing of the organization's own", () => {
+    const sheet = `/o/acme/packages/${SKILL_ID}`;
+    expect(renderSheet(sheet, seed(row, detail, "spc_a"))).toContain(readOnly);
+    expect(renderSheet(sheet, seed(skillRow(), skillDetail(), "spc_a"))).not.toContain(readOnly);
+  });
+
+  it("is not on the package's page in a space, where nothing duplicates it", () => {
+    const html = renderAtAddress(
+      <Routes>
+        <Route path="/o/:org/s/:space/skills/:scope/:name" element={<SkillDetailPage />} />
+      </Routes>,
+      { path: `/o/acme/s/spc_a/skills/${SKILL_ID}`, queryClient: seed(row, detail, "spc_a") },
+    );
+    expect(html).not.toContain(readOnly);
+    // CONTROL: the page itself is drawn, not its skeleton.
+    expect(html).toContain('role="tabpanel"');
   });
 });
 

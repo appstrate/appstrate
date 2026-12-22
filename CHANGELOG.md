@@ -81,6 +81,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **BREAKING**: `appstrate run --integrations local` no longer shows `Set-Cookie` or `Set-Cookie2` in an `api_call` result. The CLI keeps an integration's cookies for the whole run and sends them back itself; an agent that read a cookie from the result must stop doing so.
 - The prompt of `appstrate run` (remote runs) says that the user reads the agent's messages in the terminal, and no longer states the manifest's `timeout`, which the CLI does not apply.
 - **BREAKING**: `appstrate install --upgrade-compose` is removed, and so are the "Compose drift" section of `appstrate doctor` and the `composeDrift` field of `appstrate doctor --json`. Run `appstrate install` on the existing directory, or replace the Compose file, to get the current one.
+- `appstrate code sync` downloads changed skills up to 50 at a time, with the new `POST /api/packages/skills/served/archive` (`uris`, 16 MiB together), instead of one request per skill. Past 50 skills, the rate limit of the route (50 requests a minute) left a first sync incomplete and made a switch to another organization fail every time. A `429` is now waited out once. **Upgrade the instance before the CLI**: this CLI refuses to sync from an instance without the route, and leaves the installed skills as they are. `GET /api/packages/skills/served/archive` is unchanged, so an older CLI keeps working.
 
 ### MCP clients
 

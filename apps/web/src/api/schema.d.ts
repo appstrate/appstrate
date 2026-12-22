@@ -4975,7 +4975,11 @@ export interface paths {
          */
         get: operations["getServedSkillArchive"];
         put?: never;
-        post?: never;
+        /**
+         * Download every file of several skills as the MCP Skills extension serves them
+         * @description One ZIP of the files `GET` returns for each skill of `uris`, those of a skill in the directory `<scope>/<package-name>/<name>/` (`<package-name>@draft` for a draft): the path of its `skill://` URI below the space. A skill the caller may not read in this space, or not served at its URI, has no file in the archive. At most 50 skills, holding 16 MiB together. Changes nothing. Serves `appstrate code sync` and reflects the MCP Skills extension (SEP-2640) of the MCP endpoint: same server function, same entries, same bytes, for the space `X-Space-Id` names. Requires `skills:read` in that space. Rate-limited to 50 requests/minute.
+         */
+        post: operations["getServedSkillsArchive"];
         delete?: never;
         options?: never;
         head?: never;
@@ -31710,6 +31714,52 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             /** @description No skill the caller may read in this space is served at `uri`. */
             404: components["responses"]["NotFound"];
+            422: components["responses"]["PackageArchiveUnreadable"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    getServedSkillsArchive: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+                /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
+                "X-Space-Id"?: components["parameters"]["XSpaceId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description `skill://` URIs of the `SKILL.md` of the skills (the `uri` of their entries). */
+                    uris: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description ZIP archive of the skills' files */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": Blob;
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description The skills hold more than 16 MiB together (`payload_too_large`). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
             422: components["responses"]["PackageArchiveUnreadable"];
             429: components["responses"]["RateLimited"];
         };
