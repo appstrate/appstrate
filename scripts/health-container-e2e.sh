@@ -13,21 +13,56 @@
 # initialization must bring /health and Docker health back to healthy with no
 # restart.
 #
-# HEALTH_E2E_EE=1 boots the SAME image and topology with the billing module
+# Usage: health-container-e2e.sh [oss|ee]
+#
+# The `ee` mode boots the SAME image and topology with the billing module
 # enabled and adds the "EE module" phase below (loaded, sweeping). The "EE
 # tables" and "Billing route" phases run in both modes and assert the opposite
-# outcome in each. That mode is the `ee-container-e2e` job in
-# .github/workflows/test.yml.
+# outcome in each. With no argument the image is built once and both modes run
+# at the same time, each under its own Compose project and host port.
 
 set -euo pipefail
 
 readonly E2E_IMAGE="${HEALTH_E2E_IMAGE:-appstrate-health-e2e:local}"
-readonly E2E_PROJECT="${HEALTH_E2E_PROJECT:-appstrate-health-e2e}"
-readonly E2E_PORT="${HEALTH_E2E_PORT:-3317}"
 readonly COMPOSE_FILE="test/setup/docker-compose.health-e2e.yml"
-readonly E2E_EE="${HEALTH_E2E_EE:-0}"
 
 export HEALTH_E2E_IMAGE="$E2E_IMAGE"
+
+if [ "${HEALTH_E2E_SKIP_BUILD:-0}" != "1" ]; then
+  docker build \
+    --build-arg APP_VERSION=health-container-e2e \
+    --build-arg "GIT_SHA=$(git rev-parse HEAD)" \
+    -t "$E2E_IMAGE" \
+    .
+  export HEALTH_E2E_SKIP_BUILD=1
+fi
+
+if [ "$#" -eq 0 ]; then
+  pids=()
+  for mode in oss ee; do
+    (bash "$0" "$mode" 2>&1 | awk -v mode="$mode" '{ print "[" mode "] " $0; fflush() }') &
+    pids+=("$!")
+  done
+  failed=0
+  for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+  exit "$failed"
+fi
+
+case "$1" in
+  oss)
+    readonly E2E_EE=0
+    readonly E2E_PORT=3317
+    ;;
+  ee)
+    readonly E2E_EE=1
+    readonly E2E_PORT=3318
+    ;;
+  *)
+    echo "usage: $0 [oss|ee]" >&2
+    exit 2
+    ;;
+esac
+readonly E2E_PROJECT="appstrate-health-e2e-$1"
 
 # The operator's `.env` of this run, delivered the way docker-compose.yml delivers
 # one: interpolated by Compose and handed whole to the platform container.
@@ -128,14 +163,6 @@ wait_for_docker_health() {
 }
 
 cleanup
-
-if [ "${HEALTH_E2E_SKIP_BUILD:-0}" != "1" ]; then
-  docker build \
-    --build-arg APP_VERSION=health-container-e2e \
-    --build-arg "GIT_SHA=$(git rev-parse HEAD)" \
-    -t "$E2E_IMAGE" \
-    .
-fi
 
 health_config=$(docker image inspect "$E2E_IMAGE" --format '{{json .Config.Healthcheck}}')
 bun -e '
@@ -288,8 +315,8 @@ echo "docker_health=unhealthy"
 # No delay exceeds that 60s ceiling, so whenever the socket appears the next
 # retry is at most one ceiling away; the margin covers the successful
 # initialize() itself (ping + image checks against the real daemon).
-# Docker then needs a single passing probe — one 30s interval plus its 10s
-# timeout — which the 120s default of wait_for_docker_health covers.
+# Docker then needs a single passing probe, one interval (3s here) plus its 10s
+# timeout, which the 120s default of wait_for_docker_health covers.
 echo "==> Sandbox backend recovers"
 readonly RETRY_CEILING_S=60
 readonly RECOVERY_BUDGET_S=$((RETRY_CEILING_S + 30))

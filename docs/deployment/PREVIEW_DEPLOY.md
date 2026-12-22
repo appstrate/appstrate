@@ -7,8 +7,8 @@ stack from the PR and publishes it to GHCR under a `pr-<number>` tag.
 ## 1. Publish the preview images
 
 1. Add the **`preview`** label to the PR.
-2. Wait for the **Preview Images** workflow to finish (~10–30 min cold, faster
-   warm). Every subsequent push to a labeled PR republishes automatically.
+2. Wait for the **Preview Images** workflow to finish (a few minutes). Every
+   subsequent push to a labeled PR republishes automatically.
 3. The workflow posts (and keeps updated) a comment on the PR with the exact
    tag, e.g.:
 

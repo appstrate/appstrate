@@ -166,8 +166,9 @@ jobs:
             APP_VERSION=${{ needs.resolve.outputs.tag }}
             GIT_SHA=${{ steps.commit.outputs.sha }}
           tags: ghcr.io/${{ github.repository_owner }}/${{ matrix.name }}:${{ needs.resolve.outputs.tag }}-${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # No `type=gha` layer cache: with one scope for the 8 images only the
+          # last writer was ever read back, and writing it could take longer than
+          # the build it saved.
 
   # Point `<tag>` at the 8 images this run built. A registry-side retag: no
   # layer is pulled or pushed. The image list is read off the build matrix above
