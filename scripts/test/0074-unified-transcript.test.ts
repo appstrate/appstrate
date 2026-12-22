@@ -43,9 +43,15 @@ import { seedPackage, seedRun, seedRunLog } from "../../apps/api/test/helpers/se
  * module graph needs the DOM lib, which the scripts' program (`scripts/tsconfig.json`) leaves out.
  */
 interface ChatReplay {
-  resolveSummaryCheckpoint(
-    entries: readonly TranscriptEntry[],
-  ): { startIndex: number; text: string; tokensBefore: number } | undefined;
+  resolveSummaryCheckpoint(entries: readonly TranscriptEntry[]):
+    | {
+        startIndex: number;
+        stepIndex: number;
+        text: string;
+        tokensBefore: number;
+        tokensAfter: number;
+      }
+    | undefined;
   buildConversationHistory(
     entries: readonly TranscriptEntry[],
     model: { api: string; provider: string; model: string },
