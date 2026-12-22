@@ -172,7 +172,7 @@ describe("sharedSandboxRefusal", () => {
     );
   });
 
-  it("refuses a draft the owner was launched with: a child resolves a published version", () => {
+  it("refuses a draft the owner was launched with to a child that resolves a published version", () => {
     const owner = sandboxOf([spec("a")], { [MAIL]: { version: null, source: "draft" } });
     expect(sharedSandboxRefusal(owner, runs([spec("a")]))?.message).toContain(
       "runs there at draft, the child run resolves 1.0.0",

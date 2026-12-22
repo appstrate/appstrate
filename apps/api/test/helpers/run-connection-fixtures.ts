@@ -173,8 +173,12 @@ export async function seedDefaultOrgModel(ctx: TestContext): Promise<void> {
 }
 
 /** Poll `check` until it holds; fail loudly rather than hang forever. */
-async function waitUntil(what: string, check: () => Promise<boolean>): Promise<void> {
-  const deadline = Date.now() + 10_000;
+export async function waitUntil(
+  what: string,
+  check: () => boolean | Promise<boolean>,
+  timeoutMs = 10_000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
   for (;;) {
     if (await check()) return;
     if (Date.now() >= deadline) throw new Error(`timed out waiting for ${what}`);

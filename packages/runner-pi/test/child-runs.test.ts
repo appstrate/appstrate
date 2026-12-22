@@ -23,6 +23,7 @@ import {
   stubGatewayModel,
   type StubRequest,
 } from "./helpers.ts";
+import { completionResponse } from "../../../e2e/helpers/completion-stream.ts";
 
 function end(runId: string, status = "success"): ChildRunEnd {
   return {
@@ -444,38 +445,6 @@ describe("childRunNoticeText", () => {
   });
 });
 
-/** One streamed chat completion: a text reply, or a call of `name` with `args`. */
-function completion(reply: { text: string } | { call: string; args: unknown }): Response {
-  const chunk = (delta: unknown, finish: string | null) =>
-    `data: ${JSON.stringify({
-      id: "c1",
-      object: "chat.completion.chunk",
-      created: 0,
-      model: "gateway-model",
-      choices: [{ index: 0, delta, finish_reason: finish }],
-    })}\n\n`;
-  const body =
-    "text" in reply
-      ? chunk({ role: "assistant", content: reply.text }, null) + chunk({}, "stop")
-      : chunk(
-          {
-            role: "assistant",
-            tool_calls: [
-              {
-                index: 0,
-                id: `call_${reply.call}`,
-                type: "function",
-                function: { name: reply.call, arguments: JSON.stringify(reply.args) },
-              },
-            ],
-          },
-          null,
-        ) + chunk({}, "tool_calls");
-  return new Response(body + "data: [DONE]\n\n", {
-    headers: { "Content-Type": "text/event-stream" },
-  });
-}
-
 /** The text of the last user message a request sent. */
 function lastUserText(request: StubRequest): string {
   const body = JSON.parse(request.body) as { messages: Array<{ role: string; content: unknown }> };
@@ -505,10 +474,10 @@ describe("PiRunner — a loop with child runs", () => {
       respond: (request) => {
         if (++calls === 1) {
           port.whenWaiting(() => port.finish(end("run_a")));
-          return completion({ text: "Waiting for my child run." });
+          return completionResponse("Waiting for my child run.");
         }
         expect(lastUserText(request)).toContain('"id":"run_a"');
-        return completion({ text: "Final answer." });
+        return completionResponse("Final answer.");
       },
     });
     expect(requests).toHaveLength(2);
@@ -531,13 +500,13 @@ describe("PiRunner — a loop with child runs", () => {
       respond: (request) => {
         switch (++calls) {
           case 1:
-            return completion({ call: "output", args: { data: { early: true } } });
+            return completionResponse({ name: "output", arguments: { data: { early: true } } });
           case 2:
             expect(request.body).toContain("Call `output` once none is left");
             port.whenWaiting(() => port.finish(end("run_a")));
-            return completion({ text: "I will wait." });
+            return completionResponse("I will wait.");
           case 3:
-            return completion({ call: "output", args: { data: { done: true } } });
+            return completionResponse({ name: "output", arguments: { data: { done: true } } });
           default:
             return new Response("stop", { status: 400 });
         }
@@ -559,7 +528,7 @@ describe("PiRunner — a loop with child runs", () => {
       model: stubGatewayModel("openai-completions"),
       runner: { modelRetry: false, childRuns: port },
       context: { timeoutSeconds: BUDGET_SECONDS },
-      respond: () => completion({ text: "Waiting for my child run." }),
+      respond: () => completionResponse("Waiting for my child run."),
     });
     expect(sink.finalized?.status).toBe("timeout");
   });
@@ -575,7 +544,7 @@ describe("PiRunner — a loop with child runs", () => {
       model: stubGatewayModel("openai-completions"),
       runner: { modelRetry: false, childRuns: port },
       context: { timeoutSeconds: BUDGET_SECONDS },
-      respond: () => completion({ text: "Waiting for my child run." }),
+      respond: () => completionResponse("Waiting for my child run."),
     });
     expect(sink.finalized?.status).toBe("timeout");
   });
@@ -591,10 +560,11 @@ describe("PiRunner — a loop with child runs", () => {
       runner: { modelRetry: false, childRuns: port, outputSchema: { type: "object" } },
       respond: () => {
         calls += 1;
-        if (calls % 2 === 1) return completion({ call: "output", args: { data: { n: calls } } });
+        if (calls % 2 === 1)
+          return completionResponse({ name: "output", arguments: { data: { n: calls } } });
         const id = ids[finished++];
         if (id) port.whenWaiting(() => port.finish(end(id)));
-        return completion({ text: "I wait." });
+        return completionResponse("I wait.");
       },
     });
     expect(finished).toBe(ids.length);
@@ -608,7 +578,7 @@ describe("PiRunner — a loop with child runs", () => {
     const { requests, sink } = await runAgainstStub({
       model: stubGatewayModel("openai-completions"),
       runner: { modelRetry: false, childRuns: port, outputSchema: { type: "object" } },
-      respond: () => completion({ call: "output", args: { data: {} } }),
+      respond: () => completionResponse({ name: "output", arguments: { data: {} } }),
     });
     expect(requests).toHaveLength(MAX_OUTPUT_REJECTIONS);
     expect(sink.finalized?.status).toBe("failed");
@@ -627,10 +597,10 @@ describe("PiRunner — a loop with child runs", () => {
         calls += 1;
         if (calls === 1) {
           port.whenWaiting(() => port.finish(end("run_a")));
-          return completion({ text: "Waiting." });
+          return completionResponse("Waiting.");
         }
         if (calls === 2) timers.fire(BUDGET_SECONDS * 750);
-        return completion({ text: "Final." });
+        return completionResponse("Final.");
       },
     });
     expect(sink.finalized?.status).toBe("success");
@@ -656,10 +626,10 @@ describe("PiRunner — a loop with child runs", () => {
             timers.fire(BUDGET_SECONDS * 750);
             port.finish(end("run_a"));
           });
-          return completion({ text: "Waiting." });
+          return completionResponse("Waiting.");
         }
         woken = lastUserText(request);
-        return completion({ text: "Final." });
+        return completionResponse("Final.");
       },
     }).finally(() => clock?.mockRestore());
     expect(sink.finalized?.status).toBe("success");

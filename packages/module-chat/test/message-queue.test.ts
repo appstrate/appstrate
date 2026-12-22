@@ -93,13 +93,11 @@ describe("createMessageQueue", () => {
 
   it("takes the texts up to the next message that leaves alone, put back first", () => {
     const q = createMessageQueue();
-    const withFile = {
-      ...queuedAgain({
-        content: [text("lis")],
-        attachments: [FILE],
-        metadata: { custom: {} },
-      }),
-    };
+    const withFile = queuedAgain({
+      content: [text("lis")],
+      attachments: [FILE],
+      metadata: { custom: {} },
+    });
     for (const item of ["b", "c"]) q.add(item);
     q.putBack({ text: AGENT });
     q.putBack({ text: "a" });

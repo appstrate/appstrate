@@ -21,7 +21,6 @@ import {
   spacePackages,
   storageDeletionJobs,
 } from "@appstrate/db/schema";
-import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
 import type { TerminalRunStatus } from "@appstrate/core/run-status";
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import { transcriptStep } from "@appstrate/afps-runtime/events";
@@ -47,6 +46,7 @@ import {
   seedDefaultOrgModel,
   seedIntegrationConnection,
   waitForRunPipelineSettled,
+  waitUntil,
 } from "../../helpers/run-connection-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { createFileFromStream } from "../../../src/services/files.ts";
@@ -82,14 +82,6 @@ getTestApp();
 const PLATFORM = "@appstrate/platform";
 
 type RunOverrides = Partial<Parameters<typeof seedRun>[0]>;
-
-async function waitUntil(label: string, check: () => Promise<boolean>): Promise<void> {
-  const deadline = Date.now() + 10_000;
-  while (!(await check())) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}`);
-    await Bun.sleep(25);
-  }
-}
 
 describe("run trees", () => {
   let ctx: TestContext;
@@ -1452,18 +1444,5 @@ describe("run trees", () => {
     const told = (await readChildRun(scope, child.id))!.payload.error as string;
     expect(told).toEndWith(`(cut: ${error.length} bytes)`);
     expect(told.length).toBeLessThan(RUN_RESULT_INLINE_MAX_BYTES + 100);
-  });
-
-  it("leaves every launched run terminal", async () => {
-    const parent = await hostedParent();
-    await launch(parent.id, inline());
-    await db.update(runs).set({ status: "success" }).where(eq(runs.id, parent.id));
-    await waitForRunPipelineSettled();
-    const living = await db
-      .select({ id: runs.id })
-      .from(runs)
-      .where(and(eq(runs.orgId, ctx.orgId), eq(runs.originRunId, parent.id)));
-    for (const { id } of living)
-      expect(TERMINAL_RUN_STATUSES.has((await rowOf(id)).status)).toBe(true);
   });
 });

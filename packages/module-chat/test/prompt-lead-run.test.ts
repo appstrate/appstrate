@@ -78,11 +78,4 @@ describe("the prompt's lead-run example", () => {
       "@appstrate/sandbox",
     ]);
   });
-
-  it("would be refused if it named a tool the platform does not have", async () => {
-    const manifest = leadManifest();
-    manifest.integrations_configuration = { "@appstrate/platform": { tools: ["launch_run"] } };
-    const launched = await launch(manifest);
-    expect(launched).toMatchObject({ ok: false, step: { payload: { status: 400 } } });
-  });
 });

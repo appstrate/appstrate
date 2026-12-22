@@ -9,7 +9,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { and, asc, eq } from "drizzle-orm";
 import { connectionCalls, files, runs, spacePackages } from "@appstrate/db/schema";
-import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
 import { fileUri } from "@appstrate/core/file-uri";
 import type { Tool } from "@appstrate/mcp-transport";
 import {
@@ -42,16 +41,18 @@ import {
   seedConnectionTestIntegration,
   seedIntegrationConnection,
   waitForRunPipelineSettled,
+  waitUntil,
 } from "../../helpers/run-connection-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import {
-  seedAgent,
-  seedOrgModel,
-  seedOrgModelProviderKey,
-  seedPackage,
-  seedPublishedVersion,
-  seedRun,
-} from "../../helpers/seed.ts";
+  hang,
+  launchInlineRun,
+  runEnded,
+  scriptModel,
+  seedScriptedModel,
+} from "../../helpers/scripted-model.ts";
+import { seedAgent, seedPackage, seedPublishedVersion, seedRun } from "../../helpers/seed.ts";
+import type { CompletionAnswer } from "../../../../../e2e/helpers/completion-stream.ts";
 import sandboxManifest from "../../../../../scripts/system-packages/integration-sandbox-1.0.2/manifest.json";
 
 const app = getTestApp();
@@ -67,52 +68,12 @@ const SANDBOX_DEFINITIONS = Object.fromEntries(
   ]),
 );
 
-/** A turn of a run's model: an answer, or calls of the tools whose names end so. */
-type Reply =
-  | { text: string }
-  | { calls: Array<{ tool: string; args: Record<string, unknown> }> }
-  | { hang: true }
-  | { refused: true };
+/** A turn of a run's model. */
+type Reply = CompletionAnswer | Response | { hang: true };
 /** A run's script: its turns in order, each given the request's body; then it answers "Done.". */
 type Script = Array<Reply | ((body: string) => Reply | Promise<Reply>)>;
 
-const call = (tool: string, args: Record<string, unknown>): Reply => ({ calls: [{ tool, args }] });
-
-function completion(
-  reply: Exclude<Reply, { hang: true } | { refused: true }>,
-  declared: string[],
-): Response {
-  const chunk = (delta: unknown, finish: string | null) =>
-    `data: ${JSON.stringify({
-      id: "chatcmpl-1",
-      object: "chat.completion.chunk",
-      created: 0,
-      model: "m",
-      choices: [{ index: 0, delta, finish_reason: finish }],
-      ...(finish ? { usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } } : {}),
-    })}\n\n`;
-  const body =
-    "text" in reply
-      ? chunk({ role: "assistant", content: reply.text }, null) + chunk({}, "stop")
-      : chunk(
-          {
-            role: "assistant",
-            tool_calls: reply.calls.map(({ tool, args }, index) => ({
-              index,
-              id: `call_${crypto.randomUUID().slice(0, 8)}`,
-              type: "function",
-              function: {
-                name: declared.find((name) => name.endsWith(tool)) ?? tool,
-                arguments: JSON.stringify(args),
-              },
-            })),
-          },
-          null,
-        ) + chunk({}, "tool_calls");
-  return new Response(`${body}data: [DONE]\n\n`, {
-    headers: { "content-type": "text/event-stream" },
-  });
-}
+const call = (name: string, args: Record<string, unknown>) => ({ name, arguments: args });
 
 describe("a run tree and its sandboxes", () => {
   let ctx: TestContext;
@@ -153,20 +114,8 @@ describe("a run tree and its sandboxes", () => {
     await truncateAll();
     restoreSystemPackages = await installRuntimeBoundSystemPackages();
     ctx = await createTestContext({ orgSlug: "treesandbox" });
-    const key = await seedOrgModelProviderKey({
-      orgId: ctx.orgId,
-      apiShape: "openai-completions",
-      baseUrl: "https://api.anthropic.test",
-      providerId: "openai-compatible",
-    });
-    const model = await seedOrgModel({
-      orgId: ctx.orgId,
-      configId: key.configId!,
-      label: "Scripted",
-      modelId: "m",
-      enabled: true,
-    });
-    await setDefaultModel(ctx.orgId, model.id);
+    await setDefaultModel(ctx.orgId, await seedScriptedModel(ctx.orgId));
+    appTransport = inProcessRunTransport();
     startSandboxes();
   });
 
@@ -180,32 +129,13 @@ describe("a run tree and its sandboxes", () => {
   /** Scripts each run by its prompt, an ancestor before its descendants: its transcript names theirs. */
   function serve(scripts: Record<string, Script>) {
     asked = new Map(Object.keys(scripts).map((prompt) => [prompt, []]));
-    const { provider } = inProcessRunTransport();
-    appTransport = setInProcessRunTransport({
-      provider,
-      platform: async (request) => {
-        const body = await request.text();
-        const { tools = [] } = JSON.parse(body) as { tools?: { function: { name: string } }[] };
-        const prompt = Object.keys(scripts).find((candidate) => body.includes(candidate));
-        if (!prompt) throw new Error(`no script answers ${body}`);
-        asked.get(prompt)!.push(body);
-        const next = scripts[prompt]!.shift() ?? { text: "Done." };
-        const reply = typeof next === "function" ? await next(body) : next;
-        if ("hang" in reply) {
-          return new Promise<Response>((_, reject) =>
-            request.signal.addEventListener("abort", () => reject(request.signal.reason), {
-              once: true,
-            }),
-          );
-        }
-        if ("refused" in reply) {
-          return Response.json({ error: { message: "Bad request" } }, { status: 400 });
-        }
-        return completion(
-          reply,
-          tools.map((tool) => tool.function.name),
-        );
-      },
+    scriptModel(async (body, signal) => {
+      const prompt = Object.keys(scripts).find((candidate) => body.includes(candidate));
+      if (!prompt) throw new Error(`no script answers ${body}`);
+      asked.get(prompt)!.push(body);
+      const next = scripts[prompt]!.shift() ?? "Done.";
+      const reply = typeof next === "function" ? await next(body) : next;
+      return typeof reply === "object" && "hang" in reply ? hang(signal) : reply;
     });
   }
 
@@ -228,45 +158,18 @@ describe("a run tree and its sandboxes", () => {
     ),
   });
 
-  const startChild = (prompt: string, extra: Record<string, unknown> = {}): Reply =>
+  const startChild = (prompt: string, extra: Record<string, unknown> = {}) =>
     call("start_run", { kind: "inline", manifest: manifest("Child"), prompt, ...extra });
 
-  async function launchRoot(prompt: string, declared: Record<string, unknown> = manifest("Root")) {
-    const response = await app.request("/api/runs/inline", {
-      method: "POST",
-      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-      body: JSON.stringify({
-        manifest: {
-          name: "@inline/root",
-          version: "0.0.0",
-          type: "agent",
-          schema_version: "0.2",
-          ...declared,
-        },
-        prompt,
-      }),
-    });
-    const launched = (await response.json()) as { id: string };
-    expect({ status: response.status, launched }).toMatchObject({ status: 201 });
-    return launched.id;
-  }
-
-  async function until<T>(what: string, read: () => Promise<T | undefined> | T | undefined) {
-    const deadline = Date.now() + 15_000;
-    for (;;) {
-      const value = await read();
-      if (value !== undefined) return value;
-      if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-      await Bun.sleep(20);
-    }
-  }
+  const launchRoot = (
+    prompt: string,
+    declared: Record<string, unknown> = manifest("Root"),
+    extra?: Record<string, unknown>,
+  ) => launchInlineRun(ctx, prompt, declared, extra);
 
   /** The terminal row of a run, once its loop released what it held: its sandbox stops after it. */
   const ended = async (runId: string) => {
-    const row = await until(`the end of ${runId}`, async () => {
-      const [found] = await db.select().from(runs).where(eq(runs.id, runId));
-      return found && TERMINAL_RUN_STATUSES.has(found.status) ? found : undefined;
-    });
+    const row = await runEnded(runId);
     await hostedRunReleased(runId);
     return row;
   };
@@ -303,7 +206,7 @@ describe("a run tree and its sandboxes", () => {
       "Child task.": [
         call("read", { path: "brief.md" }),
         call("write", { path: "answer.md", content: "42 invoices" }),
-        { text: "The answer is in answer.md." },
+        "The answer is in answer.md.",
       ],
     });
     const rootId = await launchRoot("Root task.");
@@ -384,12 +287,12 @@ describe("a run tree and its sandboxes", () => {
     expect(machineOf("Grandchild task.")).toBe(machineOf("Root task."));
   });
 
-  /** An active published agent of the space, its prompt `prompt`, selecting `tools`. */
+  /** An active published agent of the space selecting `tools`; `extra` completes its manifest. */
   async function seedNamedAgent(
     id: string,
     prompt: string,
     tools: Record<string, string[]>,
-    input?: Record<string, unknown>,
+    extra: Record<string, unknown> = {},
   ) {
     const draftManifest = {
       name: id,
@@ -397,7 +300,7 @@ describe("a run tree and its sandboxes", () => {
       type: "agent",
       schema_version: "0.2",
       ...manifest("Named", tools),
-      ...(input ? { input } : {}),
+      ...extra,
     };
     await seedAgent({
       id,
@@ -432,7 +335,6 @@ describe("a run tree and its sandboxes", () => {
       expect(refusal).toContain(SANDBOX);
       expect(refusal).toContain("separate");
 
-      setInProcessRunTransport(appTransport);
       serve({
         "Root task.": [call("start_run", { ...named, workspace: "separate" })],
         "Child task.": [],
@@ -466,25 +368,8 @@ describe("a run tree and its sandboxes", () => {
       // The root runs it on `mine`: the same agent shares it on `mine`, not on `other`.
       const withNotes = manifest("Root", { [NOTES]: ["search"], [PLATFORM]: ["start_run"] });
       const launchBound = async (connection: string) => {
-        setInProcessRunTransport(appTransport);
         serve({ "Root task.": [named(connection)], "Child task.": [] });
-        const response = await app.request("/api/runs/inline", {
-          method: "POST",
-          headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-          body: JSON.stringify({
-            manifest: {
-              name: "@inline/root",
-              version: "0.0.0",
-              type: "agent",
-              schema_version: "0.2",
-              ...withNotes,
-            },
-            prompt: "Root task.",
-            connection_overrides: { [NOTES]: [mine] },
-          }),
-        });
-        expect(response.status).toBe(201);
-        return ((await response.json()) as { id: string }).id;
+        return launchRoot("Root task.", withNotes, { connection_overrides: { [NOTES]: [mine] } });
       };
       const elsewhere = await refused(await launchBound(other));
       expect(elsewhere).toContain("run_tree_sandbox_mismatch");
@@ -538,7 +423,7 @@ describe("a run tree and its sandboxes", () => {
           answers.push((await journal(token)).status);
           // Its parent's id under its own signature proves nothing.
           answers.push((await journal(token.replace(childId, child!.originRunId!))).status);
-          return { text: "Done." };
+          return "Done.";
         },
       ],
     });
@@ -576,46 +461,29 @@ describe("a run tree and its sandboxes", () => {
         await seedFile("data.txt", "second"),
       ];
       const reader = `@${ctx.org.slug}/reader`;
+      const properties = {
+        document: { type: "string", format: "uri", contentMediaType: "text/plain" },
+      };
       await seedNamedAgent(
         reader,
         "Named task.",
         { [SANDBOX]: ["read"] },
-        {
-          schema: {
-            type: "object",
-            properties: {
-              document: { type: "string", format: "uri", contentMediaType: "text/plain" },
-            },
-          },
-        },
+        { input: { schema: { type: "object", properties } } },
       );
       // Each reads its file at the path its prompt gives.
       const readPlaced = (body: string) =>
         call("read", { path: /\.runs\/run_[\w-]+\/files\/data\.txt/.exec(body)![0] });
       serve({
         "Root task.": [
-          {
-            calls: [
-              {
-                tool: "start_run",
-                args: {
-                  kind: "inline",
-                  manifest: manifest("Child"),
-                  prompt: "Inline task.",
-                  context_files: [fileUri(first)],
-                },
-              },
-              {
-                tool: "start_run",
-                args: {
-                  kind: "agent",
-                  scope: `@${ctx.org.slug}`,
-                  name: "reader",
-                  input: { document: fileUri(second) },
-                },
-              },
-            ],
-          },
+          [
+            startChild("Inline task.", { context_files: [fileUri(first)] }),
+            call("start_run", {
+              kind: "agent",
+              scope: `@${ctx.org.slug}`,
+              name: "reader",
+              input: { document: fileUri(second) },
+            }),
+          ],
         ],
         "Inline task.": [readPlaced],
         "Named task.": [readPlaced],
@@ -705,12 +573,10 @@ describe("a run tree and its sandboxes", () => {
       serve({
         "Root task.": [startChild("Child task.")],
         "Child task.": [
-          {
-            calls: [
-              { tool: "write", args: { path: "outputs/published.md", content: "# Published" } },
-              { tool: "write", args: { path: "outputs/left.md", content: "# Left" } },
-            ],
-          },
+          [
+            call("write", { path: "outputs/published.md", content: "# Published" }),
+            call("write", { path: "outputs/left.md", content: "# Left" }),
+          ],
           call("publish_file", { path: "outputs/published.md" }),
         ],
       });
@@ -724,13 +590,18 @@ describe("a run tree and its sandboxes", () => {
   });
 
   describe("the end of the owner", () => {
+    const untilAsked = (prompt: string, turn = 1) =>
+      waitUntil(`turn ${turn} of ${prompt}`, () => asked.get(prompt)!.length >= turn);
+
     /**
      * A run sharing `rootId`'s sandbox without a row in its tree, as a launch racing the root's end
      * leaves one: its loop lasts until it is aborted, then as long as `lastly`.
      */
     async function racingSharer(rootId: string, lastly: () => Promise<void>) {
+      const packageId = `@${ctx.org.slug}/racing`;
+      await seedAgent({ id: packageId, orgId: ctx.orgId, createdBy: ctx.user.id });
       const { id } = await seedRun({
-        packageId: `@${ctx.org.slug}/racing`,
+        packageId,
         orgId: ctx.orgId,
         spaceId: ctx.defaultSpaceId,
         userId: ctx.user.id,
@@ -750,11 +621,6 @@ describe("a run tree and its sandboxes", () => {
     }
 
     it("succeeding: sweeps `outputs/` once a sharer launched meanwhile has ended", async () => {
-      await seedAgent({
-        id: `@${ctx.org.slug}/racing`,
-        orgId: ctx.orgId,
-        createdBy: ctx.user.id,
-      });
       let sharer: string | undefined;
       const rootId = Promise.withResolvers<string>();
       serve({
@@ -765,7 +631,7 @@ describe("a run tree and its sandboxes", () => {
               await Bun.sleep(200);
               sandbox.workspace.set("outputs/late.md", new TextEncoder().encode("# Late"));
             });
-            return { text: "Done." };
+            return "Done.";
           },
         ],
       });
@@ -776,11 +642,6 @@ describe("a run tree and its sandboxes", () => {
     });
 
     it("cancelled: the sandbox stops once the last sharer, however slow, has ended", async () => {
-      await seedAgent({
-        id: `@${ctx.org.slug}/racing`,
-        orgId: ctx.orgId,
-        createdBy: ctx.user.id,
-      });
       const order: string[] = [];
       sandbox.close();
       startSandboxes({ onStop: async (id) => void order.push(`stopped ${id}`) });
@@ -788,7 +649,7 @@ describe("a run tree and its sandboxes", () => {
         "Root task.": [call("read", { path: "brief.md" }), { hang: true }],
       });
       const rootId = await launchRoot("Root task.");
-      await until("the root's second turn", () => asked.get("Root task.")![1]);
+      await untilAsked("Root task.", 2);
       const sharer = await racingSharer(rootId, async () => {
         await Bun.sleep(500);
         order.push("sharer ended");
@@ -823,9 +684,6 @@ describe("a run tree and its sandboxes", () => {
       "Child task.": [startChild("Grandchild task.", { wait: false }), { hang: true }],
       "Grandchild task.": [call("read", { path: "brief.md" }), { hang: true }],
     });
-
-    const untilAsked = (prompt: string, turn = 1) =>
-      until(`turn ${turn} of ${prompt}`, () => asked.get(prompt)![turn - 1]);
 
     /** The sandbox started, and serves them: an owner cut before that stops it at once. */
     const untilSharing = () => untilAsked("Grandchild task.", 2);
@@ -868,7 +726,7 @@ describe("a run tree and its sandboxes", () => {
           startChild("Child task.", { wait: false }),
           async () => {
             await untilSharing();
-            return { refused: true };
+            return Response.json({ error: { message: "Bad request" } }, { status: 400 });
           },
         ],
       });
@@ -932,7 +790,7 @@ describe("a run tree and its sandboxes", () => {
       });
       const { rootId, child } = await runTree(bare(), root, [
         call("search", { q: "invoices" }),
-        { text: "Three invoices." },
+        "Three invoices.",
       ]);
       expect(child.status).toBe("success");
       expect(callersOf("search")).toEqual([{ sandboxId: rootId, runId: child.id }]);
@@ -984,28 +842,11 @@ describe("a run tree and its sandboxes", () => {
       await activatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, skill);
       await seedConnectionTestIntegration(ctx, NOTES);
       await seedIntegrationConnection(ctx, NOTES);
-      const root = manifest("Named", { [NOTES]: ["search"], [PLATFORM]: ["start_run"] });
-      const draftManifest = {
-        name: agent,
-        version: "1.0.0",
-        type: "agent",
-        schema_version: "0.2",
-        ...root,
-        dependencies: { ...root.dependencies, skills: { [skill]: "^1.0.0" } },
-      };
-      await seedAgent({
-        id: agent,
-        orgId: ctx.orgId,
-        homeSpaceId: ctx.defaultSpaceId,
-        createdBy: ctx.user.id,
-        draftManifest,
-        draftContent: "Root task.",
+      const tools = { [NOTES]: ["search"], [PLATFORM]: ["start_run"] };
+      const { dependencies } = manifest("Named", tools);
+      await seedNamedAgent(agent, "Root task.", tools, {
+        dependencies: { ...dependencies, skills: { [skill]: "^1.0.0" } },
       });
-      await seedPublishedVersion(agent, "1.0.0", {
-        manifest: draftManifest,
-        content: "Root task.",
-      });
-      await activatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, agent);
 
       for (const [overrides, wording, source] of [
         [{}, "Published copy.", "version"],
@@ -1026,7 +867,6 @@ describe("a run tree and its sandboxes", () => {
         expect(asked.get("Child task.")![0]).toContain(wording);
         expect(child!.resolvedIntegrationVersions![NOTES]!.source).toBe(source);
         await waitForRunPipelineSettled();
-        setInProcessRunTransport(appTransport);
       }
     });
 

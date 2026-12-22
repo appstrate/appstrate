@@ -449,10 +449,15 @@ describe("run gate — sealed by the platform stop", () => {
 });
 
 describe("run gate — a run waiting on the runs it launched", () => {
-  it("gives its slot to the queue while it waits, and takes one back ahead of the queue", async () => {
+  /** A gate of one slot, held by the seat of a parent whose own signal is `runSignal`. */
+  async function seated(runSignal = signal()) {
     const { gate } = gateWith(1);
-    const parentSignal = signal();
-    const seat = createRunSeat(gate, await gate.acquire("run_parent", parentSignal), parentSignal);
+    const slot = await gate.acquire("run_parent", runSignal);
+    return { gate, seat: createRunSeat(gate, slot, runSignal) };
+  }
+
+  it("gives its slot to the queue while it waits, and takes one back ahead of the queue", async () => {
+    const { gate, seat } = await seated();
     const child = gate.acquire("run_child", signal());
     let queuedGranted = false;
     void gate.acquire("run_queued", queuedUntilTestEnds()).then(
@@ -483,9 +488,7 @@ describe("run gate — a run waiting on the runs it launched", () => {
   });
 
   it("gives the slot back once for concurrent waits, and takes it back when the last ends", async () => {
-    const { gate } = gateWith(1);
-    const parentSignal = signal();
-    const seat = createRunSeat(gate, await gate.acquire("run_parent", parentSignal), parentSignal);
+    const { gate, seat } = await seated();
     let endFirst!: () => void;
     let endSecond!: () => void;
     const first = seat.whileWaiting(
@@ -510,9 +513,7 @@ describe("run gate — a run waiting on the runs it launched", () => {
   });
 
   it("a wait starting while the slot is being taken back keeps it given back", async () => {
-    const { gate } = gateWith(1);
-    const parentSignal = signal();
-    const seat = createRunSeat(gate, await gate.acquire("run_parent", parentSignal), parentSignal);
+    const { gate, seat } = await seated();
     const otherGrant = gate.acquire("run_other", signal());
     // The first wait gives the slot to `other`, then queues its take-back behind it.
     const first = seat.whileWaiting(async () => {
@@ -538,13 +539,8 @@ describe("run gate — a run waiting on the runs it launched", () => {
   });
 
   it("takes no slot back once the run stops, and none once released", async () => {
-    const { gate } = gateWith(1);
     const controller = new AbortController();
-    const seat = createRunSeat(
-      gate,
-      await gate.acquire("run_parent", controller.signal),
-      controller.signal,
-    );
+    const { gate, seat } = await seated(controller.signal);
     const otherGrant = gate.acquire("run_other", signal());
     const waiting = seat.whileWaiting(async () => {
       await otherGrant;
@@ -563,9 +559,7 @@ describe("run gate — a run waiting on the runs it launched", () => {
   });
 
   it("a wait stopped on its own signal ends at once behind a full gate, and takes no slot", async () => {
-    const { gate } = gateWith(1);
-    const parentSignal = signal();
-    const seat = createRunSeat(gate, await gate.acquire("run_parent", parentSignal), parentSignal);
+    const { gate, seat } = await seated();
     const otherGrant = gate.acquire("run_other", signal());
     const stop = new AbortController();
     // Stopped while the take-back is queued, then while the work itself runs.
@@ -591,9 +585,7 @@ describe("run gate — a run waiting on the runs it launched", () => {
   });
 
   it("a stopped wait leaves the slot given back to the concurrent one still waiting", async () => {
-    const { gate } = gateWith(1);
-    const parentSignal = signal();
-    const seat = createRunSeat(gate, await gate.acquire("run_parent", parentSignal), parentSignal);
+    const { gate, seat } = await seated();
     const stop = new AbortController();
     let endSecond!: () => void;
     const first = seat.whileWaiting(
@@ -615,9 +607,7 @@ describe("run gate — a run waiting on the runs it launched", () => {
   });
 
   it("a gate closed for the drain still serves a waiting parent, ahead of the runs it never starts", async () => {
-    const { gate } = gateWith(1);
-    const parentSignal = signal();
-    const seat = createRunSeat(gate, await gate.acquire("run_parent", parentSignal), parentSignal);
+    const { gate, seat } = await seated();
     const childGrant = gate.acquire("run_child", signal());
     const waiting = seat.whileWaiting(async () => {
       await childGrant;
