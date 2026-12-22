@@ -370,9 +370,9 @@ export async function handleChatStream(
         return fileId ? fileSpaceId(orgId, fileId, { chatSessionId, personalSpaceId }) : undefined;
       },
     };
-    // Detailed without recording: the origin and touched spaces are recorded already, and the
-    // personal space holds the caller's own data, which they cannot lose access to. Every other
-    // space is detailed only when the user asked for them all, and recorded before inference.
+    // Detailing a space records nothing: it lists what the caller can use there, and only an act,
+    // a read or a search result ties a space to the conversation. Beyond the spaces the
+    // conversation depends on, the others are detailed only when the user asked for them all.
     const priority = [conv.spaceId, personalSpaceId, ...conv.touched];
     const engaged = new Set(priority.filter((id) => id !== null));
     // Priority order, which the read is capped on: origin, personal, touched, then the rest.
@@ -383,7 +383,6 @@ export async function handleChatStream(
     return {
       skills: conv.selection,
       detailSpaces,
-      engaged,
       // See `turnUsesDrafts`.
       skillDrafts: turnUsesDrafts(callerPermissions),
       // The caller's own connection over the turn's spaces (see `callerMcpOpener`): the turn's
@@ -463,7 +462,7 @@ export async function handleChatStream(
 
   const [
     models,
-    { permissions, capabilities, spaces, organization, scope, openCaller, engaged, skillDrafts },
+    { permissions, capabilities, spaces, organization, scope, openCaller, skillDrafts },
   ] = await Promise.all([listModels(origin, inferenceHeaders, platformFetch), turn]);
   let chosen;
   try {
@@ -535,7 +534,6 @@ export async function handleChatStream(
     text: contextBlock,
     injected: injectedSkills,
     skillStatus,
-    detailedSpaceIds,
   } = context.render(modelBinding.model.contextWindow);
   const system = `${buildSystemPrompt(capabilities)}
 
@@ -585,19 +583,6 @@ ${contextBlock}`;
         lastRead ? Number(lastRead.id) : undefined,
       )),
     ];
-    // Spaces the context block detailed are recorded with the turn they served.
-    const recordedDetails = detailedSpaceIds.filter((id) => !engaged.has(id));
-    if (recordedDetails.length > 0) {
-      await touchSessionSpaces(
-        {
-          id: chatSessionId,
-          orgId,
-          userId: user.id,
-          originSpaceId: organization.originSpaceId ?? null,
-        },
-        recordedDetails,
-      );
-    }
     if (message) {
       const userEntry = await userEntryOf(message, launch, (uri) =>
         deps.resolveChatAttachment({
