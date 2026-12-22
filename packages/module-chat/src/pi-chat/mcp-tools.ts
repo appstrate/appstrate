@@ -383,8 +383,8 @@ type BuildPlatformMcpToolsOptions = {
   fetch?: typeof fetch;
   surfaceKey?: string;
   /**
-   * The model the turn's INLINE runs launch on (the composer's opt-in): handed to the
-   * launch client, never declared on the tool, so the model cannot set it.
+   * The model the user chose for the turn's INLINE runs (the composer's opt-in): handed to the
+   * launch client, which refuses a tool call that names another.
    */
   inlineRunModel?: InlineRunModel;
   /** `search` finds each skill by its draft, as the turn's catalogue lists it (`turnUsesDrafts`). */

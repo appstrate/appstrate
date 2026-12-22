@@ -25,6 +25,7 @@ import {
 } from "@appstrate/mcp-transport";
 import { recallMemoryOutputSchema, runHistoryOutputSchema } from "@appstrate/core/mcp-result";
 import { listResponse } from "@appstrate/core/list-query";
+import { modelReasoningLevelSchema } from "@appstrate/core/model-generation";
 import {
   isRuntimeBoundIntegration,
   type IntegrationToolCatalogEntry,
@@ -422,9 +423,9 @@ const RUN_TOOLS: RunTool[] = [
     description:
       "Launch a child run of this run and get its result. " +
       '`{"kind": "inline", "manifest": {"display_name": "…"}, "prompt": "…"}` is enough: the child ' +
-      "can do what this run can, except launch runs, with the same tools, skills, connections, model " +
-      'and workspace. `kind: "agent"` launches an agent of this space (`scope` + `name`) with its ' +
-      "own tools. A child knows only what this call gives it and receives nothing more once " +
+      "can do what this run can, except launch runs, with the same tools, skills, connections, model, " +
+      'reasoning level and workspace. `kind: "agent"` launches an agent of this space (`scope` + ' +
+      "`name`) with its own. A child knows only what this call gives it and receives nothing more once " +
       "launched: launch one that needs another's result after that result has come, and give it that " +
       "result or its files.\n\n" +
       "Several calls in one turn run side by side. A call waits for its child to end and returns its " +
@@ -473,6 +474,19 @@ const RUN_TOOLS: RunTool[] = [
         .record(z.string(), z.array(z.string()))
         .optional()
         .describe("Connection ids per integration; an inline child takes only this run's"),
+      modelId: z
+        .string()
+        .optional()
+        .describe(
+          "The id of the model the child runs on, when the task names one or needs another; an " +
+            "unknown one is refused with those you may name",
+        ),
+      reasoning_level: modelReasoningLevelSchema
+        .optional()
+        .describe(
+          "How far the child goes, in thinking and in tool calls. This run's own when omitted, " +
+            'which is right for most; "high" for an audit or a complete review',
+        ),
       workspace: z
         .enum(["shared", "separate"])
         .optional()

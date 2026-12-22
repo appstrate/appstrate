@@ -23,6 +23,7 @@ import {
   conflict,
   forbidden,
   invalidRequest,
+  notFound,
   parseBody,
   type ResolutionFieldError,
 } from "../lib/errors.ts";
@@ -57,6 +58,7 @@ import {
   triggerInlineRun,
 } from "./inline-run.ts";
 import { recordAudit } from "./audit.ts";
+import { listOrgModels, loadModel } from "./org-models.ts";
 import { checkRunTreeRateLimit } from "./org-run-rate-limit.ts";
 import { getInlineRunLimits, getPlatformRunLimits } from "./run-limits.ts";
 import {
@@ -248,6 +250,28 @@ function childInputCaller(
   };
 }
 
+/**
+ * Refuse a model the organization does not have. A run holds no tool that lists models, so the
+ * refusal names those it may launch a child on, to an actor who may read them.
+ */
+async function assertChildModel(
+  modelId: string | undefined,
+  orgId: string,
+  payerUserId: string | null,
+  held: ReadonlySet<string>,
+): Promise<void> {
+  if (!modelId || (await loadModel(orgId, modelId, null))) return;
+  const usable = held.has("models:read")
+    ? (await listOrgModels(orgId, payerUserId)).filter((m) => m.enabled && !m.needs_reconnection)
+    : [];
+  throw notFound(
+    `Model '${modelId}' not found. ` +
+      (usable.length > 0
+        ? `\`modelId\` takes one of: ${usable.map((m) => `${m.id} (${m.label})`).join(", ")}.`
+        : "Omit `modelId`."),
+  );
+}
+
 /** What the pipeline judges the child on. */
 function treeLaunch(
   { caller, parent: { hosted } }: LaunchContext,
@@ -334,6 +358,7 @@ async function launchNamedChild(
   const { orgId } = caller;
   const { spaceId, actor } = parent;
   const held = await runnerPermissions(caller, parent);
+  await assertChildModel(request.modelId, orgId, parent.hosted.payerUserId, held);
 
   const agent = await getPlacedPackage(request.packageId, orgId, spaceId);
   const block = agent ? await agentExecutionBlock({ orgId, spaceId }, agent.id) : "not_placed";
@@ -404,8 +429,9 @@ async function launchNamedChild(
       files: input.uploadedFiles,
       pendingFiles: input.pendingFiles,
       consumedFileIds: input.consumedFiles?.map((file) => file.id),
-      modelIds: settings.modelIds,
+      modelIds: [...(request.modelId ? [request.modelId] : []), ...settings.modelIds],
       generationConfig: settings.generationConfig,
+      generationConfigOverride: request.generation ?? null,
       runSize: settings.runSize,
       overrideVersionLabel,
       spaceId,
@@ -430,6 +456,7 @@ async function launchInlineChild(
   const { orgId } = caller;
   const { spaceId, actor } = parent;
   const held = await runnerPermissions(caller, parent);
+  await assertChildModel(request.modelId, orgId, parent.hosted.payerUserId, held);
 
   const parentScope: RunTreeScope = {
     integrationVersions: parent.resolvedIntegrationVersions ?? {},
@@ -468,8 +495,7 @@ async function launchInlineChild(
     prompt: request.prompt,
     ...(request.input ? { input: request.input } : {}),
     connection_overrides: imposedConnections(completed, parentScope, connectionOverrides),
-    // The parent's model, as a conversation gives its own to the inline runs it launches.
-    ...(parent.modelId ? { modelId: parent.modelId } : {}),
+    modelId: request.modelId ?? parent.modelId,
   };
   const preflight = await runInlinePreflight({
     orgId,
@@ -515,7 +541,7 @@ async function launchInlineChild(
       runId,
       preflight: { ...preflight, manifest },
       dependencyOverrides,
-      parsed: input,
+      parsed: { ...input, generationConfigOverride: request.generation },
       runTree: treeLaunch(launch, request, parentScope),
     });
     return { packageId: launched.packageId, parsed: input };

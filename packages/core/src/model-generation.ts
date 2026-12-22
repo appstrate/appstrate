@@ -221,9 +221,13 @@ export function resolveModelGenerationSettings({
     reasoningLevel !== undefined &&
     parsedCapabilities.reasoning.levels[reasoningLevel] !== "supported"
   ) {
+    const accepted = MODEL_REASONING_LEVELS.filter(
+      (level) => parsedCapabilities.reasoning.levels[level] === "supported",
+    );
     throw new ModelGenerationError(
       "reasoning_level_unsupported",
-      `The selected model does not support reasoning level '${reasoningLevel}'`,
+      `The selected model does not support reasoning level '${reasoningLevel}'` +
+        (accepted.length > 0 ? `: it takes ${accepted.join(", ")}` : ""),
     );
   }
 

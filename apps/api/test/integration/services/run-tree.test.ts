@@ -247,6 +247,13 @@ describe("run trees", () => {
     endUserId: null,
   });
 
+  /** A second model of the organization, which is not its default. */
+  async function secondModel(): Promise<string> {
+    const key = await seedOrgModelProviderKey({ orgId: ctx.orgId, providerId: "anthropic" });
+    const upstream = getModelProvider("anthropic")!.featuredModels[0]!;
+    return createOrgModel(ctx.orgId, "Second model", upstream, ctx.user.id, key.configId!);
+  }
+
   const inline = (manifest: Record<string, unknown> = inlineAgentManifest()) => ({
     kind: "inline" as const,
     manifest,
@@ -363,6 +370,39 @@ describe("run trees", () => {
       const parent = await hostedParent(own);
       const { runId } = await launch(parent.id, inline());
       expect(await rowOf(runId)).toMatchObject(own);
+    });
+
+    it("a child, named or inline, runs on the model and level its launch names", async () => {
+      const modelId = await secondModel();
+      const parent = await hostedParent({ generationConfig: { reasoning_level: "low" } });
+      const generation = { reasoning_level: "high" as const };
+      for (const request of [{ kind: "agent" as const, packageId: agentId }, inline()]) {
+        const { runId } = await launch(parent.id, { ...request, modelId, generation });
+        expect(await rowOf(runId)).toMatchObject({
+          modelId,
+          generationConfig: generation,
+          generationConfigOverride: generation,
+        });
+      }
+    });
+
+    it("refuses a child on an unknown model, naming those its actor may read", async () => {
+      const modelId = await secondModel();
+      const detailFor = async (overrides: RunOverrides) => {
+        const parent = await hostedParent(overrides);
+        const refusal = launch(parent.id, { ...inline(), modelId: "gpt-nope" });
+        const { code, message } = await refusal.then(
+          () => ({ code: "launched", message: "" }),
+          (err: { code: string; message: string }) => err,
+        );
+        expect(code).toBe("not_found");
+        return message;
+      };
+      expect(await detailFor({})).toContain(`${modelId} (Second model)`);
+      const endUser = await seedEndUser({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId });
+      const blind = await detailFor({ userId: null, endUserId: endUser.id });
+      expect(blind).toContain("Omit `modelId`");
+      expect(blind).not.toContain(modelId);
     });
 
     it("limits the launches of a whole tree, whichever of its runs asks, before any other work", async () => {

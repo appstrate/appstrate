@@ -31,8 +31,11 @@ parent's; the actor's permissions in the space are re-read (`actorPermissions`):
 `agents:run`, for an inline child too, since a child holding only what its parent holds grants its
 author nothing. The payer is the one the parent's launch door computed, handed down in memory with
 the hosted scope: `runs.payer_user_id` does not serve, being null on a parent the organization's
-model serves. An inline child also runs on the parent's model, generation settings and run size,
-which `start_run` has no argument for.
+model serves. An inline child runs on the parent's model, generation settings and run size, a named
+one on its agent's. The call's `modelId` and `reasoning_level` go over either, as a request's own
+`modelId` and `generation` do at the REST doors: an inherited setting the child's model refuses is
+dropped, one the call sets is a 400. A run holds no tool that lists models, so the 404 of an unknown
+`modelId` names those the actor may launch on, if it holds `models:read` (`assertChildModel`).
 
 A parent launched with an API key (`runs.api_key_id`) holds what a request with that key would hold
 now (`findLiveApiKey`, `effectivePermissions`): its creator's role in the space under the key's

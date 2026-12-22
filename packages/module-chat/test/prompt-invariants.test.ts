@@ -143,9 +143,12 @@ describe("full persona invariants", () => {
     expect(FULL).not.toContain("outputs/report.md");
   });
 
-  it("keeps the sub-agent effort ceiling (cap, stop criterion, output last)", () => {
-    expect(FULL).toMatch(/at most 3 searches/);
-    expect(FULL).toMatch(/stop criterion/);
+  it("sizes a run to the request: a ceiling for one fact, a high level and no ceiling for an audit", () => {
+    expect(FULL).toMatch(/leave `reasoning_level` out\. For one fact.*at most 3 searches/);
+    expect(FULL).toMatch(
+      /An audit, a complete review.*`reasoning_level: "high"`, on the lead run above all.*Write no ceiling/,
+    );
+    expect(FULL).toMatch(/say in each child's `prompt` what it must cover and when it is done/);
     expect(FULL).toMatch(/mandatory last action/);
   });
 

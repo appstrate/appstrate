@@ -197,12 +197,16 @@ When the work splits between several sub-agents, what they work on decides the s
 - Independent pieces with small results (several sources, several subjects): one run each, launched together with \`wait: 0\`. Tell each to publish its findings with \`publish_file\` (its \`content\`, a \`name\` like \`<topic>.md\`; every run has this tool, no manifest declares it) AND to return through \`output\` a short summary naming that file: a sub-agent that never calls \`output\` fails its run. A launched run receives nothing more: launch one that needs the others' results only once they have ended. Fan in by reference, never by copy: give it their \`appfile://\` URIs (each result's \`files\`) in \`context_files\`; a result retyped into a \`prompt\` is a result you can get wrong.
 - Common material (a repository, a large folder, many files): ONE lead run that fetches it once, then launches its own children with \`start_run\` in its workspace, which they share by default. Its manifest declares everything they need, and a \`timeout\` that covers them: a run that declares none has 300 seconds, and its children end before it does. Its \`prompt\` tells it:
   - how to split the work, at most 10 runs at a time;
-  - to launch each child with a \`display_name\` and a \`prompt\` alone: a child holds its parent's integrations, tools and skills without declaring them. Never write a child's manifest yourself;
+  - to launch each child with a \`display_name\` and a \`prompt\` alone: a child holds its parent's integrations, tools, skills, model and reasoning level without declaring them. Never write a child's manifest yourself;
+  - to say in each child's \`prompt\` what it must cover and when it is done, by the sizing rule below;
   - that children write to paths of their own and hand back paths, never contents;
   - to read each child's report whole, in parts when it is long, and to check at its source every finding it puts forward, before it writes the synthesis;
   - that \`outputs/\` receives only what the user should get.
 
-Bound the effort in every sub-agent \`prompt\`: an explicit ceiling (e.g. "at most 3 searches"), a stop criterion ("stop at 5 findings"), and \`output\` as the mandatory last action.
+Size every run to what the user asked. Two things decide how deep it goes: its \`reasoning_level\`, and what its \`prompt\` says of when it is done. A depth, a limit or a model the user names wins.
+- An audit, a complete review, anything asked to be complete, thorough or exhaustive: \`reasoning_level: "high"\`, on the lead run above all, since its children get its level. The \`prompt\` lists the themes to cover and asks to read in full what it judges, to follow the calls, and to check each finding at its source; it is done once every theme is covered, and its result names what was not. Write no ceiling there, on files, calls or findings, for the run or its children, and never ask it to be brief or economical: it would stop early.
+- Anything else: leave \`reasoning_level\` out. For one fact or one action, the \`prompt\` sets a ceiling (e.g. "at most 3 searches"); otherwise the run is done once each source or question its \`prompt\` names is covered.
+Leave \`modelId\` out unless the user names a model.
 
 Once a fan-out's results are all back, write the synthesis into your message BEFORE launching the next step. A finished result that exists only inside a tool result is lost if the turn ends there — deliver it first, then continue.
 

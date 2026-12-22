@@ -66,6 +66,10 @@ import { parseScopedName } from "@appstrate/core/naming";
 import { z } from "zod";
 import { SKILL_URI_PREFIX } from "@appstrate/core/skill-address";
 import { getMeResultSchema } from "@appstrate/core/me-context";
+import {
+  DEFAULT_MODEL_REASONING_LEVEL,
+  MODEL_REASONING_LEVELS,
+} from "@appstrate/core/model-generation";
 import { MAX_CONNECTIONS_PER_INTEGRATION } from "@appstrate/core/integration";
 import { CONTEXT_FREE_FILENAMES_PHRASE } from "@appstrate/afps-runtime/bundle";
 import {
@@ -2112,6 +2116,31 @@ function buildStartRunTool(ctx: McpToolContext, inline: boolean): AppstrateToolD
             (inline ? "alongside `manifest`/`input`" : "alongside `input`") +
             " — pass the object itself; JSON-encoding it is " +
             "refused before the launch.",
+        },
+        modelId: {
+          type: "string",
+          description:
+            "The model to run on: an `id` of `listModels`. Set it only when the user names a model " +
+            "or the task needs another than the one the run gets without it: a saved agent's own, " +
+            (inline
+              ? "and for kind:inline the organization's default"
+              : "else the organization's default") +
+            ". An unknown id is a 404.",
+        },
+        reasoning_level: {
+          type: "string",
+          enum: [...MODEL_REASONING_LEVELS],
+          description:
+            "How far the model goes: how much it thinks, and how many tool calls it makes. Right " +
+            "for most runs when omitted: a saved agent keeps its own level" +
+            `${inline ? " and an inline run gets" : ", else"} \`${DEFAULT_MODEL_REASONING_LEVEL}\`. ` +
+            (inline
+              ? "Set `high` on an inline run for an audit, a complete review or a long " +
+                "investigation, even when the run only splits the work: the runs it launches get " +
+                "its level. "
+              : "") +
+            "Set any other level, or a saved agent's, only when the user asks for it. A level the " +
+            "model does not take is a 400.",
         },
       },
       required: ["kind"],

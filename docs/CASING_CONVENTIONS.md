@@ -441,12 +441,12 @@ SSE Run payload is camelCase (per Carve-out 4h). REST Run payload mixes snake_ca
 - the org model surface `/api/models*`: `credentialId`; `PUT /api/models/default` takes `modelId`
 - the space package (`space_package` on `/api/spaces/{id}/packages*`, and its `PATCH` body): `modelId` — beside `generation` (the model's generation settings are `generation` on every settings door: the agent `model` route, the space package, the organization's level; only the SQL column keeps the name `generation_config`)
 - `ResolvedRunConfig` (`GET /api/spaces/{id}/packages/{scope}/{name}/run-config`): `modelId`, beside `generation` and `input`
-- the run-launch bodies (`POST /api/agents/{scope}/{name}/run`, `POST /api/runs/inline` and `/inline/validate`): `modelId`; the chat body (`POST /api/orgs/{orgId}/chat`): `modelId`
+- the run-launch bodies (`POST /api/agents/{scope}/{name}/run`, `POST /api/runs/inline` and `/inline/validate`): `modelId`; the chat body (`POST /api/orgs/{orgId}/chat`): `modelId`; the `start_run` tools (the MCP server's and a run's own): `modelId`, beside `reasoning_level`
 - the model-provider family (4e table): `credentialId` on the inline-test, discover and pairing bodies, the pairing status and the redeem response
 
 **Same name, different fact**: on `OrgModel`, its create/`PATCH` bodies and the `POST /api/models/test` body, `modelId` is the UPSTREAM provider model id (`gpt-4o`, …) that an org model binds — not the org model id (`OrgModel.id`) that `PUT /api/models/default`, the run-launch and chat bodies, `space_package` and `/api/agents/{scope}/{name}/model` call `modelId`. Only the spelling is shared.
 
-**Other names are Zone 1**: a schedule's overrides are `model_id_override`, `version_override`. The MCP `start_run` tool takes no model.
+**Other names are Zone 1**: a schedule's overrides are `model_id_override`, `version_override`.
 
 **Why**: one fact, one spelling. The same id travels from the space package to `run-config` to a launch body; two spellings of it are the drift this document exists to prevent. They are not 4b names because they are not DB-convention columns shared across tables. A new field holding one of these ids uses the same name.
 

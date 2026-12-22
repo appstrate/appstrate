@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { ModelGenerationSettings } from "../src/model-generation.ts";
 import { describe, expect, it } from "bun:test";
 import {
   fetchRunFiles,
@@ -872,8 +873,7 @@ describe("launchStartRun launch body", () => {
     });
   });
 
-  // The caller's model, never the tool's: `inlineRunModel` is an option of the
-  // client, so the model driving `start_run` cannot pick what a run costs.
+  // The user's choice, an option of the client: it wins over the tool's arguments.
   it("kind:inline writes the caller's inlineRunModel into the launch body", async () => {
     const { fetchImpl, captured } = captureLaunch();
 
@@ -927,16 +927,75 @@ describe("launchStartRun launch body", () => {
     expect(captured()?.body).toBeUndefined();
   });
 
-  it("refuses a modelId passed as a tool argument", async () => {
-    const { fetchImpl, captured } = captureLaunch();
+  it("sends the call's model and reasoning level, for either kind", async () => {
+    for (const base of [
+      { kind: "inline", manifest: { name: "tmp" }, prompt: "do it" },
+      { kind: "agent", scope: "@acme", name: "triage" },
+    ]) {
+      const { fetchImpl, captured } = captureLaunch();
+      await launchStartRun(
+        { ...base, modelId: "model_x", reasoning_level: "high" },
+        { origin: "https://test.local", headers: {}, fetch: fetchImpl },
+      );
+      expect(captured()?.body).toMatchObject({
+        modelId: "model_x",
+        generation: { reasoning_level: "high" },
+      });
+    }
+  });
 
-    const result = await launchStartRun(
-      { kind: "inline", manifest: { name: "tmp" }, prompt: "do it", modelId: "model_x" },
-      { origin: "https://test.local", headers: {}, fetch: fetchImpl },
+  it("refuses a model or a level the platform cannot read, before the launch", async () => {
+    for (const [argument, value] of [
+      ["modelId", ""],
+      ["modelId", { id: "model_x" }],
+      ["reasoning_level", "extreme"],
+    ] as const) {
+      const { fetchImpl, captured } = captureLaunch();
+      const result = await launchStartRun(
+        { kind: "agent", scope: "@acme", name: "triage", [argument]: value },
+        { origin: "https://test.local", headers: {}, fetch: fetchImpl },
+      );
+      expect(result).toMatchObject({
+        ok: false,
+        step: { payload: { code: "invalid_argument", arguments: [argument] } },
+      });
+      expect(captured()).toBeUndefined();
+    }
+  });
+
+  it("refuses an inline call naming another model or level than the user chose", async () => {
+    const launch = async (args: Record<string, unknown>, generation?: ModelGenerationSettings) => {
+      const { fetchImpl, captured } = captureLaunch();
+      const result = await launchStartRun(
+        { kind: "inline", manifest: { name: "tmp" }, prompt: "do it", ...args },
+        {
+          origin: "https://test.local",
+          headers: {},
+          fetch: fetchImpl,
+          inlineRunModel: { modelId: "model_chat", ...(generation && { generation }) },
+        },
+      );
+      return { result, body: captured()?.body };
+    };
+
+    const refused = await launch(
+      { modelId: "model_x", reasoning_level: "high" },
+      { reasoning_level: "low" },
     );
+    expect(refused.result).toMatchObject({
+      ok: false,
+      step: {
+        payload: { code: "invalid_argument", arguments: ["modelId", "reasoning_level"] },
+      },
+    });
+    expect(refused.body).toBeUndefined();
 
-    expect(result.ok).toBe(false);
-    expect(captured()).toBeUndefined();
+    // The user set no level: the call's stands, beside what they did set.
+    const { body } = await launch({ reasoning_level: "high" }, { temperature: 0.3 });
+    expect(body).toMatchObject({
+      modelId: "model_chat",
+      generation: { reasoning_level: "high", temperature: 0.3 },
+    });
   });
 
   it("kind:inline omits an empty context_files", async () => {
