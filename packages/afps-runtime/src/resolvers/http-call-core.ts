@@ -510,6 +510,8 @@ export type ApiCallResponseBody =
       sha256: string;
       /** When `true`, the credential proxy capped the upstream response. Absent means `false`. */
       truncated?: true;
+      /** The start of an error body ({@link errorExcerpt}). */
+      excerpt?: string;
     };
 
 export interface ApiCallResponse {
@@ -1340,6 +1342,28 @@ export function isTextLikeMimeType(contentType: string | null | undefined): bool
   return /;\s*charset=/i.test(contentType);
 }
 
+/** Longest {@link errorExcerpt}: short enough, with its file's descriptor, to cost a run's context little. */
+const ERROR_EXCERPT_CHARS = 500;
+/** Bytes that hold {@link ERROR_EXCERPT_CHARS} whatever the characters: UTF-8 takes at most 4. */
+const ERROR_EXCERPT_BYTES = ERROR_EXCERPT_CHARS * 4;
+
+/**
+ * The start of a text body answered with a 4xx or 5xx, for the descriptor of the file it was
+ * written to: the model reads why its call was refused without opening the file. `body` is the
+ * response, or at least its first {@link ERROR_EXCERPT_BYTES}.
+ */
+export function errorExcerpt(
+  status: number,
+  contentType: string | null | undefined,
+  body: Uint8Array,
+): string | undefined {
+  if (status < 400 || body.byteLength === 0 || !isTextLikeMimeType(contentType)) return undefined;
+  // `stream`: a character the byte cut splits is left out, not replaced.
+  const text = new TextDecoder().decode(body.subarray(0, ERROR_EXCERPT_BYTES), { stream: true });
+  if (text.length <= ERROR_EXCERPT_CHARS) return text;
+  return `${text.slice(0, ERROR_EXCERPT_CHARS).replace(/[\uD800-\uDBFF]$/, "")}…`;
+}
+
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
   const crypto = await import("node:crypto");
   return crypto.createHash("sha256").update(bytes).digest("hex");
@@ -1368,7 +1392,7 @@ async function writeStreamToFile(
   source: ReadableStream<Uint8Array>,
   absPath: string,
   options: { signal?: AbortSignal; maxBytes?: number } = {},
-): Promise<{ size: number; sha256: string }> {
+): Promise<{ size: number; sha256: string; head: Uint8Array }> {
   const crypto = await import("node:crypto");
   await fsPromises.mkdir(nodePath.dirname(absPath), { recursive: true });
 
@@ -1377,6 +1401,8 @@ async function writeStreamToFile(
   const hasher = crypto.createHash("sha256");
   const handle = await fsPromises.open(absPath, "w");
   let size = 0;
+  /** The first bytes, for {@link errorExcerpt}. */
+  let head = new Uint8Array(0);
   const reader = source.getReader();
 
   // Check abort before we start — fast-path for pre-aborted signals.
@@ -1445,10 +1471,13 @@ async function writeStreamToFile(
           { max: MAX_STREAMED_BODY_SIZE, observed: size },
         );
       }
+      if (head.byteLength < ERROR_EXCERPT_BYTES) {
+        head = Buffer.concat([head, value.subarray(0, ERROR_EXCERPT_BYTES)]);
+      }
       hasher.update(value);
       await handle.write(value);
     }
-    return { size, sha256: hasher.digest("hex") };
+    return { size, sha256: hasher.digest("hex"), head };
   } catch (err) {
     // Cancel the reader so the upstream stream is closed cleanly.
     reader.cancel(err).catch(() => {});
@@ -1601,6 +1630,7 @@ export async function serializeFetchResponse(
   ) {
     const safePath = await resolveSafeOutputPath(ctx.workspace, requestedToFileEarly);
     const written = await writeStreamToFile(res.body, safePath, { signal: ctx.signal });
+    const excerpt = errorExcerpt(res.status, contentTypeEarly, written.head);
     return {
       status: res.status,
       headers,
@@ -1610,6 +1640,7 @@ export async function serializeFetchResponse(
         size: written.size,
         mimeType: mimeTypeEarly,
         sha256: written.sha256,
+        ...(excerpt !== undefined ? { excerpt } : {}),
       },
     };
   }
@@ -1623,6 +1654,7 @@ export async function serializeFetchResponse(
   // X-Truncated is set by the credential proxy when it sliced the upstream
   // response at MAX_RESPONSE_SIZE (or the caller-requested X-Max-Response-Size).
   const truncated = res.headers.get("x-truncated")?.toLowerCase() === "true";
+  const excerpt = errorExcerpt(res.status, contentType, bytes);
 
   const requestedToFile = ctx.responseMode?.toFile;
   const requestedInlineLimit = ctx.responseMode?.maxInlineBytes;
@@ -1651,6 +1683,7 @@ export async function serializeFetchResponse(
         ...(sniffed ? { mimeTypeSniffed: true as const } : {}),
         sha256,
         ...(truncated ? { truncated: true as const } : {}),
+        ...(excerpt !== undefined ? { excerpt } : {}),
       },
     };
   }
@@ -1674,6 +1707,7 @@ export async function serializeFetchResponse(
         ...(sniffed ? { mimeTypeSniffed: true as const } : {}),
         sha256,
         ...(truncated ? { truncated: true as const } : {}),
+        ...(excerpt !== undefined ? { excerpt } : {}),
       },
     };
   }
