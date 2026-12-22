@@ -57,8 +57,7 @@ describe("startSinkHeartbeat", () => {
       fetch: fetchImpl,
     });
 
-    // Wait long enough for at least two ticks.
-    await wait(160);
+    await until(() => calls.length >= 2, 5_000);
     handle.stop();
 
     expect(calls.length).toBeGreaterThanOrEqual(2);
@@ -128,7 +127,7 @@ describe("startSinkHeartbeat", () => {
       onError: (err) => errors.push(err),
     });
 
-    await wait(120);
+    await until(() => errors.length >= 2, 5_000);
     handle.stop();
 
     // Keeps pinging across failures so a transient upstream blip
@@ -150,7 +149,7 @@ describe("startSinkHeartbeat", () => {
       fetch: fetchImpl,
     });
     const start = Date.now();
-    await wait(300);
+    await until(() => calls.length >= 3, 5_000);
     handle.stop();
 
     // Collect rough per-tick deltas.
@@ -265,7 +264,7 @@ describe("startSinkHeartbeat — per-attempt deadline", () => {
       onError: (err) => errors.push(err),
     });
 
-    await wait(200);
+    await until(() => abortedAtCompletion.length >= 3, 5_000);
     handle.stop();
 
     expect(calls.length).toBeGreaterThanOrEqual(3);
