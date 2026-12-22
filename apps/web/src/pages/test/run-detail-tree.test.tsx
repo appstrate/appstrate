@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "bun:test";
 import type { QueryClient } from "@tanstack/react-query";
-import type { EnrichedRun, OriginRun, SubRunsSummary } from "@appstrate/shared-types";
+import type { EnrichedRun, OriginRun } from "@appstrate/shared-types";
 import { Route, Routes } from "react-router";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 
@@ -16,7 +16,7 @@ const { RunDetailPage } = await import("../run-detail.tsx");
 const { useRunInTree } = await import("../../hooks/use-run-in-tree.ts");
 const { runTreeQuery } = await import("../../hooks/use-run-tree.ts");
 const { runKeys } = await import("../../lib/query-keys.ts");
-const { makeRun } = await import("../../test/run-fixture.ts");
+const { makeRun, makeSubRuns } = await import("../../test/run-fixture.ts");
 const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
 
 await i18nReady;
@@ -24,15 +24,6 @@ await i18n.changeLanguage("fr");
 
 const SPACES = [testSpace("spc_a", ["runs:read", "agents:read"])];
 
-const below = (over: Partial<SubRunsSummary> = {}): SubRunsSummary => ({
-  total: 1,
-  active: 0,
-  failed: 0,
-  cost: 0.2,
-  cost_pricing_status: "priced",
-  tool_call_count: null,
-  ...over,
-});
 const named = (id: string): OriginRun => ({
   id,
   runNumber: 4,
@@ -117,13 +108,10 @@ describe("what a run's page asks for", () => {
     }
   });
 
-  it("is the tree for a run with sub-runs, one two levels down, and one its row names no parent of", () => {
-    expect(page(run("root", { sub_runs: below() })).tree).toBe(true);
+  it("is the tree for a run with sub-runs, one two levels down, and one whose parent was deleted", () => {
+    expect(page(run("root", { sub_runs: makeSubRuns() })).tree).toBe(true);
     expect(page(sub("b", "a")).tree).toBe(true);
-    // Launched into another space: this space's route does not name the parent, the tree does.
-    expect(page(sub("a", "root", { origin_run: null })).tree).toBe(true);
-    // The parent was deleted.
-    expect(page(sub("b", "a", { origin_run_id: null, origin_run: null })).tree).toBe(true);
+    expect(page(ORPHAN).tree).toBe(true);
   });
 });
 
@@ -142,7 +130,7 @@ describe("the root of a sub-run whose parent was deleted", () => {
 });
 
 describe("the cost on a run's page", () => {
-  const root = run("root", { sub_runs: below({ cost: 0.2 }) });
+  const root = run("root", { sub_runs: makeSubRuns({ cost: 0.2, cost_pricing_status: "priced" }) });
 
   it("is the run's own alone when nothing is below it", () => {
     const { text } = page(run("solo"));
@@ -226,10 +214,10 @@ describe("useRunInTree", () => {
     expect(leaf.below).toBeNull();
     expect(leaf.run.sub_runs).toBeNull();
 
-    const parent = sub("new", "root", { sub_runs: below({ total: 2 }) });
+    const parent = sub("new", "root", { sub_runs: makeSubRuns({ total: 2 }) });
     const read = inTree(parent, older);
     expect(read.below).toMatchObject({ rows: [], loading: 2 });
-    expect(read.run.sub_runs).toEqual(below({ total: 2 }));
+    expect(read.run.sub_runs).toEqual(makeSubRuns({ total: 2 }));
     // No read going: nothing to wait for either.
     const settled = inTree(parent, older, undefined, { fresh: true });
     expect(settled.below).toBeNull();

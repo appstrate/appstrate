@@ -9,13 +9,12 @@ import type { RunTranscriptPageReader } from "./run-transcript.ts";
 /** What a run's row says of it: its line reads the same whichever transcript it is in. */
 export interface RunFacts {
   status: RunStatus;
-  /** Its agent's name; `null` when its row has none: the call's arguments name it. */
   name: string | null;
-  /** In ms; `null` until it is known. */
+  /** In ms. */
   duration: number | null;
-  /** The tools it called; `null` when they were not counted. */
+  /** `null`: not counted, never zero. */
   toolCalls: number | null;
-  /** The runs below it, at every depth; `null` without any. `failed`: `failed` or `timeout`. */
+  /** The runs below it, at every depth. `failed` counts the timeouts too. */
   subRuns: { total: number; failed: number } | null;
 }
 
@@ -31,7 +30,7 @@ export interface NestedRunHost {
   readPage: RunTranscriptPageReader;
   /** Every response a run's stream got that was not a stream (a refused persona ends its preview here). */
   onStreamRejected?: (res: Response) => unknown;
-  /** What the host knows of the runs drawn, by id: a transcript does not tell its runs' rows. */
+  /** What the host knows of the runs drawn, by id. */
   runs?: ReadonlyMap<string, RunFacts> | undefined;
   /** The run's page; `undefined` when the reader has none to open. */
   runHref?: (run: { runId: string; spaceId: string; packageId?: string }) => string | undefined;

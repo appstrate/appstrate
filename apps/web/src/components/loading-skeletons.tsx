@@ -240,7 +240,6 @@ function ListTabBlocks({
   footerLine?: boolean;
   /** The list's own header, title and add action (an integration's connections). */
   sectionHeader?: boolean;
-  /** `ToolbarBlocks`'. */
   openFilters?: number;
   /** The table's rows lead with their object's identity. */
   identity?: IdentityRow;
@@ -792,7 +791,6 @@ function CollectionBlocks({
   views?: boolean;
   /** The table's column menu (a table view only). */
   columns?: boolean;
-  /** `ToolbarBlocks`'. */
   openFilters?: number;
   /** The table's rows lead with their object's identity. */
   identity?: IdentityRow;

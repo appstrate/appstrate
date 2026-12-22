@@ -3,9 +3,9 @@
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { $api } from "../../api/client";
 import { useCurrentOrgId } from "../../hooks/use-scope";
-import { useAgents } from "../../hooks/use-packages";
 import { useFiles } from "../../hooks/use-files";
 import { useAdmittingSpaces } from "../../hooks/use-spans-spaces";
+import { useRunAgentIdentity } from "../../hooks/use-run-agent-identity";
 import { useRunAgentName } from "../../hooks/use-run-agent-name";
 import { useListScope } from "../../hooks/use-org-scope";
 import { sumConversationAgents } from "../../lib/conversation-agents";
@@ -52,13 +52,9 @@ export function useConversationRuns(conversationId: string | null, active: boole
 
 /** What names and draws the agents of a conversation's runs, every space's: read while `shown`. */
 export function useConversationAgentNames(shown: boolean) {
-  const { data: agents } = useAgents({ spanning: true, enabled: shown });
-  const agentById = new Map((agents ?? []).map((agent) => [agent.id, agent] as const));
   return {
     agentName: useRunAgentName({ spanning: true, enabled: shown }),
-    /** The tile's icon and colour; none for an inline agent, or one the reader does not see. */
-    agentOf: (run: Pick<EnrichedRun, "packageId">) =>
-      run.packageId ? agentById.get(run.packageId) : undefined,
+    identityOf: useRunAgentIdentity(true, shown),
   };
 }
 

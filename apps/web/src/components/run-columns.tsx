@@ -1,19 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The runs column set over {@link DataTable}: how it ended first, then which run
- * (its agent, number, start and duration, on two lines — the same block as the
- * dashboard's rows), what it cost with its sub-runs and what launched it. The
- * status leads, in a column of its own: finding what failed or still runs is
- * reading down the list, and that needs the badges lined up at the edge the eye
- * starts from.
+ * The runs column set over {@link DataTable}. The status leads, in a column of its
+ * own: finding what failed or still runs is reading down the list, and that needs
+ * the badges lined up at the edge the eye starts from.
  *
  * The set is ONE array of column literals. Widths, breakpoint behaviour,
  * alignment and content sit together per column, so adding one is one edit
  * rather than the same key typed into five parallel maps.
- *
- * « Run » alone is elastic: it names the row and holds the levels, so the room
- * the others leave is its own.
  */
 
 import { useTranslation } from "react-i18next";
@@ -99,13 +93,13 @@ export function useRunColumns({
             <UnfoldLead
               level={row.sub ? row.level : 0}
               unfold={
-                run.sub_runs == null
-                  ? undefined
-                  : {
+                run.sub_runs
+                  ? {
                       label: t("runs.subRunsOf", { run: runReference(agentName(run), run) }),
                       open: unfolding.isUnfolded(run.id),
                       onToggle: () => unfolding.toggle(run.id),
                     }
+                  : undefined
               }
             />
           )

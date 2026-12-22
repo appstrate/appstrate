@@ -43,18 +43,14 @@ export interface TranscriptSlots {
   toolLine?: (props: ToolCallLineProps) => React.ReactNode;
   /** What a call keeps in view whatever its activity's fold (a connect card, a created package). */
   breakout?: (item: ToolCallItem) => React.ReactNode;
-  /**
-   * An activity's lead and what follows its label (the chat's status region, its clock);
-   * `waitedOn`: the running transcript is on it ({@link blockInHand}).
-   */
+  /** An activity's lead and what follows its label; `waitedOn`: {@link blockInHand}. */
   activity?: (
     block: ActivityBlock,
     waitedOn: boolean,
   ) => Pick<ActivityGroupProps, "lead" | "runningTrailing"> | undefined;
   /**
    * A call naming a run, given the props of the default block to pass on with what the host says
-   * of the run (its title, its link, its files); `waitedOn`: the running transcript waits on it,
-   * one at most ({@link blockInHand}).
+   * of the run (its title, its link, its files); `waitedOn`: {@link blockInHand}.
    */
   run?: (props: NestedRunBlockProps, waitedOn: boolean) => React.ReactNode;
 }
@@ -63,7 +59,7 @@ export interface BlockRendering {
   /** What the reader opened or closed, by block or item id; the rest follows {@link openBlocks}. */
   open: Readonly<Record<string, boolean>>;
   onOpenChange: (id: string, open: boolean) => void;
-  /** The transcript still grows: its last block is what it is on. */
+  /** The transcript still grows: it is on one of its blocks ({@link blockInHand}). */
   running: boolean;
   focusEntryId?: string | null | undefined;
   itemActions?: ((item: TranscriptItem) => React.ReactNode) | undefined;

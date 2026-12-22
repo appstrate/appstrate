@@ -48,9 +48,12 @@ export type SidebarFile = StoredSidebarFile | LocalSidebarFile;
  */
 export type SidebarOrigin = "thread" | "list" | "summary" | "agents";
 
-/** What a list holds open. `above`: the agents over an agent, the conversation's own first. */
+/** What a list holds open. */
 interface OpenItem extends ThreadItem {
-  above?: readonly string[];
+  /** The agents over an agent, the conversation's own first. */
+  above?: readonly string[] | undefined;
+  /** Where it was opened from, which its way back leads to; none for its own line. */
+  from?: OpenItem | "summary" | undefined;
 }
 
 export interface ConversationSidebarState {
@@ -61,8 +64,6 @@ export interface ConversationSidebarState {
   fileFrom: SidebarOrigin;
   /** The call (Tools list) or the agent (Agents list) held open, null when every line is folded. */
   selectedItem: OpenItem | null;
-  /** Where the open agent was opened from, the latest last; empty: from its own line. */
-  cameFrom: readonly (OpenItem | "summary")[];
   /** "See in the thread" looked for the open item in the thread and did not find it. */
   revealMissed: boolean;
   /** The Tools tab lists the lookups beside the actions. */
@@ -74,8 +75,8 @@ export type ConversationSidebarAction =
   | { type: "select-tab"; tab: ConversationSidebarTab }
   | { type: "show-file"; file: SidebarFile; from?: SidebarOrigin }
   | { type: "close-file" }
-  /** `from`: the summary, or the agent held open, which the way back then leads to. */
-  | { type: "show-item"; item: OpenItem; from?: "summary" | "agent" }
+  /** `from`: the summary, or the agent held open. */
+  | { type: "show-item"; item: Omit<OpenItem, "from">; from?: "summary" | "agent" | undefined }
   | { type: "close-item" }
   | { type: "back" }
   | { type: "revealed"; item: ThreadItem; found: boolean }
@@ -88,34 +89,25 @@ export const INITIAL_CONVERSATION_SIDEBAR_STATE: ConversationSidebarState = {
   selectedFile: null,
   fileFrom: "thread",
   selectedItem: null,
-  cameFrom: [],
   revealMissed: false,
   showLookups: false,
 };
 
 /** Every line folded, no reveal pending: what opening the panel or a tab starts from. */
-const FOLDED = { selectedItem: null, cameFrom: [], revealMissed: false } as const;
+const FOLDED = { selectedItem: null, revealMissed: false } as const;
 
 /** The tab whose list holds an item: a call's in the Tools tab, an agent's in the Agents tab. */
 const TAB_OF: Record<ThreadItem["kind"], ConversationSidebarTab> = { call: "tools", run: "agents" };
 
-function showItem(
-  state: ConversationSidebarState,
-  item: OpenItem,
-  cameFrom: ConversationSidebarState["cameFrom"] = [],
-): ConversationSidebarState {
+function showItem(state: ConversationSidebarState, item: OpenItem): ConversationSidebarState {
   return {
     ...state,
     expanded: true,
     activeTab: TAB_OF[item.kind],
     selectedItem: item,
-    cameFrom,
     revealMissed: false,
   };
 }
-
-const lastOrigin = ({ cameFrom }: ConversationSidebarState): OpenItem | "summary" | undefined =>
-  cameFrom[cameFrom.length - 1];
 
 /**
  * State behind the chat's context panel. Collapsing keeps the shown file, so it stays drawn while
@@ -150,29 +142,25 @@ export function conversationSidebarReducer(
           ? { activeTab: state.fileFrom }
           : {}),
       };
-    case "show-item":
-      if (action.from === "summary") return showItem(state, action.item, ["summary"]);
-      return action.from === "agent" && state.selectedItem
-        ? showItem(state, action.item, [...state.cameFrom, state.selectedItem])
-        : showItem(state, action.item);
+    case "show-item": {
+      const from = action.from === "agent" ? (state.selectedItem ?? undefined) : action.from;
+      return showItem(state, { ...action.item, from });
+    }
     case "close-item":
       return { ...state, ...FOLDED };
     case "back": {
-      const origin = lastOrigin(state);
-      if (origin === undefined) return { ...state, ...FOLDED };
-      return origin === "summary"
+      const from = state.selectedItem?.from;
+      if (from === undefined) return { ...state, ...FOLDED };
+      return from === "summary"
         ? { ...state, ...FOLDED, activeTab: "summary" }
-        : showItem(state, origin, state.cameFrom.slice(0, -1));
+        : showItem(state, from);
     }
     case "revealed": {
       if (action.found) return { ...state, revealMissed: false };
       // Still the open one: it stays where it is, its way back with it.
       const held = state.selectedItem;
       const same = held?.kind === action.item.kind && held.id === action.item.id;
-      return {
-        ...(same ? showItem(state, held, state.cameFrom) : showItem(state, action.item)),
-        revealMissed: true,
-      };
+      return { ...showItem(state, same ? held : action.item), revealMissed: true };
     }
     case "show-lookups":
       return { ...state, showLookups: action.show };
@@ -198,18 +186,16 @@ export function openToolCallId(state: ConversationSidebarState): string | null {
   return item?.kind === "call" ? item.id : null;
 }
 
-/** The agent the Agents list holds open and those above it, null while another tab shows or every line is folded. */
-export function openAgent(
-  state: ConversationSidebarState,
-): { id: string; above: readonly string[] } | null {
-  const item = openItem(state);
-  return item?.kind === "run" ? { id: item.id, above: item.above ?? [] } : null;
+export interface OpenAgent {
+  id: string;
+  above: readonly string[];
+  from?: OpenItem["from"];
 }
 
-/** Where the way back of the open agent leads: the summary, an agent's id, or nowhere. */
-export function openAgentOrigin(state: ConversationSidebarState): string | null {
-  const origin = openAgent(state) ? lastOrigin(state) : undefined;
-  return typeof origin === "object" ? origin.id : (origin ?? null);
+/** The agent the Agents list holds open, null while another tab shows or every line is folded. */
+export function openAgent(state: ConversationSidebarState): OpenAgent | null {
+  const item = openItem(state);
+  return item?.kind === "run" ? { id: item.id, above: item.above ?? [], from: item.from } : null;
 }
 
 /** Whether "See in the thread" missed the line of the call or the agent its list holds open. */

@@ -11,7 +11,6 @@ const run = (start: number | null, end: number | null, over: Partial<TimedRun> =
   status: end === null ? "running" : "success",
   started_at: start === null ? null : at(start),
   completed_at: end === null ? null : at(end),
-  duration: null,
   ...over,
 });
 const LONG_AFTER = ms(9000);
@@ -52,11 +51,6 @@ describe("runBar", () => {
     expect(runBar(run(50, 150), axis)).toEqual({ offset: 25, width: 50 });
   });
 
-  it("reads the end off the duration when the row has no end", () => {
-    const row = run(50, null, { status: "failed", duration: 100_000 });
-    expect(runBar(row, axis)).toEqual({ offset: 25, width: 50 });
-  });
-
   it("goes on to the end of the axis while the run is in flight", () => {
     expect(runBar(run(150, null), axis)).toEqual({ offset: 75, width: 25 });
   });
@@ -71,8 +65,8 @@ describe("runBar", () => {
     expect(runBar(run(0, 0), { start: ms(0), end: ms(0) })).toEqual({ offset: 0, width: 100 });
   });
 
-  it("stays on the axis, for a row that says it started before it or ended after", () => {
-    expect(runBar(run(-50, 100), axis)).toEqual({ offset: 0, width: 50 });
+  it("stays on an axis that ends before it, for a clock behind the server's", () => {
+    expect(runBar(run(300, 400), axis)).toEqual({ offset: 100, width: 0 });
     expect(runBar(run(100, 400), axis)).toEqual({ offset: 50, width: 50 });
   });
 });

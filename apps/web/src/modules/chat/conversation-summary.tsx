@@ -3,7 +3,6 @@
 import { useId, type Dispatch, type ReactNode } from "react";
 import { LayoutListIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { AgentListItem } from "@appstrate/shared-types";
 import { useNowTick } from "@appstrate/ui/use-now-tick";
 import { useSessionDetail } from "@appstrate/module-chat/unread";
 import type {
@@ -25,6 +24,7 @@ import { SpaceTilesOf } from "../../components/space-name";
 import { SubRunsPill } from "../../components/sub-runs-pill";
 import { Waiting } from "../../components/loading-skeletons";
 import { SkeletonLine } from "../../components/skeleton-line";
+import type { RunAgentIdentity } from "../../hooks/use-run-agent-identity";
 import { useTranscriptWords } from "../../hooks/use-run-transcript";
 import { shownRunNumber } from "../../lib/run-title";
 import { formatBytes } from "../../lib/format-bytes";
@@ -156,7 +156,7 @@ function SummaryAgentLine({
 }: {
   run: ConversationRun;
   name: string;
-  identity: AgentListItem | undefined;
+  identity: RunAgentIdentity;
   spanning: boolean;
   dispatch: Dispatch<ConversationSidebarAction>;
 }) {
@@ -177,8 +177,8 @@ function SummaryAgentLine({
             type="agent"
             id={run.packageId ?? name}
             name={name}
-            icon={identity?.icon}
-            color={identity?.color}
+            icon={identity.icon}
+            color={identity.color}
             size="xs"
           />
         }
@@ -188,7 +188,7 @@ function SummaryAgentLine({
         }
         space={
           <>
-            <SubRunsPill subRuns={run.sub_runs} noun="chat:transcript.run.subAgents" />
+            <SubRunsPill subRuns={run.sub_runs} inPanel />
             {/* Its tile alone: the name in full would leave a phone no room for the agent's. */}
             {spanning ? (
               <SpaceTilesOf spaceIds={[run.spaceId]} tilesOnly interactive={false} />
@@ -346,7 +346,7 @@ function SummaryActivity({
 }) {
   const { t } = useTranslation(["chat", "common"]);
   const runs = useConversationRuns(conversationId, active && showsRuns);
-  const { agentName, agentOf } = useConversationAgentNames(active && showsRuns);
+  const { agentName, identityOf } = useConversationAgentNames(active && showsRuns);
   const files = useConversationFiles(conversationId, active && showsFiles);
   const reached = useConversationIntegrations(conversationId, active);
   const runsRead = showsRuns ? readShown(runs.query) : null;
@@ -400,7 +400,7 @@ function SummaryActivity({
                   key={run.id}
                   run={run}
                   name={agentName(run)}
-                  identity={agentOf(run)}
+                  identity={identityOf(run)}
                   spanning={runs.spanning}
                   dispatch={dispatch}
                 />

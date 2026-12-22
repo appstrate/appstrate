@@ -67,9 +67,8 @@ function transportPageReader(transport: ChatTransport): RunTranscriptPageReader 
 }
 
 /**
- * Where the runs a reply names are read, their pages, and what is known of them (`runs`); `null`
- * without an org. A conversation read across spaces has no space of its own: each run is read in
- * the space its call names.
+ * Where the runs a reply names are read, and their pages; `null` without an org. A conversation
+ * read across spaces has no space of its own: each run is read in the space its call names.
  */
 function useNestedRunHost(runs: ReadonlyMap<string, RunFacts>): NestedRunHost | null {
   const transport = useChatTransport();

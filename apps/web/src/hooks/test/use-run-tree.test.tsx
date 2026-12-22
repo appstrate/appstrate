@@ -128,6 +128,10 @@ describe("a run tree's read", () => {
       send(frame("run_root", null));
       await settle(2100);
       expect(reads).toMatchObject({ root: 3, other: 1 });
+      const { list } = reads;
+      send(frame("run_a", "run_root"));
+      await settle(2100);
+      expect(reads).toEqual({ root: 4, other: 1, list: list + 1 });
     });
 
     it("is read again after a gap, whichever tree the lost frames were of", async () => {

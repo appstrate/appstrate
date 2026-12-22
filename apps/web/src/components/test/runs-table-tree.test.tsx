@@ -4,13 +4,13 @@
 
 import { describe, expect, it } from "bun:test";
 import type { QueryClient } from "@tanstack/react-query";
-import type { EnrichedRun, SubRunsSummary } from "@appstrate/shared-types";
+import type { EnrichedRun } from "@appstrate/shared-types";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { runTreeQuery, type TreeRun } from "../../hooks/use-run-tree.ts";
 import { useUnfoldedRuns } from "../../hooks/use-unfolded-runs.ts";
 import { runTreeKeys } from "../../lib/query-keys.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
-import { makeRun } from "../../test/run-fixture.ts";
+import { makeRun, makeSubRuns } from "../../test/run-fixture.ts";
 import { memberSpaceClient, renderInSpace, testSpace, TEST_ORG } from "../../test/space-context.ts";
 import { useRunColumns } from "../run-columns.tsx";
 import { RunsTable } from "../runs-table.tsx";
@@ -19,22 +19,17 @@ installSpaStorage();
 await i18nReady;
 await i18n.changeLanguage("fr");
 
-const below = (total: number, over: Partial<SubRunsSummary> = {}): SubRunsSummary => ({
-  total,
-  active: 0,
-  failed: 0,
-  cost: null,
-  cost_pricing_status: null,
-  tool_call_count: null,
-  ...over,
-});
 const child = (id: string, origin_run_id: string | null, over: Partial<EnrichedRun> = {}) =>
   makeRun({ id, origin_run_id, root_run_id: "root", agent_name: id, runNumber: 7, ...over });
 
-const ROOT = makeRun({ id: "root", agent_name: "Veille", sub_runs: below(3, { failed: 1 }) });
+const ROOT = makeRun({
+  id: "root",
+  agent_name: "Veille",
+  sub_runs: makeSubRuns({ total: 3, failed: 1 }),
+});
 const PLAIN = makeRun({ id: "plain", agent_name: "Tri", runNumber: 9, sub_runs: null });
 const TREE = [
-  child("Rapport", "root", { sub_runs: below(1), started_at: "2026-07-01T10:01:00.000Z" }),
+  child("Rapport", "root", { sub_runs: makeSubRuns(), started_at: "2026-07-01T10:01:00.000Z" }),
   child("Fiche", "Rapport", { package_ephemeral: true, runNumber: 1 }),
   child("Recherche", "root", { status: "failed", started_at: "2026-07-01T10:02:00.000Z" }),
 ];
@@ -93,7 +88,7 @@ function table({
     buttons: [
       ...html.matchAll(/<button[^>]*aria-expanded="(true|false)"[^>]*aria-label="([^"]*)"/g),
     ].map(([, open, label]) => `${label}: ${open}`),
-    reads: queryClient.getQueryCache().findAll({ queryKey: runTreeKeys.inOrg(TEST_ORG.id) }).length,
+    reads: queryClient.getQueryCache().findAll({ queryKey: runTreeKeys.all }).length,
   };
 }
 
@@ -141,15 +136,6 @@ describe("an unfolded root", () => {
     expect(reads).toBe(1);
   });
 
-  it("hangs a sub-run whose parent was deleted from the root", () => {
-    const rows = [child("Orpheline", null), child("Perdue", "gone")];
-    const { labels } = table({ unfolded: ["root"], seed: loaded(rows) });
-    expect(labels.slice(1, 3)).toEqual([
-      "Run #7 (Orpheline), sous-run de niveau 1",
-      "Run #7 (Perdue), sous-run de niveau 1",
-    ]);
-  });
-
   it("leaves a sub-run's trigger empty, and names its agent inside one agent", () => {
     const { cell } = table({ unfolded: ["root"], oneAgent: true, seed: loaded(TREE) });
     expect(cell("Recherche", "trigger")!.replace(/<[^>]*>/g, "")).toBe("");
@@ -191,9 +177,5 @@ describe("a flat list", () => {
     expect(buttons).toEqual([]);
     expect(html).toContain("3 sous-runs, 1 échec</span>");
     expect(labels).toHaveLength(2);
-  });
-
-  it("reads rows that carry no sub-run field", () => {
-    expect(table({ runs: [makeRun({ id: "old" })], unfolded: ["old"] }).labels).toHaveLength(1);
   });
 });

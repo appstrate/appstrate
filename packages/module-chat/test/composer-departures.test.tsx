@@ -3,7 +3,7 @@
 /**
  * The composer's settings off their default, mounted for real: a static render reads every
  * per-user flag at its default (`useSyncExternalStore`'s server snapshot), so a turned switch
- * shows only in a client render. The DOM globals come from `dom-shim.ts`.
+ * shows only in a client render. The DOM globals come from `plain-document.ts`.
  */
 
 import { afterEach, describe, expect, it } from "bun:test";
@@ -13,10 +13,10 @@ import { useComposerDepartures, type ComposerDeparture } from "../src/ui/compose
 import { setContextAllSpacesEnabled } from "../src/ui/context-all-spaces-store.ts";
 import { ConversationScopeProvider, type ConversationScope } from "../src/ui/conversation-scope.ts";
 import { ChatHostProvider } from "../src/ui/runtime-context.ts";
-import { container, installDomShim } from "./dom-shim.ts";
+import { installPlainDocument } from "../../ui/test/plain-document.ts";
 import { conversationScope, testHost } from "./test-host.ts";
 
-installDomShim();
+const container = installPlainDocument();
 afterEach(() => setContextAllSpacesEnabled(true));
 
 /** The departures a composer shows, for a conversation that can act in `acting`. */

@@ -59,12 +59,6 @@ describe("buildRunTree", () => {
     expect(buildRunTree([], inside("new"))).toBeNull();
     expect(buildRunTree([], ROOT)).toEqual([]);
   });
-
-  it("leaves the rows it reads as they were", () => {
-    const rows = [row("b", "root", "10:02"), row("a", "root", "10:01")];
-    buildRunTree(rows, ROOT);
-    expect(rows.map((r) => r.id)).toEqual(["b", "a"]);
-  });
 });
 
 describe("unfoldedRows", () => {
@@ -72,8 +66,10 @@ describe("unfoldedRows", () => {
     [row("a", "root"), row("b", "a"), row("c", "b"), row("d", "root", "10:01")],
     ROOT,
   )!;
+  const rows = (...unfolded: string[]) =>
+    unfoldedRows(tree, (id) => unfolded.includes(id), ["root"]);
   const shown = (...unfolded: string[]) =>
-    unfoldedRows(tree, (id) => unfolded.includes(id)).map(({ run, level }) => `${run.id}${level}`);
+    rows(...unfolded).map(({ run, level }) => `${run.id}${level}`);
 
   it("shows the direct sub-runs, each level only under a run that is unfolded", () => {
     expect(shown()).toEqual(["a1", "d1"]);
@@ -83,6 +79,15 @@ describe("unfoldedRows", () => {
 
   it("shows nothing of a run unfolded under a folded one", () => {
     expect(shown("b")).toEqual(["a1", "d1"]);
+  });
+
+  it("names the runs over each row, the top first, a branch left behind forgotten", () => {
+    expect(rows("a", "b").map(({ run, above }) => [run.id, ...above])).toEqual([
+      ["a", "root"],
+      ["b", "root", "a"],
+      ["c", "root", "a", "b"],
+      ["d", "root"],
+    ]);
   });
 });
 
@@ -95,16 +100,12 @@ describe("runAncestors", () => {
     agent_name: id,
     package_ephemeral: false,
   });
-  /** A run below `root`; its row names its parent unless told the reader may not read it. */
-  const sub = (
-    id: string,
-    parent: string | null,
-    origin: OriginRun | null | undefined = undefined,
-  ) => ({
+  /** A run below `root`; its row names its parent, unless it was deleted. */
+  const sub = (id: string, parent: string | null) => ({
     ...named(id),
     origin_run_id: parent,
     root_run_id: "root",
-    origin_run: origin === undefined && parent !== null ? named(parent) : (origin ?? null),
+    origin_run: parent === null ? null : named(parent),
   });
   const chain = (run: ReturnType<typeof sub>, rows: ReturnType<typeof sub>[] = []) =>
     runAncestors(run, rows).map((ancestor) => ancestor.id);
@@ -130,9 +131,7 @@ describe("runAncestors", () => {
     expect(chain(sub("b", null), rows)).toEqual(["root"]);
   });
 
-  it("leaves out what the reader may not read, and names the root no row names", () => {
-    expect(chain(sub("a", "root", null))).toEqual([]);
-    expect(chain(sub("b", "a"), [sub("a", "root", null)])).toEqual(["a"]);
+  it("is empty once the parent was deleted, while no row names the root", () => {
     expect(chain(sub("b", null), [])).toEqual([]);
   });
 

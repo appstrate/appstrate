@@ -295,15 +295,6 @@ describe("a run the reply launched", () => {
     }
   });
 
-  it("launched by a later message stands apart, each under no header", () => {
-    const html = render(
-      [assistantEntry("e_a", [runCall("c_1")]), assistantEntry("e_b", [runCall("c_2")])],
-      { running: true },
-    );
-    expect(html).not.toContain("transcript.runs.");
-    expect(statusRegions(html)).toBe(1);
-  });
-
   it("says a launch cut before its answer was interrupted, on its line and aloud", () => {
     const html = render([
       assistantEntry("e_a", [runCall("c_run")]),

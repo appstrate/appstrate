@@ -557,40 +557,18 @@ describe("NestedRunBlock", () => {
     expect(render(block(launched("success"), false, { known: clean }))).not.toContain("failures");
   });
 
-  it("on a short line, puts what it says under its name: each figure whole, its controls beside both", () => {
-    const known = facts({
-      status: "failed",
-      name: "Recherche web",
-      toolCalls: 6,
-      duration: 72_000,
-      subRuns: { total: 3, failed: 1 },
-    });
-    const html = render(block(launched("failed"), false, { known }));
-    // The line measures itself, not the viewport.
-    expect(html).toMatch(
-      /^<div[^>]*data-run-id="run_1"[^>]*><div[^>]*><div class="@container\/run">/,
-    );
-    const button = /<button[^>]*>(.*?)<\/button>/s.exec(html)![1]!;
-    // One column of two rows, the name's then the figures', then the chevron.
-    expect(button).toMatch(
-      /^<span class="[^"]*@max-xl\/run:flex-col[^"]*"><span[^>]*>Recherche web<\/span><span/,
-    );
-    expect(button).toMatch(/<\/span><span[^>]*><svg[^>]*chevron-right[^>]*>.*<\/svg><\/span>$/s);
-    for (const figure of ["common:status.failed ·", "1 min 12 sec ·", "transcript.run.tools:6 ·"]) {
-      expect(button).toContain(`<span class="whitespace-nowrap">${figure}</span> `);
+  it("breaks its figures between two of them only, a refusal anywhere", () => {
+    const known = facts({ toolCalls: 6, subRuns: { total: 3, failed: 0 } });
+    const html = render(block(launched("success"), false, { known }));
+    for (const figure of ["transcript.run.ended ·", "transcript.run.tools:6 ·"]) {
+      expect(html).toContain(`<span class="whitespace-nowrap">${figure}</span> `);
     }
-    expect(button).toContain('<span class="whitespace-nowrap">transcript.run.subAgents:3</span>');
-    // The link and the cross stay on the first row, a line's height each.
-    const after = html.slice(html.indexOf("</button>"));
-    expect(after).toMatch(/^<\/button><span class="[^"]*h-10[^"]*"><a .*<\/a><span role="img"/s);
-  });
-
-  it("says a refusal as one sentence, which may break anywhere", () => {
-    const html = render(
+    expect(html).toContain('<span class="whitespace-nowrap">transcript.run.subAgents:3</span>');
+    const refused = render(
       block(call("start_run", AGENT, { response: "409", is_error: true }, "error")),
     );
-    expect(html).toContain("run.launchFailed");
-    expect(html).not.toContain("whitespace-nowrap");
+    expect(refused).toContain("run.launchFailed");
+    expect(refused).not.toContain("whitespace-nowrap");
   });
 
   it("shows a call with no response yet as a run starting, with nothing to open", () => {

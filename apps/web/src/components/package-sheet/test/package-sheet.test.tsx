@@ -428,21 +428,11 @@ describe("the sheet's actions", () => {
     });
     const inFlight = (total: number) => (qc: QueryClient) =>
       qc.setQueryData(
-        paginatedRunsKeys.list(
-          "org_1",
-          ACROSS_SPACES,
-          `/agents/${AGENT_ID}/runs`,
-          undefined,
-          undefined,
-          "pending,running",
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          25,
-        ),
+        paginatedRunsKeys.list("org_1", ACROSS_SPACES, {
+          endpoint: `/agents/${AGENT_ID}/runs`,
+          status: "pending,running",
+          limit: 25,
+        }),
         {
           pages: [{ object: "list", data: [], total, hasMore: false }],
           pageParams: [undefined],

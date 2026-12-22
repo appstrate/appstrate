@@ -69,6 +69,20 @@ export function invalidateRunDetails(qc: QueryClient) {
   return qc.invalidateQueries({ queryKey: runKeys.all });
 }
 
+interface RunListFilters {
+  endpoint: string;
+  limit: number;
+  user?: string;
+  kind?: string;
+  status?: string;
+  unread?: boolean;
+  period?: RunPeriod;
+  spaceKind?: SpaceKind;
+  spaceIds?: string;
+  level?: "root" | "sub";
+  search?: string;
+}
+
 /** Keyset-paged run lists (runs page, agent runs tab, schedule runs tab). */
 export const paginatedRunsKeys = {
   all: ["paginated-runs"] as const,
@@ -76,20 +90,23 @@ export const paginatedRunsKeys = {
   inOrg: (orgId: Id) => ["paginated-runs", orgId] as const,
   /** Prefix — the lists of one space, or of the spaces spanning ones (`ACROSS_SPACES`). */
   inSpace: (orgId: Id, spaceId: Id) => ["paginated-runs", orgId, spaceId] as const,
+  /** Every filter is written, `undefined` included: `keepsRunRows` compares keys field by field. */
   list: (
     orgId: Id,
     spaceId: Id,
-    endpoint: string,
-    user: string | null | undefined,
-    kind: string | null | undefined,
-    status: string | null | undefined,
-    unread: boolean | undefined,
-    period: RunPeriod | undefined,
-    spaceKind: SpaceKind | undefined,
-    spaceIds: string | undefined,
-    level: "root" | "sub" | undefined,
-    search: string | null | undefined,
-    limit: number,
+    {
+      endpoint,
+      user,
+      kind,
+      status,
+      unread,
+      period,
+      spaceKind,
+      spaceIds,
+      level,
+      search,
+      limit,
+    }: RunListFilters,
   ) =>
     [
       "paginated-runs",
@@ -99,13 +116,9 @@ export const paginatedRunsKeys = {
     ] as const,
 };
 
-/**
- * A run tree's rows, every page in one entry named by the tree's root: a run event refreshes the
- * tree it belongs to, not every tree on screen as the route's `[method, path]` prefix would.
- */
+/** One entry per tree, named by its root: a run event refreshes the tree it belongs to, no other. */
 export const runTreeKeys = {
-  /** Prefix: every tree of the organization. */
-  inOrg: (orgId: Id) => ["run-tree", orgId] as const,
+  all: ["run-tree"] as const,
   of: (orgId: Id, rootId: string) => ["run-tree", orgId, rootId] as const,
 };
 

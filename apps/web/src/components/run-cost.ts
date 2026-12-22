@@ -1,26 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Pure logic behind "how do I render a run's cost, given what the platform
- * actually knows about its pricing".
+ * What a run cost, alone or with the runs below it, and the caveat its figure needs.
  *
- * The Usage card (`run-detail/run-snapshot-inspector.tsx`) shows the number.
- * This module is the single decision; {@link RunCostReadout}
- * (`run-cost-readout.tsx`) is its only renderer, so a second surface showing a
- * cost cannot disagree with the first.
- *
- * Split from the component because the web test runner has no DOM: the mapping
- * is the part worth testing, and it is testable only if it does not import the
- * component tree.
- *
- * The rule it enforces: `cost = 0` is not a fact until the ledger says the
+ * `cost = 0` is not a fact until the ledger says the
  * model HAD rates. `unpriced` means the platform could not price the run at
  * all, so the amount is withheld rather than rounded down to a confident zero;
  * `partial` means part of the consumption was priced at zero for lack of a
  * rate, so the amount shown is a floor and says so.
  */
 
-import { type EnrichedRun, type RunWireDto, type SubRunsSummary } from "@appstrate/shared-types";
+import type { EnrichedRun, RunWireDto, SubRunsSummary } from "@appstrate/shared-types";
+import { isFailedRunStatus } from "@appstrate/ui/transcript/run-call";
 import i18n from "../i18n";
 import { isInFlight } from "../lib/run-timeline";
 
@@ -67,7 +58,6 @@ export const COST_UNAVAILABLE = "—";
 export function describeRunCost(
   cost: number | null | undefined,
   pricingStatus: RunPricingStatus | null | undefined,
-  /** Runs the amount covers are not over yet. */
   inFlight = false,
 ): RunCostDisplay {
   const amount = cost ?? 0;
@@ -101,7 +91,7 @@ export type CostedRun = Pick<EnrichedRun, "status" | "cost" | "cost_pricing_stat
 /** Worst first, as the ledger aggregates them. */
 const WORST_PRICING = ["unpriced", "partial", "priced"] as const satisfies RunPricingStatus[];
 
-const worstPricing = (statuses: readonly (RunPricingStatus | null | undefined)[]) =>
+export const worstPricing = (statuses: readonly (RunPricingStatus | null | undefined)[]) =>
   WORST_PRICING.find((status) => statuses.includes(status)) ?? null;
 
 /**
@@ -118,12 +108,21 @@ export function summarizeSubRuns(
   return {
     total: runs.length,
     active: runs.filter(isInFlight).length,
-    failed: runs.filter(({ status }) => status === "failed" || status === "timeout").length,
+    failed: runs.filter(({ status }) => isFailedRunStatus(status)).length,
     cost: costs.length > 0 ? sum(costs) : null,
     cost_pricing_status: worstPricing(runs.map((run) => run.cost_pricing_status)),
     tool_call_count: toolCalls.every((count) => count != null) ? sum(toolCalls) : null,
   };
 }
+
+/** Something is known of a total: an amount, or that no model it used has a rate. */
+export const isCostKnown = ({
+  cost,
+  pricingStatus,
+}: {
+  cost: number | null;
+  pricingStatus: RunPricingStatus | null;
+}) => cost !== null || pricingStatus === "unpriced";
 
 /**
  * A run's own cost plus its sub-runs', priced as the worst of the two. `cost` is null when neither

@@ -2,8 +2,8 @@
 
 /**
  * The DOM React needs to lay plain elements out and to read back what it drew, for a test a static
- * render cannot serve: what an effect reads, a line kept or made anew. No layout, no events,
- * no selectors; a component rendering nothing only needs `dom-shim.ts`.
+ * render cannot serve: a hook's life, what an effect reads, a line kept or made anew. No layout, no
+ * events, no selectors.
  */
 
 import { afterAll, beforeAll } from "bun:test";

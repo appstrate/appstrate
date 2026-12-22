@@ -44,17 +44,19 @@ export function RunsTable({
   const { t } = useTranslation("agents");
   const runHref = useRunPageLink();
 
+  const belowRoot = new Map(runs.map((run) => [run.id, unfolding?.below(run)]));
   const rows = runs.flatMap((run): RunTableRow[] => [
     { sub: false, run },
-    ...(unfolding?.below(run).rows.map((row) => ({ sub: true as const, ...row })) ?? []),
+    ...(belowRoot.get(run.id)?.rows ?? []).map((row) => ({ sub: true as const, ...row })),
   ]);
 
   const rowBelow = (row: RunTableRow): RowBelow | undefined => {
-    if (row.sub || !unfolding) return undefined;
-    const { loading, failure } = unfolding.below(row.run);
+    const below = row.sub ? undefined : belowRoot.get(row.run.id);
+    if (!below) return undefined;
+    const { loading, failure } = below;
     if (loading > 0) {
       return {
-        tone: "muted",
+        muted: true,
         placeholders: loading,
         lead: <UnfoldLead level={1} />,
         cells: { run: <RunIdentitySkeleton />, trigger: null },
@@ -62,7 +64,7 @@ export function RunsTable({
     }
     if (!failure) return undefined;
     return {
-      tone: "muted",
+      muted: true,
       message: <RunsReadError message={t("runs.subRunsError")} {...failure} />,
     };
   };
@@ -74,7 +76,7 @@ export function RunsTable({
     return [
       number === null ? agent : t("runs.rowLabel", { number, agent }),
       row.sub && t("runs.rowLevel", { level: row.level }),
-      row.run.sub_runs != null && describeSubRuns(row.run.sub_runs, t).sentence,
+      row.run.sub_runs && describeSubRuns(row.run.sub_runs, t).sentence,
     ]
       .filter(Boolean)
       .join(", ");
@@ -99,7 +101,7 @@ export function RunsTable({
       rowHref={({ run }) => runHref(run)}
       rowLabel={rowLabel}
       rowState={({ run }) => ({ runNumber: run.runNumber })}
-      rowTone={(row) => (row.sub ? "muted" : undefined)}
+      rowMuted={(row) => row.sub}
       rowBelow={rowBelow}
     />
   );

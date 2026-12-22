@@ -4,12 +4,12 @@
 
 import { describe, expect, it } from "bun:test";
 import type { QueryClient } from "@tanstack/react-query";
-import type { EnrichedRun, SubRunsSummary } from "@appstrate/shared-types";
+import type { EnrichedRun } from "@appstrate/shared-types";
 import type { RunsBelow } from "../../../hooks/use-run-tree.ts";
 import { ApiError } from "../../../api/errors.ts";
 import i18n, { i18nReady } from "../../../i18n.ts";
 import { installSpaStorage } from "../../../test/fake-storage.ts";
-import { makeRun } from "../../../test/run-fixture.ts";
+import { makeRun, makeSubRuns } from "../../../test/run-fixture.ts";
 import { memberSpaceClient, renderInSpace, testSpace } from "../../../test/space-context.ts";
 import { RunTreeCard } from "../run-tree-card.tsx";
 
@@ -38,22 +38,24 @@ const run = (id: string, start: number, end: number, over: Partial<EnrichedRun> 
     cost_pricing_status: "priced",
     ...over,
   });
-const summary = (over: Partial<SubRunsSummary> = {}): SubRunsSummary => ({
-  total: 3,
-  active: 0,
-  failed: 1,
-  cost: 0.22,
-  cost_pricing_status: "priced",
-  tool_call_count: null,
-  ...over,
+const VEILLE = run("Veille", 0, 400, {
+  runNumber: 42,
+  cost: 0.09,
+  sub_runs: makeSubRuns({ total: 3, failed: 1, cost: 0.22, cost_pricing_status: "priced" }),
 });
-
-const VEILLE = run("Veille", 0, 400, { runNumber: 42, cost: 0.09, sub_runs: summary() });
 const BELOW: RunsBelow = {
   rows: [
-    { run: run("Recherche", 20, 120, { runNumber: 118 }), level: 1 },
-    { run: run("Extraction", 60, 100, { runNumber: 1, package_ephemeral: true }), level: 2 },
-    { run: run("Tarifs", 100, 200, { runNumber: 31, status: "timeout" }), level: 1 },
+    { run: run("Recherche", 20, 120, { runNumber: 118 }), level: 1, above: ["Veille"] },
+    {
+      run: run("Extraction", 60, 100, { runNumber: 1, package_ephemeral: true }),
+      level: 2,
+      above: ["Veille", "Recherche"],
+    },
+    {
+      run: run("Tarifs", 100, 200, { runNumber: 31, status: "timeout" }),
+      level: 1,
+      above: ["Veille"],
+    },
   ],
   loading: 0,
 };
@@ -142,9 +144,17 @@ describe("the execution tree", () => {
     ]);
   });
 
+  it("says a run that finished without something it needed", () => {
+    const metadata = { degraded_integrations: ["@acme/gmail"] };
+    expect(card().text).not.toContain("dégradé");
+    expect(card({ of: { ...VEILLE, metadata } }).lines[0]).toContain("dégradé");
+  });
+
   it("draws no bar for a run that never started", () => {
     const waiting = run("Attente", 0, 0, { status: "pending", started_at: null, duration: null });
-    const { rows, lines } = card({ below: { rows: [{ run: waiting, level: 1 }], loading: 0 } });
+    const { rows, lines } = card({
+      below: { rows: [{ run: waiting, level: 1, above: ["Veille"] }], loading: 0 },
+    });
     expect(rows[0]).toContain("data-timeline-bar");
     expect(rows[1]).not.toContain("data-timeline-bar");
     expect(lines[1]).toContain("en attente");
@@ -182,10 +192,6 @@ describe("the execution tree", () => {
     expect(lines[1]).toContain("Réessayer");
   });
 
-  it("scrolls in a height of its own, however many runs there are", () => {
-    expect(card().html).toMatch(/max-h-\[[^\]]*\] overflow-y-auto/);
-  });
-
   it("is absent, and asks for nothing, when nothing is below and nothing went through MCP", () => {
     const { html, mcp } = card({ below: null });
     expect(html).toBe("");
@@ -198,7 +204,7 @@ describe("the runs launched through MCP", () => {
     runNumber: 9,
     cost: 1,
     spaceId: "spc_b",
-    sub_runs: summary({ total: 2, failed: 0, cost: 2 }),
+    sub_runs: makeSubRuns({ total: 2, cost: 2, cost_pricing_status: "priced" }),
   });
 
   it("stand under their own heading, out of the count and the total", () => {

@@ -19,7 +19,7 @@ import { runsBelow, useRunTree, type RunsBelow } from "./use-run-tree";
 const expectsBelow = (run: EnrichedRun, launches: RunLaunches | null) =>
   run.sub_runs != null || (isInFlight(run) && (launches?.subRuns ?? 0) > 0);
 
-/** Its row names its parent (not one in another space), but nothing above it. */
+/** Its row names its parent, but nothing above it. */
 const rowNamesAncestors = (run: EnrichedRun) =>
   run.root_run_id === null || run.origin_run?.id === run.root_run_id;
 

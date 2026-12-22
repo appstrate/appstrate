@@ -6,6 +6,7 @@ import { describe, expect, it } from "bun:test";
 import type { SubRunsSummary } from "@appstrate/shared-types";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { render } from "../../test/render.tsx";
+import { makeSubRuns } from "../../test/run-fixture.ts";
 import {
   COST_UNAVAILABLE,
   describeRunCost,
@@ -18,15 +19,8 @@ import { RunTotalCost } from "../run-total-cost.tsx";
 await i18nReady;
 await i18n.changeLanguage("fr");
 
-const below = (over: Partial<SubRunsSummary> = {}): SubRunsSummary => ({
-  total: 2,
-  active: 0,
-  failed: 0,
-  cost: 0.25,
-  cost_pricing_status: "priced",
-  tool_call_count: 3,
-  ...over,
-});
+const below = (over: Partial<SubRunsSummary> = {}) =>
+  makeSubRuns({ total: 2, cost: 0.25, cost_pricing_status: "priced", ...over });
 const run = (over: Partial<CostedRun> = {}): CostedRun => ({
   status: "success",
   cost: 0.5,
@@ -70,11 +64,6 @@ describe("totalRunCost", () => {
     expect(inFlight({ status: "pending" })).toBe(true);
     expect(inFlight({ sub_runs: below({ active: 1 }) })).toBe(true);
     expect(inFlight({ status: "failed", sub_runs: below() })).toBe(false);
-  });
-
-  it("reads a row that carries no sub-run field", () => {
-    const { sub_runs: _absent, ...bare } = run();
-    expect(totalRunCost(bare as CostedRun).cost).toBe(0.5);
   });
 });
 
@@ -123,15 +112,6 @@ describe("summarizeSubRuns", () => {
 
   it("is nothing without a run", () => {
     expect(summarizeSubRuns([])).toBeNull();
-  });
-
-  it("makes a total with the run's own live cost, whatever its row said of its sub-runs", () => {
-    const live = run({ status: "running", cost: 0.1, sub_runs: below({ total: 1, cost: 9 }) });
-    expect(totalRunCost({ ...live, sub_runs: summarizeSubRuns([row(), row()]) })).toEqual({
-      cost: 0.6,
-      pricingStatus: "priced",
-      inFlight: true,
-    });
   });
 });
 

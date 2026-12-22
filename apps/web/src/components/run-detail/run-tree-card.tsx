@@ -8,9 +8,10 @@ import { GitBranch } from "lucide-react";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { cn } from "@appstrate/ui/cn";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
+import { isFailedRunStatus } from "@appstrate/ui/transcript/run-call";
 import { useLiveElapsedMs } from "@appstrate/ui/use-live-elapsed-ms";
-import { MCP_RUNS_LIMIT, useMcpRuns } from "../../hooks/use-mcp-runs";
-import { useRunAgentIdentity } from "../../hooks/use-run-agent-identity";
+import { useMcpRuns } from "../../hooks/use-mcp-runs";
+import { useRunAgentIdentity, type RunAgentIdentity } from "../../hooks/use-run-agent-identity";
 import { useRunAgentName } from "../../hooks/use-run-agent-name";
 import { useRunPageLink } from "../../hooks/use-run-page-href";
 import type { RunsBelow, TreeRun } from "../../hooks/use-run-tree";
@@ -22,7 +23,7 @@ import { INTEGRATED_TABLE_SURFACE } from "../../lib/table-surface";
 import { DataTable, type DataColumn, type RowBelow } from "../data-table";
 import { DetailSectionCard } from "../detail-section-card";
 import { PackageIcon } from "../package-icon";
-import { totalRunCost, type CostedRun } from "../run-cost";
+import { isCostKnown, totalRunCost, type CostedRun } from "../run-cost";
 import { RunCostReadout } from "../run-cost-readout";
 import { RunDuration } from "../run-duration";
 import { RunProvenanceBadges } from "../run-provenance-badges";
@@ -33,11 +34,20 @@ import { SpaceNameOf } from "../space-name";
 import { RunStatusBadge } from "../status-badge";
 import { SubRunsPill } from "../sub-runs-pill";
 import { LevelIndent } from "../unfold-lead";
+import { RunDegradedBadge } from "./run-warnings";
 
 /** Runs in one table: the tree's have a level, 0 for the run whose page it is. */
 interface Row {
   run: TreeRun;
   level: number;
+}
+
+/** The roots the run launched: their one page of `total`. */
+interface McpRuns {
+  rows: Row[];
+  total: number;
+  loading: boolean;
+  failure: RunsBelow["failure"];
 }
 
 export function RunTreeCard({
@@ -55,19 +65,20 @@ export function RunTreeCard({
 }) {
   const { t } = useTranslation("agents");
   const mcp = useMcpRuns(run.id, mcpLaunches);
-  const mcpBelow: RunsBelow & { total: number } = {
+  const mcpRuns: McpRuns = {
     rows: (mcp.data?.runs ?? []).map((launched) => ({ run: launched, level: 0 })),
     total: mcp.data?.total ?? 0,
-    loading: isQueryInFlight(mcp) ? Math.min(mcpLaunches?.length ?? 0, MCP_RUNS_LIMIT) : 0,
+    // Waited for only when the transcript says there are some.
+    loading: mcpLaunches !== null && isQueryInFlight(mcp),
     failure:
       !mcp.data && mcp.error ? { error: mcp.error, retry: () => void mcp.refetch() } : undefined,
   };
-  const apart = mcpBelow.rows.length > 0 || mcpBelow.loading > 0 || mcpBelow.failure;
+  const apart = mcpRuns.rows.length > 0 || mcpRuns.loading || mcpRuns.failure;
   // The sub-runs of a run whose tree lost its root are listed too: nothing on their rows says so.
   const allMcp =
     mcpLaunches !== null &&
-    mcpBelow.total <= mcpLaunches.length &&
-    mcpBelow.rows.every((row) => mcpLaunches.includes(row.run.id));
+    mcpRuns.total <= mcpLaunches.length &&
+    mcpRuns.rows.every((row) => mcpLaunches.includes(row.run.id));
   if (!below && !apart) return null;
 
   return (
@@ -81,7 +92,7 @@ export function RunTreeCard({
     >
       <div {...INTEGRATED_TABLE_SURFACE} className="-mt-px max-h-[36rem] overflow-y-auto">
         <TreeTable run={run} below={below} />
-        {apart && <RunsApart run={run} {...mcpBelow} allMcp={allMcp} />}
+        {apart && <RunsApart run={run} {...mcpRuns} allMcp={allMcp} />}
       </div>
     </DetailSectionCard>
   );
@@ -90,18 +101,18 @@ export function RunTreeCard({
 /** « 6 runs · 0,31 $ à ce stade » */
 function TreeTotal({ run }: { run: EnrichedRun }) {
   const { t } = useTranslation("agents");
-  const { cost, pricingStatus, inFlight } = totalRunCost(run);
+  const spent = totalRunCost(run);
   const count = 1 + (run.sub_runs?.total ?? 0);
   return (
     <span className="tabular-nums">
       {t("run.tree.runs", { count })}
-      {(cost !== null || pricingStatus === "unpriced") && (
+      {isCostKnown(spent) && (
         <>
           {" · "}
-          <RunCostReadout cost={cost} pricingStatus={pricingStatus} inFlight={inFlight} />
+          <RunCostReadout {...spent} />
         </>
       )}
-      {inFlight && ` ${t("run.tree.soFar")}`}
+      {spent.inFlight && ` ${t("run.tree.soFar")}`}
     </span>
   );
 }
@@ -119,7 +130,6 @@ function TimelineScope({ runs, children }: { runs: readonly TreeRun[]; children:
 function TimelineBar({ run }: { run: TreeRun }) {
   const axis = useContext(AxisContext);
   const bar = axis && runBar(run, axis);
-  const failed = run.status === "failed" || run.status === "timeout";
   return (
     <span aria-hidden className="bg-muted relative block h-2.5 w-full rounded-full">
       {bar && (
@@ -129,7 +139,7 @@ function TimelineBar({ run }: { run: TreeRun }) {
           style={{ left: `min(${bar.offset}%, 100% - 4px)`, width: `max(${bar.width}%, 4px)` }}
           className={cn(
             "absolute inset-y-0 rounded-full",
-            failed ? "bg-destructive" : "bg-primary",
+            isFailedRunStatus(run.status) ? "bg-destructive" : "bg-primary",
           )}
         />
       )}
@@ -146,14 +156,26 @@ function RunCell({
   level,
   current,
   agentName,
-  icon,
+  identity,
   children,
-}: Row & { current?: boolean; agentName: string; icon: ReactNode; children?: ReactNode }) {
+}: Row & {
+  current: boolean;
+  agentName: string;
+  identity: RunAgentIdentity;
+  children?: ReactNode;
+}) {
   const { t } = useTranslation(["agents", "common"]);
   const number = shownRunNumber(run);
   return (
     <span className="flex min-w-0 flex-1 items-center gap-2.5">
-      {icon}
+      <PackageIcon
+        type="agent"
+        id={run.packageId ?? agentName}
+        name={agentName}
+        icon={identity.icon}
+        color={identity.color}
+        className="size-6 rounded-md"
+      />
       <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
         <span
           aria-current={current ? "page" : undefined}
@@ -169,6 +191,7 @@ function RunCell({
           <span className="text-muted-foreground shrink-0 text-xs tabular-nums">{`#${number}`}</span>
         )}
         <RunProvenanceBadges run={run} />
+        <RunDegradedBadge metadata={run.metadata} />
         {run.status === "success" ? (
           <span className="sr-only">{t("status.success", { ns: "common" })}</span>
         ) : (
@@ -180,8 +203,6 @@ function RunCell({
     </span>
   );
 }
-
-const CELL_FIGURE = "relative z-10 text-xs tabular-nums";
 
 /**
  * The columns both tables share: which run, how long, how much (`cost`, a run's own by default).
@@ -210,29 +231,17 @@ function useRunCells(run: EnrichedRun, rows: readonly Row[]) {
       narrowWidth: 210,
       elastic: true,
       lead: ({ level }) => (level > 0 ? <LevelIndent level={level} /> : null),
-      cell: (row) => {
-        const name = agentName(row.run);
-        const identity = identityOf(row.run);
-        return (
-          <RunCell
-            {...row}
-            current={row.run.id === run.id}
-            agentName={name}
-            icon={
-              <PackageIcon
-                type="agent"
-                id={row.run.packageId ?? name}
-                name={name}
-                icon={identity.icon}
-                color={identity.color}
-                className="size-6 rounded-md"
-              />
-            }
-          >
-            {extra?.(row)}
-          </RunCell>
-        );
-      },
+      cell: (row) => (
+        <RunCell
+          run={row.run}
+          level={row.level}
+          current={row.run.id === run.id}
+          agentName={agentName(row.run)}
+          identity={identityOf(row.run)}
+        >
+          {extra?.(row)}
+        </RunCell>
+      ),
       placeholder: (
         <span className="flex min-w-0 flex-1 items-center gap-2.5">
           <Skeleton className="size-6 shrink-0 rounded-md" />
@@ -247,7 +256,7 @@ function useRunCells(run: EnrichedRun, rows: readonly Row[]) {
       width: 84,
       align: "end",
       cell: ({ run: shown }) => (
-        <span className={CELL_FIGURE}>
+        <span className="relative z-10 text-xs tabular-nums">
           <RunTotalCost run={costed(shown)} />
         </span>
       ),
@@ -301,7 +310,7 @@ function RunsApart({
   loading,
   failure,
   allMcp,
-}: RunsBelow & { run: EnrichedRun; total: number; allMcp: boolean }) {
+}: McpRuns & { run: EnrichedRun; allMcp: boolean }) {
   const { t } = useTranslation("agents");
   const titleId = useId();
   const title = t(allMcp ? "run.mcpRuns.title" : "run.mcpRuns.otherTitle");
@@ -329,7 +338,7 @@ function RunsApart({
           cells.cost((launched) => launched),
         ]}
         rows={rows}
-        isLoading={loading > 0}
+        isLoading={loading}
         isError={!!failure}
         error={
           failure && (

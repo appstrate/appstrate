@@ -1,19 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Follow a launched run in the chat: its row (`GET /api/runs/{id}`), read at mount, each time the
- * host's organization stream opens, once the run ended and when a run below it moved (the frames
- * carry no count); that stream's updates until the run and those below it are over; and the
- * AUTHORITATIVE list of what it produced, read once it ended and each time its transcript
- * announces a file while it runs (`refreshFiles`). An open run's sub-runs are read by one read of
- * its tree ({@link useRunsBelow}). The transcript itself is the shared renderer's
- * (`NestedRunBlock`). It opens no connection of its own: a browser holds few per origin, a thread
- * any number of runs.
+ * Follow a launched run in the chat: its row, the files it produced and the runs below it; its
+ * transcript is the shared renderer's (`NestedRunBlock`). Nothing here opens a connection: a browser
+ * holds few per origin, a thread any number of runs.
  */
 
 import { useCallback, useEffect, useMemo } from "react";
 import {
-  hashKey,
   queryOptions,
   useQueries,
   useQuery,
@@ -24,6 +18,7 @@ import {
 } from "@tanstack/react-query";
 import { runProducedFilesPath } from "@appstrate/core/start-run-client";
 import { canReadRuns } from "@appstrate/core/permissions";
+import { readAllPages } from "@appstrate/ui/keyset-paging";
 import { useChatTransport, type ChatTransport } from "./runtime-context.ts";
 import type { RunFacts } from "@appstrate/ui/transcript/nested-run-host";
 import { isTerminalRunStatus, type RunCall } from "@appstrate/ui/transcript/run-call";
@@ -39,18 +34,7 @@ import {
 import type { RunStatus } from "@appstrate/core/run-status";
 
 interface RunStatusStream {
-  status: RunStatus | undefined;
   packageId: string | undefined;
-  /** Its agent's name as its row holds it, once read. */
-  agentName: string | undefined;
-  /** ISO timestamp the run started executing, once reported. */
-  startedAt: string | undefined;
-  /** `runs.duration` in ms, once reported: what the run page shows. */
-  duration: number | undefined;
-  /** The run's own failure message (`runs.error`), once reported. */
-  error: string | undefined;
-  /** Its row counts runs below it. */
-  hasSubRuns: boolean;
   /**
    * Files this run PRODUCED (`/api/files`). The caller unions it with the files its launch result
    * lists, never replaces them.
@@ -90,9 +74,7 @@ function laterRun(held: RunUpdate | undefined, next: RunUpdate): RunUpdate {
     status: next.status,
     packageId: next.packageId ?? held?.packageId,
     agentName: next.agentName ?? held?.agentName,
-    startedAt: next.startedAt ?? held?.startedAt,
     duration: next.duration ?? held?.duration,
-    error: next.error ?? held?.error,
     // The counts are the row's alone: its `null` says none, where a frame says nothing.
     toolCalls: next.toolCalls === undefined ? held?.toolCalls : next.toolCalls,
     subRuns: next.subRuns === undefined ? held?.subRuns : next.subRuns,
@@ -107,36 +89,8 @@ function dropRead(client: QueryClient, queryKey: QueryKey): void {
 /** How long the frames of a run's sub-runs are gathered before its row is read for them. */
 const SUB_RUNS_REREAD_MS = 2_000;
 
-/** The reads due, by run: every line showing a run asks for the same one. */
-const rereads = new WeakMap<
-  QueryClient,
-  Map<string, { at: number; timer: ReturnType<typeof setTimeout> }>
->();
-
-/**
- * Reads a run's row again within `delay`, with its tree when one is open, in one read however
- * many ask meanwhile. What no line shows any more is not read.
- */
-function rereadRun(client: QueryClient, runKey: QueryKey, delay: number): void {
-  const due = rereads.get(client) ?? new Map();
-  rereads.set(client, due);
-  const run = hashKey(runKey);
-  const at = Date.now() + delay;
-  const planned = due.get(run);
-  if (planned && planned.at <= at) return;
-  clearTimeout(planned?.timer);
-  const timer = setTimeout(() => {
-    due.delete(run);
-    dropRead(client, runKey);
-    dropRead(client, treeKeyOf(runKey));
-    void client.invalidateQueries({ queryKey: runKey });
-  }, delay);
-  due.set(run, { at, timer });
-}
-
 const NO_FILES: ChatRunFile[] = [];
 
-/** Where the chat keeps what it reads of a run: its row, and under it its files and its tree. */
 function runKeyOf(
   transport: ChatTransport | null,
   runId: string | undefined,
@@ -147,7 +101,6 @@ function runKeyOf(
 
 const treeKeyOf = (runKey: QueryKey): QueryKey => [...runKey, "tree"];
 
-/** Reads `path` in the space the run ran in. */
 async function readJson(
   transport: ChatTransport | null,
   spaceId: string | undefined,
@@ -156,7 +109,6 @@ async function readJson(
   return (await requestInSpace(transport!.request, spaceId)(path)).json();
 }
 
-/** A run's row, one cache entry for all that shows the run. */
 function runRowQuery(
   client: QueryClient,
   transport: ChatTransport | null,
@@ -191,10 +143,7 @@ const factsById = (rows: readonly RunUpdate[]): ReadonlyMap<string, RunFacts> =>
 const factsOfReads = (reads: UseQueryResult<RunUpdate>[]) =>
   factsById(reads.flatMap(({ data }) => (data ? [data] : [])));
 
-/**
- * What is known of the runs `calls` launched, by id: off the rows their own lines read and follow
- * ({@link useRunStatus}), with no request of its own.
- */
+/** The rows of the runs `calls` launched, by id, as {@link useRunStatus} reads them: no request. */
 export function useRunFacts(calls: readonly RunCall[]): ReadonlyMap<string, RunFacts> {
   const transport = useChatTransport();
   const client = useQueryClient();
@@ -213,16 +162,12 @@ export function useRunFacts(calls: readonly RunCall[]): ReadonlyMap<string, RunF
   });
 }
 
-/** The route's largest page. */
 const TREE_PAGE_SIZE = 100;
 const TREE_FIELDS = ["id", "status", "agent_name", "duration", "tool_call_count", "sub_runs"].join(
   ",",
 );
 
-/**
- * What is known of the runs below run `runId`, at every depth, by id: one read of its tree, all
- * pages, while `open`; read again with the run's own row ({@link useRunStatus}).
- */
+/** The runs below run `runId`, at every depth, by id: its tree, read with its own row while `open`. */
 export function useRunsBelow(
   runId: string,
   spaceId: string | undefined,
@@ -231,21 +176,16 @@ export function useRunsBelow(
   const transport = useChatTransport();
   const { data } = useQuery({
     queryKey: treeKeyOf(runKeyOf(transport, runId, spaceId)),
-    queryFn: async () => {
-      const rows: RunUpdate[] = [];
-      for (;;) {
-        const last = rows[rows.length - 1]?.id;
+    queryFn: () =>
+      readAllPages(async (startingAfter) => {
         const query = new URLSearchParams({
           root_run_id: runId,
           limit: String(TREE_PAGE_SIZE),
           fields: TREE_FIELDS,
-          ...(last ? { startingAfter: last } : {}),
+          ...(startingAfter ? { startingAfter } : {}),
         });
-        const page = parseRunPage(await readJson(transport, spaceId, `/api/runs?${query}`));
-        rows.push(...page.data);
-        if (!page.hasMore || page.data.length === 0) return rows;
-      }
-    },
+        return parseRunPage(await readJson(transport, spaceId, `/api/runs?${query}`));
+      }),
     enabled: open && !!transport,
     staleTime: 0,
   });
@@ -253,9 +193,12 @@ export function useRunsBelow(
 }
 
 /**
+ * Keeps the row of a run current while a line shows it (see {@link useRunFacts}), and reads what the
+ * run produced once it ended.
+ *
  * @param runId       the launched run id (`run_…`), or undefined to stay idle.
  * @param initialStatus status already known from the launch result (e.g.
- *                      `start_run` returns a terminal run) — seeds the line's status
+ *                      `start_run` returns a terminal run) — seeds the run's row
  *                      and follows nothing when already terminal.
  * @param spaceId      the space the run ran in (the space of the conversation's call
  *                      that launched it): its reads name that space, whether or
@@ -285,14 +228,24 @@ export function useRunStatus(
 
   useEffect(() => {
     if (!readsRun || !moves) return;
+    let gathering: ReturnType<typeof setTimeout> | undefined;
+    const readAgain = () => {
+      clearTimeout(gathering);
+      gathering = undefined;
+      dropRead(client, runKey);
+      dropRead(client, treeKeyOf(runKey));
+      void client.invalidateQueries({ queryKey: runKey });
+    };
+    // What was gathered is read even once this ends: the row may say all is over before the tree does.
     return transport.followRuns({
       onUpdate: (update) => {
-        if (update.rootRunId === runId) rereadRun(client, runKey, SUB_RUNS_REREAD_MS);
+        if (update.rootRunId === runId) gathering ??= setTimeout(readAgain, SUB_RUNS_REREAD_MS);
         if (update.id !== runId) return;
         client.setQueryData<RunUpdate>(runKey, (held) => laterRun(held, update));
-        if (isTerminalRunStatus(update.status)) rereadRun(client, runKey, 0);
+        // The frame does not carry the row's counts.
+        if (isTerminalRunStatus(update.status)) readAgain();
       },
-      onOpen: () => rereadRun(client, runKey, 0),
+      onOpen: readAgain,
     });
   }, [transport, client, readsRun, moves, runId, runKey]);
 
@@ -319,13 +272,7 @@ export function useRunStatus(
   }, [transport, over, refreshFiles]);
 
   return {
-    status: over || !isTerminalRunStatus(initialStatus) ? run?.status : initialStatus,
     packageId: run?.packageId ?? initialPackageId,
-    agentName: run?.agentName ?? undefined,
-    startedAt: run?.startedAt ?? undefined,
-    duration: run?.duration ?? undefined,
-    error: run?.error ?? undefined,
-    hasSubRuns: (run?.subRuns?.total ?? 0) > 0,
     producedFiles: produced?.files ?? NO_FILES,
     producedFilesTruncated: produced?.hasMore === true,
     runDenied: !access.runs,

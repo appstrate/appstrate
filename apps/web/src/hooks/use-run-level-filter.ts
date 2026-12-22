@@ -6,26 +6,23 @@ import type { ListState } from "../lib/list-params";
 
 const LEVELS = ["root", "all"] as const;
 
-/** `root`: the runs no other run launched, their sub-runs unfolding under them. `all`: every run, flat. */
-export type RunLevel = (typeof LEVELS)[number];
-
 /**
- * The level dimension of a run list, on the screen's own default: always one of the two, and only
- * the other one is written to the list's state.
+ * The level dimension of a run list. `root`: the runs no other run launched, unfolding their
+ * sub-runs; `all`: every run, flat. The list's state holds it only off the screen's default.
  */
 export function useRunLevelFilter(
   list: Pick<ListState, "values" | "setValues">,
-  defaultLevel: RunLevel,
+  defaultLevel: (typeof LEVELS)[number],
 ) {
   const { t } = useTranslation("agents");
-  const level = list.values("level", LEVELS)[0] ?? defaultLevel;
+  const picked = list.values("level", LEVELS)[0] ?? defaultLevel;
   const write = list.setValues("level");
   const setLevel = (next: string = defaultLevel) => write(next === defaultLevel ? [] : [next]);
   const filter: FilterSpec = {
     id: "level",
     label: t("runs.filterLevel"),
     single: true,
-    values: [level],
+    values: [picked],
     defaultValues: [defaultLevel],
     everything: "all",
     options: [
@@ -34,5 +31,9 @@ export function useRunLevelFilter(
     ],
     onChange: ([next]) => setLevel(next),
   };
-  return { level, showEveryLevel: () => setLevel("all"), filter };
+  return {
+    level: picked === "root" ? picked : undefined,
+    showEveryLevel: () => setLevel("all"),
+    filter,
+  };
 }

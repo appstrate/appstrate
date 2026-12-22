@@ -6,29 +6,16 @@ import { describe, expect, it } from "bun:test";
 import type { SubRunsSummary } from "@appstrate/shared-types";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { render } from "../../test/render.tsx";
+import { makeSubRuns } from "../../test/run-fixture.ts";
 import { SubRunsPill } from "../sub-runs-pill.tsx";
 
 await i18nReady;
 await i18n.changeLanguage("fr");
 await i18n.loadNamespaces(["chat"]);
 
-function pill(
-  over: Partial<SubRunsSummary>,
-  noun?: React.ComponentProps<typeof SubRunsPill>["noun"],
-) {
+function pill(over: Partial<SubRunsSummary>, inPanel?: boolean) {
   const html = render(
-    <SubRunsPill
-      noun={noun}
-      subRuns={{
-        total: 5,
-        active: 0,
-        failed: 0,
-        cost: null,
-        cost_pricing_status: null,
-        tool_call_count: null,
-        ...over,
-      }}
-    />,
+    <SubRunsPill inPanel={inPanel} subRuns={makeSubRuns({ total: 5, ...over })} />,
   );
   const [drawn, spoken] = html.split('<span class="sr-only">');
   const text = (part = "") => part.replace(/<[^>]*>/g, "");
@@ -49,7 +36,7 @@ describe("SubRunsPill", () => {
   });
 
   it("draws a conversation's total and failures alone, and says those in flight too", () => {
-    const inPanel = (over: Partial<SubRunsSummary>) => pill(over, "chat:transcript.run.subAgents");
+    const inPanel = (over: Partial<SubRunsSummary>) => pill(over, true);
     const both = inPanel({ failed: 1, active: 4 });
     // The cross, then its count: colour is not alone in saying a failure.
     expect(both.html).toMatch(/>5<span[^>]*><svg[^>]*lucide-x[^>]*>.*?<\/svg>1<\/span>/);
@@ -57,12 +44,9 @@ describe("SubRunsPill", () => {
     expect(both.spoken).toBe("5 sous-agents, 1 échec, 4 en cours");
     expect(inPanel({ active: 4 }).drawn).toBe("5");
     expect(inPanel({ active: 4 }).html).not.toContain("lucide-x");
-    // A run screen spells all three.
-    expect(pill({ failed: 1, active: 4 }).drawn).toBe("5 · 1 échec · 4 en cours");
   });
 
   it("draws nothing for a run with none below it", () => {
     expect(render(<SubRunsPill subRuns={null} />)).toBe("");
-    expect(render(<SubRunsPill subRuns={undefined} />)).toBe("");
   });
 });

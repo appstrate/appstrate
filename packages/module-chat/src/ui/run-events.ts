@@ -28,45 +28,27 @@ import { unwrapMcpResult } from "@appstrate/core/mcp-result";
 import type { RunFacts } from "@appstrate/ui/transcript/nested-run-host";
 
 /**
- * The message a terminal run's line shows under it, its outcome's label on the line: the run's own error
- * (`runs.error`), for a run that failed or timed out with one. Not for a cancellation, whose
- * label already says it all.
- */
-export function runFailureMessage(
-  status: RunStatus | undefined,
-  error: string | undefined,
-): string | undefined {
-  return (status === "failed" || status === "timeout") && error ? error : undefined;
-}
-
-/**
- * What a run's line reads of the run: from the host's `run_update` frames, and from the resource,
- * which alone carries the name and the counts (`undefined`: not said; `null`: none, or not recorded).
+ * What the chat reads of a run, from the host's `run_update` frames and from its row, which alone
+ * carries the name and the counts. `undefined`: not said; `null`: none, or not recorded.
  */
 export interface RunUpdate {
   id: string;
   status: RunStatus;
   packageId?: string | null | undefined;
   agentName?: string | null | undefined;
-  error?: string | null | undefined;
-  startedAt?: string | null | undefined;
   duration?: number | null | undefined;
   /** The root of its tree, on a frame; `null` on a root. */
   rootRunId?: string | null | undefined;
   toolCalls?: number | null | undefined;
-  /** The runs below it, at every depth; `active`: not over. */
   subRuns?: { total: number; active: number; failed: number } | null | undefined;
 }
 
-/** {@link RunUpdate} from `GET /api/runs/:id`, its snake_case fields mapped onto the frame's casing. */
 const runResourceSchema = z
   .object({
     id: z.string(),
     status: z.enum(runStatusValues),
     packageId: z.string().nullable().optional(),
     agent_name: z.string().nullable().optional(),
-    error: z.string().nullable().optional(),
-    started_at: z.string().nullable().optional(),
     duration: z.number().nullable().optional(),
     tool_call_count: z.number().nullable().optional(),
     sub_runs: z
@@ -74,10 +56,9 @@ const runResourceSchema = z
       .nullable()
       .optional(),
   })
-  .transform(({ agent_name, started_at, tool_call_count, sub_runs, ...rest }): RunUpdate => ({
+  .transform(({ agent_name, tool_call_count, sub_runs, ...rest }): RunUpdate => ({
     ...rest,
     agentName: agent_name,
-    startedAt: started_at,
     toolCalls: tool_call_count,
     subRuns: sub_runs,
   }));
@@ -94,7 +75,6 @@ export function parseRunPage(body: unknown): z.infer<typeof runPageSchema> {
   return runPageSchema.parse(body);
 }
 
-/** What the shared renderer says of a run, off what is read of it. */
 export function runFactsOf({
   status,
   agentName,

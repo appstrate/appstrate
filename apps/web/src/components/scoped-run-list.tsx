@@ -13,16 +13,15 @@ import { useAdmittingSpaces, useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useRunFacets } from "../hooks/use-run-facets";
 import { readerFiltered } from "../lib/list-filters";
 
-/** One agent's runs, or one schedule's. */
 type RunScope = { packageId: string } | { scheduleId: string };
 
 /**
  * The runs of one agent or one schedule, in a detail panel: the same columns,
  * page size and count as the runs page, with search and status filter held by
  * the panel itself. A filtered list that finds nothing offers to clear the
- * filters rather than the panel's own empty state. An agent's runs also take the runs page's
- * period, « Mes runs », unread and level filters, on every level at first: a sub-run of the agent is
- * one of its runs; a schedule's endpoint takes only status and search, and its runs are roots.
+ * filters rather than the panel's own empty state. An agent's list starts on every level: a sub-run
+ * of the agent is one of its runs. A schedule's endpoint takes only status and search, and its runs
+ * are roots.
  * In « Tous les espaces » an agent's runs are those of every space the reader reaches, each row
  * naming its space, as on the runs page; a schedule's stay its space's.
  */

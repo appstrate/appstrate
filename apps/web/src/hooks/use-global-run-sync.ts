@@ -234,7 +234,7 @@ export function orgRunKeys(orgId: string): readonly (readonly unknown[])[] {
     agentsKeys.inOrg(orgId),
     packageKeys.familyInOrg("agents", orgId),
     ...ORG_WIDE_RUN_READS,
-    runTreeKeys.inOrg(orgId),
+    runTreeKeys.all,
   ];
 }
 

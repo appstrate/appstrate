@@ -28,7 +28,6 @@ import { ConversationFileRow } from "./conversation-file-row";
 import { openItemTrigger } from "./use-open-item";
 import {
   openAgent,
-  openAgentOrigin,
   openToolCallId,
   revealMissed,
   shownFile,
@@ -294,15 +293,9 @@ function ConversationContext({
                 conversationId={conversationId}
                 active={active}
                 open={openAgent(state)}
-                origin={openAgentOrigin(state)}
                 missing={revealMissed(state)}
-                onOpen={(agent, from) =>
-                  dispatch({ type: "show-item", item: { kind: "run", ...agent }, from })
-                }
-                onClose={() => dispatch({ type: "close-item" })}
-                onBack={() => dispatch({ type: "back" })}
+                dispatch={dispatch}
                 onShowInThread={(runId) => onShowInThread({ kind: "run", id: runId })}
-                onSelectFile={(file) => dispatch({ type: "show-file", file, from: "agents" })}
               />
             ) : null}
             {id === "files" ? (

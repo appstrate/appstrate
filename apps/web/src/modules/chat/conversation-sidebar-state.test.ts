@@ -6,7 +6,6 @@ import {
   conversationSidebarReducer,
   heldLocalUrl,
   openAgent,
-  openAgentOrigin,
   openToolCallId,
   contextTabState,
   readContextTab,
@@ -374,19 +373,20 @@ describe("conversation sidebar agents", () => {
       },
     ];
     const deep = steps.reduce(conversationSidebarReducer, INITIAL_CONVERSATION_SIDEBAR_STATE);
-    expect(openAgent(deep)).toEqual({ id: "grandchild", above: ["lead", "child"] });
-    expect(openAgentOrigin(deep)).toBe("child");
+    expect(openAgent(deep)).toMatchObject({
+      id: "grandchild",
+      above: ["lead", "child"],
+      from: { id: "child" },
+    });
 
     const child = conversationSidebarReducer(deep, { type: "back" });
-    expect(openAgent(child)).toEqual({ id: "child", above: ["lead"] });
+    expect(openAgent(child)).toMatchObject({ id: "child", above: ["lead"] });
     const lead = conversationSidebarReducer(child, { type: "back" });
-    expect(openAgentId(lead)).toBe("lead");
-    expect(openAgentOrigin(lead)).toBe("summary");
+    expect(openAgent(lead)).toMatchObject({ id: "lead", from: "summary" });
     expect(conversationSidebarReducer(lead, { type: "back" })).toMatchObject({
       expanded: true,
       activeTab: "summary",
       selectedItem: null,
-      cameFrom: [],
     });
   });
 
@@ -399,8 +399,7 @@ describe("conversation sidebar agents", () => {
       conversationSidebarReducer,
       INITIAL_CONVERSATION_SIDEBAR_STATE,
     );
-    expect(openAgentId(other)).toBe("other");
-    expect(openAgentOrigin(other)).toBeNull();
+    expect(openAgent(other)).toEqual({ id: "other", above: [], from: undefined });
     expect(openAgentId(conversationSidebarReducer(other, { type: "back" }))).toBeNull();
   });
 
@@ -411,8 +410,8 @@ describe("conversation sidebar agents", () => {
       { type: "close-file" },
     ];
     const back = steps.reduce(conversationSidebarReducer, INITIAL_CONVERSATION_SIDEBAR_STATE);
-    expect(openAgentOrigin(back)).toBe("summary");
-    expect(conversationSidebarReducer(back, { type: "close-item" }).cameFrom).toEqual([]);
+    expect(openAgent(back)?.from).toBe("summary");
+    expect(conversationSidebarReducer(back, { type: "close-item" }).selectedItem).toBeNull();
   });
 
   it("opens again on the Agents list, the agent open and saying so, when the thread does not hold its line", () => {
@@ -455,12 +454,15 @@ describe("conversation sidebar agents", () => {
       conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, steps[0]!),
     );
     expect(revealMissed(lead)).toBe(true);
-    expect(openAgentOrigin(lead)).toBe("summary");
+    expect(openAgent(lead)?.from).toBe("summary");
     const child = steps.reduce(conversationSidebarReducer, INITIAL_CONVERSATION_SIDEBAR_STATE);
-    expect(openAgent(missedOn("child", child))).toEqual({ id: "child", above: ["lead"] });
-    expect(openAgentOrigin(missedOn("child", child))).toBe("lead");
+    expect(openAgent(missedOn("child", child))).toMatchObject({
+      id: "child",
+      above: ["lead"],
+      from: { id: "lead", from: "summary" },
+    });
     // Another one than the open one was not opened from there.
-    expect(openAgentOrigin(missedOn("other", child))).toBeNull();
+    expect(openAgent(missedOn("other", child))).toMatchObject({ id: "other", from: undefined });
   });
 });
 

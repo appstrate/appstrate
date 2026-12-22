@@ -57,7 +57,7 @@ export function RunsPage() {
   const hiddenPage = useFirstRunsPage({
     spanning: true,
     spaces: { spaceKind: "personal" },
-    level: level === "root" ? "root" : undefined,
+    level,
     limit: 1,
     enabled: teamPreset,
   });

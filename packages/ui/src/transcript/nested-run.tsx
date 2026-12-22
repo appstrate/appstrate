@@ -1,19 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A run a tool call names, drawn as that run wherever the call is (a chat reply, a run's Journal,
- * a run nested in either): folded, a header and what its row says of it ({@link runSummary}), a
- * failure below it included; opened, what the run did, live, on the rail an activity lays its
- * steps on: its reasoning, its activities, its system steps, its answer, drawn by the same renderer
- * as the transcript holding it ({@link TranscriptBlocks}), in that transcript's flow (it scrolls
- * with it, nothing of its own), and any run inside it the same way. Its system instructions and its
- * user-role messages (its prompt, its instruction) are its page's, never drawn here. A long run
- * stays light: its activities are folded, and a folded panel is unmounted. For a reader who follows
- * the work (`activity-auto-open.ts`) it reads open while it is known to run (the host reports it
- * running, or the transcript around it still runs) and folded once settled; otherwise folded
- * throughout. The reader's toggle holds either way. Its transcript is read from its first opening
- * on, never before. A run already open higher up is not opened again: its line says so and links to
- * its page.
+ * A run a tool call names, drawn as that run wherever the call is: folded, what its row says
+ * ({@link runSummary}); open, what it did, live, drawn as the transcript holding it is and in its
+ * flow. Its system instructions and user-role messages are its page's. Nothing is read before the
+ * first opening, and a folded panel is unmounted: a long run stays light. For a reader who follows
+ * the work (`activity-auto-open.ts`) it reads open while it is known to run.
  */
 
 import * as React from "react";
@@ -33,6 +25,7 @@ import {
 import { useActivityAutoOpenEnabled } from "./activity-auto-open.ts";
 import { CallName } from "./call-step.tsx";
 import {
+  isFailedRunStatus,
   isTerminalRunStatus,
   launchEndKey,
   runCallLabel,
@@ -115,10 +108,7 @@ function RetryReadButton({ onRetry }: { onRetry: () => void }) {
   );
 }
 
-/**
- * What the run is at, then the failures below it. On one line with the name they give way before
- * it, the failures never; under it (`run-head.tsx`) they are a text that breaks between two figures.
- */
+/** On one line with the name, the figures give way before it, the failures never (`run-head.tsx`). */
 function RunFigures({ figures, failedBelow }: { figures: string[]; failedBelow: number }) {
   const { t } = useTranscriptText();
   return (
@@ -221,9 +211,10 @@ export function NestedRunBlock({
               : undefined,
         });
   const failedBelow = facts?.subRuns?.failed ?? 0;
-  const failure =
-    launchFailed || status === "failed" || status === "timeout"
-      ? { label: launchFailed ? t("run.launchFailed") : t(`common:status.${status}`) }
+  const failure = launchFailed
+    ? t("run.launchFailed")
+    : isFailedRunStatus(status)
+      ? t(`common:status.${status}`)
       : undefined;
   const href =
     runId && spaceId && host?.runHref
@@ -249,7 +240,7 @@ export function NestedRunBlock({
     trailing || failure ? (
       <>
         {trailing}
-        {failure ? <FailedGlyph label={failure.label} /> : null}
+        {failure ? <FailedGlyph label={failure} /> : null}
       </>
     ) : null;
   const canOpen = runId !== null && host !== null && spaceId !== null && !unreadable;

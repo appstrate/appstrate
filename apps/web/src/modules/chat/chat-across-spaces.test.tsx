@@ -50,13 +50,9 @@ const THREAD_LOADING = "Chargement…";
 /** The Agents list's props past its conversation: every line folded. */
 const AGENTS_PROPS = {
   open: null,
-  origin: null,
   missing: false,
-  onOpen: () => {},
-  onClose: () => {},
-  onBack: () => {},
+  dispatch: () => {},
   onShowInThread: () => {},
-  onSelectFile: () => {},
 };
 
 /** `node` with « Tous les espaces » chosen and, when `spaces` is given, the space listing answered. */

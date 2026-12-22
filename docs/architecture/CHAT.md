@@ -19,7 +19,7 @@ A call that launched a run is drawn as that run (`nested-run.tsx`), in the threa
 - **Its folded line speaks from its row, never from its transcript**: outcome, duration, tools and sub-agents once over; in flight, its sub-agents alone, since nothing reads the row again at each tool call. A part that is zero or was not recorded is left out. A failure below a run that succeeded is said on the line.
 - **The host hands those facts over by run id** (`NestedRunHost.runs`): the renderer reads nothing but transcripts. In the chat they are the rows its lines follow; in the Journal, the list of the runs the run launched.
 - **The runs one assistant message launched stand under one header**, counted off the same facts; how many are over is left out while the state of one is not known. Two messages launching one run each launched them one after the other, and stay apart.
-- **The chat reads a row again only when it can have changed** (`useRunStatus`): when a line starts showing it, each time the organization's stream opens (what moved while it was closed was missed), once the run ended, and when the organization's stream names it as the root of a run that moved, at most every two seconds. The frames carry no count, and each line reading on each frame would multiply the requests by the sub-runs.
+- **The chat reads a row again only when it can have changed** (`useRunStatus`): when a line starts showing it, each time the organization's stream opens (what moved while it was closed was missed), once the run ended, and two seconds after the first frame naming it as the root of a run that moved. The frames carry no count; those that come within the two seconds share one read.
 - **An open run's sub-runs are one read of its tree**, whatever their number and depth. A folded one costs its own row alone.
 - **The page names the runs a transcript launched** (`TranscriptText.runsAs`): agents and sub-agents in a conversation, runs and sub-runs on a run's page, as its tree does.
 
@@ -35,7 +35,7 @@ The panel's Agents tab (`conversation-agents-tab.tsx`) lists the runs the conver
 
 ## What a conversation reached
 
-Its files (`GET /api/files?context_chat_session_id=`) and its integrations (`listSessionIntegrations`, read from `connection_calls`) cover its own calls and attachments, the runs it launched and every run of their trees, by one condition: `conversationRunIds` (`@appstrate/db/conversation-runs`, see `RUN_TREES.md` "Reading a tree"). A run launched through the MCP server by one of those runs is outside it.
+Its files (`GET /api/files?context_chat_session_id=`) and its integrations (`listSessionIntegrations`, read from `connection_calls`) cover its own calls and attachments, and those of the runs `RUN_TREES.md` ("Reading a tree") calls a conversation's. A run launched through the MCP server by one of those runs is outside it.
 
 ## What a turn knows before its first tool call
 

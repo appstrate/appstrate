@@ -3,24 +3,27 @@
 import { useTranslation } from "react-i18next";
 import { GitBranch, X } from "lucide-react";
 import type { SubRunsSummary } from "@appstrate/shared-types";
-import { describeSubRuns, type SubRunsNoun } from "../lib/sub-runs";
+import { describeSubRuns } from "../lib/sub-runs";
 
 /**
  * How many runs a run has below it, and how many of them failed or still go; nothing without any.
- * A conversation's panel has no room for words beside a name: a cross counts the failures there, and
- * its head and the line's glyph say what still goes.
+ * `inPanel`: a conversation's panel calls them sub-agents and has no room for words beside a name. A
+ * cross counts the failures there, and its head and the line's glyph say what still goes.
  */
 export function SubRunsPill({
   subRuns,
-  noun,
+  inPanel = false,
 }: {
-  subRuns: SubRunsSummary | null | undefined;
-  noun?: SubRunsNoun;
+  subRuns: SubRunsSummary | null;
+  inPanel?: boolean;
 }) {
   const { t } = useTranslation("agents");
-  if (subRuns == null) return null;
-  const { failed, active, sentence } = describeSubRuns(subRuns, t, noun);
-  const inPanel = noun === "chat:transcript.run.subAgents";
+  if (!subRuns) return null;
+  const { failed, active, sentence } = describeSubRuns(
+    subRuns,
+    t,
+    inPanel ? "chat:transcript.run.subAgents" : undefined,
+  );
   return (
     <span className="border-border text-muted-foreground inline-flex h-5 max-w-full shrink-0 items-center gap-1 rounded-full border px-1.5 text-xs font-medium tabular-nums">
       <GitBranch size={12} className="shrink-0" aria-hidden />

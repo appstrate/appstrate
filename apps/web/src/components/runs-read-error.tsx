@@ -20,7 +20,7 @@ export function RunsReadError({
       <span>
         {message} {errorMessage(error)}
       </span>
-      <Button variant="link" size="sm" className="h-8 px-0" onClick={retry}>
+      <Button variant="link" size="sm" className="desktop-pointer:h-8 h-11 px-0" onClick={retry}>
         {t("btn.retry")}
       </Button>
     </div>

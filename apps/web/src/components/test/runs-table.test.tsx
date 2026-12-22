@@ -19,7 +19,6 @@ import { installSpaStorage } from "../../test/fake-storage.ts";
 import { render } from "../../test/render.tsx";
 import { makeRun, STARTED_AT } from "../../test/run-fixture.ts";
 import { memberSpaceClient, renderInSpace, testSpace } from "../../test/space-context.ts";
-import { visibleColumns } from "../../lib/column-visibility.ts";
 import { formatDateField } from "../../lib/format-date.ts";
 
 installSpaStorage();
@@ -159,19 +158,6 @@ describe("the trigger column", () => {
     const html = table([makeRun({ user_name: null })]);
     expect(html).not.toContain("Alice");
     expect(html).toContain("text-muted-foreground/50");
-  });
-});
-
-describe("the cost column", () => {
-  it("shows to a reader who hid other columns before it existed, and hides like them", () => {
-    // What is stored is the columns hidden (`stores/column-visibility-store.ts`).
-    function Probe({ hidden }: { hidden: string[] }) {
-      return visibleColumns(useRunColumns({ agentName, agentIdentity }), hidden)
-        .map((column) => column.id)
-        .join(",");
-    }
-    expect(render(<Probe hidden={["trigger"]} />)).toBe("status,run,cost");
-    expect(render(<Probe hidden={["cost"]} />)).toBe("status,run,trigger");
   });
 });
 

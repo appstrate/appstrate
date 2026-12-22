@@ -13,7 +13,6 @@ import { useTranslation } from "react-i18next";
 import { useFirstRunsPage, useRuns, type RunKindFilter } from "../hooks/use-paginated-runs";
 import { useRunAgentName } from "../hooks/use-run-agent-name";
 import { useRunAgentIdentity } from "../hooks/use-run-agent-identity";
-import type { RunLevel } from "../hooks/use-run-level-filter";
 import { useUnfoldedRuns } from "../hooks/use-unfolded-runs";
 import { useDebouncedValue } from "../hooks/use-debounced-value";
 import { MatchingSubRuns } from "./matching-sub-runs";
@@ -52,7 +51,7 @@ interface RunListProps {
   /** With `spanning`: only the runs of these spaces (the runs page's space filter). */
   spaces?: RunSpaceScope;
   /** `root`: roots alone, unfolding. A schedule's runs are roots without it. */
-  level?: RunLevel;
+  level?: "root";
   /** With `level="root"`: turns to every level, offered when the filters also match sub-runs. */
   onShowEveryLevel?: () => void;
   /**
@@ -79,7 +78,7 @@ export function RunList({
   unread,
   spanning = false,
   spaces,
-  level = "all",
+  level,
   onShowEveryLevel,
   toolbar,
 }: RunListProps) {
@@ -104,7 +103,7 @@ export function RunList({
     period,
     unread,
   };
-  const query = useRuns({ ...request, level: rootsOnly ? "root" : undefined });
+  const query = useRuns({ ...request, level });
   const { data, isLoading, isError, error } = query;
 
   const runs: EnrichedRun[] = useMemo(() => data?.pages.flatMap((page) => page.data) ?? [], [data]);
@@ -144,7 +143,9 @@ export function RunList({
     <div>
       {toolbar?.({ columns: menu })}
 
-      {rootsOnly && <MatchingSubRuns count={matchingSubRuns} onShow={onShowEveryLevel} />}
+      {rootsOnly && onShowEveryLevel && (
+        <MatchingSubRuns count={matchingSubRuns} onShow={onShowEveryLevel} />
+      )}
 
       <RunsTable
         runs={runs}

@@ -54,6 +54,7 @@ import { Fact, FactGrid } from "@appstrate/ui/components/fact-grid";
 import { OperationalStat } from "../operational-stat";
 import { SkeletonLine } from "../skeleton-line";
 import { cn } from "@appstrate/ui/cn";
+import { isFailedRunStatus } from "@appstrate/ui/transcript/run-call";
 import { useStudioPath, useCurrentSpaceId } from "../../hooks/use-scope";
 
 export function RunSnapshotInspector({
@@ -122,7 +123,7 @@ export function RunSnapshotInspector({
   // its story, so it is told here, not in a banner over every tab: a failure or a timeout opens the overview as its
   // problem card (the agent page's Diagnostic card); a cancellation is no
   // problem, so it opens the overview as a neutral card of its own.
-  const problem = run.error && (run.status === "failed" || run.status === "timeout");
+  const problem = run.error && isFailedRunStatus(run.status);
   const cancelled = run.status === "cancelled";
   // A count the run never reported stays absent; a reported zero is shown.
   const tokenFacts = [

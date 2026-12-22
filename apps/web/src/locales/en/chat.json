@@ -38,8 +38,6 @@
   "context.agents.count_other": "{{count}} agents",
   "context.agents.countMore_one": "more than {{count}} agent",
   "context.agents.countMore_other": "more than {{count}} agents",
-  "context.agents.active": "{{count}} running",
-  "context.agents.soFar": "so far",
   "context.agents.partial": "Counted over the assistant’s last {{shown}} launches, out of {{total}}.",
   "context.agents.level": "level {{level}} sub-agent",
   "context.agents.subAgentsOf": "Sub-agents of {{agent}}",

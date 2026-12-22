@@ -39,7 +39,7 @@ import {
   type RunLaunch,
 } from "../lib/run-launch";
 import { useLaunchWarningsToast } from "./use-launch-warnings-toast";
-import { useAllSpaces, useCurrentOrgId, useCurrentSpaceId, useStudioPath } from "./use-scope";
+import { useAllSpaces, useCurrentSpaceId, useStudioPath } from "./use-scope";
 
 // The positional families of `lib/query-keys.ts`: use-global-run-sync.ts writes run events into
 // ["run"] alone, and invalidates the others by prefix, as these mutations do.
@@ -293,7 +293,6 @@ export function useImportFromGithub() {
 /** Cancels a run, in `spaceId` when it is not the working space's (a conversation's run). */
 export function useCancelRun() {
   const qc = useQueryClient();
-  const orgId = useCurrentOrgId();
   return useMutation({
     mutationFn: async (run: { id: string; spaceId?: string }) => {
       const { data } = await client.POST("/api/runs/{id}/cancel", {
@@ -305,7 +304,7 @@ export function useCancelRun() {
       qc.invalidateQueries({ queryKey: runKeys.all });
       qc.invalidateQueries({ queryKey: paginatedRunsKeys.all });
       void invalidatePaths(qc, ["/api/orgs/{orgId}/runs"]);
-      qc.invalidateQueries({ queryKey: runTreeKeys.inOrg(orgId) });
+      qc.invalidateQueries({ queryKey: runTreeKeys.all });
     },
   });
 }
@@ -313,7 +312,6 @@ export function useCancelRun() {
 /** Deletes an agent's completed runs in `spaceId` (the route is per space). */
 export function useDeleteAgentRuns(packageId: string) {
   const qc = useQueryClient();
-  const orgId = useCurrentOrgId();
   return useMutation({
     mutationFn: async (spaceId: string) => {
       const { data } = await client.DELETE("/api/agents/{scope}/{name}/runs", {
@@ -323,7 +321,7 @@ export function useDeleteAgentRuns(packageId: string) {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: paginatedRunsKeys.all });
-      qc.invalidateQueries({ queryKey: runTreeKeys.inOrg(orgId) });
+      qc.invalidateQueries({ queryKey: runTreeKeys.all });
       qc.invalidateQueries({ queryKey: packageKeys.family("agents") });
       qc.invalidateQueries({ queryKey: agentsKeys.all });
     },

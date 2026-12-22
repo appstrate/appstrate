@@ -2,10 +2,8 @@
 
 /**
  * The runs one assistant message launched ({@link RunsBlock}): several stand in one frame, under a
- * line saying how many went together and, once each is known, how many are over, off the same facts
- * as their own lines.
- * A lone run is its line alone, in the same place of the tree: the message launching another as it
- * streams adds the header above a run already drawn, and remounts nothing.
+ * line counting them. A lone run stands in the same place of the tree, so that the message launching
+ * another as it streams adds the header and remounts nothing.
  */
 
 import * as React from "react";
@@ -18,14 +16,7 @@ import { RUN_HEAD_STACK_CLASS, RunHead } from "./run-head.tsx";
 import type { RunsBlock } from "./transcript-rows.ts";
 import { useTranscriptText } from "./transcript-text.ts";
 
-export function RunsTogether({
-  block,
-  children,
-}: {
-  block: RunsBlock;
-  /** The runs' lines, keyed by run. */
-  children: React.ReactNode;
-}) {
+export function RunsTogether({ block, children }: { block: RunsBlock; children: React.ReactNode }) {
   const titleId = React.useId();
   const together = block.items.length > 1;
   return (
@@ -51,7 +42,6 @@ function RunsHeader({ block, titleId }: { block: RunsBlock; titleId: string }) {
   const { finished, failed } = runsProgress(block.items, host?.runs);
   return (
     <RunHead lead={<GitBranchIcon aria-hidden />}>
-      {/* The title grows: the counts end the line, and start under it once they do not fit. */}
       <span
         className={cn(
           "flex min-w-0 grow items-center gap-x-2 @max-xl/run:flex-wrap",

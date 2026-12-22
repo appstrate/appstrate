@@ -89,22 +89,20 @@ export function useRuns({
       ? `/agents/${packageId}/runs`
       : `/runs`;
 
-  const currentKey = paginatedRunsKeys.list(
-    orgId,
-    keySpace,
+  const currentKey = paginatedRunsKeys.list(orgId, keySpace, {
     endpoint,
     user,
     kind,
-    statusKey,
+    status: statusKey,
     unread,
     period,
-    // The key carries it only where the request does.
-    acrossSpaces ? spaces?.spaceKind : undefined,
-    acrossSpaces ? spaceIdsQuery?.join(",") : undefined,
-    scheduleId ? undefined : level,
+    // The key carries these only where the request does.
+    spaceKind: acrossSpaces ? spaces?.spaceKind : undefined,
+    spaceIds: acrossSpaces ? spaceIdsQuery?.join(",") : undefined,
+    level: scheduleId ? undefined : level,
     search,
     limit,
-  );
+  });
 
   return useInfiniteQuery({
     queryKey: currentKey,

@@ -22,12 +22,12 @@ export function useUnfoldedRuns(
 ): RunUnfolding | undefined {
   const [unfolded, setUnfolded] = useState(initial);
   const isUnfolded = (runId: string) => unfolded.includes(runId);
-  const open = enabled ? roots.filter((run) => run.sub_runs != null && isUnfolded(run.id)) : [];
+  const open = enabled ? roots.filter((run) => run.sub_runs && isUnfolded(run.id)) : [];
   const trees = useRunTrees(open.map((run) => run.id));
   if (!enabled) return undefined;
 
   return {
-    gutter: roots.some((run) => run.sub_runs != null),
+    gutter: roots.some((run) => Boolean(run.sub_runs)),
     isUnfolded,
     toggle: (runId) => setUnfolded((current) => toggleValue(current, runId)),
     below: (root) =>

@@ -23,9 +23,8 @@ export function useFocusAtOpening(openId: string | null): RefObject<Element | nu
 }
 
 /**
- * Props for an Agents or Tools item's disclosure root: once open it scrolls into view and its trigger takes the
- * focus, so an item opened from the thread, the summary or a missed reveal is in sight and reached.
- * A focus the reader moved since stays theirs.
+ * Props for an Agents or Tools item's disclosure root: once open, it scrolls into view and its
+ * trigger takes the focus. A focus the reader moved since stays theirs.
  */
 export function useOpenItem(open: boolean, focusAtOpening: RefObject<Element | null>) {
   const ref = useRef<HTMLDivElement>(null);

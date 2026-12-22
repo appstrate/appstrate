@@ -297,10 +297,8 @@ describe("rows under a row", () => {
     expect(second).not.toContain("<button");
   });
 
-  it("repaints a toned row's own ground, which its held cells follow", () => {
-    const [, first, second] = rowsOf(
-      table({ rowTone: (row) => (row.id === "b" ? "muted" : undefined) }),
-    );
+  it("repaints a muted row's own ground, which its held cells follow", () => {
+    const [, first, second] = rowsOf(table({ rowMuted: (row) => row.id === "b" }));
     expect(first).not.toContain("[--dt-surface:");
     expect(second).toContain("[--dt-surface:");
   });

@@ -158,10 +158,7 @@ function RunDetailBody() {
   const inTree = useRunInTree(run, launched);
   const ancestors = inTree?.ancestors ?? [];
   const runHref = useRunPageLink();
-  const agentName = useRunAgentName({
-    spanning: ancestors.some((ancestor) => ancestor.spaceId !== run?.spaceId),
-    enabled: run?.root_run_id != null,
-  });
+  const agentName = useRunAgentName({ enabled: run?.root_run_id != null });
 
   // `EnrichedRun.result` mirrors the jsonb column as `unknown`; the generated
   // OpenAPI schema is the authority on its shape, so narrow to that rather

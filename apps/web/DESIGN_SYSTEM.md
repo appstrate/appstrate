@@ -439,17 +439,13 @@ only the open tab's panel.
    A card known only after the page is drawn (« Arbre d’exécution », which a run without sub-runs
    lacks) comes last at every width, so its arrival moves nothing: it closes the left column from
    `xl`, the page below. The page skeleton holds no place for it.
-   **« Arbre d’exécution »** (`components/run-detail/run-tree-card.tsx`): a `DataTable` of the run,
-   then every run below it, unfolded and indented by level, on one timeline (one axis for every
-   row, from the run's start to the last end; a red bar for a failure or a timeout), each with its
-   OWN cost; the head counts the runs and gives the total, « à ce stade » while one goes. The bar is
-   `aria-hidden`: status, level and duration are text. The agent's column has all the room the others do not need:
-   a name takes a second line before it is cut. It scrolls in a height of its own. The runs
-   launched through MCP stand under a heading of their own, out of the count and the total.
+   **« Arbre d’exécution »** (`components/run-detail/run-tree-card.tsx`): the run and every run below
+   it on one timeline, each with its OWN cost, the total in the head. The bar is `aria-hidden`:
+   status, level and duration are text. A name takes a second line before it is cut. The runs launched
+   through MCP stand under a heading of their own, out of the count and the total.
    A sub-run's trail is the runs above it, root first, instead of its agent (« Agent exécuté » links
-   to that one); a phone's header
-   keeps the last segment alone, so « Lancé par » stands beside the title there. One read of the tree
-   (`hooks/use-run-in-tree.ts`) serves the card, the total cost, the trail and the Journal's lines.
+   to that one); a phone's header keeps the last segment alone, so « Lancé par » stands beside the
+   title there.
    **A run served by another model than the one chosen** is told after the launch, never as
    a band (the run starts anyway): a `warning` `HealthCard` « Modèle remplacé » on the run's
    overview (the chosen model, the one that served, a link to the agent's model setting),
@@ -810,7 +806,7 @@ surface that picks a model uses this component.
   32 px, on a `bg-card` surface — the same in a detail page's header).
   `CollectionTabs` splits one collection into parts at the head of the bar; it is
   not a detail page's tabs.
-- **Rows that unfold** (`DataTable`'s `lead`, `rowTone`, `rowBelow`): the rows under a row are plain
+- **Rows that unfold** (`DataTable`'s `lead`, `rowMuted`, `rowBelow`): the rows under a row are plain
   rows of the same table, on the `muted` tone. The button that unfolds them comes before the row's
   link, never inside it (`aria-expanded`, named after the row), and the link's label says the level;
   no `treegrid`. The indentation is `LevelIndent`'s, capped (3 levels under a 32rem table, 5 from
@@ -994,7 +990,7 @@ surface that picks a model uses this component.
   stacked tiles alone and its action — no version, no keywords, a run in progress
   and unread runs marked on its tile; a run as
   a dense list row is `RunRow` (the dashboard); the chat's context panel draws its
-  agents with `RunLine` (section 13).
+  agents on two lines (section 13).
 - **Chart**: `DailyCallsChart` (`components/integration-detail/daily-calls-chart.tsx`) is the
   one chart: stacked bars in CSS, no library, one axis whose top is a round number (`scaleTop`,
   `lib/daily-calls.ts`), `bg-primary` under `bg-destructive` (failures, 3 px at least) and a legend
@@ -1333,15 +1329,11 @@ inline under it, led by « Voir dans le fil ». Each turn's heading counts its c
 line's own words (`activityCounts`); a call opened from the thread or the Summary opens on its line
 of Tools, in view, listed even when it is a lookup the switch hides. Agents
 (`modules/chat/conversation-agents-tab.tsx`) is the tree of the runs the conversation launched, under
-a head counting them all, sub-agents included, with their cost. Each is drawn with `RunLine`
-(`@appstrate/module-chat/run-line`): the agent's tile, name and number, its sub-agents
-(`SubRunsPill`: a cross counts the failures, those in flight are left to the head and the glyph), its
-space's tile when the list spans several, its status glyph; under them outcome, duration, tools (once over) and
-its tree's cost, which wrap rather than be cut. The chevron (`UnfoldLead`) unfolds its sub-agents; the
-line opens its detail, one item open at a time, a call or an agent (`selectedItem` in the panel's
-reducer): the way back to where it was opened from, « Voir dans le fil » (agents the conversation
-launched itself), « Ouvrir la page » and « Annuler » (40px on touch), its error, result, files, tool
-calls (`ToolCallLine`), then its model, its start and, when it has sub-agents, its own cost. A file opened from the Summary leads
+a head counting them all, sub-agents included, with their cost. A line's cost is its tree's; its own
+is told apart once open. A line's name is cut before what follows it; its facts wrap rather than be
+cut. The chevron (`UnfoldLead`) unfolds its sub-agents; the line opens its detail, one item open at a
+time, a call or an agent, led by the way back to where it was opened from. « Voir dans le fil » is
+for the agents the conversation launched itself: a sub-agent has no line there. A file opened from the Summary leads
 back to it. Its height follows its content (the conversation's whole height for a previewed file); its
 width is one for every tab (400 px by default, from 300 px to 60% of the chat area), remembered
 per browser (`appstrate:chat:contextWidth`), so switching tabs never changes it. Both widths, the sidebar's

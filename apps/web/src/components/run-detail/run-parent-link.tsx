@@ -17,7 +17,7 @@ import { SkeletonLine } from "../skeleton-line";
  * reader. The run's row names it, unless it is in another space: the organization's route does.
  */
 export function RunOriginLink({ run }: { run: EnrichedRun }) {
-  const query = useRunOfOrg(run.origin_run ? null : (run.origin_run_id ?? null), run.spaceId);
+  const query = useRunOfOrg(run.origin_run ? null : run.origin_run_id, run.spaceId);
   const parent = run.origin_run ?? query.data;
   if (parent) return <RunParentLink parent={parent} spaceId={run.spaceId} />;
   return isQueryInFlight(query) ? <SkeletonLine className="w-52 max-w-full text-xs" /> : null;

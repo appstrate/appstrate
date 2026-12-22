@@ -2,12 +2,9 @@
 
 /**
  * A run the conversation launched, as the thread draws it: the shared nested run
- * (`NestedRunBlock`, its transcript unfolding under it), with what the chat says of it. It follows
- * the run (`useRunStatus`), whose row the reply hands to the renderer (`useRunFacts`), and says
- * what is known of the runs below it once open; the agent's name and glyph, the run page's link,
- * the files it produced under it, re-read each time its transcript announces one (a file opens
- * only when the reader clicks it), the spark while the turn waits on it, the context panel's
- * reveal anchor. A live run the reader may not read says so rather than running forever.
+ * (`NestedRunBlock`) with what the chat adds to it: its row kept current (`useRunStatus`), which the
+ * reply hands to the renderer (`useRunFacts`), its agent, link and files, and the turn's spark. A
+ * live run the reader may not read says so rather than running forever.
  */
 
 import * as React from "react";
@@ -20,6 +17,7 @@ import {
   isTerminalRunStatus,
   launchEndKey,
   runCallLabel,
+  runCallStatus,
   runStatusLabel,
 } from "@appstrate/ui/transcript/run-call";
 import { NestedRunHostContext } from "@appstrate/ui/transcript/nested-run-host";
@@ -48,7 +46,6 @@ function FileChips({ files, spaceId }: { files: ChatRunFile[]; spaceId?: string 
   );
 }
 
-/** Around what an open run did: what is known of the runs below it, whatever their depth. */
 function RunsBelow({
   runId,
   spaceId,
@@ -72,7 +69,7 @@ export function ChatRunBlock({
   waitedOn,
 }: {
   props: NestedRunBlockProps;
-  /** The running turn waits on its call: the turn's status region is its line's. */
+  /** The turn waits on it: its line holds the turn's status region. */
   waitedOn: boolean;
 }) {
   const { item, call } = props;
@@ -84,6 +81,8 @@ export function ChatRunBlock({
   // Stable per result: the file union below memoizes on it.
   const initialFiles = React.useMemo(() => extractRunFiles(result), [result]);
   const label = runCallLabel(item.arguments);
+  const host = React.useContext(NestedRunHostContext);
+  const facts = runId ? host?.runs?.get(runId) : undefined;
   const live = useRunStatus(
     runId,
     call.status,
@@ -91,7 +90,7 @@ export function ChatRunBlock({
     spaceId,
     runReadAccess((permission) => canIn(spaceId, permission)),
   );
-  const { status } = live;
+  const status = runCallStatus(item, call, facts);
   const terminal = isTerminalRunStatus(status);
   const files = React.useMemo(
     () => mergeRunFiles(initialFiles, live.producedFiles),
@@ -100,7 +99,7 @@ export function ChatRunBlock({
 
   const agent = useKnownAgent(live.packageId ? { packageId: live.packageId, spaceId } : undefined);
   // An agent the reader's list does not hold: its row names it, its arguments may hold but its id.
-  const title = agent?.title ?? live.agentName ?? label ?? t("run.fallbackLabel");
+  const title = agent?.title ?? facts?.name ?? label ?? t("run.fallbackLabel");
   // Without a run read nothing will ever report on a live run: say so, and link nowhere.
   const denied = !!runId && live.runDenied && !terminal;
   const href =
@@ -145,7 +144,7 @@ export function ChatRunBlock({
         ),
         around: runId
           ? (content) => (
-              <RunsBelow runId={runId} spaceId={spaceId} any={live.hasSubRuns}>
+              <RunsBelow runId={runId} spaceId={spaceId} any={(facts?.subRuns?.total ?? 0) > 0}>
                 {content}
               </RunsBelow>
             )

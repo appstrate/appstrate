@@ -11,6 +11,7 @@ installSpaStorage({ location: { pathname: "/", origin: "http://localhost" } });
 
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { AgentRunsTab } = await import("../../components/package-detail/agent-tabs.tsx");
+const { RunList } = await import("../../components/run-list.tsx");
 const { ScopedRunList } = await import("../../components/scoped-run-list.tsx");
 const { makeRun } = await import("../../test/run-fixture.ts");
 const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
@@ -141,6 +142,11 @@ describe("the runs page", () => {
         .map(({ level }) => level);
     expect(hidden("")).toEqual(["root"]);
     expect(hidden("?level=all")).toEqual([undefined]);
+  });
+
+  it("leaves the way to them out of a list that gives none", () => {
+    const list = <RunList level="root" status={["failed"]} />;
+    expect(show(list, "", 3).html).not.toContain("Les afficher");
   });
 
   it("says nothing when none matches", () => {

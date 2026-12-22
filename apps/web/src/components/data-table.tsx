@@ -86,9 +86,6 @@ export interface DataColumn<T> {
   placeholder?: ReactNode;
 }
 
-/** `muted`: a row that belongs to the one above it, on a ground of its own. */
-export type RowTone = "muted";
-
 /** Placeholder rows; `cells` replaces a column's own placeholder, by id, where these rows differ. */
 interface PlaceholderRows {
   placeholders: number;
@@ -97,7 +94,7 @@ interface PlaceholderRows {
 }
 
 /** Rows standing for the ones a row is still to show under it: placeholders, or one message. */
-export type RowBelow = { tone?: RowTone } & (PlaceholderRows | { message: ReactNode });
+export type RowBelow = { muted?: boolean } & (PlaceholderRows | { message: ReactNode });
 
 interface DataTableProps<T> extends CollectionState {
   /** Stable preference key, independent of the translated accessible label. */
@@ -115,7 +112,8 @@ interface DataTableProps<T> extends CollectionState {
   rowLabel?: (row: T) => string;
   /** Router state to carry, e.g. a run number the destination can show before it loads. */
   rowState?: (row: T) => unknown;
-  rowTone?: (row: T) => RowTone | undefined;
+  /** The row belongs to the one above it: it takes a ground of its own. */
+  rowMuted?: (row: T) => boolean;
   rowBelow?: (row: T) => RowBelow | undefined;
   /** Pinned above the first row, inside the frame (e.g. a scheduled next run). */
   banner?: ReactNode;
@@ -200,13 +198,10 @@ function widthClass<T>(column: DataColumn<T>): string | undefined {
 const HELD = "sticky z-20 bg-(--dt-surface)";
 const HELD_HOVER = "transition-colors group-hover/row:bg-(--dt-surface-hover)";
 
-/** The row's own ground: what its held cells and its tiles' rings are painted in follows it. */
-const TONE: Record<RowTone, string> = {
-  muted:
-    "bg-(--dt-surface) [--dt-surface-hover:color-mix(in_oklab,var(--color-muted)_85%,var(--color-card))] [--dt-surface:color-mix(in_oklab,var(--color-muted)_40%,var(--color-card))]",
-};
+/** A muted row's own ground: what its held cells and its tiles' rings are painted in follows it. */
+const MUTED =
+  "bg-(--dt-surface) hover:bg-(--dt-surface) [--dt-surface-hover:color-mix(in_oklab,var(--color-muted)_85%,var(--color-card))] [--dt-surface:color-mix(in_oklab,var(--color-muted)_40%,var(--color-card))]";
 
-/** `content` after its column's `lead`; alone, as it was, when there is none. */
 function WithLead({ lead, children }: { lead: ReactNode; children: ReactNode }) {
   if (lead == null) return children;
   return (
@@ -284,7 +279,7 @@ export function DataTable<T>({
   rowActionable,
   rowLabel,
   rowState,
-  rowTone,
+  rowMuted,
   rowBelow,
   banner,
   label,
@@ -362,15 +357,12 @@ export function DataTable<T>({
      row grows it exactly as its cell would. */
   const placeholderRow = (
     key: number,
-    { tone, lead, cells = {} }: { tone?: RowTone } & Omit<PlaceholderRows, "placeholders"> = {},
+    { muted, lead, cells = {} }: { muted?: boolean } & Omit<PlaceholderRows, "placeholders"> = {},
   ) => (
     <TableRow
       key={key}
       aria-hidden
-      className={cn(
-        "border-border/60 h-12",
-        tone ? cn(TONE[tone], "hover:bg-(--dt-surface)") : "hover:bg-transparent",
-      )}
+      className={cn("border-border/60 h-12 hover:bg-transparent", muted && MUTED)}
     >
       {columns.map((column, i) => (
         <TableCell key={column.id} className={cn(cellClass(column), "py-2")}>
@@ -390,12 +382,7 @@ export function DataTable<T>({
   );
   const rowsBelow = (below: RowBelow) =>
     "message" in below ? (
-      <TableRow
-        className={cn(
-          "border-border/60 h-12",
-          below.tone ? cn(TONE[below.tone], "hover:bg-(--dt-surface)") : "hover:bg-transparent",
-        )}
-      >
+      <TableRow className={cn("border-border/60 h-12 hover:bg-transparent", below.muted && MUTED)}>
         <TableCell colSpan={columns.length} className="px-3 py-2">
           {/* In reach when the table scrolls sideways. */}
           <div className="sticky left-3 w-fit max-w-[calc(100cqw-1.5rem)]">{below.message}</div>
@@ -465,7 +452,6 @@ export function DataTable<T>({
                 const href = rowHref?.(row);
                 const action = rowAction && (rowActionable?.(row) ?? true) ? rowAction : undefined;
                 const interactive = Boolean(href || action);
-                const tone = rowTone?.(row);
                 const below = rowBelow?.(row);
                 return (
                   <Fragment key={rowKey(row)}>
@@ -473,13 +459,10 @@ export function DataTable<T>({
                       className={cn(
                         // `--tile-ring`: the row's ground, which stacked tiles in its cells ring
                         // themselves in.
-                        "group/row border-border/60 relative h-12 [--tile-ring:var(--dt-surface)]",
-                        tone && TONE[tone],
-                        interactive
-                          ? "cursor-pointer hover:bg-(--dt-surface-hover) hover:[--tile-ring:var(--dt-surface-hover)]"
-                          : tone
-                            ? "hover:bg-(--dt-surface)"
-                            : "hover:bg-transparent",
+                        "group/row border-border/60 relative h-12 [--tile-ring:var(--dt-surface)] hover:bg-transparent",
+                        rowMuted?.(row) && MUTED,
+                        interactive &&
+                          "cursor-pointer hover:bg-(--dt-surface-hover) hover:[--tile-ring:var(--dt-surface-hover)]",
                       )}
                       onClick={interactive ? (e) => handOver(e, () => open(row, href)) : undefined}
                     >

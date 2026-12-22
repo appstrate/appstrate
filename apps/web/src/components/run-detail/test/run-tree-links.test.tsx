@@ -6,7 +6,7 @@ import { describe, expect, it } from "bun:test";
 import type { QueryClient } from "@tanstack/react-query";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
-import type { EnrichedRun, SubRunsSummary } from "@appstrate/shared-types";
+import type { EnrichedRun } from "@appstrate/shared-types";
 import { installSpaStorage } from "../../../test/fake-storage.ts";
 
 installSpaStorage({ location: { pathname: "/", origin: "http://localhost" } });
@@ -18,7 +18,7 @@ const { RunOriginLink, RunParentLink } = await import("../run-parent-link.tsx");
 const { useLaunchedRunFacts } = await import("../../../hooks/use-run-in-tree.ts");
 const { runTreeQuery } = await import("../../../hooks/use-run-tree.ts");
 const { ACROSS_SPACES, agentsKeys, runKeys } = await import("../../../lib/query-keys.ts");
-const { makeRun } = await import("../../../test/run-fixture.ts");
+const { makeRun, makeSubRuns } = await import("../../../test/run-fixture.ts");
 const { memberSpaceClient, renderInSpace, testSpace } =
   await import("../../../test/space-context.ts");
 
@@ -97,19 +97,10 @@ describe("a child's line in the Journal", () => {
       ],
     },
   ];
-  const below = (over: Partial<SubRunsSummary> = {}): SubRunsSummary => ({
-    total: 1,
-    active: 0,
-    failed: 0,
-    cost: null,
-    cost_pricing_status: null,
-    tool_call_count: null,
-    ...over,
-  });
   const journal = (
     queryClient: QueryClient,
     entries: PublicTranscriptEntry[] = cancelled,
-    over: Partial<EnrichedRun> = { sub_runs: below() },
+    over: Partial<EnrichedRun> = { sub_runs: makeSubRuns() },
   ) =>
     inAtelier(
       <RunExecutionView
@@ -161,7 +152,7 @@ describe("a child's line in the Journal", () => {
         status: "success",
         duration: 72_000,
         tool_call_count: 14,
-        sub_runs: below({ total: 3, failed: 1 }),
+        sub_runs: makeSubRuns({ total: 3, failed: 1 }),
       }),
     ]);
     const text = journal(queryClient);
@@ -178,7 +169,7 @@ describe("a child's line in the Journal", () => {
     ]);
     const facts: [string, string | null][] = [];
     function Probe() {
-      const run = published({ id: "run_p", sub_runs: below({ total: 2 }) });
+      const run = published({ id: "run_p", sub_runs: makeSubRuns({ total: 2 }) });
       for (const [id, { name }] of useLaunchedRunFacts(run, cancelled)) facts.push([id, name]);
       return null;
     }

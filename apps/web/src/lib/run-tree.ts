@@ -44,15 +44,22 @@ export function buildRunTree<T extends RunTreeRow>(
   return below(top.root_run_id == null ? null : top.id);
 }
 
-/** The rows a list shows of `nodes`: the first level (1), then what hangs from each unfolded run. */
+export interface UnfoldedRow<T> {
+  run: T;
+  /** The runs above it, its tree's top first; `level`: how many. */
+  above: readonly string[];
+  level: number;
+}
+
+/** The rows a list shows of `nodes`, those under `above`, then what hangs from each unfolded run. */
 export function unfoldedRows<T extends { id: string }>(
   nodes: readonly RunTreeNode<T>[],
   isUnfolded: (runId: string) => boolean,
-  level = 1,
-): { run: T; level: number }[] {
+  above: readonly string[],
+): UnfoldedRow<T>[] {
   return nodes.flatMap(({ run, children }) => [
-    { run, level },
-    ...(isUnfolded(run.id) ? unfoldedRows(children, isUnfolded, level + 1) : []),
+    { run, above, level: above.length },
+    ...(isUnfolded(run.id) ? unfoldedRows(children, isUnfolded, [...above, run.id]) : []),
   ]);
 }
 
@@ -61,7 +68,7 @@ type SubRunRow = OriginRun & Pick<EnrichedRun, "origin_run_id" | "root_run_id" |
 /**
  * The runs above the sub-run `run`, from the root of its tree to its parent, as far as they are
  * known: from `rows` (as {@link buildRunTree} takes them; none until they are read), and from the
- * launcher each row names. A run that was deleted or that the reader may not read is left out.
+ * launcher each row names. A run that was deleted is left out.
  */
 export function runAncestors(run: SubRunRow, rows: readonly SubRunRow[]): OriginRun[] {
   const rootId = run.root_run_id;

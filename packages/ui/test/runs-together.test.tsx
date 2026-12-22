@@ -15,6 +15,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import {
   blockIndexOfEntry,
+  openBlocks,
   transcriptBlocks,
   transcriptItems,
   type TranscriptBlock,
@@ -155,6 +156,18 @@ describe("the runs a message launched", () => {
     expect(blockIndexOfEntry(blocks, "2")).toBe(1);
   });
 
+  it("fold what their message did after them while the transcript waits on one of them", () => {
+    const following = { open: {}, running: true, autoOpen: true };
+    const message = launching("1", [run("a"), ["s", "search"], run("b")]);
+    const searched = answer("2", "s", { results: [] });
+    const launched = answer("3", "a", { id: "run_a", status: "pending" });
+    const waiting = fold([message, searched, launched]);
+    expect(shape(waiting)).toEqual(["runs(a b)", "activity(s)"]);
+    expect([...openBlocks(waiting, following)]).toEqual([]);
+    const answered = fold([message, searched, launched, answer("4", "b", { id: "run_b" })]);
+    expect([...openBlocks(answered, following)]).toEqual([answered[1]!.id]);
+  });
+
   it("are left one line each by a filter or a search", () => {
     const items = transcriptItems([launching("1", [run("a"), run("b")])], [], { running: true });
     expect(transcriptBlocks(items, { fold: false }).map((block) => block.kind)).toEqual([
@@ -188,16 +201,6 @@ describe("their header", () => {
     );
     expect(text(html)).toContain("transcript.runs.finished:3/3 transcript.run.failures:2");
     expect(html).toContain("run.launchFailed");
-  });
-
-  it("measures its own line, its counts together after the title so they go under it as one", () => {
-    const html = renderToStaticMarkup(
-      tree(fold(three), { on: host({ run_a: "failed", run_b: "running", run_c: "success" }) }),
-    );
-    expect(html).toMatch(/role="group"[^>]*><div class="@container\/run">/);
-    expect(html).toMatch(
-      /@max-xl\/run:flex-wrap[^>]*><span id=[^>]*>transcript\.runs\.together:3<\/span><span[^>]*><span>transcript\.runs\.finished:2\/3<\/span><span[^>]*><span aria-hidden/,
-    );
   });
 
   it("is absent of a lone run", () => {

@@ -7,7 +7,7 @@
  */
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { act, useState } from "react";
+import { act, useReducer } from "react";
 import { createRoot } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
 import { createMemoryRouter } from "react-router";
@@ -25,9 +25,11 @@ const { client } = await import("../../api/client.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { orgSlugStore } = await import("../../lib/request-scope.ts");
 const { fileFixture } = await import("../../test/render.tsx");
-const { makeRun } = await import("../../test/run-fixture.ts");
+const { makeRun, makeSubRuns } = await import("../../test/run-fixture.ts");
 const { memberSpaceClient, testSpace } = await import("../../test/space-context.ts");
 const { ConversationAgents } = await import("./conversation-agents-tab.tsx");
+const { INITIAL_CONVERSATION_SIDEBAR_STATE, conversationSidebarReducer, openAgent } =
+  await import("./conversation-sidebar-state.ts");
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -96,25 +98,24 @@ function elementsOf(at: HTMLElement): Drawn[] {
   );
 }
 
-/** Mounts the tab on `openId`, its state held as the panel holds it. */
-async function mount(openId: string | null, above: string[] = []) {
+/** Mounts the tab on `id`, over the panel's own state. */
+async function mount(id: string, above: string[] = []) {
   const at = container();
   const root = createRoot(at);
-  const noop = () => {};
+  const opened = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
+    type: "show-item",
+    item: { kind: "run", id, above },
+  });
   function Panel() {
-    const [open, setOpen] = useState(openId ? { id: openId, above } : null);
+    const [state, dispatch] = useReducer(conversationSidebarReducer, opened);
     return (
       <ConversationAgents
         conversationId="chs_1"
         active
-        open={open}
-        origin={null}
+        open={openAgent(state)}
         missing={false}
-        onOpen={(agent) => setOpen({ ...agent, above: [...agent.above] })}
-        onClose={() => setOpen(null)}
-        onBack={noop}
-        onShowInThread={noop}
-        onSelectFile={noop}
+        dispatch={dispatch}
+        onShowInThread={() => {}}
       />
     );
   }
@@ -220,16 +221,15 @@ describe("an open agent's files", () => {
 });
 
 describe("a branch folded by its chevron", () => {
-  const sub_runs = {
-    total: 1,
-    active: 0,
-    failed: 0,
-    cost: null,
-    cost_pricing_status: null,
-    tool_call_count: 0,
-  };
   const branch = () => ({
-    runs: [agentRun({ id: "lead", agent_name: "lead", packageId: "@acme/lead", sub_runs })],
+    runs: [
+      agentRun({
+        id: "lead",
+        agent_name: "lead",
+        packageId: "@acme/lead",
+        sub_runs: makeSubRuns(),
+      }),
+    ],
     tree: [
       agentRun({
         id: "child",

@@ -5,11 +5,10 @@ import { ArrowLeftIcon, ExternalLinkIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import type { EnrichedRun } from "@appstrate/shared-types";
-import { runFailureMessage } from "@appstrate/module-chat/run-events";
 import { transcriptItems, type ToolCallItem } from "@appstrate/ui/transcript/rows";
 import { ToolCallLine } from "@appstrate/ui/transcript/tool-call-line";
 import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
-import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
+import { isFailedRunStatus, isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import { Button } from "@appstrate/ui/components/button";
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { ErrorState } from "../../components/page-states";
@@ -171,7 +170,7 @@ export function AgentDetail({
   const cancel = useCancelRun();
   const read = useRun(active && !held ? run.id : undefined, run.spaceId);
   const whole = held ?? read.data;
-  const failure = runFailureMessage(run.status, whole?.error ?? undefined);
+  const failure = isFailedRunStatus(run.status) && whole?.error;
   // `output` is agent-declared, so the spec leaves it `unknown`: narrowed as the run page does.
   const result = whole?.result as components["schemas"]["Run"]["result"] | undefined;
   const output = result?.output as Record<string, unknown> | undefined;

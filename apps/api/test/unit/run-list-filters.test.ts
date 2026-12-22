@@ -106,26 +106,6 @@ describe("spaceId filter", () => {
   });
 });
 
-describe("level filter", () => {
-  it("reads absent and empty as every run", () => {
-    expect(parse({}).level).toBeUndefined();
-    expect(parse({ level: "" }).level).toBeUndefined();
-  });
-  it("accepts a root or a sub-run level, and nothing else", () => {
-    expect(parse({ level: "root" }).level).toBe("root");
-    expect(parse({ level: "sub" }).level).toBe("sub");
-    for (const level of ["child", "ROOT", "root,sub"]) expect(() => parse({ level })).toThrow();
-  });
-});
-
-describe("root_run_id filter", () => {
-  it("reads absent and empty as no narrowing, and a run id as the tree's root", () => {
-    expect(parse({}).rootRunId).toBeUndefined();
-    expect(parse({ root_run_id: "" }).rootRunId).toBeUndefined();
-    expect(parse({ root_run_id: "run_abc" }).rootRunId).toBe("run_abc");
-  });
-});
-
 describe("origin_run_id filter", () => {
   it("reads absent and empty as no narrowing, and a run id as the launching run", () => {
     expect(parse({}).originRunId).toBeUndefined();

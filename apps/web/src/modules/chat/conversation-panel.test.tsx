@@ -8,8 +8,8 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { hashKey, QueryClient, type QueryKey } from "@tanstack/react-query";
-import type { EnrichedRun, SubRunsSummary } from "@appstrate/shared-types";
+import { QueryClient, type QueryKey } from "@tanstack/react-query";
+import type { EnrichedRun } from "@appstrate/shared-types";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 
@@ -19,7 +19,7 @@ installFakeStorage({
 });
 
 const { renderInSpace, memberSpaceClient, testSpace } = await import("../../test/space-context.ts");
-const { makeRun } = await import("../../test/run-fixture.ts");
+const { makeRun, makeSubRuns } = await import("../../test/run-fixture.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { formatDuration } = await import("../../lib/format-duration.ts");
 const { ConversationSummary } = await import("./conversation-summary.tsx");
@@ -28,8 +28,6 @@ const { ConversationFiles } = await import("./conversation-sidebar.tsx");
 const { ConversationAgents } = await import("./conversation-agents-tab.tsx");
 const { runTreeQuery } = await import("../../hooks/use-run-tree.ts");
 const { runKeys } = await import("../../lib/query-keys.ts");
-const { createBroadInvalidator, handleSSEMessage } =
-  await import("../../hooks/use-global-run-sync.ts");
 const { ConversationToolsList } = await import("./conversation-tools-tab.tsx");
 const { INITIAL_CONVERSATION_SIDEBAR_STATE, conversationSidebarReducer, openToolCallId } =
   await import("./conversation-sidebar-state.ts");
@@ -68,13 +66,9 @@ const TOOLS_PROPS = {
 /** The Agents list's props past its conversation: every line folded. */
 const AGENTS_PROPS = {
   open: null,
-  origin: null,
   missing: false,
-  onOpen: noop,
-  onClose: noop,
-  onBack: noop,
+  dispatch: noop,
   onShowInThread: noop,
-  onSelectFile: noop,
 };
 
 /** A call of the conversation: its `tool_call` part and, once it answered, its response. */
@@ -182,17 +176,6 @@ const agentRun = (over: Partial<EnrichedRun> = {}) =>
     sub_runs: null,
     ...over,
   });
-
-/** The figures of the runs below one, none failed, none going, unless told. */
-const below = (over: Partial<SubRunsSummary> = {}): SubRunsSummary => ({
-  total: 1,
-  active: 0,
-  failed: 0,
-  cost: 0.1,
-  cost_pricing_status: "priced",
-  tool_call_count: 2,
-  ...over,
-});
 
 /** What the html says, its markup left out. */
 const textOf = (html: string) =>
@@ -409,7 +392,7 @@ describe("the summary, open", () => {
 
   it("leads each group holding more to its tab, counted where the server counts", () => {
     const runs = [1, 2, 3].map((n) => agentRun({ id: `run_${n}`, runNumber: n }));
-    const lead = agentRun({ id: "run_4", sub_runs: below({ total: 7 }) });
+    const lead = agentRun({ id: "run_4", sub_runs: makeSubRuns({ total: 7 }) });
     // Four launched, seven below one of them: the figure the Agents tab says.
     expect(summary([], [lead, ...runs])).toContain(
       i18n.t("chat:context.summary.seeAllCount", { count: 11 }),
@@ -803,7 +786,7 @@ describe("the agents' line of the Tools tab", () => {
 
   it("says how many calls how many agents made, sub-agents included, and leads to them", () => {
     const text = toolsWith([
-      agentRun({ tool_call_count: 4, sub_runs: below({ total: 9, tool_call_count: 57 }) }),
+      agentRun({ tool_call_count: 4, sub_runs: makeSubRuns({ total: 9, tool_call_count: 57 }) }),
       agentRun({ id: "run_2", tool_call_count: 3 }),
     ]);
     expect(text).toContain("64 appels faits par 11 agents");
@@ -822,7 +805,9 @@ describe("the agents' line of the Tools tab", () => {
     const active = "\nAppels faits par 2 agents\n";
     const over = agentRun({ id: "run_2" });
     expect(toolsWith([agentRun({ status: "running" }), over])).toContain(active);
-    expect(toolsWith([agentRun({ sub_runs: below({ active: 1 }) })])).toContain(active);
+    expect(
+      toolsWith([agentRun({ sub_runs: makeSubRuns({ active: 1, tool_call_count: 2 }) })]),
+    ).toContain(active);
   });
 
   it("says nothing of agents when none was launched, or they are not known yet", () => {
@@ -846,10 +831,16 @@ describe("the Agents tab, open", () => {
     id: "lead",
     agent_name: "lead",
     packageId: "@acme/lead",
-    sub_runs: below({ total: 3, failed: 1, cost: 0.3, tool_call_count: 6 }),
+    sub_runs: makeSubRuns({
+      total: 3,
+      failed: 1,
+      cost: 0.3,
+      cost_pricing_status: "priced",
+      tool_call_count: 6,
+    }),
   });
   const TREE = [
-    sub("redaction", "lead", { sub_runs: below() }),
+    sub("redaction", "lead", { sub_runs: makeSubRuns() }),
     sub("relecture", "redaction", { package_ephemeral: true }),
     sub("recherche", "lead", { status: "failed", started_at: "2026-07-01T10:05:00.000Z" }),
   ];
@@ -879,7 +870,7 @@ describe("the Agents tab, open", () => {
     const html = agentsTab([LEAD]);
     expect(lines(html)).toEqual(["lead #42, 3 sous-agents, 1 échec"]);
     const facts = html.match(/aria-describedby="([^"]+)"/)?.[1];
-    const sub = html.slice(html.indexOf(`<span id="${facts}"`));
+    const sub = html.slice(html.indexOf(`<div id="${facts}"`));
     expect(textOf(sub).replace(/\n/g, "")).toStartWith("terminé · 4,2 s · 2 outils · 0,4000 $");
   });
 
@@ -899,7 +890,7 @@ describe("the Agents tab, open", () => {
 
     const going = textOf(
       agentsTab([
-        agentRun({ sub_runs: below({ total: 2, active: 1 }) }),
+        agentRun({ sub_runs: makeSubRuns({ total: 2, active: 1 }) }),
         agentRun({ id: "run_2", status: "running" }),
       ]),
     );
@@ -983,6 +974,16 @@ describe("the Agents tab, open", () => {
     expect(html).not.toContain(i18n.t("chat:context.agents.notInThread"));
   });
 
+  it("says why the open agent failed or timed out, not what a cancelled one was told", () => {
+    const said = (status: EnrichedRun["status"]) =>
+      agentsTab([agentRun({ status, error: "quota exceeded" })], {
+        open: { id: "run_1", above: [] },
+      }).includes("quota exceeded");
+    expect(said("failed")).toBe(true);
+    expect(said("timeout")).toBe(true);
+    expect(said("cancelled")).toBe(false);
+  });
+
   it("opens a sub-agent the same way, off its own read in its space, with no line in the thread", () => {
     const { client, built } = recordingClient();
     const key = runKeys.detail("org_1", "spc_a", "recherche");
@@ -1001,8 +1002,9 @@ describe("the Agents tab, open", () => {
   it("leads back to the agent it was opened from, by name, or to the summary", () => {
     const open = { id: "relecture", above: ["lead", "redaction"] };
     const tab = (props: Props) => agentsTab([LEAD], { tree: TREE, ...props });
-    expect(tab({ open, origin: "redaction" })).toContain("Revenir à redaction");
-    expect(tab({ open: { id: "lead", above: [] }, origin: "summary" })).toContain(
+    const from = { kind: "run", id: "redaction" } as const;
+    expect(tab({ open: { ...open, from } })).toContain("Revenir à redaction");
+    expect(tab({ open: { id: "lead", above: [], from: "summary" } })).toContain(
       i18n.t("chat:context.backToSummary"),
     );
     expect(tab({ open })).not.toContain("Revenir");
@@ -1048,41 +1050,5 @@ describe("the Agents tab, open", () => {
 
   it("says none was launched yet", () => {
     expect(agentsTab([])).toContain(i18n.t("chat:context.agents.empty"));
-  });
-
-  it("reads its lines and an open tree again once per window for the frames of a run two levels down", async () => {
-    const queryClient = memberSpaceClient(spaces);
-    const treeKey = runTreeQuery("org_1", "lead").queryKey;
-    queryClient.setQueryData(runsKey, list([LEAD]));
-    queryClient.setQueryData(treeKey, TREE);
-    const invalidated: string[] = [];
-    queryClient.getQueryCache().subscribe((event) => {
-      if (event.type !== "updated" || event.action.type !== "invalidate") return;
-      invalidated.push(event.query.queryHash);
-    });
-    const broad = createBroadInvalidator(() => queryClient, 5);
-    // « relecture », launched by « redaction », itself launched by « lead ».
-    const frame = JSON.stringify({
-      operation: "UPDATE",
-      id: "relecture",
-      packageId: null,
-      status: "running",
-      userId: "usr_1",
-      endUserId: null,
-      orgId: "org_1",
-      spaceId: "spc_a",
-      scheduleId: null,
-      rootRunId: "lead",
-      error: null,
-      modelError: null,
-      startedAt: null,
-      completedAt: null,
-      duration: null,
-    });
-    handleSSEMessage(queryClient, broad, "org_1", frame);
-    handleSSEMessage(queryClient, broad, "org_1", frame);
-    await Bun.sleep(20);
-    broad.dispose();
-    expect(invalidated.sort()).toEqual([hashKey(runsKey), hashKey(treeKey)].sort());
   });
 });

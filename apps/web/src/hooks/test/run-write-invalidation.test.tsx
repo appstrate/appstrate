@@ -20,7 +20,6 @@ afterAll(() => stubs.forEach((stub) => stub.mockRestore()));
 const KEYS = {
   list: paginatedRunsKeys.inSpace("org_1", "spc_a"),
   tree: runTreeKeys.of("org_1", "run_root"),
-  otherOrgTree: runTreeKeys.of("org_2", "run_root"),
 };
 
 /** Runs one mutation hook's `mutateAsync(vars)`, then names the seeded reads it left stale. */
@@ -42,7 +41,7 @@ async function staleAfter<V>(
     .map(([name]) => name);
 }
 
-describe("a write to runs refreshes the lists and the organization's trees", () => {
+describe("a write to runs refreshes the lists and the trees", () => {
   it("on a cancellation", async () => {
     expect(await staleAfter(useCancelRun, { id: "run_c" })).toEqual(["list", "tree"]);
   });
