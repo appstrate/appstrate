@@ -117,7 +117,7 @@ refactor: extract credential validation into service
 
 ### Code Style
 
-- **TypeScript**: Strict mode, ESLint flat config, Prettier (semi, doubleQuote, trailingComma: all, printWidth: 100)
+- **TypeScript**: Strict mode, oxlint (`oxlint.config.ts`), Prettier (semi, doubleQuote, trailingComma: all, printWidth: 100)
 - **No `console.*`**: Use `@appstrate/core/logger` (pino JSON)
 - **Validation**: Zod 4 for request bodies, AJV for dynamic manifest schemas
 - **Testing**: `bun:test` with `it()` (not `test()`)

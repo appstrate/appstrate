@@ -53,7 +53,7 @@ export function createAjv(opts: CreateAjvOptions = {}): Ajv2020 {
 
 /** Exposed for callers that need the concrete class (e.g. RJSF's
  *  `customizeValidator({ AjvClass })`). Cast-site is encapsulated here. */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+// oxlint-disable-next-line typescript/no-explicit-any
 export const AjvClass = Ajv2020 as unknown as any;
 
 export type { Ajv2020 };

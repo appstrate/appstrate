@@ -176,7 +176,7 @@ export const MAX_FILENAME_LEN = 255;
  */
 export function sanitizeFilename(name: string): string {
   const cleaned = name
-    // eslint-disable-next-line no-control-regex
+    // oxlint-disable-next-line no-control-regex
     .replace(/[/\\\x00-\x1f\x7f]/g, "_")
     .replace(/\.\.+/g, ".")
     .trim();

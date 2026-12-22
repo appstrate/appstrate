@@ -82,13 +82,13 @@ committed `bun.lock`
 (integrity hashes), this blocks **silent minor/patch bumps** of a single-author
 dependency — every version change is an explicit, reviewable diff.
 
-### Single swap point (barrel) + ESLint guard
+### Single swap point (barrel) + lint guard
 
 Because the SDK is imported only through the two `pi-sdk.ts` barrels,
 `pi-model.ts` and `pi-payload.ts`, swapping the implementation is a change to those files alone — no
 agent logic moves.
 
-A `no-restricted-imports` rule in `eslint.config.mjs` forbids any direct
+A `no-restricted-imports` rule in `oxlint.config.ts` forbids any direct
 `@earendil-works/pi-*` import (the whole vendor family — including subpaths) outside
 the barrels (the barrels, `pi-model.ts` and `pi-payload.ts` are exempted via `ignores`). The guard covers every
 declared SDK consumer tree: `packages/runner-pi/src`, `sandbox`, `apps/cli/src`,
@@ -193,7 +193,7 @@ Then:
 
 ```sh
 bun install            # re-resolves the tree against the override
-bun run check          # tsc + eslint guard + prettier + verify:openapi
+bun run check          # tsc + oxlint guard + prettier + verify:openapi
 bun test               # runner-pi / cli suites
 ```
 

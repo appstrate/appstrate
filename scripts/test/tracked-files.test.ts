@@ -67,7 +67,7 @@ describe("trackedFiles", () => {
     // then for a reason that has nothing to do with the property.
     expect(files).toContain("scripts/lint.ts");
     expect(files).toContain("scripts/lib/policy-env.ts");
-    expect(files).toContain("eslint.config.mjs");
+    expect(files).toContain("oxlint.config.ts");
   });
 
   it("returns only paths that exist on disk under `skip`", () => {
@@ -161,7 +161,7 @@ describe("trackedIndexFiles", () => {
  * used to live here checked nothing: it compared `[...SOURCE_GLOBS]` to a
  * hand-typed literal of `SOURCE_GLOBS` and never opened `turbo.json` at all.
  * Rewriting the turbo glob to `**\/*.{ts,tsx}` — dropping four of the six
- * extensions eslint lints, so every `.js/.jsx/.mjs/.cjs` finding would arrive
+ * extensions oxlint lints, so every `.js/.jsx/.mjs/.cjs` finding would arrive
  * once and then be cached away forever — left it green.
  */
 describe("turbo.json's restatement of SOURCE_GLOBS", () => {

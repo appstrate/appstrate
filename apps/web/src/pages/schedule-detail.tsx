@@ -336,7 +336,7 @@ function ScheduleHistory({
   const lastStartedAt = firstExec?.started_at;
   const [showNext, setShowNext] = useState(true);
 
-  /* eslint-disable react-hooks/set-state-in-effect -- syncing with wall clock timer */
+  /* oxlint-disable react/set-state-in-effect -- syncing with wall clock timer */
   useEffect(() => {
     if (!lastStartedAt) {
       setShowNext(true);
@@ -351,7 +351,7 @@ function ScheduleHistory({
     const timer = setTimeout(() => setShowNext(true), 30_000 - elapsed);
     return () => clearTimeout(timer);
   }, [lastStartedAt]);
-  /* eslint-enable react-hooks/set-state-in-effect */
+  /* oxlint-enable react/set-state-in-effect */
 
   const nextRunAt = scheduleNextRunAt(schedule);
   const previewRow =

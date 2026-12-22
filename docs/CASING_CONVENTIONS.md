@@ -130,7 +130,7 @@ const [selectedTab, setSelectedTab] = useState("overview");
 
 A TS type that mirrors a wire object keeps the wire's names (a `RunWireDto` field is `started_at`); a TS type of its own is camelCase, and the translation happens at the JSON boundary.
 
-**Why**: TC39 spec, TypeScript style guide, ESLint default `@typescript-eslint/naming-convention`, Prettier defaults, React convention.
+**Why**: TC39 spec, TypeScript style guide, the `typescript-eslint` `naming-convention` default, Prettier defaults, React convention.
 
 ---
 
@@ -638,7 +638,7 @@ A new camelCase wire name answers step 4 with "no" unless this document gains a 
 | Error bodies            | RFC 9457 + snake_case extensions         | RFC 9457, Stripe error object                                         |
 | SQL identifiers         | snake_case                               | PostgreSQL/MySQL/SQLite universal                                     |
 | Drizzle TS layer        | camelCase TS / snake_case SQL            | Prisma, Drizzle, TypeORM, Kysely, MikroORM (~95% of TS ORM ecosystem) |
-| TS internal             | camelCase                                | TC39, ESLint default, Prettier, TypeScript style guide                |
+| TS internal             | camelCase                                | TC39, Prettier, TypeScript style guide                                |
 | Better Auth integration | camelCase TS / snake_case SQL alias      | Better Auth official docs Option 4                                    |
 | JSONB token usage       | snake_case (`input_tokens`)              | Anthropic + OpenAI SDK convention                                     |
 | CloudEvents             | camelCase                                | CloudEvents spec                                                      |

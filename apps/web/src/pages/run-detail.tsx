@@ -131,7 +131,7 @@ function RunDetailBody() {
         params: { path: { id: runId }, header: scopeHeader({ spaceId: run.spaceId }) },
       });
     }
-  }, [status, runId, unread]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [status, runId, unread]); // oxlint-disable-line react/exhaustive-deps
 
   // A re-run runs where the run ran: its own space (the page's read space under all).
   const launcher = useRunLauncher(packageId);

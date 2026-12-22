@@ -143,7 +143,7 @@ export async function recordLlmUsageReliably(
       // `errors[1]` and assert that the enqueue failure caused the direct-write
       // failure — it did not. They are two independent attempts at the same
       // write, which is the exact shape AggregateError exists to express.
-      // eslint-disable-next-line preserve-caught-error -- see above: both caught errors are in `.errors`
+      // oxlint-disable-next-line preserve-caught-error -- see above: both caught errors are in `.errors`
       throw new AggregateError(
         [directError, queueError],
         "llm_usage persistence and durable retry enqueue both failed",

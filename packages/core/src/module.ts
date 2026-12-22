@@ -99,7 +99,7 @@ export interface AppstrateModule {
    * precedence over the SPA catch-all. Modules that return `undefined`
    * contribute nothing — the OSS zero-footprint invariant is preserved.
    */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  // oxlint-disable-next-line typescript/no-explicit-any
   createRouter?(): Hono<any>;
 
   /**
@@ -216,7 +216,7 @@ export interface AppstrateModule {
    * Email template overrides (e.g. an operator's own branded versions).
    * Collected after init and merged into the email registry.
    */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  // oxlint-disable-next-line typescript/no-explicit-any
   emailOverrides?: Record<string, any>;
 
   /**

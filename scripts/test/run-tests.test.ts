@@ -34,11 +34,10 @@ describe("deal", () => {
 });
 
 /**
- * Files no `scripts/run-tests.ts` job of `test.yml` runs, and the step that does:
- * `apps/cli` from its own workspace (the `unit` job's CLI step), the lint test in
- * `check.yml`.
+ * Files no `scripts/run-tests.ts` job of `test.yml` runs: `apps/cli` runs from its
+ * own workspace (the `unit` job's CLI step).
  */
-const RUN_ELSEWHERE = ["apps/cli/", "scripts/test/lint.test.ts"];
+const RUN_ELSEWHERE = ["apps/cli/"];
 
 /** The `run-tests.ts` arguments a `test.yml` job passes, partition set to 1. */
 async function workflowArgs(job: string): Promise<string[]> {

@@ -362,7 +362,7 @@ export async function fetchApiCall(opts: FetchApiCallOptions): Promise<GuardedFe
     const host = redactCredentialHost(`http://${err.host}/`, fields);
     if (err.reason === "too-many-redirects") {
       // No `cause`: the guard's error names the unredacted host (a templated one is a secret).
-      // eslint-disable-next-line preserve-caught-error
+      // oxlint-disable-next-line preserve-caught-error
       throw new Error(
         `Too many redirects (>${DEFAULT_MAX_REDIRECTS}) starting at ${opts.targetHost}`,
       );

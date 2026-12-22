@@ -5,7 +5,7 @@
  *
  * The locale JSONs are FLAT dotted-key maps: when `t()` is called with a key
  * that no bundle defines, i18next silently renders the key STRING itself
- * ("list.used_by_agents" showing up in a badge). Nothing — not tsc, not eslint
+ * ("list.used_by_agents" showing up in a badge). Nothing — not tsc, not oxlint
  * — catches that, so two such keys shipped to production unnoticed.
  *
  * These tests close the gap with a static scan of the SPA source:

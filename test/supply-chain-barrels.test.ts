@@ -4,7 +4,7 @@
  * Barrel-completeness guard for the single-vendor Pi SDK.
  *
  * The "one-file swap" guarantee in docs/architecture/SUPPLY_CHAIN.md assumes each
- * `pi-sdk.ts` barrel re-exports EVERY symbol its consumers import. The ESLint
+ * `pi-sdk.ts` barrel re-exports EVERY symbol its consumers import. The lint
  * `no-restricted-imports` guard cannot catch a *missing* re-export — that surfaces
  * only as a runtime `undefined` (for values) or a tsc error (for types).
  *

@@ -280,7 +280,7 @@ export function getMcpServerWorkspaceMount(
   // either break the shell-quoted `-v vol:path` flag or smuggle a
   // second mount on injection-prone consumers. Rejecting at the
   // source removes the need for every downstream to remember.
-  // eslint-disable-next-line no-control-regex -- detecting control characters in user input is the point
+  // oxlint-disable-next-line no-control-regex -- detecting control characters in user input is the point
   if (/[\x00-\x1f]/.test(rawMount)) {
     throw new Error(`${MCP_SERVER_WORKSPACE_META_KEY}.mount: control characters are not allowed`);
   }

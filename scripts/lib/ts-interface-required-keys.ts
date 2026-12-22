@@ -2,7 +2,7 @@
 
 /**
  * Resolve the recursive {@link TypeShape} of an exported type from
- * `@appstrate/shared-types`, using the TypeScript Compiler API.
+ * `@appstrate/shared-types`, using the TypeScript 7 compiler API.
  *
  * Used by verify-openapi step #7 to compare a shared-type's required fields —
  * at every nesting level — against the OpenAPI response schema that mirrors it.
@@ -17,63 +17,19 @@
  * reported because step 7 compares the two declarations in both directions.
  */
 import { join } from "node:path";
-import { readFileSync, existsSync } from "node:fs";
-import ts from "typescript";
+import {
+  API,
+  IndexKind,
+  SymbolFlags,
+  TypeFlags,
+  type Checker,
+  type Type,
+  type TypeReference,
+  type UnionType,
+} from "typescript/async";
 
-const REPO_ROOT = join(import.meta.dir, "..", "..");
-const ENTRY = join(REPO_ROOT, "packages/shared-types/src/index.ts");
-
-/**
- * Read compilerOptions from the nearest tsconfig (shared-types extends the
- * base config), falling back to sensible strict defaults when parsing fails.
- */
-function loadCompilerOptions(): ts.CompilerOptions {
-  const defaults: ts.CompilerOptions = {
-    strict: true,
-    moduleResolution: ts.ModuleResolutionKind.Bundler,
-    module: ts.ModuleKind.ESNext,
-    target: ts.ScriptTarget.ESNext,
-    allowImportingTsExtensions: true,
-    skipLibCheck: true,
-    noEmit: true,
-  };
-
-  const tsconfigPath = join(REPO_ROOT, "packages/shared-types/tsconfig.json");
-  if (!existsSync(tsconfigPath)) return defaults;
-
-  const read = ts.readConfigFile(tsconfigPath, (p) => readFileSync(p, "utf8"));
-  if (read.error || !read.config) return defaults;
-
-  const parsed = ts.parseJsonConfigFileContent(
-    read.config,
-    ts.sys,
-    join(REPO_ROOT, "packages/shared-types"),
-  );
-  if (parsed.errors.length > 0) return defaults;
-
-  return { ...parsed.options, noEmit: true };
-}
-
-let cachedProgram: ts.Program | undefined;
-let cachedChecker: ts.TypeChecker | undefined;
-let cachedSource: ts.SourceFile | undefined;
-
-function getProgram(): {
-  checker: ts.TypeChecker;
-  source: ts.SourceFile;
-} {
-  if (cachedProgram && cachedChecker && cachedSource) {
-    return { checker: cachedChecker, source: cachedSource };
-  }
-  cachedProgram = ts.createProgram([ENTRY], loadCompilerOptions());
-  cachedChecker = cachedProgram.getTypeChecker();
-  const source = cachedProgram.getSourceFile(ENTRY);
-  if (!source) {
-    throw new Error(`ts-interface-required-keys: could not load source file ${ENTRY}`);
-  }
-  cachedSource = source;
-  return { checker: cachedChecker, source };
-}
+const SHARED_TYPES = join(import.meta.dir, "..", "..", "packages/shared-types");
+const ENTRY = join(SHARED_TYPES, "src/index.ts");
 
 /**
  * Recursive shape of a shared-type, used by verify-openapi step #7 to compare
@@ -106,105 +62,110 @@ export interface TypeShape {
  * `generation: X | null | undefined` was not, and it is the second spelling that
  * a `?? fallback` for an impossible case hides behind most comfortably.
  */
-function admitsUndefined(type: ts.Type): boolean {
-  return type.isUnion()
-    ? type.types.some(admitsUndefined)
-    : (type.flags & ts.TypeFlags.Undefined) !== 0;
+async function admitsUndefined(type: Type): Promise<boolean> {
+  return (await constituents(type)).some((t) => (t.flags & TypeFlags.Undefined) !== 0);
+}
+
+/** The members of a union, or the type itself. */
+async function constituents(type: Type): Promise<readonly Type[]> {
+  return type.flags & TypeFlags.Union ? (type as UnionType).getTypes() : [type];
 }
 
 /** Strip `null` / `undefined` from a union; return the single remaining type, or null if 0 or >1 remain. */
-function stripNullish(type: ts.Type): ts.Type | null {
-  if (!type.isUnion()) return type;
-  const rest = type.types.filter((t) => !(t.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined)));
+async function stripNullish(type: Type): Promise<Type | null> {
+  if (!(type.flags & TypeFlags.Union)) return type;
+  const rest = (await constituents(type)).filter(
+    (t) => !(t.flags & (TypeFlags.Null | TypeFlags.Undefined)),
+  );
   return rest.length === 1 ? rest[0]! : null;
 }
 
 /** A type we can descend into for structural required-field comparison (a closed object, not a Record/Date/array). */
-function closedObjectType(checker: ts.TypeChecker, type: ts.Type): ts.Type | null {
-  const core = stripNullish(type);
+async function closedObjectType(checker: Checker, type: Type): Promise<Type | null> {
+  const core = await stripNullish(type);
   if (!core) return null;
   // Object OR intersection-of-objects (e.g. `SchemaWrapper & { current }`).
   // getPropertiesOfType flattens intersections, so both are descendable.
-  if (!(core.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection))) return null;
-  const name = core.getSymbol()?.getName();
+  if (!(core.flags & (TypeFlags.Object | TypeFlags.Intersection))) return null;
+  const name = (await core.getSymbol())?.name;
   if (name === "Date" || name === "Array" || name === "ReadonlyArray") return null;
   // A string index signature means it's a map (Record<string, X>) — not a fixed shape.
-  if (checker.getIndexInfoOfType(core, ts.IndexKind.String)) return null;
-  if (core.getProperties().length === 0) return null;
+  if (await checker.getIndexInfoOfType(core, IndexKind.String)) return null;
+  if ((await core.getProperties()).length === 0) return null;
   return core;
 }
 
 /** If `type` is an array/readonly-array, return its element type; else null. */
-function arrayElementType(checker: ts.TypeChecker, type: ts.Type): ts.Type | null {
-  const core = stripNullish(type);
+async function arrayElementType(checker: Checker, type: Type): Promise<Type | null> {
+  const core = await stripNullish(type);
   if (!core) return null;
-  const name = core.getSymbol()?.getName();
+  const name = (await core.getSymbol())?.name;
   if (name !== "Array" && name !== "ReadonlyArray") return null;
-  const args = checker.getTypeArguments(core as ts.TypeReference);
+  const args = await checker.getTypeArguments(core as TypeReference);
   return args.length === 1 ? args[0]! : null;
 }
 
-function buildShape(
-  checker: ts.TypeChecker,
-  type: ts.Type,
+async function buildShape(
+  checker: Checker,
+  type: Type,
   depth: number,
-  seen: Set<ts.Type>,
-): TypeShape {
-  const required = new Set<string>();
-  const optionalKeys = new Set<string>();
-  const nested = new Map<string, TypeShape>();
-  if (depth > 8 || seen.has(type)) return { required, optional: optionalKeys, nested };
-  seen.add(type);
+  ancestors: ReadonlySet<number>,
+): Promise<TypeShape> {
+  const shape: TypeShape = { required: new Set(), optional: new Set(), nested: new Map() };
+  if (depth > 8 || ancestors.has(type.id)) return shape;
+  const path = new Set(ancestors).add(type.id);
 
-  for (const prop of checker.getPropertiesOfType(type)) {
-    const name = prop.getName();
-    const decl = prop.valueDeclaration ?? prop.declarations?.[0];
-    const propType = decl ? checker.getTypeOfSymbolAtLocation(prop, decl) : undefined;
-    const optional =
-      (prop.flags & ts.SymbolFlags.Optional) !== 0 ||
-      (propType !== undefined && admitsUndefined(propType));
-    if (optional) optionalKeys.add(name);
-    else required.add(name);
+  const props = await checker.getPropertiesOfType(type);
+  const types = await checker.getTypeOfSymbol(props);
+  await Promise.all(
+    props.map(async (prop, i) => {
+      const propType = types[i]!;
+      const optional =
+        (prop.flags & SymbolFlags.Optional) !== 0 || (await admitsUndefined(propType));
+      (optional ? shape.optional : shape.required).add(prop.name);
 
-    if (propType === undefined) continue;
-
-    // Array-of-object → descend into element shape; closed object → descend.
-    const elem = arrayElementType(checker, propType);
-    const target = elem ? closedObjectType(checker, elem) : closedObjectType(checker, propType);
-    if (target) nested.set(name, buildShape(checker, target, depth + 1, seen));
-  }
-  seen.delete(type);
-  return { required, optional: optionalKeys, nested };
+      // Array-of-object → descend into element shape; closed object → descend.
+      const elem = await arrayElementType(checker, propType);
+      const target = await closedObjectType(checker, elem ?? propType);
+      if (target) shape.nested.set(prop.name, await buildShape(checker, target, depth + 1, path));
+    }),
+  );
+  return shape;
 }
 
-/**
- * Return the recursive {@link TypeShape} of an exported shared-type. Throws if
- * the type is not an exported member of `@appstrate/shared-types`.
- */
-export function getTypeShape(typeName: string): TypeShape {
-  const { checker } = getProgram();
-  const type = resolveExportedType(checker, typeName);
-  return buildShape(checker, type, 0, new Set());
+export interface SharedTypes extends AsyncDisposable {
+  /**
+   * The recursive {@link TypeShape} of an exported shared-type. Throws if the
+   * type is not an exported member of `@appstrate/shared-types`.
+   */
+  getTypeShape(typeName: string): Promise<TypeShape>;
 }
 
-/** Resolve an exported shared-type name to its `ts.Type`. */
-function resolveExportedType(checker: ts.TypeChecker, typeName: string): ts.Type {
-  const { source } = getProgram();
-  const moduleSymbol = checker.getSymbolAtLocation(source);
-  if (!moduleSymbol) {
-    throw new Error(`ts-interface-required-keys: no module symbol for ${ENTRY}`);
+/** Load `@appstrate/shared-types`. The compiler is a child process: dispose it, or the caller never exits. */
+export async function openSharedTypes(): Promise<SharedTypes> {
+  const api = new API();
+  const config = join(SHARED_TYPES, "tsconfig.json");
+  const snapshot = await api.createSnapshot({ openProjects: [config] });
+  const checker = snapshot.getConfiguredProject(config)?.checker;
+  const module = await checker?.getSymbolOfSourceFile(ENTRY);
+  if (!checker || !module) {
+    await api.close();
+    throw new Error(`ts-interface-required-keys: could not load ${ENTRY}`);
   }
-  const exported = checker.getExportsOfModule(moduleSymbol).find((s) => s.getName() === typeName);
-  if (!exported) {
-    throw new Error(
-      `ts-interface-required-keys: "${typeName}" is not exported from @appstrate/shared-types`,
-    );
-  }
-  const symbol =
-    exported.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(exported) : exported;
-  const declaration = symbol.declarations?.[0];
-  if (!declaration) {
-    throw new Error(`ts-interface-required-keys: "${typeName}" has no declaration`);
-  }
-  return checker.getTypeAtLocation(declaration);
+  const exported = new Map((await checker.getExportsOfModule(module)).map((s) => [s.name, s]));
+
+  return {
+    async getTypeShape(typeName) {
+      const symbol = exported.get(typeName);
+      if (!symbol) {
+        throw new Error(
+          `ts-interface-required-keys: "${typeName}" is not exported from @appstrate/shared-types`,
+        );
+      }
+      const target =
+        symbol.flags & SymbolFlags.Alias ? await checker.getAliasedSymbol(symbol) : symbol;
+      return buildShape(checker, await checker.getDeclaredTypeOfSymbol(target), 0, new Set());
+    },
+    [Symbol.asyncDispose]: () => api.close(),
+  };
 }

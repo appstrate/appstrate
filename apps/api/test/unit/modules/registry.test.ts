@@ -76,7 +76,7 @@ describe("buildModuleInitContext().services — storage-limit capability", () =>
  * of firing into the void. Before the contract change the declared return type
  * was `void`, so `await ctx.getSendMail()(…)` awaited nothing and the
  * platform's own call site carried the branch's only
- * `@typescript-eslint/no-misused-promises` suppression.
+ * `typescript/no-misused-promises` suppression.
  *
  * The mailer must also SETTLE rather than reject when mail is unconfigured —
  * a module sequencing on it would otherwise break on every install without

@@ -20,7 +20,7 @@ import { SettingOverridesPill } from "./overrides-pill";
  * organization's value (`organizationValueNote`) with « Rétablir » (`onReset`, absent for a reader
  * who may not write, or on a field the space locks).
  */
-// eslint-disable-next-line react-refresh/only-export-components -- the note's one placement rule
+// oxlint-disable-next-line react/only-export-components -- the note's one placement rule
 export function levelNote(
   t: TFunction,
   level: SettingLevel,

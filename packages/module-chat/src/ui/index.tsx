@@ -237,7 +237,7 @@ export function ChatPage({
   // `newChatKey` is intentionally a dependency though the body never reads it:
   // its change is the signal to re-mint a fresh conversation id on a new-chat
   // navigation. (Statically "unnecessary", semantically required.)
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+  // oxlint-disable-next-line react/exhaustive-deps
   const activeId = useMemo(() => conversationId ?? mintSessionId(), [conversationId, newChatKey]);
   // Whether the active conversation already exists server-side (its id is in the
   // URL). A not-yet-persisted conversation is known-empty → skip its history GET.

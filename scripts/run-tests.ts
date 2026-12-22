@@ -203,7 +203,7 @@ interface ShardResult {
 }
 
 const COUNTS = /^\s*(\d+) (pass|fail|skip|todo|errors?)\b/gm;
-// eslint-disable-next-line no-control-regex -- ANSI escape sequences.
+// oxlint-disable-next-line no-control-regex -- ANSI escape sequences.
 const ANSI = /\u001b\[[0-9;]*m/g;
 
 function counts(output: string): Record<string, number> {

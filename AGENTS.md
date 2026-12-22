@@ -309,7 +309,7 @@ Core schema: `packages/db/src/schema/` (Drizzle, barrel via `schema/index.ts`) �
 - **Module tables**: there are none separately — a module's tables live in the core schema (`packages/db/src/schema/<domain>.ts`) and migrate with core. No per-module migration step. The one exception is `packages/module-billing`, which keeps a drizzle tree of its OWN and self-migrates its own `ee_*` tables into the platform database at `init()`, under its own journal `drizzle.ee_migrations` — the platform's `drizzle.__drizzle_migrations` is untouched. That is the exception of `apps/api/src/modules/README.md` § "Database ownership rules" (rule 4).
 - **Quality gate**: `bun run check` — see § "Quality Gate — and the signals it lies with" below for the task list and the steps that lie.
 - **Dead code**: `verify:dead-code` runs knip over every workspace and fails on an exported symbol
-  with no reader, a file nothing reaches, or a declared dependency nothing imports. `eslint`'s
+  with no reader, a file nothing reaches, or a declared dependency nothing imports. oxlint's
   `no-unused-vars` cannot see any of that — it only sees locals. Config and the reasoning behind
   every entry/ignore: `knip.config.ts`. An entry must say _what reaches the file_; an ignore must
   say _why the finding cannot be acted on_. Never un-export a symbol to quiet this gate — dead code

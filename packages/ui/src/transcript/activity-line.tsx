@@ -156,7 +156,7 @@ export function ActivityRail({ children }: { children: React.ReactNode }) {
   const [onScreen, setOnScreen] = React.useState(false);
   // One render after the first commit, the documented two-pass pattern: there is no external
   // system to subscribe to, only "this rail has painted".
-  // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot mount flag
+  // oxlint-disable-next-line react/set-state-in-effect -- one-shot mount flag
   React.useEffect(() => setOnScreen(true), []);
   return (
     <RailOnScreenContext value={onScreen}>

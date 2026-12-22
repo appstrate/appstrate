@@ -143,7 +143,7 @@ describe("classifyModelError agrees with pi-ai on every forwardable alias status
    * pi-ai's verdict for each of those fourteen sentences, PINNED.
    *
    * Core may not import the agent SDK — `no-restricted-imports` in
-   * `eslint.config.mjs` bans `@earendil-works/pi-*` from `packages/core/src`
+   * `oxlint.config.ts` bans `@earendil-works/pi-*` from `packages/core/src`
    * AND `packages/core/test` (docs/architecture/SUPPLY_CHAIN.md: the ban is
    * absolute here because core has no `pi-sdk.ts` barrel to route through), so
    * the vendor predicate cannot be called from this file. This table is

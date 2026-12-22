@@ -169,7 +169,7 @@ describe("model-error classification stays pinned against the agent SDK", () => 
  * misreading the only fact in the sentence.
  *
  * This lives here rather than in `packages/core/test/` because
- * `eslint.config.mjs` bans `@earendil-works/pi-*` from core's src AND test —
+ * `oxlint.config.ts` bans `@earendil-works/pi-*` from core's src AND test —
  * core cannot import the SDK, so the table it asserts is hard-coded there and
  * checked against the real classifier here.
  */

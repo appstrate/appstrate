@@ -11,7 +11,6 @@
 import { describe, it, expect } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import ts from "typescript";
 import { platformReadEnvKeys } from "../../apps/api/src/lib/platform-env-keys.ts";
 import { FOREIGN_ENV_NAMESPACES } from "../../packages/env/test/foreign-env-namespaces.ts";
 import {
@@ -31,11 +30,16 @@ const EXAMPLES = [".env.example", "deploy/.env.example", "examples/self-hosting/
 
 const PROCESS_ENV_READ = /process\.env(?:\.([A-Z][A-Z0-9_]*)|\[["']([A-Z][A-Z0-9_]*)["']\])/g;
 
-/** The source reprinted without comments, so a key named in prose is not a read. */
-const COMMENTLESS = ts.createPrinter({ removeComments: true });
-function codeOf(file: string, content: string): string {
-  return COMMENTLESS.printFile(ts.createSourceFile(file, content, ts.ScriptTarget.Latest));
-}
+/**
+ * The source without its comments, so a key named in prose is not a read. Bun
+ * would otherwise write the value of `NODE_ENV` in its place and drop the
+ * branches it rules out.
+ */
+const COMMENTLESS = new Bun.Transpiler({
+  loader: "ts",
+  deadCodeElimination: false,
+  define: { "process.env.NODE_ENV": "process.env.NODE_ENV" },
+});
 
 describe("unread-env-keys over this repository", () => {
   it.each(EXAMPLES)("%s triggers no unread-key finding", (relative) => {
@@ -73,7 +77,7 @@ describe("unread-env-keys over this repository", () => {
     ).filter((file) => !file.includes("/test/") && !file.includes("/scripts/"));
     const reads: { file: string; key: string }[] = [];
     for (const file of files) {
-      const code = codeOf(file, readFileSync(join(REPO_ROOT, file), "utf-8"));
+      const code = COMMENTLESS.transformSync(readFileSync(join(REPO_ROOT, file), "utf-8"));
       for (const match of code.matchAll(PROCESS_ENV_READ)) {
         reads.push({ file, key: (match[1] ?? match[2])! });
       }

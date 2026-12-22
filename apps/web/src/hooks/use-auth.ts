@@ -227,7 +227,7 @@ export function useAuth() {
   }, []);
 
   // Password recovery / passwordless: no OIDC branch on purpose (`HostedAuthGate` redirects those
-  // routes first, so only OSS mode reaches them). On the seam so the ESLint `auth-client` ban holds.
+  // routes first, so only OSS mode reaches them). On the seam so the lint `auth-client` ban holds.
 
   const requestPasswordReset = useCallback(async (email: string) => {
     const result = await authClient.requestPasswordReset({

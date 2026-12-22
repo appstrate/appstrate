@@ -87,10 +87,6 @@ jobs:
       #  - `apps/cli/**` — a separate workspace with its own bunfig.toml (no Docker
       #    preload); run from that directory in the last step so it picks up the
       #    right config.
-      #  - `scripts/test/lint.test.ts` — it lints the whole repo before
-      #    `--max-warnings 0` can trip: ~150 s on a cold `.eslintcache`, which is
-      #    what every runner here has. It runs in `check.yml` instead, right after
-      #    `bun run check` has warmed that cache in the same job.
       #  - `e2e/**` — Playwright specs, which default discovery would otherwise
       #    collect (`*.spec.ts` matches it). Excluded by the root bunfig.toml; no
       #    flag here, because the runner ADDS `--path-ignore-patterns` to bunfig's
@@ -106,8 +102,7 @@ jobs:
           bun scripts/run-tests.ts --partition=${{ matrix.partition }}/3 \
             --coverage --coverage-reporter=lcov --coverage-dir=coverage \
             --path-ignore-patterns='**/test/integration/**' \
-            --path-ignore-patterns='apps/cli/**' \
-            --path-ignore-patterns='scripts/test/lint.test.ts'
+            --path-ignore-patterns='apps/cli/**'
 
       - name: Run public-origin regression
         if: matrix.partition == 1

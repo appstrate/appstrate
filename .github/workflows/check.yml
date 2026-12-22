@@ -80,14 +80,13 @@ jobs:
         run: bun install --frozen-lockfile
 
       # Incremental state for `bun run check`: the turbo task cache plus the
-      # ESLint and Prettier file caches. Both file caches use the `content`
-      # strategy (see the root package.json scripts), which is what makes them
-      # survive a fresh checkout — the default `metadata` strategy keys on mtime
-      # and would miss every file after `actions/checkout`.
+      # Prettier file cache, whose `content` strategy (see the root package.json
+      # scripts) is what makes it survive a fresh checkout — the default
+      # `metadata` strategy keys on mtime and would miss every file.
       #
       # Explicit restore/save split (NOT the monolithic actions/cache): the
       # monolithic post-step only saves on job SUCCESS, and the run that most
-      # needs a warm lint cache is the push that FIXES a red check.
+      # needs a warm cache is the push that FIXES a red check.
       #
       # The key carries the toolchain + config hash, so a dependency or rule
       # change starts a fresh lineage instead of trusting stale verdicts.
@@ -104,13 +103,12 @@ jobs:
         with:
           path: |
             .turbo/cache
-            .eslintcache
             node_modules/.cache/prettier
           key: >-
-            check-${{ runner.os }}-${{ hashFiles('bun.lock', 'eslint.config.mjs',
+            check-${{ runner.os }}-${{ hashFiles('bun.lock', 'oxlint.config.ts',
             '.prettierrc', 'turbo.json', 'tsconfig.base.json') }}-${{ github.sha }}
           restore-keys: >-
-            check-${{ runner.os }}-${{ hashFiles('bun.lock', 'eslint.config.mjs',
+            check-${{ runner.os }}-${{ hashFiles('bun.lock', 'oxlint.config.ts',
             '.prettierrc', 'turbo.json', 'tsconfig.base.json') }}-
 
       - name: Run checks
@@ -124,16 +122,6 @@ jobs:
           UPLOAD_SIGNING_SECRET: ci-dummy-upload-signing-secret
           RUN_TOKEN_SECRET: ci-dummy-run-token-secret
           CONNECT_SESSION_SECRET: ci-dummy-connect-session-secret
-
-      # `scripts/test/lint.test.ts` runs here, not in `test.yml`: it lints the
-      # whole repo before `--max-warnings 0` can trip, so it needs the
-      # `.eslintcache` `bun run check` just warmed in this job (~3 s) — on a
-      # test runner's cold cache it took ~150 s and set the unit job's pace.
-      # Tier 0: the root preload needs no service on PGlite.
-      - name: Lint gate tests
-        run: bun test --timeout=15000 scripts/test/lint.test.ts
-        env:
-          TEST_TIER: "0"
 
       # The API changes since the newest `v*` tag (`fetch-tags` above), for the job summary: never
       # fails the job; a release declares each error as a **BREAKING** line of its CHANGELOG.
@@ -160,10 +148,9 @@ jobs:
         with:
           path: |
             .turbo/cache
-            .eslintcache
             node_modules/.cache/prettier
           key: >-
-            check-${{ runner.os }}-${{ hashFiles('bun.lock', 'eslint.config.mjs',
+            check-${{ runner.os }}-${{ hashFiles('bun.lock', 'oxlint.config.ts',
             '.prettierrc', 'turbo.json', 'tsconfig.base.json') }}-${{ github.sha }}
 
   # `bun run check` above CANNOT catch a missing dependency in a source-only
