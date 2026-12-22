@@ -6,6 +6,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import { validateToolArguments } from "@earendil-works/pi-ai";
 import { apiCallSurface } from "../src/api-call-files.ts";
 import type { FileUploader } from "../src/harness-tools.ts";
 import { PiRunner } from "../src/pi-runner.ts";
@@ -108,7 +109,8 @@ describe("apiCallSurface", () => {
     expect(surface.upload).toBe(false);
     const props = (surface.inputSchema as { properties: Record<string, unknown> }).properties;
     expect(props).not.toHaveProperty("responseMode");
-    expect(JSON.stringify(props.body)).not.toContain("fromFile");
+    const forms = (props.body as { anyOf: { properties?: object }[] }).anyOf;
+    expect(forms.flatMap((form) => Object.keys(form.properties ?? {}))).not.toContain("fromFile");
 
     const refused = await surface.plan({
       method: "POST",
@@ -119,4 +121,34 @@ describe("apiCallSurface", () => {
     const inline = { method: "POST", target: "https://api.test/x", body: "hi" };
     expect(await surface.plan(inline)).toEqual({ args: inline });
   });
+
+  for (const [where, port] of [
+    ["with a workspace", memoryWorkspace()],
+    ["without one", null],
+  ] as const) {
+    it(`${where}: a JSON body passes the announced schema and is planned as text`, async () => {
+      const surface = apiCallSurface(port);
+      const call = { method: "POST", target: "https://api.test/x" };
+      const announced = (body: unknown) =>
+        validateToolArguments(
+          { name: "api_call", description: "", parameters: surface.inputSchema } as never,
+          { type: "toolCall", id: "c1", name: "api_call", arguments: { ...call, body } } as never,
+        );
+      for (const body of [{ url: "https://a.test", nested: { n: 1 } }, {}]) {
+        expect(announced(body)).toEqual({ ...call, body });
+        expect(await surface.plan({ ...call, body })).toEqual({
+          args: {
+            ...call,
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          },
+        });
+      }
+      // An object that names a body form is that form or nothing, never JSON.
+      for (const body of [{ fromBytes: "aGk=" }, { fromFile: "a.json", note: "x" }]) {
+        expect(() => announced(body)).toThrow("Validation failed");
+        expect(await surface.plan({ ...call, body })).toHaveProperty("error");
+      }
+    });
+  }
 });
