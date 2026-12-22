@@ -818,6 +818,13 @@ describe("the agents' line of the Tools tab", () => {
     );
   });
 
+  it("leaves the number of calls out while an agent goes: nothing reads its row again at a call", () => {
+    const active = "\nAppels faits par 2 agents\n";
+    const over = agentRun({ id: "run_2" });
+    expect(toolsWith([agentRun({ status: "running" }), over])).toContain(active);
+    expect(toolsWith([agentRun({ sub_runs: below({ active: 1 }) })])).toContain(active);
+  });
+
   it("says nothing of agents when none was launched, or they are not known yet", () => {
     expect(toolsWith([])).not.toContain("Voir dans Agents");
     expect(toolsWith(null)).not.toContain("Voir dans Agents");
@@ -874,6 +881,14 @@ describe("the Agents tab, open", () => {
     const facts = html.match(/aria-describedby="([^"]+)"/)?.[1];
     const sub = html.slice(html.indexOf(`<span id="${facts}"`));
     expect(textOf(sub).replace(/\n/g, "")).toStartWith("terminé · 4,2 s · 2 outils · 0,4000 $");
+  });
+
+  it("says no tools of an agent in flight, whose detail would list more", () => {
+    const line = (status: EnrichedRun["status"]) =>
+      textOf(agentsTab([agentRun({ status, tool_call_count: 1 })]));
+    expect(line("running")).not.toContain("1 outil");
+    expect(line("pending")).not.toContain("1 outil");
+    expect(line("failed")).toContain("1 outil");
   });
 
   it("heads the list with every agent, the ones still going and what they cost so far", () => {

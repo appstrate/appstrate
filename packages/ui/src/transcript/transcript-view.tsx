@@ -3,7 +3,7 @@
 /**
  * A transcript drawn as a list: its blocks ({@link transcriptBlocks}) virtualised in a scroll
  * container of its own, so a run of thousands of entries mounts only what is in view. Plain props
- * over public entries: the run Journal and the chat's run panel draw it alike.
+ * over public entries, as the run Journal draws it.
  */
 
 import * as React from "react";

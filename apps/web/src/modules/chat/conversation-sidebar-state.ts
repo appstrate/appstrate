@@ -164,10 +164,16 @@ export function conversationSidebarReducer(
         ? { ...state, ...FOLDED, activeTab: "summary" }
         : showItem(state, origin, state.cameFrom.slice(0, -1));
     }
-    case "revealed":
-      return action.found
-        ? { ...state, revealMissed: false }
-        : { ...showItem(state, action.item), revealMissed: true };
+    case "revealed": {
+      if (action.found) return { ...state, revealMissed: false };
+      // Still the open one: it stays where it is, its way back with it.
+      const held = state.selectedItem;
+      const same = held?.kind === action.item.kind && held.id === action.item.id;
+      return {
+        ...(same ? showItem(state, held, state.cameFrom) : showItem(state, action.item)),
+        revealMissed: true,
+      };
+    }
     case "show-lookups":
       return { ...state, showLookups: action.show };
     case "conversation-change":

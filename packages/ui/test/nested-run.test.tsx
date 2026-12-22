@@ -219,6 +219,14 @@ describe("runCallOf", () => {
       ).toEqual(["common:status.failed", "2.6 sec"]);
     });
 
+    it("names the runs below it as the page does", () => {
+      const line = runSummary(
+        { ...TEXT, runsAs: "runs" },
+        { ...base, status: "success", facts: facts(known) },
+      );
+      expect(line.at(-1)).toBe("transcript.run.subRuns:3");
+    });
+
     it("leaves out what is zero or was not recorded", () => {
       expect(runSummary(TEXT, { ...base, status: "success", facts: facts() })).toEqual([
         "transcript.run.ended",
@@ -498,6 +506,8 @@ describe("NestedRunBlock", () => {
       }),
     );
     expect(interrupted).not.toContain("shimmer-text");
+    expect(interrupted).toContain("run.launchInterrupted");
+    expect(interrupted).not.toContain("run.starting");
     // While the transcript around it runs, a pending launch goes.
     expect(render(block(launched("pending"), false, { aroundRunning: true }))).toContain(
       "common:status.running",

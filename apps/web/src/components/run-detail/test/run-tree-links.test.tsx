@@ -152,7 +152,7 @@ describe("a child's line in the Journal", () => {
     expect(reads(queryClient)).toEqual({ tree: true, mcp: false });
   });
 
-  it("names the child, and says how long it took, its tools and its sub-agents", () => {
+  it("names the child, and says how long it took, its tools and its sub-runs", () => {
     const queryClient = memberSpaceClient(SPACES);
     queryClient.setQueryData(treeKey, [
       child({
@@ -166,7 +166,7 @@ describe("a child's line in the Journal", () => {
     ]);
     const text = journal(queryClient);
     expect(text).toContain("Rapport trimestriel");
-    expect(text).toContain("terminé · 1 min 12 s · 14 outils · 3 sous-agents (1 échec)");
+    expect(text).toContain("terminé · 1 min 12 s · 14 outils · 3 sous-runs (1 échec)");
   });
 
   it("knows the runs of every level of the tree, for one opened inside another", () => {

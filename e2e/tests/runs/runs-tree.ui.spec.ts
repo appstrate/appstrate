@@ -191,8 +191,8 @@ test("on a phone, a launched run's line keeps its agent's name whole, what it di
   await page.goto(addressesOf(browserCtx.org).studio(runRest("@acme/veille", "veille")));
   await page.getByRole("tab", { name: /Journal/ }).click();
 
-  const together = page.getByRole("group", { name: "2 agents en parallèle" });
-  await expectWhole(together.getByText("2 agents en parallèle", { exact: true }), together);
+  const together = page.getByRole("group", { name: "2 runs en parallèle" });
+  await expectWhole(together.getByText("2 runs en parallèle", { exact: true }), together);
   const line = together.getByRole("button", { name: /^Recherche web/ });
   const name = line.getByText("Recherche web", { exact: true });
   const duration = line.getByText("1 min 0 s ·", { exact: true });

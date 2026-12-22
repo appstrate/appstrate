@@ -2,7 +2,8 @@
 
 /**
  * The runs one assistant message launched ({@link RunsBlock}): several stand in one frame, under a
- * line saying how many went together and how many are over, off the same facts as their own lines.
+ * line saying how many went together and, once each is known, how many are over, off the same facts
+ * as their own lines.
  * A lone run is its line alone, in the same place of the tree: the message launching another as it
  * streams adds the header above a run already drawn, and remounts nothing.
  */
@@ -44,7 +45,7 @@ export function RunsTogether({
 }
 
 function RunsHeader({ block, titleId }: { block: RunsBlock; titleId: string }) {
-  const { t } = useTranscriptText();
+  const { t, runsAs } = useTranscriptText();
   const host = React.useContext(NestedRunHostContext);
   const total = block.items.length;
   const { finished, failed } = runsProgress(block.items, host?.runs);
@@ -58,10 +59,14 @@ function RunsHeader({ block, titleId }: { block: RunsBlock; titleId: string }) {
         )}
       >
         <span id={titleId} className="text-foreground min-w-0 grow truncate font-medium">
-          {t("transcript.runs.together", { count: total })}
+          {t(runsAs === "runs" ? "transcript.runs.togetherAsRuns" : "transcript.runs.together", {
+            count: total,
+          })}
         </span>
         <span className="flex shrink-0 items-center gap-2 text-xs">
-          <span>{t("transcript.runs.finished", { count: finished, total })}</span>
+          {finished === null ? null : (
+            <span>{t("transcript.runs.finished", { count: finished, total })}</span>
+          )}
           {failed > 0 ? (
             <span className="text-destructive inline-flex items-center gap-1">
               <FailedGlyph />

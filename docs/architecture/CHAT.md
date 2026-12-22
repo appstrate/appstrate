@@ -18,9 +18,10 @@ A call that launched a run is drawn as that run (`nested-run.tsx`), in the threa
 
 - **Its folded line speaks from its row, never from its transcript**: outcome, duration, tools and sub-agents once over; in flight, its sub-agents alone, since nothing reads the row again at each tool call. A part that is zero or was not recorded is left out. A failure below a run that succeeded is said on the line.
 - **The host hands those facts over by run id** (`NestedRunHost.runs`): the renderer reads nothing but transcripts. In the chat they are the rows its lines follow; in the Journal, the list of the runs the run launched.
-- **The runs one assistant message launched stand under one header**, counted off the same facts. Two messages launching one run each launched them one after the other, and stay apart.
-- **The chat reads a row again only when it can have changed** (`useRunStatus`): once the run ended, and when the organization's stream names it as the root of a run that moved, at most every two seconds. The frames carry no count, and each line reading on each frame would multiply the requests by the sub-runs.
+- **The runs one assistant message launched stand under one header**, counted off the same facts; how many are over is left out while the state of one is not known. Two messages launching one run each launched them one after the other, and stay apart.
+- **The chat reads a row again only when it can have changed** (`useRunStatus`): when a line starts showing it, each time the organization's stream opens (what moved while it was closed was missed), once the run ended, and when the organization's stream names it as the root of a run that moved, at most every two seconds. The frames carry no count, and each line reading on each frame would multiply the requests by the sub-runs.
 - **An open run's sub-runs are one read of its tree**, whatever their number and depth. A folded one costs its own row alone.
+- **The page names the runs a transcript launched** (`TranscriptText.runsAs`): agents and sub-agents in a conversation, runs and sub-runs on a run's page, as its tree does.
 
 ## The agents of a conversation, in its panel
 
@@ -29,7 +30,7 @@ The panel's Agents tab (`conversation-agents-tab.tsx`) lists the runs the conver
 - **The totals come from the launched rows** (`sumConversationAgents`): each carries the figures of the runs below it (`sub_runs`), so counting reads no tree. A list that holds only the latest launches says "more than" its count, how many launches it covers, and no number of calls.
 - **A tree is read for an agent unfolded or open, a transcript for the open one.** Nothing is read while the tab or the panel is closed.
 - **An open agent shows its tool calls, never its journal**, which stays in the thread and on the run's page. Its sub-agents open the same way, in place, and lead back to the agent or the summary they were opened from.
-- **The Tools tab holds the assistant's own calls alone**, then one line counting its agents' calls. The number is left out when one of those runs has none recorded.
+- **The Tools tab holds the assistant's own calls alone**, then one line counting its agents' calls. The number is left out when one of those runs has none recorded, or still goes: its row is not read again at each call.
 - **A sub-agent's frame refreshes the list and the trees being read** through the shell's own invalidation (`createBroadInvalidator`), whatever its depth: the panel opens no stream and polls nothing.
 
 ## What a conversation reached

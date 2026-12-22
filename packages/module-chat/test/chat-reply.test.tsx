@@ -274,6 +274,27 @@ describe("a run the reply launched", () => {
     for (const id of ["c_1", "c_2", "c_3"]) expect(html).toContain(`data-tool-call-id="${id}"`);
   });
 
+  it("holds the turn's status while its call runs, whatever its message did before it", () => {
+    const answeredRun = toolEntry("e_r", [
+      toolResponsePart("c_1", { id: "run_1", status: "success", packageId: "@acme/digest" }),
+    ]);
+    const text = { type: "text" as const, content: "Je lance la suite." };
+    for (const between of [text, search("c1")]) {
+      const html = render(
+        [
+          assistantEntry("e_a", [runCall("c_1"), between, runCall("c_2")]),
+          answeredRun,
+          ...(between === text ? [] : [answered("c1")]),
+        ],
+        { running: true },
+      );
+      expect(statusRegions(html)).toBe(1);
+      expect(html).not.toContain("reasoning.running");
+      const line = html.slice(html.indexOf('data-tool-call-id="c_2"'));
+      expect(statusRegions(line)).toBe(1);
+    }
+  });
+
   it("launched by a later message stands apart, each under no header", () => {
     const html = render(
       [assistantEntry("e_a", [runCall("c_1")]), assistantEntry("e_b", [runCall("c_2")])],
@@ -281,6 +302,15 @@ describe("a run the reply launched", () => {
     );
     expect(html).not.toContain("transcript.runs.");
     expect(statusRegions(html)).toBe(1);
+  });
+
+  it("says a launch cut before its answer was interrupted, on its line and aloud", () => {
+    const html = render([
+      assistantEntry("e_a", [runCall("c_run")]),
+      turnEndEntry("e_end", { finish_reason: "cancelled" }),
+    ]);
+    expect(count(html, "run.launchInterrupted")).toBe(2);
+    expect(html).not.toContain("run.starting");
   });
 
   it("says a launch that started no run failed", () => {

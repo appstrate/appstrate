@@ -34,6 +34,7 @@ import { useActivityAutoOpenEnabled } from "./activity-auto-open.ts";
 import { CallName } from "./call-step.tsx";
 import {
   isTerminalRunStatus,
+  launchEndKey,
   runCallLabel,
   runCallStatus,
   runSummary,
@@ -167,7 +168,8 @@ export function NestedRunBlock({
   const facts = runId ? host?.runs?.get(runId) : undefined;
   const status = runCallStatus(item, call, facts);
   const terminal = isTerminalRunStatus(status);
-  const launching = runId === null && !launchFailed;
+  const launchEnd = launchEndKey(item, call);
+  const launching = runId === null && launchEnd === null;
   const unreadable = slot?.unreadable === true;
   // What says a run goes: the host reports it, the call is still running, or the transcript around
   // it runs and the call was not cut short. A launch's stored `pending` says nothing by itself.
@@ -202,8 +204,8 @@ export function NestedRunBlock({
 
   const title =
     slot?.title ?? facts?.name ?? runCallLabel(item.arguments) ?? t("run.fallbackLabel");
-  const summary = launchFailed
-    ? [t("run.launchFailed")]
+  const summary = launchEnd
+    ? [t(launchEnd)]
     : unreadable
       ? [t("run.noAccess")]
       : runSummary(text, {

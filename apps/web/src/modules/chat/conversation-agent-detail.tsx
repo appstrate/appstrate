@@ -95,6 +95,16 @@ function AgentToolCalls({ run, active }: { run: TreeRun; active: boolean }) {
   );
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const failed = transcript.status === "error";
+  const reading = transcript.status === "loading";
+  if (calls.length === 0 && !failed && !reading) {
+    // « No call » is said when both know it: a count of `null` was not recorded.
+    const none = transcript.status === "ready" && run.tool_call_count === 0;
+    return none ? (
+      <DetailSection title={t("context.agents.calls")}>
+        <p className="text-muted-foreground text-xs">{t("context.agents.noCall")}</p>
+      </DetailSection>
+    ) : null;
+  }
   return (
     <DetailSection title={t("context.agents.calls")}>
       {failed ? (
@@ -119,15 +129,13 @@ function AgentToolCalls({ run, active }: { run: TreeRun; active: boolean }) {
             ))}
           </div>
         </TranscriptTextContext>
-      ) : transcript.status === "loading" ? (
+      ) : reading ? (
         <Waiting>
           {["w-32", "w-40", "w-28"].map((width) => (
             <CallLineSkeleton key={width} width={width} />
           ))}
         </Waiting>
-      ) : failed ? null : (
-        <p className="text-muted-foreground text-xs">{t("context.agents.noCall")}</p>
-      )}
+      ) : null}
     </DetailSection>
   );
 }

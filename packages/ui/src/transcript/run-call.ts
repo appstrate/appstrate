@@ -129,21 +129,40 @@ export function runCallStatus(
   return call.status ?? (item.state === "running" ? "running" : undefined);
 }
 
-/** How many of `items` (run calls) are over, whatever their outcome, and how many failed. */
+/**
+ * The words for a launch over without a run known: refused, or cut before its answer; `null` for
+ * any other.
+ */
+export function launchEndKey(
+  item: ToolCallItem,
+  call: RunCall,
+): "run.launchFailed" | "run.launchInterrupted" | null {
+  if (call.launchFailed) return "run.launchFailed";
+  return call.runId === null && item.state === "interrupted" ? "run.launchInterrupted" : null;
+}
+
+/**
+ * How many of `items` (run calls) are over, whatever their outcome, and how many failed.
+ * `finished` is `null` while nothing says where one of them is at: a call's stored `pending` does
+ * not, and its line leaves it unsaid too.
+ */
 export function runsProgress(
   items: readonly ToolCallItem[],
   runs: NestedRunHost["runs"],
-): { finished: number; failed: number } {
+): { finished: number | null; failed: number } {
   let finished = 0;
   let failed = 0;
+  let known = true;
   for (const item of items) {
     const call = runCallOf(item);
     if (!call) continue;
-    const status = runCallStatus(item, call, call.runId ? runs?.get(call.runId) : undefined);
-    if (call.launchFailed || isTerminalRunStatus(status)) finished += 1;
+    const facts = call.runId ? runs?.get(call.runId) : undefined;
+    const status = runCallStatus(item, call, facts);
+    if (launchEndKey(item, call) || isTerminalRunStatus(status)) finished += 1;
+    else if (!facts && item.state !== "running") known = false;
     if (call.launchFailed || status === "failed" || status === "timeout") failed += 1;
   }
-  return { finished, failed };
+  return { finished: known ? finished : null, failed };
 }
 
 /** A run's status in words. */
@@ -153,14 +172,14 @@ export function runStatusLabel(t: TranscriptTranslate, status: RunStatus): strin
 
 /**
  * What a run's header says of it, figure by figure: « terminé », « 1 min 12 s », « 14 outils »,
- * « 3 sous-agents » once over, « en cours », « 2 sous-agents » while it is known to go; one that is
- * zero or unknown is left out.
+ * « 3 sous-agents » (or the page's own word, `runsAs`) once over, « en cours », « 2 sous-agents »
+ * while it is known to go; one that is zero or unknown is left out.
  * `ended`: its own transcript ended, whatever the outcome the call states. `waiting`: the host
  * reports it `pending`, which a call's stored `pending` does not prove. `heldTools`: the calls its
  * open transcript holds, the only count of a run in flight (its row is not read again at each call).
  */
 export function runSummary(
-  { t, locale }: TranscriptText,
+  { t, locale, runsAs }: TranscriptText,
   {
     status,
     launching,
@@ -196,7 +215,11 @@ export function runSummary(
     head,
     over && facts?.duration ? formatDuration(facts.duration, locale) : null,
     tools > 0 ? t("transcript.run.tools", { count: tools }) : null,
-    subRuns > 0 ? t("transcript.run.subAgents", { count: subRuns }) : null,
+    subRuns > 0
+      ? t(runsAs === "runs" ? "transcript.run.subRuns" : "transcript.run.subAgents", {
+          count: subRuns,
+        })
+      : null,
   ].filter((part) => part !== null);
 }
 

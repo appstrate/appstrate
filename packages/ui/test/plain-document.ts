@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The DOM React needs to lay plain elements out and to read back what it drew, for a test a static
+ * render cannot serve: what an effect reads, a line kept or made anew. No layout, no events,
+ * no selectors; a component rendering nothing only needs `dom-shim.ts`.
+ */
+
+import { afterAll, beforeAll } from "bun:test";
+
+const noop = () => {};
+
+class PlainNode {
+  readonly namespaceURI = "http://www.w3.org/1999/xhtml";
+  readonly style = { setProperty: noop, removeProperty: noop };
+  readonly childNodes: PlainNode[] = [];
+  readonly attributes = new Map<string, string>();
+  parentNode: PlainNode | null = null;
+  scrollHeight = 0;
+  scrollWidth = 0;
+  constructor(
+    readonly ownerDocument: PlainDocument,
+    readonly nodeType: number,
+    readonly nodeName: string,
+    public nodeValue = "",
+  ) {}
+  get tagName() {
+    return this.nodeName;
+  }
+  get firstChild() {
+    return this.childNodes[0] ?? null;
+  }
+  get lastChild() {
+    return this.childNodes[this.childNodes.length - 1] ?? null;
+  }
+  get textContent(): string {
+    return this.nodeType === 3
+      ? this.nodeValue
+      : this.childNodes.map((child) => child.textContent).join("");
+  }
+  set textContent(text: string) {
+    this.childNodes.length = 0;
+    if (text) this.appendChild(this.ownerDocument.createTextNode(text));
+  }
+  setAttribute(name: string, value: string) {
+    this.attributes.set(name, String(value));
+  }
+  getAttribute(name: string) {
+    return this.attributes.get(name) ?? null;
+  }
+  hasAttribute(name: string) {
+    return this.attributes.has(name);
+  }
+  removeAttribute(name: string) {
+    this.attributes.delete(name);
+  }
+  appendChild(child: PlainNode) {
+    return this.insertBefore(child, null);
+  }
+  insertBefore(child: PlainNode, before: PlainNode | null) {
+    child.parentNode?.removeChild(child);
+    child.parentNode = this;
+    this.childNodes.splice(before ? this.childNodes.indexOf(before) : Infinity, 0, child);
+    return child;
+  }
+  removeChild(child: PlainNode) {
+    this.childNodes.splice(this.childNodes.indexOf(child), 1);
+    child.parentNode = null;
+    return child;
+  }
+  contains(node: PlainNode | null): boolean {
+    return node === this || (node?.parentNode ? this.contains(node.parentNode) : false);
+  }
+  addEventListener = noop;
+  removeEventListener = noop;
+  scrollIntoView = noop;
+  querySelector = () => null;
+}
+
+class PlainDocument {
+  readonly nodeType = 9;
+  readonly activeElement = null;
+  readonly body = new PlainNode(this, 1, "BODY");
+  readonly documentElement = this.body;
+  addEventListener = noop;
+  removeEventListener = noop;
+  createElement = (name: string) => new PlainNode(this, 1, name.toUpperCase());
+  createElementNS = (_: string, name: string) => new PlainNode(this, 1, name);
+  createTextNode = (text: string) => new PlainNode(this, 3, "#text", String(text));
+}
+
+/**
+ * Installs the document for the calling file, over the `window` it may already have, and removes it
+ * after; returns a maker of root containers, one per mount. A file that sets a `window` of its own
+ * calls this first: hooks run in the order they were declared, and the last one restores for good.
+ */
+export function installPlainDocument(): () => HTMLElement {
+  const doc = new PlainDocument();
+  // What Base UI asks of a browser before it touches an element.
+  const browser = {
+    document: doc,
+    HTMLElement: PlainNode,
+    HTMLIFrameElement: class {},
+    getComputedStyle: () => ({
+      animationName: "none",
+      animationDuration: "0s",
+      transitionDuration: "0s",
+    }),
+    requestAnimationFrame: (run: () => void) => setTimeout(run, 0),
+    cancelAnimationFrame: (id: ReturnType<typeof setTimeout>) => clearTimeout(id),
+    addEventListener: noop,
+    removeEventListener: noop,
+  };
+  const saved = new Map<string, PropertyDescriptor | undefined>();
+  beforeAll(() => {
+    const { window } = globalThis as { window?: object };
+    const installed = {
+      ...browser,
+      window: { ...window, ...browser },
+      IS_REACT_ACT_ENVIRONMENT: true,
+    };
+    for (const [name, value] of Object.entries(installed)) {
+      saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+      Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+    }
+  });
+  afterAll(() => {
+    for (const [name, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    }
+  });
+  return () => doc.createElement("div") as unknown as HTMLElement;
+}

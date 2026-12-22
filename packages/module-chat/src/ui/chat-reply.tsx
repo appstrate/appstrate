@@ -6,8 +6,8 @@
  * runs as a run's Journal, by the same rule. What the chat adds goes through the renderer's slots:
  * a text renders through assistant-ui's part at its index (streamed markdown, copy); a call's line
  * opens it in the context panel and says its space; a call keeps its card in view (connect,
- * created package, skill read); a run is followed live (`ChatRunBlock`); the running activity
- * holds the turn's status region and clock.
+ * created package, skill read); a run is followed live (`ChatRunBlock`); the activity or the run
+ * the turn is on holds its status region.
  *
  * An activity opens as the reader sets it and when the context panel reveals one of its calls;
  * left alone, it follows the transcript's own rule (`openBlocks`), the one a run's Journal and a
@@ -30,6 +30,7 @@ import { ToolCallLine, type ToolCallLineProps } from "@appstrate/ui/transcript/t
 import { runCallOf } from "@appstrate/ui/transcript/run-call";
 import {
   activityStep,
+  blockInHand,
   transcriptBlocks,
   type TranscriptBlock,
 } from "@appstrate/ui/transcript/rows";
@@ -124,13 +125,6 @@ function callIdsOf(block: TranscriptBlock): string[] {
     : [];
 }
 
-/** The turn's last block holds its status region: no loading line under it. */
-function holdsTurnStatus(block: TranscriptBlock | undefined): boolean {
-  if (!block) return false;
-  if (block.kind === "activity") return true;
-  return block.kind === "runs" && block.items.some((item) => item.state === "running");
-}
-
 export function ChatReply() {
   const { t, lang } = useChatHost();
   const source = useAuiState((s) => chatSourceOf(s.message));
@@ -138,7 +132,12 @@ export function ChatReply() {
   const items = React.useMemo(() => (reply ? replyItems(reply) : []), [reply]);
   const blocks = React.useMemo(() => transcriptBlocks(items, { fold: true }), [items]);
   const running = reply?.running ?? false;
-  const tail = blocks[blocks.length - 1];
+  const inHand = blockInHand(blocks);
+  // An activity or a run the turn is on holds its status region; an answer being written needs none.
+  const showsProgress =
+    inHand.call !== undefined ||
+    inHand.block?.kind === "activity" ||
+    inHand.block?.kind === "message";
   const contentIndex = React.useMemo(
     () => new Map(items.map((item, index) => [item.id, index])),
     [items],
@@ -180,8 +179,8 @@ export function ChatReply() {
       },
       toolLine: (props) => <ChatToolLine {...props} />,
       breakout: (item) => <CallBreakout item={item} />,
-      activity: (block, blockRunning) =>
-        blockRunning && running
+      activity: (block, waitedOn) =>
+        waitedOn
           ? {
               lead: <ThinkingStatus label={activityStep(block.items, t).label} />,
               runningTrailing: <TurnClock />,
@@ -189,7 +188,7 @@ export function ChatReply() {
           : { lead: null },
       run: (props, waitedOn) => <ChatRunBlock props={props} waitedOn={waitedOn} />,
     }),
-    [contentIndex, running, t],
+    [contentIndex, t],
   );
   const text = React.useMemo(() => ({ t, locale: lang }), [t, lang]);
   const calls = React.useMemo(
@@ -214,7 +213,7 @@ export function ChatReply() {
           agentGlyph={knownAgentGlyph}
           slots={slots}
         />
-        {running && !holdsTurnStatus(tail) && tail?.kind !== "message" ? <LoadingLine /> : null}
+        {running && !showsProgress ? <LoadingLine /> : null}
         {runNotice ? <RunNoticeBlock notice={runNotice} /> : null}
         {cancelled ? (
           <div className="text-muted-foreground my-2 flex items-center gap-2 text-xs" role="status">

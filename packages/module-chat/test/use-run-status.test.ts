@@ -60,8 +60,18 @@ function fakeTransport(routes: Record<string, () => unknown>) {
   return { transport, calls, stream };
 }
 
-/** Lets the hook's fetches and their state updates land. */
-const settle = () => act(() => Bun.sleep(25));
+let mounted: QueryClient;
+/**
+ * Lets the hook's reads and their state updates land: until none is under way for a few turns, as
+ * one read may call for the next.
+ */
+async function settle() {
+  for (let turn = 0, idle = 0; idle < 5; turn += 1) {
+    if (turn > 1_000) throw new Error("a read never lands");
+    await act(() => Bun.sleep(1));
+    idle = mounted.isFetching() ? 0 : idle + 1;
+  }
+}
 
 function mount(
   transport: ChatTransport,
@@ -74,6 +84,7 @@ function mount(
     return null;
   }
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  mounted = client;
   const root = createRoot(container());
   const render = (value: ChatTransport, runId: string, status = initialStatus) =>
     act(() =>
@@ -494,19 +505,25 @@ describe("what a run's line says of it, kept up to date", () => {
     line.unmount();
   });
 
-  it("reads the runs below an open run in one read of its tree, page after page, refreshed with it", async () => {
-    const fields = "fields=id%2Cstatus%2Cagent_name%2Cduration%2Ctool_call_count%2Csub_runs";
-    const first = `/api/runs?root_run_id=${RUN}&limit=100&${fields}`;
-    const next = `${first}&startingAfter=run_a`;
-    let status = "running";
-    const { transport, calls, stream } = fakeTransport({
-      [ROW]: () => ({ id: RUN, status: "running", sub_runs: { total: 2, active: 1, failed: 0 } }),
-      [first]: () => ({
-        data: [{ id: "run_a", status, agent_name: "Web search", tool_call_count: 4 }],
-        hasMore: true,
-      }),
-      [next]: () => ({ data: [{ id: "run_b", status: "success", duration: 9 }], hasMore: false }),
+  it("drops the count of its sub-runs once its row says none, never for a frame that says nothing", async () => {
+    let sub: object | null = { total: 2, active: 2, failed: 0 };
+    const { transport, stream } = fakeTransport({
+      [ROW]: () => ({ id: RUN, status: "running", tool_call_count: 3, sub_runs: sub }),
     });
+    const line = mountLine(transport);
+    await wait(1);
+    stream.update({ id: RUN, status: "running" });
+    expect(line.facts()).toMatchObject({ toolCalls: 3, subRuns: { total: 2 } });
+    sub = null;
+    stream.open();
+    await wait(1);
+    expect(line.facts()).toMatchObject({ toolCalls: 3, subRuns: null });
+    line.unmount();
+  });
+
+  const TREE = `/api/runs?root_run_id=${RUN}&limit=100&fields=id%2Cstatus%2Cagent_name%2Cduration%2Ctool_call_count%2Csub_runs`;
+  /** A run's line and, `open`, the runs below it. */
+  function mountTree(transport: ChatTransport) {
     let below: ReturnType<typeof useRunsBelow> | undefined;
     function Probe({ open }: { open: boolean }) {
       const { hasSubRuns } = useRunStatus(RUN, "pending", undefined, undefined, ALL);
@@ -529,25 +546,65 @@ describe("what a run's line says of it, kept up to date", () => {
           ),
         ),
       );
+    return {
+      below: (id: string) => below?.get(id),
+      render,
+      unmount: () => act(() => root.unmount()),
+    };
+  }
+
+  it("reads the runs below an open run in one read of its tree, page after page, refreshed with it", async () => {
+    const next = `${TREE}&startingAfter=run_a`;
+    let status = "running";
+    const { transport, calls, stream } = fakeTransport({
+      [ROW]: () => ({ id: RUN, status: "running", sub_runs: { total: 2, active: 1, failed: 0 } }),
+      [TREE]: () => ({
+        data: [{ id: "run_a", status, agent_name: "Web search", tool_call_count: 4 }],
+        hasMore: true,
+      }),
+      [next]: () => ({ data: [{ id: "run_b", status: "success", duration: 9 }], hasMore: false }),
+    });
+    const { below, render, unmount } = mountTree(transport);
     render(false);
     await wait(1);
     // Folded: nothing beyond its own row.
     expect(calls).toEqual([ROW]);
     render(true);
     await wait(1);
-    expect(calls).toEqual([ROW, first, next]);
-    expect(below?.get("run_a")).toMatchObject({
+    expect(calls).toEqual([ROW, TREE, next]);
+    expect(below("run_a")).toMatchObject({
       status: "running",
       name: "Web search",
       toolCalls: 4,
     });
-    expect(below?.get("run_b")).toMatchObject({ status: "success", duration: 9 });
+    expect(below("run_b")).toMatchObject({ status: "success", duration: 9 });
     status = "failed";
     stream.update({ id: "run_a", status: "failed", rootRunId: RUN });
     stream.update({ id: "run_a", status: "failed", rootRunId: RUN });
     await wait(2100);
-    expect(reads(calls, first)).toBe(2);
-    expect(below?.get("run_a")?.status).toBe("failed");
-    act(() => root.unmount());
+    expect(reads(calls, TREE)).toBe(2);
+    expect(below("run_a")?.status).toBe("failed");
+    unmount();
+  });
+
+  it("reads the tree again for a frame its first read, still out, left too early to say", async () => {
+    const early = Promise.withResolvers<unknown>();
+    const tree = (status: string) => ({ data: [{ id: "run_a", status }], hasMore: false });
+    const answers = [early.promise, tree("failed")];
+    const { transport, calls, stream } = fakeTransport({
+      [ROW]: () => ({ id: RUN, status: "running", sub_runs: { total: 1, active: 1, failed: 0 } }),
+      [TREE]: () => answers.shift(),
+    });
+    const { below, render, unmount } = mountTree(transport);
+    render(true);
+    await wait(1);
+    expect(reads(calls, TREE)).toBe(1);
+    stream.update({ id: "run_a", status: "failed", rootRunId: RUN });
+    await wait(2_100);
+    early.resolve(tree("running"));
+    await wait(1);
+    expect(below("run_a")?.status).toBe("failed");
+    expect(reads(calls, TREE)).toBe(2);
+    unmount();
   });
 });

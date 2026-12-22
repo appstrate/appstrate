@@ -1285,11 +1285,11 @@ step of an activity, by the same component in the chat and the Journal at any de
 (`NestedRunBlock`, `@appstrate/ui/transcript/nested-run`; the chat's slot is `chat-run.tsx`): an
 activity-like header (the agent's name, shimmering while the run goes, its glyph, a chevron, the
 run page's link), then the figures of what it is at (`runSummary`, `run-call.ts`): « Terminé ·
-1 min 12 s · 14 outils · 3 sous-agents (1 échec) », « En cours · 2 sous-agents » in flight. The run's
-row says it (`RunFacts`, given by the host), its agent's name included; the call and the transcript
+1 min 12 s · 14 outils · 3 sous-agents (1 échec) », « En cours · 2 sous-agents » in flight
+(« sous-runs » on a run's page, `runsAs`). The run's row says it (`RunFacts`, given by the host), its agent's name included; the call and the transcript
 stand in for what no row tells. The runs one message launched stand in one frame under a header of
-their own (`RunsTogether`, `runs-together.tsx`: how many went together, how many are over, how many
-failed); a lone run has no frame. Both lines (`RunHead`, `run-head.tsx`) stack under 36rem of
+their own (`RunsTogether`, `runs-together.tsx`: how many went together,
+how many are over once each is known, how many failed); a lone run has no frame. Both lines (`RunHead`, `run-head.tsx`) stack under 36rem of
 their OWN width (`@container/run`: a phone, a run nested in a run, a thread beside its panel): the name
 keeps the first row with the controls, whole up to the width left, and the figures go under it, breaking
 between two of them; the frame's counts go under its title once they do not fit. On one line the figures
@@ -1301,7 +1301,7 @@ ended; a stored launch `pending` alone says nothing. A transcript that could not
 full says so under its lines, with « Réessayer ». A run already open higher up is not opened again inside itself
 (`OpenRunScope`): its body says so, its page still linked. A run that failed or timed out ends
 its header with the cross; a launch that failed before any run existed says « Échec du lancement »
-with the cross and nothing to open; a run the reader cannot read says so and opens nothing. Under
+with the cross and nothing to open, one cut before its answer « Lancement interrompu »; a run the reader cannot read says so and opens nothing. Under
 the header, muted, on the column's edge: the run's files, as they are published (the Journal's
 `file_published` steps announce each one).
 The model picker is `model-select.tsx`, whose list is the shared `ModelPickerList` (section 5). The thread sits on the
@@ -1336,7 +1336,7 @@ of Tools, in view, listed even when it is a lookup the switch hides. Agents
 a head counting them all, sub-agents included, with their cost. Each is drawn with `RunLine`
 (`@appstrate/module-chat/run-line`): the agent's tile, name and number, its sub-agents
 (`SubRunsPill`: a cross counts the failures, those in flight are left to the head and the glyph), its
-space's tile when the list spans several, its status glyph; under them outcome, duration, tools and
+space's tile when the list spans several, its status glyph; under them outcome, duration, tools (once over) and
 its tree's cost, which wrap rather than be cut. The chevron (`UnfoldLead`) unfolds its sub-agents; the
 line opens its detail, one item open at a time, a call or an agent (`selectedItem` in the panel's
 reducer): the way back to where it was opened from, « Voir dans le fil » (agents the conversation

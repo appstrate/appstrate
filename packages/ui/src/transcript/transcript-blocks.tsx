@@ -2,8 +2,8 @@
 
 /**
  * How each block of a transcript is drawn, whoever lays the blocks out: the virtualised
- * `TranscriptView` (the run Journal, the chat's run panel) and the flat `TranscriptBlocks` (a chat
- * reply inside assistant-ui's message, a nested run on its rail). One rule for all; what a host
+ * `TranscriptView` (the run Journal) and the flat `TranscriptBlocks` (a chat reply inside
+ * assistant-ui's message, a nested run on its rail). One rule for all; what a host
  * adds goes through its {@link TranscriptSlots}, never a second renderer.
  */
 
@@ -21,6 +21,7 @@ import { SystemInstructionsBlock } from "./system-instructions-block.tsx";
 import { ToolCallLine, type ToolCallLineProps } from "./tool-call-line.tsx";
 import {
   activityRunning,
+  blockInHand,
   isAgentLog,
   itemHoldsEntry,
   openBlocks,
@@ -42,15 +43,18 @@ export interface TranscriptSlots {
   toolLine?: (props: ToolCallLineProps) => React.ReactNode;
   /** What a call keeps in view whatever its activity's fold (a connect card, a created package). */
   breakout?: (item: ToolCallItem) => React.ReactNode;
-  /** The running activity's lead and what follows its label (the chat's status region, its clock). */
+  /**
+   * An activity's lead and what follows its label (the chat's status region, its clock);
+   * `waitedOn`: the running transcript is on it ({@link blockInHand}).
+   */
   activity?: (
     block: ActivityBlock,
-    running: boolean,
+    waitedOn: boolean,
   ) => Pick<ActivityGroupProps, "lead" | "runningTrailing"> | undefined;
   /**
    * A call naming a run, given the props of the default block to pass on with what the host says
-   * of the run (its title, its link, its files); `waitedOn`: the call the transcript waits on, one
-   * at most, the first still running of its last block.
+   * of the run (its title, its link, its files); `waitedOn`: the running transcript waits on it,
+   * one at most ({@link blockInHand}).
    */
   run?: (props: NestedRunBlockProps, waitedOn: boolean) => React.ReactNode;
 }
@@ -78,7 +82,7 @@ export function blockRenderer(
 ): (block: TranscriptBlock) => React.ReactNode {
   const { open, onOpenChange, running, focusEntryId, itemActions, agentGlyph, slots } = state;
   const opened = openBlocks(blocks, { open, running, autoOpen, focusEntryId });
-  const tail = blocks[blocks.length - 1];
+  const inHand = running ? blockInHand(blocks) : undefined;
 
   const itemOpen = (item: TranscriptItem) =>
     open[item.id] ??
@@ -165,7 +169,7 @@ export function blockRenderer(
   return (block) => {
     switch (block.kind) {
       case "activity": {
-        const blockRunning = activityRunning(block.items) || (running && block === tail);
+        const waitedOn = block === inHand?.block;
         const breakouts = slots?.breakout
           ? block.items.flatMap((item) => {
               if (item.kind !== "tool") return [];
@@ -185,8 +189,8 @@ export function blockRenderer(
                 ? line(item, <ReasoningText item={item} className="pb-2" />)
                 : renderItem(item)
             }
-            running={blockRunning}
-            {...slots?.activity?.(block, blockRunning)}
+            running={waitedOn || activityRunning(block.items)}
+            {...slots?.activity?.(block, waitedOn)}
             breakout={breakouts.length > 0 ? breakouts : null}
             agentGlyph={agentGlyph}
           />
@@ -201,19 +205,16 @@ export function blockRenderer(
             renderItem={(item) => renderItem(item)}
           />
         );
-      case "runs": {
-        const waited =
-          running && block === tail
-            ? block.items.find((item) => item.state === "running")
-            : undefined;
+      case "runs":
         return (
           <RunsTogether block={block}>
             {block.items.map((item) => (
-              <React.Fragment key={item.id}>{renderItem(item, item === waited)}</React.Fragment>
+              <React.Fragment key={item.id}>
+                {renderItem(item, item === inHand?.call)}
+              </React.Fragment>
             ))}
           </RunsTogether>
         );
-      }
       default:
         return renderItem(block);
     }

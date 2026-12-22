@@ -451,10 +451,12 @@ export function ConversationSidebar({
             // The panel's header carries the one close control.
             showCloseButton={false}
             className="bg-canvas flex w-[min(92vw,36rem)] flex-col gap-0 p-0 sm:max-w-none"
-            // An item opened from the thread takes the focus; the default otherwise.
-            initialFocus={() =>
-              openItemTrigger(document.getElementById(CONVERSATION_CONTEXT_PANEL_ID)) ?? true
-            }
+            // An item opened from the thread takes the focus, the sheet holding it until its line is
+            // read; the default otherwise.
+            initialFocus={() => {
+              const sheet = document.getElementById(CONVERSATION_CONTEXT_PANEL_ID);
+              return openItemTrigger(sheet) ?? (state.selectedItem ? sheet : true);
+            }}
             // The revealed line takes the focus, not the toggle that opened the sheet.
             finalFocus={() => pendingReveal.current === null}
           >

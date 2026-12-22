@@ -3,11 +3,11 @@
 /**
  * The runs one assistant message launched, drawn under one header (`runs-together.tsx`): which
  * runs are gathered, what the header counts, and a run already drawn staying mounted when the
- * message launches another. The last one mounts for real, over the few DOM calls React makes to
- * lay plain elements out: a static render cannot tell a kept line from a new one.
+ * message launches another. The last one mounts for real (`plain-document.ts`): a static render
+ * cannot tell a kept line from a new one.
  */
 
-import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import * as React from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -29,6 +29,7 @@ import type { NestedRunBlockProps } from "../src/transcript/nested-run.tsx";
 import type { TranscriptSlots } from "../src/transcript/transcript-blocks.tsx";
 import { TranscriptTextContext } from "../src/transcript/transcript-text.ts";
 import { TranscriptBlocks } from "../src/transcript/transcript-view.tsx";
+import { installPlainDocument } from "./plain-document.ts";
 
 const t = (key: string, params?: Record<string, string | number>) =>
   params?.count === undefined ? key : `${key}:${Object.values(params).join("/")}`;
@@ -207,96 +208,76 @@ describe("their header", () => {
     expect(html).not.toContain('role="group"');
   });
 
-  it("gives the transcript's wait to one run, the first whose call still runs", () => {
-    const waited: string[] = [];
-    const slots: TranscriptSlots = {
-      run: ({ item }, waitedOn) => {
-        if (waitedOn) waited.push(item.callId);
-        return null;
-      },
+  it("says nothing of how many are over while one is not known to be, its line leaving it unsaid", () => {
+    const drawn = (runs: Record<string, RunFacts["status"]>) =>
+      text(renderToStaticMarkup(tree(fold(three, [], false), { on: host(runs), running: false })));
+    // Three stored `pending`, over or not: no row tells.
+    expect(drawn({})).not.toContain("transcript.runs.finished");
+    expect(drawn({ run_a: "success", run_b: "success" })).not.toContain("transcript.runs.finished");
+    // A failure that is known is said still.
+    expect(drawn({ run_a: "failed" })).toContain(
+      "transcript.runs.together:3 transcript.run.failures:1",
+    );
+    expect(drawn({ run_a: "success", run_b: "success", run_c: "running" })).toContain(
+      "transcript.runs.finished:2/3",
+    );
+  });
+
+  it("counts a call still running as not over, one cut before its answer as over, no failure", () => {
+    const going = renderToStaticMarkup(
+      tree(fold(three.slice(0, 2)), { on: host({ run_a: "success" }) }),
+    );
+    expect(text(going)).toContain("transcript.runs.finished:1/3");
+    const cut = renderToStaticMarkup(
+      tree(fold(three.slice(0, 2), [], false), { on: host({ run_a: "success" }), running: false }),
+    );
+    expect(text(cut)).toContain("transcript.runs.finished:3/3");
+    expect(cut).not.toContain("transcript.run.failures");
+    expect(cut).toContain("run.launchInterrupted");
+    expect(cut).not.toContain("run.starting");
+  });
+
+  it("names them as the page does: a conversation's agents, a run's runs", () => {
+    const named = (runsAs?: "runs") =>
+      renderToStaticMarkup(
+        <TranscriptTextContext value={{ t, locale: "en", runsAs }}>
+          <TranscriptBlocks blocks={fold(three)} open={{}} onOpenChange={() => {}} running={true} />
+        </TranscriptTextContext>,
+      );
+    expect(named()).toContain("transcript.runs.together:3");
+    expect(named("runs")).toContain("transcript.runs.togetherAsRuns:3");
+  });
+
+  it("gives the transcript's wait to one run, the last whose call still runs, whatever follows it", () => {
+    const waitedOn = (entries: PublicTranscriptEntry[], running = true) => {
+      const waited: string[] = [];
+      const slots: TranscriptSlots = {
+        run: ({ item }, waits) => {
+          if (waits) waited.push(item.callId);
+          return null;
+        },
+        activity: (block, waits) => {
+          if (waits) waited.push(`activity ${block.items.length}`);
+          return {};
+        },
+      };
+      renderToStaticMarkup(tree(fold(entries, [], running), { slots, running }));
+      return waited;
     };
-    const one = [three[0]!, three[1]!];
-    renderToStaticMarkup(tree(fold(one), { slots }));
-    expect(waited).toEqual(["b"]);
-    waited.length = 0;
-    // Another block follows: the transcript is on that one.
-    renderToStaticMarkup(tree(fold([...one, launching("5", [["s", "search"]])]), { slots }));
-    expect(waited).toEqual([]);
+    const one = three.slice(0, 2);
+    expect(waitedOn(one)).toEqual(["c"]);
+    expect(waitedOn(one, false)).toEqual([]);
+    const between = launching("1", [run("a"), ["s", "search"], run("b")]);
+    const searched = answer("3", "s", { results: [] });
+    expect(waitedOn([between, three[1]!, searched])).toEqual(["b"]);
+    // Both answered: it is on what it did last.
+    expect(waitedOn([between, three[1]!, three[2]!, searched])).toEqual(["activity 1"]);
+    expect(waitedOn([...one, launching("5", [["s", "search"]])])).toEqual(["activity 1"]);
   });
 });
 
-/** The DOM React needs to lay out plain elements; no layout, no events. */
-function plainDocument() {
-  const doc: Record<string, unknown> = {
-    nodeType: 9,
-    addEventListener() {},
-    removeEventListener() {},
-    activeElement: null,
-  };
-  const node = (nodeType: number, nodeName: string): Record<string, unknown> => {
-    const children: unknown[] = [];
-    const drop = (child: unknown) => {
-      const at = children.indexOf(child);
-      if (at >= 0) children.splice(at, 1);
-    };
-    return {
-      nodeType,
-      nodeName,
-      tagName: nodeName,
-      namespaceURI: "http://www.w3.org/1999/xhtml",
-      ownerDocument: doc,
-      style: {},
-      setAttribute() {},
-      removeAttribute() {},
-      addEventListener() {},
-      removeEventListener() {},
-      appendChild(child: unknown) {
-        drop(child);
-        children.push(child);
-        return child;
-      },
-      insertBefore(child: unknown, before: unknown) {
-        drop(child);
-        children.splice(children.indexOf(before), 0, child);
-        return child;
-      },
-      removeChild(child: unknown) {
-        drop(child);
-        return child;
-      },
-    };
-  };
-  doc.createElement = (name: string) => node(1, name.toUpperCase());
-  doc.createElementNS = (_: string, name: string) => node(1, name);
-  doc.createTextNode = () => node(3, "#text");
-  doc.documentElement = doc.body = node(1, "BODY");
-  return doc as { createElement: (name: string) => HTMLElement };
-}
-
 describe("a run already drawn", () => {
-  const globals = globalThis as {
-    window?: unknown;
-    document?: unknown;
-    IS_REACT_ACT_ENVIRONMENT?: boolean;
-  };
-  const saved = {
-    window: globals.window,
-    document: globals.document,
-    act: globals.IS_REACT_ACT_ENVIRONMENT,
-  };
-  const doc = plainDocument();
-  beforeAll(() => {
-    globals.window = { HTMLIFrameElement: class {}, document: doc };
-    globals.document = doc;
-    globals.IS_REACT_ACT_ENVIRONMENT = true;
-  });
-  afterAll(() => {
-    if (saved.window === undefined) delete globals.window;
-    else globals.window = saved.window;
-    if (saved.document === undefined) delete globals.document;
-    else globals.document = saved.document;
-    globals.IS_REACT_ACT_ENVIRONMENT = saved.act;
-  });
+  const container = installPlainDocument();
 
   it("stays mounted when its message launches another, then when the message is stored", () => {
     const moves: string[] = [];
@@ -309,7 +290,7 @@ describe("a run already drawn", () => {
       return null;
     }
     const slots: TranscriptSlots = { run: (props) => <Probe {...props} /> };
-    const root = createRoot(doc.createElement("div"));
+    const root = createRoot(container());
     const draw = (blocks: TranscriptBlock[]) => act(() => root.render(tree(blocks, { slots })));
     const live = (...calls: string[]): LiveTranscriptMessage => ({
       turn_id: "trn_1",

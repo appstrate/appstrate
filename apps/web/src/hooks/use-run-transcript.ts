@@ -24,14 +24,15 @@ import { useSpaceReadScope } from "./use-org-scope";
 import { useCurrentOrgId, useStudioPath } from "./use-scope";
 
 /** The words a transcript is drawn with: the `chat` namespace its keys name, in the reader's language. */
-export function useTranscriptWords(): TranscriptText {
+export function useTranscriptWords(runsAs?: TranscriptText["runsAs"]): TranscriptText {
   const { t, i18n } = useTranslation("chat");
   return useMemo(
     () => ({
       t: (key: string, params?: Record<string, string | number>) => t(key, params ?? {}),
       locale: i18n.language,
+      runsAs,
     }),
-    [t, i18n.language],
+    [t, i18n.language, runsAs],
   );
 }
 

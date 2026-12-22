@@ -61,9 +61,9 @@ import { TranscriptReadError } from "../transcript-read-error";
 const ENTRY_COMPANIONS = [ACTION_PARAM];
 
 /**
- * Around a run's transcript (its Journal, its detail in the chat's panel): the words it is drawn
- * with, where the runs it names are read (in its own space), what those it launched are at, and the
- * run marked open so a run naming it does not open it again inside itself.
+ * Around a run's transcript (its Journal): the words it is drawn with, where the runs it names are
+ * read (in its own space), what those it launched are at, and the run marked open so a run naming
+ * it does not open it again inside itself.
  */
 function RunTranscriptScope({
   run,
@@ -74,7 +74,7 @@ function RunTranscriptScope({
   entries: readonly PublicTranscriptEntry[];
   children: ReactNode;
 }) {
-  const words = useTranscriptWords();
+  const words = useTranscriptWords("runs");
   const host = useNestedRunHost(run.spaceId, useLaunchedRunFacts(run, entries));
   return (
     <TranscriptTextContext value={words}>

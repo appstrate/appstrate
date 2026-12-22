@@ -15,6 +15,11 @@ export interface TranscriptText {
   t: TranscriptTranslate;
   /** BCP 47 language of numbers and durations. */
   locale: string;
+  /**
+   * What the page calls the runs a transcript launches: a conversation its agents (default), a
+   * run's own page runs.
+   */
+  runsAs?: "agents" | "runs";
 }
 
 /** Until a host provides one, a key reads as itself. */

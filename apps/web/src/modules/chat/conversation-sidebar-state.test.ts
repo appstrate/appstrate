@@ -438,6 +438,30 @@ describe("conversation sidebar agents", () => {
     expect(revealMissed(missed)).toBe(true);
     expect(revealMissed(conversationSidebarReducer(missed, { type: "close-item" }))).toBe(false);
   });
+
+  it("keeps the way back of an open agent the thread does not hold, and those above it", () => {
+    const steps: ConversationSidebarAction[] = [
+      { type: "show-item", item: { kind: "run", id: "lead" }, from: "summary" },
+      { type: "show-item", item: { kind: "run", id: "child", above: ["lead"] }, from: "agent" },
+    ];
+    const missedOn = (id: string, held: ConversationSidebarState) =>
+      conversationSidebarReducer(held, {
+        type: "revealed",
+        item: { kind: "run", id },
+        found: false,
+      });
+    const lead = missedOn(
+      "lead",
+      conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, steps[0]!),
+    );
+    expect(revealMissed(lead)).toBe(true);
+    expect(openAgentOrigin(lead)).toBe("summary");
+    const child = steps.reduce(conversationSidebarReducer, INITIAL_CONVERSATION_SIDEBAR_STATE);
+    expect(openAgent(missedOn("child", child))).toEqual({ id: "child", above: ["lead"] });
+    expect(openAgentOrigin(missedOn("child", child))).toBe("lead");
+    // Another one than the open one was not opened from there.
+    expect(openAgentOrigin(missedOn("other", child))).toBeNull();
+  });
 });
 
 describe("conversation sidebar items", () => {

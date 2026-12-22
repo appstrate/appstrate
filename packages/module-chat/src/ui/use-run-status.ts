@@ -41,6 +41,8 @@ import type { RunStatus } from "@appstrate/core/run-status";
 interface RunStatusStream {
   status: RunStatus | undefined;
   packageId: string | undefined;
+  /** Its agent's name as its row holds it, once read. */
+  agentName: string | undefined;
   /** ISO timestamp the run started executing, once reported. */
   startedAt: string | undefined;
   /** `runs.duration` in ms, once reported: what the run page shows. */
@@ -91,15 +93,15 @@ function laterRun(held: RunUpdate | undefined, next: RunUpdate): RunUpdate {
     startedAt: next.startedAt ?? held?.startedAt,
     duration: next.duration ?? held?.duration,
     error: next.error ?? held?.error,
-    toolCalls: next.toolCalls ?? held?.toolCalls,
-    subRuns: next.subRuns ?? held?.subRuns,
+    // The counts are the row's alone: its `null` says none, where a frame says nothing.
+    toolCalls: next.toolCalls === undefined ? held?.toolCalls : next.toolCalls,
+    subRuns: next.subRuns === undefined ? held?.subRuns : next.subRuns,
   };
 }
 
-/** Reads a query again now, in place of a read under way: that one may have left too early. */
-function readAgain(client: QueryClient, queryKey: QueryKey, refetch: () => unknown): void {
+/** Drops a read under way: it may have left too early, and a query's first one would be joined. */
+function dropRead(client: QueryClient, queryKey: QueryKey): void {
   void client.cancelQueries({ queryKey, exact: true }, { silent: true, revert: false });
-  void refetch();
 }
 
 /** How long the frames of a run's sub-runs are gathered before its row is read for them. */
@@ -125,8 +127,9 @@ function rereadRun(client: QueryClient, runKey: QueryKey, delay: number): void {
   clearTimeout(planned?.timer);
   const timer = setTimeout(() => {
     due.delete(run);
-    // The row's first read under way would be joined, and may have left too early.
-    readAgain(client, runKey, () => client.invalidateQueries({ queryKey: runKey }));
+    dropRead(client, runKey);
+    dropRead(client, treeKeyOf(runKey));
+    void client.invalidateQueries({ queryKey: runKey });
   }, delay);
   due.set(run, { at, timer });
 }
@@ -141,6 +144,8 @@ function runKeyOf(
 ): QueryKey {
   return ["chat", "run", transport?.orgId, spaceId ?? transport?.spaceId, runId];
 }
+
+const treeKeyOf = (runKey: QueryKey): QueryKey => [...runKey, "tree"];
 
 /** Reads `path` in the space the run ran in. */
 async function readJson(
@@ -225,7 +230,7 @@ export function useRunsBelow(
 ): ReadonlyMap<string, RunFacts> | undefined {
   const transport = useChatTransport();
   const { data } = useQuery({
-    queryKey: [...runKeyOf(transport, runId, spaceId), "tree"],
+    queryKey: treeKeyOf(runKeyOf(transport, runId, spaceId)),
     queryFn: async () => {
       const rows: RunUpdate[] = [];
       for (;;) {
@@ -304,7 +309,9 @@ export function useRunStatus(
     staleTime: 0,
   });
   const refreshFiles = useCallback(() => {
-    if (readsFiles) readAgain(client, filesKey, refetchFiles);
+    if (!readsFiles) return;
+    dropRead(client, filesKey);
+    void refetchFiles();
   }, [client, readsFiles, filesKey, refetchFiles]);
   // `transport` moves with the reader's authority, whose host drops what the last one read.
   useEffect(() => {
@@ -314,6 +321,7 @@ export function useRunStatus(
   return {
     status: over || !isTerminalRunStatus(initialStatus) ? run?.status : initialStatus,
     packageId: run?.packageId ?? initialPackageId,
+    agentName: run?.agentName ?? undefined,
     startedAt: run?.startedAt ?? undefined,
     duration: run?.duration ?? undefined,
     error: run?.error ?? undefined,

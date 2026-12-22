@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useId } from "react";
+import { useId, type RefObject } from "react";
 import { ArrowRightIcon, WrenchIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { ConversationToolCall } from "@appstrate/module-chat/conversation-tools";
@@ -30,7 +30,7 @@ import {
 import { useConversationRuns } from "./use-conversation-lists";
 import { useChatTranslate } from "./use-chat-runtime";
 import { ShowInThreadAction } from "./show-in-thread-action";
-import { useOpenItem } from "./use-open-item";
+import { useFocusAtOpening, useOpenItem } from "./use-open-item";
 
 /** What the list below is: the agents' own calls are theirs. */
 const TITLE_CLASS = "flex min-h-10 items-center border-b px-4 text-sm font-medium";
@@ -63,6 +63,7 @@ function ToolCallStep({
   shown,
   spanning,
   open,
+  focusAtOpening,
   missing,
   onOpenChange,
   onShowInThread,
@@ -72,13 +73,14 @@ function ToolCallStep({
   /** The calls acted in several spaces: the line names its own. */
   spanning: boolean;
   open: boolean;
+  focusAtOpening: RefObject<Element | null>;
   missing: boolean;
   onOpenChange: (open: boolean) => void;
   onShowInThread: () => void;
 }) {
   const { t } = useTranslation("chat");
   const words = useTranscriptWords();
-  const openItem = useOpenItem(open);
+  const openItem = useOpenItem(open, focusAtOpening);
   const durationMs = call.item.response?.duration_ms;
   return (
     <CallStep
@@ -161,7 +163,8 @@ function AgentsCallsLine({
   return (
     <div className="text-muted-foreground flex min-h-10 flex-wrap items-center gap-x-2 border-t px-4 py-1 text-xs">
       <span>
-        {sum.toolCalls === null
+        {/* The rows of agents in flight are not read again at each of their calls. */}
+        {sum.toolCalls === null || sum.active > 0
           ? t("context.tools.callsUncounted", { agents })
           : t("context.tools.calls", { count: sum.toolCalls, agents })}
       </span>
@@ -211,6 +214,7 @@ export function ConversationToolsList({
   const switchId = useId();
   const { tools, error } = useConversationTools(conversationId, active);
   const show = useToolLabel();
+  const focusAtOpening = useFocusAtOpening(openToolCallId);
 
   if (!conversationId) {
     return <EmptyState message={t("context.unsaved")} icon={WrenchIcon} compact />;
@@ -275,6 +279,7 @@ export function ConversationToolsList({
                         shown={show(call)}
                         spanning={spanning}
                         open={open}
+                        focusAtOpening={focusAtOpening}
                         missing={open && missing}
                         onOpenChange={(next) => onOpenChange(call, next)}
                         onShowInThread={() => onShowInThread(call)}

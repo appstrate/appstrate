@@ -133,3 +133,75 @@ test("a running agent keeps its full name beside its sub-agents failed and in fl
   await page.getByRole("tab", { name: "Agents" }).click();
   await nameIsWhole("Agents");
 });
+
+test("back from a file, an agent whose tree is read again leaves the focus where the reader took it", async ({
+  authedPage: page,
+  browserCtx,
+  orgOnlyClient,
+}) => {
+  const { orgId, defaultSpaceId } = browserCtx.org;
+  const created = await orgOnlyClient.post(`/orgs/${orgId}/chat/sessions`, { title: "Fichier" });
+  expect(created.status()).toBe(201);
+  const { id } = (await created.json()) as { id: string };
+  await mockTranscript(page, orgId, id, CALL);
+  await mockRunTranscript(page, "rapport", CALL);
+  await stubRunTree(page, defaultSpaceId);
+  // The tree waits for the test once asked to: a slow read.
+  let release = () => {};
+  let held: Promise<void> | undefined;
+  await page.route(/\/runs\?.*root_run_id=/, async (route) => {
+    await held;
+    await route.fallback();
+  });
+  const file = {
+    object: "file",
+    id: "file_1",
+    uri: "appfile://file_1",
+    name: "comparatif.txt",
+    spaceId: defaultSpaceId,
+    purpose: "agent_output",
+    runId: "rapport",
+    mime: "text/plain",
+    size: 12,
+    createdAt: "2026-10-16T10:00:00Z",
+    expiresAt: null,
+    preview_kind: null,
+    capabilities: { metadata: true, preview: false, download: true, keep: false, delete: false },
+  };
+  await page.route(/\/files\?.*runId=rapport/, (route) =>
+    route.fulfill({ json: { object: "list", data: [file], hasMore: false } }),
+  );
+  await page.route(/\/files\/file_1$/, (route) => route.fulfill({ json: file }));
+
+  await page.clock.install();
+  await page.goto(addressesOf(browserCtx.org).chat(ALL_SPACES, id));
+  await page.getByRole("button", { name: "Afficher le contexte" }).click();
+  await page.getByRole("tab", { name: "Agents" }).click();
+  await page.getByRole("button", { name: "Sous-agents de Veille concurrentielle" }).click();
+  const report = page.getByRole("button", { name: /^Rapport comparatif #16, sous-agent/ });
+
+  /** Opens the agent's file, and closes it once the cache let go of the tree, its next read held. */
+  const readFileAndReturn = async () => {
+    await page.getByRole("button", { name: /comparatif\.txt/ }).click();
+    await expect(report).toHaveCount(0);
+    await page.clock.fastForward("10:00");
+    held = new Promise((resolve) => (release = resolve));
+    await page.getByRole("button", { name: "Revenir à l’agent" }).click();
+    await expect(page.getByRole("tabpanel", { name: "Agents" })).toBeVisible();
+    await expect(report).toHaveCount(0);
+  };
+
+  await report.click();
+  await readFileAndReturn();
+  // The reader waited: the line they left takes the focus back.
+  release();
+  await expect(report).toBeFocused();
+
+  await readFileAndReturn();
+  const composer = page.getByRole("textbox").last();
+  await composer.click();
+  await expect(composer).toBeFocused();
+  release();
+  await expect(report).toHaveAttribute("aria-expanded", "true");
+  await expect(composer).toBeFocused();
+});

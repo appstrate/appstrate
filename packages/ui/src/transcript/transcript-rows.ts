@@ -463,6 +463,24 @@ function blockItems(block: TranscriptBlock): readonly TranscriptItem[] {
   return "items" in block ? block.items : [block];
 }
 
+/**
+ * What a transcript still growing is on: the last block holding a call without its answer, and
+ * that call. Another block may follow it: a message's runs stand where the first of them was.
+ * Without such a call, its last block.
+ */
+export function blockInHand(blocks: readonly TranscriptBlock[]): {
+  block: TranscriptBlock | undefined;
+  call: ToolCallItem | undefined;
+} {
+  let held: { block: TranscriptBlock; call: ToolCallItem } | undefined;
+  for (const block of blocks) {
+    for (const item of blockItems(block)) {
+      if (item.kind === "tool" && item.state === "running") held = { block, call: item };
+    }
+  }
+  return held ?? { block: blocks[blocks.length - 1], call: undefined };
+}
+
 /** The item stands for entry `entryId`: its own, or a call's response. */
 export function itemHoldsEntry(item: TranscriptItem, entryId: string): boolean {
   return item.entryId === entryId || (item.kind === "tool" && item.responseEntryId === entryId);

@@ -18,6 +18,7 @@ import {
 } from "@appstrate/ui/transcript/nested-run";
 import {
   isTerminalRunStatus,
+  launchEndKey,
   runCallLabel,
   runStatusLabel,
 } from "@appstrate/ui/transcript/run-call";
@@ -98,7 +99,8 @@ export function ChatRunBlock({
   );
 
   const agent = useKnownAgent(live.packageId ? { packageId: live.packageId, spaceId } : undefined);
-  const title = agent?.title ?? label ?? t("run.fallbackLabel");
+  // An agent the reader's list does not hold: its row names it, its arguments may hold but its id.
+  const title = agent?.title ?? live.agentName ?? label ?? t("run.fallbackLabel");
   // Without a run read nothing will ever report on a live run: say so, and link nowhere.
   const denied = !!runId && live.runDenied && !terminal;
   const href =
@@ -106,10 +108,11 @@ export function ChatRunBlock({
       ? runHref(live.packageId, runId, spaceId)
       : undefined;
   const anchor = useRevealAnchor(item.callId, runId);
+  const launchEnd = launchEndKey(item, call);
   const announcement = terminal
     ? runStatusLabel(t, status)
-    : call.launchFailed
-      ? t("run.launchFailed")
+    : launchEnd
+      ? t(launchEnd)
       : denied
         ? t("run.noAccess")
         : "";

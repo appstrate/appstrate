@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { Fragment, useId, type ReactNode } from "react";
+import { Fragment, useId, type ReactNode, type RefObject } from "react";
 import { ChevronRightIcon, LayersIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ACTIVE_RUN_STATUSES, type EnrichedRun } from "@appstrate/shared-types";
@@ -45,7 +45,7 @@ import {
   useConversationAgentNames,
   useConversationRuns,
 } from "./use-conversation-lists";
-import { useOpenItem } from "./use-open-item";
+import { useFocusAtOpening, useOpenItem } from "./use-open-item";
 
 const ACTIVE = ACTIVE_RUN_STATUSES as ReadonlySet<string>;
 
@@ -76,7 +76,8 @@ export function AgentStatusIcon({ run }: { run: Pick<TreeRun, "status" | "unread
 function AgentFacts({ run }: { run: TreeRun }) {
   const { t } = useTranscriptWords();
   const { cost, pricingStatus, inFlight } = totalRunCost(run);
-  const timed = ACTIVE.has(run.status) ? run.started_at !== null : !!run.duration;
+  const going = ACTIVE.has(run.status);
+  const timed = going ? run.started_at !== null : !!run.duration;
   const parts: [string, ReactNode][] = [["status", runStatusLabel(t, run.status)]];
   if (timed) {
     parts.push([
@@ -84,7 +85,8 @@ function AgentFacts({ run }: { run: TreeRun }) {
       <RunDuration status={run.status} startedAt={run.started_at} duration={run.duration} />,
     ]);
   }
-  if (run.tool_call_count) {
+  // In flight, nothing reads the row again at each call: its detail would list more.
+  if (!going && run.tool_call_count) {
     parts.push(["tools", t("transcript.run.tools", { count: run.tool_call_count })]);
   }
   if (cost !== null || pricingStatus === "unpriced") {
@@ -117,6 +119,7 @@ function AgentLine({
   identity,
   spanning,
   open,
+  focusAtOpening,
   unfold,
   onOpenChange,
   children,
@@ -127,6 +130,7 @@ function AgentLine({
   /** The list spans several spaces: the line shows its own. */
   spanning: boolean;
   open: boolean;
+  focusAtOpening: RefObject<Element | null>;
   unfold: { open: boolean; onToggle: () => void };
   onOpenChange: (open: boolean) => void;
   /** The detail, drawn once open. */
@@ -134,7 +138,7 @@ function AgentLine({
 }) {
   const { t } = useTranslation("chat");
   const factsId = useId();
-  const openItem = useOpenItem(open);
+  const openItem = useOpenItem(open, focusAtOpening);
   const number = shownRunNumber(run);
   const label = [
     runReference(name, run),
@@ -320,6 +324,7 @@ export function ConversationAgents({
   const { t } = useTranslation(["chat", "common"]);
   const { query, runs, total, sum, spanning } = useConversationRuns(conversationId, active);
   const { agentName, agentOf } = useConversationAgentNames(active && !!conversationId);
+  const focusAtOpening = useFocusAtOpening(open?.id ?? null);
   // An agent the panel opens on (from the summary, back from a file) shows with its sub-agents.
   const unfolding = useUnfoldedRuns(runs, {
     enabled: active,
@@ -357,7 +362,7 @@ export function ConversationAgents({
   };
 
   const setOpen = ({ run, above }: ListedAgent, next: boolean) => {
-    // Its sub-agents show and go with its detail.
+    // Its sub-agents show with its detail and go when it is folded, not when another opens.
     if (unfolding && unfolding.isUnfolded(run.id) !== next) unfolding.toggle(run.id);
     if (next)
       onOpen(
@@ -389,6 +394,7 @@ export function ConversationAgents({
                   identity={agentOf(run)}
                   spanning={spanning}
                   open={isOpen}
+                  focusAtOpening={focusAtOpening}
                   unfold={{
                     open: unfolding?.isUnfolded(run.id) ?? false,
                     onToggle: () => toggleBelow(run.id),
