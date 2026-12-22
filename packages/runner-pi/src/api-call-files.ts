@@ -51,7 +51,11 @@ import {
   type ApiCallFileArgs,
   type ApiUploadCall,
 } from "@appstrate/afps-runtime/resolvers/upload";
-import { spillResourcesToWorkspace } from "./resource-spill.ts";
+import {
+  resourceBytes,
+  spillResourcesToWorkspace,
+  type EmbeddedResource,
+} from "./resource-spill.ts";
 import type { RuntimeEventEmitter } from "./runtime-event.ts";
 import { portFileReader, type WorkspacePort } from "./workspace-port.ts";
 
@@ -146,10 +150,9 @@ export function withApiCallStatusLine(result: CallToolResult): CallToolResult {
 }
 
 /**
- * The full response body: api_call returns inline `text` (small) or a
- * `resource_link` (a large body kept aside) — never an embedded `resource`.
- * A linked body is taken from its base64 `blob` when it has one (byte-exact;
- * a binary body round-tripped through `TextEncoder` would be corrupted).
+ * The full response body, whichever block carries it: `text`, an `image` or an embedded
+ * `resource` for a binary one, or a `resource_link` for one kept aside. A block without
+ * bytes throws: skipped, it would leave a short or empty file that reads as a success.
  */
 async function extractBodyBytes(
   result: CallToolResult,
@@ -157,17 +160,22 @@ async function extractBodyBytes(
   signal?: AbortSignal,
 ): Promise<Uint8Array> {
   const chunks: Uint8Array[] = [];
-  const enc = new TextEncoder();
   for (const block of result.content) {
+    let part: EmbeddedResource | undefined;
     if (block.type === "text") {
-      chunks.push(enc.encode(block.text));
+      part = block;
+    } else if (block.type === "resource") {
+      part = block.resource;
     } else if (block.type === "resource_link") {
       signal?.throwIfAborted();
-      const c = (await readResource(block.uri)).contents?.[0];
+      part = (await readResource(block.uri)).contents[0];
       signal?.throwIfAborted();
-      if (c?.blob != null) chunks.push(new Uint8Array(Buffer.from(c.blob, "base64")));
-      else if (c?.text != null) chunks.push(enc.encode(c.text));
+    } else {
+      part = { blob: block.data };
     }
+    const bytes = part && resourceBytes(part);
+    if (!bytes) throw new Error(`api_call: the response's ${block.type} block holds no bytes`);
+    chunks.push(bytes);
   }
   return Buffer.concat(chunks);
 }

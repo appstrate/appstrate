@@ -81,7 +81,7 @@ export interface ResourceSpillOptions {
 /** Per-call spill state: the options plus every workspace path already handed out. */
 type SpillContext = ResourceSpillOptions & { port: WorkspacePort; taken: Set<string> }; // lowercased paths
 
-type EmbeddedResource = {
+export type EmbeddedResource = {
   uri?: string;
   mimeType?: string;
   text?: string;
@@ -311,7 +311,7 @@ async function sniffImageMime(bytes: Uint8Array): Promise<string | null> {
 }
 
 /** Decode an embedded resource's payload to bytes, or `null` when it has none. */
-function resourceBytes(inner: EmbeddedResource): Uint8Array | null {
+export function resourceBytes(inner: EmbeddedResource): Uint8Array | null {
   if (typeof inner.text === "string") {
     return new TextEncoder().encode(inner.text);
   }

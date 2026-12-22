@@ -348,6 +348,7 @@ async function callApi(
   // A run with no actor reads no credential.
   const actor = requireRunActor(integrationId, run.actor);
   const method = args.method ?? "GET";
+  const maxResponseBytes = getCredentialProxyLimits().max_response_bytes;
   const started = Date.now();
   const journal = (connectionId: string, outcome: string) =>
     void trackAudit(
@@ -395,7 +396,7 @@ async function callApi(
       headers,
       body,
       substituteBody: args.substituteBody === true,
-      maxResponseBytes: getCredentialProxyLimits().max_response_bytes,
+      maxResponseBytes,
       // The instance's egress route, never the run's to choose.
       upstreamProxy: instanceUpstreamProxy(),
       // The run's own jar, keyed by its id: the proxy writes only with a positive TTL, which this
@@ -452,6 +453,13 @@ async function callApi(
     throw new Error(`${failed.code}: ${failed.message}`, { cause: err });
   }
   journal(result.connectionId, String(result.status));
+  // A cut text says so at its end; a cut binary would only be a corrupt file.
+  if (result.truncated && content.type !== "text") {
+    throw new Error(
+      `upstream_response_too_large: the request was sent and answered HTTP ${result.status}, but its ` +
+        `binary body is over the ${maxResponseBytes}-byte limit and was not kept. Ask for a smaller part of it.`,
+    );
+  }
   return { content: [content], _meta: { [UPSTREAM_META_KEY]: upstream } };
 }
 
@@ -470,7 +478,7 @@ function responseBlock(
     return { type: "text", text: new TextDecoder().decode(bytes) + truncated };
   }
   const mimeType = contentType ?? "application/octet-stream";
-  if (!truncated && isRasterImageMime(mimeType)) {
+  if (isRasterImageMime(mimeType)) {
     return { type: "image", data: bytes.toBase64(), mimeType: normalizeMime(mimeType) };
   }
   return {

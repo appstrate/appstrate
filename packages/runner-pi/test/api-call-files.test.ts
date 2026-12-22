@@ -91,6 +91,36 @@ describe("shapeApiCallResponse — responseMode.toFile", () => {
     expect(readFileSync(join(workspace, "t.json"), "utf8")).toBe("BIGTRANSCRIPT");
   });
 
+  // No byte sequence of a text: 0xff and 0x80 do not survive a UTF-8 round trip.
+  const binary = Uint8Array.from([0x25, 0x50, 0x44, 0x46, 0x00, 0xff, 0x80, 0x0a]);
+  const blob = binary.toBase64();
+  for (const [what, block] of [
+    [
+      "an embedded resource",
+      { type: "resource", resource: { uri: "api-call://x/response", blob } },
+    ],
+    ["an image", { type: "image", data: blob, mimeType: "image/png" }],
+    ["a linked blob", { type: "resource_link", uri: "appstrate://blob/1" }],
+  ] as const) {
+    it(`writes a binary body carried by ${what} byte for byte`, async () => {
+      const workspace = ws();
+      const out = await shape(withStatus([block as Block], 200), {
+        ...baseOpts(workspace, "out.bin"),
+        readResource: async (uri: string) => ({ contents: [{ uri, blob }] }),
+      });
+      expect(out.structuredContent).toMatchObject({ size: binary.byteLength, status: 200 });
+      expect(new Uint8Array(readFileSync(join(workspace, "out.bin")))).toEqual(binary);
+    });
+  }
+
+  it("refuses a block that holds no bytes, and writes no file", async () => {
+    const workspace = ws();
+    const block = { type: "resource", resource: { uri: "api-call://x/response" } };
+    const result = withStatus([block], 200);
+    await expect(shape(result, baseOpts(workspace, "out.bin"))).rejects.toThrow("holds no bytes");
+    expect(existsSync(join(workspace, "out.bin"))).toBe(false);
+  });
+
   it("carries the upstream status (incl. errors) into the descriptor + preserves isError", async () => {
     const workspace = ws();
     const result = { ...withStatus([{ type: "text", text: "not found" }], 404), isError: true };

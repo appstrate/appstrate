@@ -8,7 +8,7 @@
 
 import { readTranscriptEntryEvent } from "@appstrate/afps-runtime/events";
 import type { RunEvent } from "@appstrate/afps-runtime/types";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
@@ -38,6 +38,7 @@ import { ApiError } from "../../../src/lib/errors.ts";
 import { logger } from "../../../src/lib/logger.ts";
 import { drainAudits, pendingAuditCount } from "../../../src/services/audit.ts";
 import { recordToolSnapshot } from "../../../src/services/integration-tool-snapshots.ts";
+import { initProxyLimits } from "../../../src/services/proxy-limits.ts";
 import {
   openRunToolSources,
   type OpenRunToolSourcesInput,
@@ -81,6 +82,8 @@ import {
 } from "../../helpers/fake-mcp-server.ts";
 
 const TOKEN = "tok-run-loop-SECRET-42";
+/** A file no text decoding leaves intact: 0xff and 0x80 are not UTF-8. */
+const FILE_BYTES = Uint8Array.from({ length: 4096 }, (_, i) => (i * 7) % 256);
 const ID = "@acme/docs";
 const AGENT = "@acme/agent";
 
@@ -1238,6 +1241,11 @@ describe("api_call tool source", () => {
             headers: { "content-type": "application/octet-stream" },
           });
         }
+        if (url.pathname.startsWith("/file.")) {
+          return new Response(FILE_BYTES, {
+            headers: { "content-type": url.searchParams.get("as")! },
+          });
+        }
         if (url.pathname === "/no-content") return new Response(null, { status: 204 });
         if (url.pathname === "/missing") return new Response(null, { status: 404 });
         if (url.pathname === "/missing-named") {
@@ -1661,6 +1669,53 @@ describe("api_call tool source", () => {
 
     it("names the status of a 200 before its text body, left as the upstream sent it", async () => {
       expect(await textsOf("/items")).toEqual(["[api_call status=200]", '{"echoed":true}']);
+    });
+  });
+
+  describe("a binary response written to a file", () => {
+    let dir: string;
+    beforeEach(() => {
+      dir = mkdtempSync(join(tmpdir(), "appstrate-api-call-file-"));
+    });
+    afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+    async function download(file: string, contentType: string) {
+      const { spec } = await seedRest();
+      await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
+      const { tools } = await open([spec], { workspace: localWorkspacePort(dir) });
+      const target = `http://127.0.0.1:${upstream.port}/${file}?as=${encodeURIComponent(contentType)}`;
+      return tools
+        .get("rest__api_call")!
+        .execute("c1", { method: "GET", target, responseMode: { toFile: `in/${file}` } });
+    }
+
+    for (const [file, contentType] of [
+      ["file.pdf", "application/pdf"],
+      ["file.png", "image/png"],
+      ["file.yaml", "application/octet-stream"],
+    ] as const) {
+      it(`keeps every byte of ${contentType} (${file})`, async () => {
+        const { content } = (await download(file, contentType)) as { content: { text: string }[] };
+        expect(JSON.parse(content.at(-1)!.text)).toEqual({
+          kind: "file",
+          path: `in/${file}`,
+          size: FILE_BYTES.byteLength,
+          status: 200,
+        });
+        expect(new Uint8Array(readFileSync(join(dir, "in", file)))).toEqual(FILE_BYTES);
+      });
+    }
+
+    it("refuses one over the proxy's response limit instead of writing it cut", async () => {
+      const refused = withEnv(
+        { CREDENTIAL_PROXY_LIMITS: '{"max_response_bytes":1000}' },
+        () => download("file.pdf", "application/pdf"),
+        initProxyLimits,
+      );
+      await expect(refused).rejects.toThrow(
+        "upstream_response_too_large: the request was sent and answered HTTP 200",
+      );
+      expect(existsSync(join(dir, "in"))).toBe(false);
     });
   });
 
