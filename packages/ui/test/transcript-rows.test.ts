@@ -346,6 +346,25 @@ describe("toolCallOutcome of a flagged failure", () => {
   });
 });
 
+describe("toolCallOutcome of an api_call", () => {
+  it("shows the HTTP status beside a JSON body", () => {
+    const stored = {
+      content: [
+        { type: "text", text: "[api_call status=404]" },
+        { type: "text", text: '{"message":"Not Found"}' },
+      ],
+    };
+    const [item] = transcriptItems(
+      [call("1", "c1", "api_call"), response("2", "c1", false, { response: stored })],
+      [],
+      { running: false },
+    );
+    expect(toolCallOutcome(item as ToolCallItem)).toEqual({
+      output: '[api_call status=404]\n{\n  "message": "Not Found"\n}',
+    });
+  });
+});
+
 describe("filters, search, counts, text", () => {
   const items = transcriptItems(
     [

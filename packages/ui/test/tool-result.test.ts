@@ -5,6 +5,7 @@ import { turnBudgetNoteBlock } from "@appstrate/core/chat-turn-metadata";
 import {
   extractErrorMessage,
   httpStatusOf,
+  toolOutputOf,
   toolResultFailed,
 } from "../src/transcript/tool-result.ts";
 
@@ -93,5 +94,35 @@ describe("httpStatusOf", () => {
 
   it("returns undefined when absent", () => {
     expect(httpStatusOf({ body: {} })).toBeUndefined();
+  });
+});
+
+describe("toolOutputOf", () => {
+  const mcp = (...texts: string[]) => ({ content: texts.map((text) => ({ type: "text", text })) });
+
+  it("keeps the line written before a JSON payload", () => {
+    expect(toolOutputOf(mcp("[api_call status=404]", '{"message":"Not Found"}'))).toBe(
+      '[api_call status=404]\n{\n  "message": "Not Found"\n}',
+    );
+  });
+
+  it("puts each block on its own line", () => {
+    expect(toolOutputOf(mcp("[api_call status=200]", "plain body"))).toBe(
+      "[api_call status=200]\nplain body",
+    );
+  });
+
+  it("reads a lone block as its payload", () => {
+    expect(toolOutputOf(mcp('{"rows":3}'))).toEqual({ rows: 3 });
+    expect(toolOutputOf(mcp("[api_call status=204]"))).toBe("[api_call status=204]");
+  });
+
+  it("leaves out the model's budget note", () => {
+    const { content } = mcp('{"rows":3}');
+    expect(
+      toolOutputOf({ content: [...content, turnBudgetNoteBlock("[turn budget] 7m")] }),
+    ).toEqual({
+      rows: 3,
+    });
   });
 });
