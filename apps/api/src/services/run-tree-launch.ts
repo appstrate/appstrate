@@ -18,10 +18,17 @@ import { API_META_KEY, type ConnectionOverrides } from "@appstrate/core/integrat
 import type { StartRunRequest } from "@appstrate/core/start-run-client";
 import { asJSONSchemaObject } from "@appstrate/core/form";
 import { asRecord, isPlainObject } from "@appstrate/core/safe-json";
-import { ApiError, conflict, forbidden, invalidRequest, parseBody } from "../lib/errors.ts";
+import {
+  ApiError,
+  conflict,
+  forbidden,
+  invalidRequest,
+  parseBody,
+  type ResolutionFieldError,
+} from "../lib/errors.ts";
 import { actorFromIds, type Actor } from "../lib/actor.ts";
 import { resolveSpaceRole, spacePermissions } from "../lib/space-role.ts";
-import { loadSpaceAccess } from "../lib/space-lookup.ts";
+import { actorRunSpaces, loadSpaceAccess } from "../lib/space-lookup.ts";
 import { effectivePermissions, orgPermissions, toScopeCeiling } from "../lib/permissions.ts";
 import { agentExecutionBlock } from "../lib/package-access.ts";
 import {
@@ -49,7 +56,6 @@ import {
   normalizeContextFileUris,
   triggerInlineRun,
 } from "./inline-run.ts";
-import { scheduleActorRunSpaces } from "./scheduler.ts";
 import { recordAudit } from "./audit.ts";
 import { checkRunTreeRateLimit } from "./org-run-rate-limit.ts";
 import { getInlineRunLimits } from "./run-limits.ts";
@@ -84,6 +90,13 @@ interface LaunchContext {
   parent: Awaited<ReturnType<typeof loadParent>>;
   connectionOverrides: ConnectionOverrides | undefined;
   signal: AbortSignal;
+}
+
+/** A child launched, and what its launch warned of, as the run routes answer it. */
+interface LaunchedChild {
+  runId: string;
+  packageId: string;
+  warnings: ResolutionFieldError[];
 }
 
 /** The parent of a launch: its row as the child needs it, and the scope its loop holds. */
@@ -136,7 +149,7 @@ async function actorPermissions(
   const key = apiKeyId === null ? null : await findLiveApiKey({ orgId, spaceId }, apiKeyId);
   if (apiKeyId !== null && !key) return none;
   if (actor.type === "end_user") {
-    const member = await scheduleActorRunSpaces(actor, orgId, [spaceId]);
+    const member = await actorRunSpaces(actor, orgId, [spaceId]);
     if (!member.has(spaceId)) return none;
     // An end-user runs agents of a space it belongs to (as a schedule it created does) and reads
     // its own files there. One a key names holds what the key holds.
@@ -314,7 +327,7 @@ function imposeApiAccess(
 async function launchNamedChild(
   launch: LaunchContext,
   request: Extract<ChildRunRequest, { kind: "agent" }>,
-): Promise<{ runId: string; packageId: string }> {
+): Promise<LaunchedChild> {
   const { caller, parent, connectionOverrides, signal } = launch;
   const { orgId } = caller;
   const { spaceId, actor } = parent;
@@ -356,7 +369,7 @@ async function launchNamedChild(
   );
   const launchOverrides = toLaunchOverrides(connectionOverrides, "run_override");
   const manifestCache: IntegrationManifestCache = new Map();
-  await resolveRunPreflight({
+  const warnings = await resolveRunPreflight({
     agent: effective,
     versionRef: versionRefOf(overrideVersionLabel),
     spaceId,
@@ -404,13 +417,13 @@ async function launchNamedChild(
     packageId: agent.id,
     versionLabel: overrideVersionLabel ?? null,
   });
-  return { runId, packageId: agent.id };
+  return { runId, packageId: agent.id, warnings };
 }
 
 async function launchInlineChild(
   launch: LaunchContext,
   request: Extract<ChildRunRequest, { kind: "inline" }>,
-): Promise<{ runId: string; packageId: string }> {
+): Promise<LaunchedChild> {
   const { caller, parent, connectionOverrides, signal } = launch;
   const { orgId } = caller;
   const { spaceId, actor } = parent;
@@ -495,7 +508,7 @@ async function launchInlineChild(
     return { packageId: launched.packageId, parsed: input };
   });
   await auditLaunch(caller, parent, runId, parsed, { packageId, versionLabel: null });
-  return { runId, packageId };
+  return { runId, packageId, warnings: preflight.warnings };
 }
 
 /** `run.triggered` and `file.consumed`, as the run routes record them, for the parent's actor. */
@@ -538,7 +551,7 @@ export async function launchChildRun(
   caller: RunTreeCaller,
   request: ChildRunRequest,
   signal: AbortSignal,
-): Promise<{ runId: string; packageId: string }> {
+): Promise<LaunchedChild> {
   const parent = await loadParent(caller);
   const cap = getInlineRunLimits().rate_per_min;
   const rate = await checkRunTreeRateLimit(parent.rootRunId ?? caller.runId, cap);

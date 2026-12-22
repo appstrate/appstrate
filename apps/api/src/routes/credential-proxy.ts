@@ -68,6 +68,7 @@ import {
 // is needed here.
 import {
   MAX_STREAMED_BODY_SIZE,
+  RESPONSE_COOKIE_HEADERS,
   templateHost,
   templateTarget,
 } from "@appstrate/afps-runtime/resolvers";
@@ -79,7 +80,7 @@ import { stripUpstreamResponseHeaders } from "@appstrate/connect/proxy-primitive
 import { reportPermissionDenial } from "@appstrate/core/permissions";
 import { getActor } from "../lib/actor.ts";
 import { isUuid } from "../lib/db-helpers.ts";
-import { listResponse } from "@appstrate/core/list-query";
+import { listResponse, parseStrictQuery } from "@appstrate/core/list-query";
 import { getSpaceScope } from "../lib/scope.ts";
 import { logger } from "../lib/logger.ts";
 import { callerPermissions } from "../lib/permissions.ts";
@@ -92,7 +93,6 @@ import { requireSpaceContext } from "../middleware/space-context.ts";
 import {
   ApiError,
   invalidRequest,
-  parseBody,
   forbidden,
   internalError,
   payloadTooLarge,
@@ -514,7 +514,7 @@ export function createCredentialProxyRouter() {
     requirePermission("credential-proxy", "call-own"),
     async (c) => {
       const caller = proxiedToolsCaller(c);
-      const query = parseBody(listIntegrationToolsQuerySchema, c.req.query());
+      const query = parseStrictQuery(c, listIntegrationToolsQuerySchema);
       const listing = await listIntegrationTools(caller, {
         ...(query.integration_package_id ? { integrationId: query.integration_package_id } : {}),
         ...(query.name ? { name: query.name } : {}),
@@ -566,12 +566,11 @@ function readFlagHeader(c: Context<AppEnv>, name: string): boolean {
   throw invalidRequest(`${name} must be "1" or "0" (got "${value.slice(0, 32)}")`);
 }
 
-/** Not relayed to the caller: transport hints, and Set-Cookie (a cookie can be the credential). */
+/** Not relayed to the caller: transport hints, and the upstream's cookies. */
 const CALLER_RESPONSE_SKIP_HEADERS = new Set([
   "x-stream-request",
   "x-stream-response",
-  "set-cookie",
-  "set-cookie2",
+  ...RESPONSE_COOKIE_HEADERS,
   // The platform's own verdict header: an upstream must not be able to forge it.
   CREDENTIAL_STATUS_HEADER.toLowerCase(),
 ]);

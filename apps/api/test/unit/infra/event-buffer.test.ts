@@ -215,11 +215,9 @@ describe("LocalEventBuffer", () => {
 });
 
 describeRequiresRedis("RedisEventBuffer", () => {
-  // Regression: the runner can emit multiple events whose
-  // `JSON.stringify(event)` collapses to the same string — e.g. 10 parallel
-  // `api_call.called` events that complete in the same millisecond with
-  // identical integrationId/method/target/status/durationMs and a
-  // `toolCallId: undefined` field that JSON drops. In a Redis sorted set,
+  // Regression: a runner can emit multiple events whose
+  // `JSON.stringify(event)` collapses to the same string — e.g. 10 events of
+  // one type in the same millisecond with the same fields. In a Redis sorted set,
   // ZADD with an existing member updates the score instead of inserting a
   // new entry, so all 10 would collapse into one entry and 9 sequences
   // would silently disappear from the buffer (then re-surface only via
@@ -232,14 +230,10 @@ describeRequiresRedis("RedisEventBuffer", () => {
     const buf = new RedisEventBuffer();
     try {
       const identical: RunEvent = {
-        type: "api_call.called",
+        type: "@acme/tool.called",
         runId,
         timestamp: 1700000000000,
-        integrationId: "@appstrate/gmail",
-        method: "GET",
-        target: "https://www.googleapis.com/gmail/v1/users/me/messages",
         status: 200,
-        durationMs: 0,
       };
 
       for (let seq = 10; seq <= 19; seq++) {

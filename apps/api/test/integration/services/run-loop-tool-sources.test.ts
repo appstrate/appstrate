@@ -8,7 +8,7 @@
 
 import { readTranscriptEntryEvent } from "@appstrate/afps-runtime/events";
 import type { RunEvent } from "@appstrate/afps-runtime/types";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
@@ -47,7 +47,9 @@ import {
   assertRunDeclaresIntegration,
   requireRunBoundConnection,
 } from "../../../src/services/run-integration-access.ts";
+import { initProxyLimits } from "../../../src/services/proxy-limits.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
+import { recordRunUnavailableTools } from "../../../src/services/state/runs.ts";
 import {
   openSandboxSession,
   type SandboxSession,
@@ -60,12 +62,15 @@ import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedAgent, seedRun } from "../../helpers/seed.ts";
+import { bindAllConnections } from "../../helpers/bound-connections.ts";
+import { insertToolBlocks, policyTarget } from "../../helpers/tool-policy.ts";
 import {
   bearerApiKeyAuth,
   seedProxyConnection,
   seedProxyIntegration,
 } from "../../helpers/credential-proxy-fixtures.ts";
 import {
+  agentSelectingTools,
   apiIntegrationManifest,
   remoteIntegrationManifest,
 } from "../../helpers/integration-manifests.ts";
@@ -1174,6 +1179,20 @@ describe("api_call tool source", () => {
   const REST = "@acme/rest";
   /** Off the integration's `authorized_uris`: a redirect there comes back unfollowed. */
   const SIGNED_URL = "https://blob.example.com/log.txt?sig=abc";
+  /** Bodies a UTF-8 decoding would alter, each under a media type of its own. */
+  const everyByte = Uint8Array.from({ length: 4096 }, (_, i) => i % 256);
+  const SAMPLES: Record<string, { type: string; bytes: Uint8Array<ArrayBuffer> }> = {
+    "/photo.png": {
+      type: "image/png",
+      bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...everyByte]),
+    },
+    "/report.pdf": {
+      type: "application/pdf",
+      bytes: new Uint8Array([...new TextEncoder().encode("%PDF-1.7\n"), ...everyByte]),
+    },
+    "/data.bin": { type: "application/octet-stream", bytes: everyByte },
+    "/export.csv": { type: "text/csv; charset=iso-8859-1", bytes: everyByte },
+  };
   let upstream: ReturnType<typeof Bun.serve>;
   const received: { authorization: string | null; body: string }[] = [];
   /** The Cookie header of each call to `/items`, `null` when none. */
@@ -1234,6 +1253,8 @@ describe("api_call tool source", () => {
             headers: { "content-type": "application/octet-stream" },
           });
         }
+        const sample = SAMPLES[url.pathname];
+        if (sample) return new Response(sample.bytes, { headers: { "content-type": sample.type } });
         if (url.pathname === "/no-content") return new Response(null, { status: 204 });
         if (url.pathname === "/missing") return new Response(null, { status: 404 });
         if (url.pathname === "/missing-named") {
@@ -1624,6 +1645,90 @@ describe("api_call tool source", () => {
       }
     });
 
+    describe("with a workspace", () => {
+      let dir: string;
+      beforeEach(() => {
+        dir = mkdtempSync(join(tmpdir(), "appstrate-api-call-bytes-"));
+      });
+      afterEach(() => rmSync(dir, { recursive: true, force: true }));
+      const saved = (path: string, toFile: string) =>
+        textsOf(path, localWorkspacePort(dir), { responseMode: { toFile } });
+      const outcomes = async () => {
+        await drainAudits(5_000);
+        return (await db.select().from(connectionCalls)).map((row) => row.outcome);
+      };
+      /** Runs `fn` with the proxy cutting every body at 1000 bytes. */
+      const cutting = (fn: () => Promise<void>) =>
+        withEnv(
+          { CREDENTIAL_PROXY_LIMITS: JSON.stringify({ max_response_bytes: 1000 }) },
+          fn,
+          initProxyLimits,
+        );
+
+      for (const [path, { type, bytes }] of Object.entries(SAMPLES)) {
+        it(`writes the upstream's own bytes to the file: ${type}`, async () => {
+          const texts = await saved(path, "out/body");
+          expect(texts.map((text) => JSON.parse(text))).toEqual([
+            { kind: "file", path: "out/body", size: bytes.byteLength, status: 200 },
+          ]);
+          expect(new Uint8Array(readFileSync(join(dir, "out/body")))).toEqual(bytes);
+        });
+      }
+
+      it("says a text was cut beside the file, never in it", async () => {
+        await cutting(async () => {
+          const texts = await saved("/export.csv", "body");
+          expect(texts.map((text) => JSON.parse(text))).toEqual([
+            { kind: "file", path: "body", size: 1000, status: 200, truncated: true },
+          ]);
+          expect(new Uint8Array(readFileSync(join(dir, "body")))).toEqual(everyByte.slice(0, 1000));
+        });
+      });
+
+      it("says a text was cut without a file", async () => {
+        await cutting(async () => {
+          const [head] = await textsOf("/export.csv", localWorkspacePort(dir));
+          expect(head).toBe(
+            "[api_call status=200]\n[response truncated by the proxy's size limit]",
+          );
+        });
+      });
+
+      for (const [how, args] of [
+        ["to a file", { responseMode: { toFile: "out/body" } }],
+        ["without a file", {}],
+      ] as const) {
+        for (const path of ["/photo.png", "/report.pdf", "/data.bin"]) {
+          it(`refuses a binary over the limit, keeping none of it: ${path} ${how}`, async () => {
+            await cutting(async () => {
+              await expect(textsOf(path, localWorkspacePort(dir), args)).rejects.toThrow(
+                "upstream_response_too_large: the request was sent and answered HTTP 200, but its " +
+                  "binary body is over the 1000-byte limit and was not kept. " +
+                  "Ask for a smaller part of it.",
+              );
+            });
+            expect(readdirSync(dir)).toEqual([]);
+            expect(await outcomes()).toEqual(["200"]);
+          });
+        }
+      }
+
+      it("reports a file it cannot write as such, the call journaled as the upstream answered it", async () => {
+        mkdirSync(join(dir, "taken"));
+        const failure = await saved("/photo.png", "taken").catch((err: Error) => err.message);
+        expect(failure).toBeString();
+        expect(failure).not.toStartWith("upstream_");
+        expect(await outcomes()).toEqual(["200"]);
+      });
+
+      it("refuses an empty file name before anything is sent", async () => {
+        await expect(saved("/photo.png", "")).rejects.toThrow(
+          "Invalid api_call arguments: responseMode.toFile",
+        );
+        expect(received).toEqual([]);
+      });
+    });
+
     it("refuses that redirect to a call that substitutes a credential, never showing it", async () => {
       const refused = await textsOf("/logs?key={{token}}").then(
         (texts) => texts.join("\n"),
@@ -1968,6 +2073,332 @@ describe("platform tool source", () => {
   });
 });
 
+describe("an integration the run gets nothing callable from", () => {
+  const ONE = ["search"];
+  const every = { toolAllowlist: undefined, hiddenTools: [], blockedTools: [] };
+  const platformSpec = (toolAllowlist: string[]): IntegrationSpawnSpec => ({
+    integrationId: ID,
+    namespace: "platform",
+    sourceKind: "remote",
+    manifest: { name: ID, version: "1.0.0", server: { platformEndpoint: true } },
+    spawnEnv: {},
+    toolAllowlist,
+  });
+  const serverless = (toolAllowlist: string[] | undefined) =>
+    remoteSpec({
+      ...every,
+      sourceKind: "none",
+      manifest: { name: ID, version: "1.0.0" },
+      toolAllowlist,
+    });
+  const apiCalls = () => ({
+    apiCalls: [{ authKey: "api_key", toolName: "api_call", authorizedUris: [`${server.url}/**`] }],
+  });
+
+  beforeEach(() => seedRunFor([ID]));
+  afterEach(() => server.setTools(serverOptions.tools!));
+
+  /** What stops the run and what warns it once every source has settled. */
+  async function verdictOn(specs: IntegrationSpawnSpec[], required: boolean) {
+    const { sources, tools, requiredFailures, notStarted } = await open(specs, {
+      ...(required ? { requiredIntegrationIds: new Set([ID]) } : {}),
+    });
+    await sources.required;
+    // An optional source with a stored listing starts beside the loop.
+    for (let i = 0; i < 100 && !required && notStarted.length === 0; i++) await Bun.sleep(5);
+    await sources.close();
+    return {
+      tools: [...tools.keys()],
+      stopped: requiredFailures.map((f) => String(f.error)),
+      told: notStarted.map((f) => f.error),
+    };
+  }
+
+  const nothing: Array<{ name: string; listed: string[]; spec: () => IntegrationSpawnSpec }> = [
+    { name: "a remote server listing no tool", listed: [], spec: () => remoteSpec(every) },
+    {
+      name: "a remote server whose only tool the manifest hides",
+      listed: ONE,
+      spec: () => remoteSpec({ ...every, hiddenTools: ONE }),
+    },
+    {
+      name: "an empty selection on a remote server",
+      listed: ONE,
+      spec: () => remoteSpec({ ...every, toolAllowlist: [] }),
+    },
+    {
+      name: "an empty selection of the run's own tools",
+      listed: ONE,
+      spec: () => platformSpec([]),
+    },
+    { name: "an empty selection with no server", listed: ONE, spec: () => serverless([]) },
+    {
+      name: "an api_call the manifest hides",
+      listed: [],
+      spec: () => remoteSpec({ ...every, hiddenTools: ["api_call"] }),
+    },
+  ];
+  for (const { name, listed, spec } of nothing) {
+    it(`fails to start: ${name}`, async () => {
+      server.setTools(listed);
+      const needed = await verdictOn([spec()], true);
+      expect(needed.stopped).toHaveLength(1);
+      expect(needed.stopped[0]).toContain("0 tools registered");
+      const optional = await verdictOn([spec()], false);
+      expect(optional.stopped).toEqual([]);
+      expect(optional.told).toHaveLength(1);
+      expect(optional.told[0]).toContain("0 tools registered");
+    });
+  }
+
+  it("fails a server that lists nothing any more, whose stored listing announced a tool", async () => {
+    await recordToolSnapshot({
+      orgId: ctx.orgId,
+      packageId: ID,
+      connectionId,
+      tools: [{ name: "search", inputSchema: { type: "object" } }],
+      truncated: false,
+    });
+    server.setTools([]);
+    const needed = await verdictOn([remoteSpec(every)], true);
+    expect(needed.tools).toEqual(["docs__search"]);
+    expect(needed.stopped).toHaveLength(1);
+  });
+
+  it("starts, degraded and saying why, when every tool is blocked, listed one by one or not", async () => {
+    server.setTools(ONE);
+    for (const toolAllowlist of [ONE, undefined]) {
+      await db.update(runs).set({ metadata: null }).where(eq(runs.id, host.id));
+      const verdict = await verdictOn(
+        [remoteSpec({ ...every, toolAllowlist, blockedTools: ONE })],
+        true,
+      );
+      expect(verdict).toEqual({ tools: [], stopped: [], told: [] });
+      expect(await unavailableOf(host.id)).toEqual([
+        { integration_id: ID, name: "search", reason: "blocked_in_space" },
+      ]);
+    }
+  });
+
+  it("counts an api_call, its own or another connection's of the same integration", async () => {
+    server.setTools([]);
+    const own = await verdictOn([remoteSpec({ ...every, ...apiCalls() })], true);
+    expect(own).toEqual({ tools: ["docs__api_call"], stopped: [], told: [] });
+    const other = { id: connectionId, label: "acct-2", accountId: "acct-2" };
+    const sibling = await verdictOn(
+      [
+        { ...serverless(["api_call"]), ...apiCalls() },
+        { ...serverless([]), connection: other },
+      ],
+      true,
+    );
+    expect(sibling).toEqual({ tools: ["docs__api_call"], stopped: [], told: [] });
+  });
+
+  it("starts an every-tool selection with no server and no api_call", async () => {
+    expect((await verdictOn([serverless(undefined)], true)).stopped).toEqual([]);
+  });
+});
+
+const DRIVE = "@acme/drive";
+const apiMeta = (auths: Record<string, object>) => ({
+  _meta: { "dev.appstrate/api": { auths } },
+});
+const twoAuths = (keys: string[]) =>
+  Object.fromEntries(keys.map((key) => [key, bearerApiKeyAuth([`${server.origin}/**`])]));
+
+/** Resolves as the launch does, opens what it resolved, and tells what stopped the run. */
+async function launch(input: {
+  manifest: object;
+  connectedAuth: string;
+  tools: string[] | "*";
+  blocks: string[];
+}) {
+  await seedProxyIntegration(ctx, input.manifest as never);
+  const bound = await seedProxyConnection(ctx, DRIVE, input.connectedAuth, { token: TOKEN });
+  if (input.blocks.length > 0) await insertToolBlocks(policyTarget(ctx, DRIVE), input.blocks);
+  await seedRunFor([DRIVE], "platform", { [DRIVE]: bound });
+  const { specs, dropped, unavailable } = await resolveIntegrationSpawns({
+    spaceId: ctx.defaultSpaceId,
+    actor: { type: "user", id: ctx.user.id },
+    agentManifest: agentSelectingTools(DRIVE, input.tools, {
+      name: AGENT,
+      range: "^1.0.0",
+    }) as never,
+    resolvedConnections: await bindAllConnections(DRIVE),
+  });
+  await recordRunUnavailableTools(ctx.orgId, host.id, unavailable);
+  const { sources, tools, notStarted } = await open(specs, {
+    requiredIntegrationIds: new Set([DRIVE]),
+  });
+  await sources.required;
+  await sources.close();
+  return {
+    tools: [...tools.keys()],
+    notStarted,
+    dropped,
+    lost: unavailable.map(({ name, reason }) => `${name}: ${reason}`),
+  };
+}
+
+describe("a required integration whose api_call the launch withholds", () => {
+  for (const tools of [["api_call"], ["api_upload"], ["api_call", "api_upload"], "*" as const]) {
+    it(`goes on, degraded, with no server and ${JSON.stringify(tools)} blocked`, async () => {
+      const outcome = await launch({
+        manifest: apiIntegrationManifest({
+          name: DRIVE,
+          apiCall: { authKey: "one", uploadProtocols: ["tus"] },
+          auths: twoAuths(["one"]),
+        }),
+        connectedAuth: "one",
+        tools,
+        blocks: ["api_call"],
+      });
+      const names = tools === "*" ? ["api_call", "api_upload"] : tools;
+      expect(outcome).toEqual({
+        tools: [],
+        notStarted: [],
+        dropped: [],
+        lost: names.map((name) => `${name}: blocked_in_space`),
+      });
+    });
+  }
+
+  it("goes on when the api_call of the bound connection's auth is the blocked one of two", async () => {
+    const outcome = await launch({
+      manifest: {
+        ...apiIntegrationManifest({ name: DRIVE, auths: twoAuths(["one", "two"]) }),
+        ...apiMeta({ one: {}, two: {} }),
+      },
+      connectedAuth: "one",
+      tools: ["api_call__one", "api_call__two"],
+      blocks: ["api_call__one"],
+    });
+    expect(outcome).toEqual({
+      tools: [],
+      notStarted: [],
+      dropped: [],
+      lost: ["api_call__one: blocked_in_space"],
+    });
+  });
+
+  it("names the server's blocked tools when the manifest hides the api_call beside them", async () => {
+    server.setTools(["search"]);
+    try {
+      const outcome = await launch({
+        manifest: {
+          ...remoteIntegrationManifest({
+            name: DRIVE,
+            url: server.url,
+            auths: twoAuths(["one"]),
+            allowUndeclaredTools: true,
+            hiddenTools: ["api_call"],
+          }),
+          ...apiMeta({ one: { upload_protocols: ["tus"] } }),
+        },
+        connectedAuth: "one",
+        tools: "*",
+        blocks: ["search"],
+      });
+      expect(outcome).toEqual({ tools: [], notStarted: [], dropped: [], lost: [] });
+      expect(await unavailableOf(host.id)).toEqual([
+        { integration_id: DRIVE, name: "search", reason: "blocked_in_space" },
+      ]);
+    } finally {
+      server.setTools(serverOptions.tools!);
+    }
+  });
+});
+
+describe("a server listing tools named like the platform's, not served to the run", () => {
+  const recorded = (...names: string[]) =>
+    names.map((name) => ({ integration_id: DRIVE, name, reason: "blocked_in_space" }));
+  const both = { one: { upload_protocols: ["tus"] }, two: { upload_protocols: ["tus"] } };
+  const cases: Array<{
+    name: string;
+    auths: Record<string, object>;
+    listed: string[];
+    tools: string[] | "*";
+    blocks: string[];
+    exposed: string[];
+    unavailable: ReturnType<typeof recorded>;
+  }> = [
+    {
+      name: "the api_call the space blocks, named once, and its upload",
+      auths: { one: { upload_protocols: ["tus"] } },
+      listed: ["api_call", "api_upload", "search"],
+      tools: "*",
+      blocks: ["api_call"],
+      exposed: ["search"],
+      unavailable: recorded("api_call", "api_upload"),
+    },
+    {
+      name: "the api_call the space blocks, when the server lists nothing else",
+      auths: { one: {} },
+      listed: ["api_call"],
+      tools: "*",
+      blocks: ["api_call"],
+      exposed: [],
+      unavailable: recorded("api_call"),
+    },
+    {
+      name: "the api_call the space blocks, selected by name",
+      auths: { one: {} },
+      listed: ["api_call", "search"],
+      tools: ["api_call", "search"],
+      blocks: ["api_call"],
+      exposed: ["search"],
+      unavailable: recorded("api_call"),
+    },
+    {
+      name: "the api_upload the space blocks beside its api_call",
+      auths: { one: { upload_protocols: ["tus"] } },
+      listed: ["api_upload", "search"],
+      tools: "*",
+      blocks: ["api_upload"],
+      exposed: ["api_call", "search"],
+      unavailable: recorded("api_upload"),
+    },
+    {
+      name: "the pair of an auth the bound connection is not of",
+      auths: both,
+      listed: ["api_call__two", "api_upload__two", "search"],
+      tools: "*",
+      blocks: [],
+      exposed: ["api_call__one", "search"],
+      unavailable: [],
+    },
+  ];
+  for (const { name, auths, listed, tools, blocks, exposed, unavailable } of cases) {
+    it(`never exposes ${name}`, async () => {
+      server.setTools(listed);
+      try {
+        const outcome = await launch({
+          manifest: {
+            ...remoteIntegrationManifest({
+              name: DRIVE,
+              url: server.url,
+              auths: twoAuths(Object.keys(auths)),
+              allowUndeclaredTools: true,
+            }),
+            ...apiMeta(auths),
+          },
+          connectedAuth: "one",
+          tools,
+          blocks,
+        });
+        expect(outcome.notStarted).toEqual([]);
+        expect(outcome.tools.map((tool) => tool.split("__").slice(1).join("__")).sort()).toEqual(
+          exposed,
+        );
+        expect(await unavailableOf(host.id)).toEqual(unavailable);
+      } finally {
+        server.setTools(serverOptions.tools!);
+      }
+    });
+  }
+});
+
 describe("run integration access", () => {
   it("refuses an integration the running agent does not declare", async () => {
     await seedRunFor([]);
@@ -2245,13 +2676,6 @@ describe("api_upload tool source", () => {
     await sources.close();
   });
 
-  it("hides api_upload with its api_call", async () => {
-    const spec = await seedFiles(["tus"]);
-    const { sources } = await open([{ ...spec, hiddenTools: ["api_call"] }], { workspace });
-    expect([...sources.toolNames]).toEqual([]);
-    await sources.close();
-  });
-
   // The integration's own server lists tools named like the platform's: they never take the
   // platform's names, with a workspace (`api_upload` served) or without one (it is not).
   describe("a local server listing tools named api_call and api_upload", () => {
@@ -2270,6 +2694,7 @@ describe("api_upload tool source", () => {
       tools: Map<string, Registered>;
       started: IntegrationSpawnSpec[];
       nativeCalls: string[];
+      notStarted: Array<{ integrationId: string; error: string }>;
       close: () => Promise<void>;
     }> {
       const { toolAllowlist: _selection, ...spec } = await seedFiles(["tus"]);
@@ -2278,8 +2703,16 @@ describe("api_upload tool source", () => {
       });
       const started: IntegrationSpawnSpec[] = [];
       let session: SandboxSession | undefined;
-      const { sources, tools } = await open(
-        [{ ...spec, sourceKind: "local", ...(toolAllowlist ? { toolAllowlist } : {}) }],
+      const { sources, tools, notStarted } = await open(
+        [
+          {
+            ...spec,
+            sourceKind: "local",
+            // As the launch reserves them.
+            hiddenTools: ["api_call", "api_upload"],
+            ...(toolAllowlist ? { toolAllowlist } : {}),
+          },
+        ],
         {
           ...(withWorkspace ? { workspace } : {}),
           startSandbox: async (specs) => {
@@ -2311,6 +2744,7 @@ describe("api_upload tool source", () => {
         names: [...sources.toolNames].sort(),
         tools,
         started,
+        notStarted,
         nativeCalls: fake.calls.map((call) => call.name),
         close: async () => {
           await sources.close();
@@ -2320,14 +2754,23 @@ describe("api_upload tool source", () => {
       };
     }
 
+    it("starts on its api_call alone, none of the server's tools selected", async () => {
+      const local = await openLocal(["api_call"], false);
+      try {
+        expect(local.names).toEqual(["files__api_call"]);
+        expect(local.notStarted).toEqual([]);
+      } finally {
+        await local.close();
+      }
+    });
+
     for (const selection of [["api_call", "api_upload", "exec"], undefined]) {
       const form = selection ? "a selection naming them" : "every tool selected";
       it(`serves its api_call and api_upload, never the server's, under ${form}`, async () => {
         const local = await openLocal(selection, true);
         try {
           expect(local.names).toEqual(["files__api_call", "files__api_upload", "files__exec"]);
-          // The sidecar is told to hide them, and asked for none of them.
-          expect(local.started[0]!.hiddenTools).toEqual(["api_call", "api_upload"]);
+          // The server is asked for none of them.
           expect(local.started[0]!.toolAllowlist).toEqual(selection ? ["exec"] : undefined);
           await local.tools
             .get("files__api_call")!
@@ -2418,6 +2861,7 @@ describe("a local source announced from its manifest", () => {
 
   async function openDeclared(options: {
     declaredTools?: IntegrationSpawnSpec["declaredTools"];
+    toolAllowlist?: string[];
     listed?: NonNullable<Parameters<typeof startFakeSandbox>[0]>["definitions"];
     isReady: () => boolean;
     overrides?: Partial<OpenRunToolSourcesInput>;
@@ -2432,7 +2876,11 @@ describe("a local source announced from its manifest", () => {
     const opened = await open(
       [
         {
-          ...remoteSpec({ toolAllowlist: ["search", "create"], blockedTools: [], hiddenTools: [] }),
+          ...remoteSpec({
+            toolAllowlist: options.toolAllowlist ?? ["search", "create"],
+            blockedTools: [],
+            hiddenTools: [],
+          }),
           sourceKind: "local",
           manifest: { name: ID, version: "1.0.0", server: { type: "node", entry_point: "x.ts" } },
           ...(options.declaredTools ? { declaredTools: options.declaredTools } : {}),
@@ -2582,6 +3030,20 @@ describe("a local source announced from its manifest", () => {
       const failure = await local.sources.required;
       expect(failure?.integrationId).toBe(ID);
       expect(String(failure?.error)).toContain("was not ready within 300 ms");
+    } finally {
+      await local.close();
+    }
+  });
+
+  it("fails a required source whose selection is empty", async () => {
+    const local = await openDeclared({
+      declaredTools: declared,
+      toolAllowlist: [],
+      isReady: () => true,
+      overrides: { requiredIntegrationIds: new Set([ID]) },
+    });
+    try {
+      expect(String((await local.sources.required)?.error)).toContain("0 tools registered");
     } finally {
       await local.close();
     }

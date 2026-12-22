@@ -471,7 +471,7 @@ function connectionOverridesArgument(args: Record<string, unknown>): {
 }
 
 /** The launch's `warnings` on every payload: the run resource the poll reads lacks them. */
-function withLaunchWarnings(
+export function withLaunchWarnings(
   payload: Record<string, unknown>,
   launchRecord: Record<string, unknown>,
 ): Record<string, unknown> {

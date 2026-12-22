@@ -137,7 +137,6 @@ export type LargeResultFinish = (
 interface FinisherWorkspace {
   port: WorkspacePort;
   root?: string;
-  runId: string;
 }
 
 /**
@@ -166,7 +165,6 @@ export function largeResultFinisher(
       workspace: workspace.port,
       ...(workspace.root ? { root: workspace.root } : {}),
       toolCallId,
-      runId: workspace.runId,
       readResource: async (uri) => {
         const kept = budget.blobStore.read(uri);
         if (!kept) throw new Error(`${uri} is not kept by this loop`);

@@ -48,7 +48,6 @@ import { resourceReadWithinLimits } from "@appstrate/core/mcp-result";
 import { extensionForMime } from "@appstrate/core/naming";
 import type { CallToolResult } from "@appstrate/mcp-transport";
 import { loadPiCodingAgentSdk } from "./pi-sdk.ts";
-import type { RuntimeEventEmitter } from "./runtime-event.ts";
 import { localWorkspacePort, type WorkspacePort } from "./workspace-port.ts";
 
 /** Workspace-relative directory spilled resources land in. */
@@ -65,10 +64,6 @@ export interface ResourceSpillOptions {
   root?: string;
   /** Tool call id — namespaces the spilled filename to avoid cross-call collisions. */
   toolCallId: string;
-  /** Telemetry sink — emits `resource.spilled` per materialised file. Omitted: no event. */
-  emit?: RuntimeEventEmitter;
-  /** Run id stamped on the emitted event. */
-  runId: string;
   /**
    * Reads the bytes behind a `resource_link` block, spilled like an embedded
    * resource. A link it rejects stays a link.
@@ -144,7 +139,6 @@ export async function spillResourcesToWorkspace(
       }
       index++;
       const rel = written.rel;
-      emitSpilled(undefined, rel, bytes, ctx);
       if (sniffed) out.push({ ...block, mimeType: sniffed });
       const text = sniffed
         ? pointerText("image", rel, bytes, sniffed, { readHint: "read it to view it again" })
@@ -218,7 +212,6 @@ async function writeAndPointer(
   const base = ensureExtension(basenameFromUri(inner.uri, index), inner.mimeType);
   const written = await writeSpill(base, bytes, ctx);
   if (!written) return null;
-  emitSpilled(inner.uri, written.rel, bytes, ctx);
   let preview = "";
   if (typeof inner.text === "string") {
     const firstLine = inner.text.split("\n", 1)[0]!.slice(0, 120);
@@ -267,24 +260,6 @@ async function writeSpill(
   } catch {
     return null;
   }
-}
-
-/** Emit `resource.spilled` for a file at its final workspace path. */
-function emitSpilled(
-  uri: string | undefined,
-  rel: string,
-  bytes: Uint8Array,
-  opts: ResourceSpillOptions,
-): void {
-  opts.emit?.({
-    type: "resource.spilled",
-    runId: opts.runId,
-    toolCallId: opts.toolCallId,
-    uri,
-    path: rel,
-    bytes: bytes.byteLength,
-    timestamp: Date.now(),
-  });
 }
 
 /** Bytes Pi's own image sniffer reads: the head of the file. */

@@ -1209,6 +1209,50 @@ describe("LocalIntegrationResolver — SSRF + redirect hardening (newly added on
     expect(body.status).toBe(200);
   });
 
+  it("never shows the agent a cookie, and replays it on the redirect and on the run's next call", async () => {
+    const seen: [string, string | null][] = [];
+    const root = makePackage("@acme/agent", "1.0.0", "agent", {});
+    const bundle = makeBundle(root, [
+      narrowAllowlistManifest("@acme/api", ["https://api.acme.com/**"]),
+    ]);
+    const resolver = new LocalIntegrationResolver({
+      resolveHost: async () => ["203.0.113.7"],
+      creds: { version: 1, integrations: { "@acme/api": { fields: { api_key: "secret" } } } },
+      fetch: ((url: string, init: RequestInit) => {
+        const path = new URL(url).pathname;
+        seen.push([path, new Headers(init.headers).get("cookie")]);
+        return Promise.resolve(
+          path === "/login"
+            ? new Response(null, {
+                status: 302,
+                headers: { location: "/home", "set-cookie": "sid=s3cr3t; Path=/" },
+              })
+            : new Response("{}", {
+                status: 200,
+                headers: { "content-type": "application/json", "set-cookie": "page=p4ge" },
+              }),
+        );
+      }) as typeof fetch,
+    });
+    const tools = await resolver.resolve([{ name: "@acme/api", version: "^1" }], bundle);
+    const { ctx } = makeCtx();
+    const call = async (path: string) =>
+      (
+        (await tools[0]!.execute({ method: "GET", target: `https://api.acme.com${path}` }, ctx))
+          .content[0] as { text: string }
+      ).text;
+
+    const shown = [await call("/login"), await call("/data")];
+    for (const text of shown) {
+      expect(JSON.parse(text).headers).toEqual({ "content-type": "application/json" });
+    }
+    expect(seen).toEqual([
+      ["/login", null],
+      ["/home", "sid=s3cr3t"],
+      ["/data", "sid=s3cr3t; page=p4ge"],
+    ]);
+  });
+
   it("returns a redirect hop that leaves the authorized_uris allowlist unfollowed", async () => {
     const seen: string[] = [];
     const root = makePackage("@acme/agent", "1.0.0", "agent", {});

@@ -229,8 +229,12 @@ describe("renderPlatformPrompt", () => {
     });
   });
 
-  it("emits a Communication section forbidding free-text replies to the user", () => {
-    const out = renderPlatformPrompt({ template: "TEMPLATE", context: ctx() }).systemPrompt;
+  it("emits a Communication section forbidding free-text replies to the user of a hosted run", () => {
+    const out = renderPlatformPrompt({
+      template: "TEMPLATE",
+      context: ctx(),
+      hosted: { workspace: "none", skills: [] },
+    }).systemPrompt;
     expect(out).toContain("### Communication");
     expect(out).toContain("never delivered to the user");
     expect(out).toContain("The only way to communicate with the user is by calling a tool.");

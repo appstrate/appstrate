@@ -17,6 +17,7 @@ import {
   projectStartRunPayload,
   shapeStartRun,
   truncateStartRunPayload,
+  withLaunchWarnings,
   type StartRunFile,
 } from "@appstrate/core/start-run-client";
 import { AGENT_OUTPUT_FILE_PURPOSE, fileUri } from "@appstrate/core/file-uri";
@@ -37,7 +38,7 @@ import {
 import { readStoredFileBytes } from "./files.ts";
 import { cancelRun } from "./run-cancel.ts";
 import { recordAudit } from "./audit.ts";
-import { launchChildRun, type ChildWorkspace, type RunTreeCaller } from "./run-tree-launch.ts";
+import type { ChildWorkspace, RunTreeCaller } from "./run-tree-launch.ts";
 
 /** A tool's outcome: its JSON payload, and whether the model reads it as an error. */
 export interface RunTreeToolOutcome {
@@ -174,7 +175,8 @@ export interface ChildRunState {
 /**
  * What `start_run` returns for a child: its status, and once it ended its result or error and the
  * files it published. `null` once the run is gone. The one shape both the call's return and the
- * notice of an end (`run-tree-watch.ts`) carry.
+ * notice of an end (`run-tree-watch.ts`) carry, each adding the launch's `warnings`, which the
+ * run's row lacks.
  */
 export async function readChildRun(
   scope: SpaceScope,
@@ -254,13 +256,16 @@ export async function startChildRun(
   const watched = hosted.children.launch();
   let returned = false;
   try {
-    const { runId, packageId } = await launchChildRun(
+    const { runId, packageId, warnings } = await hosted.launchChild(
       caller,
       { ...shaped.request, ...(workspace ? { workspace } : {}) },
       signal,
     );
-    watched.launched(runId);
-    const launched = projectStartRunPayload({ id: runId, packageId, status: "pending" }, false);
+    watched.launched(runId, warnings);
+    const launched = withLaunchWarnings(
+      projectStartRunPayload({ id: runId, packageId, status: "pending" }, false),
+      { warnings },
+    );
     if (wait === false) {
       return { payload: { ...launched, message: CHILD_LAUNCHED_MESSAGE }, isError: false };
     }
@@ -277,7 +282,10 @@ export async function startChildRun(
     }, signal);
     if (!child) return { payload: launched, isError: false };
     returned = child.done;
-    return { payload: child.payload, isError: child.done && child.status !== "success" };
+    return {
+      payload: withLaunchWarnings(child.payload, { warnings }),
+      isError: child.done && child.status !== "success",
+    };
   } finally {
     // A child this call does not return, a throw included, is told when it ends.
     watched.settle(returned);

@@ -23,7 +23,6 @@ import {
   prepareBundleForPi,
   buildApiCallExtensionFactory,
   startSinkHeartbeat,
-  type RuntimeEventEmitter,
   type SinkHeartbeatHandle,
 } from "@appstrate/runner-pi";
 import { parsePiLoopEnv, type PiLoopOptions } from "@appstrate/runner-pi/loop-env";
@@ -43,7 +42,7 @@ import {
   type Bundle,
   type PlatformPromptOptions,
 } from "@appstrate/afps-runtime/bundle";
-import type { ExecutionContext, RunEvent } from "@appstrate/afps-runtime/types";
+import type { ExecutionContext } from "@appstrate/afps-runtime/types";
 import { resolveActiveProfileOrNull } from "../lib/config.ts";
 import { resolveAuthContext, explicitApiKey, resolveApiKeyTarget, AuthError } from "../lib/api.ts";
 import { exitWithError } from "../lib/ui.ts";
@@ -472,9 +471,6 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
     // integration bound to the runtime) and exposes each selected tool as
     // `{ns}__{tool}`, as the sidecar does. A server it cannot reach within the
     // startup timeout leaves that integration unavailable; the run starts.
-    const emitEvent: RuntimeEventEmitter = (event) => {
-      sink.handle(event as RunEvent).catch(() => {});
-    };
     const emittedRunId = reportSession?.runId ?? runId;
     integrationToolsBuild = buildIntegrationTools({
       bundle: boundBundle,
@@ -489,7 +485,6 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
         : {}),
       runId: emittedRunId,
       workspace: workspaceDir,
-      emit: emitEvent,
       signal: shutdownSignal,
     });
     const { apiCall, remoteMcp, factories: extensionFactories } = await integrationToolsBuild;
@@ -815,15 +810,15 @@ async function resolveProfileNameForPreset(opts: RunCommandOptions): Promise<str
 export async function buildIntegrationTools(
   opts: Omit<Parameters<typeof buildRemoteMcpExtensions>[0], "takenToolNames"> & {
     integrationResolver: IntegrationApiCallResolver;
+    runId: string;
   },
 ) {
-  const { integrationResolver, ...remoteOptions } = opts;
+  const { integrationResolver, runId, ...remoteOptions } = opts;
   const apiCall = await buildApiCallExtensionFactory({
     bundle: opts.bundle,
     integrationResolver,
-    runId: opts.runId,
+    runId,
     workspace: opts.workspace,
-    emitEvent: opts.emit,
   });
   const remoteMcp = await buildRemoteMcpExtensions({
     ...remoteOptions,

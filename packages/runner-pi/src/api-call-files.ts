@@ -9,8 +9,7 @@
  * - {@link readUpstreamMeta} reads the upstream status and headers the
  *   credential side ships on `_meta`, re-applying the header allowlist;
  * - {@link withApiCallStatusLine} surfaces the status to the model;
- * - {@link shapeApiCallResponse} honours `responseMode.toFile` (the credential
- *   side has no workspace to write to);
+ * - {@link saveApiCallResponse} honours `responseMode.toFile`;
  * - {@link apiUploadCallThrough} dispatches one `api_upload` chunk as an
  *   `api_call` tool call;
  * - {@link apiCallSurface} is what a loop outside its workspace offers: the
@@ -27,7 +26,7 @@
  * backwards-compat recommendation: as `structuredContent` and as a JSON text
  * block. Pi forwards only text/image `content` to the model, so the
  * `[api_call status=…]` line and the descriptor text are the ONLY way the
- * model sees the status.
+ * model sees the status, and that a body was cut at the size limit.
  */
 
 import { sanitiseRequiredScopes } from "@appstrate/core/www-authenticate";
@@ -50,8 +49,6 @@ import {
   type ApiCallFileArgs,
   type ApiUploadCall,
 } from "@appstrate/afps-runtime/resolvers/upload";
-import { spillResourcesToWorkspace } from "./resource-spill.ts";
-import type { RuntimeEventEmitter } from "./runtime-event.ts";
 import { portFileReader, type WorkspacePort } from "./workspace-port.ts";
 
 /**
@@ -74,7 +71,7 @@ export function readUpstreamMeta(result: CallToolResult): UpstreamMeta {
   if (typeof raw !== "object" || raw === null) {
     throw new Error(`api_call: _meta['${UPSTREAM_META_KEY}'] must be an object, got ${typeof raw}`);
   }
-  const obj = raw as { status?: unknown; headers?: unknown; required_scopes?: unknown };
+  const obj = raw as { [K in keyof UpstreamMeta]?: unknown };
   if (typeof obj.status !== "number" || !Number.isInteger(obj.status)) {
     throw new Error(`api_call: _meta['${UPSTREAM_META_KEY}'].status must be an integer`);
   }
@@ -96,24 +93,8 @@ export function readUpstreamMeta(result: CallToolResult): UpstreamMeta {
     status: obj.status,
     headers,
     ...(requiredScopes.length ? { required_scopes: requiredScopes } : {}),
+    ...(obj.truncated === true ? { truncated: true } : {}),
   };
-}
-
-type ReadResource = (uri: string) => Promise<{
-  contents: Array<{ uri: string; mimeType?: string; text?: string; blob?: string }>;
-}>;
-
-interface ShapeApiCallResponseOptions {
-  signal?: AbortSignal;
-  /** The workspace `toFile` and spilled resources are written to. */
-  workspace: WorkspacePort;
-  /** `responseMode.toFile` — workspace-relative path to write the body to. */
-  toFile?: string;
-  toolCallId: string;
-  runId: string;
-  emit?: RuntimeEventEmitter;
-  /** Reads a `resource_link` the result points to (a body kept aside for being large). */
-  readResource: ReadResource;
 }
 
 /** Upstream status + meta, or `null` when the result carries no `_meta` (defensive). */
@@ -131,83 +112,44 @@ function redirectLocation({ status, headers }: UpstreamMeta): string | undefined
 }
 
 /**
- * An `api_call` result led by its status line, which stands alone for an empty body. A result that
- * carries no upstream status is returned as is. Applied once the body is budgeted, so the line
- * stays inline beside a body kept aside, and out of the file or link that keeps it.
+ * An `api_call` result led by its status line, which stands alone for an empty body, and by a
+ * notice when the body was cut. A result that carries no upstream status is returned as is.
+ * Applied once the body is budgeted, so both stay inline beside a body kept aside, and out of the
+ * file or link that keeps it.
  */
 export function withApiCallStatusLine(result: CallToolResult): CallToolResult {
   const upstream = safeUpstream(result);
   if (!upstream) return result;
-  const { status, required_scopes } = upstream;
+  const { status, required_scopes, truncated } = upstream;
   const body = result.content.filter((block) => block.type !== "text" || block.text !== "");
   const line = apiCallStatusLine(status, undefined, required_scopes, redirectLocation(upstream));
-  return { ...result, content: [{ type: "text", text: line }, ...body] };
+  const notice = truncated ? "\n[response truncated by the proxy's size limit]" : "";
+  return { ...result, content: [{ type: "text", text: line + notice }, ...body] };
 }
 
 /**
- * The full response body: api_call returns inline `text` (small) or a
- * `resource_link` (a large body kept aside) — never an embedded `resource`.
- * A linked body is taken from its base64 `blob` when it has one (byte-exact;
- * a binary body round-tripped through `TextEncoder` would be corrupted).
+ * Write an upstream body to the workspace file `toFile` names, byte for byte, and describe the
+ * file to the model.
  */
-async function extractBodyBytes(
-  result: CallToolResult,
-  readResource: ReadResource,
-  signal?: AbortSignal,
-): Promise<Uint8Array> {
-  const chunks: Uint8Array[] = [];
-  const enc = new TextEncoder();
-  for (const block of result.content) {
-    if (block.type === "text") {
-      chunks.push(enc.encode(block.text));
-    } else if (block.type === "resource_link") {
-      signal?.throwIfAborted();
-      const c = (await readResource(block.uri)).contents?.[0];
-      signal?.throwIfAborted();
-      if (c?.blob != null) chunks.push(new Uint8Array(Buffer.from(c.blob, "base64")));
-      else if (c?.text != null) chunks.push(enc.encode(c.text));
-    }
-  }
-  return Buffer.concat(chunks);
-}
-
-/**
- * Shape an api_call result for the model. With `responseMode.toFile`, writes
- * the body to that workspace path and returns a file descriptor; else spills
- * large bodies and resources to `resources/<file>`.
- */
-export async function shapeApiCallResponse(
-  result: CallToolResult,
-  opts: ShapeApiCallResponseOptions,
+export async function saveApiCallResponse(
+  bytes: Uint8Array,
+  upstream: UpstreamMeta,
+  opts: { workspace: WorkspacePort; toFile: string; signal?: AbortSignal },
 ): Promise<CallToolResult> {
-  opts.signal?.throwIfAborted();
-  if (opts.toFile) {
-    const upstream = safeUpstream(result);
-    const location = upstream ? redirectLocation(upstream) : undefined;
-    const bytes = await extractBodyBytes(result, opts.readResource, opts.signal);
-    await opts.workspace.write(opts.toFile, bytes, opts.signal ? { signal: opts.signal } : {});
-    const descriptor = {
-      kind: "file" as const,
-      path: opts.toFile,
-      size: bytes.byteLength,
-      ...(upstream ? { status: upstream.status } : {}),
-      ...(location ? { location } : {}),
-    };
-    return {
-      content: [{ type: "text", text: JSON.stringify(descriptor) }],
-      structuredContent: descriptor,
-      ...(result.isError ? { isError: true } : {}),
-    };
-  }
-
-  return spillResourcesToWorkspace(result, {
-    workspace: opts.workspace,
-    signal: opts.signal,
-    toolCallId: opts.toolCallId,
-    emit: opts.emit,
-    runId: opts.runId,
-    readResource: opts.readResource,
-  });
+  await opts.workspace.write(opts.toFile, bytes, opts.signal ? { signal: opts.signal } : {});
+  const location = redirectLocation(upstream);
+  const descriptor = {
+    kind: "file" as const,
+    path: opts.toFile,
+    size: bytes.byteLength,
+    status: upstream.status,
+    ...(location ? { location } : {}),
+    ...(upstream.truncated ? { truncated: true } : {}),
+  };
+  return {
+    content: [{ type: "text", text: JSON.stringify(descriptor) }],
+    structuredContent: descriptor,
+  };
 }
 
 /** Calls one tool of the run by name: the `{ns}__api_call` an upload goes through. */
@@ -256,7 +198,7 @@ export interface ApiCallSurface {
    * The arguments sent on to the credential side: with a workspace, checked
    * against the announced schema, every workspace file of the body read
    * through the port and `responseMode` taken off (its `toFile` returned for
-   * {@link shapeApiCallResponse}); without one,
+   * {@link saveApiCallResponse}); without one,
    * the inline schema's arguments, and a workspace-bound form refused.
    */
   plan(args: Record<string, unknown>, signal?: AbortSignal): Promise<ApiCallFileArgs>;

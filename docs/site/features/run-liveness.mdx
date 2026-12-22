@@ -40,6 +40,8 @@ If an agent declares an `output.schema` and ends its turn without calling the `o
 
 A [remote run](/features/runs#remote-runs) streams signed events to a short-lived sink. Its liveness works the same way: events and explicit heartbeats keep it alive, and the stall threshold applies. A long idle period can be bridged with `PATCH /api/runs/{id}/sink/extend`, which pushes the sink expiry out (up to `REMOTE_RUN_SINK_MAX_TTL_SECONDS`, 24 hours by default) and counts as a heartbeat. The default sink lifetime is 2 hours (`REMOTE_RUN_SINK_DEFAULT_TTL_SECONDS`).
 
+`appstrate run` does not apply the manifest's `timeout` to a remote run, and its prompt states no deadline: Ctrl-C stops it.
+
 ## Restarts and shutdown
 
 - On shutdown the API stops accepting new launches and waits up to 30 seconds for in-flight runs. While it waits it still serves what those runs send: model calls, events and the final result.

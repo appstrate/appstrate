@@ -30,6 +30,7 @@ import { API_METHODS } from "@appstrate/core/api-access";
 import { PLACEHOLDER } from "@appstrate/afps-shared/request-template";
 import type { JSONSchema, Tool, ToolContext, ToolResult } from "@afps-spec/types";
 import { ResolverError } from "../errors.ts";
+import { RESPONSE_COOKIE_HEADERS } from "./api-call-engine.ts";
 
 /**
  * Default inline cap for response bodies that come back without an
@@ -261,14 +262,14 @@ const requestBodySchema = z.union([
   z.null(),
 ]);
 
+const toFileSchema = z
+  .string()
+  .min(1)
+  .describe("Workspace-relative path to stream the response body into (use for binary downloads)");
+
 const responseModeSchema = z
   .object({
-    toFile: z
-      .string()
-      .optional()
-      .describe(
-        "Workspace-relative path to stream the response body into (use for binary downloads)",
-      ),
+    toFile: toFileSchema.optional(),
     maxInlineBytes: z
       .number()
       .int()
@@ -384,16 +385,7 @@ export const workspaceApiCallRequestSchema = apiCallRequestSchema
           `${FROM_BYTES_BODY_RULE}, ` +
           "or { multipart: [...] } to compose a multipart/form-data body mixing text fields and workspace files.",
       ),
-    responseMode: z
-      .object({
-        toFile: z
-          .string()
-          .describe(
-            "Workspace-relative path to stream the response body into (use for binary downloads)",
-          ),
-      })
-      .strict()
-      .optional(),
+    responseMode: z.object({ toFile: toFileSchema }).strict().optional(),
   })
   .strict();
 
@@ -448,8 +440,8 @@ export type ApiCallRequest = Omit<z.infer<typeof apiCallRequestSchema>, "body"> 
  * never have to guess.
  *
  * `truncated` signals that the credential proxy capped the upstream response
- * at `MAX_RESPONSE_SIZE` (or the agent-requested `maxInlineBytes`). The
- * `file` variant is never truncated — bytes are always streamed in full.
+ * at `MAX_RESPONSE_SIZE` (or the agent-requested `maxInlineBytes`). A body
+ * streamed to a file is whole, or the call fails.
  */
 export type ApiCallResponseBody =
   | {
@@ -484,6 +476,8 @@ export type ApiCallResponseBody =
        */
       mimeTypeSniffed?: true;
       sha256: string;
+      /** When `true`, the credential proxy capped the upstream response. Absent means `false`. */
+      truncated?: true;
     };
 
 export interface ApiCallResponse {
@@ -1554,7 +1548,7 @@ export async function serializeFetchResponse(
 ): Promise<ApiCallResponse> {
   const headers: Record<string, string> = {};
   res.headers.forEach((value, key) => {
-    headers[key] = value;
+    if (!RESPONSE_COOKIE_HEADERS.has(key)) headers[key] = value;
   });
 
   const requestedToFileEarly = ctx.responseMode?.toFile;
@@ -1584,7 +1578,6 @@ export async function serializeFetchResponse(
         size: written.size,
         mimeType: mimeTypeEarly,
         sha256: written.sha256,
-        // file variant: bytes are always streamed in full — never truncated
       },
     };
   }
@@ -1625,6 +1618,7 @@ export async function serializeFetchResponse(
         mimeType: finalMime,
         ...(sniffed ? { mimeTypeSniffed: true as const } : {}),
         sha256,
+        ...(truncated ? { truncated: true as const } : {}),
       },
     };
   }
@@ -1647,6 +1641,7 @@ export async function serializeFetchResponse(
         mimeType: finalMime,
         ...(sniffed ? { mimeTypeSniffed: true as const } : {}),
         sha256,
+        ...(truncated ? { truncated: true as const } : {}),
       },
     };
   }

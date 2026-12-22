@@ -48,13 +48,6 @@ function readRootPromptTemplate(bundle: Bundle): string {
   return bytes ? new TextDecoder().decode(bytes) : "";
 }
 
-/** Read `manifest.timeout` (seconds) from the root package if declared. */
-function readTimeoutSeconds(bundle: Bundle): number | undefined {
-  const root = bundle.packages.get(bundle.root);
-  const v = (root?.manifest as Record<string, unknown> | undefined)?.["timeout"];
-  return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : undefined;
-}
-
 /**
  * Extract the inner JSON Schema of the AFPS `input` wrapper
  * (`{ schema, file_constraints?, ui_hints?, … }`), or `undefined`.
@@ -154,9 +147,8 @@ export function buildPlatformPromptInputs(
   const derived: PlatformPromptOptions = {
     template: readRootPromptTemplate(bundle),
     context,
-    ...(readTimeoutSeconds(bundle) !== undefined
-      ? { timeoutSeconds: readTimeoutSeconds(bundle)! }
-      : {}),
+    // The runner's own budget: a manifest's `timeout` binds only a host that enforces it.
+    ...(context.timeoutSeconds !== undefined ? { timeoutSeconds: context.timeoutSeconds } : {}),
     integrations: integrationsFromBundle(bundle).filter((integ) => available.has(integ.id)),
     ...(hostedWorkspace
       ? { hosted: { workspace: hostedWorkspace, skills: skillsFromBundle(bundle) } }

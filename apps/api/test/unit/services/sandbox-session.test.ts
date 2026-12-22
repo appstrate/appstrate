@@ -35,6 +35,7 @@ import {
   type SandboxSession,
 } from "../../../src/services/run-loop/sandbox-session.ts";
 import { localToolSource } from "../../../src/services/run-loop/tool-sources/local-source.ts";
+import type { StartRefusal } from "../../../src/services/run-loop/tool-sources/exposure.ts";
 import {
   startFakeSandbox,
   type FakeSandbox,
@@ -1061,6 +1062,7 @@ describe("the readiness wait of a local source", () => {
       spec: SPEC,
       run: { id: RUN_ID, orgId: "org", runOrigin: "platform" },
       required: false,
+      refuseStart: () => null,
       session: opening,
       snapshot: null,
       signal: new AbortController().signal,
@@ -1087,6 +1089,7 @@ describe("the readiness bound of a local source", () => {
       spec: SPEC,
       run: { id: RUN_ID, orgId: "org", runOrigin: "platform" },
       required: false,
+      refuseStart: () => null,
       session: opening,
       snapshot: null,
       signal,
@@ -1155,6 +1158,7 @@ describe("a local source beside another integration of its sandbox", () => {
       spec: SPEC,
       run: { id: RUN_ID, orgId: "org", runOrigin: "platform" },
       required: false,
+      refuseStart: () => null,
       session: opening,
       snapshot: null,
       signal: new AbortController().signal,
@@ -1177,6 +1181,7 @@ describe("a local source whose run stops while its sandbox starts", () => {
       spec: SPEC,
       run: { id: RUN_ID, orgId: "org", runOrigin: "platform" },
       required: true,
+      refuseStart: () => null,
       session: opening,
       snapshot: null,
       signal: run.signal,
@@ -1208,11 +1213,16 @@ describe("what a local source announces of its sidecar's report", () => {
     hiddenTools: ["hidden"],
     blockedTools: ["blocked"],
   };
-  const source = (opening: Promise<SandboxSession>, of = spec) =>
+  const source = (
+    opening: Promise<SandboxSession>,
+    of = spec,
+    refuseStart: StartRefusal = () => null,
+  ) =>
     localToolSource({
       spec: of,
       run: { id: RUN_ID, orgId: "org", runOrigin: "platform" },
       required: false,
+      refuseStart,
       session: opening,
       snapshot: null,
       signal: new AbortController().signal,
@@ -1270,12 +1280,15 @@ describe("what a local source announces of its sidecar's report", () => {
     expect(message.length).toBeLessThan(30_000);
   });
 
-  it("fails when it exposes nothing at all, and not when each selected tool is unavailable", async () => {
+  it("fails with the refusal its caller gives on what it exposes", async () => {
     const { opening } = open();
-    const nothing = source(opening, { ...SPEC, toolAllowlist: [] });
-    await expect(nothing.ready).rejects.toThrow("0 tools registered — nothing callable");
-    const degraded = source(opening, { ...SPEC, blockedTools: ["exec"] });
-    expect(await degraded.ready).toEqual([]);
+    const judged: unknown[] = [];
+    const refused = source(opening, { ...SPEC, blockedTools: ["exec"] }, (exposure) => {
+      judged.push([exposure.definitions, exposure.unavailable]);
+      return new Error("nothing to serve");
+    });
+    await expect(refused.ready).rejects.toThrow("nothing to serve");
+    expect(judged).toEqual([[[], [{ name: "exec", reason: "blocked_in_space" }]]]);
   });
 });
 

@@ -114,7 +114,6 @@ function bridge(bundle: Bundle, integrationResolver: IntegrationApiCallResolver)
     integrationResolver,
     runId: "run_test",
     workspace: "/tmp",
-    emitEvent: () => {},
   });
 }
 

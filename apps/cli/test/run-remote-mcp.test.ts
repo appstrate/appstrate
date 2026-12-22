@@ -135,9 +135,7 @@ type WireOptions = Parameters<typeof buildRemoteMcpExtensions>[0];
 const runOptions = (bundle: Bundle, options: Partial<WireOptions> = {}): WireOptions => ({
   bundle,
   takenToolNames: new Set(),
-  runId: "run_test",
   workspace: os.tmpdir(),
-  emit: () => {},
   ...options,
 });
 
@@ -610,7 +608,6 @@ describe("run --local --integrations none", () => {
       integrationResolver: buildIntegrationResolver("none", null),
       runId: "run_test",
       workspace: os.tmpdir(),
-      emitEvent: () => {},
     });
     const { extensions, tools } = await wire(bundle, { takenToolNames: apiCall.toolNames });
     try {
@@ -669,6 +666,7 @@ describe("run --local — the runner's tool factories", () => {
     const tools = await buildIntegrationTools({
       ...runOptions({ ...base, packages } as unknown as Bundle),
       integrationResolver: resolver,
+      runId: "run_test",
     });
     try {
       expect(tools.apiCall.factories).toHaveLength(1);
@@ -974,7 +972,7 @@ describe("run --local — integration bound to the runtime", () => {
 });
 
 describe("run --local — remote MCP tool results", () => {
-  it("spills a resource its tool returns to the workspace and reports the call", async () => {
+  it("spills a resource its tool returns to the workspace", async () => {
     const workspace = await fs.mkdtemp(path.join(os.tmpdir(), "remote-mcp-spill-"));
     const file: AppstrateToolDefinition = {
       descriptor: { name: "a", inputSchema: { type: "object" } },
@@ -992,11 +990,10 @@ describe("run --local — remote MCP tool results", () => {
       port: 0,
       fetch: legacyMcpHandler({ tools: [file] }),
     });
-    const events: string[] = [];
     try {
       const { extensions, tools } = await wire(
         makeBundle({ url: `http://127.0.0.1:${fileServer.port}/mcp`, tools: ["a"] }),
-        { workspace, emit: (event) => events.push(event.type) },
+        { workspace },
       );
       try {
         const result = await tools[0]!.execute("call_1", {});
@@ -1006,11 +1003,6 @@ describe("run --local — remote MCP tool results", () => {
         expect(await Bun.file(path.join(workspace, "resources/call_1-report.txt")).text()).toBe(
           "report body",
         );
-        expect(events).toEqual([
-          "integration_tool.called",
-          "integration_tool.completed",
-          "resource.spilled",
-        ]);
       } finally {
         await extensions.close();
       }

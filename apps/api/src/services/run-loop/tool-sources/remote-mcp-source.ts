@@ -45,7 +45,13 @@ import {
   requireRunBoundConnection,
 } from "../../run-integration-access.ts";
 import { connectionOf, RUN_LOOP_AUTH_METHOD, type ApiCallRun } from "./api-source.ts";
-import { exposeSpecTools, upstreamTool, type SpecExposure, type UpstreamTool } from "./exposure.ts";
+import {
+  exposeSpecTools,
+  upstreamTool,
+  type SpecExposure,
+  type StartRefusal,
+  type UpstreamTool,
+} from "./exposure.ts";
 
 /** The model's tool call an exchange belongs to: journaled on its call, the origin of a run it launches. */
 const toolCallOfExchange = new AsyncLocalStorage<string | null>();
@@ -101,6 +107,7 @@ export function remoteMcpToolSource(input: {
   spec: IntegrationSpawnSpec;
   run: RemoteMcpRun;
   required: boolean;
+  refuseStart: StartRefusal;
   signal: AbortSignal;
   connectDeadlineMs: number;
   /** The connection's stored listing, the integration's for a run binding none. */
@@ -365,6 +372,8 @@ export function remoteMcpToolSource(input: {
       unavailable: listed.unavailable,
       listing,
     });
+    const refusal = input.refuseStart(listed);
+    if (refusal) throw refusal;
     return listed.definitions;
   })();
   // Observed by the host; this keeps an unobserved failure from being reported as unhandled.

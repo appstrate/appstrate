@@ -19,6 +19,9 @@
  * binary container.
  */
 
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "bun:test";
 import { isTextLikeMimeType, serializeFetchResponse } from "../../src/resolvers/http-call-core.ts";
 
@@ -196,4 +199,31 @@ describe("serializeFetchResponse declared-mime normalization", () => {
     if (result.body.kind !== "inline") throw new Error("unreachable");
     expect(result.body.mimeType).toBe("application/octet-stream");
   });
+});
+
+describe("serializeFetchResponse: a body the credential proxy cut", () => {
+  const bytes = Uint8Array.from({ length: 256 }, (_, i) => i);
+
+  it.each([
+    ["spilled past the inline limit", { maxInlineBytes: 10 }, "responses/t1.bin"],
+    ["written where the caller asked", { toFile: "out/body.csv" }, "out/body.csv"],
+  ])(
+    "says so beside the file %s, which holds the bytes received",
+    async (_, responseMode, path) => {
+      const workspace = mkdtempSync(join(tmpdir(), "http-call-truncated-"));
+      try {
+        const serialize = (headers: Record<string, string>) =>
+          serializeFetchResponse(
+            new Response(bytes, { headers: { "content-type": "text/csv", ...headers } }),
+            { workspace, toolCallId: "t1", responseMode },
+          );
+        const { body } = await serialize({ "x-truncated": "true" });
+        expect(body).toMatchObject({ kind: "file", path, size: 256, truncated: true });
+        expect(new Uint8Array(readFileSync(join(workspace, path)))).toEqual(bytes);
+        expect((await serialize({})).body).not.toHaveProperty("truncated");
+      } finally {
+        rmSync(workspace, { recursive: true, force: true });
+      }
+    },
+  );
 });
