@@ -183,7 +183,7 @@
         "afps": "./bin/afps.ts",
       },
       "dependencies": {
-        "@afps-spec/schema": "^0.14.0",
+        "@afps-spec/schema": "^0.15.0",
         "@afps-spec/types": "^0.1.0",
         "@appstrate/afps-shared": "workspace:*",
         "fflate": "^0.8.4",
@@ -234,7 +234,7 @@
       "name": "@appstrate/core",
       "version": "19.0.0",
       "dependencies": {
-        "@afps-spec/schema": "^0.14.0",
+        "@afps-spec/schema": "^0.15.0",
         "@appstrate/afps-shared": "^0.14.1",
         "@types/json-schema": "7.0.15",
         "@types/semver": "^7.8.0",
@@ -502,7 +502,7 @@
     "zod": "4.6.7",
   },
   "packages": {
-    "@afps-spec/schema": ["@afps-spec/schema@0.14.0", "", { "dependencies": { "ajv": "^8.17.1", "semver": "^7.7.4", "zod": "^4.4.3" } }, "sha512-pzu8ytx4YEAiyuMPPrRRLDO2IRYvfDS+HaDcTwlXKEdQNALegjeILN45xdChA2VnxiMhke4oh4q24MD/spk6EQ=="],
+    "@afps-spec/schema": ["@afps-spec/schema@0.15.0", "", { "dependencies": { "ajv": "^8.17.1", "semver": "^7.7.4", "zod": "^4.4.3" } }, "sha512-R8qNc+V19mFwDkPzbVfUSbgf4QRNdvnMF3dUJb+Y9t3bSqjXF4Stpofp/zCZ+TE/kpEne8YcV33LbnMC5mbccg=="],
 
     "@afps-spec/types": ["@afps-spec/types@0.1.0", "", {}, "sha512-0fK0vqhtzr+fRPnze2HPr+Krrx8pZwiOsUDjFswwz/Mr/VfnvWN+xinwzajX17NfFwA8W5a+vY90xO7HL7M9Xg=="],
 
