@@ -35,7 +35,7 @@ The panel's Agents tab (`conversation-agents-tab.tsx`) lists the runs the conver
 
 ## What a conversation reached
 
-Its files (`GET /api/files?context_chat_session_id=`) and its integrations (`listSessionIntegrations`, read from `connection_calls`) cover its own calls and attachments, and those of the runs `RUN_TREES.md` ("Reading a tree") calls a conversation's. A run launched through the MCP server by one of those runs is outside it.
+Its runs (`context_chat_session_id` on the run lists and `GET /api/orgs/{orgId}/runs/summary`), its files (the same filter on the files lists) and its integrations (`listSessionIntegrations`, read from `connection_calls`) cover its own calls and attachments, and those of the runs `RUN_TREES.md` ("Reading a tree") calls a conversation's. A run launched through the MCP server by one of those runs is outside it.
 
 ## What a turn knows before its first tool call
 

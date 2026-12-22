@@ -7,6 +7,25 @@ import { activeRunStatusValues } from "@appstrate/core/run-status";
 import type { SubRunsSummary } from "@appstrate/shared-types";
 import { worstPricingStatus } from "../pricing-provenance.ts";
 
+/** The columns of a run {@link runSums} adds up. */
+export const summedRunColumns = {
+  status: runs.status,
+  cost: runs.cost,
+  cost_pricing_status: runs.costPricingStatus,
+  tool_call_count: runs.toolCallCount,
+};
+
+/** The select list of a `SubRunsSummary`, over rows of {@link summedRunColumns}. */
+export const runSums = sql`
+  count(*)::int AS total,
+  (count(*) FILTER (WHERE ${inArray(sql`status`, [...activeRunStatusValues])}))::int AS active,
+  (count(*) FILTER (WHERE status IN ('failed', 'timeout')))::int AS failed,
+  sum(cost) AS cost,
+  ${worstPricingStatus(sql`cost_pricing_status`)} AS cost_pricing_status,
+  -- sum() skips a NULL: one run not recorded makes the total unknown.
+  CASE WHEN count(tool_call_count) = count(*) THEN coalesce(sum(tool_call_count), 0)::int END
+    AS tool_call_count`;
+
 /**
  * What the runs below each of `rows` add up to, in one read; a run with none below it is absent.
  *
@@ -27,10 +46,7 @@ export async function readSubRuns(
       id: runs.id,
       origin_run_id: runs.originRunId,
       root_run_id: runs.rootRunId,
-      status: runs.status,
-      cost: runs.cost,
-      cost_pricing_status: runs.costPricingStatus,
-      tool_call_count: runs.toolCallCount,
+      ...summedRunColumns,
     })
     .from(runs)
     .where(
@@ -47,15 +63,7 @@ export async function readSubRuns(
         UNION ALL
         SELECT below.above_id, members.* FROM members JOIN below ON members.origin_run_id = below.id
       )
-      SELECT above_id,
-        count(*)::int AS total,
-        (count(*) FILTER (WHERE ${inArray(sql`status`, [...activeRunStatusValues])}))::int AS active,
-        (count(*) FILTER (WHERE status IN ('failed', 'timeout')))::int AS failed,
-        sum(cost) AS cost,
-        ${worstPricingStatus(sql`cost_pricing_status`)} AS cost_pricing_status,
-        -- sum() skips a NULL: one run not recorded makes the total unknown.
-        CASE WHEN bool_and(tool_call_count IS NOT NULL) THEN sum(tool_call_count)::int END
-          AS tool_call_count
+      SELECT above_id, ${runSums}
       FROM (
         SELECT * FROM below
         UNION ALL
