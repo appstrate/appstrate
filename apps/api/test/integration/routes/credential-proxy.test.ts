@@ -56,8 +56,11 @@ import {
   seedSpace,
   seedSpacePackage,
   seedPublishedVersion,
+  seedPackageVersion,
 } from "../../helpers/seed.ts";
 import {
+  packages,
+  packageVersions,
   connectionCalls,
   spacePackages,
   integrationConnections,
@@ -79,6 +82,7 @@ import {
 import {
   seedProxyIntegration,
   seedProxyConnection,
+  bearerOauthAuth,
 } from "../../helpers/credential-proxy-fixtures.ts";
 import { seedShares } from "../../helpers/connection-shares.ts";
 import { requestedScopesOf } from "../../helpers/connection-calls.ts";
@@ -965,7 +969,11 @@ describe("POST /api/credential-proxy/proxy — X-Run-Id binds the run's set", ()
 
   async function runBinding(
     connectionIds: string[],
-    overrides: { userId?: string; status?: "pending" | "running" | "success" } = {},
+    overrides: {
+      userId?: string;
+      status?: "pending" | "running" | "success";
+      versionRef?: string;
+    } = {},
   ): Promise<string> {
     const run = await seedRun({
       orgId: ctx.orgId,
@@ -974,6 +982,7 @@ describe("POST /api/credential-proxy/proxy — X-Run-Id binds the run's set", ()
       userId: overrides.userId ?? ctx.user.id,
       status: overrides.status ?? "running",
       runOrigin: "remote",
+      versionRef: overrides.versionRef,
       resolvedConnections: {
         [INTEGRATION_ID]: connectionIds.map((connectionId) => ({
           connectionId,
@@ -986,9 +995,9 @@ describe("POST /api/credential-proxy/proxy — X-Run-Id binds the run's set", ()
     return run.id;
   }
 
-  function call(extra: Record<string, string>) {
+  function call(extra: Record<string, string>, method = "GET") {
     return app.request("/api/credential-proxy/proxy", {
-      method: "GET",
+      method,
       headers: {
         Authorization: `Bearer ${apiKey}`,
         "X-Org-Id": ctx.orgId,
@@ -1096,6 +1105,248 @@ describe("POST /api/credential-proxy/proxy — X-Run-Id binds the run's set", ()
     const rows = await journaled();
     expect(rows.map((row) => [row.runId, row.chatSessionId])).toEqual([[runId, null]]);
   });
+
+  const limitedManifest = (limit: Record<string, unknown>) => ({
+    name: AGENT_ID,
+    version: "1.0.0",
+    type: "agent",
+    dependencies: { integrations: { [INTEGRATION_ID]: "^1.0.0" } },
+    integrations_configuration: { [INTEGRATION_ID]: { _meta: { "dev.appstrate/api": limit } } },
+  });
+
+  const setDraftLimit = (limit: Record<string, unknown>) =>
+    db
+      .update(packages)
+      .set({ draftManifest: limitedManifest(limit) })
+      .where(eq(packages.id, AGENT_ID));
+
+  /** The agent's draft limits the integration's `api_call`; a remote run of it reads that. */
+  async function limitAgent(limit: Record<string, unknown>): Promise<string> {
+    await setDraftLimit(limit);
+    return runBinding([own1]);
+  }
+
+  /** Every upstream hop answers `status` to `location`; `.length` counts the hops sent. */
+  function redirecting(status: number, location: string): string[] {
+    const hops: string[] = [];
+    mockUpstream(async (_input, init) => {
+      hops.push(init?.method ?? "GET");
+      return hops.length === 1
+        ? new Response(null, { status, headers: { Location: location } })
+        : new Response("{}", { status: 200 });
+    });
+    return hops;
+  }
+
+  const problem = async (res: Response) => (await res.json()) as { code: string; detail: string };
+
+  it("refuses a run's call outside the agent's methods, the same call outside a run allowed", async () => {
+    const runId = await limitAgent({ methods: ["HEAD"] });
+    const res = await call({ "X-Run-Id": runId });
+    expect(res.status).toBe(403);
+    expect(res.headers.get("content-type")).toContain("application/problem+json");
+    const body = await problem(res);
+    expect(body.code).toBe("api_access_refused");
+    expect(body.detail).toContain("allows HEAD only");
+    expect(body.detail).toContain(INTEGRATION_ID);
+    expect(upstreamAuth).toEqual([]);
+    expect(await journaled()).toEqual([]);
+
+    expect((await call({ "X-Connection-Id": own1 })).status).toBe(200);
+  });
+
+  it("refuses a method-override header when methods are limited", async () => {
+    const runId = await limitAgent({ methods: ["GET"] });
+    expect((await call({ "X-Run-Id": runId })).status).toBe(200);
+    for (const name of ["X-HTTP-Method-Override", "X-HTTP-Method", "X-Method-Override"]) {
+      const res = await call({ "X-Run-Id": runId, [name]: "DELETE" });
+      expect((await problem(res)).code).toBe("api_access_refused");
+    }
+    expect(upstreamAuth).toHaveLength(1);
+  });
+
+  it("refuses a target outside the agent's uris, never echoing the rendered URL", async () => {
+    const runId = await limitAgent({ uris: ["https://gmail.googleapis.com/gmail/v1/users/me/**"] });
+    expect((await call({ "X-Run-Id": runId })).status).toBe(200);
+    const res = await call({
+      "X-Run-Id": runId,
+      "X-Target": "https://gmail.googleapis.com/upload/{{api_key}}?q=/gmail/v1/users/me/",
+    });
+    const body = await problem(res);
+    expect([res.status, body.code]).toEqual([403, "api_access_refused"]);
+    expect(body.detail).toContain("https://gmail.googleapis.com/gmail/v1/users/me/**");
+    expect(body.detail).not.toContain("tok-own-1");
+    expect(upstreamAuth).toHaveLength(1);
+  });
+
+  const TARGET = "https://gmail.googleapis.com/gmail/v1/users/me/messages";
+  const ELSEWHERE = "https://gmail.googleapis.com/gmail/v1/users/me/other";
+
+  it("refuses a _method query key when methods are limited, and follows no redirect holding one", async () => {
+    const runId = await limitAgent({ methods: ["GET"] });
+    for (const query of ["_method=DELETE", ".method=DELETE", "+_Method=DELETE", "_method[]=x"]) {
+      const res = await call({ "X-Run-Id": runId, "X-Target": `${TARGET}?${query}` });
+      expect((await problem(res)).detail).toContain("_method query parameter is refused");
+    }
+    expect(upstreamAuth).toEqual([]);
+
+    const hops = redirecting(302, `${ELSEWHERE}?_method=DELETE`);
+    expect((await call({ "X-Run-Id": runId })).status).toBe(302);
+    expect(hops).toHaveLength(1);
+  });
+
+  it("refuses the URL-rewriting headers when uris are limited", async () => {
+    const runId = await limitAgent({ uris: [TARGET] });
+    for (const name of ["X-Original-URL", "X-Rewrite-URL"]) {
+      const res = await call({ "X-Run-Id": runId, [name]: "/admin" });
+      expect((await problem(res)).detail).toContain("header is refused");
+    }
+    expect(upstreamAuth).toEqual([]);
+  });
+
+  it("returns a redirect whose method the limit does not allow, and follows the others", async () => {
+    const runId = await limitAgent({ methods: ["POST"] });
+    for (const status of [301, 302, 303]) {
+      const hops = redirecting(status, ELSEWHERE);
+      const res = await call({ "X-Run-Id": runId }, "POST");
+      expect([res.status, res.headers.get("location")]).toEqual([status, ELSEWHERE]);
+      expect(hops).toEqual(["POST"]);
+    }
+
+    const hops = redirecting(307, ELSEWHERE);
+    expect((await call({ "X-Run-Id": runId }, "POST")).status).toBe(200);
+    expect(hops).toEqual(["POST", "POST"]);
+  });
+
+  it("reads the limit of the version a remote run is pinned to, not the draft's", async () => {
+    for (const [version, draft, pinned, status] of [
+      ["2.0.0", ["HEAD"], ["GET"], 200],
+      ["3.0.0", ["GET"], ["HEAD"], 403],
+    ] as const) {
+      await setDraftLimit({ methods: draft });
+      await seedPackageVersion({
+        packageId: AGENT_ID,
+        version,
+        manifest: limitedManifest({ methods: pinned }),
+      });
+      const runId = await runBinding([own1], { versionRef: version });
+      expect((await call({ "X-Run-Id": runId })).status).toBe(status);
+    }
+  });
+
+  it("refuses a run whose pinned version was deleted, never reading it as no limit", async () => {
+    await seedPackageVersion({
+      packageId: AGENT_ID,
+      version: "2.0.0",
+      manifest: limitedManifest({ methods: ["GET"] }),
+    });
+    const runId = await runBinding([own1], { versionRef: "2.0.0" });
+    expect((await call({ "X-Run-Id": runId })).status).toBe(200);
+
+    await db.delete(packageVersions).where(eq(packageVersions.packageId, AGENT_ID));
+    const res = await call({ "X-Run-Id": runId });
+    expect([res.status, (await problem(res)).code]).toEqual([409, "run_definition_gone"]);
+    expect(upstreamAuth).toHaveLength(1);
+  });
+
+  it("refuses every call of a run whose stored limit cannot be read", async () => {
+    const runId = await limitAgent({ methods: ["FETCH"] });
+    const res = await call({ "X-Run-Id": runId });
+    const body = await problem(res);
+    expect([res.status, body.code]).toEqual([403, "api_access_refused"]);
+    expect(body.detail).toContain("its limit cannot be read");
+    expect(upstreamAuth).toEqual([]);
+  });
+
+  it("returns a redirect outside the agent's uris unfollowed", async () => {
+    const runId = await limitAgent({ uris: ["https://gmail.googleapis.com/gmail/**"] });
+    const hops: string[] = [];
+    const redirectTo = (location: string) =>
+      mockUpstream(async (input) => {
+        hops.push(String(input));
+        return new Response(null, { status: 302, headers: { Location: location } });
+      });
+
+    // Inside `authorized_uris` or not, the caller gets the 3xx, nothing sent to its target.
+    for (const location of [
+      "https://gmail.googleapis.com/upload/x",
+      "https://files.example.com/signed",
+    ]) {
+      hops.length = 0;
+      redirectTo(location);
+      const res = await call({ "X-Run-Id": runId });
+      expect([res.status, res.headers.get("location")]).toEqual([302, location]);
+      expect(hops).toHaveLength(1);
+    }
+    expect((await journaled()).map((row) => row.outcome)).toEqual(["302", "302"]);
+  });
+
+  for (const carriesCredential of [true, false]) {
+    it(`follows no redirect outside the agent's uris under allow_all_uris (credential: ${carriesCredential})`, async () => {
+      const OPEN = "@cporg/open";
+      const api = "https://gmail.googleapis.com";
+      await seedProxyIntegration(
+        ctx,
+        localIntegrationManifest({
+          name: OPEN,
+          auths: {
+            api: {
+              type: "api_key",
+              // An injected credential brings the proxy back to `authorized_uris`.
+              authorizedUris: [`${api}/**`],
+              allowAllUris: true,
+              delivery: carriesCredential
+                ? httpHeaderDelivery({ name: "Authorization", field: "api_key" })
+                : { env: { TOKEN: { value: "{$credential.api_key}" } } },
+            },
+          },
+        }),
+      );
+      const bound = await seedProxyConnection(ctx, OPEN, "api", { api_key: "k-open" });
+      await db
+        .update(packages)
+        .set({
+          draftManifest: {
+            name: AGENT_ID,
+            version: "1.0.0",
+            type: "agent",
+            dependencies: { integrations: { [OPEN]: "^1.0.0" } },
+            integrations_configuration: {
+              [OPEN]: { _meta: { "dev.appstrate/api": { uris: [`${api}/gmail/**`] } } },
+            },
+          },
+        })
+        .where(eq(packages.id, AGENT_ID));
+      const run = await seedRun({
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        packageId: AGENT_ID,
+        userId: ctx.user.id,
+        status: "running",
+        runOrigin: "remote",
+        resolvedConnections: {
+          [OPEN]: [{ connectionId: bound, source: "member_pin", label: "a", accountId: "a" }],
+        },
+      });
+
+      // Inside `authorized_uris`, then off it: both are outside the limit.
+      for (const location of [`${api}/upload/x`, "https://files.example.com/signed"]) {
+        const hops: string[] = [];
+        mockUpstream(async (input) => {
+          hops.push(String(input));
+          return new Response(null, { status: 302, headers: { Location: location } });
+        });
+        const res = await call({
+          "X-Run-Id": run.id,
+          "X-Integration-Id": OPEN,
+          "X-Target": `${api}/gmail/v1/x`,
+        });
+        // The first hop only (its URL names the pinned address, not the host).
+        expect(hops).toHaveLength(1);
+        expect([res.status, res.headers.get("location")]).toEqual([302, location]);
+      }
+    });
+  }
 
   it("journals a streamed response once, with the upstream's status", async () => {
     const res = await call({ "X-Connection-Id": own1, "X-Stream-Response": "1" });
@@ -2589,5 +2840,50 @@ describe("POST /api/credential-proxy/proxy — a credential no header can carry"
     expect(rows.map((row) => [row.connectionId, row.outcome])).toEqual([
       [connectionId, "upstream_unreachable"],
     ]);
+  });
+});
+
+describe("POST /api/credential-proxy/proxy — refuse_broader_connections is a launch rule", () => {
+  afterEach(() => restoreFetch());
+
+  it("lets a call through on a connection a run would be refused: a call asks no scope", async () => {
+    await truncateAll();
+    await flushRedis();
+    const ctx = await proxyCallerContext();
+    const apiKey = await mintProxyKey(ctx);
+    const manifest = gmailManifest();
+    manifest.auths = {
+      api: {
+        ...bearerOauthAuth(["https://gmail.googleapis.com/**"]),
+        scope_catalog: [{ value: "write", label: "Write" }],
+      },
+    } as unknown as IntegrationManifest["auths"];
+    await seedProxyIntegration(ctx, manifest);
+    await db
+      .update(spacePackages)
+      .set({ refuseBroaderConnections: true })
+      .where(eq(spacePackages.packageId, INTEGRATION_ID));
+    const connectionId = await seedProxyConnection(ctx, INTEGRATION_ID, "api", {
+      access_token: "broad-token",
+    });
+    await db
+      .update(integrationConnections)
+      .set({ scopesGranted: ["write"] })
+      .where(eq(integrationConnections.id, connectionId));
+    mockUpstream(async () => new Response("{}", { status: 200 }));
+
+    const res = await app.request("/api/credential-proxy/proxy", {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "X-Org-Id": ctx.orgId,
+        "X-Space-Id": ctx.defaultSpaceId,
+        "X-Integration-Id": INTEGRATION_ID,
+        "X-Target": "https://gmail.googleapis.com/gmail/v1/users/me/messages",
+        "X-Session-Id": uuidV4(),
+      },
+    });
+
+    expect(res.status).toBe(200);
   });
 });

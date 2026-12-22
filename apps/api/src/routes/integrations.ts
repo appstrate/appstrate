@@ -212,6 +212,7 @@ import {
   defaultConnectionScopes,
   displayAccountId,
   scopesNotCovered,
+  scopesUnrequested,
   scopeTokenSchema,
 } from "@appstrate/core/integration";
 import { connectionIdSetSchema, nonEmptyConnectionIdSetSchema } from "../lib/connection-set.ts";
@@ -222,10 +223,14 @@ import {
   listIntegrationPins,
   adminPinAudit,
   pinAuditResourceId,
-  setBlockUserConnections,
+  setConnectionSwitches,
   upsertIntegrationPin,
   type PurgedMemberPin,
 } from "../services/integration-pins-service.ts";
+import {
+  CONNECTION_SWITCH_AUDITS,
+  type ConnectionSwitch,
+} from "../services/package-settings-audit.ts";
 import {
   renameConnection,
   setConnectionAccess,
@@ -338,11 +343,16 @@ export const setOrgDefaultClientSchema = z
   })
   .strict();
 
+/** A switch not sent is left as stored; a body sends at least one. */
 export const updateSettingsSchema = z
   .object({
-    block_user_connections: z.boolean(),
+    block_user_connections: z.boolean().optional(),
+    refuse_broader_connections: z.boolean().optional(),
   })
-  .strict();
+  .strict()
+  .refine((body) => Object.values(body).some((value) => value !== undefined), {
+    message: "Send `block_user_connections`, `refuse_broader_connections` or both",
+  });
 
 export const setPinSchema = z
   .object({
@@ -864,8 +874,9 @@ type ConnectAudit = Parameters<typeof recordAuditAs>[2];
 
 /**
  * Complete a connect door's write and build its audit events. Both record the OAuth client the
- * credential was minted through, when there is one. A creation records the granted scopes. A reconnect renews the credential in place and records them when it changed them, since
- * they reach every agent the connection serves.
+ * credential was minted through, when there is one, and the scopes an OAuth consent was asked for.
+ * A creation records the granted scopes. A reconnect renews the credential in place and records them
+ * when it changed them, since they reach every agent the connection serves.
  */
 async function completeConnect(
   strategy: IntegrationConnectStrategy,
@@ -880,6 +891,9 @@ async function completeConnect(
     accountId: conn.account_id,
     // The OAuth client that minted the credential: the default, or an administrator's choice.
     ...(conn.client_ref ? { clientRef: conn.client_ref } : {}),
+    ...(input.kind === "oauth2-result"
+      ? { scopesRequested: [...input.result.scopesRequested].sort() }
+      : {}),
   };
   const scopes =
     target &&
@@ -1188,6 +1202,7 @@ export function createIntegrationsRouter() {
     "source",
     "active",
     "block_user_connections",
+    "refuse_broader_connections",
     "organization",
     "user_connections_blocked",
   ] as const;
@@ -1201,7 +1216,7 @@ export function createIntegrationsRouter() {
       ...(query.id ? { ids: query.id } : {}),
       ...(query.q ? { search: query.q } : {}),
     });
-    // Decorate with `active` + `block_user_connections` flags for the current
+    // Decorate with `active` + the connection switches for the current
     // space via the shared resolver — the single source of truth, also
     // used by the agent-editor detail endpoint, so the two surfaces can never
     // diverge.
@@ -1216,7 +1231,11 @@ export function createIntegrationsRouter() {
         ...s,
         active: a.active,
         block_user_connections: a.blockUserConnections,
-        organization: { block_user_connections: a.organizationBlocksUserConnections },
+        refuse_broader_connections: a.refuseBroaderConnections,
+        organization: {
+          block_user_connections: a.organizationBlocksUserConnections,
+          refuse_broader_connections: a.organizationRefusesBroaderConnections,
+        },
         user_connections_blocked: blockBindsCaller(
           { space: a.blockUserConnections, organization: a.organizationBlocksUserConnections },
           lifts,
@@ -1313,6 +1332,7 @@ export function createIntegrationsRouter() {
     // extraction (token response + id_token + userinfo) + persist through the
     // single credential writer.
     let scopesDenied: string[];
+    let unrequested: string[];
     try {
       const scope = { orgId: result.orgId, spaceId: result.spaceId };
       const { manifest, auth } = await readIntegrationAuth(scope, result.packageId, result.authKey);
@@ -1349,6 +1369,12 @@ export function createIntegrationsRouter() {
           after: { scopesRequested: [...result.scopesRequested].sort(), scopesDenied },
         });
       }
+      unrequested = scopesUnrequested(
+        result.scopesRequested,
+        result.scopesGranted,
+        manifest,
+        result.authKey,
+      );
       for (const audit of audits) {
         await recordAuditAs(
           c,
@@ -1360,6 +1386,7 @@ export function createIntegrationsRouter() {
         packageId: result.packageId,
         authKey: result.authKey,
         scopesDenied,
+        scopesUnrequested: unrequested,
       });
     } catch (err) {
       logger.error("Integration OAuth callback persistence failed", {
@@ -1382,7 +1409,9 @@ export function createIntegrationsRouter() {
         }),
       );
     }
-    return c.html(popupHtmlClose(language, { state, packageId: result.packageId }, scopesDenied));
+    return c.html(
+      popupHtmlClose(language, { state, packageId: result.packageId }, scopesDenied, unrequested),
+    );
   };
   router.get("/callback", (c) => oauthCallback(c, null));
   router.get("/callback/:tag", (c) => oauthCallback(c, c.req.param("tag")));
@@ -2093,7 +2122,7 @@ export function createIntegrationsRouter() {
   // The per-integration agent-resolution verdict is now served in bulk by
   // GET /api/agents/:scope/:name/connection-readiness (one call per agent).
 
-  // ─── Admin: block_user_connections + pins + connection metadata ──
+  // ─── Admin: connection switches + pins + connection metadata ──
 
   router.patch(
     "/:packageId{@[^/]+/[^/]+}/settings",
@@ -2103,13 +2132,19 @@ export function createIntegrationsRouter() {
       const scope = getSpaceScope(c);
       await assertIsIntegration(scope, packageId);
       const body = await readJsonBody(c, updateSettingsSchema);
-      const result = await setBlockUserConnections(scope, packageId, body.block_user_connections);
-      await recordAuditFromContext(c, {
-        action: "integration.block_user_connections.updated",
-        resourceType: "integration",
-        resourceId: packageId,
-        after: { blocked: result.blocked },
+      const written = await setConnectionSwitches(scope, packageId, {
+        blockUserConnections: body.block_user_connections,
+        refuseBroaderConnections: body.refuse_broader_connections,
       });
+      await recordAuditsFromContext(
+        c,
+        (Object.keys(written) as ConnectionSwitch[]).map((name) => ({
+          action: CONNECTION_SWITCH_AUDITS[name].action,
+          resourceType: "integration",
+          resourceId: packageId,
+          after: CONNECTION_SWITCH_AUDITS[name].after(written[name]!),
+        })),
+      );
       return c.json(await integrationDetail(c, scope, packageId, "configure"));
     },
   );

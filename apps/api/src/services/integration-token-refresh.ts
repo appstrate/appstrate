@@ -31,6 +31,7 @@ import type { Actor } from "../lib/actor.ts";
 import { logger } from "../lib/logger.ts";
 import { dedupedRefresh } from "../lib/deduped-refresh.ts";
 import { encryptionKeyUnavailable } from "../lib/stored-credential.ts";
+import { auditDiff, recordAudit, trackAudit } from "./audit.ts";
 import { OAUTH_REFRESH_LEAD_MS, type CredentialFailureCause } from "@appstrate/core/sidecar-types";
 import {
   credentialRevision,
@@ -140,7 +141,7 @@ async function refreshUnderLock(
     },
     doRefresh: () =>
       doRefresh(
-        { connectionId, orgId: connection.orgId, clientRef: connection.clientRef },
+        connection,
         packageIdForLog,
         authKeyForLog,
         freshCiphertext,
@@ -151,11 +152,7 @@ async function refreshUnderLock(
 }
 
 async function doRefresh(
-  {
-    connectionId,
-    orgId,
-    clientRef,
-  }: { connectionId: string; orgId: string; clientRef: string | null },
+  { id: connectionId, orgId, spaceId, clientRef }: RefreshTarget,
   packageId: string,
   authKey: string,
   credentialsEncrypted: string,
@@ -246,8 +243,34 @@ async function doRefresh(
       : new RefreshVerdictError("retry", "connection_changed");
   }
 
+  if (responseScopes !== null) {
+    auditScopeChange({ connectionId, orgId, spaceId }, heldScopes, responseScopes);
+  }
   await recordClientRefreshError(orgId, clientRef, null);
   return { fields: newCreds, expiresAt, credentialRevision: written.credentialRevision };
+}
+
+/** A grant the provider changed on its own reaches every agent the connection serves. Not awaited: hot path. */
+function auditScopeChange(
+  connection: { connectionId: string; orgId: string; spaceId: string | null },
+  held: readonly string[],
+  granted: readonly string[],
+): void {
+  const changed = auditDiff({
+    scopesGranted: [[...new Set(held)].sort(), [...new Set(granted)].sort()],
+  });
+  if (!changed) return;
+  void trackAudit(
+    recordAudit({
+      orgId: connection.orgId,
+      spaceId: connection.spaceId,
+      actorType: "system",
+      action: "integration.connection.scopes_changed",
+      resourceType: "integration_connection",
+      resourceId: connection.connectionId,
+      ...changed,
+    }),
+  );
 }
 
 async function exchangeFailureVerdict(

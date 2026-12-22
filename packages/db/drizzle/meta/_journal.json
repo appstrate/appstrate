@@ -992,8 +992,15 @@
     {
       "idx": 141,
       "version": "7",
-      "when": 1797892339209,
-      "tag": "0141_connection_calls_tool",
+      "when": 1797893204013,
+      "tag": "0141_refuse_broader_connections",
+      "breakpoints": true
+    },
+    {
+      "idx": 142,
+      "version": "7",
+      "when": 1797927285994,
+      "tag": "0142_connection_calls_tool",
       "breakpoints": true
     }
   ]

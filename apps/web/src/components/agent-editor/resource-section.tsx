@@ -29,6 +29,13 @@ import { ErrorState, EmptyState, EmptyStateAction, NoMatchState } from "../page-
 import type { ResourceEntry } from "./types";
 import { caretRange, isPlatformEntry } from "./utils";
 import { IntegrationToolPicker } from "./integration-tool-picker";
+import { useIntegrationDetail } from "../../hooks/use-integrations";
+import {
+  API_ACCESS_LABEL_KEYS,
+  apiAccessLevel,
+  apiAccessProblem,
+  withoutUnusedApiAccess,
+} from "../../lib/api-access";
 import { DropdownMenuLinkItem } from "@appstrate/ui/components/dropdown-menu";
 import { TableRowActions } from "../table-row-actions";
 import { FormModal } from "../form-modal";
@@ -305,6 +312,12 @@ export function ResourceSection({
                     {isIntegration && (
                       <TableCell className="text-muted-foreground max-w-[20rem] truncate text-sm">
                         {isMissing ? "—" : toolsSummary(entry)}
+                        {!isMissing && entry.api_access && (
+                          // Its own line: a long tool list is cut off.
+                          <span className="block truncate text-xs">
+                            {t(API_ACCESS_LABEL_KEYS[apiAccessLevel(entry.api_access)])}
+                          </span>
+                        )}
                       </TableCell>
                     )}
                     <TableCell className="text-right">
@@ -404,15 +417,19 @@ function ToolsModal({
 }) {
   const { t } = useTranslation(["agents", "common"]);
   const [draft, setDraft] = useState(entry);
+  const manifest = useIntegrationDetail(entry.id, spaceId).data?.manifest;
+  // A limit on an unselected `api_call` stays in the draft, to come back with it, and is not applied.
+  const applied = manifest ? withoutUnusedApiAccess(draft, manifest) : draft;
   return (
     <FormModal
       title={t("editor.toolsTitle", { name })}
       onClose={onClose}
       onSubmit={(event) => {
         event.preventDefault();
-        onApply(draft);
+        onApply(applied);
       }}
       submitLabel={t("editor.apply")}
+      submitDisabled={apiAccessProblem(applied.api_access) !== null}
       className="sm:max-w-2xl"
     >
       <div className="max-h-[60dvh] overflow-y-auto">

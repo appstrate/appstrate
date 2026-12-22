@@ -61,6 +61,11 @@ const PROXY_PROBLEMS = {
     title: "Credential Exfiltration Refused",
     proxyError: "http_request_denied",
   },
+  api_access_refused: {
+    status: 403,
+    title: "API Access Refused",
+    proxyError: "http_request_denied",
+  },
   call_permission_required: {
     status: 403,
     title: "Call Permission Required",

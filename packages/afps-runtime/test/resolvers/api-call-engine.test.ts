@@ -961,3 +961,47 @@ describe("fetchApiCall — a refused target", () => {
     });
   }
 });
+
+describe("fetchApiCall — a redirect the caller does not follow", () => {
+  const post = (opts: Partial<FetchApiCallOptions>) => {
+    const sent: string[] = [];
+    const fetchFn = (async (_url: string, init?: RequestInit) => {
+      sent.push(init?.method ?? "GET");
+      return sent.length === 1
+        ? new Response(null, { status: 303, headers: { location: "https://api.example.com/b" } })
+        : new Response("ok");
+    }) as unknown as typeof fetch;
+    const done = fetchApiCall({
+      url: "https://api.example.com/a",
+      init: { method: "POST", body: "x" },
+      authorizedUris: ["https://api.example.com/**"],
+      declaredUris: ["https://api.example.com/**"],
+      allowAllUris: false,
+      credentialHeaders: [],
+      internalHost: () => false,
+      integrationId: "i",
+      targetHost: "api.example.com",
+      credentialFields: {},
+      followsRedirect: (_url, method) => method === "POST",
+      fetchFn,
+      resolveHost: publicResolver,
+      ...opts,
+    });
+    return { done, sent };
+  };
+
+  it("returns the 3xx unfollowed, with or without an allowlist", async () => {
+    for (const allowAllUris of [false, true]) {
+      const { done, sent } = post({ allowAllUris });
+      expect((await done).response.status).toBe(303);
+      expect(sent).toEqual(["POST"]);
+    }
+  });
+
+  it("refuses it when the call substitutes a credential, whose value `Location` may carry", async () => {
+    const { done, sent } = post({ credentialFields: { api_key: "s3cret" } });
+    const err = await done.catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiCallRefusedError);
+    expect(sent).toEqual(["POST"]);
+  });
+});

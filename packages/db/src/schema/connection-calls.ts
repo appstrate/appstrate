@@ -59,7 +59,7 @@ import {
  * as its transcript names it (`transcript_entries`, which alone holds the arguments and the
  * response). NULL when not known: a call outside a run (`connection_calls_tool_call_in_run`), a call
  * reported by a sidecar, a remote runner's call through the HTTP proxy, a row recorded before
- * migration 0141.
+ * migration 0142.
  */
 export const connectionCalls = pgTable(
   "connection_calls",

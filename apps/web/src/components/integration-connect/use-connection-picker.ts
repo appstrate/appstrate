@@ -67,6 +67,8 @@ export interface ConnectionPickerOptions {
   /** Version the readiness verdict is read for, so a launch form matches what it runs. Omitted: the server's default. */
   version?: string;
   scheduleId?: string;
+  /** The integration refuses connections granting more than the agent asks (`excess_scopes`). */
+  refusesBroader?: boolean;
 }
 
 /** `openPopup` is injectable for tests (must resolve `true` once active integration queries refetched). */
@@ -82,7 +84,8 @@ export type PickerProblem =
   | { kind: "imposedUnavailable"; count: number }
   | { kind: "tooLarge" }
   | { kind: "dead"; conn: IntegrationCandidate }
-  | { kind: "underScoped"; conn: IntegrationCandidate };
+  | { kind: "underScoped"; conn: IntegrationCandidate }
+  | { kind: "excessScopes"; conn: IntegrationCandidate };
 
 /** What the connections cell reads, before any edit. */
 type PickerSummary =
@@ -109,6 +112,7 @@ export function useConnectionPicker(
     persistence,
     version,
     scheduleId,
+    refusesBroader,
   }: ConnectionPickerOptions,
   deps: ConnectionPickerDeps = {},
 ) {
@@ -182,6 +186,11 @@ export function useConnectionPicker(
   const conns = (ids: string[]) => keepAvailable(ids, candidateIds).map((id) => byId(id)!);
   const missingScopeLabels = (c: IntegrationCandidate) =>
     scopeLabels(manifest, c.auth_key, c.missing_scopes);
+  const extraScopeLabels = (c: IntegrationCandidate) =>
+    scopeLabels(manifest, c.auth_key, c.extra_scopes);
+  // The resolver judges no inert requirement, whatever the setting.
+  const refuses = (c: IntegrationCandidate) =>
+    !!refusesBroader && !entry.inert && c.scope_fit === "broader";
   const connectsWithAgentScopes = (authKey: string) =>
     auths[authKey]?.type === "oauth2" && requiredScopesFor(authKey).length > 0;
   const ownerLabel = (c: IntegrationCandidate): string =>
@@ -226,7 +235,8 @@ export function useConnectionPicker(
 
   /**
    * What is wrong with `addedIds` once bound beside the imposed set: members gone, too many, dead
-   * or under-scoped ones (kept to the candidates: one the user cannot see cannot be fixed here).
+   * or under-scoped ones, and any bound one the integration refuses as broader (kept to the
+   * candidates: one the user cannot see cannot be fixed here).
    */
   const problemsOf = (addedIds: string[]): PickerProblem[] => {
     const gone = unavailableConnectionIds(addedIds, candidateIds);
@@ -246,10 +256,14 @@ export function useConnectionPicker(
       ...bound
         .filter((c) => c.missing_scopes.length > 0)
         .map((conn) => ({ kind: "underScoped" as const, conn })),
+      // Imposed ones too: the amber state alone would not name what is refused.
+      ...[...conns(imposedIds), ...bound]
+        .filter(refuses)
+        .map((conn) => ({ kind: "excessScopes" as const, conn })),
     ];
   };
-  // The cell's lines: an imposed connection only through the imposed-unavailable line, the rest
-  // being the admin's to fix and said by the amber state.
+  // The cell's lines: a dead or under-scoped imposed connection is the admin's to fix, and said
+  // by the amber state.
   const problems = problemsOf(shownAddedIds);
 
   // Turns the cell amber. The server's `run_blocking` judges the cascade but not a set
@@ -258,12 +272,20 @@ export function useConnectionPicker(
   const shownConns = conns(shownIds);
   const gatesRun =
     overrideMode && explicitIds !== null && !closedLock
-      ? shownConns.some((c) => c.missing_scopes.length > 0 || c.needs_reconnection) ||
+      ? shownConns.some((c) => c.missing_scopes.length > 0 || c.needs_reconnection || refuses(c)) ||
         unavailableIds.length > 0 ||
         imposedUnavailableIds.length > 0 ||
         shownIds.length > MAX_CONNECTIONS_PER_INTEGRATION ||
         (pickedNone && required && imposedIds.length === 0)
       : runBlocking;
+
+  // Said, never a problem: the catalog scopes what binds grants beyond the agent's selection.
+  const boundConns = closedLock ? conns(lockedConnectionIds) : shownConns;
+  const grantedBeyond = [
+    ...new Set(
+      boundConns.filter((c) => c.scope_fit === "broader" && !refuses(c)).flatMap(extraScopeLabels),
+    ),
+  ];
 
   // What the cascade gives while nothing is chosen (the verdict ignores an override).
   const inheritedConns = conns(resolvedConnectionIds);
@@ -419,6 +441,9 @@ export function useConnectionPicker(
     ownerLabel,
     manifest,
     missingScopeLabels,
+    extraScopeLabels,
+    refuses,
+    grantedBeyond,
     connectsWithAgentScopes,
     oauthPending,
     persist,

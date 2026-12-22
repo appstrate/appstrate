@@ -51,6 +51,7 @@ function candidate(): IntegrationAgentResolution["candidates"][number] {
     needs_reconnection: false,
     missing_scopes: [],
     scope_fit: "unjudged",
+    extra_scopes: [],
     is_own: true,
     allowed_actions: [],
   };
@@ -413,5 +414,15 @@ describe("requiredNoneLabel", () => {
     expect(
       requiredNoneLabel(resolution({ ...refused, error_code: "must_choose_connection" })),
     ).toBeNull();
+  });
+});
+
+describe("connectionStatus — a refused broader connection", () => {
+  it("is not ready: the run is refused like under any unhealthy connection", () => {
+    const refused = resolution({ source: "member_pin", error_code: "excess_scopes" });
+    expect(describeResolution(refused).resolved).toBe(false);
+    expect(
+      connectionStatus({ connection_required: true, run_blocking: true, resolution: refused }),
+    ).toBe("required");
   });
 });

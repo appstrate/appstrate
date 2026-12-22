@@ -10,6 +10,7 @@
 import { z } from "zod";
 import type { ResolvedConnection, ResolvedConnectionMap } from "@appstrate/core/integration";
 import { asRecord } from "@appstrate/core/safe-json";
+import { readApiAccess, type ApiAccess } from "@appstrate/core/api-access";
 import { ApiError, conflict, invalidRequest, notFound } from "../lib/errors.ts";
 import { logger } from "../lib/logger.ts";
 import { requireRunBoundMember } from "../lib/run-bound-connection.ts";
@@ -57,6 +58,24 @@ export async function assertRunDeclaresIntegration(
   if (!(await isIntegrationActive(integrationId, run.spaceId))) {
     throw notFound(`Integration '${integrationId}' is not active in this space`);
   }
+}
+
+/**
+ * The limit the definition the run EXECUTES sets on `integrationId`'s `api_call`; a definition
+ * that is gone throws, never reads as no limit.
+ */
+export async function readRunApiAccess(
+  integrationId: string,
+  run: Pick<RunIntegrationAccessRun, "orgId" | "versionRef"> & { packageId: string | null },
+  runId: string,
+): Promise<ApiAccess | undefined> {
+  const effective = await getRunEffectiveAgent({
+    ...run,
+    // A deleted agent leaves no package id: the lookup misses and reports it deleted.
+    packageId: run.packageId ?? "@deleted/unknown",
+  });
+  if (effective.status !== "ok") throw runDefinitionGone(effective, runId);
+  return readApiAccess(asRecord(effective.manifest.integrations_configuration)[integrationId]);
 }
 
 /**

@@ -11,6 +11,7 @@
 
 import { describe, expect, it, spyOn } from "bun:test";
 import type { ReactElement, ReactNode } from "react";
+import type { ApiAccess } from "@appstrate/core/api-access";
 import { QueryClient } from "@tanstack/react-query";
 import type { ListedIntegrationPin } from "../../hooks/use-integrations";
 import type { components } from "../../api/schema";
@@ -19,7 +20,8 @@ import { installFakeStorage } from "../../test/fake-storage.ts";
 
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
-const { AgentIntegrationsBlock } = await import("../package-detail/agent-integrations-block.tsx");
+const { AgentIntegrationsBlock, ApiAccessDetails } =
+  await import("../package-detail/agent-integrations-block.tsx");
 const { bindsConnection } = await import("../package-detail/binds-connection.ts");
 const { pinRowActions } = await import("../package-detail/pin-row-actions.ts");
 const { PinFormFields, PinFormModal } = await import("../integration-detail/pin-editor.tsx");
@@ -34,7 +36,7 @@ const { $api, client } = await import("../../api/client.ts");
 const { useDeleteAdminPin, useUpsertAdminPin } = await import("../../hooks/use-integrations.ts");
 const { AMBER_TEXT } = await import("../integration-connect/connection-picker-states.tsx");
 const { ACROSS_SPACES, packageKeys } = await import("../../lib/query-keys.ts");
-const { render } = await import("../../test/render.tsx");
+const { render, renderInOrganization } = await import("../../test/render.tsx");
 const { renderInSpace } = await import("../../test/space-context.ts");
 const { findElement } = await import("../../test/testid-walker.tsx");
 const i18nModule = await import("../../i18n.ts");
@@ -71,6 +73,7 @@ function candidate(isOwn: boolean): Candidate {
     needs_reconnection: false,
     missing_scopes: [],
     scope_fit: "unjudged",
+    extra_scopes: [],
     is_own: isOwn,
     allowed_actions: [],
   };
@@ -112,9 +115,25 @@ function renderCard(
     connectionRequired?: boolean;
     /** The manifest declares no auths (AFPS §7.2). */
     noAuths?: boolean;
+    apiAccess?: ApiAccess;
+    /** Seeds the picker's own detail read, so the cell draws past its skeleton. */
+    pickerDetail?: boolean;
   } = {},
 ): string {
   const qc = new QueryClient();
+  if (entry.pickerDetail) {
+    qc.setQueryData(
+      $api.queryOptions("get", "/api/integrations/{packageId}", {
+        params: { path: { packageId: GMAIL }, header },
+      }).queryKey,
+      {
+        manifest: { display_name: "Gmail", auths: { oauth: { type: "oauth2" } } },
+        auths: [],
+        refuse_broader_connections: false,
+        organization: { refuse_broader_connections: false },
+      },
+    );
+  }
   qc.setQueryData(
     ["get", "/api/integrations", "by-id", header["X-Org-Id"], header["X-Space-Id"], [GMAIL]],
     [
@@ -126,6 +145,8 @@ function renderCard(
         },
         auths: [],
         active: entry.active ?? true,
+        refuse_broader_connections: false,
+        organization: { refuse_broader_connections: false },
       },
     ],
   );
@@ -150,7 +171,8 @@ function renderCard(
           ],
     },
   );
-  return render(
+  // The drawn picker links to the integration's page: its address must name an organization.
+  return (entry.pickerDetail ? renderInOrganization : render)(
     <AgentIntegrationsBlock
       entries={[
         {
@@ -159,6 +181,7 @@ function renderCard(
           tools: undefined,
           scopes: undefined,
           required: entry.required ?? false,
+          api_access: entry.apiAccess,
         },
       ]}
       agentPackageId={AGENT}
@@ -515,6 +538,8 @@ function renderAs(
         manifest: { display_name: "Gmail", auths: { oauth: { type: "oauth2" } } },
         auths: [],
         active: opts.active ?? true,
+        refuse_broader_connections: false,
+        organization: { refuse_broader_connections: false },
         ...opts.detail,
       },
     ],
@@ -1144,5 +1169,47 @@ describe("an admin pin's writes", () => {
         del.mockRestore();
       }
     }
+  });
+});
+
+describe("AgentIntegrationsBlock — API access", () => {
+  const badge = (apiAccess: ApiAccess | undefined) => {
+    const html = renderCard(unbound(), { apiAccess });
+    return new RegExp(`data-testid="integration-api-access-${GMAIL}"[^>]*>([^<]*)<`).exec(
+      html,
+    )?.[1];
+  };
+
+  it("names the limit, and says nothing without one", () => {
+    expect(badge(undefined)).toBeUndefined();
+    expect(badge({ methods: ["GET"] })).toBe(label("apiAccessReadOnly"));
+    expect(badge({ methods: ["GET", "POST"] })).toBe(label("apiAccessLimited"));
+    expect(badge({ methods: ["GET"], uris: ["https://a.test/**"] })).toBe(
+      label("apiAccessLimited"),
+    );
+    expect(badge({ methods: [], uris: [] })).toBe(label("apiAccessUnreadable"));
+  });
+
+  it("lists the methods and URLs behind the badge", () => {
+    const html = render(<ApiAccessDetails access={{ uris: ["https://a.test/**"] }} />);
+    expect(html).toContain(label("apiAccessMethods", { methods: label("apiAccessAllMethods") }));
+    expect(html).toContain("https://a.test/**");
+  });
+});
+
+describe("AgentIntegrationsBlock — a connection broader than the agent asks", () => {
+  it("says it once the connection is bound, without blocking the card", () => {
+    const html = renderCard(
+      unbound({
+        source: "fallback_auto",
+        warning: null,
+        resolved_connection_ids: [candidate(true).id],
+        candidates: [{ ...candidate(true), scope_fit: "broader", extra_scopes: ["send"] }],
+      }),
+      { pickerDetail: true },
+    );
+    expect(html).toContain(`member-pick-broader-${GMAIL}`);
+    expect(html).toContain(label("integrationMemberPicker.broaderThanAgent"));
+    expect(html).toContain(label("connectionsTable.ready"));
   });
 });

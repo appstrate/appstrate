@@ -8,6 +8,7 @@ import {
   CONNECT_POPUP_FEATURES,
   connectPopupName,
   listenConnectCompletion,
+  type IntegrationConnectCompletion,
 } from "@appstrate/core/connect-handshake";
 import { isTransientError } from "../../api/errors";
 import { toastError } from "../../lib/mutation-error";
@@ -54,7 +55,7 @@ export function useHostedConnectPopup() {
         if (!popup) {
           throw new Error("popup_blocked");
         }
-        let scopesDenied: string[];
+        let outcome: IntegrationConnectCompletion;
         try {
           const session = await initiateConnect.mutateAsync({
             params: {
@@ -64,7 +65,7 @@ export function useHostedConnectPopup() {
             body: connectSessionBody(input),
           });
           popup.location.href = session.connect_url;
-          scopesDenied = await new Promise<string[]>((resolve, reject) => {
+          outcome = await new Promise<IntegrationConnectCompletion>((resolve, reject) => {
             const cleanup = () => {
               clearInterval(poll);
               clearTimeout(timer);
@@ -77,7 +78,7 @@ export function useHostedConnectPopup() {
               (completion) => {
                 if (completion.ok !== true) return;
                 cleanup();
-                resolve(completion.scopesDenied ?? []);
+                resolve(completion);
               },
               window,
             );
@@ -94,7 +95,7 @@ export function useHostedConnectPopup() {
             const poll = setInterval(() => {
               if (popup.closed) {
                 cleanup();
-                resolve([]);
+                resolve({});
               }
             }, POPUP_POLL_INTERVAL_MS);
           });
@@ -107,8 +108,14 @@ export function useHostedConnectPopup() {
           throw err;
         }
         await invalidateIntegrationQueries(qc);
+        const { scopesDenied = [], scopesUnrequested = [] } = outcome;
         if (scopesDenied.length > 0) {
           toast.warning(t("integration.popup.scopesDenied", { scopes: scopesDenied.join(", ") }));
+        }
+        if (scopesUnrequested.length > 0) {
+          toast.warning(
+            t("integration.popup.scopesUnrequested", { scopes: scopesUnrequested.join(", ") }),
+          );
         }
         return true;
       } catch (err) {

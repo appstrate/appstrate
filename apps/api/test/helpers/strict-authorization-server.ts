@@ -90,6 +90,8 @@ export interface StrictAuthorizationServerOptions {
   expiresIn?: number;
   /** Scopes the user unticks at consent: requested, never granted. */
   declinedScopes?: string[];
+  /** Scopes the server grants that nothing asked for. */
+  addedScopes?: string[];
 }
 
 export interface StrictAuthorizationServer {
@@ -311,10 +313,14 @@ export function createStrictAuthorizationServer(
     codes.set(code, {
       redirectUri: params.redirect_uri,
       ...(params.code_challenge ? { codeChallenge: params.code_challenge } : {}),
-      scope: (params.scope ?? "")
-        .split(" ")
-        .filter((scope) => !options.declinedScopes?.includes(scope))
-        .join(" "),
+      scope: [
+        ...new Set([
+          ...(params.scope ?? "")
+            .split(" ")
+            .filter((scope) => !options.declinedScopes?.includes(scope)),
+          ...(options.addedScopes ?? []),
+        ]),
+      ].join(" "),
       offline,
       used: false,
     });

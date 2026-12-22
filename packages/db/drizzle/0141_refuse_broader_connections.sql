@@ -1,0 +1,2 @@
+ALTER TABLE "org_package_settings" ADD COLUMN "refuse_broader_connections" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+ALTER TABLE "space_packages" ADD COLUMN "refuse_broader_connections" boolean DEFAULT false NOT NULL;

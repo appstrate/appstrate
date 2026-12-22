@@ -34,7 +34,7 @@ import {
 } from "../../helpers/seed.ts";
 import { seedShares } from "../../helpers/connection-shares.ts";
 import { activatePackage, deactivatePackage } from "../../../src/services/space-packages.ts";
-import { setBlockUserConnections } from "../../../src/services/integration-pins-service.ts";
+import { setConnectionSwitches } from "../../../src/services/integration-pins-service.ts";
 import { RUN_CONNECT_OFFERS_HEADER } from "@appstrate/core/run-and-wait-client";
 import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
 import { useFakeSandboxBackend, type FakeSandbox } from "../../helpers/fake-sandbox.ts";
@@ -325,10 +325,10 @@ describe("launch override — the bound set names the launch it came from", () =
           ],
         });
         await waitForRunPipelineSettled();
-        await setBlockUserConnections(
+        await setConnectionSwitches(
           { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
           INTEGRATION,
-          true,
+          { blockUserConnections: true },
         );
         const before = (await db.select().from(runs)).length;
 
@@ -354,10 +354,10 @@ describe("launch override — the bound set names the launch it came from", () =
           ],
         });
         await waitForRunPipelineSettled();
-        await setBlockUserConnections(
+        await setConnectionSwitches(
           { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
           INTEGRATION,
-          true,
+          { blockUserConnections: true },
         );
 
         const { code, text } = await refusal(await manualRun());
@@ -817,11 +817,9 @@ describe("launch override — the bound set names the launch it came from", () =
         [BROWSE]: [{ connectionId: orgRow }],
       });
       await waitForRunPipelineSettled();
-      await setBlockUserConnections(
-        { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
-        BROWSE,
-        true,
-      );
+      await setConnectionSwitches({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, BROWSE, {
+        blockUserConnections: true,
+      });
       await expectServedWithoutConnection(await launchBrowse());
     });
 

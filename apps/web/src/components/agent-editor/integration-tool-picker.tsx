@@ -24,6 +24,7 @@ import {
   getApiCallConfigs,
   readDefaultTools,
   scopesContributedByTools,
+  selectedApiCallConfigs,
 } from "@appstrate/core/integration";
 import {
   isApiCallToolSelectionEnabled,
@@ -40,6 +41,7 @@ import {
   CollapsibleTrigger,
 } from "@appstrate/ui/components/collapsible";
 import { Button } from "@appstrate/ui/components/button";
+import { ApiAccessField } from "./api-access-field";
 import { PackageToolCatalog } from "../package-detail/package-tool-catalog";
 import { unavailableReason } from "../../lib/tool-unavailable-reason";
 import { useIntegrationDetail } from "../../hooks/use-integrations";
@@ -152,6 +154,8 @@ function IntegrationToolPanel({ packageId, spaceId, entry, onChange }: Integrati
 
   // `tools: "*"` (explicit or inherited) bypasses the per-tool picker.
   const wildcardSelected = effectiveTools === "*";
+  // The wildcard grants `api_call` without showing its row, so this is not read off the checkboxes.
+  const grantsApiCall = selectedApiCallConfigs(detail.manifest, effectiveTools).length > 0;
 
   // `auth_key` (§4.4) pins one of >1 auth methods; `undefined` keeps the resolver's default cascade.
   const authEntries = Object.entries(detail.manifest.auths ?? {});
@@ -238,6 +242,12 @@ function IntegrationToolPanel({ packageId, spaceId, entry, onChange }: Integrati
   const wildcardEnabled = detail.allow_undeclared_tools === true;
   const onWildcardChange = (next: boolean) => {
     onChange({ ...entry, tools: next ? "*" : [] });
+  };
+
+  const setApiAccess = (api_access: ResourceEntry["api_access"]) => {
+    const next = { ...entry, api_access };
+    if (!api_access) delete next.api_access;
+    onChange(next);
   };
 
   const toggleScope = (value: string) => {
@@ -391,6 +401,7 @@ function IntegrationToolPanel({ packageId, spaceId, entry, onChange }: Integrati
             </label>
           );
         })}
+      {grantsApiCall && <ApiAccessField value={entry.api_access} onChange={setApiAccess} />}
       {!wildcardSelected && hasToolCatalog && (
         <div>
           <div className="mb-2 flex items-center justify-between gap-2">
