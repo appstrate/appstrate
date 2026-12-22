@@ -3,7 +3,7 @@ title: How Integrations Work
 description: What an integration is, how an agent reaches a third-party service through it, how users connect accounts, and how credentials stay out of the agent's reach.
 ---
 
-An **integration** is an [AFPS](/resources/afps-specification) package of type `integration`, addressed as `@scope/name` (for example `@appstrate/gmail`). It declares how to authenticate against a third-party service, which URLs a credential may be sent to, and how the agent reaches the service. Appstrate ships [77 of them](/integrations/catalog); you can [write your own](/integrations/custom-integrations).
+An **integration** is an [AFPS](/resources/afps-specification) package of type `integration`, addressed as `@scope/name` (for example `@appstrate/gmail`). It declares how to authenticate against a third-party service, which URLs a credential may be sent to, and how the agent reaches the service. Appstrate ships [78 of them](/integrations/catalog); you can [write your own](/integrations/custom-integrations).
 
 Integrations plug third-party services into Appstrate. Models are configured separately, through [model providers](/integrations/llm-models). In the other direction, a [personal agent](/integrations/personal-agents) or a [coding agent](/using-appstrate/skill) can drive Appstrate over the REST API or MCP.
 
@@ -25,9 +25,9 @@ Every integration declares a `source.kind`.
 
 | `source.kind` | What the agent gets                                                                                                                                                             | Typical use                                                                                                                                                     |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `none`        | An `api_call` tool: the agent supplies method, URL, headers and body, and the platform injects the credential. No MCP server involved.                                          | Plain REST APIs. 62 of the 77 shipped integrations.                                                                                                             |
+| `none`        | An `api_call` tool: the agent supplies method, URL, headers and body, and the platform injects the credential. No MCP server involved.                                          | Plain REST APIs. 62 of the 78 shipped integrations.                                                                                                             |
 | `remote`      | The tools of a hosted MCP server (Streamable HTTP). The platform opens the MCP connection and injects the access token on every request.                                        | Vendors that publish an MCP server: Gmail, GitHub, Notion, ClickUp, Canva, MCP Emails, GitLab, Twenty, Coolify, Expo, Browser Use, Browserless, Playwright MCP. |
-| `local`       | The tools of an MCP server (Node, Python, binary or `uv` runtime) shipped inside the integration archive and started in its own sandboxed runner container, one per connection. | Work that is not a single HTTP API: a git working tree, SSH.                                                                                                    |
+| `local`       | The tools of an MCP server (Node, Python, binary or `uv` runtime) shipped inside the integration archive and started in its own sandboxed runner container, one per connection. | Work that is not a single HTTP API: a git working tree, SSH, a SQL database.                                                                                    |
 
 A remote integration is not tied to one revision of MCP: Appstrate speaks both the 2025 revision (`initialize`) and the 2026-07-28 one (`server/discover`), and finds out which the server speaks. A server that asks for no credential at all is declared without `auths` (AFPS section 7.2): it binds no connection and a run starts it as is.
 
@@ -299,7 +299,7 @@ Under **All spaces**, the tab adds up every space where you hold `integrations:c
 
 <Cards>
   <Card title="Built-in Integrations" href="/integrations/catalog">
-    The 77 shipped integrations and their auth methods.
+    The 78 shipped integrations and their auth methods.
   </Card>
   <Card title="Custom Integrations" href="/integrations/custom-integrations">
     Write an integration for a service that is not shipped.

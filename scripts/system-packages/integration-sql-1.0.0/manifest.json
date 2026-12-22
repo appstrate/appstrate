@@ -1,0 +1,327 @@
+{
+  "name": "@appstrate/sql",
+  "version": "1.0.0",
+  "type": "integration",
+  "schema_version": "0.3",
+  "display_name": "SQL",
+  "icon": "mdi:database-search",
+  "description": "Let an agent read a MySQL, MariaDB or PostgreSQL database: the database of an application, a website or an in-house tool. One connection is one database account, and that account is the boundary: an account that can only read is the one guarantee that nothing gets written. This version only reads. A database that is not open to the Internet is reached through an SSH tunnel, with a key Appstrate generates and that can only open that tunnel. Every direct connection is encrypted and the server's certificate verified. Sharing a connection shares its account's rights.",
+  "license": "Apache-2.0",
+  "keywords": ["sql", "mysql", "mariadb", "postgresql", "database", "query"],
+  "source": {
+    "kind": "local",
+    "server": {
+      "type": "node",
+      "entry_point": "server/index.ts",
+      "mcp_config": {
+        "command": "bun",
+        "args": ["server/index.ts"]
+      },
+      "tools": [
+        {
+          "name": "sql_query",
+          "description": "Run ONE read statement on the connection's database. Returns JSON: `engine` and `version` (write in that dialect), `columns`, `rows` (arrays in column order), `row_count`, `truncated`. Runs SELECT, WITH, TABLE, VALUES, EXPLAIN without ANALYZE and, on MySQL and MariaDB, DESCRIBE and SHOW (tables, columns, indexes, CREATE TABLE). To discover a schema, read information_schema.tables and information_schema.columns. Limits: 500 rows, 256 KiB per reply, 30 s. When `truncated` is true you saw only part of the result: filter, aggregate or page instead of concluding from it. On MySQL and MariaDB, give every ORDER BY a LIMIT of 500 or less, or its order may be lost. Give columns that share a name distinct aliases. Dates come back as ISO 8601 in UTC, big integers as strings, binary values as base64. Refused: writes, several statements in one call, locks, files, other sessions, the server's own accounts and administration; a backslash on MySQL and MariaDB (use ESCAPE with another character in a LIKE). A refusal says why and what to write instead: correct the statement, do not work around it. Every call is a new session: no variable, temporary table or setting survives it. One call runs at a time, and a caller that requests progress is notified every 15 s."
+        }
+      ]
+    }
+  },
+  "auths": {
+    "direct": {
+      "type": "custom",
+      "authorized_uris": ["tcp://{$credential.host}:{$credential.port}"],
+      "identity_claims": {
+        "account_id": "$.host"
+      },
+      "credentials": {
+        "schema": {
+          "type": "object",
+          "required": ["engine", "host", "port", "database", "username", "password"],
+          "properties": {
+            "engine": {
+              "type": "string",
+              "title": "Moteur",
+              "description": "MySQL 8.0 ou 8.4, MariaDB 11.4 et suivantes, PostgreSQL 14 et suivantes.",
+              "enum": ["mysql", "mariadb", "postgresql"],
+              "default": "mysql"
+            },
+            "host": {
+              "type": "string",
+              "title": "Hôte de la base",
+              "description": "Le nom DNS (ou l'adresse IPv4 publique) du serveur de base. La connexion est toujours chiffrée et le certificat du serveur vérifié contre ce nom. Base non ouverte à Internet, ou serveur sans TLS : choisissez la connexion par tunnel SSH.",
+              "pattern": "^[A-Za-z0-9]([A-Za-z0-9.-]{0,253}[A-Za-z0-9])?$"
+            },
+            "port": {
+              "type": "string",
+              "title": "Port",
+              "description": "3306 pour MySQL et MariaDB, 5432 pour PostgreSQL.",
+              "default": "3306",
+              "pattern": "^([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$"
+            },
+            "database": {
+              "type": "string",
+              "title": "Base",
+              "description": "La base que l'agent interroge.",
+              "maxLength": 64
+            },
+            "schema": {
+              "type": "string",
+              "title": "Schéma (PostgreSQL, facultatif)",
+              "description": "PostgreSQL seulement : le schéma des tables de l'application. public si laissé vide.",
+              "pattern": "^([A-Za-z_][A-Za-z0-9_]{0,62})?$"
+            },
+            "username": {
+              "type": "string",
+              "title": "Compte de base",
+              "description": "Recommandé : un compte en lecture seule, créé pour Appstrate. C'est la seule garantie que rien n'est écrit. Les comptes d'administration (root, superutilisateur, droits sur les fichiers du serveur) sont refusés. Partager la connexion partage les droits de ce compte.",
+              "maxLength": 128
+            },
+            "password": {
+              "type": "string",
+              "writeOnly": true,
+              "title": "Mot de passe",
+              "description": "Livré au seul runner de cette intégration : l'agent ne le voit jamais."
+            },
+            "ca_certificate": {
+              "type": "string",
+              "title": "Autorité de certification (facultatif)",
+              "description": "Le certificat PEM de l'autorité qui a signé celui du serveur, si ce n'est pas une autorité publique. La vérification n'est jamais désactivée.",
+              "pattern": "^-----BEGIN CERTIFICATE-----"
+            }
+          }
+        }
+      },
+      "delivery": {
+        "files": {
+          "/run/secrets/sql_password": {
+            "value": "{$credential.password}",
+            "mode": "0600"
+          },
+          "/run/secrets/sql_ca.pem": {
+            "value": "{$credential.ca_certificate}",
+            "mode": "0600"
+          }
+        },
+        "env": {
+          "SQL_ENGINE": {
+            "value": "{$credential.engine}"
+          },
+          "SQL_HOST": {
+            "value": "{$credential.host}"
+          },
+          "SQL_PORT": {
+            "value": "{$credential.port}"
+          },
+          "SQL_DATABASE": {
+            "value": "{$credential.database}"
+          },
+          "SQL_USER": {
+            "value": "{$credential.username}"
+          },
+          "SQL_SCHEMA": {
+            "value": "{$credential.schema}"
+          },
+          "SQL_PASSWORD_PATH": {
+            "value": "/run/secrets/sql_password"
+          },
+          "SQL_CA_PATH": {
+            "value": "/run/secrets/sql_ca.pem"
+          }
+        }
+      },
+      "_meta": {
+        "dev.appstrate/auth": {
+          "required": true
+        }
+      }
+    },
+    "tunnel": {
+      "type": "custom",
+      "authorized_uris": ["ssh://{$credential.ssh_host}:{$credential.ssh_port}"],
+      "identity_claims": {
+        "account_id": "$.ssh_host"
+      },
+      "credentials": {
+        "schema": {
+          "type": "object",
+          "required": [
+            "engine",
+            "ssh_host",
+            "ssh_port",
+            "ssh_user",
+            "ssh_host_key",
+            "private_key",
+            "host",
+            "port",
+            "database",
+            "username",
+            "password"
+          ],
+          "properties": {
+            "engine": {
+              "type": "string",
+              "title": "Moteur",
+              "description": "MySQL 8.0 ou 8.4, MariaDB 11.4 et suivantes, PostgreSQL 14 et suivantes.",
+              "enum": ["mysql", "mariadb", "postgresql"],
+              "default": "mysql"
+            },
+            "ssh_host": {
+              "type": "string",
+              "title": "Hôte du serveur SSH",
+              "description": "Le nom DNS (ou l'adresse IPv4 publique) d'un de vos serveurs qui atteint la base. C'est le seul que joint Appstrate : la base n'a rien à ouvrir.",
+              "pattern": "^[A-Za-z0-9]([A-Za-z0-9.-]{0,253}[A-Za-z0-9])?$"
+            },
+            "ssh_port": {
+              "type": "string",
+              "title": "Port SSH",
+              "default": "22",
+              "pattern": "^([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$"
+            },
+            "ssh_user": {
+              "type": "string",
+              "title": "Compte sur le serveur SSH",
+              "description": "Un compte dédié, sans shell. Pour le créer : useradd -m -s /usr/sbin/nologin appstrate-db. Appstrate génère la clé et vous donne ensuite un bloc à coller sur le serveur : la clé ne sait qu'ouvrir le tunnel vers la base.",
+              "pattern": "^[a-z_][a-z0-9_-]{0,31}$",
+              "default": "appstrate-db"
+            },
+            "ssh_host_key": {
+              "type": "string",
+              "title": "Clé publique du serveur SSH",
+              "description": "L'identité du serveur, à relever sur le serveur lui-même : awk '{print $1\" \"$2}' /etc/ssh/ssh_host_ed25519_key.pub. Si elle change, la connexion est refusée.",
+              "pattern": "^(ssh-ed25519|ssh-rsa) [A-Za-z0-9+/]+=*$"
+            },
+            "private_key": {
+              "type": "string",
+              "writeOnly": true,
+              "title": "Clé privée Appstrate",
+              "description": "Générée par la plateforme, jamais saisie ni affichée.",
+              "pattern": "^-----BEGIN OPENSSH PRIVATE KEY-----"
+            },
+            "host": {
+              "type": "string",
+              "title": "Hôte de la base, vu depuis le serveur SSH",
+              "description": "L'adresse de la base telle que le serveur SSH la joint, souvent 127.0.0.1 ou un nom de son réseau privé. La changer demande d'installer une nouvelle clé.",
+              "pattern": "^[A-Za-z0-9]([A-Za-z0-9.-]{0,253}[A-Za-z0-9])?$"
+            },
+            "port": {
+              "type": "string",
+              "title": "Port de la base",
+              "description": "3306 pour MySQL et MariaDB, 5432 pour PostgreSQL.",
+              "default": "3306",
+              "pattern": "^([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$"
+            },
+            "database": {
+              "type": "string",
+              "title": "Base",
+              "description": "La base que l'agent interroge.",
+              "maxLength": 64
+            },
+            "schema": {
+              "type": "string",
+              "title": "Schéma (PostgreSQL, facultatif)",
+              "description": "PostgreSQL seulement : le schéma des tables de l'application. public si laissé vide.",
+              "pattern": "^([A-Za-z_][A-Za-z0-9_]{0,62})?$"
+            },
+            "username": {
+              "type": "string",
+              "title": "Compte de base",
+              "description": "Recommandé : un compte en lecture seule, créé pour Appstrate. C'est la seule garantie que rien n'est écrit. Les comptes d'administration (root, superutilisateur, droits sur les fichiers du serveur) sont refusés. Partager la connexion partage les droits de ce compte.",
+              "maxLength": 128
+            },
+            "password": {
+              "type": "string",
+              "writeOnly": true,
+              "title": "Mot de passe",
+              "description": "Livré au seul runner de cette intégration : l'agent ne le voit jamais."
+            },
+            "tls_server_name": {
+              "type": "string",
+              "title": "Nom sur le certificat de la base (facultatif)",
+              "description": "À remplir si la base exige TLS (Amazon RDS par exemple) : le nom que porte son certificat, toujours vérifié. Vide : le trajet jusqu'au serveur SSH est chiffré par le tunnel, celui du serveur SSH à la base ne l'est pas.",
+              "pattern": "^([A-Za-z0-9]([A-Za-z0-9.-]{0,253}[A-Za-z0-9])?)?$"
+            },
+            "ca_certificate": {
+              "type": "string",
+              "title": "Autorité de certification (facultatif)",
+              "description": "Le certificat PEM de l'autorité qui a signé celui du serveur, si ce n'est pas une autorité publique. Active TLS jusqu'à la base.",
+              "pattern": "^-----BEGIN CERTIFICATE-----"
+            }
+          }
+        }
+      },
+      "delivery": {
+        "files": {
+          "/run/secrets/sql_password": {
+            "value": "{$credential.password}",
+            "mode": "0600"
+          },
+          "/run/secrets/sql_ssh_key": {
+            "value": "{$credential.private_key}",
+            "mode": "0600"
+          },
+          "/run/secrets/sql_ca.pem": {
+            "value": "{$credential.ca_certificate}",
+            "mode": "0600"
+          }
+        },
+        "env": {
+          "SQL_ENGINE": {
+            "value": "{$credential.engine}"
+          },
+          "SQL_HOST": {
+            "value": "{$credential.host}"
+          },
+          "SQL_PORT": {
+            "value": "{$credential.port}"
+          },
+          "SQL_DATABASE": {
+            "value": "{$credential.database}"
+          },
+          "SQL_USER": {
+            "value": "{$credential.username}"
+          },
+          "SQL_SCHEMA": {
+            "value": "{$credential.schema}"
+          },
+          "SQL_PASSWORD_PATH": {
+            "value": "/run/secrets/sql_password"
+          },
+          "SQL_SSH_HOST": {
+            "value": "{$credential.ssh_host}"
+          },
+          "SQL_SSH_PORT": {
+            "value": "{$credential.ssh_port}"
+          },
+          "SQL_SSH_USER": {
+            "value": "{$credential.ssh_user}"
+          },
+          "SQL_SSH_HOST_KEY": {
+            "value": "{$credential.ssh_host_key}"
+          },
+          "SQL_SSH_KEY_PATH": {
+            "value": "/run/secrets/sql_ssh_key"
+          },
+          "SQL_CA_PATH": {
+            "value": "/run/secrets/sql_ca.pem"
+          },
+          "SQL_TLS_SERVER_NAME": {
+            "value": "{$credential.tls_server_name}"
+          }
+        }
+      },
+      "_meta": {
+        "dev.appstrate/auth": {
+          "required": true
+        }
+      }
+    }
+  },
+  "default_tools": ["sql_query"],
+  "_meta": {
+    "dev.appstrate/package": {
+      "author": "Appstrate"
+    },
+    "dev.appstrate/mcp-server": {
+      "runtime": "bun"
+    }
+  }
+}

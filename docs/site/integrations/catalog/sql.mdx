@@ -1,0 +1,90 @@
+---
+title: "SQL"
+description: "Connect a MySQL, MariaDB or PostgreSQL database to your Appstrate agents, directly or through an SSH tunnel: which hosts a connection can reach, which address to allow, and how the tunnel's key is restricted."
+---
+
+## Overview
+
+SQL lets an agent read a MySQL, MariaDB or PostgreSQL database. It does not write. Each connection is one database account on one server.
+
+Integration: `@appstrate/sql`, a local runner. It runs its bundled MCP server in a sandboxed runner container, which uses the SQL client built into Bun. For how this works, see [How integrations work](/integrations/how-integrations-work). Local runners need the `docker` or `firecracker` run adapter, as described in [Progressive Infrastructure](/self-hosting/progressive-infrastructure).
+
+## Choose the database account
+
+The database account is the boundary of what an agent can do through the connection.
+
+- Create an account that can only read, on one database. It is the only guarantee that nothing gets written: the read tool refuses statements that write, but a program can misjudge a statement.
+- An account that can write is accepted, and every reply then carries a warning.
+- Administration accounts (`root`, a superuser, rights over the server's files or over other sessions) are refused.
+
+Sharing the connection shares the rights of that account.
+
+## Reachable hosts
+
+The runner can reach only the host and port of the connection, through the sidecar of the run, which resolves the name and refuses internal addresses. The host must be a DNS name or a public IPv4 address. IPv6 is not supported.
+
+- A private, loopback or link-local address typed as the host is refused when the connection is created, with a message on the form.
+- A name is not resolved when the connection is created, and nothing connects to the database then. The first call of a tool is the connection test: a name that does not resolve, or resolves to a private address, is reported as `address refused by the platform: name not found, private or not allowed address`, and a host that does not answer as `host unreachable`.
+
+## Allow Appstrate in the database's firewall
+
+The connection to the database comes from the machine that runs your agents' runs: the database sees the public IPv4 address through which that machine reaches the Internet. On a self-hosted instance, it is the outbound address of the server where the runs' containers or virtual machines run. Allow that address, on the connection's port, in the database server's firewall or in its provider's network rules.
+
+An organization [proxy](/features/proxies) does not carry this traffic: the sidecar connects to the database itself, so a proxy's fixed address is not the one to allow.
+
+A direct connection is always encrypted (TLS), and the server's certificate is verified against the host name. A server without TLS is reached through an SSH tunnel.
+
+### Through an SSH tunnel
+
+A connection through an SSH tunnel reaches your SSH server, never the database: the address above is the one to allow on the SSH server, on its SSH port. The database has nothing to open to Appstrate; it only needs to accept connections from the SSH server, which forwards them. The private-address check applies to the SSH server's host, not to the database's, which is often an address only the SSH server reaches.
+
+## Connect through an SSH tunnel
+
+When the database is not open to the Internet, choose the tunnel connection. It asks for the SSH server (host, SSH port, the account that will carry the key, and the server's host key, read on the server as for the [SSH](/integrations/catalog/ssh) integration), then the database's host and port as the SSH server reaches them, often `127.0.0.1`. The connection is identified by the SSH server's host: changing it takes a new connection.
+
+Appstrate never asks you for a private key. It generates an ed25519 key pair, stores the private half with the connection's credentials and delivers it to the runner as a file, never shown and never given to the agent's container. Reconnecting with the same SSH server, port and account and the same database host and port reuses the pair. Changing the account, the SSH port, or the database's host or port, gets a new pair. The page then says so: next to the block that installs the new key, it shows the previous key's fingerprint and the block that removes it from the SSH server. Run that one then, as Appstrate shows it only after that reconnect.
+
+After the connection is created, the page shows a block to paste on the SSH server as root or with `sudo`. It authorizes the key on the account with these options, which let it open the tunnel to the database's host and port exactly as typed (`localhost` and `127.0.0.1` are two addresses for it), and nothing else:
+
+```text
+restrict,port-forwarding,permitopen="<host>:<port>",permitlisten="NONE:1",command="/bin/false"
+```
+
+- `restrict` turns off forwarding, agent forwarding, X11, the pty and `~/.ssh/rc`; `port-forwarding` turns forwarding back on, and `permitopen` limits it to the database.
+- `permitlisten` stops the key from listening on the server (`ssh -R`): it takes no `none`, and `NONE` in capitals matches no request, as `sshd` lowercases the host it is asked to listen on.
+- `command` runs `/bin/false` in place of any command, shell or subsystem, such as `sftp`.
+
+The account must exist and have **no login shell**, so that nothing can run on your server whatever the client asks for. Use one made for this: `useradd -m -s /usr/sbin/nologin appstrate-db`. The block refuses to install the key when:
+
+- the account does not exist, or has a login shell;
+- `sshd` forces a command on it (`ForceCommand`), which would run in place of the key's own, or lets it open a tunnel device (`PermitTunnel`);
+- the configuration `sshd` applies to the account cannot be read;
+- the server runs a version older than OpenSSH 7.8, the first to accept `permitlisten`.
+
+It installs the key and warns when `sshd` forbids the account to forward to the database (`AllowTcpForwarding`, `DisableForwarding`, `PermitOpen`), does not read `~/.ssh/authorized_keys`, refuses an account whose password is locked (without PAM), or has `Match` blocks that depend on where a connection comes from, which cannot be judged from the server.
+
+One thing no key option closes: the key could create a Unix socket on the server. To close that too, add this at the end of `/etc/ssh/sshd_config`, then reload `sshd`:
+
+```text
+Match User <account>
+    AllowStreamLocalForwarding no
+    AllowTcpForwarding local
+```
+
+The block's last line prints the server's fingerprint, to compare with the one shown on the page.
+
+The same page shows a second block that removes the key from the SSH server. Keep it: deleting the connection destroys the private key held by Appstrate but cannot reach your server to remove the line from `authorized_keys`.
+
+### Encryption up to the database
+
+SSH encrypts the way to your SSH server and checks its host key at every connection. From there to the database, the connection is not encrypted, which is fine when both are the same machine or on a private network you trust. The password itself never crosses it in clear: a PostgreSQL server that asks for it that way (`password` in `pg_hba.conf`) is refused, use `scram-sha-256` instead. When the database requires TLS (Amazon RDS, for example), fill in the name on its certificate, its certificate authority, or both: TLS then runs from Appstrate to the database, through the tunnel, and the certificate is verified against that name, or against the database's host when you give only the authority.
+
+### When a call fails
+
+The first call of a tool is the connection test. Its message says which part failed: the SSH server did not answer, it did not present the pinned key, it refused Appstrate's key (the block was not run), it forbids the tunnel, it cannot reach the database, or the database refused the account.
+
+## Related
+
+- [How integrations work](/integrations/how-integrations-work)
+- [Isolation and Security](/self-hosting/isolation-and-security)
+- [Built-in Integrations](/integrations/catalog)

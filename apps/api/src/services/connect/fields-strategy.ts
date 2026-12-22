@@ -31,6 +31,7 @@ import {
   requireNonEmptyCredentials,
 } from "./strategy.ts";
 import { resolveConnectionVariables } from "./connection-variables.ts";
+import { assertRunnerReachesConnection } from "./runner-reach.ts";
 import type { AfpsManifestAuth } from "../integration-manifest-helpers.ts";
 
 export class FieldsStrategy implements IntegrationConnectStrategy {
@@ -47,6 +48,8 @@ export class FieldsStrategy implements IntegrationConnectStrategy {
     // that looks healthy but whose `delivery.http` injection silently no-ops at
     // runtime (the field lookup misses → empty value → header never injected).
     assertCredentialsMatchSchema(auth.credentials?.schema, credentials);
+    // Both doors (hosted form, programmatic import) pass here; nothing is dialed.
+    assertRunnerReachesConnection(ctx.integrationId, ctx.authKey, credentials);
     const variables = await resolveConnectionVariables(
       manifest,
       auth as unknown as AfpsManifestAuth,

@@ -22,6 +22,7 @@ import {
   type TestContext,
 } from "../../helpers/auth.ts";
 import { seedApiKey, seedPackage, seedSpace, seedSpacePackage } from "../../helpers/seed.ts";
+import { flushRedis } from "../../helpers/redis.ts";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
@@ -1072,6 +1073,108 @@ describe("hosted connect portal — credential provisioning", () => {
       /restrict ssh-ed25519 ([A-Za-z0-9+/=]+)/.exec(String(steps[0]!.shell))![1]!;
     expect(publicKeyOf(renewed.handoff_steps)).toBe(publicKeyOf(created.handoff_steps));
   });
+});
+
+/**
+ * `@appstrate/sql`'s direct auth has no provisioner: both doors create its
+ * connections. The host it names is the one the runner dials, and the runner's
+ * floor refuses a private literal for a host entered on the connection, so
+ * both doors must refuse it before anything is stored.
+ */
+describe("connect doors — @appstrate/sql refuses an address the runner cannot reach", () => {
+  const SQL_ID = "@appstrate/sql";
+  let ctx: TestContext;
+  beforeEach(async () => {
+    await truncateAll();
+    // `/connect/submit` allows 20 calls per address and window, and the whole file shares one.
+    await flushRedis();
+    ctx = await createTestContext({ orgSlug: "myorg" });
+    const sources = join(import.meta.dir, "../../../../../scripts/system-packages");
+    const dir = (await readdir(sources))
+      .filter((d) => d.startsWith("integration-sql-"))
+      .sort()
+      .at(-1);
+    if (!dir) throw new Error("no integration-sql-* source directory found");
+    const manifest = JSON.parse(
+      await readFile(join(sources, dir, "manifest.json"), "utf8"),
+    ) as IntegrationManifest;
+    await seedIntegration(ctx.orgId, manifest);
+  });
+
+  const DIRECT_FIELDS = {
+    engine: "mysql",
+    host: "db.example.com",
+    port: "3306",
+    database: "shop",
+    username: "reader",
+    password: "not-a-real-password",
+  } as const;
+
+  const doors = {
+    "the hosted form": (credentials: Record<string, unknown>) =>
+      submitConnectForm(ctx, SQL_ID, "direct", credentials),
+    "the programmatic import": (credentials: Record<string, unknown>) =>
+      app.request(`/api/integrations/${SQL_ID}/auths/direct/connect/fields`, {
+        method: "POST",
+        headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+        body: JSON.stringify({ credentials }),
+      }),
+  };
+
+  it.each(Object.keys(doors) as Array<keyof typeof doors>)(
+    "refuses a private literal on %s, and stores nothing",
+    async (door) => {
+      const res = await doors[door]({ ...DIRECT_FIELDS, host: "10.1.2.3" });
+      expect(res.status).toBe(400);
+      const body = (await res.json()) as { detail: string; param?: string };
+      expect(body.detail).toMatch(/^runs cannot reach this host: it is a private, loopback/);
+      expect(body.param).toBe("credentials.host");
+      expect(JSON.stringify(body)).not.toContain(DIRECT_FIELDS.password);
+
+      const rows = await db.select().from(integrationConnections);
+      expect(rows).toHaveLength(0);
+    },
+  );
+
+  // A JSON number passes the schema (types are coerced) and renders as its digits, which the
+  // runner reads as an IPv4 address: 167772161 is 10.0.0.1, 2130706433 is 127.0.0.1.
+  it.each(
+    (Object.keys(doors) as Array<keyof typeof doors>).flatMap((door) =>
+      [167772161, 2130706433].map((host) => [door, host] as const),
+    ),
+  )("refuses on %s a private address sent as the number %d", async (door, host) => {
+    const res = await doors[door]({ ...DIRECT_FIELDS, host });
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { param?: string };
+    expect(body.param).toBe("credentials.host");
+
+    const rows = await db.select().from(integrationConnections);
+    expect(rows).toHaveLength(0);
+  });
+
+  it.each(Object.keys(doors) as Array<keyof typeof doors>)(
+    "refuses on %s a port above 65535, and accepts 65535",
+    async (door) => {
+      const refused = await doors[door]({ ...DIRECT_FIELDS, port: "70000" });
+      expect(refused.status).toBe(400);
+      const body = (await refused.json()) as { errors?: Array<{ field: string }> };
+      expect(body.errors?.map((e) => e.field)).toEqual(["credentials.port"]);
+      expect(await db.select().from(integrationConnections)).toHaveLength(0);
+
+      const accepted = await doors[door]({ ...DIRECT_FIELDS, port: "65535" });
+      expect(accepted.status).toBe(200);
+    },
+  );
+
+  it.each(Object.keys(doors) as Array<keyof typeof doors>)(
+    "accepts a public name on %s, without dialing it",
+    async (door) => {
+      const res = await doors[door](DIRECT_FIELDS);
+      expect(res.status).toBe(200);
+      const rows = await db.select().from(integrationConnections);
+      expect(rows).toHaveLength(1);
+    },
+  );
 });
 
 /**

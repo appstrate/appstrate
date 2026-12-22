@@ -384,6 +384,26 @@ const CASES: Record<string, Case> = {
     accountId: "vps.example.com",
     source_doc: "the platform's own credential bag — services/connect/provisioning.ts",
   },
+  // Same source for the SQL connection through an SSH tunnel: its credential
+  // bag, as the platform completed it. The account key is the SSH server's
+  // host, never the database's host, which only the SSH server reaches and is
+  // often the same 127.0.0.1 on every server.
+  "@appstrate/sql": {
+    authKey: "tunnel",
+    source: {
+      engine: "postgres",
+      ssh_host: "bastion.example.com",
+      ssh_port: "22",
+      ssh_user: "appstrate",
+      ssh_host_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5",
+      host: "127.0.0.1",
+      port: "5432",
+      database: "app",
+      username: "reader",
+    },
+    accountId: "bastion.example.com",
+    source_doc: "the platform's own credential bag — services/connect/provisioning.ts",
+  },
   // Slack has no usable userinfo endpoint: every Web API method answers HTTP
   // 200 with `{"ok": false}` on a bad token, so the manifest declares none and
   // identity is read straight off the `oauth.v2.access` token response — the

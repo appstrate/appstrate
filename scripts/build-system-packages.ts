@@ -15,6 +15,12 @@
  * Each source directory must contain a manifest.json. All files in the
  * directory are bundled into the archive.
  *
+ * By convention, one version per package lives in sources (the build and the
+ * loader accept several; nothing enforces it). A released version is
+ * immutable, so changing a package means renaming its directory to the next
+ * version and setting `version` to match; the build then deletes the previous
+ * archive as an orphan.
+ *
  * These sources are the reference manifests authors copy, so every one must
  * declare the `schema_version` the platform writes (`AFPS_SCHEMA_VERSION`).
  * Reading stays lenient on purpose — any 0.x loads — so this build is the
@@ -27,12 +33,21 @@
  * it hides or one outside the catalog its manifest declares (`findUnexposedDefaultTools`): four of the
  * `@appstrate/core/integration` rules every manifest write path applies.
  *
+ * A package imports only its own files, so a helper two packages need is
+ * copied into each. The reference lives in `scripts/system-packages-shared/`
+ * at the path its copies take inside a package (`server/proxy-connect.ts`),
+ * every copy must be byte-identical to it, a file named like it elsewhere in a
+ * package is refused, and so is a reference no package holds
+ * (`findSharedCopyViolations`). Every file in that directory is a reference,
+ * so nothing else goes there; what a package does with its copy is written in
+ * that package's own `index.ts`.
+ *
  * Usage:
  *   bun run scripts/build-system-packages.ts           # build archives
  *   bun run scripts/build-system-packages.ts --check   # validate only (no write)
  */
 import { readdir, readFile, lstat, stat, writeFile, unlink } from "node:fs/promises";
-import { join, posix, relative, sep } from "node:path";
+import { basename, join, posix, relative, sep } from "node:path";
 import { AFPS_SCHEMA_VERSION, validateManifest } from "@appstrate/core/validation";
 import { zipArtifact } from "@appstrate/core/zip";
 import { computeIntegrity } from "@appstrate/core/integrity";
@@ -45,6 +60,9 @@ import {
   findUnexposedDefaultTools,
 } from "@appstrate/core/integration";
 
+/** A source tree's files: POSIX relative path → bytes. */
+type Files = Record<string, Uint8Array>;
+
 /**
  * Recursively collect every regular file under `root` into the zip
  * entry map, keyed by POSIX-style relative path. Entries are probed with
@@ -56,8 +74,8 @@ import {
  * one. Subdirectories named `node_modules` are skipped — they should
  * never be bundled into a system package.
  */
-async function collectZipEntries(root: string): Promise<Record<string, Uint8Array>> {
-  const entries: Record<string, Uint8Array> = {};
+export async function collectZipEntries(root: string): Promise<Files> {
+  const entries: Files = {};
   async function walk(dir: string): Promise<void> {
     const names = await readdir(dir);
     for (const name of names) {
@@ -66,7 +84,7 @@ async function collectZipEntries(root: string): Promise<Record<string, Uint8Arra
       const st = await lstat(full);
       if (st.isSymbolicLink()) {
         throw new Error(
-          `Refusing to bundle symlink into a system package: ${relative(root, full)} — ` +
+          `Refusing to bundle symlink into a system package: ${basename(root)}/${relative(root, full)} — ` +
             `symlinks can smuggle files from outside the source tree into the archive. ` +
             `Replace it with a real file.`,
         );
@@ -81,6 +99,69 @@ async function collectZipEntries(root: string): Promise<Record<string, Uint8Arra
   }
   await walk(root);
   return entries;
+}
+
+type SharedCopyViolation =
+  | { kind: "divergent"; dirName: string; path: string }
+  | { kind: "misplaced"; dirName: string; path: string; reference: string }
+  | { kind: "orphan"; path: string };
+
+/**
+ * Every package file that breaks the shared-copy rule. Pure: takes the entries
+ * `collectZipEntries` already read, so what is compared is what gets bundled.
+ *
+ * A file of the shared directory at relative path P is a reference; a package
+ * file at the same P is a copy of it, and must be byte-identical. A reference
+ * no package holds at its P is refused too: it would guard nothing. So is a
+ * package file named like a reference (case ignored) at another path: a copy
+ * the comparison would otherwise never see.
+ */
+export function findSharedCopyViolations(
+  references: Files,
+  packages: Iterable<readonly [dirName: string, files: Files]>,
+): SharedCopyViolation[] {
+  const violations: SharedCopyViolation[] = [];
+  const held = new Set<string>();
+  const referencePaths = Object.keys(references);
+  for (const [dirName, files] of packages) {
+    for (const path of Object.keys(files)) {
+      if (path in references) continue;
+      const name = foldedBaseName(path);
+      const reference = referencePaths.find((r) => foldedBaseName(r) === name);
+      if (reference !== undefined) {
+        violations.push({ kind: "misplaced", dirName, path, reference });
+      }
+    }
+    for (const [path, reference] of Object.entries(references)) {
+      const copy = files[path];
+      if (!copy) continue;
+      held.add(path);
+      if (Buffer.compare(copy, reference) !== 0) {
+        violations.push({ kind: "divergent", dirName, path });
+      }
+    }
+  }
+  for (const path of referencePaths) {
+    if (!held.has(path)) violations.push({ kind: "orphan", path });
+  }
+  return violations;
+}
+
+/** A file's base name, case folded: how a copy at the wrong path is recognised. */
+function foldedBaseName(path: string): string {
+  return posix.basename(path).toLowerCase();
+}
+
+/** One line of the build's refusal for `v`. */
+function describeSharedCopyViolation(v: SharedCopyViolation): string {
+  switch (v.kind) {
+    case "divergent":
+      return `${v.dirName}/${v.path}: differs from the reference`;
+    case "misplaced":
+      return `${v.dirName}/${v.path}: a copy of ${v.reference} must sit at that exact path`;
+    case "orphan":
+      return `${v.path}: no package holds a copy at this path`;
+  }
 }
 
 /**
@@ -102,6 +183,8 @@ export function findSchemaVersionDrift(
 const checkOnly = process.argv.includes("--check");
 const SOURCES_DIR = join(import.meta.dir, "system-packages");
 const OUTPUT_DIR = join(import.meta.dir, "../system-packages");
+// Outside SOURCES_DIR on purpose: every directory there is taken for a package.
+const SHARED_DIR = join(import.meta.dir, "system-packages-shared");
 
 async function main() {
   const entries = await readdir(SOURCES_DIR);
@@ -113,15 +196,18 @@ async function main() {
   // Compute the set of archive names that should exist, based on source
   // dirs. Used below to detect orphan `.afps` files (source removed but
   // archive left behind — they would otherwise be loaded at boot and
-  // resurface in the UI as "Intégré" packages). Manifests are parsed here,
-  // once, so the schema_version guard below runs before anything is written.
+  // resurface in the UI as "Intégré" packages). Manifests are parsed and
+  // files read here, once, so every guard below runs before anything is
+  // written, and the archive bundles the very bytes the guards checked.
   const expectedZips = new Set<string>();
   const manifests = new Map<string, unknown>();
+  const sources = new Map<string, Files>();
   for (const dirName of dirs) {
     const dirPath = join(SOURCES_DIR, dirName);
     if (!(await stat(dirPath)).isDirectory()) continue;
     expectedZips.add(`${dirName}.afps`);
     manifests.set(dirName, JSON.parse(await readFile(join(dirPath, "manifest.json"), "utf-8")));
+    sources.set(dirName, await collectZipEntries(dirPath));
   }
 
   // Both modes, before the orphan sweep: a failing build leaves system-packages/
@@ -141,6 +227,23 @@ async function main() {
         `then run \`bun run build:system-packages\`. Released versions are immutable: changed\n` +
         `content under the same version is refused at boot\n` +
         `(apps/api/src/services/system-packages-sync.ts).\n`,
+    );
+    process.exit(1);
+  }
+
+  const shared = findSharedCopyViolations(await collectZipEntries(SHARED_DIR), sources);
+  if (shared.length > 0) {
+    console.error(
+      `\nSHARED COPY: ${shared.length} violation(s) of the references in scripts/system-packages-shared/:`,
+    );
+    for (const v of shared) console.error(`  - ${describeSharedCopyViolation(v)}`);
+    console.error(
+      `\nA package cannot import outside its own directory, so a shared file is copied\n` +
+        `into each package that uses it, unchanged and at the reference's own path. Copy\n` +
+        `the reference over each copy (or move it to that path), or delete a reference no\n` +
+        `package uses. A package whose version is already released then moves to its next\n` +
+        `patch version: rename its directory and set \`version\` to match (one version per\n` +
+        `package lives here; released versions are immutable).\n`,
     );
     process.exit(1);
   }
@@ -183,8 +286,6 @@ async function main() {
   }
 
   for (const [dirName, parsed] of manifests) {
-    const dirPath = join(SOURCES_DIR, dirName);
-
     const result = validateManifest(parsed);
     if (!result.valid) {
       console.error(`INVALID: ${dirName}/manifest.json — ${result.errors.join(", ")}`);
@@ -195,13 +296,11 @@ async function main() {
     const type = (manifest.type as string | undefined) ?? "unknown";
     byType[type] = (byType[type] ?? 0) + 1;
 
-    // Bundle every file in the source dir (recursively). Subdirectory
-    // paths like `server/index.ts` keep their structure inside the
-    // archive so a manifest `entry_point: "server/index.ts"` resolves
+    // Bundle every file in the source dir (recursively), as read above.
+    // Subdirectory paths like `server/index.ts` keep their structure inside
+    // the archive so a manifest `entry_point: "server/index.ts"` resolves
     // against the extracted bundle root at runtime.
-    const zipEntries = await collectZipEntries(dirPath);
-
-    const zipBytes: Uint8Array = zipArtifact(zipEntries);
+    const zipBytes: Uint8Array = zipArtifact(sources.get(dirName)!);
 
     if (checkOnly) {
       // Drift guard: the committed archive must be byte-identical to a fresh
@@ -227,9 +326,9 @@ async function main() {
       continue;
     }
 
-    // Delete the existing archive for this exact version, if any. Other
-    // versions of the same package live in sibling source dirs and must
-    // be preserved.
+    // Delete the existing archive for this exact version, if any. Archives of
+    // other versions still in sources are left alone; one whose source dir was
+    // renamed to this one went with the orphan sweep above.
     const zipName = `${dirName}.afps`;
     if (existingAfps.includes(zipName)) {
       await unlink(join(OUTPUT_DIR, zipName));

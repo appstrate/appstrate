@@ -6,8 +6,7 @@
  * CI reads it directly (`.github/actions/bun-setup` → `bun-version-file`), but
  * the Docker images and the devcontainer cannot, so they carry a copy of it in
  * their `oven/bun:<version>-<variant>` refs. A bump that misses one copy ships
- * images built on a different Bun than CI tested. Floating-major refs
- * (`oven/bun:1-alpine`, the user runner image) name no version and are not pins.
+ * images built on a different Bun than CI tested.
  */
 
 import { describe, it, expect } from "bun:test";
@@ -16,13 +15,11 @@ import { join } from "node:path";
 import { trackedIndexFiles } from "../lib/tracked-files.ts";
 
 const REPO_ROOT = join(import.meta.dir, "..", "..");
-// `1.4` or `1.4.2` — a minor or patch pin; `oven/bun:1-alpine` does not match.
+// `1.4` or `1.4.2` — a minor or patch pin; a floating `oven/bun:1-alpine` does not match.
 const BUN_PIN = /oven\/bun:(\d+\.\d+(?:\.\d+)?)/g;
 /** Every image ref, whatever its shape: a tag, a digest, a `${VAR}`, `latest`… */
 const BUN_REF = /oven\/bun[:@][^\s"'`]*/g;
 const EXACT_PIN = /^oven\/bun:\d+\.\d+\.\d+(?:-[a-z]+)?$/;
-/** The one floating ref: the user runner image follows Bun's major on purpose. */
-const FLOATING = "sandbox/runners/bun/Dockerfile oven/bun:1-alpine";
 
 const read = (file: string) => readFileSync(join(REPO_ROOT, file), "utf-8");
 
@@ -54,6 +51,7 @@ describe("Bun version pins", () => {
     for (const file of [
       "Dockerfile",
       "sandbox/sidecar/Dockerfile",
+      "sandbox/runners/bun/Dockerfile",
       "sandbox/runners/pi/Dockerfile",
       ".devcontainer/devcontainer.json",
     ]) {
@@ -65,9 +63,9 @@ describe("Bun version pins", () => {
     expect(pins.filter((p) => p.pin !== version).map((p) => `${p.at} ${p.pin}`)).toEqual([]);
   });
 
-  it("pin every image ref exactly, the runner image's floating major aside", () => {
+  it("pin every image ref exactly", () => {
     const loose = matches(BUN_REF)
-      .filter(({ file, m }) => !EXACT_PIN.test(m[0]) && `${file} ${m[0]}` !== FLOATING)
+      .filter(({ m }) => !EXACT_PIN.test(m[0]))
       .map(({ at, m }) => `${at} ${m[0]}`);
     expect(loose).toEqual([]);
   });

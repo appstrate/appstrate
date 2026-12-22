@@ -23,7 +23,7 @@
 #     -f sandbox/runners/bun/Dockerfile \
 #     sandbox/runners/bun
 
-ARG RUNTIME_IMAGE=oven/bun:1-alpine
+ARG RUNTIME_IMAGE=oven/bun:1.4.2-alpine
 FROM ${RUNTIME_IMAGE} AS runtime
 
 ARG BUILD_VERSION=unknown

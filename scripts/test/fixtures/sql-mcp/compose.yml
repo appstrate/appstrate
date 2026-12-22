@@ -1,0 +1,137 @@
+# Throwaway MySQL, MariaDB and PostgreSQL servers for scripts/test/sql-mcp.test.ts, which
+# starts and removes them itself, one engine at a time
+# (`docker compose -p <project> ... up --wait <services>` / `down -v`).
+# Test-only credentials. SQL_MCP_CERTS is the directory the test generates its
+# CA and server certificate into; host ports are ephemeral, read back with
+# `docker compose port`.
+x-mariadb: &mariadb
+  environment: { MARIADB_ROOT_PASSWORD: root-test-pass }
+  ports: ["127.0.0.1::3306"]
+  # The read tool's file tests look here, as they do in MySQL's image.
+  tmpfs: ["/var/lib/mysql-files:uid=999,gid=999,mode=0750"]
+  healthcheck:
+    test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+    interval: 2s
+    timeout: 5s
+    retries: 60
+x-postgres: &postgres
+  environment: { POSTGRES_PASSWORD: root-test-pass }
+  ports: ["127.0.0.1::5432"]
+  healthcheck:
+    # The image's first start runs a server on its socket only: TCP answers once it is the real one.
+    test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+    interval: 2s
+    timeout: 5s
+    retries: 60
+# PostgreSQL reads its key only when the server's user owns it with no group or other access.
+x-postgres-tls: &postgres-tls
+  <<: *postgres
+  entrypoint:
+    - sh
+    - -c
+    - >-
+      install -o postgres -m 600 /certs/server.key /tmp/server.key &&
+      exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/certs/server.crt
+      -c ssl_key_file=/tmp/server.key -c shared_buffers=16MB
+  volumes: ["${SQL_MCP_CERTS:?}:/certs:ro"]
+x-mariadb-tls-command: &mariadb-tls-command
+  - --innodb-buffer-pool-size=32M
+  - --secure-file-priv=/var/lib/mysql-files
+  - --ssl-ca=/certs/ca.crt
+  - --ssl-cert=/certs/server.crt
+  - --ssl-key=/certs/server.key
+services:
+  # The SSH server of a tunnel connection (sql-mcp-tunnel.test.ts), which reaches the databases by
+  # their service names. sshd's own defaults: Alpine's file closes forwarding, OpenSSH does not.
+  bastion:
+    build:
+      dockerfile_inline: |
+        FROM alpine:3.24
+        RUN apk add --no-cache openssh-server openssh-keygen && ssh-keygen -A && : > /etc/ssh/sshd_config
+    init: true
+    command: ["/usr/sbin/sshd", "-D", "-e", "-o", "PerSourcePenalties=no"]
+    ports: ["127.0.0.1::22"]
+  mysql-tls:
+    image: mysql:8.4
+    environment: { MYSQL_ROOT_PASSWORD: root-test-pass }
+    command:
+      - --performance-schema=OFF
+      - --innodb-buffer-pool-size=32M
+      - --ssl-ca=/certs/ca.crt
+      - --ssl-cert=/certs/server.crt
+      - --ssl-key=/certs/server.key
+    volumes: ["${SQL_MCP_CERTS:?}:/certs:ro"]
+    ports: ["127.0.0.1::3306"]
+    healthcheck:
+      test: ["CMD", "mysql", "-h127.0.0.1", "-uroot", "-proot-test-pass", "-e", "SELECT 1"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+  mysql-plain:
+    image: mysql:8.4
+    environment: { MYSQL_ROOT_PASSWORD: root-test-pass }
+    command:
+      - --performance-schema=OFF
+      - --innodb-buffer-pool-size=32M
+      - --tls-version=
+    ports: ["127.0.0.1::3306"]
+    healthcheck:
+      # Without TLS, caching_sha2_password needs the server's RSA key to authenticate.
+      test:
+        [
+          "CMD",
+          "mysql",
+          "-h127.0.0.1",
+          "-uroot",
+          "-proot-test-pass",
+          "--get-server-public-key",
+          "-e",
+          "SELECT 1",
+        ]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+  mariadb-tls:
+    <<: *mariadb
+    image: mariadb:11.4
+    command: *mariadb-tls-command
+    volumes: ["${SQL_MCP_CERTS:?}:/certs:ro"]
+  # MariaDB 11.4 and later turn TLS on by default, with a self-signed certificate of their own.
+  mariadb-autocert:
+    <<: *mariadb
+    image: mariadb:11.4
+    command: [--innodb-buffer-pool-size=32M]
+  # MariaDB 11.4 naming itself MySQL 8.4.3: VERSION() says 8.4.3, its executable comment still runs.
+  mariadb-disguised:
+    <<: *mariadb
+    image: mariadb:11.4
+    command:
+      - --innodb-buffer-pool-size=32M
+      - --ssl-ca=/certs/ca.crt
+      - --ssl-cert=/certs/server.crt
+      - --ssl-key=/certs/server.key
+      - --version=8.4.3
+    volumes: ["${SQL_MCP_CERTS:?}:/certs:ro"]
+  mariadb-plain:
+    <<: *mariadb
+    image: mariadb:11.4
+    command: [--innodb-buffer-pool-size=32M, --skip-ssl]
+  mariadb118-tls:
+    <<: *mariadb
+    image: mariadb:11.8
+    command: *mariadb-tls-command
+    volumes: ["${SQL_MCP_CERTS:?}:/certs:ro"]
+  pg17-tls:
+    <<: *postgres-tls
+    image: postgres:17
+  pg16-tls:
+    <<: *postgres-tls
+    image: postgres:16
+  pg14-tls:
+    <<: *postgres-tls
+    image: postgres:14-alpine
+  # The image's default: no TLS.
+  pg-plain:
+    <<: *postgres
+    image: postgres:17
+    command: [postgres, -c, shared_buffers=16MB]

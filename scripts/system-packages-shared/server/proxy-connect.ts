@@ -1,20 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * OpenSSH `ProxyCommand` that reaches the target through an HTTP CONNECT
- * proxy — the sidecar's per-run egress listener, handed to the runner as
- * `HTTPS_PROXY`.
+ * A TCP tunnel to a target through an HTTP CONNECT proxy — the sidecar's
+ * per-run egress listener, handed to the runner as `HTTPS_PROXY`. What
+ * travels in the tunnel is opaque to the proxy: it sees bytes.
  *
- * OpenSSH has no CONNECT support of its own, and the busybox `nc` in the
- * runner image has no `-X connect`. So `index.ts` runs ssh/sftp with
- * `-o ProxyCommand="bun <this file> %h %p"`: ssh expands `%h %p`, this
- * process opens the tunnel and splices its own stdin/stdout onto the socket.
- * The SSH transcript rides the tunnel opaque; the proxy sees bytes.
+ * Copied unchanged into each system package that needs it, from the reference
+ * in `scripts/system-packages-shared/` (`build:system-packages` refuses a copy
+ * that differs). What a package does with it is written in its own `index.ts`.
  *
- * Two surfaces: `index.ts` imports `proxyUrlFromEnv`, and OpenSSH execs the
- * file as a program (`main` runs only under `import.meta.main`). That exec
- * is an option string, not an import edge — which is why `knip.config.ts`
- * lists the file as an entry.
+ * Two surfaces: the exports (`dial` opens a tunnel, `proxyUrlFromEnv` reads
+ * the proxy URL), and the file run as a program, `bun <this file> <host>
+ * <port>`, which splices its own stdin/stdout onto a tunnel (`main` runs only
+ * under `import.meta.main`). A program is started from a command string, not
+ * an import edge — which is why `knip.config.ts` lists the file as an entry.
  */
 
 import { connect, type Socket } from "node:net";
@@ -50,10 +49,21 @@ export function proxyUrlFromEnv(env: NodeJS.ProcessEnv = process.env): string | 
 
 const MAX_HEADER_BYTES = 16 * 1024;
 
-function dial(
+/**
+ * Open a tunnel to `host:port` through the proxy at `proxyUrl`. Resolves once
+ * the proxy accepted, with the socket and any tunnel bytes that arrived with
+ * its header; rejects with the proxy's own status line when it refused, and
+ * with `CONNECT tunnel closed by the proxy without a response` when it closed
+ * the connection first (the sidecar's answer to a target it could not reach).
+ * With `timeoutMs`, a proxy still silent at that deadline is treated the same:
+ * the socket is destroyed and the same rejection follows. Without it, dial
+ * waits as long as the connection stays open.
+ */
+export function dial(
   proxyUrl: string,
   host: string,
   port: number,
+  opts: { timeoutMs?: number } = {},
 ): Promise<{ socket: Socket; rest: Buffer }> {
   return new Promise((resolve, reject) => {
     let parsed: URL;
@@ -67,6 +77,8 @@ function dial(
     const socket = connect(proxyPort, parsed.hostname, () => {
       socket.write(`CONNECT ${host}:${port} HTTP/1.1\r\nHost: ${host}:${port}\r\n\r\n`);
     });
+    const deadline =
+      opts.timeoutMs === undefined ? undefined : setTimeout(() => socket.destroy(), opts.timeoutMs);
 
     let banner = Buffer.alloc(0);
     const onData = (chunk: Buffer) => {
@@ -88,10 +100,16 @@ function dial(
         reject(new Error(`CONNECT refused by proxy: ${verdict.statusLine}`));
         return;
       }
+      clearTimeout(deadline);
       resolve({ socket, rest: verdict.rest });
     };
     socket.on("data", onData);
     socket.once("error", (err) => reject(new Error(`CONNECT dial failed: ${err.message}`)));
+    // Settled already when the proxy answered or the socket failed: a later reject is a no-op.
+    socket.once("close", () => {
+      clearTimeout(deadline);
+      reject(new Error("CONNECT tunnel closed by the proxy without a response"));
+    });
   });
 }
 

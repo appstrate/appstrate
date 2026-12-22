@@ -610,6 +610,8 @@ describe("the install block warns about a locked password", () => {
    */
   const PAM: Array<[string, string | null, boolean]> = [
     ["usepam yes", "port 22\nusepam yes\npermitrootlogin no", false],
+    // OpenSSH 10.4 and later print directive names in mixed case.
+    ["UsePAM yes (OpenSSH 10.4 and later)", "Port 22\nUsePAM yes\nPermitRootLogin no", false],
     ["usepam no", "port 22\nusepam no", true],
     ["no usepam line (built without PAM)", "port 22\npermitrootlogin no", true],
     ["sshd -T failing", null, true],
