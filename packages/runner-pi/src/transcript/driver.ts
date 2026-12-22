@@ -458,8 +458,7 @@ export function createTranscriptDriver(
         ],
       });
     }
-    // The first verdict stands: calls of the same batch still settle after it.
-    if (!options.outputRequired || outputSettled()) return;
+    if (!options.outputRequired || outputSettled()) return; // The first verdict stands.
     if (event.toolName !== OUTPUT_TOOL_NAME) {
       if (!isError) outputDeferrals = 0;
       return;
