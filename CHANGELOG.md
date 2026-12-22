@@ -177,6 +177,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The organization's OAuth client form shows its list of permissions.
 - Emptying a field of an end user clears it, and removing a metadata row removes the key.
 - Creating an organization stops the instance from showing `/claim`.
+- A conversation is tied only to the spaces it uses: those it acts in, reads from, or whose entries a search returns. **Context of every space**, on by default, tied it from the first message to every space holding an integration or an agent, so it was listed under each of them and hidden once its author lost access to one. Ties already recorded stay.
 
 ## [1.0.0-beta.77] - 2026-12-21
 
