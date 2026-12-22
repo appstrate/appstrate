@@ -100,7 +100,9 @@ describe("the overrides popover", () => {
   it("disables every reset while one is in flight, the clicked one busy", () => {
     const html = body([VENTES, MARKETING], { pending: ["spc_v"] });
     expect(row(html, "spc_v")).toContain('aria-busy="true"');
-    expect(row(html, "spc_v")).toContain(' disabled=""');
+    // Not natively disabled: the clicked button keeps the focus.
+    expect(row(html, "spc_v")).toContain('aria-disabled="true"');
+    expect(row(html, "spc_v")).not.toContain(' disabled=""');
     expect(row(html, "spc_m")).toContain(' disabled=""');
     expect(row(html, "spc_m")).not.toContain("aria-busy");
     expect(html.match(/<button[^>]*data-testid="overrides-reset-all"[^>]*>/)?.[0]).toContain(
