@@ -677,6 +677,7 @@ describe("realtime SSE routes (integration)", () => {
       const res = await app.request(`/api/realtime/runs?token=${apiKeyRaw}`);
       expect(res.status).toBe(200);
       expect(res.headers.get("Content-Type")).toContain("text/event-stream");
+      await res.body?.cancel();
     });
 
     it("returns 401 with invalid API key", async () => {
