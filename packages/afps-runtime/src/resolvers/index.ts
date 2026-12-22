@@ -91,6 +91,7 @@ export {
   inlineApiCallRequestJsonSchema,
   inlineApiCallRequestSchema,
   invalidApiCallArguments,
+  withJsonBodyAsText,
   serializeInlineMultipart,
   workspaceApiCallRequestJsonSchema,
   workspaceApiCallRequestSchema,

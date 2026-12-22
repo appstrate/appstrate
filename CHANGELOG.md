@@ -28,7 +28,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A blocked `api_upload` selected without its `api_call` no longer gives the agent the `api_call`.
 - A tool that an integration's own server lists under the name of one of the integration's `api_call` or `api_upload` tools is never given to a run. It was exposed when the platform did not serve that tool itself: blocked in the space or the organization, or belonging to an auth other than the bound connection's.
 - With `tools: "*"`, a run left with no tool of an integration, because they are blocked, not approved or unusable, is marked degraded and names them.
-- `api_call` with `responseMode.toFile` writes the exact bytes the upstream sent, whatever their type or encoding. In runs the platform executes, a text response over the size limit (`CREDENTIAL_PROXY_LIMITS.max_response_bytes`, 50 MiB by default) is cut and reported beside the body (`"truncated": true`, or a line under the status), never inside it; a binary one is refused with `upstream_response_too_large`, with or without `toFile`, instead of being cut.
+- A text response an `api_call` writes to a file (`responseMode.toFile`) keeps the exact bytes the upstream sent, an encoding other than UTF-8 included. In runs the platform executes, one over the size limit is cut and reported beside the body (`"truncated": true`, or a line under the status), never inside it, and a binary one is refused without `toFile` too.
 - A run whose integration receives its OAuth token by environment variable or file starts with a refreshed token when the stored one is about to expire. If the provider has revoked it, the integration is dropped with `no_delivery` and the cause in `detail`.
 
 ### Upgrade and client changes
@@ -93,6 +93,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - In a run the platform executes, the agent sees the HTTP status of every `api_call` response again: the result starts with a line `[api_call status=<code>]`, where an empty 204, 404 or 3xx read as a tool that returned nothing. The body follows as before. A redirect off `authorized_uris`, returned unfollowed since #2154, now gives its `Location` too (`location` in a `responseMode.toFile` descriptor), so the agent can fetch a signed URL such as GitHub Actions logs. A call that fills in a credential `{{field}}` is still refused that redirect.
 - A run that calls `output` in the same message as other tools lets those finish before it ends. They were cut off, so a report written to `outputs/` beside `output` was missing from a run marked successful.
+- A binary response an `api_call` writes to a workspace file (`responseMode.toFile`) is written whole again. In runs executed by the platform, since 1.0.0-beta.77, a PDF, an image, a spreadsheet or any other body that is not text was written as an empty file, reported with status 200 and `size: 0`. A binary response over the platform's limit (`CREDENTIAL_PROXY_LIMITS.max_response_bytes`, 50 MiB by default) is now refused with `upstream_response_too_large` instead of being cut.
+- An `api_call` takes a JSON object as its `body` again, sent as `application/json` unless the call sets the header. Runs executed by the platform refused it since 1.0.0-beta.77, asking for base64 instead; `appstrate run` now takes it too.
+- An agent is told that a child run has the `output` tool only when its manifest declares an `output` schema: it could ask for a call the child had no tool for.
 
 ### Operators
 

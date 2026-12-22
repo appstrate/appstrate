@@ -443,7 +443,9 @@ const RUN_TOOLS: RunTool[] = [
       "only. " +
       '`manifest.integrations_configuration["@scope/name"].tools` lists the only tools it holds of ' +
       "one, without the prefix your own tool names carry; a child launches runs only when " +
-      "`start_run` is listed there. `manifest.output.schema` makes it return that shape.",
+      "`start_run` is listed there. For a structured result, set `manifest.output.schema`: it gives " +
+      "the child its `output` tool and makes it return that shape. Without it the child has no " +
+      "`output` tool, and its last message is its result.",
     args: z.looseObject({
       kind: z.enum(["agent", "inline"]).describe("What to launch"),
       scope: z.string().optional().describe('Required for kind "agent": its scope, e.g. "@acme"'),

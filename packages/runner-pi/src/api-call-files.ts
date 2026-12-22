@@ -41,6 +41,7 @@ import {
   inlineApiCallRequestJsonSchema,
   inlineApiCallRequestSchema,
   invalidApiCallArguments,
+  withJsonBodyAsText,
   workspaceApiCallRequestJsonSchema,
   workspaceApiCallRequestSchema,
 } from "@appstrate/afps-runtime/resolvers";
@@ -217,7 +218,7 @@ export function apiCallSurface(workspace: WorkspacePort | null): ApiCallSurface 
       upload: true,
       plan: (args, signal) => {
         // The announced schema, strictly: a form it does not offer is refused, never dropped.
-        const parsed = workspaceApiCallRequestSchema.safeParse(args);
+        const parsed = workspaceApiCallRequestSchema.safeParse(withJsonBodyAsText(args));
         if (!parsed.success)
           return Promise.resolve({ error: invalidApiCallArguments(parsed.error) });
         return resolveApiCallFileArgs(parsed.data as Record<string, unknown>, files, signal);
@@ -228,7 +229,7 @@ export function apiCallSurface(workspace: WorkspacePort | null): ApiCallSurface 
     inputSchema: inlineApiCallRequestJsonSchema as Record<string, unknown>,
     upload: false,
     plan: async (args) => {
-      const parsed = inlineApiCallRequestSchema.safeParse(args);
+      const parsed = inlineApiCallRequestSchema.safeParse(withJsonBodyAsText(args));
       return parsed.success
         ? { args: parsed.data as Record<string, unknown> }
         : { error: invalidApiCallArguments(parsed.error) };

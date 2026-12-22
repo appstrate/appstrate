@@ -22,7 +22,7 @@ import {
   ABSOLUTE_MAX_RESPONSE_SIZE,
 } from "../../src/resolvers/http-call-core.ts";
 import { ResolverError } from "../../src/errors.ts";
-import type { ApiCallResponse } from "../../src/resolvers/http-call-core.ts";
+import type { ApiCallRequest, ApiCallResponse } from "../../src/resolvers/http-call-core.ts";
 import type { RunEvent, ToolContext } from "../../src/resolvers/index.ts";
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
@@ -562,6 +562,28 @@ describe("makeApiCallTool execute() — validation errors surface as ResolverErr
       expect(err).toBeInstanceOf(ResolverError);
       expect((err as ResolverError).code).toBe("RESOLVER_BODY_INVALID");
     }
+  });
+
+  it("sends a JSON body as text, typed unless the call types it", async () => {
+    const sent: ApiCallRequest[] = [];
+    const tool = makeApiCallTool(
+      (req) => {
+        sent.push(req);
+        return noopCall();
+      },
+      { name: "acme_p__api_call", description: "Call it." },
+    );
+    const call = { method: "POST", target: "https://api.example.com/x" };
+    await tool.execute({ ...call, body: { url: "https://a.test", tags: ["x"] } }, makeCtx());
+    const typed = { "content-type": "application/vnd.api+json" };
+    await tool.execute({ ...call, headers: typed, body: { a: 1 } }, makeCtx());
+    await tool.execute({ ...call, body: '{"a":1}' }, makeCtx());
+    const json = { "Content-Type": "application/json" };
+    expect(sent.map(({ headers, body }) => ({ headers, body }))).toEqual([
+      { headers: json, body: '{"url":"https://a.test","tags":["x"]}' },
+      { headers: typed, body: '{"a":1}' },
+      { headers: undefined, body: '{"a":1}' },
+    ]);
   });
 
   it("throws ResolverError RESOLVER_BODY_INVALID when fromFile is not a string", async () => {
