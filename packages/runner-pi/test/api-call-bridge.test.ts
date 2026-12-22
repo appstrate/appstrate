@@ -10,7 +10,12 @@
 import { describe, it, expect } from "bun:test";
 import { validateToolArguments } from "@earendil-works/pi-ai";
 import { ApiCallFailureError } from "@appstrate/afps-runtime/errors";
-import type { Tool as AfpsTool, ToolResult } from "@appstrate/afps-runtime/resolvers";
+import {
+  makeApiCallTool,
+  type ApiCallFn,
+  type Tool as AfpsTool,
+  type ToolResult,
+} from "@appstrate/afps-runtime/resolvers";
 import { buildApiCallExtensionFactory } from "../src/api-call-bridge.ts";
 import { integrationOf, presentationOf } from "../src/tool-integration.ts";
 import { makeBundlePackage, makeTestBundle } from "./helpers.ts";
@@ -48,9 +53,13 @@ function bundleWith(
       ...(config ? { integrations_configuration: { [INTEGRATION]: config } } : {}),
     },
   );
-  const integration = makeBundlePackage(INTEGRATION, "1.0.0", "integration" as "agent", {
-    "integration.json": JSON.stringify(manifest),
-  });
+  const integration = makeBundlePackage(
+    INTEGRATION,
+    "1.0.0",
+    "integration" as "agent",
+    {},
+    manifest,
+  );
   return makeTestBundle(root, [integration]);
 }
 
@@ -84,13 +93,16 @@ async function registered(bundle: ReturnType<typeof bundleWith>, resolved: strin
 }
 
 async function registerApiCall(execute: AfpsTool["execute"]) {
-  const events: Array<{ type: string; [k: string]: unknown }> = [];
-  const tool: AfpsTool = {
+  return registerTool({
     name: "acme_api__api_call",
     description: "acme api_call",
     parameters: { type: "object" },
     execute,
-  };
+  });
+}
+
+async function registerTool(tool: AfpsTool) {
+  const events: Array<{ type: string; [k: string]: unknown }> = [];
   const {
     factories: [factory],
   } = await buildApiCallExtensionFactory({
@@ -195,22 +207,50 @@ describe("buildApiCallExtensionFactory", () => {
     });
   });
 
-  // Pi validates arguments against `parameters` before `execute` ever runs.
+  /** The tool a resolver of `@appstrate/afps-runtime` yields, as the bridge registers it. */
+  const resolverTool = (call: ApiCallFn) =>
+    registerTool(makeApiCallTool(call, { name: "acme_api__api_call", description: "acme" }));
+  const ok: ApiCallFn = async () => ({
+    status: 200,
+    headers: {},
+    body: { kind: "text", text: "ok" },
+  });
+  /** Pi validates arguments against `parameters` before `execute` ever runs. */
+  const piAccepts = (parameters: unknown, args: Record<string, string>): boolean => {
+    try {
+      validateToolArguments({ name: "t", description: "", parameters } as never, {
+        type: "toolCall",
+        id: "1",
+        name: "t",
+        arguments: args,
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  it("publishes the schema the call is validated against: `method` is required", async () => {
+    const { parameters, execute } = await resolverTool(ok);
+    const args = { target: "https://api.acme.com/x" };
+    expect((parameters as { required: string[] }).required.toSorted()).toEqual([
+      "method",
+      "target",
+    ]);
+    expect(piAccepts(parameters, args)).toBe(false);
+    await expect(execute("call-1", args)).rejects.toThrow("Invalid api_call arguments: method");
+    expect(piAccepts(parameters, { ...args, method: "GET" })).toBe(true);
+  });
+
+  it("reports one `api_call.called` per call", async () => {
+    const { execute, events } = await resolverTool(ok);
+    await execute("call-1", { method: "GET", target: "https://api.acme.com/x" });
+    expect(events.map((e) => e.type)).toEqual(["api_call.called", "api_call.completed"]);
+  });
+
   it("publishes a target schema Pi accepts for a {{field}} base URL (#1627)", async () => {
-    const { parameters } = await registerApiCall(async () => ({ content: [] }));
-    const accepts = (target: string): boolean => {
-      try {
-        validateToolArguments({ name: "t", description: "", parameters } as never, {
-          type: "toolCall",
-          id: "1",
-          name: "t",
-          arguments: { target },
-        });
-        return true;
-      } catch {
-        return false;
-      }
-    };
+    const { parameters } = await resolverTool(ok);
+    const accepts = (target: string) => piAccepts(parameters, { method: "GET", target });
     expect(accepts("https://api.acme.com/x")).toBe(true);
     expect(accepts("{{site_url}}/wp-json/x")).toBe(true);
     expect(accepts("{{webhook_url}}")).toBe(true);

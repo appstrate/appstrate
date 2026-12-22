@@ -59,7 +59,7 @@ export const registryOffers: Offers = (providerId, modelId) => {
 };
 
 /** Registers the provider definitions of the modules `MODULES` names, without initialising any. */
-export async function registerModuleModelProviders(): Promise<string[]> {
+async function registerModuleModelProviders(): Promise<string[]> {
   const defs = [];
   for (const specifier of getModuleRegistry()) {
     defs.push(...((await importModule(specifier)).modelProviders?.() ?? []));
@@ -68,7 +68,7 @@ export async function registerModuleModelProviders(): Promise<string[]> {
   return defs.map((d) => d.providerId);
 }
 
-export const describeSystemModel = (m: DeclaredSystemModel) =>
+const describeSystemModel = (m: DeclaredSystemModel) =>
   `entry "${m.keyId}": ${m.providerId}/${m.modelId}`;
 
 async function main(): Promise<number> {

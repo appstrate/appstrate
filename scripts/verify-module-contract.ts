@@ -280,6 +280,7 @@ const SERVICE_LEDGER: Record<ServiceMember, NamedLedgerEntry> = {
   checkUsageAllowed: { owners: ["module-chat"] },
   reachableSpaces: { owners: ["module-chat"] },
   transcript: { owners: ["module-chat"] },
+  turnStop: { owners: ["module-chat"] },
   setFileStorageLimit: { owners: ["module-billing"] },
   audit: { owners: ["module-billing"] },
 };

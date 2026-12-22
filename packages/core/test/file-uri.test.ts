@@ -6,9 +6,7 @@
  * {@link extractFileIds} keeps matching only whole-string leaf values inside
  * structured JSON (objects/arrays) and never scans embedded prose, and the
  * single-scheme contract: `appfile://` is the only spelling written AND the
- * only one read. The pre-#1177 `document://` scheme is refused, which the
- * third block below pins from both sides — a `doc_` id fails, and so does the
- * `document://file_…` pairing that no build has ever emitted. The last block
+ * only one read. The last block
  * covers the sibling `upload://` predicate, which every caller of the URI
  * helpers (the API parser, `packages/ui`'s `FileWidget`) shares.
  */
@@ -78,25 +76,15 @@ describe("extractFileIds — unchanged whole-string behavior on structured input
   });
 });
 
-describe("single-scheme contract (#1177)", () => {
+describe("single-scheme contract", () => {
   it("fileUri emits appfile:// and only appfile://", () => {
     expect(fileUri(A)).toBe(`${FILE_URI_PREFIX}${A}`);
     expect(fileUri(A)).toBe(`appfile://${A}`);
   });
 
-  it("parseFileUri refuses the retired document:// scheme", () => {
+  it("parseFileUri reads its own scheme, and rejects a malformed id and a foreign scheme", () => {
     expect(parseFileUri(`appfile://${A}`)).toBe(A);
-    // The only form the retired accept-path could still have matched, and no
-    // build ever emitted it: `document://` was replaced by `appfile://` in the
-    // same issue that eventually re-minted the id prefix to `file_`.
-    expect(parseFileUri(`document://${A}`)).toBeNull();
-    // The form that WAS written under the old scheme fails on the id, which is
-    // why the prefix had nothing left to address.
-    expect(parseFileUri("document://doc_aaaaaaaa")).toBeNull();
-    expect(parseFileUri("appfile://doc_aaaaaaaa")).toBeNull();
-  });
-
-  it("parseFileUri still rejects a malformed id and a foreign scheme", () => {
+    expect(parseFileUri("appfile://upl_aaaaaaaa")).toBeNull();
     expect(parseFileUri("appfile://file_bad")).toBeNull();
     expect(parseFileUri(`file://${A}`)).toBeNull();
     expect(parseFileUri(`upload://upl_aaaaaaaa`)).toBeNull();
@@ -104,21 +92,14 @@ describe("single-scheme contract (#1177)", () => {
 
   it("isFileUri / isAttachmentUri accept appfile:// only", () => {
     expect(isFileUri(`appfile://${A}`)).toBe(true);
-    expect(isFileUri(`document://${A}`)).toBe(false);
     expect(isFileUri(`file://${A}`)).toBe(false);
     // `upload://` is an attachment URI but never a stored-file URI: the two
     // predicates deliberately disagree on it, which is the whole reason both
     // exist.
     expect(isFileUri(`upload://upl_aaaaaaaa`)).toBe(false);
     expect(isAttachmentUri(`appfile://${A}`)).toBe(true);
-    expect(isAttachmentUri(`document://${A}`)).toBe(false);
     expect(isAttachmentUri(`upload://upl_aaaaaaaa`)).toBe(true);
     expect(isAttachmentUri(`https://example.com/x`)).toBe(false);
-  });
-
-  it("extractFileIds and extractFileIdsFromText ignore the retired scheme", () => {
-    expect(extractFileIds({ report: `document://${A}`, images: [`document://${B}`] })).toEqual([]);
-    expect(extractFileIdsFromText(`old document://${A} and new appfile://${B}`)).toEqual([B]);
   });
 });
 

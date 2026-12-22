@@ -992,13 +992,18 @@ describe("the typed tools of a remote MCP integration", () => {
     expect(((await listed.json()) as { code: string }).code).toBe("forbidden");
   });
 
-  it("refuses the retired `integration_id` field and an unknown query parameter", async () => {
+  it("refuses an unknown body field and an invalid or unknown query parameter", async () => {
     await seedProxyIntegration(ctx, remote());
     await seedProxyConnection(ctx, ID, "api_key", { token: TOKEN });
-    const called = await post("call", { integration_id: ID, name: "search" });
+    const called = await post("call", {
+      integration_package_id: ID,
+      name: "search",
+      arguments: {},
+      nope: "x",
+    });
     expect(called.status).toBe(400);
     expect(((await called.json()) as { code: string }).code).toBe("validation_failed");
-    for (const query of [{ integration_id: ID }, { connection_id: "not-a-uuid" }] as Record<
+    for (const query of [{ nope: ID }, { connection_id: "not-a-uuid" }] as Record<
       string,
       string
     >[]) {

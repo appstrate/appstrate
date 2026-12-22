@@ -29,6 +29,7 @@ const OPTIONS = {
 
 const user = (id: string, text: string): TranscriptEntry => ({
   id,
+  turn_id: "trn_1",
   kind: "message",
   role: "user",
   parts: [{ type: "text", content: text }],
@@ -38,6 +39,7 @@ const user = (id: string, text: string): TranscriptEntry => ({
 const turnEnd = (id: string, presetId: string): TranscriptEntry =>
   ({
     id,
+    turn_id: "trn_1",
     kind: "step",
     type: "turn_end",
     level: "info",
@@ -53,6 +55,7 @@ describe("buildConversationHistory", () => {
       user("1", "bonjour"),
       {
         id: "2",
+        turn_id: "trn_1",
         kind: "message",
         role: "assistant",
         model: "claude-test",
@@ -71,13 +74,8 @@ describe("buildConversationHistory", () => {
     });
 
     expect(origins).toEqual(["1", "2"]);
-    const assistant = history[1] as {
-      role: string;
-      model: string;
-      provider: string;
-      content: Array<Record<string, unknown>>;
-    };
-    expect(assistant.role).toBe("assistant");
+    const assistant = history[1];
+    if (assistant?.role !== "assistant") throw new Error("expected the assistant's message");
     // Pi keeps a thinking block only for the model that made it: the stored model is stamped.
     expect(assistant.model).toBe("claude-test");
     expect(assistant.provider).toBe("anthropic");
@@ -99,6 +97,7 @@ describe("buildConversationHistory", () => {
       user("1", "liste"),
       {
         id: "2",
+        turn_id: "trn_1",
         kind: "message",
         role: "assistant",
         finish_reason: "tool_call",
@@ -106,6 +105,7 @@ describe("buildConversationHistory", () => {
       },
       {
         id: "3",
+        turn_id: "trn_1",
         kind: "message",
         role: "tool",
         parts: [{ type: "tool_call_response", id: "call_1", response: "trouvé", is_error: false }],
@@ -119,6 +119,34 @@ describe("buildConversationHistory", () => {
     expect(result).toMatchObject({ role: "toolResult", toolCallId: "call_1", isError: false });
   });
 
+  it("hands a run's notice to the model as its own earlier message, and no other `turn_end`", () => {
+    const notice: TranscriptEntry = {
+      id: "4",
+      turn_id: "run_notice_run_1",
+      kind: "step",
+      type: "turn_end",
+      level: "info",
+      data: {
+        finish_reason: "stop",
+        run_notice: {
+          runId: "run_1",
+          spaceId: "spc_1",
+          packageId: null,
+          status: "success",
+          files: [{ id: "file_report001", name: "report.html", size: 12 }],
+        },
+      },
+    };
+    const { history, origins } = buildConversationHistory(
+      [user("1", "go"), turnEnd("3", "preset-a"), notice],
+      MODEL,
+      OPTIONS,
+    );
+    expect(origins).toEqual(["1", "4"]);
+    expect(history[1]).toMatchObject({ role: "assistant", stopReason: "stop" });
+    expect(JSON.stringify(history[1])).toContain("appfile://file_report001");
+  });
+
   const assistant = (
     id: string,
     finish: "stop" | "cancelled" | "length" | "tool_call",
@@ -126,6 +154,7 @@ describe("buildConversationHistory", () => {
     model = "claude-test",
   ): TranscriptEntry => ({
     id,
+    turn_id: "trn_1",
     kind: "message",
     role: "assistant",
     model,
@@ -149,6 +178,7 @@ describe("buildConversationHistory", () => {
           // What Pi records for a call of a message cut at the token limit: never executed.
           {
             id: "3",
+            turn_id: "trn_1",
             kind: "message",
             role: "tool",
             parts: [
@@ -289,7 +319,14 @@ describe("buildConversationHistory", () => {
       const { history } = buildConversationHistory(
         [
           user("1", "go"),
-          { ...assistant("2", "stop", [{ type: "text", content: "Salut" }]), model: undefined },
+          {
+            id: "2",
+            turn_id: "trn_1",
+            kind: "message",
+            role: "assistant",
+            finish_reason: "stop",
+            parts: [{ type: "text", content: "Salut" }],
+          },
           turnEnd("3", "preset-1"),
         ],
         PROXY,
@@ -309,6 +346,7 @@ describe("buildConversationHistory", () => {
         ]),
         {
           id: "3",
+          turn_id: "trn_1",
           kind: "message",
           role: "tool",
           parts: [
@@ -332,6 +370,7 @@ describe("buildConversationHistory", () => {
       user("1", "go"),
       {
         id: "2",
+        turn_id: "trn_1",
         kind: "step",
         type: "reprompt",
         level: "info",
@@ -350,6 +389,7 @@ describe("resolveSummaryCheckpoint", () => {
   const compaction = (id: string, keptFrom: string): TranscriptEntry =>
     ({
       id,
+      turn_id: "trn_1",
       kind: "step",
       type: "compaction",
       level: "info",

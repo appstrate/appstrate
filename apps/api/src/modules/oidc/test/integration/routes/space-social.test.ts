@@ -90,9 +90,8 @@ describe("/api/spaces/:id/social-providers/:provider", () => {
     expect(res.status).toBe(404);
   });
 
-  // A malformed id is NOT "a space that is not yours": these routes now run the
-  // canonical `validateSpaceInOrg`, whose shape guard answers 400 and names the
-  // retired `app_` prefix when that is what arrived.
+  // A malformed id is NOT "a space that is not yours": these routes run the
+  // canonical `validateSpaceInOrg`, whose shape guard answers 400.
   it("400s for a malformed space id", async () => {
     const res = await app.request(`/api/spaces/spc_doesnotexist/social-providers/google`, {
       headers: authHeaders(ctx),

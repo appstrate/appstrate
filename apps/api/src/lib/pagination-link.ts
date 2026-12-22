@@ -10,14 +10,14 @@
  * what the body shape is.
  *
  * Two flavours covered here:
- *   - `setCursorLinkHeader` — Stripe-style `startingAfter` / `endingBefore`
- *                             (e.g. `/api/end-users`), wrapping `@appstrate/core/pagination-link`
+ *   - `setCursorLinkHeader` — Stripe-style `startingAfter` (e.g. `/api/end-users`),
+ *                             wrapping `@appstrate/core/pagination-link`
  *                             (shared with module routers) rooted on `APP_URL`
- *   - `setOffsetLinkHeader` — `limit` + `offset` (e.g. `/api/runs`)
+ *   - `setOffsetLinkHeader` — `limit` + `offset` (e.g. `/api/integrations`)
  * A transcript's `after` link is `respondTranscriptPage`'s (`@appstrate/core/transcript-page`).
  *
  * The helpers write directly into the response via `c.header(...)`
- * and silently no-op when there is no next/prev — RFC 5988 allows a
+ * and silently no-op when there is no other page — RFC 5988 allows a
  * partial set of relations.
  */
 
@@ -29,8 +29,8 @@ type WithoutOrigin<T extends (...args: never[]) => void> = Omit<Parameters<T>[0]
 
 /**
  * Set RFC 5988 `Link` header for cursor-paginated responses (Stripe-style
- * `next` → `?startingAfter=<lastId>`, `prev` → `?endingBefore=<firstId>`),
- * rooted on `APP_URL`. The logic lives in core, shared with module routers.
+ * `next` → `?startingAfter=<lastId>`), rooted on `APP_URL`. The logic lives in
+ * core, shared with module routers.
  */
 export function setCursorLinkHeader(args: WithoutOrigin<typeof setCoreCursorLinkHeader>): void {
   setCoreCursorLinkHeader({ ...args, publicOrigin: getPublicAppOrigin() });

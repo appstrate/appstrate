@@ -27,11 +27,12 @@ import { clearResolvedModelCache } from "../../../src/services/resolved-model-ca
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, authHeaders, type TestContext } from "../../helpers/auth.ts";
 import {
+  createOrgModel,
   inlineAgentManifest,
   waitForRunPipelineSettled,
 } from "../../helpers/run-connection-fixtures.ts";
 import { createApiKeyCredential } from "../../../src/services/model-providers/credentials.ts";
-import { createOrgModel, setDefaultModel } from "../../../src/services/org-models.ts";
+import { setDefaultModel } from "../../../src/services/org-models.ts";
 
 const app = getTestApp();
 

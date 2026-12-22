@@ -316,7 +316,7 @@ JWT claims
 Status vocabulary:
 
 - **Access**: `fresh` (> 30s remaining) · `rotating-soon` (< 30s — `api.ts` will rotate on the next call) · `expired` (past TTL; claims still render for diagnostics)
-- **Refresh**: `valid` (> 24h remaining) · `expiring-soon` (< 24h) · `expired` (re-run `appstrate login`) · `not stored` (legacy 1.x credentials)
+- **Refresh**: `valid` (> 24h remaining) · `expiring-soon` (< 24h) · `expired` (re-run `appstrate login`)
 
 No network call — this command inspects local state only. A refresh token revoked server-side still looks `valid` here by design. Use `whoami` for a server-authoritative identity check.
 

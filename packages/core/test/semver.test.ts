@@ -75,11 +75,11 @@ describe("matchVersion", () => {
 
 describe("resolveVersionFromCatalog", () => {
   const versions = [
-    { id: 1, version: "1.0.0", yanked: false },
-    { id: 2, version: "1.1.0", yanked: false },
-    { id: 3, version: "2.0.0", yanked: false },
-    { id: 4, version: "2.0.1", yanked: true },
-    { id: 5, version: "3.0.0-beta.1", yanked: false },
+    { id: 1, version: "1.0.0" },
+    { id: 2, version: "1.1.0" },
+    { id: 3, version: "2.0.0" },
+    { id: 4, version: "2.0.1" },
+    { id: 5, version: "3.0.0-beta.1" },
   ];
 
   const distTags = [
@@ -90,10 +90,6 @@ describe("resolveVersionFromCatalog", () => {
   // --- Exact match ---
   it("exact match returns version id", () => {
     expect(resolveVersionFromCatalog("1.0.0", versions, distTags)).toBe(1);
-  });
-
-  it("exact match on yanked version still resolves (like npm)", () => {
-    expect(resolveVersionFromCatalog("2.0.1", versions, distTags)).toBe(4);
   });
 
   it("exact match for non-existent version returns null", () => {
@@ -113,18 +109,13 @@ describe("resolveVersionFromCatalog", () => {
     expect(resolveVersionFromCatalog("nightly", versions, distTags)).toBeNull();
   });
 
-  it("dist-tag pointing to yanked version returns null (excludes yanked)", () => {
-    const yankedDistTags = [{ tag: "old", versionId: 4 }];
-    expect(resolveVersionFromCatalog("old", versions, yankedDistTags)).toBeNull();
-  });
-
   // --- Semver range ---
-  it("^1.0.0 resolves to highest compatible non-yanked", () => {
+  it("^1.0.0 resolves to highest compatible", () => {
     expect(resolveVersionFromCatalog("^1.0.0", versions, distTags)).toBe(2); // 1.1.0
   });
 
-  it("^2.0.0 resolves to 2.0.0 (2.0.1 is yanked)", () => {
-    expect(resolveVersionFromCatalog("^2.0.0", versions, distTags)).toBe(3); // 2.0.0
+  it("^2.0.0 resolves to the highest version, not to the tagged one", () => {
+    expect(resolveVersionFromCatalog("^2.0.0", versions, distTags)).toBe(4); // 2.0.1
   });
 
   it(">=3.0.0 matches prerelease if it's the only candidate", () => {

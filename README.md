@@ -12,7 +12,7 @@ An open-source platform for running autonomous AI agents, with a sandboxed works
 
 ## Concepts
 
-Appstrate uses the [AFPS](https://github.com/appstrate/afps-spec) (Agent Format Packaging Standard) packaging model. Everything is a **package** with a manifest, a version, and a scope.
+Appstrate uses the [AFPS](https://github.com/afps-spec/afps-spec) (Agent Format Packaging Standard) packaging model. Everything is a **package** with a manifest, a version, and a scope.
 
 ```
                 ┌───────────────────────────────┐
@@ -185,7 +185,7 @@ appstrate/
 │   ├── cli/                  # @appstrate/cli — channel-aware install + self-update + doctor
 │   │
 │   └── web/src/              # React 19 SPA (Vite + React Query v5 + Zustand)
-│       ├── pages/            # Route pages (React Router v7)
+│       ├── pages/            # Route pages (React Router v8)
 │       ├── hooks/            # React Query + SSE realtime hooks
 │       ├── components/       # UI components (modals, forms, editors)
 │       └── stores/           # Zustand stores (auth, org, space, sidebar, theme)
@@ -357,7 +357,7 @@ Test infrastructure (PostgreSQL, Redis, MinIO, DinD) is started automatically by
 - **API**: Hono (SSE, middleware, routing)
 - **Database**: PostgreSQL 16 + Drizzle ORM
 - **Auth**: Better Auth (cookie sessions) + API keys (`apst_*`)
-- **Frontend**: React 19 + Vite + React Router v7 + React Query v5 + Zustand
+- **Frontend**: React 19 + Vite + React Router v8 + React Query v5 + Zustand
 - **Styling**: Tailwind CSS 4 (`@tailwindcss/vite` plugin + `tailwind-merge`, dark theme via `@theme inline`)
 - **i18n**: i18next (fr default, en)
 - **Docker**: fetch() + unix socket (not dockerode)

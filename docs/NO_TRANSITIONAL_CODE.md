@@ -307,7 +307,9 @@ A boot refusal that waits on a one-off data script (§2's `scripts/migration/`) 
 guard that has a home: an entry of `PENDING_DATA_SCRIPTS`
 (`apps/api/src/lib/boot-guards/pending-data-scripts.ts`), which records the script, the drizzle
 migration that opened the window, what is broken until it runs, and the condition under which the
-entry goes. It is retired by deleting that entry and its test case, nothing else.
+entry goes, with everything that goes with it. It is retired by deleting what that condition names,
+nothing else, once the upgrade floor reaches the release that shipped the script ("How to retire",
+step 4).
 
 Two consequences worth stating, because they are where this gets uncomfortable:
 
@@ -370,10 +372,15 @@ why.
    a `WHERE` clause that is exactly the condition it removes.
 3. Rehearse it against a restored copy of production (`pg_dump` → throwaway
    container → apply → verify). Record the row counts.
-4. Run it, verify, and delete nothing else — the script stays as the record of
-   what was done, outside the replay path. A script below the supported upgrade
-   floor that a later schema change breaks is deleted with its test: the release
-   tag that shipped it is the record.
+4. Run it, verify, and keep it while it is above the upgrade floor, the oldest
+   release an upgrade starts from (`scripts/migration/README.md` states it). A
+   release whose scripts must have run before a later one serves (a boot guard or
+   a drizzle refusal waits on them) is a mandatory stop. The floor is one of them,
+   and it rises to the next stop once two more recent stops exist. The PR that
+   raises it deletes every script below the new floor, with its tests, its README
+   section, its `PENDING_DATA_SCRIPTS` entry and whatever that entry's
+   `removeWhen` names. The release tag that shipped a script is then its record,
+   with its row in the README's Log.
 5. If the old form can still arrive from outside (an env var, a stored token, a
    third-party payload), make it **fail loudly**. Never make it work — unless a
    tool already stands in that path, in which case have the TOOL rewrite the old

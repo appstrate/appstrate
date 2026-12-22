@@ -21,6 +21,7 @@ describe("billing email templates", () => {
       planName: "Starter",
       price: 29,
       periodEnd: "2026-04-27T00:00:00.000Z",
+      billingUrl: "https://app.example.com/o/org-1/settings/billing",
       locale: "fr" as const,
     };
 
@@ -94,17 +95,17 @@ describe("billing email templates", () => {
 
     it("renders second attempt with more urgency", () => {
       const result = renderPaymentFailedEmail({ ...baseProps, attemptNumber: 2 });
-      expect(result.html).toContain("Deuxieme tentative");
+      expect(result.html).toContain("Deuxième tentative");
     });
 
     it("renders third+ attempt as final warning", () => {
       const result = renderPaymentFailedEmail({ ...baseProps, attemptNumber: 3 });
-      expect(result.html).toContain("Derniere tentative");
+      expect(result.html).toContain("Dernière tentative");
     });
 
     it("clamps attempt number above 3 to final warning", () => {
       const result = renderPaymentFailedEmail({ ...baseProps, attemptNumber: 5 });
-      expect(result.html).toContain("Derniere tentative");
+      expect(result.html).toContain("Dernière tentative");
     });
 
     it("renders English version", () => {
@@ -147,9 +148,9 @@ describe("billing email templates", () => {
         resubscribeUrl: "/settings/billing",
         locale: "fr",
       });
-      expect(result.subject).toContain("expire");
+      expect(result.subject).toContain("expiré");
       expect(result.html).toContain("/settings/billing");
-      expect(result.html).toContain("reabonner");
+      expect(result.html).toContain("réabonner");
     });
 
     it("renders English version", () => {
@@ -171,12 +172,13 @@ describe("billing email templates", () => {
       newPlanName: "Pro",
       newPrice: 99,
       effectiveDate: "2026-04-01T00:00:00.000Z",
+      billingUrl: "https://app.example.com/o/org-1/settings/billing",
       locale: "fr" as const,
     };
 
     it("renders French plan change", () => {
       const result = renderPlanChangedEmail(baseProps);
-      expect(result.subject).toContain("modifie");
+      expect(result.subject).toContain("modifié");
       expect(result.html).toContain("Starter");
       expect(result.html).toContain("Pro");
       expect(result.html).toContain("99");
@@ -257,6 +259,7 @@ describe("billing email templates", () => {
         planName: "Starter",
         price: 29,
         periodEnd: "2026-04-27T00:00:00.000Z",
+        billingUrl: "https://app.example.com/o/org-1/settings/billing",
         locale: "fr",
       });
       expect(result.subject).toBe("Votre abonnement est actif");
@@ -282,6 +285,7 @@ describe("billing email templates", () => {
       planName: "Starter",
       price: 29,
       periodEnd: "2026-04-27T00:00:00.000Z",
+      billingUrl: "https://app.example.com/o/org-1/settings/billing",
       locale: "fr" as const,
     };
 
@@ -347,6 +351,7 @@ describe("billing email templates", () => {
             newPlanName: "Pro",
             newPrice: 99,
             effectiveDate: "2026-04-01T00:00:00.000Z",
+            billingUrl: "https://app.example.com/o/org-1/settings/billing",
             locale: "fr",
           },
           context,
@@ -417,7 +422,7 @@ describe("billing CTA links", () => {
     expect(url).toBe("https://app.example.com/o/acme/settings/billing");
   });
 
-  it("renders quota-warning and payment-failed with a clickable absolute CTA", () => {
+  it("renders the billing-page emails with a clickable absolute CTA", () => {
     const rendered = [
       renderQuotaWarningEmail({
         planName: "Starter",
@@ -432,6 +437,21 @@ describe("billing CTA links", () => {
         amount: 29,
         attemptNumber: 1,
         updateUrl: url,
+        locale: "fr",
+      }),
+      renderSubscriptionConfirmedEmail({
+        planName: "Starter",
+        price: 29,
+        periodEnd: "2026-04-27T00:00:00.000Z",
+        billingUrl: url,
+        locale: "fr",
+      }),
+      renderPlanChangedEmail({
+        oldPlanName: "Starter",
+        newPlanName: "Pro",
+        newPrice: 99,
+        effectiveDate: "2026-04-27T00:00:00.000Z",
+        billingUrl: url,
         locale: "fr",
       }),
     ];

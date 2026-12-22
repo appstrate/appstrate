@@ -14,7 +14,7 @@ interface ForwardVersionResult {
 
 /**
  * Validate that `newVersion` is strictly higher than all existing versions.
- * Callers must pass ALL versions (including yanked) to prevent re-publishing.
+ * Callers must pass ALL versions to prevent re-publishing.
  * Rejects duplicates and versions not higher than the current maximum.
  */
 function validateForwardVersion(
@@ -43,8 +43,8 @@ function validateForwardVersion(
 }
 
 /**
- * Find the best candidate for dist-tag reassignment after a yank:
- * highest non-yanked, non-prerelease version.
+ * Find the best candidate for dist-tag reassignment after a version is deleted:
+ * highest non-prerelease version.
  */
 function findBestStableVersion(
   candidates: Array<{ id: number; version: string }>,
@@ -102,20 +102,20 @@ export function planCreateVersionOutcome(
   };
 }
 
-/** Instruction for reassigning or deleting a dist-tag after a version yank. */
+/** Instruction for reassigning or deleting a dist-tag after a version is deleted. */
 export type TagReassignment =
   { tag: string; action: "reassign"; newVersionId: number } | { tag: string; action: "delete" };
 
 /**
- * Plan dist-tag reassignments after a yank.
+ * Plan dist-tag reassignments after a version is deleted; `candidates` are the versions left.
  * Returns instructions for each affected tag: reassign to best stable, or delete.
  */
 export function planTagReassignment(
   affectedTags: { tag: string }[],
-  nonYankedCandidates: { id: number; version: string }[],
+  candidates: { id: number; version: string }[],
 ): TagReassignment[] {
   if (affectedTags.length === 0) return [];
-  const best = findBestStableVersion(nonYankedCandidates);
+  const best = findBestStableVersion(candidates);
   return affectedTags.map(({ tag }) =>
     best
       ? { tag, action: "reassign" as const, newVersionId: best.id }

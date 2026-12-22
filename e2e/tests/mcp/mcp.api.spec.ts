@@ -130,15 +130,6 @@ test.describe("MCP over an API key (full stack)", () => {
     const names = ((list.envelope.result?.tools as Array<{ name: string }>) ?? [])
       .map((t) => t.name)
       .sort();
-    // The pre-#1177 names (`list_documents`, `read_document`,
-    // `validate_package_document`, `import_package_document`) are not
-    // registered at all — not even as hidden aliases. They were once
-    // callable-but-unlisted because the server advertises
-    // `tools: { listChanged: false }`, so a client that listed before an
-    // upgrade and calls an old name after it is behaving correctly. Removing
-    // them costs such a client one `-32602 Unknown tool` and a re-list;
-    // keeping them cost a permanent second dispatch path. See
-    // `apps/api/src/modules/mcp/tools.ts` (`buildMcpTools`).
     expect(names).toEqual([
       "call_integration_tool",
       "describe",

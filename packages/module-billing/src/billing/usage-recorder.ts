@@ -801,7 +801,6 @@ function emitQuotaSignals(debit: AccountDebit): void {
         creditsUsed,
         creditQuota,
         upgradeUrl,
-        locale: "fr",
       }));
     }
   }

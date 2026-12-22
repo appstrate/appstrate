@@ -218,6 +218,26 @@ describe("OIDC per-space social auth — E2E (space-level clients)", () => {
     expect(resolves.filter((e) => e.provider === "google" && e.hit)).toHaveLength(1);
   });
 
+  it("requests the space's stored scopes on top of the provider's defaults", async () => {
+    const { spaceId, clientId } = await setupSpaceClient({ google: true });
+    const requested = async () => {
+      const res = await signInSocial("google", authorizeURL(clientId));
+      expect(res.status).toBe(200);
+      const { url } = (await res.json()) as { url: string };
+      return new URL(url).searchParams.get("scope")!.split(" ");
+    };
+    const defaults = await requested();
+    expect(defaults).toContain("openid");
+
+    const extra = "https://www.googleapis.com/auth/calendar.readonly";
+    await upsertSocialProvider(spaceId, "google", {
+      clientId: TENANT_GOOGLE_CLIENT_ID,
+      clientSecret: TENANT_GOOGLE_SECRET,
+      scopes: [extra],
+    });
+    expect(await requested()).toEqual([...defaults, extra]);
+  });
+
   it("answers 503 — never the instance creds — when the tenant secret is under a missing kid", async () => {
     const { spaceId, clientId } = await setupSpaceClient({ google: true });
     await db

@@ -9,7 +9,6 @@ import {
   isUsableToolStatus,
   latestApprovals,
   reviewItems,
-  reviewKey,
   type ToolPolicy,
 } from "../integration-tool-policy";
 
@@ -158,13 +157,5 @@ describe("isUsableToolStatus", () => {
     for (const status of ["missing", "pending", "blocked"] as const) {
       expect(isUsableToolStatus(status)).toBe(false);
     }
-  });
-});
-
-describe("reviewKey", () => {
-  it("tells apart two definitions of one tool", () => {
-    const key = (name: string, fingerprint: string | null) => reviewKey({ name, fingerprint });
-    expect(key("search", "a")).not.toBe(key("search", "b"));
-    expect(key("export", null)).toBe(key("export", null));
   });
 });

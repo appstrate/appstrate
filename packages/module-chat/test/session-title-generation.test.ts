@@ -23,6 +23,7 @@ import {
   type FirstTurnTitleInput,
 } from "../src/session-title.ts";
 import type { ResolvedPiChatModelBinding } from "@appstrate/runner-pi/model-binding";
+import { subscriptionRequests } from "./subscription-requests.ts";
 
 describe("cleanGeneratedTitle", () => {
   it("keeps a plain title", () => {
@@ -73,11 +74,15 @@ describe("titlePrompt", () => {
   });
 });
 
+const platformApp = (async () => new Response()) as unknown as typeof fetch;
+const provider = (async () => new Response()) as unknown as typeof fetch;
+
 const proxyBinding = {
   authMode: "proxy",
   model: { id: "preset_1", api: "openai-completions" },
   provider: "openai",
   runtimeApiKey: "proxy",
+  dispatch: platformApp,
   metering: { kind: "proxy" },
 } as unknown as ResolvedPiChatModelBinding;
 
@@ -86,6 +91,7 @@ const oauthBinding = {
   model: { id: "claude-sonnet", api: "anthropic-messages" },
   provider: "anthropic",
   runtimeApiKey: "sk-ant-oat-token",
+  requests: subscriptionRequests("sk-ant-oat-read-again", { fetch: provider }),
   metering: { kind: "inline", cost: null },
 } as unknown as ResolvedPiChatModelBinding;
 
@@ -131,6 +137,8 @@ describe("titleFirstTurn", () => {
     expect(calls[0]!.systemPrompt).toBe(TITLE_SYSTEM_PROMPT);
     expect(calls[0]!.apiKey).toBe("proxy");
     expect(calls[0]!.headers).toEqual({ authorization: "Bearer minted" });
+    // The bearer never crosses a socket: the turn's own dispatch carries it.
+    expect(calls[0]!.fetch).toBe(platformApp);
     // Room for a model that reasons before it answers (its thinking counts against the cap).
     expect(calls[0]!.maxTokens).toBe(TITLE_MAX_TOKENS);
     expect(TITLE_MAX_TOKENS).toBeGreaterThanOrEqual(1_000);
@@ -141,22 +149,25 @@ describe("titleFirstTurn", () => {
     expect(recorded).toEqual([]);
   });
 
-  it("meters a subscription call inline on the session", async () => {
+  it("sends a subscription call with the token of the moment and meters it inline", async () => {
     const recorded: Record<string, unknown>[] = [];
-    let headers: unknown = "unset";
+    const calls: CompleteTextInput[] = [];
     await titleFirstTurn(
       input({ binding: oauthBinding, recordUsage: (r) => recorded.push(r as never) }),
       {
         readTitle: async () => "Salut tu peux m'aider",
         complete: async (call) => {
-          headers = call.headers;
+          calls.push(call);
           return { text: "Plan", usage };
         },
         applyTitle: async () => ({ orgId: "org_1", userId: "usr_1" }),
         notify: () => {},
       },
     );
-    expect(headers).toBeUndefined();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.headers).toBeUndefined();
+    expect(calls[0]!.apiKey).toBe("sk-ant-oat-read-again");
+    expect(calls[0]!.fetch).toBe(provider);
     expect(recorded).toHaveLength(1);
     expect(recorded[0]).toMatchObject({
       chatSessionId: "chs_1",

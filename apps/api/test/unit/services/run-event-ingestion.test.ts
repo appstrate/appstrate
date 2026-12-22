@@ -173,6 +173,41 @@ describe("verifyRunSignatureHeaders", () => {
   });
 });
 
+describe("verifyRunSignatureHeaders on a run with no secret", () => {
+  const body = "{}";
+
+  for (const guess of ["", "null", "undefined", "s".repeat(32)]) {
+    it(`refuses a signature keyed on ${JSON.stringify(guess)}, as any invalid one`, () => {
+      const signed = sign({
+        msgId: "msg_1",
+        timestampSec: Math.floor(Date.now() / 1000),
+        body,
+        secret: guess,
+      });
+      const attempt = (run: RunSinkContext): unknown => {
+        try {
+          verifyRunSignatureHeaders({
+            run,
+            body,
+            signatureHeader: signed["webhook-signature"],
+            msgIdHeader: signed["webhook-id"],
+            timestampHeader: signed["webhook-timestamp"],
+          });
+        } catch (err) {
+          return err;
+        }
+        return undefined;
+      };
+
+      const refused = attempt(makeRun({ sinkSecretEncrypted: null }));
+      expect(refused).toBeInstanceOf(ApiError);
+      expect(refused).toMatchObject({ status: 401, code: "invalid_signature" });
+      const wrongSecret = attempt(makeRun({ sinkSecretEncrypted: encrypt("other".repeat(8)) }));
+      expect((refused as ApiError).message).toBe((wrongSecret as ApiError).message);
+    });
+  }
+});
+
 describe("assertSinkOpen", () => {
   it("passes on an open sink", () => {
     expect(() => assertSinkOpen(makeRun())).not.toThrow();
@@ -243,8 +278,6 @@ describe("mintSinkCredentials", () => {
       finalize_url: `${base}/events/finalize`,
       mcp_url: `${base}/mcp`,
       heartbeat_url: `${base}/events/heartbeat`,
-      workspace_url: `${base}/workspace`,
-      files_url: `${base}/files`,
     });
   });
 

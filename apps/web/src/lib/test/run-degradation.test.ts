@@ -19,7 +19,7 @@ describe("unavailableReasonKey", () => {
       expect(i18n.exists(key, { ns: "agents" })).toBe(true);
     }
     expect(i18n.t(unavailableReasonKey("blocked_in_space"), { ns: "agents" })).toBe(
-      "Bloqué dans cet espace",
+      "Bloqué par l’espace ou l’organisation",
     );
   });
 });

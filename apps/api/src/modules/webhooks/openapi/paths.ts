@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { SPACE_ID_RE } from "@appstrate/db/ids";
+import { webhookEventSchema } from "../service.ts";
+
+const eventItems = { type: "string", enum: webhookEventSchema.options } as const;
 
 /** Shared webhook creation properties (DRY across oneOf variants). */
 const sharedCreateProps = {
@@ -10,18 +13,7 @@ const sharedCreateProps = {
     minItems: 1,
     description:
       "`credential.needs_reconnection` is announced once, best effort, when a stored credential dies. Payload and routing: docs/site/features/webhooks.mdx.",
-    items: {
-      type: "string",
-      enum: [
-        "run.started",
-        "run.success",
-        "run.failed",
-        "run.timeout",
-        "run.cancelled",
-        "run.connection_missing",
-        "credential.needs_reconnection",
-      ],
-    },
+    items: eventItems,
   },
   packageId: { type: ["string", "null"] },
   payloadMode: { type: "string", enum: ["full", "summary"], default: "full" },
@@ -43,7 +35,7 @@ export const webhooksPaths = {
       tags: ["Webhooks"],
       summary: "Create a webhook",
       description:
-        "Create a webhook endpoint. Requires `webhooks:write` in the space named by `X-Space-Id` or `org-webhooks:write`, checked before the body is read; the body's `level` then decides which of the two applies. A credential confined to spaces (a space key or token, a space allowlist) cannot create an org-level webhook (403). The secret is returned once in the response. Max 20 webhooks per org.",
+        "Create a webhook endpoint. Requires `webhooks:write` in the space named by `X-Space-Id` or `org-webhooks:write`, checked before the body is read; the body's `level` then decides which of the two applies. A credential confined to spaces (a space key or token, a space allowlist) cannot create an org-level webhook (403). The secret is returned once in the response. At most 20 org-level webhooks per organization and 20 space-level webhooks per space (`400 webhook_limit_reached`).",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -131,7 +123,7 @@ export const webhooksPaths = {
                       secret: {
                         type: "string",
                         description:
-                          "Webhook secret (whsec_ prefix). Store securely — shown only once.",
+                          "Signing secret: `whsec_` followed by the base64 of the HMAC-SHA256 key, as Standard Webhooks libraries read it. Store securely — shown only once.",
                       },
                     },
                   },
@@ -149,7 +141,7 @@ export const webhooksPaths = {
                 enabled: true,
                 createdAt: "2026-01-15T10:30:00Z",
                 updatedAt: "2026-01-15T10:30:00Z",
-                secret: "whsec_k3x9m2pq7r4t1w6y0a5d8g",
+                secret: "whsec_RXhhbXBsZSBzaWduaW5nIGtleSwgMzIgYnl0ZXMhISE=",
               },
             },
           },
@@ -313,18 +305,7 @@ export const webhooksPaths = {
                 events: {
                   type: "array",
                   minItems: 1,
-                  items: {
-                    type: "string",
-                    enum: [
-                      "run.started",
-                      "run.success",
-                      "run.failed",
-                      "run.timeout",
-                      "run.cancelled",
-                      "run.connection_missing",
-                      "credential.needs_reconnection",
-                    ],
-                  },
+                  items: eventItems,
                 },
                 packageId: { type: ["string", "null"] },
                 payloadMode: { type: "string", enum: ["full", "summary"] },
@@ -427,8 +408,22 @@ export const webhooksPaths = {
                 },
               },
               example: {
-                eventId: "evt_test_cm2def456",
-                payload: { type: "test.ping", webhookId: "wh_cm1abc123" },
+                eventId: "evt_cm2def456",
+                payload: {
+                  id: "evt_cm2def456",
+                  object: "event",
+                  type: "test.ping",
+                  apiVersion: "2026-03-21",
+                  timestamp: "2026-01-15T10:30:00.000Z",
+                  data: {
+                    object: {
+                      object: "run",
+                      id: "run_test",
+                      packageId: "test",
+                      status: "success",
+                    },
+                  },
+                },
               },
             },
           },
@@ -504,8 +499,8 @@ export const webhooksPaths = {
                 },
               },
               example: {
-                secret: "whsec_n4w8s3cr3tR0t4t3dK3y",
-                secretPrevious: "whsec_pr3v10us3cr3tT0R3t1r3",
+                secret: "whsec_TmV3IGV4YW1wbGUgc2lnbmluZyBrZXksIDMyIGJ5dGU=",
+                secretPrevious: "whsec_RXhhbXBsZSBzaWduaW5nIGtleSwgMzIgYnl0ZXMhISE=",
                 rotationWindowEndsAt: "2026-05-04T12:00:00.000Z",
               },
             },
@@ -580,7 +575,7 @@ export const webhooksPaths = {
                         id: { type: "string" },
                         eventId: { type: "string" },
                         eventType: { type: "string" },
-                        status: { type: "string", enum: ["pending", "success", "failed"] },
+                        status: { type: "string", enum: ["success", "failed"] },
                         statusCode: { type: ["integer", "null"] },
                         latency: {
                           type: ["integer", "null"],

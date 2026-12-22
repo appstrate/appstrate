@@ -7,22 +7,21 @@
  *
  *   POST /api/runs/:id/events           — one signed CloudEvent
  *   POST /api/runs/:id/events/finalize  — terminal RunResult, idempotent
+ *   POST /api/runs/:id/events/heartbeat — keep-alive
  *   POST /api/runs/:id/mcp              — the run MCP server of a remote run
  *
  * Authentication is Standard Webhooks HMAC (via `verifyRunSignature` and
- * `verifyRunCallSignature`). No
- * user principal — the request's legitimacy is proven cryptographically.
- * The middleware populates `c.get("run")` with the sink context; handlers
- * consume that and never dereference `c.get("user")` (there isn't one).
+ * `verifyRunCallSignature`). No user principal — the request's legitimacy is
+ * proven cryptographically. A run the platform hosts answers the 404 of an
+ * unknown run. The middleware populates `c.get("run")` with the sink context;
+ * handlers consume that and never dereference `c.get("user")` (there isn't one).
  *
- * Contract: this router plus `services/run-event-ingestion.ts`, which owns
- * the signed-event validation. There is no `docs/specs/` directory in this
- * repo.
+ * The events' persistence lives in `services/run-event-ingestion.ts`.
  */
 
 import { Hono } from "hono";
 import { z } from "zod";
-import { methodNotAllowed, notFound } from "../lib/errors.ts";
+import { methodNotAllowed } from "../lib/errors.ts";
 import { readJsonBody } from "@appstrate/core/request-body";
 import {
   RUN_ROUTE_RATE_PER_MIN,
@@ -76,41 +75,6 @@ export const CloudEventEnvelopeSchema = z
  * The outcome fields stay strict: `status` is required, and so is `usage` on
  * a `success` (zero tokens → `failed`, see `finalizeRun`).
  */
-/** Ingest bounds for the artifacts summary: the producer's, `summarizeArtifacts` in `packages/runner-pi/src/workspace-files.ts`. */
-const MAX_ARTIFACTS_FAILED = 1000;
-const MAX_ARTIFACT_NAME_LEN = 512;
-const MAX_ARTIFACT_CODE_LEN = 64;
-
-/**
- * Clamp an oversized artifacts summary to the ingest bounds BEFORE Zod
- * validation, so a version-skewed container that emits an over-long `failed`
- * list (or over-long name/code strings) still finalizes with a TRUNCATED
- * summary rather than tripping a hard 400. Only SIZE is clamped here; the
- * schema behind it strips unknown keys and `.catch`es anything still invalid,
- * so the whole field degrades to absent rather than failing the finalize. Pure
- * + defensive: any non-object / missing-`failed` input is returned unchanged.
- */
-function clampArtifacts(input: unknown): unknown {
-  if (typeof input !== "object" || input === null) return input;
-  const obj = input as Record<string, unknown>;
-  if (!Array.isArray(obj.failed)) return input;
-  const failed = obj.failed.slice(0, MAX_ARTIFACTS_FAILED).map((entry) => {
-    if (typeof entry !== "object" || entry === null) return entry;
-    const e = entry as Record<string, unknown>;
-    return {
-      ...e,
-      ...(typeof e.name === "string" ? { name: e.name.slice(0, MAX_ARTIFACT_NAME_LEN) } : {}),
-      ...(typeof e.code === "string" ? { code: e.code.slice(0, MAX_ARTIFACT_CODE_LEN) } : {}),
-    };
-  });
-  return { ...obj, failed };
-}
-
-/**
- * Exported so the tolerance contract above can be unit-tested directly
- * (apps/api/test/unit/finalize-artifacts-tolerance.test.ts) without a DB or a
- * signed request. The route is the only production consumer.
- */
 export const RunResultSchema = z
   .object({
     output: z.unknown().nullable().optional(),
@@ -141,48 +105,6 @@ export const RunResultSchema = z
     // `runs.cost` is correct even when `process.exit()` aborts the
     // metric POST. Degrades to undefined on a bad value.
     cost: z.number().nonnegative().optional().catch(undefined),
-    // Terminal outputs-sweep summary (files hardening). Snake_case inner
-    // keys, matching the persisted `runs.artifacts` column.
-    //
-    // A SOFT partial-deliverables SIGNAL. Finalize reports the outcome of an
-    // ALREADY-FINISHED run, so this cosmetic field must NEVER turn a successful
-    // run's finalize into a hard 400 the container cannot recover from (the run
-    // would then sit `running` until the watchdog synthesised a timeout, i.e. a
-    // successful run reported as failed). It is therefore tolerant end to end:
-    //   - size overruns are CLAMPED by `clampArtifacts` before validation (an
-    //     over-long `failed` list, over-long name/code strings), mirroring the
-    //     producer bounds in `packages/runner-pi/src/workspace-files.ts`;
-    //   - unknown keys are STRIPPED rather than rejected. The trio tag rule
-    //     (`findRuntimeImageTagMismatch`) refuses a runtime image newer than
-    //     the platform at boot, but not in the three places it is blind: a
-    //     floating tag rebuilt on one side, a digest-pinned ref, and a platform
-    //     with no build identity (a dev box, a preview). There, a newer image
-    //     can legitimately add a field to a `failed` entry, and an extra
-    //     cosmetic key must not cost the run its finalize;
-    //   - anything still invalid degrades to `undefined` via `.catch`, leaving
-    //     the column null while the run finalizes normally.
-    // Absence is fine too: a run with no workspace has no sweep to report.
-    artifacts: z
-      .preprocess(
-        clampArtifacts,
-        z.object({
-          status: z.enum(["complete", "partial"]),
-          published: z.number().int().nonnegative(),
-          failed: z
-            .array(
-              z.object({
-                name: z.string().max(512),
-                // Any code, not the runner's current list: a remote run from a CLI of another
-                // version may name one this platform does not know, and an enum would drop its
-                // whole summary.
-                code: z.string().max(64),
-              }),
-            )
-            .max(1000),
-        }),
-      )
-      .optional()
-      .catch(undefined),
   })
   .passthrough()
   .superRefine((body, ctx) => {
@@ -287,7 +209,6 @@ export function createRunsEventsRouter(mcpRatePerMin = RUN_ROUTE_RATE_PER_MIN) {
       ...(d.durationMs !== undefined ? { durationMs: d.durationMs } : {}),
       ...(usage ? { usage } : {}),
       ...(d.cost !== undefined ? { cost: d.cost } : {}),
-      ...(d.artifacts !== undefined ? { artifacts: d.artifacts } : {}),
     };
 
     await finalizeRun({ run, result });
@@ -320,14 +241,8 @@ export function createRunsEventsRouter(mcpRatePerMin = RUN_ROUTE_RATE_PER_MIN) {
   // above: the signature covers the exact request body, and each `webhook-id`
   // is single-use (a replay is a 409). The tools write in
   // the run's actor scope at call time.
-  //
-  // Remote runs only. A platform run's container holds the sink secret too
-  // (it signs its events), but it reaches these tools through its sidecar,
-  // which serves only the tools the agent selected; signing here would hand
-  // it all six. A platform run answers the 404 of an unknown run.
   router.post("/runs/:id/mcp", verifyRunCallSignature, mcpLimiter, async (c) => {
     const run = c.get("run")!;
-    if (run.runOrigin !== "remote") throw notFound(`run ${run.id} not found`);
     return serveRunMcp(c, run);
   });
   // The stateless server has no GET stream and no session to DELETE: every

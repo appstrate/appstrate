@@ -28,6 +28,7 @@ import {
   createTestUser,
   type TestContext,
 } from "../../helpers/auth.ts";
+import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 import {
   seedApiKey,
   seedOrgOffer,
@@ -95,11 +96,7 @@ let other: Principal;
 async function principal(orgRole: "admin" | "member"): Promise<Principal> {
   const user = await createTestUser();
   await addOrgMember(ctx.orgId, user.id, orgRole);
-  const listed = await app.request("/api/spaces", {
-    headers: { Cookie: user.cookie, "X-Org-Id": ctx.orgId },
-  });
-  const { data } = (await listed.json()) as { data: { id: string; personal: boolean }[] };
-  const own = data.find((space) => space.personal)!;
+  const own = await ensurePersonalSpaceFor(ctx.orgId, user.id);
   return {
     userId: user.id,
     personalSpaceId: own.id,

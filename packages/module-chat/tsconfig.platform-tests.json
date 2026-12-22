@@ -1,0 +1,39 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "jsx": "react-jsx" },
+  // The tests that load `apps/api` source, which does not type under the DOM
+  // library the UI needs: the same list as the `exclude` of `tsconfig.json`.
+  "include": [
+    "test/attachments.test.ts",
+    "test/chat-admission-gate.test.ts",
+    "test/chat-commands.test.ts",
+    "test/chat-session-integrations.test.ts",
+    "test/chat-session-mcp.test.ts",
+    "test/chat-session-usage.test.ts",
+    "test/chat-sessions.test.ts",
+    "test/chat-stream-handler.test.ts",
+    "test/chat-stream-harness.ts",
+    "test/chat-stream-launch.test.ts",
+    "test/chat-stream-skills.test.ts",
+    "test/chat-stream-spaces.test.ts",
+    "test/chat-usage-attribution.test.ts",
+    "test/injected-skill-read.test.ts",
+    "test/list-models.test.ts",
+    "test/notice-single-writer.test.ts",
+    "test/operation-index-policy.test.ts",
+    "test/pi-chat-file-refusal.test.ts",
+    "test/pi-chat-file-spaces-live.test.ts",
+    "test/pi-chat-mcp-surface-key.test.ts",
+    "test/rbac-contribution.test.ts",
+    "test/read-state.test.ts",
+    "test/realtime-fanout.test.ts",
+    "test/run-reconcile.test.ts",
+    "test/session-delete-teardown.test.ts",
+    "test/session-skills-dto.test.ts",
+    "test/session-title-generation.test.ts",
+    "test/sessions-pagination.test.ts",
+    "test/stop-route.test.ts",
+    "test/tool-call-stream.test.ts",
+    "test/transcript-service.ts"
+  ]
+}

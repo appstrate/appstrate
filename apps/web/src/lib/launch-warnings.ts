@@ -81,6 +81,7 @@ const CAUSES = {
   must_choose_connection: { key: "launchWarnings.cause.sharedOnly", remedy: "choose" },
   auth_key_mismatch: { key: "launchWarnings.cause.otherAuthMethod", remedy: "connect" },
   integration_not_active: { key: "launchWarnings.cause.inactive", remedy: null },
+  integration_transport_unsupported: { key: "launchWarnings.cause.transport", remedy: null },
   integration_unbound: { key: "launchWarnings.cause.chosenNone", remedy: null },
   [SERVED]: { key: "launchWarnings.cause.servedWithoutConnection", remedy: "connect" },
 } as const satisfies Record<

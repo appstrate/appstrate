@@ -401,7 +401,7 @@ export interface paths {
         put?: never;
         /**
          * Execute an agent
-         * @description Start an agent run (fire-and-forget — the response does not wait for execution). Returns `201` + the created run resource — same shape as `GET /runs/{id}` — including the resolved `model_label` / `model_source`. Rate-limited to 20/min. The body is JSON. File-typed input fields (`format: uri` + `contentMediaType` in the agent's input schema) accept either of two forms: (1) an `upload://upl_xxx` reference from `createUpload` — stage the bytes first by PUTting them to the signed URL (see `createUpload` for the step-by-step recipe); or (2) an inline RFC 2397 data URI `data:<mime>;name=<filename>;base64,<payload>` with up to 4 MiB of decoded content (`name` is optional) — the single-call path for JSON-only clients such as MCP. Inline bytes are written to the run workspace as a file and the payload is stripped from the persisted run input (the stored value keeps only a `data:<mime>;name=<doc>;base64,` marker). Declared binary MIMEs are verified by magic-byte sniffing in both forms. Send `rerun_from` instead of `input` to replay a previous run's input — same files, new overrides — without re-uploading. The effective model is resolved at run creation with precedence: request `modelId` > agent model setting > org default model > system default. Without an explicit `modelId`, a change to the org default model between triggers applies to the next run — send `modelId` to pin a specific model per run. A run against a published version assembles its bundle from stored artifacts before the container starts, so a bad artifact fails the trigger rather than the run: `422 dependency_unresolved` (a pin with no published version), `422 bundle_invalid` (the stored archive cannot be assembled), `422 bundle_signature_invalid` (rejected by `AFPS_SIGNATURE_POLICY`), or `500 bundle_integrity_mismatch` (the stored bytes no longer match the integrity hash recorded at publish time — republish the package). No run row is created in any of those cases. The body is closed: an unknown field, or a field whose type does not match, is a `400` rather than a silently ignored value, and a malformed JSON body is a `400` rather than an input-less run. Send no body at all for a run whose input resolves entirely from stored values.
+         * @description Start an agent run (fire-and-forget — the response does not wait for execution). Returns `201` + the created run resource — same shape as `GET /runs/{id}` — including the resolved `model_label` / `model_source`. Rate-limited to 20/min. The body is JSON. File-typed input fields (`format: uri` + `contentMediaType` in the agent's input schema) accept either of two forms: (1) an `upload://upl_xxx` reference from `createUpload` — stage the bytes first by PUTting them to the signed URL (see `createUpload` for the step-by-step recipe); or (2) an inline RFC 2397 data URI `data:<mime>;name=<filename>;base64,<payload>` with up to 4 MiB of decoded content (`name` is optional) — the single-call path for JSON-only clients such as MCP. Inline bytes are written to the run workspace as a file and the payload is stripped from the persisted run input (the stored value keeps only a `data:<mime>;name=<doc>;base64,` marker). Declared binary MIMEs are verified by magic-byte sniffing in both forms. Send `rerun_from` instead of `input` to replay a previous run's input — same files, new overrides — without re-uploading. The effective model is resolved at run creation with precedence: request `modelId` > agent model setting > org default model > system default. Without an explicit `modelId`, a change to the org default model between triggers applies to the next run — send `modelId` to pin a specific model per run. A run against a published version assembles its bundle from stored artifacts before the run starts, so a bad artifact fails the trigger rather than the run: `422 dependency_unresolved` (a pin with no published version), `422 bundle_invalid` (the stored archive cannot be assembled), `422 bundle_signature_invalid` (rejected by `AFPS_SIGNATURE_POLICY`), or `500 bundle_integrity_mismatch` (the stored bytes no longer match the integrity hash recorded at publish time — republish the package). No run row is created in any of those cases. The body is closed: an unknown field, or a field whose type does not match, is a `400` rather than a silently ignored value, and a malformed JSON body is a `400` rather than an input-less run. Send no body at all for a run whose input resolves entirely from stored values.
          */
         post: operations["runAgent"];
         delete?: never;
@@ -911,7 +911,7 @@ export interface paths {
         put?: never;
         /**
          * Create a Stripe Checkout session
-         * @description Returns a one-time Stripe Checkout URL the dashboard redirects to. Admin-only (`billing:manage`). Rate-limited to 5/min per org.
+         * @description Returns a one-time Stripe Checkout URL the dashboard redirects to. Admin-only (`billing:manage`). Rate-limited to 5/min per user.
          */
         post: operations["createBillingCheckoutSession"];
         delete?: never;
@@ -979,7 +979,7 @@ export interface paths {
         put?: never;
         /**
          * Change the plan of the existing subscription
-         * @description Moves the organization's EXISTING Stripe subscription onto another plan, in place, with proration — the door for an org that already subscribes, where `POST /api/billing/checkout` would create a second subscription and bill it twice. Admin-only (`billing:manage`). Rate-limited to 5/min per org. Returns the billing snapshot; the new plan itself is applied when Stripe's `customer.subscription.updated` arrives, so the returned `plan` may still name the previous one.
+         * @description Moves the organization's EXISTING Stripe subscription onto another plan, in place, with proration — the door for an org that already subscribes, where `POST /api/billing/checkout` would create a second subscription and bill it twice. Admin-only (`billing:manage`). Rate-limited to 5/min per user. Returns the billing snapshot; the new plan itself is applied when Stripe's `customer.subscription.updated` arrives, so the returned `plan` may still name the previous one.
          */
         post: operations["changeBillingPlan"];
         delete?: never;
@@ -999,7 +999,7 @@ export interface paths {
         put?: never;
         /**
          * Create a Stripe Customer Portal session
-         * @description Returns a one-time Stripe Customer Portal URL the dashboard redirects to (manage payment method, cancel subscription, view invoices). Admin-only (`billing:manage`). Rate-limited to 5/min per org.
+         * @description Returns a one-time Stripe Customer Portal URL the dashboard redirects to (manage payment method, cancel subscription, view invoices). Admin-only (`billing:manage`). Rate-limited to 5/min per user.
          */
         post: operations["createBillingPortalSession"];
         delete?: never;
@@ -1375,7 +1375,7 @@ export interface paths {
         head?: never;
         /**
          * Update an end-user
-         * @description Update end-user name, email, externalId, or metadata.
+         * @description Update end-user name, email, externalId, or metadata. An absent field is left unchanged; `null` clears `name`, `email` or `externalId`. `metadata` is merged key by key into the stored value.
          */
         patch: operations["updateEndUser"];
         trace?: never;
@@ -1389,7 +1389,7 @@ export interface paths {
         };
         /**
          * List files
-         * @description List the files visible to the caller in the current space. Requires the `files:read` permission (the family gate — mirrors `runs:read`); on top of it, each row is filtered by its own container ACL, so a member sees the files of the runs it may read (the whole space with `runs:read-all`, otherwise the runs it launched) plus its own chat and container-less files, and end-users see only their own. Filter by `purpose`, `runId`, `packageId`, `chat_session_id`, or a chat session's complete context; search names with `q`, and paginate with `startingAfter` + `limit`. An unknown query parameter or an invalid `purpose` is rejected with 400.
+         * @description List the files visible to the caller in the current space. Requires the `files:read` permission (the family gate — mirrors `runs:read`); on top of it, each row is filtered by its own container ACL, so a member sees the files of the runs it may read (the whole space with `runs:read-all`, otherwise the runs it launched) plus its own chat and container-less files, and end-users see only their own. Filter by `purpose`, `runId`, `packageId`, `chat_session_id`, or a chat session's complete context; search names with `q`, and paginate with `startingAfter` + `limit`, or follow the `Link` header's `rel="next"`. An unknown query parameter or an invalid `purpose` is rejected with 400.
          */
         get: operations["listFiles"];
         put?: never;
@@ -1635,7 +1635,7 @@ export interface paths {
         put?: never;
         /**
          * Propose an integration manifest from a remote MCP server URL
-         * @description Probes a remote MCP server before any integration exists and returns a manifest proposal for the editor to merge: an unauthenticated MCP connect (Streamable HTTP, `server/discover` first, the legacy `initialize` when the server gives no modern answer; a 404/405 to every POST falls back to the SSE transport's GET), then its OAuth protected-resource metadata (RFC 9728) and authorization-server metadata (RFC 8414), plus the site's raster icon. An oauth2 auth is proposed as a public client (`token_endpoint_auth_method: none`) when the authorization server accepts a client this instance provisions itself — a Client ID Metadata Document (`client_id_metadata_document_supported` with RFC 9207 `authorization_response_iss_parameter_supported`, when the instance can serve one: see `INTEGRATION_OAUTH_CIMD` in docs/ENV.md) or dynamic client registration (RFC 7591) — else as `client_secret_post` with its `issuer` and a `manual_client_required` warning (`authorization_server_blocked` instead when the advertised authorization server is on a refused address, which is never read); an oauth2 auth built from RFC 9728 metadata for a pre-registered client carries its `resource` (the RFC 8707 audience its connect requests); a server whose metadata lacks PKCE S256 in `code_challenge_methods_supported` carries `authorization_server_pkce_unsupported` (connect refuses it), and, for a public client, one without RFC 9207 `authorization_response_iss_parameter_supported` carries `authorization_server_iss_unsupported` (connect accepts it by dynamic registration; its responses are not verifiable as its own); without metadata, a server at the URL's origin offering either is guessed as oauth2, anything else as an API key sent as a Bearer token (auth `primary`, credential field `api_key`). A server answering the connect and its first `tools/list` without a Bearer challenge serves MCP openly, but may still require a token for its tool calls: its RFC 9728 metadata is still looked up (the URL's GET, then the well-known locations, path-suffixed first), bounded to 8 seconds, and a document whose `resource` identifies the URL itself (not merely its origin) yields the same detected oauth2 auth as a challenge does, required (`_meta["dev.appstrate/auth"].required: true`), with an `authentication_from_metadata` warning: the server lists its tools without a credential, so its connection MAY be made optional (with none in reach, its server is then called without a credential and decides which tools need an account). The proposal never does so: only when the user asks, set `_meta["dev.appstrate/connection"].requirement` from `required`, as proposed, to `optional` (refused beside an auth marked `_meta["dev.appstrate/auth"].required`); once such a document is found, its authorization server's metadata unreadable, in time or at all, answers 502 as for a protected server; with no such document found, or none read in time, the proposal is an unauthenticated integration (AFPS §7.2), without `auths`, and carries an `authentication_not_detected` warning (some servers list tools anonymously and require a credential only for `tools/call`). `source.remote.url` is the request's `url` as WHATWG serializes it (lower-case host, default port, userinfo and fragment dropped), or, for a Streamable HTTP server, the endpoint the probe reached when the server redirected it within its origin (a redirect to another origin, and an SSE server, keep the `url`); RFC 9728 metadata is judged against that endpoint, not the `url`. Every auth proposed for a Streamable HTTP server has that URL alone as its `authorized_uris`, query included, unless it holds a `*`, which `authorized_uris` reads as a wildcard: such an endpoint, like an SSE server (which names the endpoint its messages go to), gets its origin (`https://host/**`). No auth lists `offline_access` among its scopes: connect requests it whenever the authorization server lists it. A 401/403 counts as an MCP server only when its `WWW-Authenticate` offers the Bearer scheme. The whole discovery is bounded to 25 seconds, the icon lookup included (best-effort: past the bound it finds none). Persists nothing. Every URL reached is egress-guarded (private and reserved addresses refused, `https` required for a host the operator has not allowlisted). Requires `integrations:write`. Rate limited to 10 requests per minute.
+         * @description Probes a remote MCP server before any integration exists and returns a manifest proposal for the editor to merge: an unauthenticated MCP connect (Streamable HTTP, `server/discover` first, the legacy `initialize` when the server gives no modern answer; a server speaking only the SSE transport is refused), then its OAuth protected-resource metadata (RFC 9728) and authorization-server metadata (RFC 8414), plus the site's raster icon. An oauth2 auth is proposed as a public client (`token_endpoint_auth_method: none`) when the authorization server accepts a client this instance provisions itself — a Client ID Metadata Document (`client_id_metadata_document_supported` with RFC 9207 `authorization_response_iss_parameter_supported`, when the instance can serve one: see `INTEGRATION_OAUTH_CIMD` in docs/ENV.md) or dynamic client registration (RFC 7591) — else as `client_secret_post` with its `issuer` and a `manual_client_required` warning (`authorization_server_blocked` instead when the advertised authorization server is on a refused address, which is never read); an oauth2 auth built from RFC 9728 metadata for a pre-registered client carries its `resource` (the RFC 8707 audience its connect requests); a server whose metadata lacks PKCE S256 in `code_challenge_methods_supported` carries `authorization_server_pkce_unsupported` (connect refuses it), and, for a public client, one without RFC 9207 `authorization_response_iss_parameter_supported` carries `authorization_server_iss_unsupported` (connect accepts it by dynamic registration; its responses are not verifiable as its own); without metadata, a server at the URL's origin offering either is guessed as oauth2, anything else as an API key sent as a Bearer token (auth `primary`, credential field `api_key`). A server answering the connect and its first `tools/list` without a Bearer challenge serves MCP openly, but may still require a token for its tool calls: its RFC 9728 metadata is still looked up (the URL's GET, then the well-known locations, path-suffixed first), bounded to 8 seconds, and a document whose `resource` identifies the URL itself (not merely its origin) yields the same detected oauth2 auth as a challenge does, required (`_meta["dev.appstrate/auth"].required: true`), with an `authentication_from_metadata` warning: the server lists its tools without a credential, so its connection MAY be made optional (with none in reach, its server is then called without a credential and decides which tools need an account). The proposal never does so: only when the user asks, set `_meta["dev.appstrate/connection"].requirement` from `required`, as proposed, to `optional` (refused beside an auth marked `_meta["dev.appstrate/auth"].required`); once such a document is found, its authorization server's metadata unreadable, in time or at all, answers 502 as for a protected server; with no such document found, or none read in time, the proposal is an unauthenticated integration (AFPS §7.2), without `auths`, and carries an `authentication_not_detected` warning (some servers list tools anonymously and require a credential only for `tools/call`). `source.remote.url` is the request's `url` as WHATWG serializes it (lower-case host, default port, userinfo and fragment dropped), or, for a Streamable HTTP server, the endpoint the probe reached when the server redirected it within its origin (a redirect to another origin, and an SSE server, keep the `url`); RFC 9728 metadata is judged against that endpoint, not the `url`. Every auth proposed for a Streamable HTTP server has that URL alone as its `authorized_uris`, query included, unless it holds a `*`, which `authorized_uris` reads as a wildcard: such an endpoint, like an SSE server (which names the endpoint its messages go to), gets its origin (`https://host/**`). No auth lists `offline_access` among its scopes: connect requests it whenever the authorization server lists it. A 401/403 counts as an MCP server only when its `WWW-Authenticate` offers the Bearer scheme. The whole discovery is bounded to 25 seconds, the icon lookup included (best-effort: past the bound it finds none). Persists nothing. Every URL reached is egress-guarded (private and reserved addresses refused, `https` required for a host the operator has not allowlisted). Requires `integrations:write`. Rate limited to 10 requests per minute.
          */
         post: operations["discoverRemoteIntegration"];
         delete?: never;
@@ -4003,7 +4003,7 @@ export interface paths {
         };
         /**
          * List the integrations a chat session reached
-         * @description Each integration the conversation reached, once, in order of its first call, read from the integration call journal: its own calls (through the credential proxy) and those of the runs it launched (reported by each run's sidecar). A call reached an integration when it was sent to it, whatever its outcome, a catalog listing included. Only calls the journal recorded with their conversation count. Empty when it reached none. The conversation's author only (404 otherwise, as `GET …/sessions/{id}`).
+         * @description Each integration the conversation reached, once, in order of its first call, read from the integration call journal: its own calls (through the credential proxy) and those of the runs it launched (recorded by the platform, or by the run's sidecar for a local integration). A call reached an integration when it was sent to it, whatever its outcome, a catalog listing included. Only calls the journal recorded with their conversation count. Empty when it reached none. The conversation's author only (404 otherwise, as `GET …/sessions/{id}`).
          */
         get: operations["listChatSessionIntegrations"];
         put?: never;
@@ -4103,7 +4103,7 @@ export interface paths {
         };
         /**
          * List files across the organization's spaces
-         * @description Read-only gallery of every space of the organization where the caller holds `files:read`, newest first, paginated with `startingAfter` + `limit` across the spaces. Each row follows the rules of its own space: the files of every run there where the caller holds `runs:read-all` (and the deliverables those runs left behind), otherwise the files of the runs they launched — plus their own chat and container-less files; `capabilities.keep` / `capabilities.delete` follow `files:delete` in the row's space. Each row carries its `spaceId`; map it to a name with `GET /api/spaces`. Takes the filters of `GET /api/files`; a `runId` or `context_chat_session_id` resolves only inside the listed spaces. A space the caller holds no role in (a `closed` space not joined, a `private` space they are not a member of) contributes nothing, and a credential pinned to a space (a space API key, a space-bound MCP token) reaches that space only. No `X-Space-Id`: the organization is the path's. An end-user is refused with `403`.
+         * @description Read-only gallery of every space of the organization where the caller holds `files:read`, newest first, paginated with `startingAfter` + `limit` (or the `Link` header's `rel="next"`) across the spaces. Each row follows the rules of its own space: the files of every run there where the caller holds `runs:read-all` (and the deliverables those runs left behind), otherwise the files of the runs they launched — plus their own chat and container-less files; `capabilities.keep` / `capabilities.delete` follow `files:delete` in the row's space. Each row carries its `spaceId`; map it to a name with `GET /api/spaces`. Takes the filters of `GET /api/files`; a `runId` or `context_chat_session_id` resolves only inside the listed spaces. A space the caller holds no role in (a `closed` space not joined, a `private` space they are not a member of) contributes nothing, and a credential pinned to a space (a space API key, a space-bound MCP token) reaches that space only. No `X-Space-Id`: the organization is the path's. An end-user is refused with `403`.
          */
         get: operations["listOrgFiles"];
         put?: never;
@@ -4206,7 +4206,7 @@ export interface paths {
         post?: never;
         /**
          * Cancel an invitation
-         * @description Cancel a pending invitation.
+         * @description Cancel a pending invitation. An unknown invitation, or one already accepted, declined, cancelled or expired, answers `404`.
          */
         delete: operations["cancelInvitation"];
         options?: never;
@@ -5642,7 +5642,7 @@ export interface paths {
         put?: never;
         /**
          * Create a remote-backed run (caller executes the agent)
-         * @description Create a run whose agent process runs on the caller's host (CLI, GitHub Action, self-hosted runner) instead of inside a platform container. Returns ephemeral HMAC-signed sink credentials the caller plugs into `HttpSink` to stream `RunEvent`s back via `POST /api/runs/{id}/events`. The secret is returned exactly once and is never retrievable afterwards. Status lifecycle (`pending` → `running` → terminal) flows through the signed-event ingestion routes. Matches the quota/rate-limit gates of classic runs: `per_org_global_rate_per_min` and `max_concurrent_per_org` both apply.
+         * @description Create a run whose agent process runs on the caller's host (CLI, GitHub Action, self-hosted runner) instead of on the platform. Returns ephemeral HMAC-signed sink credentials the caller plugs into `HttpSink` to stream `RunEvent`s back via `POST /api/runs/{id}/events`. The secret is returned exactly once and is never retrievable afterwards. Status lifecycle (`pending` → `running` → terminal) flows through the signed-event ingestion routes. Matches the quota/rate-limit gates of classic runs: `per_org_global_rate_per_min` and `max_concurrent_per_org` both apply.
          *
          *     The runner states the event protocol it speaks in `Appstrate-Runner-Protocol`, on this request and on every call to the run's sink (events, finalize, heartbeat, run MCP server); a missing or different version is refused with `400 runner_protocol_mismatch`, here before any run is created. The fix is `appstrate self-update`.
          *
@@ -5754,7 +5754,7 @@ export interface paths {
         put?: never;
         /**
          * Runner liveness keep-alive (HMAC)
-         * @description Proof-of-life beacon posted by the runner itself (platform container, remote CLI, GitHub Action). Bumps `runs.last_heartbeat_at = now()` on an open-sink row — no sequence advance, no log row, no payload. The server's stall watchdog reads `last_heartbeat_at` and finalises runs whose heartbeat has slipped past the threshold, giving every runner topology one unified crash-detection path. Any authenticated event POST is an implicit heartbeat; this endpoint exists for idle periods (agent waiting on an LLM or tool for longer than the heartbeat interval).
+         * @description Proof-of-life beacon posted by a remote runner (CLI, GitHub Action, self-hosted runner). Bumps `runs.last_heartbeat_at = now()` on an open-sink row — no sequence advance, no log row, no payload. The server's stall watchdog reads `last_heartbeat_at` and finalises runs whose heartbeat has slipped past the threshold, the same way for a run the platform hosts. Any authenticated event POST is an implicit heartbeat; this endpoint exists for idle periods (agent waiting on an LLM or tool for longer than the heartbeat interval).
          */
         post: operations["heartbeatRemoteRun"];
         delete?: never;
@@ -6298,7 +6298,7 @@ export interface paths {
         put?: never;
         /**
          * Create a webhook
-         * @description Create a webhook endpoint. Requires `webhooks:write` in the space named by `X-Space-Id` or `org-webhooks:write`, checked before the body is read; the body's `level` then decides which of the two applies. A credential confined to spaces (a space key or token, a space allowlist) cannot create an org-level webhook (403). The secret is returned once in the response. Max 20 webhooks per org.
+         * @description Create a webhook endpoint. Requires `webhooks:write` in the space named by `X-Space-Id` or `org-webhooks:write`, checked before the body is read; the body's `level` then decides which of the two applies. A credential confined to spaces (a space key or token, a space allowlist) cannot create an org-level webhook (403). The secret is returned once in the response. At most 20 org-level webhooks per organization and 20 space-level webhooks per space (`400 webhook_limit_reached`).
          */
         post: operations["createWebhook"];
         delete?: never;
@@ -6444,7 +6444,7 @@ export interface paths {
         };
         /**
          * Fetch the archive of a local integration (manifest and server payload)
-         * @description Container-to-host only. Auth via Bearer run token. Called by the sidecar's integrations-boot to materialise a local integration's MCP server before spawning a runner container. A local integration declares its server inline (`source.server`) and ships the payload in its own archive; `server.entry_point` is relative to the archive root. The route verifies that the run's agent declares this integration in `dependencies.integrations`, that it is ACTIVE in the run's space and that it is a local one with a server — orthogonal access control to the credentials endpoint. An ephemeral CONNECT run has neither a run row nor an agent, so its token is authorised instead against the launcher-published grant, by exact match on the single integration and concrete version its spawn spec names — strictly narrower than the dependency walk, never wider. Returns the raw ZIP archive (`application/zip`). Which bytes: the version the run froze (`runs.resolved_integration_versions`). The spawn spec names a published version in `server.version` and the sidecar forwards it as `?version=`, which must be exactly that version — never a fallback to the newest published one (that would skew the manifest from the bytes). A system integration is answered from the in-memory boot registry, and an integration the run froze on its draft (a `draft` dependency override) from the draft files, read at fetch time (a draft edited after launch is served as edited); neither spec carries a version, and `?version=` is refused for them.
+         * @description Sidecar to platform only. Auth via Bearer run token. Called by the sidecar's integrations-boot to materialise a local integration's MCP server before spawning its runner. A local integration declares its server inline (`source.server`) and ships the payload in its own archive; `server.entry_point` is relative to the archive root. The route verifies that the run's agent declares this integration in `dependencies.integrations`, that it is ACTIVE in the run's space and that it is a local one with a server — orthogonal access control to the credentials endpoint. An ephemeral CONNECT run has neither a run row nor an agent, so its token is authorised instead against the launcher-published grant, by exact match on the single integration and concrete version its spawn spec names — strictly narrower than the dependency walk, never wider. Returns the raw ZIP archive (`application/zip`). Which bytes: the version the run froze (`runs.resolved_integration_versions`). The spawn spec names a published version in `server.version` and the sidecar forwards it as `?version=`, which must be exactly that version — never a fallback to the newest published one (that would skew the manifest from the bytes). A system integration is answered from the in-memory boot registry, and an integration the run froze on its draft (a `draft` dependency override) from the draft files, read at fetch time (a draft edited after launch is served as edited); neither spec carries a version, and `?version=` is refused for them.
          */
         get: operations["getIntegrationBundle"];
         put?: never;
@@ -6716,7 +6716,7 @@ export interface components {
             blocks_run: boolean;
             /** @description What blocks the run. The integration portion of the 409 envelope (same `field: integrations.<id>` shape as ProblemDetail.errors), plus, FIRST when it applies, `{ field: "agent", code: "agent_not_active" }` — the space has switched the agent off, so the run doors answer `404 agent_not_active_in_space` while this read answers 200 and says why. The remedy is `POST /api/spaces/{id}/packages`. Last, `{ field: "sandbox", code: "sandbox_backend_missing" }` when the run would carry a local integration (bound, or needing no connection, and active here) and this instance has no sandbox backend: the launch answers `409 sandbox_backend_missing` once its connections resolve. Shares the single ResolutionFieldError component so the shape can't drift from the 409 error items. */
             errors: (components["schemas"]["ResolutionFieldError"] & {
-                code?: "not_connected" | "needs_reconnection" | "pinned_connection_unavailable" | "override_connection_unavailable" | "override_outranked" | "connection_set_too_large" | "must_choose_connection" | "insufficient_scopes" | "auth_key_mismatch" | "auth_serves_no_selected_tool" | "auth_key_serves_no_selected_tool" | "auth_key_on_unauthenticated_integration" | "required_integration_unbound" | "integration_not_active" | "agent_not_active" | "sandbox_backend_missing";
+                code?: "not_connected" | "needs_reconnection" | "pinned_connection_unavailable" | "override_connection_unavailable" | "override_outranked" | "connection_set_too_large" | "must_choose_connection" | "insufficient_scopes" | "auth_key_mismatch" | "auth_serves_no_selected_tool" | "auth_key_serves_no_selected_tool" | "auth_key_on_unauthenticated_integration" | "required_integration_unbound" | "integration_not_active" | "integration_transport_unsupported" | "agent_not_active" | "sandbox_backend_missing";
             })[];
             integrations: {
                 integration_package_id: string;
@@ -7072,8 +7072,6 @@ export interface components {
             integrity: string;
             /** @description Artifact ZIP size in bytes */
             artifact_size: number;
-            /** @description Whether this version has been yanked */
-            yanked: boolean;
             created_by: string | null;
             /** Format: date-time */
             createdAt: string | null;
@@ -7330,11 +7328,11 @@ export interface components {
             email: string;
         };
         ConnectionResolutionItem: components["schemas"]["ResolutionFieldError"] & {
-            code?: "not_connected" | "needs_reconnection" | "pinned_connection_unavailable" | "override_connection_unavailable" | "override_outranked" | "connection_set_too_large" | "must_choose_connection" | "insufficient_scopes" | "auth_key_mismatch" | "auth_serves_no_selected_tool" | "auth_key_serves_no_selected_tool" | "auth_key_on_unauthenticated_integration" | "required_integration_unbound" | "integration_not_active" | "integration_not_found" | "integration_wrong_type" | "integration_invalid_manifest" | "remote_binds_one_connection";
+            code?: "not_connected" | "needs_reconnection" | "pinned_connection_unavailable" | "override_connection_unavailable" | "override_outranked" | "connection_set_too_large" | "must_choose_connection" | "insufficient_scopes" | "auth_key_mismatch" | "auth_serves_no_selected_tool" | "auth_key_serves_no_selected_tool" | "auth_key_on_unauthenticated_integration" | "required_integration_unbound" | "integration_not_active" | "integration_transport_unsupported" | "integration_not_found" | "integration_wrong_type" | "integration_invalid_manifest" | "remote_binds_one_connection";
         };
         /** @description A declared, non-required integration the run starts without (its agent is told), or one it serves without a credential. Its `code` is the one the same state raises as a 409 item on a `required` integration, with the same fields: `not_connected` (`auth_key`, `required_scopes`, and a `connect_url` only on an agent-run or inline-run launch that sends `X-Appstrate-Connect-Offers` — never on a schedule write, a validation or a remote run), `must_choose_connection` (only other members' shared connections serve; `candidate_connections`), `auth_key_mismatch` (`required_auth_key` + `available_auth_keys`, and the `auth_key` to connect when the dep's own auth serves the selection), `integration_not_active` (switched off in the space). Two codes have no error twin: `integration_unbound` (the layer named by `source` chose `[]`) and `integration_served_without_connection` (the integration's connection is optional, `_meta["dev.appstrate/connection"].requirement` `optional`, and nothing is in reach: the run calls its server without a credential, required or not — never on a remote run, whose runner calls no server without one, so there the integration answers `not_connected`; it carries `auth_key`, `required_scopes` and, under the same opt-in as `not_connected`, a `connect_url`). */
         ConnectionResolutionWarning: components["schemas"]["ResolutionFieldError"] & {
-            code?: "not_connected" | "must_choose_connection" | "auth_key_mismatch" | "integration_not_active" | "integration_unbound" | "integration_served_without_connection";
+            code?: "not_connected" | "must_choose_connection" | "auth_key_mismatch" | "integration_not_active" | "integration_transport_unsupported" | "integration_unbound" | "integration_served_without_connection";
         };
         EndUserObject: {
             /** @description End-user ID (eu_ prefix) */
@@ -7420,7 +7418,7 @@ export interface components {
              */
             level: "space" | "organization" | null;
             /** @description Why a run would be refused on this integration — the same code the run-kickoff 409 carries. `null` when the set binds (`[]` included), for a non-required integration switched off in the space, and when there is no verdict. */
-            error_code: "not_connected" | "needs_reconnection" | "pinned_connection_unavailable" | "override_connection_unavailable" | "override_outranked" | "connection_set_too_large" | "must_choose_connection" | "insufficient_scopes" | "auth_key_mismatch" | "auth_serves_no_selected_tool" | "auth_key_serves_no_selected_tool" | "auth_key_on_unauthenticated_integration" | "required_integration_unbound" | "integration_not_active" | null;
+            error_code: "not_connected" | "needs_reconnection" | "pinned_connection_unavailable" | "override_connection_unavailable" | "override_outranked" | "connection_set_too_large" | "must_choose_connection" | "insufficient_scopes" | "auth_key_mismatch" | "auth_serves_no_selected_tool" | "auth_key_serves_no_selected_tool" | "auth_key_on_unauthenticated_integration" | "required_integration_unbound" | "integration_not_active" | "integration_transport_unsupported" | null;
             /** @description Why the next run would start without this integration — its launch `warnings[]` item. `null` when the resolver emits no warning for it. */
             warning: components["schemas"]["ConnectionResolutionWarning"] | null;
             /** @description The set the next run binds — empty when it binds none. When a member fails its health check (`needs_reconnection`, `insufficient_scopes`, `auth_serves_no_selected_tool`), the whole set that layer tried to bind; empty on any other error. */
@@ -7486,11 +7484,6 @@ export interface components {
                     [key: string]: string;
                 };
                 authorized_uris: string[];
-                /** @description RFC 8707 resource indicator declared by the manifest (`auths.{key}.resource`). AFPS §7.3 name — matches the RFC. */
-                resource?: string;
-                /** Format: date-time */
-                expires_at?: string;
-                scopes_granted?: string[];
             }[];
             delivery_plans: {
                 [key: string]: {
@@ -8116,7 +8109,9 @@ export interface components {
             /** @enum {string} */
             signupRole: "guest" | "member" | "admin";
             signupSpaceAssignments: components["schemas"]["SpaceAssignment"][];
+            /** Format: date-time */
             createdAt: string | null;
+            /** Format: date-time */
             updatedAt: string | null;
         };
         OAuthClientWithSecret: {
@@ -8136,7 +8131,9 @@ export interface components {
             /** @enum {string} */
             signupRole: "guest" | "member" | "admin";
             signupSpaceAssignments: components["schemas"]["SpaceAssignment"][];
+            /** Format: date-time */
             createdAt: string | null;
+            /** Format: date-time */
             updatedAt: string | null;
             clientSecret: string;
         };
@@ -8623,9 +8620,6 @@ export interface components {
             };
             /** @description Primary content file extracted from the version ZIP */
             content?: string | null;
-            /** @description Whether this version has been yanked */
-            yanked: boolean;
-            yanked_reason: string | null;
             /** @description SRI integrity hash (sha256-...) */
             integrity: string;
             /** @description Artifact ZIP size in bytes */
@@ -8746,7 +8740,7 @@ export interface components {
         };
         ResolutionFieldError: {
             field: string;
-            /** @description On a connection-resolution item (`field: integrations.<id>`) one of `not_connected`, `needs_reconnection`, `pinned_connection_unavailable`, `override_connection_unavailable`, `override_outranked`, `connection_set_too_large`, `must_choose_connection`, `insufficient_scopes`, `auth_key_mismatch`, `auth_serves_no_selected_tool`, `auth_key_serves_no_selected_tool`, `auth_key_on_unauthenticated_integration`, `required_integration_unbound`, `integration_not_active` — the extras below are keyed on it — or one of `integration_not_found`, `integration_wrong_type`, `integration_invalid_manifest` (the declared integration's manifest could not be loaded; no extras), or, on `POST /api/runs/remote` only, `remote_binds_one_connection` (the cascade binds several connections to an integration, and a remote runner addresses one per integration; no extras). On a launch response's `warnings[]` item, one of `not_connected`, `must_choose_connection`, `auth_key_mismatch`, `integration_not_active`, `integration_unbound`, `integration_served_without_connection`, `skill_scripts_need_sandbox` (see ConnectionResolutionWarning and RunLaunchWarning). On a refused launch override key (`field: connection_overrides.<id>` or `dependency_overrides.<id>`), one of `undeclared_connection_override`, `undeclared_dependency_override`. On any other validation item, the validator's own code. */
+            /** @description On a connection-resolution item (`field: integrations.<id>`) one of `not_connected`, `needs_reconnection`, `pinned_connection_unavailable`, `override_connection_unavailable`, `override_outranked`, `connection_set_too_large`, `must_choose_connection`, `insufficient_scopes`, `auth_key_mismatch`, `auth_serves_no_selected_tool`, `auth_key_serves_no_selected_tool`, `auth_key_on_unauthenticated_integration`, `required_integration_unbound`, `integration_not_active`, `integration_transport_unsupported` — the extras below are keyed on it — or one of `integration_not_found`, `integration_wrong_type`, `integration_invalid_manifest` (the declared integration's manifest could not be loaded; no extras), or, on `POST /api/runs/remote` only, `remote_binds_one_connection` (the cascade binds several connections to an integration, and a remote runner addresses one per integration; no extras). On a launch response's `warnings[]` item, one of `not_connected`, `must_choose_connection`, `auth_key_mismatch`, `integration_not_active`, `integration_transport_unsupported`, `integration_unbound`, `integration_served_without_connection`, `skill_scripts_need_sandbox` (see ConnectionResolutionWarning and RunLaunchWarning). On a refused launch override key (`field: connection_overrides.<id>` or `dependency_overrides.<id>`), one of `undeclared_connection_override`, `undeclared_dependency_override`. On any other validation item, the validator's own code. */
             code: string;
             message: string;
             /** @description Human-readable title; preserved from the underlying error factory. */
@@ -8860,7 +8854,7 @@ export interface components {
                 /** @description Structured JSON emitted via the `output` tool the runner injects from the agent's `output.schema`. Validated against the agent's declared output schema when one exists — a schema mismatch flips the run to `failed` (with the validation errors in `error`) but the payload is still stored, never dropped. */
                 output?: unknown;
             } | null;
-            /** @description Terminal summary of the run's end-of-run `outputs/` sweep. `status: "partial"` means at least one deliverable was LOST (upload abandoned after retries, or a file over the per-file cap); `failed` lists each lost file's name + a stable code (`file_too_large`, `quota_exceeded`, `conflict`, `upload_failed`). Independent of the run `status` — a successful run can still be `partial`. Null on older runs / containers that never reported it. */
+            /** @description Terminal summary of the run's end-of-run `outputs/` sweep. `status: "partial"` means at least one deliverable was LOST (upload abandoned after retries, or a file over the per-file cap); `failed` lists each lost file's name + a stable code (`file_too_large`, `quota_exceeded`, `conflict`, `upload_failed`). Independent of the run `status` — a successful run can still be `partial`. Null when the run reported none. */
             artifacts: {
                 /** @enum {string} */
                 status: "complete" | "partial";
@@ -9024,7 +9018,7 @@ export interface components {
             integrations_unbound: {
                 integration_package_id: string;
                 /** @description The launch warning's code (see ConnectionResolutionWarning). */
-                code: "not_connected" | "must_choose_connection" | "auth_key_mismatch" | "integration_not_active" | "integration_unbound" | "integration_served_without_connection";
+                code: "not_connected" | "must_choose_connection" | "auth_key_mismatch" | "integration_not_active" | "integration_transport_unsupported" | "integration_unbound" | "integration_served_without_connection";
                 /**
                  * @description The cascade layer that chose no connection, on `integration_unbound`; null otherwise.
                  * @enum {string|null}
@@ -9112,7 +9106,7 @@ export interface components {
                 /** @description Structured JSON emitted via the `output` tool the runner injects from the agent's `output.schema`. Validated against the agent's declared output schema when one exists — a schema mismatch flips the run to `failed` (with the validation errors in `error`) but the payload is still stored, never dropped. */
                 output?: unknown;
             } | null;
-            /** @description Terminal summary of the run's end-of-run `outputs/` sweep. `status: "partial"` means at least one deliverable was LOST (upload abandoned after retries, or a file over the per-file cap); `failed` lists each lost file's name + a stable code (`file_too_large`, `quota_exceeded`, `conflict`, `upload_failed`). Independent of the run `status` — a successful run can still be `partial`. Null on older runs / containers that never reported it. */
+            /** @description Terminal summary of the run's end-of-run `outputs/` sweep. `status: "partial"` means at least one deliverable was LOST (upload abandoned after retries, or a file over the per-file cap); `failed` lists each lost file's name + a stable code (`file_too_large`, `quota_exceeded`, `conflict`, `upload_failed`). Independent of the run `status` — a successful run can still be `partial`. Null when the run reported none. */
             artifacts?: {
                 /** @enum {string} */
                 status: "complete" | "partial";
@@ -9276,7 +9270,7 @@ export interface components {
             integrations_unbound?: {
                 integration_package_id: string;
                 /** @description The launch warning's code (see ConnectionResolutionWarning). */
-                code: "not_connected" | "must_choose_connection" | "auth_key_mismatch" | "integration_not_active" | "integration_unbound" | "integration_served_without_connection";
+                code: "not_connected" | "must_choose_connection" | "auth_key_mismatch" | "integration_not_active" | "integration_transport_unsupported" | "integration_unbound" | "integration_served_without_connection";
                 /**
                  * @description The cascade layer that chose no connection, on `integration_unbound`; null otherwise.
                  * @enum {string|null}
@@ -10633,6 +10627,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Redirect to `/activate` when no `user_code` was sent. */
+            303: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Approval failed — expired, already processed, realm mismatch (HTML error page). */
             400: {
                 headers: {
@@ -10651,6 +10652,7 @@ export interface operations {
                     "text/html": string;
                 };
             };
+            429: components["responses"]["RateLimited"];
         };
     };
     deviceActivateDeny: {
@@ -10669,6 +10671,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Redirect to `/activate` when no `user_code` was sent. */
+            303: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             400: components["responses"]["ValidationError"];
             /** @description CSRF check failed (HTML error page). */
             403: {
@@ -10679,6 +10688,7 @@ export interface operations {
                     "text/html": string;
                 };
             };
+            429: components["responses"]["RateLimited"];
         };
     };
     listStorageDeletionJobs: {
@@ -12454,6 +12464,10 @@ export interface operations {
         };
         requestBody: {
             content: {
+                "application/x-www-form-urlencoded": {
+                    token: string;
+                    client_id: string;
+                };
                 "application/json": {
                     token: string;
                     client_id: string;
@@ -12496,6 +12510,12 @@ export interface operations {
         };
         requestBody: {
             content: {
+                "application/x-www-form-urlencoded": {
+                    grant_type: string;
+                    device_code?: string;
+                    refresh_token?: string;
+                    client_id: string;
+                };
                 "application/json": {
                     grant_type: string;
                     device_code?: string;
@@ -12852,7 +12872,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        /** @description ES256-signed JWT carrying `sub`, `endUserId`, `spaceId`, `orgId`. */
+                        /** @description ES256-signed JWT carrying `sub` and `actor_type`. An end-user token (space-level client) adds `end_user_id`, `space_id` and `org_id`; an organization-level client's token adds `org_id` and `org_role`. */
                         access_token: string;
                         /** @enum {string} */
                         token_type: "Bearer";
@@ -13280,7 +13300,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description Rate-limited (5/min per org) or Stripe-side rate limit */
+            /** @description Rate-limited (5/min per user) or Stripe-side rate limit */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -13547,7 +13567,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description Rate-limited (5/min per org) or Stripe-side rate limit */
+            /** @description Rate-limited (5/min per user) or Stripe-side rate limit */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -13601,7 +13621,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description Rate-limited (5/min per org) */
+            /** @description Rate-limited (5/min per user) */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -14036,7 +14056,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description Forbidden. `unauthorized_target` — the target carries userinfo (`user:pass@host`), or is not in `authorized_uris`, or, on a call that substitutes a `{{credential_field}}`, a redirect hop is not (any other call gets that 3xx back unfollowed), or the connection does not render the declared list (`Proxy-Status` error `http_request_denied`); `blocked_target` — it resolves into a blocked network range (`destination_ip_prohibited`); `credential_exfiltration_refused` — the call carries a credential and the allowlist does not name its hosts: it is empty or has an entry that leaves the host to the caller, or every entry matching the target reaches it through a wildcard past the registrable domain written under it, judged with the Public Suffix List (the message then names the host to list) (`http_request_denied`); `call_permission_required` — no `X-Run-Id`, an enforced org default governs the integration in this space and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`http_request_denied`); `credential_proxy_closed` — no `X-Run-Id`, and the space's `credential_proxy_open` is `false`, whatever the caller's role (`proxy_internal_response`); `tool_blocked_in_space` — the connection's auth backs an `api_call` tool the space blocked, or (on a streamed upload, `X-Stream-Request`) an `api_upload` tool it blocked; `remote_mcp_endpoint_not_proxied` — `X-Target` is the connection's remote MCP endpoint (same origin and path, query and trailing slash ignored; the whole origin of an SSE endpoint): that server is reached through its tools, which apply the space's tool policy (a redirect hop onto it is refused too, as `unauthorized_target`); `forbidden` — the principal lacks the permission of the path the call takes (`credential-proxy:call` with `X-Run-Id`, `credential-proxy:call-own` or `credential-proxy:call` without), session bound to a different principal, cookie session used, or `X-Run-Id` names another actor's run or a run the platform executes. */
+            /** @description Forbidden. `unauthorized_target` — the target carries userinfo (`user:pass@host`), or is not in `authorized_uris`, or, on a call that substitutes a `{{credential_field}}`, a redirect hop is not (any other call gets that 3xx back unfollowed), or the connection does not render the declared list (`Proxy-Status` error `http_request_denied`); `blocked_target` — it resolves into a blocked network range (`destination_ip_prohibited`); `credential_exfiltration_refused` — the call carries a credential and the allowlist does not name its hosts: it is empty or has an entry that leaves the host to the caller, or every entry matching the target reaches it through a wildcard past the registrable domain written under it, judged with the Public Suffix List (the message then names the host to list) (`http_request_denied`); `call_permission_required` — no `X-Run-Id`, an enforced org default governs the integration in this space and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`http_request_denied`); `credential_proxy_closed` — no `X-Run-Id`, and the space's `credential_proxy_open` is `false`, whatever the caller's role (`proxy_internal_response`); `tool_blocked_in_space` — the connection's auth backs an `api_call` tool the space or the organization blocked, or (on a streamed upload, `X-Stream-Request`) an `api_upload` tool one of them blocked; `remote_mcp_endpoint_not_proxied` — `X-Target` is the connection's remote MCP endpoint (same origin and path, query and trailing slash ignored; the whole origin of an SSE endpoint): that server is reached through its tools, which apply the space's tool policy (a redirect hop onto it is refused too, as `unauthorized_target`); `forbidden` — the principal lacks the permission of the path the call takes (`credential-proxy:call` with `X-Run-Id`, `credential-proxy:call-own` or `credential-proxy:call` without), session bound to a different principal, cookie session used, or `X-Run-Id` names another actor's run or a run the platform executes. */
             403: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
@@ -14222,7 +14242,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description Forbidden. `unauthorized_target` — the target carries userinfo (`user:pass@host`), or is not in `authorized_uris`, or, on a call that substitutes a `{{credential_field}}`, a redirect hop is not (any other call gets that 3xx back unfollowed), or the connection does not render the declared list (`Proxy-Status` error `http_request_denied`); `blocked_target` — it resolves into a blocked network range (`destination_ip_prohibited`); `credential_exfiltration_refused` — the call carries a credential and the allowlist does not name its hosts: it is empty or has an entry that leaves the host to the caller, or every entry matching the target reaches it through a wildcard past the registrable domain written under it, judged with the Public Suffix List (the message then names the host to list) (`http_request_denied`); `call_permission_required` — no `X-Run-Id`, an enforced org default governs the integration in this space and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`http_request_denied`); `credential_proxy_closed` — no `X-Run-Id`, and the space's `credential_proxy_open` is `false`, whatever the caller's role (`proxy_internal_response`); `tool_blocked_in_space` — the connection's auth backs an `api_call` tool the space blocked, or (on a streamed upload, `X-Stream-Request`) an `api_upload` tool it blocked; `remote_mcp_endpoint_not_proxied` — `X-Target` is the connection's remote MCP endpoint (same origin and path, query and trailing slash ignored; the whole origin of an SSE endpoint): that server is reached through its tools, which apply the space's tool policy (a redirect hop onto it is refused too, as `unauthorized_target`); `forbidden` — the principal lacks the permission of the path the call takes (`credential-proxy:call` with `X-Run-Id`, `credential-proxy:call-own` or `credential-proxy:call` without), session bound to a different principal, cookie session used, or `X-Run-Id` names another actor's run or a run the platform executes. */
+            /** @description Forbidden. `unauthorized_target` — the target carries userinfo (`user:pass@host`), or is not in `authorized_uris`, or, on a call that substitutes a `{{credential_field}}`, a redirect hop is not (any other call gets that 3xx back unfollowed), or the connection does not render the declared list (`Proxy-Status` error `http_request_denied`); `blocked_target` — it resolves into a blocked network range (`destination_ip_prohibited`); `credential_exfiltration_refused` — the call carries a credential and the allowlist does not name its hosts: it is empty or has an entry that leaves the host to the caller, or every entry matching the target reaches it through a wildcard past the registrable domain written under it, judged with the Public Suffix List (the message then names the host to list) (`http_request_denied`); `call_permission_required` — no `X-Run-Id`, an enforced org default governs the integration in this space and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`http_request_denied`); `credential_proxy_closed` — no `X-Run-Id`, and the space's `credential_proxy_open` is `false`, whatever the caller's role (`proxy_internal_response`); `tool_blocked_in_space` — the connection's auth backs an `api_call` tool the space or the organization blocked, or (on a streamed upload, `X-Stream-Request`) an `api_upload` tool one of them blocked; `remote_mcp_endpoint_not_proxied` — `X-Target` is the connection's remote MCP endpoint (same origin and path, query and trailing slash ignored; the whole origin of an SSE endpoint): that server is reached through its tools, which apply the space's tool policy (a redirect hop onto it is refused too, as `unauthorized_target`); `forbidden` — the principal lacks the permission of the path the call takes (`credential-proxy:call` with `X-Run-Id`, `credential-proxy:call-own` or `credential-proxy:call` without), session bound to a different principal, cookie session used, or `X-Run-Id` names another actor's run or a run the platform executes. */
             403: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
@@ -14408,7 +14428,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description Forbidden. `unauthorized_target` — the target carries userinfo (`user:pass@host`), or is not in `authorized_uris`, or, on a call that substitutes a `{{credential_field}}`, a redirect hop is not (any other call gets that 3xx back unfollowed), or the connection does not render the declared list (`Proxy-Status` error `http_request_denied`); `blocked_target` — it resolves into a blocked network range (`destination_ip_prohibited`); `credential_exfiltration_refused` — the call carries a credential and the allowlist does not name its hosts: it is empty or has an entry that leaves the host to the caller, or every entry matching the target reaches it through a wildcard past the registrable domain written under it, judged with the Public Suffix List (the message then names the host to list) (`http_request_denied`); `call_permission_required` — no `X-Run-Id`, an enforced org default governs the integration in this space and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`http_request_denied`); `credential_proxy_closed` — no `X-Run-Id`, and the space's `credential_proxy_open` is `false`, whatever the caller's role (`proxy_internal_response`); `tool_blocked_in_space` — the connection's auth backs an `api_call` tool the space blocked, or (on a streamed upload, `X-Stream-Request`) an `api_upload` tool it blocked; `remote_mcp_endpoint_not_proxied` — `X-Target` is the connection's remote MCP endpoint (same origin and path, query and trailing slash ignored; the whole origin of an SSE endpoint): that server is reached through its tools, which apply the space's tool policy (a redirect hop onto it is refused too, as `unauthorized_target`); `forbidden` — the principal lacks the permission of the path the call takes (`credential-proxy:call` with `X-Run-Id`, `credential-proxy:call-own` or `credential-proxy:call` without), session bound to a different principal, cookie session used, or `X-Run-Id` names another actor's run or a run the platform executes. */
+            /** @description Forbidden. `unauthorized_target` — the target carries userinfo (`user:pass@host`), or is not in `authorized_uris`, or, on a call that substitutes a `{{credential_field}}`, a redirect hop is not (any other call gets that 3xx back unfollowed), or the connection does not render the declared list (`Proxy-Status` error `http_request_denied`); `blocked_target` — it resolves into a blocked network range (`destination_ip_prohibited`); `credential_exfiltration_refused` — the call carries a credential and the allowlist does not name its hosts: it is empty or has an entry that leaves the host to the caller, or every entry matching the target reaches it through a wildcard past the registrable domain written under it, judged with the Public Suffix List (the message then names the host to list) (`http_request_denied`); `call_permission_required` — no `X-Run-Id`, an enforced org default governs the integration in this space and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`http_request_denied`); `credential_proxy_closed` — no `X-Run-Id`, and the space's `credential_proxy_open` is `false`, whatever the caller's role (`proxy_internal_response`); `tool_blocked_in_space` — the connection's auth backs an `api_call` tool the space or the organization blocked, or (on a streamed upload, `X-Stream-Request`) an `api_upload` tool one of them blocked; `remote_mcp_endpoint_not_proxied` — `X-Target` is the connection's remote MCP endpoint (same origin and path, query and trailing slash ignored; the whole origin of an SSE endpoint): that server is reached through its tools, which apply the space's tool policy (a redirect hop onto it is refused too, as `unauthorized_target`); `forbidden` — the principal lacks the permission of the path the call takes (`credential-proxy:call` with `X-Run-Id`, `credential-proxy:call-own` or `credential-proxy:call` without), session bound to a different principal, cookie session used, or `X-Run-Id` names another actor's run or a run the platform executes. */
             403: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
@@ -14589,7 +14609,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description Forbidden. `unauthorized_target` — the target carries userinfo (`user:pass@host`), or is not in `authorized_uris`, or, on a call that substitutes a `{{credential_field}}`, a redirect hop is not (any other call gets that 3xx back unfollowed), or the connection does not render the declared list (`Proxy-Status` error `http_request_denied`); `blocked_target` — it resolves into a blocked network range (`destination_ip_prohibited`); `credential_exfiltration_refused` — the call carries a credential and the allowlist does not name its hosts: it is empty or has an entry that leaves the host to the caller, or every entry matching the target reaches it through a wildcard past the registrable domain written under it, judged with the Public Suffix List (the message then names the host to list) (`http_request_denied`); `call_permission_required` — no `X-Run-Id`, an enforced org default governs the integration in this space and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`http_request_denied`); `credential_proxy_closed` — no `X-Run-Id`, and the space's `credential_proxy_open` is `false`, whatever the caller's role (`proxy_internal_response`); `tool_blocked_in_space` — the connection's auth backs an `api_call` tool the space blocked, or (on a streamed upload, `X-Stream-Request`) an `api_upload` tool it blocked; `remote_mcp_endpoint_not_proxied` — `X-Target` is the connection's remote MCP endpoint (same origin and path, query and trailing slash ignored; the whole origin of an SSE endpoint): that server is reached through its tools, which apply the space's tool policy (a redirect hop onto it is refused too, as `unauthorized_target`); `forbidden` — the principal lacks the permission of the path the call takes (`credential-proxy:call` with `X-Run-Id`, `credential-proxy:call-own` or `credential-proxy:call` without), session bound to a different principal, cookie session used, or `X-Run-Id` names another actor's run or a run the platform executes. */
+            /** @description Forbidden. `unauthorized_target` — the target carries userinfo (`user:pass@host`), or is not in `authorized_uris`, or, on a call that substitutes a `{{credential_field}}`, a redirect hop is not (any other call gets that 3xx back unfollowed), or the connection does not render the declared list (`Proxy-Status` error `http_request_denied`); `blocked_target` — it resolves into a blocked network range (`destination_ip_prohibited`); `credential_exfiltration_refused` — the call carries a credential and the allowlist does not name its hosts: it is empty or has an entry that leaves the host to the caller, or every entry matching the target reaches it through a wildcard past the registrable domain written under it, judged with the Public Suffix List (the message then names the host to list) (`http_request_denied`); `call_permission_required` — no `X-Run-Id`, an enforced org default governs the integration in this space and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`http_request_denied`); `credential_proxy_closed` — no `X-Run-Id`, and the space's `credential_proxy_open` is `false`, whatever the caller's role (`proxy_internal_response`); `tool_blocked_in_space` — the connection's auth backs an `api_call` tool the space or the organization blocked, or (on a streamed upload, `X-Stream-Request`) an `api_upload` tool one of them blocked; `remote_mcp_endpoint_not_proxied` — `X-Target` is the connection's remote MCP endpoint (same origin and path, query and trailing slash ignored; the whole origin of an SSE endpoint): that server is reached through its tools, which apply the space's tool policy (a redirect hop onto it is refused too, as `unauthorized_target`); `forbidden` — the principal lacks the permission of the path the call takes (`credential-proxy:call` with `X-Run-Id`, `credential-proxy:call-own` or `credential-proxy:call` without), session bound to a different principal, cookie session used, or `X-Run-Id` names another actor's run or a run the platform executes. */
             403: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
@@ -14775,7 +14795,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description Forbidden. `unauthorized_target` — the target carries userinfo (`user:pass@host`), or is not in `authorized_uris`, or, on a call that substitutes a `{{credential_field}}`, a redirect hop is not (any other call gets that 3xx back unfollowed), or the connection does not render the declared list (`Proxy-Status` error `http_request_denied`); `blocked_target` — it resolves into a blocked network range (`destination_ip_prohibited`); `credential_exfiltration_refused` — the call carries a credential and the allowlist does not name its hosts: it is empty or has an entry that leaves the host to the caller, or every entry matching the target reaches it through a wildcard past the registrable domain written under it, judged with the Public Suffix List (the message then names the host to list) (`http_request_denied`); `call_permission_required` — no `X-Run-Id`, an enforced org default governs the integration in this space and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`http_request_denied`); `credential_proxy_closed` — no `X-Run-Id`, and the space's `credential_proxy_open` is `false`, whatever the caller's role (`proxy_internal_response`); `tool_blocked_in_space` — the connection's auth backs an `api_call` tool the space blocked, or (on a streamed upload, `X-Stream-Request`) an `api_upload` tool it blocked; `remote_mcp_endpoint_not_proxied` — `X-Target` is the connection's remote MCP endpoint (same origin and path, query and trailing slash ignored; the whole origin of an SSE endpoint): that server is reached through its tools, which apply the space's tool policy (a redirect hop onto it is refused too, as `unauthorized_target`); `forbidden` — the principal lacks the permission of the path the call takes (`credential-proxy:call` with `X-Run-Id`, `credential-proxy:call-own` or `credential-proxy:call` without), session bound to a different principal, cookie session used, or `X-Run-Id` names another actor's run or a run the platform executes. */
+            /** @description Forbidden. `unauthorized_target` — the target carries userinfo (`user:pass@host`), or is not in `authorized_uris`, or, on a call that substitutes a `{{credential_field}}`, a redirect hop is not (any other call gets that 3xx back unfollowed), or the connection does not render the declared list (`Proxy-Status` error `http_request_denied`); `blocked_target` — it resolves into a blocked network range (`destination_ip_prohibited`); `credential_exfiltration_refused` — the call carries a credential and the allowlist does not name its hosts: it is empty or has an entry that leaves the host to the caller, or every entry matching the target reaches it through a wildcard past the registrable domain written under it, judged with the Public Suffix List (the message then names the host to list) (`http_request_denied`); `call_permission_required` — no `X-Run-Id`, an enforced org default governs the integration in this space and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`http_request_denied`); `credential_proxy_closed` — no `X-Run-Id`, and the space's `credential_proxy_open` is `false`, whatever the caller's role (`proxy_internal_response`); `tool_blocked_in_space` — the connection's auth backs an `api_call` tool the space or the organization blocked, or (on a streamed upload, `X-Stream-Request`) an `api_upload` tool one of them blocked; `remote_mcp_endpoint_not_proxied` — `X-Target` is the connection's remote MCP endpoint (same origin and path, query and trailing slash ignored; the whole origin of an SSE endpoint): that server is reached through its tools, which apply the space's tool policy (a redirect hop onto it is refused too, as `unauthorized_target`); `forbidden` — the principal lacks the permission of the path the call takes (`credential-proxy:call` with `X-Run-Id`, `credential-proxy:call-own` or `credential-proxy:call` without), session bound to a different principal, cookie session used, or `X-Run-Id` names another actor's run or a run the platform executes. */
             403: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
@@ -15146,7 +15166,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description `forbidden` — the principal holds neither `credential-proxy:call-own` nor `credential-proxy:call`, or authenticates with a session cookie or another credential the bearer-only proxy refuses (the chat's MCP loopback bearer included); `credential_proxy_closed` — the space's `credential_proxy_open` is `false`, whatever the caller's role; `call_permission_required` — an enforced org default governs the integration and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`Proxy-Status` error `http_request_denied`); the proxy's refusals of the server URL, before anything is sent: `unauthorized_target` (`http_request_denied`), `blocked_target` (`destination_ip_prohibited`), `credential_exfiltration_refused` (`http_request_denied`). `blocked_target` also answers the egress guard refusing a redirect hop, after the first hop was sent; for an integration declaring no auths, also plain `http` to a host the operator does not trust, on the server URL (nothing sent) or a hop; `tool_blocked_in_space` — the space blocked that tool (declared or not), before any exchange. */
+            /** @description `forbidden` — the principal holds neither `credential-proxy:call-own` nor `credential-proxy:call`, or authenticates with a session cookie or another credential the bearer-only proxy refuses (the chat's MCP loopback bearer included); `credential_proxy_closed` — the space's `credential_proxy_open` is `false`, whatever the caller's role; `call_permission_required` — an enforced org default governs the integration and the caller holds `credential-proxy:call-own` without `credential-proxy:call` (`Proxy-Status` error `http_request_denied`); the proxy's refusals of the server URL, before anything is sent: `unauthorized_target` (`http_request_denied`), `blocked_target` (`destination_ip_prohibited`), `credential_exfiltration_refused` (`http_request_denied`). `blocked_target` also answers the egress guard refusing a redirect hop, after the first hop was sent; for an integration declaring no auths, also plain `http` to a host the operator does not trust, on the server URL (nothing sent) or a hop; `tool_blocked_in_space` — the space or the organization blocked that tool (declared or not), before any exchange. */
             403: {
                 headers: {
                     /** @description RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit). */
@@ -15166,7 +15186,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description The connection selection of `/api/credential-proxy/proxy` refused, judged for the named tool: `must_choose_connection` (`errors[0].candidate_connections`, each with its `missing_scopes` for the tool; retry with one `id` in `connection_id`), `needs_reconnection`, `pinned_connection_unavailable`, and under an enforced org default that cannot bind `required_integration_unbound` (an empty set) or `connection_set_too_large`; `tool_definition_not_approved` — the tool holds an approval (this space's or the organization's) or is undeclared on a closed catalog, and the server lists it at a definition nobody approved (review it in the integration's settings), no longer offers a tool under that name, or cut its tool list before reaching it, so its definition could not be checked; in all three nothing was sent, and `detail` says which; `insufficient_scopes` — the connection lacks scopes the tool's `tools_policy` entry requires (`errors[0].missing_scopes`, `required_scopes`, `auth_key`, `connection_id`, `owned_by_actor`, `remedy`). With `X-Appstrate-Connect-Offers: 1` and `integrations:connect`, an item a connect flow clears carries a `connect_url` (a reconnection of the caller's own connection; never `insufficient_scopes`, whose `remedy` says what to do). */
+            /** @description The connection selection of `/api/credential-proxy/proxy` refused, judged for the named tool: `must_choose_connection` (`errors[0].candidate_connections`, each with its `missing_scopes` for the tool; retry with one `id` in `connection_id`), `needs_reconnection`, `pinned_connection_unavailable`, and under an enforced org default that cannot bind `required_integration_unbound` (an empty set) or `connection_set_too_large`; `tool_definition_not_approved` — the tool holds an approval of the organization or is undeclared on a closed catalog, and the server lists it at a definition nobody approved (review it in the integration's settings), no longer offers a tool under that name, or cut its tool list before reaching it, so its definition could not be checked; in all three nothing was sent, and `detail` says which; `insufficient_scopes` — the connection lacks scopes the tool's `tools_policy` entry requires (`errors[0].missing_scopes`, `required_scopes`, `auth_key`, `connection_id`, `owned_by_actor`, `remedy`). With `X-Appstrate-Connect-Offers: 1` and `integrations:connect`, an item a connect flow clears carries a `connect_url` (a reconnection of the caller's own connection; never `insufficient_scopes`, whose `remedy` says what to do). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15330,6 +15350,7 @@ export interface operations {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
                     "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    Link: components["headers"]["Link"];
                     RateLimit: components["headers"]["RateLimit"];
                     "RateLimit-Policy": components["headers"]["RateLimitPolicy"];
                     [name: string]: unknown;
@@ -15450,7 +15471,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description Conflict — a request with the same Idempotency-Key is already being processed (idempotency_in_progress), the externalId is already in use by another end-user in the space (external_id_taken), or the current space is a personal space (personal_space_takes_no_end_users; end-users are team-space only) */
+            /** @description Conflict — a request with the same Idempotency-Key is already being processed (idempotency_in_progress), the externalId (external_id_taken) or the email (email_taken) is already in use by another end-user in the space, or the current space is a personal space (personal_space_takes_no_end_users; end-users are team-space only) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15607,7 +15628,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description The externalId is already in use by another end-user in the space */
+            /** @description The externalId (external_id_taken) or the email (email_taken) is already in use by another end-user in the space */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15618,8 +15639,9 @@ export interface operations {
                      *       "type": "https://docs.appstrate.dev/errors/external-id-taken",
                      *       "title": "Conflict",
                      *       "status": 409,
-                     *       "detail": "An end-user with this externalId already exists in the space.",
+                     *       "detail": "externalId 'usr_12345' is already in use in this space",
                      *       "code": "external_id_taken",
+                     *       "param": "externalId",
                      *       "request_id": "req_abc123"
                      *     }
                      */
@@ -15665,6 +15687,7 @@ export interface operations {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
                     "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    Link: components["headers"]["Link"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -16736,7 +16759,7 @@ export interface operations {
                                     /** Format: uri */
                                     url: string;
                                     /** @enum {string} */
-                                    transport: "streamable-http" | "sse";
+                                    transport: "streamable-http";
                                 };
                             };
                             auths?: {
@@ -16769,7 +16792,7 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            /** @description `not_an_mcp_server` — the URL answered, but not as a Streamable HTTP or SSE MCP server of either protocol era (a 401/403 without a Bearer challenge included). */
+            /** @description `not_an_mcp_server` — the URL answered, but not as a Streamable HTTP MCP server of either protocol era (a 401/403 without a Bearer challenge included, and a server speaking only the SSE transport, which the platform does not support). */
             422: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -16985,11 +17008,11 @@ export interface operations {
                             /** Format: date-time */
                             listed_at: string;
                             truncated: boolean;
-                            /** @description Tools the server lists that the manifest does not declare and the space has neither approved nor blocked. */
+                            /** @description Tools the server lists that the manifest does not declare, the organization has not approved, and neither it nor the space blocked. */
                             added: number;
                             /** @description Tools the manifest or an approval names that no listing returns. */
                             missing: number;
-                            /** @description Entries of `tool_catalog` flagged `modified`: for a tool holding an approval, a listed definition neither the space nor the organization approved; for a declared tool holding none, a listed definition that changed since first seen. */
+                            /** @description Entries of `tool_catalog` flagged `modified`: for a tool holding an approval, a listed definition the organization did not approve; for a declared tool holding none, a listed definition that changed since first seen. */
                             modified: number;
                         } | null;
                         default_tools?: string[] | "*";
@@ -19112,11 +19135,11 @@ export interface operations {
                             /** Format: date-time */
                             listed_at: string;
                             truncated: boolean;
-                            /** @description Tools the server lists that the manifest does not declare and the space has neither approved nor blocked. */
+                            /** @description Tools the server lists that the manifest does not declare, the organization has not approved, and neither it nor the space blocked. */
                             added: number;
                             /** @description Tools the manifest or an approval names that no listing returns. */
                             missing: number;
-                            /** @description Entries of `tool_catalog` flagged `modified`: for a tool holding an approval, a listed definition neither the space nor the organization approved; for a declared tool holding none, a listed definition that changed since first seen. */
+                            /** @description Entries of `tool_catalog` flagged `modified`: for a tool holding an approval, a listed definition the organization did not approve; for a declared tool holding none, a listed definition that changed since first seen. */
                             modified: number;
                         } | null;
                         default_tools?: string[] | "*";
@@ -21829,7 +21852,7 @@ export interface operations {
                                 tools?: {
                                     /** @description Tools offered in this space. */
                                     available: number;
-                                    /** @description Tools its server lists that are not offered until someone who configures the space's integrations approves them. */
+                                    /** @description Tools its server lists that are not offered until someone who manages the organization's integrations approves them. */
                                     pending_approval: number;
                                     /**
                                      * Format: date-time
@@ -21884,7 +21907,7 @@ export interface operations {
                                 /** @description True: the credentials died; a run naming it fails until its owner reconnects it. */
                                 needs_reconnection: boolean;
                             }[];
-                            /** @description The integration package's own manifest version, when known. Use it to pin a satisfiable dependencies.integrations range. */
+                            /** @description The version of the manifest that governs it (the published one, the draft's while none is published), when the integration is active. Use it to pin a satisfiable dependencies.integrations range. */
                             version?: string;
                             /**
                              * @description Present (`true`) when none of the caller's usable connections of this integration is healthy: its owner must reconnect it before it can be used. Omitted otherwise.
@@ -27472,10 +27495,7 @@ export interface operations {
     streamChat: {
         parameters: {
             query?: never;
-            header?: {
-                /** @description Org model (preset id) override; defaults to the org default model. */
-                "X-Model-Id"?: string;
-            };
+            header?: never;
             path: {
                 /** @description Organization ID. */
                 orgId: components["parameters"]["OrgIdPath"];
@@ -28052,6 +28072,7 @@ export interface operations {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
                     "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    Link: components["headers"]["Link"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -32122,12 +32143,10 @@ export interface operations {
                     "Appstrate-Version": components["headers"]["AppstrateVersion"];
                     /** @description Strong entity-tag of this index representation (`"i-…"`), derived from the version artifact's integrity hash or from a content digest of the overlaid draft. It never matches a `files/content` tag. */
                     ETag?: string;
-                    /** @description Always `private, no-cache`, for every selector — draft, exact version pin, dist-tag, semver range, yanked. Always `private`: the response is tenant-scoped. Never a fresh window and never `immutable`: this index is RBAC-gated, and a copy the browser may serve without contacting the server would outlive a revoked `<type>:read`, an org removal, or a placement withdrawn. `no-cache` still permits the `304` round-trip, which a version pin answers from a single database read. */
+                    /** @description Always `private, no-cache`, for every selector — draft, exact version pin, dist-tag, semver range. Always `private`: the response is tenant-scoped. Never a fresh window and never `immutable`: this index is RBAC-gated, and a copy the browser may serve without contacting the server would outlive a revoked `<type>:read`, an org removal, or a placement withdrawn. `no-cache` still permits the `304` round-trip, which a version pin answers from a single database read. */
                     "Cache-Control"?: string;
                     /** @description Always `X-Org-Id`: the organization decides which package the id names, so a cache must not reuse this body across organizations. The request's space decides neither access nor the body; every reuse revalidates (`no-cache`), which re-runs the read. */
                     Vary?: string;
-                    /** @description Present and set to `true` when the resolved version is yanked. */
-                    "X-Yanked"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -32143,8 +32162,6 @@ export interface operations {
                     "Cache-Control"?: string;
                     /** @description Always `X-Org-Id`, as on the `200`. */
                     Vary?: string;
-                    /** @description Present and set to `true` when the resolved version is yanked. */
-                    "X-Yanked"?: string;
                     [name: string]: unknown;
                 };
                 content?: never;
@@ -32201,12 +32218,10 @@ export interface operations {
                     "Appstrate-Version": components["headers"]["AppstrateVersion"];
                     /** @description Strong entity-tag of THIS FILE (`"f-…"`), folding in both the snapshot identity and the `path`. Per RFC 9110 §8.8.1 it identifies one representation: a tag obtained for another `path`, or from the file index, will not match. */
                     ETag?: string;
-                    /** @description Always `private, no-cache`, for every selector — draft, exact version pin, dist-tag, semver range, yanked. Never a fresh window and never `immutable`: these bytes are RBAC-gated, and a copy the browser may serve without contacting the server would outlive a revoked `<type>:read`, an org removal, or a placement withdrawn. */
+                    /** @description Always `private, no-cache`, for every selector — draft, exact version pin, dist-tag, semver range. Never a fresh window and never `immutable`: these bytes are RBAC-gated, and a copy the browser may serve without contacting the server would outlive a revoked `<type>:read`, an org removal, or a placement withdrawn. */
                     "Cache-Control"?: string;
                     /** @description Always `X-Org-Id`: the organization decides which package the id names, so a cache must not reuse these bytes across organizations. The request's space decides neither access nor the bytes; every reuse revalidates (`no-cache`), which re-runs the read. */
                     Vary?: string;
-                    /** @description Present and set to `true` when the resolved version is yanked. */
-                    "X-Yanked"?: string;
                     /** @description `attachment` with the file's sanitized base name. */
                     "Content-Disposition"?: string;
                     /** @description Always `nosniff`. */
@@ -32230,8 +32245,6 @@ export interface operations {
                     "Cache-Control"?: string;
                     /** @description Always `X-Org-Id`, as on the `200`. */
                     Vary?: string;
-                    /** @description Present and set to `true` when the resolved version is yanked. */
-                    "X-Yanked"?: string;
                     [name: string]: unknown;
                 };
                 content?: never;
@@ -32585,8 +32598,6 @@ export interface operations {
                 headers: {
                     /** @description SHA256 SRI hash of the artifact. Published versions only. */
                     "X-Integrity"?: string;
-                    /** @description Present and set to 'true' if the version is yanked */
-                    "X-Yanked"?: string;
                     /** @description Attachment filename: `<scope>-<name>-<version>.afps`, with `draft` as the version for the draft. */
                     "Content-Disposition"?: string;
                     /** @description Archive size in bytes. */
@@ -33782,16 +33793,6 @@ export interface operations {
                          * @description Endpoint for signed heartbeat requests.
                          */
                         heartbeat_url: string;
-                        /**
-                         * Format: uri
-                         * @description Endpoint for fetching the run workspace.
-                         */
-                        workspace_url: string;
-                        /**
-                         * Format: uri
-                         * @description Endpoint for the run's input files and output uploads.
-                         */
-                        files_url: string;
                         /** @description 32-byte ephemeral secret, base64url-encoded. Returned once and never retrievable afterwards. */
                         secret: string;
                         /**
@@ -34227,16 +34228,6 @@ export interface operations {
                     usage?: components["schemas"]["TokenUsage"];
                     /** @description Authoritative terminal run cost in USD, written to the `runs` row. */
                     cost?: number;
-                    /** @description Terminal summary of the container's `outputs/` sweep, written verbatim to `runs.artifacts`. `status: "partial"` iff a deliverable was lost. Validated strictly — a malformed summary yields 400. Absent from older containers (column stays null). */
-                    artifacts?: {
-                        /** @enum {string} */
-                        status: "complete" | "partial";
-                        published: number;
-                        failed: {
-                            name: string;
-                            code: string;
-                        }[];
-                    };
                 };
             };
         };
@@ -35733,6 +35724,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -36208,6 +36200,7 @@ export interface operations {
                 "application/json": {
                     client_id: string;
                     client_secret: string;
+                    /** @description Scopes a sign-in requests in addition to the provider's defaults (Google: `openid`, `email`, `profile`; GitHub: `read:user`, `user:email`). */
                     scopes?: string[];
                 };
             };
@@ -36603,11 +36596,11 @@ export interface operations {
                      *       "enabled": true,
                      *       "createdAt": "2026-01-15T10:30:00Z",
                      *       "updatedAt": "2026-01-15T10:30:00Z",
-                     *       "secret": "whsec_k3x9m2pq7r4t1w6y0a5d8g"
+                     *       "secret": "whsec_RXhhbXBsZSBzaWduaW5nIGtleSwgMzIgYnl0ZXMhISE="
                      *     }
                      */
                     "application/json": components["schemas"]["WebhookObject"] & {
-                        /** @description Webhook secret (whsec_ prefix). Store securely — shown only once. */
+                        /** @description Signing secret: `whsec_` followed by the base64 of the HMAC-SHA256 key, as Standard Webhooks libraries read it. Store securely — shown only once. */
                         secret: string;
                     };
                 };
@@ -36825,7 +36818,7 @@ export interface operations {
                             eventId: string;
                             eventType: string;
                             /** @enum {string} */
-                            status: "pending" | "success" | "failed";
+                            status: "success" | "failed";
                             statusCode: number | null;
                             /** @description Delivery latency in ms */
                             latency: number | null;
@@ -36879,8 +36872,8 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "secret": "whsec_n4w8s3cr3tR0t4t3dK3y",
-                     *       "secretPrevious": "whsec_pr3v10us3cr3tT0R3t1r3",
+                     *       "secret": "whsec_TmV3IGV4YW1wbGUgc2lnbmluZyBrZXksIDMyIGJ5dGU=",
+                     *       "secretPrevious": "whsec_RXhhbXBsZSBzaWduaW5nIGtleSwgMzIgYnl0ZXMhISE=",
                      *       "rotationWindowEndsAt": "2026-05-04T12:00:00.000Z"
                      *     }
                      */
@@ -36930,10 +36923,21 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "eventId": "evt_test_cm2def456",
+                     *       "eventId": "evt_cm2def456",
                      *       "payload": {
+                     *         "id": "evt_cm2def456",
+                     *         "object": "event",
                      *         "type": "test.ping",
-                     *         "webhookId": "wh_cm1abc123"
+                     *         "apiVersion": "2026-03-21",
+                     *         "timestamp": "2026-01-15T10:30:00.000Z",
+                     *         "data": {
+                     *           "object": {
+                     *             "object": "run",
+                     *             "id": "run_test",
+                     *             "packageId": "test",
+                     *             "status": "success"
+                     *           }
+                     *         }
                      *       }
                      *     }
                      */

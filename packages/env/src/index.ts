@@ -305,12 +305,10 @@ export const envSchema = z
     CREDENTIAL_PROXY_LIMITS: jsonEnv<Record<string, unknown>>("{}"),
 
     // Unified runner protocol — governs the event-ingestion surface shared
-    // by platform containers and remote CLIs. Shape:
+    // by platform runs and remote runners. Shape:
     // `apps/api/src/services/run-event-ingestion.ts`.
     //
-    // Default sink TTL when the caller does not request one (remote CLI) or
-    // cannot (platform container boot env). 2h is comfortably above the
-    // platform timeout ceiling.
+    // Lifetime of a remote run's sink when its caller requests none.
     REMOTE_RUN_SINK_DEFAULT_TTL_SECONDS: z.coerce.number().int().positive().default(7200),
     // Hard ceiling — any caller-requested TTL is clamped to this.
     REMOTE_RUN_SINK_MAX_TTL_SECONDS: z.coerce.number().int().positive().default(86400),
@@ -346,7 +344,7 @@ export const envSchema = z
 
     // Runner liveness — the stall watchdog and the runner-side keep-alive
     // form a single unified detection path across every runner topology
-    // (platform container, remote CLI, GitHub Action, …). See
+    // (platform run loop, remote CLI, GitHub Action, …). See
     // apps/api/src/services/run-watchdog.ts.
     //
     // Runner emits an implicit heartbeat on every event POST plus an
@@ -354,8 +352,8 @@ export const envSchema = z
     // row whose last heartbeat slipped past STALL_THRESHOLD.
     //
     // The watchdog is the *backstop* — cooperative shutdown (Ctrl-C /
-    // SIGTERM in the CLI, container exit synthesis on the platform)
-    // sends an explicit finalize POST so the run terminates instantly.
+    // SIGTERM in the CLI, the in-process finalize on the platform)
+    // finalizes the run explicitly, so it terminates instantly.
     // The threshold only matters for hard crashes (kill -9, OOM,
     // network partition) where the runner can never speak again. 60s
     // strikes a compromise: short enough that the user notices quickly,
@@ -373,7 +371,7 @@ export const envSchema = z
     // threshold answers "the runner went quiet"; this answers "the runner
     // never showed up". They are different questions with different budgets:
     // provisioning legitimately takes tens of seconds (image pull on a cold
-    // host, boundary create, container boot) and no runner exists yet to
+    // host, sandbox start) and no runner exists yet to
     // heartbeat, so the platform attests liveness on its behalf during that
     // window. This is the ceiling on that attestation — past it the run is
     // failed with an accurate "never finished provisioning" error instead of

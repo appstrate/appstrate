@@ -257,7 +257,7 @@ describe("resolveLiveIntegrationCredentials", () => {
    * connections per integration and each credential read names one. Tests that
    * fail before the connection is ever read pass {@link NO_SUCH_CONNECTION_ID}.
    */
-  function resolverContext(connectionId: string) {
+  function resolverContext(connectionId: string, integrationId: string = INTEGRATION_ID) {
     return {
       runId: "run_test",
       orgId: ctx.orgId,
@@ -266,6 +266,9 @@ describe("resolveLiveIntegrationCredentials", () => {
       actor: { type: "user" as const, id: ctx.user.id },
       connectionId,
       connectionSource: "member_pin",
+      resolvedIntegrationVersions: {
+        [integrationId]: { source: "draft" as const, version: null },
+      },
     };
   }
 
@@ -1094,7 +1097,7 @@ describe("resolveLiveIntegrationCredentials", () => {
     try {
       await resolveLiveIntegrationCredentials(
         "@official/uninstalled",
-        resolverContext(NO_SUCH_CONNECTION_ID),
+        resolverContext(NO_SUCH_CONNECTION_ID, "@official/uninstalled"),
       );
       throw new Error("expected resolveLiveIntegrationCredentials to throw");
     } catch (err) {
@@ -1103,12 +1106,22 @@ describe("resolveLiveIntegrationCredentials", () => {
     expect(status).toBe(404);
   });
 
+  it("throws 404 for an integration the run froze no version of, whatever its draft", async () => {
+    const connId = await seedConnection({ userId: ctx.user.id });
+    await expect(
+      resolveLiveIntegrationCredentials(INTEGRATION_ID, {
+        ...resolverContext(connId),
+        resolvedIntegrationVersions: {},
+      }),
+    ).rejects.toMatchObject({ status: 404 });
+  });
+
   it("throws 404 when the integration package does not exist", async () => {
     let status: number | undefined;
     try {
       await resolveLiveIntegrationCredentials(
         "@official/does-not-exist",
-        resolverContext(NO_SUCH_CONNECTION_ID),
+        resolverContext(NO_SUCH_CONNECTION_ID, "@official/does-not-exist"),
       );
       throw new Error("expected resolveLiveIntegrationCredentials to throw");
     } catch (err) {

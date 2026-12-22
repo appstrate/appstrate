@@ -69,7 +69,6 @@ describe("boot phases after the port is bound", () => {
         await releaseInitialize.promise;
       },
       shutdown: async () => {},
-      ensureImages: async () => {},
       startSandbox: async (spec) => ({ id: spec.id, controlUrl: "http://127.0.0.1:1" }),
       stopSandbox: async () => {},
       async listSandboxes() {

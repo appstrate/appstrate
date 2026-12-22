@@ -147,6 +147,21 @@ describe("upload ownership gate (peek + consume)", () => {
     });
     expect((await peekUploads(["upl_eu_1"], { ...scope, actor: alice })).size).toBe(1);
   });
+
+  it("an upload with no recorded owner belongs to nobody", async () => {
+    const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+    const actor: Actor = { type: "user", id: ctx.user.id };
+    await seedUpload(scope, { id: "upl_ownerless_1" });
+
+    await expect(peekUploads(["upl_ownerless_1"], { ...scope, actor })).rejects.toMatchObject({
+      status: 404,
+    });
+    await expect(
+      consumeUploadStream("upl_ownerless_1", { ...scope, actor }, hashingSink),
+    ).rejects.toMatchObject({ status: 404 });
+    const [row] = await db.select().from(uploads).where(eq(uploads.id, "upl_ownerless_1"));
+    expect(row!.consumedAt).toBeNull();
+  });
 });
 
 describe("upload SHA-256 integrity", () => {

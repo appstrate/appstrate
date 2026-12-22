@@ -29,6 +29,7 @@ import { toolResultFailed } from "@appstrate/ui/transcript/tool-result";
 import { runCallOf } from "@appstrate/ui/transcript/run-call";
 import { transcriptItems, type ToolCallItem } from "@appstrate/ui/transcript/rows";
 import { assistantEntry, toolCallPart, toolEntry, toolResponsePart } from "./thread-fixture.tsx";
+import { TURN, blockText } from "./turn-fixture.ts";
 
 const NOW = 1_800_000_000_000;
 
@@ -37,6 +38,7 @@ const BUDGET: PiTurnBudget = {
   deadlineAt: NOW + 9 * 60_000 + 54_000,
   stepCount: () => 1,
   now: () => NOW,
+  turn: TURN,
 };
 
 const RUN_AND_WAIT = { scope: "@inline", name: "r" };
@@ -62,7 +64,7 @@ describe("Pi tool result → chat UI (producer/consumer boundary)", () => {
     // The hazard this whole file guards: the payload is no longer the only text
     // part of the model channel.
     expect(result.content).toHaveLength(2);
-    expect(result.content[1]?.text).toStartWith("[turn budget]");
+    expect(blockText(result.content[1])).toStartWith("[turn budget]");
     expect(isTurnBudgetNoteBlock(result.content[1])).toBe(true);
   });
 

@@ -54,7 +54,7 @@ import {
  * answer was read; `outcome` then says why, even past a `200` whose event stream carried none. One
  * tool call is one row, however many times its client sends it. A failed tool keeps the status its
  * answer came in: a `200` with `tool_error`. The three are NULL on a row recorded before migration
- * 0139.
+ * 0141.
  */
 export const connectionCalls = pgTable(
   "connection_calls",

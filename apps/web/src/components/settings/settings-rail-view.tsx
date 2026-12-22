@@ -14,9 +14,6 @@ import { sectionHref, settingsEditorPlace } from "../../lib/settings-section-hre
 import { AgentDetailSplit } from "../agent-detail/agent-detail-split";
 import { SectionRail, type SectionRailItem } from "./section-rail";
 
-/** A section's address on this page; `extra` names what opens inside it (a file, a modal). */
-export type SettingsHref<S extends string> = (section: S, extra?: Record<string, string>) => string;
-
 export interface SettingsRailGroup<S extends string> {
   title: string;
   items: ReadonlyArray<Omit<SectionRailItem, "id" | "to"> & { id: S }>;
@@ -39,15 +36,12 @@ export function SettingsRailView<S extends string>({
   resolve: (requested: string | null) => S;
   /** The sections one editor serves, switched without leaving it. */
   definitionSections?: readonly string[];
-  children: (open: { active: S; file: string | undefined; href: SettingsHref<S> }) => ReactNode;
+  children: (open: { active: S }) => ReactNode;
 }) {
   const location = useLocation();
-  const params = new URLSearchParams(location.search);
-  const active = resolve(params.get(param));
-  const href: SettingsHref<S> = (section, extra) =>
-    sectionHref(location.pathname, tab, param, section, extra);
+  const active = resolve(new URLSearchParams(location.search).get(param));
   const editorPlace = useCallback<EditorPlace>(
-    (search) => settingsEditorPlace(resolve(search.get(param)), search, definitionSections),
+    (search) => settingsEditorPlace(resolve(search.get(param)), definitionSections),
     [resolve, param, definitionSections],
   );
 
@@ -61,12 +55,15 @@ export function SettingsRailView<S extends string>({
             active={active}
             groups={groups.map((group) => ({
               title: group.title,
-              items: group.items.map((item) => ({ ...item, to: href(item.id) })),
+              items: group.items.map((item) => ({
+                ...item,
+                to: sectionHref(location.pathname, tab, param, item.id),
+              })),
             }))}
           />
         }
       >
-        {children({ active, file: params.get("file") ?? undefined, href })}
+        {children({ active })}
       </AgentDetailSplit>
     </EditorPlaceContext.Provider>
   );

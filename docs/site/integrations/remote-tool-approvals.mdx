@@ -3,10 +3,6 @@ title: Remote Tool Approvals
 description: How Appstrate tracks the tools a remote MCP server lists, how the organization approves or blocks them, how a space restricts them, and what happens to a run when a tool is unavailable.
 ---
 
-<Callout type="info" title="Preview">
-  Tool snapshots, approvals and blocks are not yet in the latest release.
-</Callout>
-
 A [remote MCP integration](/integrations/how-integrations-work#sources-how-the-agent-reaches-the-service) offers the tools its server lists, and that list can change without the integration changing. Appstrate keeps track of it, and the **organization** decides which tools its agents may call: an approval or a block holds in every space. A space can only restrict further. Integrations with `source.kind: "none"` or `"local"` have no remote server to list: the platform records no snapshot of them, so none of their tools is reviewed here, but [blocking](#block-a-tool) applies to the tools of every source and to `api_call` and `api_upload`. An approval a local integration's tool holds is still enforced in a run: its runner's definition is checked against it like a remote server's.
 
 ## Where the tools are governed
@@ -112,7 +108,7 @@ Either decision closes the review.
 - A definition too large to be kept cannot be reviewed, so it cannot be approved (`tool_definition_unavailable`).
 - A hidden tool cannot be approved (`409 tool_hidden`).
 
-**Approve the N tools…** (**Approve the tool…** when only one can be approved), in the notice and in the **Actions** menu of the list, opens every waiting tool in one dialog, grouped by what the server annotates: **Read-only**, and **Write or unspecified**. The annotation is the server's own word: it groups the tools, it approves nothing. Every tool is ticked at first, and each opens in place on the same review as above. Past ten tools the groups start folded.
+**Approve the N tools…** (**Approve the tool…** when only one can be approved), in the notice and in the **Actions** menu of the list, opens every waiting tool in one dialog (Preview), grouped by what the server annotates: **Read-only**, and **Write or unspecified**. The annotation is the server's own word: it groups the tools, it approves nothing. Every tool is ticked at first, and each opens in place on the same review as above. Past ten tools the groups start folded.
 
 - **Approve** or **Block** applies to the ticked tools, each approved at every definition shown. The others stay pending, and the rule does not change.
 - The list does not change while it is open: a decision covers the definitions you were shown, and a tool that changed meanwhile is refused.
@@ -135,11 +131,11 @@ The draft's changes (declarations, scopes, the wildcard) apply when it is publis
 
 ### An integration created from an MCP URL
 
-An integration created [from an MCP URL](/integrations/custom-integrations#pack-import-publish) declares no tool. Its server is read right after the publish, and the wizard's last step asks which **Tools to approve**, with the same list as the **Tools** tab's [dialog for every waiting tool](#review-the-tools). Above the list, the step says when the server was read without a connection and when the list is truncated, as the **Tools** tab does. One difference: a tool left unticked there is **blocked** for the organization, not left pending, and the step says how many before you confirm. **Decide later** leaves them all pending. The rule stays **Hold for review** unless you tick **Also approve future additions and changes**; it is left unchanged when an approval is refused.
+An integration created [from an MCP URL](/integrations/custom-integrations#pack-import-publish) declares no tool. Its server is read right after the publish, and the wizard's last step asks which **Tools to approve** (Preview), with the same list as the **Tools** tab's [dialog for every waiting tool](#review-the-tools). Above the list, the step says when the server was read without a connection and when the list is truncated, as the **Tools** tab does. One difference: a tool left unticked there is **blocked** for the organization, not left pending, and the step says how many before you confirm. **Decide later** leaves them all pending. The rule stays **Hold for review** unless you tick **Also approve future additions and changes**; it is left unchanged when an approval is refused.
 
 ## Block a tool
 
-In the **Tools** tab, turning off the **Available** switch of a tool blocks it for the organization (after a confirmation), and turning it back on lifts the block. When lifting the block would only send the tool to review (no definition the server lists is approved, and one is needed: a tool left unticked in the guided creation, for instance), turning it on opens its review instead: **Approve** approves the definition shown, then lifts the block, and closing the review leaves the tool blocked. A blocked tool is neither offered nor callable in any space, declared or not, on an open or a closed catalog. Blocking applies to the tools of every integration source (remote, local or none) and to `api_call` and `api_upload`; blocking `api_upload` alone applies to runs only. A policy route accepts any name the server listed (1 to 128 characters). A blocked tool requests no scope at connection.
+In the **Tools** tab, turning off the **Available** switch of a tool blocks it for the organization (after a confirmation), and turning it back on lifts the block. When lifting the block would only send the tool to review (no definition the server lists is approved, and one is needed: a tool left unticked in the guided creation, for instance), turning it on opens its review instead (Preview): **Approve** approves the definition shown, then lifts the block, and closing the review leaves the tool blocked. A blocked tool is neither offered nor callable in any space, declared or not, on an open or a closed catalog. Blocking applies to the tools of every integration source (remote, local or none) and to `api_call` and `api_upload`; blocking `api_upload` alone applies to runs only. A policy route accepts any name the server listed (1 to 128 characters). A blocked tool requests no scope at connection.
 
 ## Restrict a tool in a space
 
@@ -162,7 +158,7 @@ Saving or publishing an agent refuses a selected tool whose approvals the server
 
 ## When a run cannot have a tool
 
-A run whose selected tools are unavailable does not fail: it continues without them and is marked **degraded**. This holds for a local integration too: when it loses a selected tool, the sidecar reports it and the run is marked degraded, and a tool holding an approval that its runner lists at a definition the space did not approve is withheld as `definition_not_approved`, as on a remote server. This includes a blocked `api_call` or `api_upload`: it is removed from the run and reported with `blocked_in_space`, like any selected tool the space blocks. A selection of all tools (`"*"`) resolved at run time against a closed catalog version exposes only the declared and approved tools. The run page shows **Tools unavailable during this run**, listing each tool with its reason, and the model is told in its system prompt which tools it does not have.
+A run whose selected tools are unavailable does not fail: it continues without them and is marked **degraded**. This holds for a local integration too: when it loses a selected tool, the sidecar reports it and the run is marked degraded, and a tool holding an approval that its runner lists at a definition the organization did not approve is withheld as `definition_not_approved`, as on a remote server. This includes a blocked `api_call` or `api_upload`: it is removed from the run and reported with `blocked_in_space`, like any selected tool the space or the organization blocks. A selection of all tools (`"*"`) resolved at run time against a closed catalog version exposes only the declared and approved tools. The run page shows **Tools unavailable during this run**, listing each tool with its reason, and the model is told in its system prompt which tools it does not have.
 
 | Reason shown                                | Meaning                                                                                                                                                                                                                                      |
 | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -170,7 +166,7 @@ A run whose selected tools are unavailable does not fail: it continues without t
 | Hidden by the integration                   | `hidden_tools`: the integration withholds it.                                                                                                                                                                                                |
 | Definition not approved by the organization | `definition_not_approved`: undeclared on a closed catalog, or changed since approval.                                                                                                                                                        |
 | Name already taken by another tool          | `name_collision`: two tools would reach the agent under one name.                                                                                                                                                                            |
-| Blocked in this space                       | `blocked_in_space`: the space or the organization blocks it.                                                                                                                                                                                 |
+| Blocked by the space or the organization    | `blocked_in_space`: the space or the organization blocks it.                                                                                                                                                                                 |
 | Invalid definition sent by the server       | `invalid_definition`: the run cannot serve its definition: it breaks the MCP `Tool` schema, its input schema is not one the model can be given, its output schema does not compile, or an `x-mcp-header` is invalid. The run log says which. |
 
 An integration fails at boot only when it registers no callable tool and lost none to policy or listing, as described in [How integrations work](/integrations/how-integrations-work#declaring-integrations-in-an-agent). One whose selected tools are all unavailable is started with no tools and the run is degraded.
@@ -179,11 +175,11 @@ An integration fails at boot only when it registers no callable tool and lost no
 
 A call outside a run, through `POST /api/credential-proxy/tools/call` or the MCP server's `call_integration_tool` (and `describe`, which names a tool the same way), applies the same approvals to a remote server's tool, whoever calls: an MCP client or the dashboard's chat. A tool holding an approval that the server's listing does not offer at an approved definition is refused with `409 tool_definition_not_approved`, and nothing is sent. `detail` says which case applies:
 
-| Reason                                                        | `detail` says                                                                                               |
-| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| The server lists it at a definition the space did not approve | Its definition is not one this space approved; review it in the integration's settings.                     |
-| The server no longer lists it                                 | It holds an approval, but the server no longer offers a tool under that name.                               |
-| The server's tool list was cut before reaching it             | The list was cut before reaching the tool, so its definition could not be checked against the approved one. |
+| Reason                                                               | `detail` says                                                                                               |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| The server lists it at a definition the organization did not approve | Its definition is not one the organization approved; review it in the integration's settings.               |
+| The server no longer lists it                                        | It holds an approval, but the server no longer offers a tool under that name.                               |
+| The server's tool list was cut before reaching it                    | The list was cut before reaching the tool, so its definition could not be checked against the approved one. |
 
 When the server's catalog cannot be read, a call to a tool holding an approval is refused with `503 tool_catalog_unavailable` on both doors: nothing was sent, and the call may be retried once a listing reads the catalog. The first two cases are logged on the platform (`integration tool drifted from its announced definition`, with the integration, the tool, the reason, the organization and the space); a list cut before the tool is not.
 

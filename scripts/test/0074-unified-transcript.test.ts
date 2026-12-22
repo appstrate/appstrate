@@ -706,7 +706,7 @@ describe("0074 — conversations converted, run logs kept", () => {
     expect(await run(true)).toMatchObject(counts);
     expect(lines).toContain("0074: APPLIED — committed.");
     expect(await pending()).toBe(0);
-    // Neither is dropped nor deleted: the next release does.
+    // The script leaves both tables' rows in place.
     expect(await db.$count(runLogs)).toBe(3);
     expect(await db.$count(chatMessages)).toBe(7);
 

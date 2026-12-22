@@ -11,6 +11,7 @@
  * returned as text: size the cap for it.
  */
 
+import { PLATFORM_MODEL_TRANSPORT } from "./model-requests.ts";
 import { prepareRequestedThinkingLevel } from "./pi-runner.ts";
 import { completeSimple, type Api, type Model } from "./pi-sdk.ts";
 import type { PiTokenCounts } from "./pi-model.ts";
@@ -25,6 +26,8 @@ export interface CompleteTextInput {
   headers?: Record<string, string>;
   maxTokens: number;
   signal?: AbortSignal;
+  /** Transport of the request. Absent: the global `fetch`. */
+  fetch?: typeof fetch;
 }
 
 export interface CompleteTextResult {
@@ -48,6 +51,8 @@ export async function completeText(input: CompleteTextInput): Promise<CompleteTe
       maxTokens: input.maxTokens,
       ...(input.headers ? { headers: input.headers } : {}),
       ...(input.signal ? { signal: input.signal } : {}),
+      ...(input.fetch ? { fetch: input.fetch } : {}),
+      transport: PLATFORM_MODEL_TRANSPORT,
     },
   );
   if (message.stopReason === "error" || message.stopReason === "aborted") {

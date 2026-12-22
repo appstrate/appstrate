@@ -144,7 +144,6 @@ describe("resolveIntegrationSpawns — templated source.remote.url", () => {
     expect(specs).toHaveLength(1);
     expect(specs[0]!.manifest.server).toEqual({
       url: "https://mcp.example.com/forge/mcp",
-      transport: "streamable-http",
     });
   });
 
@@ -268,18 +267,14 @@ describe("resolveIntegrationSpawns — delivery templates with connection variab
     ctx = await createTestContext({ orgSlug: "orga" });
   });
 
-  it("renders delivery.http and authorized_uris from the variables", async () => {
+  it("renders authorized_uris from the variables of a delivery.http auth", async () => {
     await seedLocal(HTTP_DELIVERY);
     await seedConnection(ctx, "default", { base_url: "https://forge.example.com" });
 
     const { specs, dropped } = await resolve(ctx);
     expect(dropped).toEqual([]);
     const spec = specs[0]!;
-    expect(spec.httpDeliveryAuths?.primary).toMatchObject({
-      headerName: "X-Forge-Key",
-      value: "https://forge.example.com|k-123",
-      authorizedUris: ["https://forge.example.com/api/**"],
-    });
+    expect(spec.httpDelivery).toBe(true);
     expect(spec.egress).toEqual({
       authorizedUris: ["https://forge.example.com/api/**"],
       declaredUris: ["{$variable.base_url}/api/**"],
@@ -312,7 +307,6 @@ describe("resolveIntegrationSpawns — delivery templates with connection variab
       .where(eq(integrationConnections.id, id));
 
     const { specs } = await resolve(ctx);
-    expect(specs[0]!.httpDeliveryAuths?.primary?.authorizedUris).toEqual([]);
     expect(specs[0]!.egress).toEqual({
       authorizedUris: [],
       declaredUris: ["{$variable.base_url}/api/**"],

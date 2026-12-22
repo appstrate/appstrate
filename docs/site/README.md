@@ -24,7 +24,8 @@ A page here summarises in a sentence and links to GitHub.
   repository files are GitHub URLs. The build fails on a `/docs/...` link, a dead link or a missing anchor.
 - Never rename or remove a page without a redirect for its old URL in `docs/web/public/_redirects`.
 - Escape `{`, `}` and bare `<` outside code fences (MDX).
-- The docs follow `main`, the cloud and `get.appstrate.dev` follow the latest release. Mark what `main` has and the release lacks with `<Callout type="info" title="Preview">` (one sentence naming the feature, no version or PR number), or "(Preview)" in a sentence or table cell. Prove it with `git merge-base --is-ancestor <sha> <last release tag>` (exit 1 means Preview). API operations the cloud does not serve yet are marked by the build; when a release ships, remove the notes of the features it contains (`grep -rn 'title="Preview"' docs/site`).
+- The docs follow `main`, the cloud and `get.appstrate.dev` follow the latest release. Mark what `main` has and the release lacks in one of two spellings, and no other: `<Callout type="info" title="Preview">` (one sentence naming the feature, no version or PR number), or `(Preview)` in a sentence or table cell. Prove it with `git merge-base --is-ancestor <sha> <last release tag>` (exit 1 means Preview). API operations the cloud does not serve yet are marked by the build.
+- The pull request that adds the feature adds its note. The pull request that prepares a release removes every note, since a release is cut from `main` and contains it all; a limit or a condition a note states moves into the text. That pull request is not ready while this prints a line: `grep -rnE 'title="Preview"|\(Preview\)' docs/site --include='*.mdx'`.
 - Verify a claim against the code before writing it. A command, a default, an endpoint or a name
   that cannot be checked does not belong in the docs.
 

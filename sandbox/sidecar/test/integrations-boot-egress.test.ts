@@ -47,6 +47,8 @@ let peerOwner: string | null | undefined = OWN_RUNNER;
 let askedAbout: Peer[] = [];
 /** When set, the fake adapter serves an in-process MCP server with one `echo` tool. */
 let serveRunner = false;
+/** Every platform route the boot fetched. */
+let fetched: string[] = [];
 
 registerIntegrationRuntimeAdapter({
   id: ADAPTER_ID,
@@ -79,12 +81,14 @@ afterEach(() => {
   peerOwner = OWN_RUNNER;
   askedAbout = [];
   serveRunner = false;
+  fetched = [];
 });
 
 const bundle = zipArtifact({ "server.ts": new TextEncoder().encode("export {};\n") });
 
 const fetchFn = (async (input: string | URL | Request) => {
   const url = typeof input === "string" ? input : input.toString();
+  fetched.push(new URL(url).pathname);
   if (url.includes("/internal/integration-bundle/")) return new Response(bundle, { status: 200 });
   if (url.includes("/internal/integration-credentials/")) {
     return new Response(
@@ -128,10 +132,6 @@ function spec(overrides: Partial<IntegrationSpawnSpec> = {}): IntegrationSpawnSp
     ...overrides,
   } as IntegrationSpawnSpec;
 }
-
-const MITM_AUTHS = {
-  main: { authKey: "main", authType: "api_key", authorizedUris: EGRESS.authorizedUris },
-} as unknown as IntegrationSpawnSpec["httpDeliveryAuths"];
 
 async function boot(
   s: IntegrationSpawnSpec,
@@ -258,7 +258,7 @@ describe("bootIntegrations — runner egress wiring (#1458)", () => {
   });
 
   it("prefers the MITM listener for delivery.http, under the same policy and peer gate", async () => {
-    const result = await boot(spec({ egress: EGRESS, httpDeliveryAuths: MITM_AUTHS }), []);
+    const result = await boot(spec({ egress: EGRESS, httpDelivery: true }), []);
     try {
       const egress = spawnedWith[0]!.egress!;
       expect(egress.caCertHostPath).not.toBeNull();
@@ -274,13 +274,42 @@ describe("bootIntegrations — runner egress wiring (#1458)", () => {
   });
 
   it("denies everything through a MITM listener whose spec carries no `egress`", async () => {
-    const result = await boot(spec({ httpDeliveryAuths: MITM_AUTHS }), []);
+    const result = await boot(spec({ httpDelivery: true }), []);
     try {
       const { policy } = spawnedWith[0]!.egress!;
       expect(policy.allowsUrl("https://api.allowed.test/v1/items")).toBe(false);
       expect(policy.allowsAuthority("api.allowed.test", 443)).toBe(false);
     } finally {
       await result.shutdown();
+    }
+  });
+
+  it("never starts a delivery.http runner behind another listener when the run CA cannot be minted", async () => {
+    // The runner would start fine: only the missing `openssl` stands in the way.
+    serveRunner = true;
+    const spawn = Bun.spawn;
+    Bun.spawn = (() => {
+      throw new Error("Executable not found in $PATH");
+    }) as unknown as typeof spawn;
+    try {
+      const result = await boot(spec({ egress: EGRESS, httpDelivery: true }), []);
+      try {
+        expect(result.spawned).toEqual([]);
+        expect(result.failed).toEqual([
+          {
+            integrationId: INTEGRATION_ID,
+            connectionLabel: CONNECTION.label,
+            error: expect.stringMatching(/certificate authority could not be created.*openssl/),
+          },
+        ]);
+        expect(spawnedWith).toEqual([]);
+        expect(fetched).toEqual([]);
+        expect(result.tools).toEqual([]);
+      } finally {
+        await result.shutdown();
+      }
+    } finally {
+      Bun.spawn = spawn;
     }
   });
 
@@ -340,11 +369,7 @@ describe("bootIntegrations — the journal of a local runner's tools/call", () =
   it("journals no tools/call row for a MITM-fronted runner: its listener journals the requests", async () => {
     serveRunner = true;
     const { reporter, records } = recordingCallReporter();
-    const result = await boot(
-      spec({ egress: EGRESS, httpDeliveryAuths: MITM_AUTHS }),
-      [],
-      reporter,
-    );
+    const result = await boot(spec({ egress: EGRESS, httpDelivery: true }), [], reporter);
     try {
       expect(result.failed).toEqual([]);
       await callEcho(result);

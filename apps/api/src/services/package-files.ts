@@ -348,11 +348,10 @@ export function optionalContentEntryPath(
  * `null` and the caller has to read before it can compare.
  */
 type PackageFileValidator =
-  | { kind: "draft"; snapshotId: null; yanked: false }
+  | { kind: "draft"; snapshotId: null }
   | {
       kind: "version";
       snapshotId: string;
-      yanked: boolean;
       version: string;
       integrity: string;
     };
@@ -370,7 +369,7 @@ export async function resolvePackageFileValidator(
   version?: string,
 ): Promise<PackageFileValidator> {
   if (!version || version === VERSION_SELECTOR_DRAFT) {
-    return { kind: "draft", snapshotId: null, yanked: false };
+    return { kind: "draft", snapshotId: null };
   }
   const ver = await getVersionForDownload(pkg.id, version);
   if (!ver) throw notFound("Version not found");
@@ -378,15 +377,10 @@ export async function resolvePackageFileValidator(
   return publishedFileValidator(ver);
 }
 
-export function publishedFileValidator(ver: {
-  version: string;
-  integrity: string;
-  yanked: boolean;
-}) {
+export function publishedFileValidator(ver: { version: string; integrity: string }) {
   return {
     kind: "version" as const,
     snapshotId: `pv-${ver.integrity}`,
-    yanked: ver.yanked,
     version: ver.version,
     integrity: ver.integrity,
   };
@@ -681,13 +675,7 @@ export async function mutatePackageDraftFiles(
     const mutated = input.replace
       ? { ...input.replace }
       : input.mutate(
-          (
-            await readPackageSnapshot(source, {
-              kind: "draft",
-              snapshotId: null,
-              yanked: false,
-            })
-          ).files,
+          (await readPackageSnapshot(source, { kind: "draft", snapshotId: null })).files,
         );
     // The bytes ABOUT TO BE STORED, not the ones the caller sent: a write that
     // leaves the content entry unparseable is refused before either store moves.

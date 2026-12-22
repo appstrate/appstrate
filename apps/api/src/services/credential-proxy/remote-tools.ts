@@ -18,6 +18,7 @@ import {
   type CallToolResult,
   type ToolDescriptorReduction,
 } from "@appstrate/mcp-transport";
+import { untilAborted } from "@appstrate/runner-pi";
 import { createCache } from "@appstrate/core/cache";
 import { getErrorMessage } from "@appstrate/core/errors";
 import type { UnavailableToolReason } from "@appstrate/core/sidecar-types";
@@ -66,7 +67,6 @@ import {
   listToolPages,
   mcpServerFailure,
   proxiedMcpOperation,
-  untilAborted,
   untrustedText,
   type McpOperation,
   type RemoteAccess,
@@ -448,7 +448,7 @@ export interface RemoteToolCatalog {
 
 /**
  * A tool the organization approved a definition of that a listing withholds, and why: the server lists it
- * at a definition the space did not approve, does not list it at all, or lists more than was read
+ * at another definition, does not list it at all, or lists more than was read
  * before reaching it.
  */
 interface WithheldTool {
@@ -700,7 +700,7 @@ export async function callRemoteTool(
   const manifest = await loadStreamableRemote(input.scope, input.integrationId);
   const policy = await loadToolPolicy(input.scope, input.integrationId, manifest);
   if (policy.blocks.includes(input.name)) {
-    throw toolBlockedInSpace(input.integrationId, input.name);
+    throw toolBlockedInSpace(input.integrationId, input.name, policy);
   }
   const open = allowsUndeclaredTools(manifest);
   const offered = offeredRemoteToolNames(

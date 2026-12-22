@@ -11,13 +11,8 @@
 
 import { describe, it, expect } from "bun:test";
 import { SdkError, SdkErrorCode } from "@modelcontextprotocol/client";
-import {
-  createInProcessPair,
-  createMcpHttpClient,
-  wrapClient,
-  type AppstrateToolDefinition,
-} from "../src/index.ts";
-import { handlerFetch, legacyMcpHandler } from "../src/testing.ts";
+import { createMcpHttpClient, wrapClient, type AppstrateToolDefinition } from "../src/index.ts";
+import { createInProcessPair, handlerFetch, legacyMcpHandler } from "../src/testing.ts";
 
 function echoTool(): AppstrateToolDefinition {
   return {

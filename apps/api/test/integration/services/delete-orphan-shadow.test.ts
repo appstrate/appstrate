@@ -17,7 +17,7 @@
  * until ok" promise.
  */
 
-import { describe, it, expect, beforeEach } from "bun:test";
+import { describe, it, expect, beforeEach, spyOn } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "../../helpers/db.ts";
 import { packages, runs } from "@appstrate/db/schema";
@@ -38,6 +38,22 @@ const manifest = {
   description: "Inline",
   schema_version: "0.1",
 } as unknown as AgentManifest;
+
+describe("insertShadowPackage", () => {
+  it("names an id collision instead of surfacing the driver error", async () => {
+    await truncateAll();
+    const ctx = await createTestContext({ orgSlug: "shadowcollision" });
+    const params = { orgId: ctx.orgId, createdBy: ctx.user.id, manifest, prompt: "x" };
+    const uuid = "00000000-0000-4000-8000-000000000001";
+    const spy = spyOn(crypto, "randomUUID").mockReturnValue(uuid);
+    try {
+      expect(await insertShadowPackage(params)).toBe(`@inline/r-${uuid}`);
+      await expect(insertShadowPackage(params)).rejects.toThrow("Shadow package id collision");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
 
 describe("deleteOrphanShadowPackage", () => {
   let ctx: TestContext;

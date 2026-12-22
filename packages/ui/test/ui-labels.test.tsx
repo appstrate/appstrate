@@ -7,12 +7,30 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import type { ContextType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CopyButton } from "../src/components/copy-button.tsx";
 import { Breadcrumb, BreadcrumbEllipsis } from "../src/components/breadcrumb.tsx";
 import { UiLabelsContext } from "../src/components/ui-labels.ts";
 
 const button = <CopyButton value="x" />;
+
+const FRENCH_LABELS: ContextType<typeof UiLabelsContext> = {
+  close: "Fermer",
+  back: "Retour",
+  sidebar: "Barre latérale",
+  sidebarDescription: "Affiche la barre latérale mobile.",
+  toggleSidebar: "Afficher ou masquer la barre latérale",
+  breadcrumb: "Fil d'Ariane",
+  breadcrumbMore: "Plus d'éléments",
+  copy: "Copier",
+  copied: "Copié",
+  copyFailed: "Copie impossible.",
+  moreInfo: "Plus d'informations",
+  integrations: "Intégrations",
+  integrationsNamed: (names) => `Intégrations : ${names}`,
+  integrationInactive: (name) => `${name} (inactive dans cet espace)`,
+};
 
 describe("UiLabelsContext", () => {
   it("falls back to English without a provider", () => {
@@ -21,11 +39,7 @@ describe("UiLabelsContext", () => {
 
   it("renders the host's labels under a provider", () => {
     const html = renderToStaticMarkup(
-      <UiLabelsContext.Provider
-        value={{ copy: "Copier", copied: "Copié", copyFailed: "Copie impossible." }}
-      >
-        {button}
-      </UiLabelsContext.Provider>,
+      <UiLabelsContext.Provider value={FRENCH_LABELS}>{button}</UiLabelsContext.Provider>,
     );
     expect(html).toContain("Copier");
     expect(html).not.toContain(">Copy<");
@@ -39,21 +53,7 @@ describe("UiLabelsContext", () => {
     );
     expect(renderToStaticMarkup(trail)).toContain('aria-label="Breadcrumb"');
     const html = renderToStaticMarkup(
-      <UiLabelsContext.Provider
-        value={{
-          close: "Fermer",
-          sidebar: "",
-          sidebarDescription: "",
-          toggleSidebar: "",
-          breadcrumb: "Fil d'Ariane",
-          breadcrumbMore: "Plus d'éléments",
-          copy: "",
-          copied: "",
-          copyFailed: "",
-        }}
-      >
-        {trail}
-      </UiLabelsContext.Provider>,
+      <UiLabelsContext.Provider value={FRENCH_LABELS}>{trail}</UiLabelsContext.Provider>,
     );
     expect(html).toContain("Fil d&#x27;Ariane");
     expect(html).toContain("Plus d&#x27;éléments");

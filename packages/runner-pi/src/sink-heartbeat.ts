@@ -5,8 +5,8 @@
  *
  * Posts to `POST /api/runs/:id/events/heartbeat` on a jittered
  * interval using the same Standard-Webhooks HMAC auth as event
- * ingestion — so platform containers (runSecret only, no user
- * principal) and remote CLIs share a single implementation. The server
+ * ingestion, for a run executed outside the platform (a run the platform
+ * hosts is beaten for in process). The server
  * bumps `runs.last_heartbeat_at`; the stall watchdog reads that column
  * to decide if a runner has died.
  *
@@ -22,7 +22,7 @@
  *   - Every attempt is deadline-bounded (see `attemptTimeoutMs` below).
  *     Ticks are serialised, so an unbounded POST that never settles is not
  *     one lost ping — it silences the heartbeat for the rest of the run and
- *     makes the watchdog reap a live container.
+ *     makes the watchdog reap a live run.
  *
  * Jitter (±15% by default): per the AWS Builders' Library "timeouts,
  * retries, backoff with jitter" guidance, randomising the interval
@@ -111,7 +111,7 @@ export function startSinkHeartbeat(opts: StartSinkHeartbeatOptions): SinkHeartbe
    *
    * Ticks are serialised (`sendOnce().finally(scheduleNext)`), so an attempt
    * that never settles does not merely lose one ping — it stops the loop for
-   * good, and the platform's stall watchdog then reaps a container that is
+   * good, and the platform's stall watchdog then reaps a runner that is
    * perfectly alive. That is the exact failure this component exists to
    * prevent, so every attempt must be bounded.
    *
@@ -121,14 +121,10 @@ export function startSinkHeartbeat(opts: StartSinkHeartbeatOptions): SinkHeartbe
    * plain interval: `scheduleNext` multiplies the interval by
    * `1 + jitter` at the top of its range, so the next tick is 1.15 intervals
    * away at the 0.15 default. The gap between two ATTEMPTS is therefore capped
-   * at 1.65 intervals — 24.75 s at this helper's 15 s default (the CLI) and
-   * 49.5 s at the container's `HEARTBEAT_INTERVAL_MS` of 30 s. Both are under
-   * the 60 s `RUN_STALL_THRESHOLD_SECONDS` the platform reaps on, the tighter
-   * of the two by 10.5 s. A deadline at or above the interval pushes that gap
-   * to ≥2.15 intervals, which at 30 s is 64.5 s and exceeds the threshold
-   * outright: the pile-up again, only slower. In the other direction, even the
-   * smaller 7.5 s is orders of magnitude above an honest heartbeat RTT (a
-   * bodyless POST to the platform), so it cannot fire on a merely
+   * at 1.65 intervals: 24.75 s at the 15 s default, under the default 60 s
+   * `RUN_STALL_THRESHOLD_SECONDS` the platform reaps on even when one attempt
+   * is lost. In the other direction, 7.5 s is far above an honest heartbeat RTT
+   * (a near-empty POST to the platform), so it does not fire on a merely
    * slow-but-live network.
    */
   const attemptTimeoutMs = Math.max(1, Math.round(intervalMs / 2));

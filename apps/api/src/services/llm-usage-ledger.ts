@@ -338,7 +338,7 @@ export async function recordLlmUsage(
  * cumulative replay with nothing to add (benign — silence). Every successful run
  * produces one of the latter, which is why a status-only test drowned the real
  * losses under one error per run: `run-launcher/execute-background.ts`
- * defensively synthesises a finalize on ANY clean container exit, and
+ * synthesises a finalize whenever the loop ran to its end, and
  * `synthesiseFinalize` carries no cost, so finalize's terminal ledger barrier
  * re-submits the run's own last snapshot at `costUsd: 0` once the run settled.
  *

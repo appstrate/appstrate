@@ -47,7 +47,7 @@ From `.`:
 
 - **Running an agent** — `PiRunner` and its options (`PiRunnerOptions`,
   `PiModelConfig`), `derivePiCompactionSettings`,
-  `prepareRequestedThinkingLevel`, `setPiRuntimeCredential`.
+  `prepareRequestedThinkingLevel`.
 - **Provider mapping** — `deriveProviderFromApi`, `PROVIDER_BY_API`.
 - **Pi SDK import surface** — `unsafeSchema`, `loadPiCodingAgentSdk`, and the SDK types
   (`Api`, `Model`, `Message`, `ExtensionAPI`, `ExtensionFactory`) re-exported so
@@ -55,7 +55,7 @@ From `.`:
 - **Bundles and extensions** — `prepareBundleForPi`,
   `buildApiCallExtensionFactory`.
 - **Run plumbing** (what Appstrate's run loop uses) — `pickOperatorSidecarEnv`,
-  `emitRuntimeReady`, `startSinkHeartbeat`.
+  `startSinkHeartbeat`.
 - **MCP forwarding** — `mcpContentToPi`, `mcpToolForwardFactory`.
 - **Transcript** — `createTranscriptDriver` (the one Pi session subscriber, run or
   chat), `createModelRequestMeter`, `settledWithin`, `createAbortRace`.

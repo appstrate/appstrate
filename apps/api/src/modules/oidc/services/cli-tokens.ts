@@ -127,7 +127,7 @@ interface TokenPair {
 /**
  * Device metadata captured at device-code exchange. Persisted on the head
  * of family for the listing/revocation UI. All fields
- * optional — pre-2.x CLIs that omit `X-Appstrate-Device-Name`, and
+ * optional — a client that omits `X-Appstrate-Device-Name`, and
  * deployments where `getClientIpFromRequest` returns `null` (no
  * forwarded header trusted, no socket address surfaced), will produce
  * rows with partial metadata.

@@ -17,7 +17,7 @@ import { CALL_ORIGINS } from "../lib/call-origin.ts";
 import { connectionPrincipal } from "../lib/connection-principal.ts";
 import { notFound, parseBody } from "../lib/errors.ts";
 import type { SpaceGrant } from "../lib/permissions.ts";
-import { parseListPagination } from "@appstrate/core/list-query";
+import { parseListLimit } from "@appstrate/core/list-query";
 import { setCursorLinkHeader } from "../lib/pagination-link.ts";
 import { packageIdFilter, parseEmptyQuery, parseSpaceIdFilter } from "../lib/list-query.ts";
 import { ianaTimeZone } from "../lib/time-zone.ts";
@@ -72,7 +72,7 @@ const pageShape = {
     .string()
     .regex(/^[1-9]\d{0,14}$/)
     .optional(),
-  // Checked by `parseListPagination`.
+  // Checked by `parseListLimit`.
   limit: z.string().optional(),
 };
 const ownCallsQuerySchema = z.object({ ...callFilterShape, ...pageShape }).strict();
@@ -131,7 +131,7 @@ function within(reader: CallReader, spaceId: string | undefined): CallReader {
 
 function readPage(c: Context<AppEnv>, query: { startingAfter?: string }): ConnectionCallPage {
   return {
-    limit: parseListPagination(c, PAGE).limit,
+    limit: parseListLimit(c, PAGE),
     startingAfter: query.startingAfter ? Number(query.startingAfter) : undefined,
   };
 }

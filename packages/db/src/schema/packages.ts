@@ -214,36 +214,6 @@ export const orgPackageSettings = pgTable(
   ],
 );
 
-/**
- * RETIRED — folded into {@link spacePackages} (#2045). Read only by
- * `scripts/migration/0048-fold-package-shares.ts`, which copies every row into
- * a `space_packages` row, and by the boot guard that refuses to start until it
- * has (the `0048` entry of `PENDING_DATA_SCRIPTS`,
- * `apps/api/src/lib/boot-guards/pending-data-scripts.ts`). The follow-up
- * migration drops it.
- */
-export const packageShares = pgTable(
-  "package_shares",
-  {
-    packageId: text("package_id")
-      .notNull()
-      .references(() => packages.id, { onDelete: "cascade" }),
-    spaceId: text("space_id")
-      .notNull()
-      .references(() => spaces.id, { onDelete: "cascade" }),
-    sharedBy: text("shared_by").references(() => user.id, { onDelete: "set null" }),
-    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-  },
-  (table) => [
-    primaryKey({ columns: [table.packageId, table.spaceId] }),
-    // "What is shared WITH this space" — the library's `shared` section and the
-    // read predicate both ask it, and it backs the `spaces` cascade.
-    index("idx_package_shares_space_id").on(table.spaceId),
-    // Referencing-side index for the `user` SET NULL action.
-    index("idx_package_shares_shared_by").on(table.sharedBy),
-  ],
-);
-
 export const packages = pgTable(
   "packages",
   {
@@ -320,8 +290,7 @@ export const packages = pgTable(
     // An organization's package is always homed in one of that organization's
     // spaces (RBAC spec §6.9). Write authority is per HOME, so a homeless
     // organization package would be a package nobody in the organization can
-    // author — the state `0014` exists to end, and the one this refuses to let
-    // any writer re-create.
+    // author: no writer may create one.
     //
     // The two exceptions are named rather than tolerated. A SYSTEM package
     // (`org_id IS NULL`) is a DELIVERY, not a residency: the deployment ships
@@ -348,8 +317,6 @@ export const packageVersions = pgTable(
     integrity: text("integrity").notNull(),
     artifactSize: integer("artifact_size").notNull(),
     manifest: jsonb("manifest").notNull(),
-    yanked: boolean("yanked").notNull().default(false),
-    yankedReason: text("yanked_reason"),
     createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },

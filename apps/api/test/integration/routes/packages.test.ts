@@ -1206,38 +1206,32 @@ describe("Packages API", () => {
       expect(etagVersion(res)).toBeGreaterThan(etagVersion(createRes));
     });
 
-    // `source_code` was dropped from the JSON-body schemas once the last reader
-    // died with the `tool` package type, and the schemas are `.strict()` since
-    // the retirement was finished: the key now fails loudly instead of being
-    // stripped in silence, which is what a retired name owes its callers
-    // (`docs/NO_TRANSITIONAL_CODE.md` §1) and what #1187 gave the launch
-    // surfaces. Each refusal is asserted through `expectRejectedField` rather
-    // than a bare status — a 400 on these routes is reachable for reasons that
-    // have nothing to do with the schema rule — and each is paired with the
-    // same body MINUS the key, so a 400 can only mean the key was refused.
-    it("rejects a body carrying the retired source_code key", async () => {
+    // Each refusal is asserted through `expectRejectedField` rather than a bare
+    // status, and paired with the same body MINUS the key, so a 400 can only
+    // mean the key was refused.
+    it("rejects a body carrying an unknown key", async () => {
       const rejectedCreate = await app.request("/api/packages/integrations", {
         method: "POST",
         headers: authHeaders(ctx, { "Content-Type": "application/json" }),
         body: JSON.stringify({
-          manifest: remoteIntegrationManifest("@pkgorg/legacy-source-code"),
-          source_code: "export const unused = true;",
+          manifest: remoteIntegrationManifest("@pkgorg/unknown-key"),
+          nope: "x",
         }),
       });
 
-      await expectRejectedField(rejectedCreate, "source_code");
+      await expectRejectedField(rejectedCreate, "nope");
 
       const createRes = await app.request("/api/packages/integrations", {
         method: "POST",
         headers: authHeaders(ctx, { "Content-Type": "application/json" }),
         body: JSON.stringify({
-          manifest: remoteIntegrationManifest("@pkgorg/legacy-source-code"),
+          manifest: remoteIntegrationManifest("@pkgorg/unknown-key"),
         }),
       });
 
       expect(createRes.status).toBe(201);
 
-      const updateRes = await app.request("/api/packages/integrations/@pkgorg/legacy-source-code", {
+      const updateRes = await app.request("/api/packages/integrations/@pkgorg/unknown-key", {
         method: "PATCH",
         headers: authHeaders(ctx, {
           "Content-Type": "application/json",
@@ -1245,35 +1239,30 @@ describe("Packages API", () => {
         }),
         body: JSON.stringify({
           manifest: {
-            ...remoteIntegrationManifest("@pkgorg/legacy-source-code"),
+            ...remoteIntegrationManifest("@pkgorg/unknown-key"),
             display_name: "Renamed Integration",
           },
-          source_code: "export const stillUnused = true;",
+          nope: "x",
         }),
       });
 
-      await expectRejectedField(updateRes, "source_code");
+      await expectRejectedField(updateRes, "nope");
 
-      // The control for that refusal, and the only place this file pins that
-      // `.strict()` left the ordinary update path alone: the same body MINUS
-      // the retired key is a 200. The refused PATCH wrote nothing, so the ETag
-      // the create returned still matches.
-      const acceptedUpdate = await app.request(
-        "/api/packages/integrations/@pkgorg/legacy-source-code",
-        {
-          method: "PATCH",
-          headers: authHeaders(ctx, {
-            "Content-Type": "application/json",
-            ...ifMatch(etagVersion(createRes)),
-          }),
-          body: JSON.stringify({
-            manifest: {
-              ...remoteIntegrationManifest("@pkgorg/legacy-source-code"),
-              display_name: "Renamed Integration",
-            },
-          }),
-        },
-      );
+      // The refused PATCH wrote nothing, so the ETag the create returned still
+      // matches.
+      const acceptedUpdate = await app.request("/api/packages/integrations/@pkgorg/unknown-key", {
+        method: "PATCH",
+        headers: authHeaders(ctx, {
+          "Content-Type": "application/json",
+          ...ifMatch(etagVersion(createRes)),
+        }),
+        body: JSON.stringify({
+          manifest: {
+            ...remoteIntegrationManifest("@pkgorg/unknown-key"),
+            display_name: "Renamed Integration",
+          },
+        }),
+      });
 
       expect(acceptedUpdate.status).toBe(200);
       expect(etagVersion(acceptedUpdate)).toBeGreaterThan(etagVersion(createRes));

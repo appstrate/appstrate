@@ -75,6 +75,7 @@ describe("core-providers module", () => {
         getOrgOwnerEmails: async () => [],
         getOrgMembers: async () => [],
         getOrgName: async () => null,
+        getAccountLocale: async () => "fr",
         services: {} as never,
       }),
     ).resolves.toBeUndefined();

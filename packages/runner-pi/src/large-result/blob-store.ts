@@ -12,12 +12,12 @@
  * session's `runId` before serving bytes — cross-run reads are a
  * security incident, not a feature).
  *
- * Design (V2 + V8 from the migration plan):
+ * Design:
  *   - URI scheme: `appstrate://tool-output/{runId}/{ulid}`. The
  *     ULID is unguessable per spec security guidance — sequential IDs
  *     are forbidden.
- *   - In-memory only. The agent run lives in a single container with a
- *     bounded lifetime; persistence buys nothing and complicates teardown.
+ *   - In-memory only. A run lives in a single process for a bounded
+ *     time; persistence buys nothing and complicates teardown.
  *   - Bounded by `maxTotalBytes` with LRU eviction on insert: when a new
  *     blob would push the store over its cap, the least-recently-used
  *     blobs are dropped until it fits. Blobs are written by tool-output
@@ -37,6 +37,7 @@
  */
 
 import { MCP_RESOURCE_MAX_ITEMS, resourceReadWithinLimits } from "@appstrate/core/mcp-result";
+import { untilAborted } from "../until-aborted.ts";
 
 const ULID_BYTES = 16;
 const ENCODING_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"; // Crockford base32 — ULID standard.
@@ -143,8 +144,8 @@ export class BlobStore {
   private upstreamTurn: Promise<void> = Promise.resolve();
 
   /**
-   * Set the budget below the sidecar memory limit so the store can refuse a blob
-   * before the container runs out of memory.
+   * Set the budget below the host process's memory limit so the store can refuse
+   * a blob before the process runs out of memory.
    */
   constructor(
     readonly runId: string,
@@ -251,7 +252,7 @@ export class BlobStore {
     const turn = Promise.withResolvers<void>();
     this.upstreamTurn = previous.then(() => turn.promise);
     try {
-      await waitUnlessAborted(previous, signal);
+      await untilAborted(previous, signal);
       // Resolve the handle when its turn comes: eviction or `clear()` may have retired it while
       // it waited, and then no upstream request may leave.
       const link = this.links.get(parsed.id);
@@ -316,18 +317,4 @@ export class BlobStore {
     this.blobs.clear();
     this.totalBytes = 0;
   }
-}
-
-/** Resolve once `turn` settles, or reject with the signal's reason if it aborts first. */
-function waitUnlessAborted(turn: Promise<void>, signal: AbortSignal | undefined): Promise<void> {
-  if (!signal) return turn;
-  signal.throwIfAborted();
-  return new Promise((resolve, reject) => {
-    const onAbort = () => reject(signal.reason);
-    signal.addEventListener("abort", onAbort, { once: true });
-    void turn.then(() => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    });
-  });
 }

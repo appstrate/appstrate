@@ -99,7 +99,8 @@ describe("OAuth clients admin routes (polymorphic)", () => {
 
   it("does not reveal another member's personal space through client creation", async () => {
     const member = await memberContext(ctx, "member");
-    const { ensurePersonalSpaceFor } = await import("../../../../../services/spaces.ts");
+    const { ensurePersonalSpaceFor } =
+      await import("../../../../../../test/helpers/personal-space.ts");
     const personal = await ensurePersonalSpaceFor(ctx.orgId, member.user.id);
     const response = await app.request("/api/oauth/clients", {
       method: "POST",

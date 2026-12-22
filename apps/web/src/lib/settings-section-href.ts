@@ -29,33 +29,19 @@ export const INTEGRATION_DEFINITION_SECTIONS = ["identity", "source", "auth-meth
 export type IntegrationDefinitionRailSection =
   (typeof INTEGRATION_DEFINITION_SECTIONS)[number] | "functioning";
 
-/** `extra` names what opens inside the section: a file, a modal. */
-type Extra = Record<string, string>;
-
-export function sectionHref(
-  pathname: string,
-  tab: string,
-  param: string,
-  section: string,
-  extra: Extra = {},
-) {
-  return `${pathname}?${new URLSearchParams({ [param]: section, ...extra }).toString()}#${tab}`;
+export function sectionHref(pathname: string, tab: string, param: string, section: string) {
+  return `${pathname}?${new URLSearchParams({ [param]: section }).toString()}#${tab}`;
 }
 
-export function agentConfigurationHref(
-  pathname: string,
-  section: ConfigurationSection,
-  extra?: Extra,
-) {
-  return sectionHref(pathname, CONFIGURATION_TAB, SECTION_PARAM, section, extra);
+export function agentConfigurationHref(pathname: string, section: ConfigurationSection) {
+  return sectionHref(pathname, CONFIGURATION_TAB, SECTION_PARAM, section);
 }
 
 export function integrationConfigurationHref(
   pathname: string,
   section: IntegrationConfigurationSection,
-  extra?: Extra,
 ) {
-  return sectionHref(pathname, CONFIGURATION_TAB, SECTION_PARAM, section, extra);
+  return sectionHref(pathname, CONFIGURATION_TAB, SECTION_PARAM, section);
 }
 
 /** An integration's connection rules at the organization's level, in « Tous les espaces » of `org`. */
@@ -66,12 +52,10 @@ export function organizationConnectionRulesHref(org: string, packageId: string) 
   );
 }
 
-/** The definition sections are one editor; a `file` remounts it like a section. */
+/** The editor a section mounts: the definition sections are one. */
 export function settingsEditorPlace(
   section: string,
-  search: URLSearchParams,
   definitionSections: readonly string[] = AGENT_DEFINITION_SECTIONS,
 ): string {
-  const editor = definitionSections.includes(section) ? "definition" : section;
-  return `${editor}|${search.get("file") ?? ""}`;
+  return definitionSections.includes(section) ? "definition" : section;
 }

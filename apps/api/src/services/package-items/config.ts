@@ -14,7 +14,9 @@ import {
   findUnevaluableExpressions,
   findConnectionlessVariables,
   findInvalidConnectionRequirement,
+  findInvalidConnectMeta,
   findUnexposedDefaultTools,
+  findUnsupportedRemoteTransport,
   findRuntimeBinding,
   findWorkspaceMountCollisions,
 } from "@appstrate/core/integration";
@@ -89,6 +91,8 @@ export const CONFIG_BY_TYPE: Record<PackageType, PackageTypeConfig> = {
       ...findUnevaluableExpressions(manifest),
       ...findConnectionlessVariables(manifest),
       ...findInvalidConnectionRequirement(manifest),
+      ...findInvalidConnectMeta(manifest),
+      ...findUnsupportedRemoteTransport(manifest),
       ...findUnexposedDefaultTools(manifest),
       ...findRuntimeBinding(manifest),
       ...findWorkspaceMountCollisions(manifest),

@@ -4,24 +4,24 @@
  * Runner liveness watchdog — the unified stall-detection path for every
  * runner topology.
  *
- * Every run (platform container, remote CLI, GitHub Action, …) bumps
- * `runs.last_heartbeat_at` through the shared write-points:
+ * Every run (hosted by this platform, remote CLI, GitHub Action, …) bumps
+ * `runs.last_heartbeat_at`:
  *   - `persistEventAndAdvance` on every ingested event
- *   - `PATCH /sink/extend` on every idle keep-alive
- * Both touch the same column; neither introduces a branch based on
- * `run_origin`, so liveness stays protocol-symmetric.
+ *   - `recordRunHeartbeat`, from the platform's own pump or a remote runner
+ *   - `PATCH /sink/extend`, for a remote run
+ * All touch the same column, and the sweep never branches on `run_origin`.
  *
  * ## Two phases, two questions
  *
- * The sweep answers two DIFFERENT questions, and conflating them is what
- * used to make it kill healthy runs:
+ * The sweep answers two DIFFERENT questions, and conflating them
+ * would kill healthy runs:
  *
  *   1. **stall** — "the runner went quiet": `last_heartbeat_at` slipped past
  *      `stallThresholdSeconds`. Aggressive, because a live runner beats
  *      every `RUN_HEARTBEAT_INTERVAL_SECONDS`.
  *   2. **boot deadline** — "the runner never showed up": the run still has
  *      `last_event_sequence = 0` and blew its `boot_deadline_at`. Generous,
- *      because provisioning (image pull, boundary create, container boot)
+ *      because a sandbox start (image pull, container or microVM boot)
  *      legitimately takes tens of seconds and no runner exists yet to beat.
  *
  * A loop this platform hosts is beaten for by the platform in two stretches.
@@ -39,21 +39,21 @@
  * error message, so the run detail says what actually happened instead of
  * blaming a runner that never got to exist.
  *
- * This service sweeps open-sink rows matching either predicate, and routes
- * each one through the same
- * {@link finalizeRun} used by natural termination and container-exit
- * synthesis. Each stalled run's workload is also aborted and stopped
+ * This service sweeps the active runs whose sink is open and that match either
+ * predicate, whoever hosts them, and routes each one through the same
+ * {@link finalizeRun} used by natural termination and by
+ * `synthesiseFinalize`. Each stalled run's workload is also aborted and stopped
  * (same route as user cancel) — bounded, so a wedged daemon or runtime
  * can never block the finalize — because a
  * stalled runner is not necessarily a dead one (e.g. a firecracker
  * microVM that lost network keeps executing and billing).
  * `finalizeRun`'s CAS on `sink_closed_at IS NULL` makes the
- * sweep race-safe against a late event POST or the platform's own
- * container-exit synthesis path:
+ * sweep race-safe against a late event and against the other two paths to
+ * a terminal:
  *
- *   watchdog sweep          ┐
- *   container waitForExit   ├─► finalizeRun (CAS) ─► exactly once
- *   container-posted finalize┘
+ *   watchdog sweep                              ┐
+ *   synthesiseFinalize (loop failure, cancel…)  ├─► finalizeRun (CAS) ─► exactly once
+ *   the runner's own finalize (in-process/HTTP) ┘
  *
  * Multi-replica safety: wrapping the sweep in
  * `pg_try_advisory_lock(bigint)` means only one replica runs the
@@ -67,7 +67,7 @@
  * is single-process by definition.
  */
 
-import { and, eq, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { db, isEmbeddedDb } from "@appstrate/db/client";
 import { runs } from "@appstrate/db/schema";
 import { logger } from "../lib/logger.ts";
@@ -76,6 +76,7 @@ import { stopWorkloadAndWait } from "./stop-workload.ts";
 import { abortRun } from "./run-tracker.ts";
 import { emptyRunResult, type TerminalRunResult } from "@appstrate/afps-runtime/runner";
 import { getErrorMessage } from "@appstrate/core/errors";
+import { activeRunStatusValues } from "@appstrate/core/run-status";
 
 /**
  * Stable 64-bit identifier for the advisory lock so concurrent replicas
@@ -211,7 +212,8 @@ async function collectCandidates(config: RunWatchdogConfig): Promise<WatchdogCan
   // runner went quiet. Each predicate is served by its own partial index.
   const where = and(
     isNull(runs.sinkClosedAt),
-    isNotNull(runs.sinkExpiresAt),
+    // A run born terminal (`createFailedRun`) never closes its sink.
+    inArray(runs.status, [...activeRunStatusValues]),
     or(
       lt(runs.lastHeartbeatAt, cutoff),
       and(

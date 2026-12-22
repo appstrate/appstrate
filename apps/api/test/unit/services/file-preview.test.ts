@@ -12,7 +12,6 @@ import {
   buildPreviewCsp,
   buildInertPreviewCsp,
   injectMetaCsp,
-  isHtmlMime,
   mayServeActiveHtml,
 } from "../../../src/services/file-preview.ts";
 import { signFsUploadToken, verifyFsUploadToken } from "@appstrate/core/storage-fs";
@@ -136,19 +135,6 @@ describe("injectMetaCsp", () => {
   it("prepends a <head> for a bare fragment", () => {
     const out = injectMetaCsp("<p>x</p>", csp);
     expect(out).toBe(`<head>${meta}</head><p>x</p>`);
-  });
-});
-
-describe("isHtmlMime", () => {
-  it("matches text/html with or without parameters", () => {
-    expect(isHtmlMime("text/html")).toBe(true);
-    expect(isHtmlMime("text/html; charset=utf-8")).toBe(true);
-    expect(isHtmlMime("TEXT/HTML")).toBe(true);
-  });
-  it("rejects non-HTML mimes", () => {
-    expect(isHtmlMime("application/pdf")).toBe(false);
-    expect(isHtmlMime("image/png")).toBe(false);
-    expect(isHtmlMime("text/plain")).toBe(false);
   });
 });
 

@@ -27,12 +27,8 @@ import { createTestApp } from "./helpers/authed-app.ts";
 import { mountMcp } from "../mcp.ts";
 import { McpHost } from "../mcp-host.ts";
 import { BlobStore, TokenBudget, estimateTokens } from "@appstrate/runner-pi/large-result";
-import {
-  createInProcessPair,
-  ProtocolError,
-  wrapClient,
-  type AppstrateToolDefinition,
-} from "@appstrate/mcp-transport";
+import { ProtocolError, wrapClient, type AppstrateToolDefinition } from "@appstrate/mcp-transport";
+import { createInProcessPair } from "@appstrate/mcp-transport/testing";
 import { mcpRpc } from "./helpers/mcp-rpc.ts";
 
 function makeDeps(overrides?: Partial<AppDeps>): AppDeps {

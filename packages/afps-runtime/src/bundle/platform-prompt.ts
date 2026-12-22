@@ -120,7 +120,8 @@ export interface PlatformPromptOptions {
    * Surfaces what that image bakes (the `- **Python**`, `- **PDF tools**`
    * and `- **Shell tools**` bullets). Omit elsewhere (`appstrate run`, a
    * runner in another image): the bullets then render nothing rather than
-   * naming tools that may be absent.
+   * naming tools that may be absent. Read by the {@link sandbox} form alone,
+   * like every fact of a sandbox's machine.
    */
   runsInAgentImage?: boolean;
   /**
@@ -175,7 +176,8 @@ export interface PlatformPromptOptions {
    * The run has no sandbox: no file system, shell or network of its own, only its tools. The
    * prompt then says nothing of a container, workspace, disk, compute or deliverables, lists
    * the skills itself (no runner announces them), and has every document (skill, integration
-   * doc, input file) read by URI with `readTool`. Absent: the sandbox prompt, unchanged.
+   * doc, input file) read by URI with `readTool`. Absent along with {@link sandbox}: the run
+   * executes on the user's machine (`appstrate run`), and the prompt says so.
    */
   noSandbox?: {
     readTool: string;
@@ -272,7 +274,7 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
   } else if (opts.sandbox) {
     renderRemoteSandboxEnvironment(sections, opts);
   } else {
-    renderSandboxEnvironment(sections, opts);
+    renderLocalEnvironment(sections, opts);
   }
 
   // --- Communication contract ---
@@ -443,9 +445,7 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
     taskSections.push(
       opts.noSandbox
         ? `The following files came with the run; read one with the ${inlineCode(opts.noSandbox.readTool)} tool, by its URI:\n`
-        : opts.sandbox
-          ? "The following files are in your workspace:\n"
-          : "The following files are available on the local filesystem:\n",
+        : "The following files are in your workspace:\n",
     );
     for (const file of opts.uploads) {
       const where = file.unreadable ? "not readable without a sandbox" : `→ \`${file.path}\``;
@@ -456,11 +456,9 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
     taskSections.push(
       opts.noSandbox
         ? ""
-        : opts.sandbox
-          ? opts.sandbox.documentsByUri
-            ? "\nPaths are relative to the workspace root.\n"
-            : `\nRead them with the ${inlineCode(opts.sandbox.readTool)} tool (paths are relative to the workspace root).\n`
-          : "\nRead the files directly from the filesystem (paths are relative to cwd).\n",
+        : opts.sandbox && !opts.sandbox.documentsByUri
+          ? `\nRead them with the ${inlineCode(opts.sandbox.readTool)} tool (paths are relative to the workspace root).\n`
+          : "\nPaths are relative to the workspace root.\n",
     );
   }
 
@@ -598,81 +596,59 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
   };
 }
 
-/** The `## System` lines after the identity, for a run in a sandbox. */
-function renderSandboxEnvironment(sections: string[], opts: PlatformPromptOptions): void {
-  sections.push("You execute a specific task inside an isolated, ephemeral container.\n");
-
+/**
+ * The `## System` lines after the identity, for a run on the user's machine
+ * (`appstrate run`): the agent's tools act with the user's rights, and only the
+ * run's temporary working directory is removed when it ends.
+ */
+function renderLocalEnvironment(sections: string[], opts: PlatformPromptOptions): void {
+  sections.push(
+    "You execute a specific task directly on the user's machine, with the user's rights. Nothing isolates you from it.\n",
+  );
   sections.push("### Environment");
   sections.push(
-    "- **Ephemeral container**: This container is destroyed when your run ends. " +
-      "Any files you create, modifications you make, or data you store on the filesystem will be permanently lost. " +
-      "Do NOT rely on the filesystem for persistence.",
+    "- **User's machine**: your tools reach the user's own files, programs, accounts and network. " +
+      "Whatever you change outside your workspace stays changed after the run. " +
+      "Do NOT read, modify or delete the user's files beyond the workspace, nor change the system, unless the task asks for it.",
+    OPEN_NETWORK_BULLET,
   );
-  // Workspace bullet. It names no input file: the task's `## Files` section
-  // lists them when the run has some, so the system prompt reads the same
-  // whether it does or not (and a run without files is never told to look
-  // in an empty directory).
-  renderMachineBullets(
-    sections,
-    opts,
-    CONTAINER_MACHINE,
-    "- **Workspace**: Your current working directory is the agent workspace. " +
-      "You may use the filesystem for temporary processing during this run only.",
+  if (opts.timeoutSeconds) sections.push(timeoutBullet(opts.timeoutSeconds));
+  sections.push(
+    "- **Workspace**: your current working directory is a temporary directory made for this run. " +
+      "Do your work there. It is deleted when your run ends: do NOT rely on it for persistence.",
   );
   sections.push("");
 }
 
-/** How the machine bullets name the machine the run's tools act on. */
-interface MachineWording {
-  /** Owner of a hard RAM/CPU limit: `container`, `sandbox`. */
-  limitsOf: string;
-  /** The allocation a sizing budget is for: `agent`, `sandbox`. */
-  sizingOf: string;
-  /** What shares guest RAM with the writable root, after "shared with". */
-  guestRamSharedWith: string;
-  /** What the microVM adds or shares capacity for, beside the run's own work. */
-  microVmAlsoRuns: string;
-  /** The work the sizing budget bounds. */
-  sizedWork: string;
+const OPEN_NETWORK_BULLET =
+  "- **Network access**: Outbound HTTP/HTTPS is available. " +
+  "Use `curl`, `fetch`, or any HTTP client to call public APIs and websites directly.";
+
+function timeoutBullet(seconds: number): string {
+  return (
+    `- **Timeout**: You have ${seconds} seconds to complete this task. ` +
+    "Work efficiently and output your result promptly."
+  );
 }
 
-/** A loop running beside its workspace: the loop and its tools share one machine. */
-const CONTAINER_MACHINE: MachineWording = {
-  limitsOf: "container",
-  sizingOf: "agent",
-  guestRamSharedWith: "the agent, system, and sidecar",
-  microVmAlsoRuns: "the system and sidecar",
-  sizedWork: "agent work",
-};
-
-/** A sandbox the loop reaches through its tools: only the tools' work runs in it. */
-const SANDBOX_MACHINE: MachineWording = {
-  limitsOf: "sandbox",
-  sizingOf: "sandbox",
-  guestRamSharedWith: "everything running in the sandbox",
-  microVmAlsoRuns: "the system",
-  sizedWork: "your work",
-};
-
 /**
- * The facts of the machine the run's tools act on, shared by the container
- * and the sandbox forms: network, the tools the runtime image bakes, the
- * timeout, the workspace (`workspaceBullet`), its disk cap and the compute
- * allocation. Each line renders only from the option that states it.
+ * The `## System` lines after the identity, for a run whose workspace is a
+ * sandbox reached through its tools: the facts of the sandbox's machine
+ * (network, the tools the runtime image bakes, the timeout, disk cap, compute
+ * allocation), each rendered only from the option that states it, and what the
+ * workspace is and how paths name it.
  */
-function renderMachineBullets(
-  sections: string[],
-  opts: PlatformPromptOptions,
-  machine: MachineWording,
-  workspaceBullet: string,
-): void {
+function renderRemoteSandboxEnvironment(sections: string[], opts: PlatformPromptOptions): void {
+  sections.push(
+    "You execute a specific task in an isolated, ephemeral workspace that you reach through your tools.\n",
+  );
+  sections.push("### Environment");
   const closed = opts.sandboxEgress === "closed";
   sections.push(
     closed
       ? "- **Network access**: none. HTTP, DNS and package registries are refused by the platform's " +
           "policy, not by an outage: do not retry. Reach external data and services through your integration tools."
-      : "- **Network access**: Outbound HTTP/HTTPS is available. " +
-          "Use `curl`, `fetch`, or any HTTP client to call public APIs and websites directly.",
+      : OPEN_NETWORK_BULLET,
   );
   // What the runtime image bakes. Stating the Python libraries stops agents
   // (and weaker models especially) from running speculative `pip install`
@@ -697,13 +673,11 @@ function renderMachineBullets(
         "You are not root: system packages cannot be added during the run.",
     );
   }
-  if (opts.timeoutSeconds) {
-    sections.push(
-      `- **Timeout**: You have ${opts.timeoutSeconds} seconds to complete this task. ` +
-        "Work efficiently and output your result promptly.",
-    );
-  }
-  sections.push(workspaceBullet);
+  if (opts.timeoutSeconds) sections.push(timeoutBullet(opts.timeoutSeconds));
+  sections.push(
+    "- **Workspace**: your file and terminal tools act on the run's workspace; every path is relative to its root. " +
+      "The workspace is destroyed when your run ends: do NOT rely on it for persistence.",
+  );
   // Disk bullet. The workspace bullet above invites filesystem
   // use; without the cap next to it, a dependency install can die with ENOSPC
   // mid-run. MB takes precedence if a caller accidentally supplies both
@@ -719,7 +693,7 @@ function renderMachineBullets(
   } else if (opts.workspaceTmpfsSizePercent) {
     sections.push(
       `- **Disk**: the writable root, including the workspace, is a RAM-backed tmpfs capped at ${opts.workspaceTmpfsSizePercent}% of guest RAM. ` +
-        `All writes consume guest RAM shared with ${machine.guestRamSharedWith}. ` +
+        "All writes consume guest RAM shared with everything running in the sandbox. " +
         (closed
           ? "Keep verification artifacts lean; "
           : "Keep installations, clones, and verification artifacts lean; ") +
@@ -728,40 +702,21 @@ function renderMachineBullets(
   }
   if (opts.agentResources?.semantics === "limits") {
     sections.push(
-      `- **Compute**: hard ${machine.limitsOf} limits: ${opts.agentResources.memoryMb} MiB RAM and ` +
+      `- **Compute**: hard sandbox limits: ${opts.agentResources.memoryMb} MiB RAM and ` +
         `${opts.agentResources.cpu} vCPU quota. ` +
         (opts.workspaceTmpfsSizeMb
-          ? `The RAM-backed workspace counts toward this ${machine.limitsOf} RAM limit. `
+          ? "The RAM-backed workspace counts toward this sandbox RAM limit. "
           : "") +
         "Exceeding the memory limit can kill a process " +
         `(often exit 137); fit ${closed ? "" : "installations and "}verification work within this budget.`,
     );
   } else if (opts.agentResources?.semantics === "sizing") {
     sections.push(
-      `- **Compute**: ${machine.sizingOf} sizing budget: ${opts.agentResources.memoryMb} MiB RAM and ` +
-        `${opts.agentResources.cpu} vCPU. The microVM adds or shares capacity for ${machine.microVmAlsoRuns}, ` +
-        `so the total visible capacity may be higher; keep ${machine.sizedWork} within this budget.`,
+      `- **Compute**: sandbox sizing budget: ${opts.agentResources.memoryMb} MiB RAM and ` +
+        `${opts.agentResources.cpu} vCPU. The microVM adds or shares capacity for the system, ` +
+        "so the total visible capacity may be higher; keep your work within this budget.",
     );
   }
-}
-
-/**
- * The `## System` lines after the identity, for a run whose workspace is a
- * sandbox reached through its tools: what the workspace is and how paths name
- * it, then the facts of the sandbox's machine ({@link renderMachineBullets}).
- */
-function renderRemoteSandboxEnvironment(sections: string[], opts: PlatformPromptOptions): void {
-  sections.push(
-    "You execute a specific task in an isolated, ephemeral workspace that you reach through your tools.\n",
-  );
-  sections.push("### Environment");
-  renderMachineBullets(
-    sections,
-    opts,
-    SANDBOX_MACHINE,
-    "- **Workspace**: your file and terminal tools act on the run's workspace; every path is relative to its root. " +
-      "The workspace is destroyed when your run ends: do NOT rely on it for persistence.",
-  );
   sections.push("");
 }
 
@@ -775,10 +730,6 @@ function renderNoSandboxEnvironment(sections: string[], opts: PlatformPromptOpti
   );
   if (opts.timeoutSeconds) {
     sections.push("### Environment");
-    sections.push(
-      `- **Timeout**: You have ${opts.timeoutSeconds} seconds to complete this task. ` +
-        "Work efficiently and output your result promptly.",
-    );
-    sections.push("");
+    sections.push(timeoutBullet(opts.timeoutSeconds), "");
   }
 }

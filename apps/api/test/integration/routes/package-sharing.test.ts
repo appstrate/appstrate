@@ -48,6 +48,7 @@ import {
   createTestUser,
   type TestContext,
 } from "../../helpers/auth.ts";
+import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 import {
   seedApiKey,
   seedSpacePackage,
@@ -86,7 +87,7 @@ type Headers = Record<string, string>;
 interface Principal {
   userId: string;
   headers: (spaceId?: string) => Headers;
-  /** Their own personal space, provisioned by the `GET /api/spaces` repair. */
+  /** Their own personal space. */
   personalSpaceId: string;
 }
 
@@ -122,8 +123,7 @@ const owner = (spaceId = homeId): Headers => ({
 
 /**
  * A session with an org role, an optional preset in one space, and its own
- * personal space resolved through the route that repairs it — which is how a
- * real recipient's space comes to exist.
+ * personal space.
  */
 async function principal(opts: {
   orgRole: "admin" | "member" | "guest";
@@ -138,17 +138,11 @@ async function principal(opts: {
       presetRole: opts.space.preset,
     });
   }
-  const listed = await app.request("/api/spaces", {
-    headers: { Cookie: user.cookie, "X-Org-Id": ctx.orgId },
-  });
-  expect(listed.status, await listed.clone().text()).toBe(200);
-  const spaces = (await listed.json()) as { data: { id: string; personal: boolean }[] };
-  const own = spaces.data.find((space) => space.personal);
-  expect(own).toBeDefined();
+  const own = await ensurePersonalSpaceFor(ctx.orgId, user.id);
   return {
     userId: user.id,
-    personalSpaceId: own!.id,
-    headers: (spaceId = own!.id) => ({
+    personalSpaceId: own.id,
+    headers: (spaceId = own.id) => ({
       Cookie: user.cookie,
       "X-Org-Id": ctx.orgId,
       "X-Space-Id": spaceId,
@@ -383,11 +377,11 @@ describe("authority — `<type>:share` in the home space", () => {
   });
 
   it("refuses a malformed `spaceId` with 400, not the 404 an unreachable space gets", async () => {
-    // A retired `app_` spelling resolves to no space. Without the shape check
+    // A malformed id resolves to no space. Without the shape check
     // the route reports it as "space not found", which reads as a permission
     // problem and sends the caller looking in the wrong place.
     await expectRejectedField(
-      await shareWithSpace(author.headers(homeId), AGENT, "app_legacy"),
+      await shareWithSpace(author.headers(homeId), AGENT, "spc_1"),
       "spaceId",
     );
     expect(await placementsOutside(AGENT, homeId)).toEqual([]);
@@ -413,21 +407,15 @@ describe("authority — `<type>:share` in the home space", () => {
       }),
       "note",
     );
-    // A person is no share target, and the retired `target` envelope is gone: the body names a
-    // space and nothing else.
-    for (const body of [
-      { user_id: recipient.userId },
-      { target: { kind: "space", spaceId: openId } },
-    ]) {
-      await expectProblem(
-        await app.request(`/api/packages/${AGENT}/shares`, {
-          method: "POST",
-          headers: { ...author.headers(homeId), "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        }),
-        400,
-      );
-    }
+    // A person is no share target: the body names a space and nothing else.
+    await expectProblem(
+      await app.request(`/api/packages/${AGENT}/shares`, {
+        method: "POST",
+        headers: { ...author.headers(homeId), "Content-Type": "application/json" },
+        body: JSON.stringify({ user_id: recipient.userId }),
+      }),
+      400,
+    );
     expect(await placementsOutside(AGENT, homeId)).toEqual([]);
   });
 

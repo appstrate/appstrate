@@ -175,6 +175,7 @@ export function renderAgentPrompt(view: AgentLaunchView, request?: string): stri
         "as the Appstrate server's instructions describe; a " +
         `${code("must_choose_connection")} one needs a connection picked; an ` +
         `${code("integration_not_active")} one is activated in the space, not connected; an ` +
+        `${code("integration_transport_unsupported")} one needs its manifest corrected; an ` +
         `${code("integration_unbound")} one was bound to none on purpose (its \`source\` says ` +
         "by whom).",
       `- \`warnings\` items (${RUN_LAUNCH_WARNING_CODES.map(code).join(", ")}): the run started, but ` +

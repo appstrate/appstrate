@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { META_NAMESPACE_KEY_REGEX } from "@appstrate/core/validation";
 import { findRetiredDependencyKeys } from "@appstrate/core/dependencies";
 import { normalizeMime } from "@appstrate/core/mime";
 import { headerNamed } from "@appstrate/afps-shared/request-template";
@@ -27,35 +26,6 @@ export function collectRetiredDependencyKeyWarnings(manifest: unknown): string[]
     ({ key, guidance }) =>
       `dependencies.${key} is a retired key (${guidance}) and is ignored — republish to remove it`,
   );
-}
-
-/**
- * Walk a package manifest's top-level `_meta` block and collect import-time
- * warnings for namespace keys that don't match the AFPS Appendix B
- * `META_NAMESPACE_KEY` regex — surface the
- * soft-fail warnings the core validator emits to `console.warn` only.
- *
- * Reserved-prefix keys (`mcp/`, `modelcontextprotocol/`) are hard-rejected
- * upstream by the validator (§10), so they cannot reach this code path.
- * Applies to ALL package types — every type's manifest can carry `_meta`.
- *
- * Pure function. Returns `[]` when `_meta` is absent or well-formed.
- */
-export function collectMetaWarnings(manifest: unknown): string[] {
-  const warnings: string[] = [];
-  if (typeof manifest !== "object" || manifest === null) return warnings;
-  const meta = (manifest as { _meta?: unknown })._meta;
-  if (typeof meta !== "object" || meta === null) return warnings;
-
-  for (const key of Object.keys(meta as Record<string, unknown>)) {
-    if (!META_NAMESPACE_KEY_REGEX.test(key)) {
-      warnings.push(
-        `_meta.${key}: key "${key}" does not match the AFPS Appendix B META_NAMESPACE_KEY pattern — accepted for forward compatibility per §10.1, but consumers may not recognise it.`,
-      );
-    }
-  }
-
-  return warnings;
 }
 
 interface LoginShape {

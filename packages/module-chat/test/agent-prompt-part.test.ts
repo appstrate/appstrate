@@ -24,7 +24,8 @@ describe("what a user message shows of its agent", () => {
 
   it("reads the title off the runtime message, never the launch text", () => {
     expect(agentPromptOf(live)).toEqual({ name: "run-report", title: "Weekly report" });
-    expect(agentPromptOf({ content: [{ type: "text", text: "plain" }] })).toBeNull();
+    const plain = { content: [{ type: "text", text: "plain" }] };
+    expect(agentPromptOf(plain)).toBeNull();
   });
 
   it("ignores an agent prompt part that is not one", () => {
@@ -75,6 +76,6 @@ describe("retryContent", () => {
   it("is sent as the agent prompt part again: the send reads the directive back", () => {
     const [text] = retryContent("retry", agent);
     const message = sendWithDirectives({ role: "user", parts: [text] });
-    expect(message.parts.at(-1)).toEqual({ type: "data-agent-prompt", data: agent });
+    expect<unknown>(message.parts.at(-1)).toEqual({ type: "data-agent-prompt", data: agent });
   });
 });

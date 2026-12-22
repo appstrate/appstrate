@@ -37,6 +37,7 @@ import { recordContainerSpawn } from "@appstrate/core/telemetry";
 import { createMcpHttpClient, type AppstrateMcpClient } from "@appstrate/mcp-transport";
 import {
   createConcurrencyGate,
+  untilAborted,
   type ConcurrencySlot,
   type WorkspaceEntry,
   type WorkspaceListing,
@@ -46,7 +47,7 @@ import type { Bundle } from "@appstrate/afps-runtime/bundle";
 import { readAllBounded } from "@appstrate/afps-runtime/resolvers/upload";
 import { logger } from "../../lib/logger.ts";
 import { bounded } from "../../lib/bounded.ts";
-import { exchangeBound, relayAnswer, untilAborted } from "../credential-proxy/mcp-over-proxy.ts";
+import { exchangeBound, relayAnswer } from "../credential-proxy/mcp-over-proxy.ts";
 import type { AppstrateRunPlan } from "../run-launcher/types.ts";
 
 /** The sidecar refused the token this run minted for it: the sandbox is not this run's. */
@@ -213,7 +214,7 @@ const integrationsFailureSchema = z.object({
 export interface SandboxSession {
   readonly controlUrl: string;
   /** The workspace over the gateway; `null` for a sandbox started without one. */
-  readonly workspace: GatewayWorkspacePort | null;
+  readonly workspace: WorkspacePort | null;
   /**
    * One tool call over the sidecar's MCP surface, opened once and kept for the run. An answer
    * over the bound a remote server's is read under (`exchangeBound`) fails it at once, said as the sandbox's failure, and the next call opens a
@@ -788,14 +789,22 @@ function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
   });
 }
 
-/** True for the gateway's answer that all its slots of a kind (transfers, listings) are taken. */
-async function isWorkspaceBusy(res: Response): Promise<boolean> {
-  if (res.status !== 503) return false;
-  const body = (await res
-    .clone()
-    .json()
-    .catch(() => null)) as { error?: unknown } | null;
-  return body?.error === "workspace_busy";
+/**
+ * Whether the gateway answers that all its slots of a kind (transfers, listings) are taken. A `503`
+ * is read within the bound of a failure, so `res` is the answer to use from there on: the same one,
+ * without its body when that is over the bound.
+ */
+async function readWorkspaceBusy(answer: Response): Promise<{ busy: boolean; res: Response }> {
+  if (answer.status !== 503 || !answer.body) return { busy: false, res: answer };
+  const bytes = await readAllBounded(answer.body, SIDECAR_FAILURE_MAX_BYTES).catch(() => null);
+  const res = new Response(bytes, { status: answer.status, headers: answer.headers });
+  let body: { error?: unknown } | null = null;
+  try {
+    body = JSON.parse(new TextDecoder().decode(bytes ?? undefined));
+  } catch {
+    // Not the gateway's JSON: some other 503.
+  }
+  return { busy: body?.error === "workspace_busy", res };
 }
 
 /** `stream`, whose `slot` is released once it ends, fails or is cancelled. */
@@ -849,7 +858,7 @@ function gatewayWorkspacePort(
   runId: string,
   request: SidecarRequest,
   busyRetryMs: number,
-): GatewayWorkspacePort {
+): WorkspacePort {
   const query = (path: string) => `?path=${encodeURIComponent(path)}`;
   const transfers = createConcurrencyGate({
     mode: "queue",
@@ -870,11 +879,10 @@ function gatewayWorkspacePort(
     try {
       const deadline = Date.now() + busyRetryMs;
       for (;;) {
-        const res = await send();
-        if (!resendable || Date.now() >= deadline || !(await isWorkspaceBusy(res))) {
-          return { res, slot };
-        }
-        await res.body?.cancel();
+        const answer = await send();
+        if (!resendable || Date.now() >= deadline) return { res: answer, slot };
+        const { busy, res } = await readWorkspaceBusy(answer);
+        if (!busy) return { res, slot };
         const asked = Number(res.headers.get("retry-after"));
         const wait = Number.isFinite(asked) && asked > 0 ? asked * 1000 : 1000;
         await pause(Math.min(wait, Math.max(0, deadline - Date.now())), signal);
@@ -1040,20 +1048,14 @@ function byteCap(max: number, path: string): TransformStream<Uint8Array, Uint8Ar
   });
 }
 
-/** A workspace port over a sidecar's gateway: it answers {@link WorkspacePort.stat} too. */
-export type GatewayWorkspacePort = WorkspacePort & Required<Pick<WorkspacePort, "stat">>;
-
 /**
  * The workspace of a sandbox still starting: each operation waits for the session, or for its own
  * `signal`, whichever comes first, then goes through the session's gateway. A sandbox that failed
  * to start fails the operation with its error.
  */
-export function deferredWorkspacePort(
-  session: () => Promise<SandboxSession>,
-): GatewayWorkspacePort {
-  const port = async (signal?: AbortSignal): Promise<GatewayWorkspacePort> => {
-    const opening = session();
-    const opened = await (signal ? untilAborted(opening, signal) : opening);
+export function deferredWorkspacePort(session: () => Promise<SandboxSession>): WorkspacePort {
+  const port = async (signal?: AbortSignal): Promise<WorkspacePort> => {
+    const opened = await untilAborted(session(), signal);
     if (!opened.workspace) throw new Error("The run's sandbox has no workspace");
     return opened.workspace;
   };

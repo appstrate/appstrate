@@ -164,11 +164,9 @@ export type AppEnv = {
      * W3C Trace Context — populated by `requestId()` middleware from the
      * inbound `traceparent` header. Validated and normalised: malformed
      * headers are dropped (the middleware leaves the field undefined).
-     * Routes that emit structured logs include this in the binding so
-     * runs can be correlated end-to-end across services.
+     * A run launch continues this trace when the telemetry provider trusts
+     * inbound trace context.
      */
     traceparent?: string;
-    /** Trace-id portion of {@link traceparent}, exposed for cheap log binding. */
-    traceId?: string;
   };
 };

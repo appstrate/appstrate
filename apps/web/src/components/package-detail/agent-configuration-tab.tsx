@@ -61,6 +61,7 @@ import {
   type ValueOverride,
 } from "../../lib/setting-level";
 import { useOrgPath } from "../../hooks/use-scope";
+import { useHereSpaceId } from "../../hooks/use-spans-spaces";
 import { modelsEntry } from "../../lib/models-entry";
 
 type OrgSettings = NonNullable<ReturnType<typeof useOrgPackageSettings>["data"]>;
@@ -329,8 +330,6 @@ function ModelSection({ packageId, level, canWrite, organization }: LevelProps) 
 
   return (
     <ModelSectionEditor
-      // A draft never changes level.
-      key={level}
       packageId={packageId}
       level={level}
       canWrite={canWrite}
@@ -587,6 +586,8 @@ export function AgentConfigurationTab({
 }) {
   const { data: detail } = usePackageDetail("agent", packageId);
   const { level, canWrite } = useSettingLevel("agent");
+  // A draft never changes level nor space: the page stays mounted when the address moves to another.
+  const draftKey = useHereSpaceId() ?? level;
   const atOrg = level === "organization";
   const wrapper = detail?.input;
   const showInputSettings = hasInputFields(wrapper);
@@ -603,7 +604,7 @@ export function AgentConfigurationTab({
   }
   const orgSettings = readsOrganization ? organization.data : undefined;
   const levelProps = { packageId, level, canWrite, organization: orgSettings };
-  if (section === "model") return <ModelSection {...levelProps} />;
+  if (section === "model") return <ModelSection key={draftKey} {...levelProps} />;
   if (section === "size") return <RunSizeSection {...levelProps} />;
 
   if (!detail) return null;
@@ -614,8 +615,8 @@ export function AgentConfigurationTab({
   return (
     <InputSettingsSection
       // Not remounted when the saved settings change: the draft keeps unsaved edits across
-      // refetches, and a remount would take the focus away mid-typing. A draft never changes level.
-      key={level}
+      // refetches, and a remount would take the focus away mid-typing.
+      key={draftKey}
       packageId={packageId}
       level={level}
       canWrite={canWrite}

@@ -286,8 +286,7 @@ column model_configs.org_id uuid not null
 column model_configs.provided_by text not null default 'organization'::text
 column model_configs.provider_id text not null
 column model_configs.updated_at timestamp with time zone not null default now()
-column model_provider_credentials.base_url_override text
-column model_provider_credentials.config_id uuid
+column model_provider_credentials.config_id uuid not null
 column model_provider_credentials.created_at timestamp with time zone not null default now()
 column model_provider_credentials.created_by text
 column model_provider_credentials.credentials_encrypted text not null
@@ -481,12 +480,11 @@ column org_members.org_id uuid not null
 column org_members.role org_role not null
 column org_members.user_id text not null
 column org_models.aliased boolean not null default false
-column org_models.config_id uuid
+column org_models.config_id uuid not null
 column org_models.context_window integer
 column org_models.cost jsonb
 column org_models.created_at timestamp with time zone not null default now()
 column org_models.created_by text
-column org_models.credential_id uuid
 column org_models.enabled boolean not null default true
 column org_models.id uuid not null default gen_random_uuid()
 column org_models.input jsonb
@@ -494,9 +492,7 @@ column org_models.label text not null
 column org_models.max_tokens integer
 column org_models.model_id text not null
 column org_models.org_id uuid not null
-column org_models.provider_id text
 column org_models.reasoning boolean
-column org_models.source text not null default 'custom'::text
 column org_models.updated_at timestamp with time zone not null default now()
 column org_package_offers.created_at timestamp with time zone not null default now()
 column org_package_offers.offered_by text
@@ -575,10 +571,6 @@ column package_schedules.timezone text not null default 'UTC'::text
 column package_schedules.updated_at timestamp with time zone not null default now()
 column package_schedules.user_id text
 column package_schedules.version_override text
-column package_shares.created_at timestamp with time zone not null default now()
-column package_shares.package_id text not null
-column package_shares.shared_by text
-column package_shares.space_id text not null
 column package_version_dependencies.dep_name text not null
 column package_version_dependencies.dep_scope text not null
 column package_version_dependencies.dep_type package_type not null
@@ -593,8 +585,6 @@ column package_versions.integrity text not null
 column package_versions.manifest jsonb not null
 column package_versions.package_id text not null
 column package_versions.version text not null
-column package_versions.yanked boolean not null default false
-column package_versions.yanked_reason text
 column packages.auto_installed boolean not null default false
 column packages.created_at timestamp with time zone not null default now()
 column packages.created_by text
@@ -819,7 +809,7 @@ column webhook_deliveries.event_id text not null
 column webhook_deliveries.event_type text not null
 column webhook_deliveries.id uuid not null default gen_random_uuid()
 column webhook_deliveries.latency integer
-column webhook_deliveries.status text not null default 'pending'::text
+column webhook_deliveries.status text not null
 column webhook_deliveries.status_code integer
 column webhook_deliveries.webhook_id text not null
 column webhooks.created_at timestamp with time zone not null default now()
@@ -1059,7 +1049,6 @@ constraint org_models org_models_config_id_org_id_fk FOREIGN KEY (config_id, org
 constraint org_models org_models_created_by_user_id_fk FOREIGN KEY (created_by) REFERENCES "user"(id) ON DELETE SET NULL
 constraint org_models org_models_org_id_organizations_id_fk FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint org_models org_models_pkey PRIMARY KEY (id)
-constraint org_models org_models_source_valid CHECK ((source = ANY (ARRAY['built-in'::text, 'custom'::text])))
 constraint org_package_offers org_package_offers_offered_by_user_id_fk FOREIGN KEY (offered_by) REFERENCES "user"(id) ON DELETE SET NULL
 constraint org_package_offers org_package_offers_org_id_organizations_id_fk FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint org_package_offers org_package_offers_org_id_package_id_pk PRIMARY KEY (org_id, package_id)
@@ -1098,10 +1087,6 @@ constraint package_schedules package_schedules_package_id_packages_id_fk FOREIGN
 constraint package_schedules package_schedules_pkey PRIMARY KEY (id)
 constraint package_schedules package_schedules_space_id_spaces_id_fk FOREIGN KEY (space_id) REFERENCES spaces(id) ON DELETE CASCADE
 constraint package_schedules package_schedules_user_id_user_id_fk FOREIGN KEY (user_id) REFERENCES "user"(id) ON DELETE CASCADE
-constraint package_shares package_shares_package_id_packages_id_fk FOREIGN KEY (package_id) REFERENCES packages(id) ON DELETE CASCADE
-constraint package_shares package_shares_package_id_space_id_pk PRIMARY KEY (package_id, space_id)
-constraint package_shares package_shares_shared_by_user_id_fk FOREIGN KEY (shared_by) REFERENCES "user"(id) ON DELETE SET NULL
-constraint package_shares package_shares_space_id_spaces_id_fk FOREIGN KEY (space_id) REFERENCES spaces(id) ON DELETE CASCADE
 constraint package_version_dependencies package_version_dependencies_pkey PRIMARY KEY (id)
 constraint package_version_dependencies package_version_dependencies_version_id_package_versions_id_fk FOREIGN KEY (version_id) REFERENCES package_versions(id) ON DELETE CASCADE
 constraint package_versions package_versions_created_by_user_id_fk FOREIGN KEY (created_by) REFERENCES "user"(id) ON DELETE SET NULL
@@ -1209,7 +1194,7 @@ constraint user user_email_unique UNIQUE (email)
 constraint user user_pkey PRIMARY KEY (id)
 constraint verification verification_pkey PRIMARY KEY (id)
 constraint webhook_deliveries webhook_deliveries_pkey PRIMARY KEY (id)
-constraint webhook_deliveries webhook_deliveries_status_valid CHECK ((status = ANY (ARRAY['pending'::text, 'success'::text, 'failed'::text])))
+constraint webhook_deliveries webhook_deliveries_status_valid CHECK ((status = ANY (ARRAY['success'::text, 'failed'::text])))
 constraint webhook_deliveries webhook_deliveries_webhook_id_webhooks_id_fk FOREIGN KEY (webhook_id) REFERENCES webhooks(id) ON DELETE CASCADE
 constraint webhooks webhooks_level_check CHECK ((((level = 'org'::text) AND (space_id IS NULL)) OR ((level = 'space'::text) AND (space_id IS NOT NULL))))
 constraint webhooks webhooks_level_values CHECK ((level = ANY (ARRAY['org'::text, 'space'::text])))
@@ -1342,8 +1327,6 @@ index CREATE INDEX idx_organizations_created_by ON public.organizations USING bt
 index CREATE INDEX idx_organizations_personal_space_role_id ON public.organizations USING btree (personal_space_role_id)
 index CREATE INDEX idx_package_schedules_org_id ON public.package_schedules USING btree (org_id)
 index CREATE INDEX idx_package_schedules_space_id ON public.package_schedules USING btree (space_id)
-index CREATE INDEX idx_package_shares_shared_by ON public.package_shares USING btree (shared_by)
-index CREATE INDEX idx_package_shares_space_id ON public.package_shares USING btree (space_id)
 index CREATE INDEX idx_package_versions_created_by ON public.package_versions USING btree (created_by)
 index CREATE INDEX idx_packages_created_by ON public.packages USING btree (created_by)
 index CREATE INDEX idx_packages_ephemeral_created ON public.packages USING btree (created_at) WHERE (ephemeral = true)
@@ -1368,7 +1351,7 @@ index CREATE INDEX idx_runs_schedule_id ON public.runs USING btree (schedule_id)
 index CREATE INDEX idx_runs_sink_expires_at ON public.runs USING btree (sink_expires_at) WHERE ((sink_expires_at IS NOT NULL) AND (sink_closed_at IS NULL))
 index CREATE INDEX idx_runs_space_started ON public.runs USING btree (space_id, started_at)
 index CREATE INDEX idx_runs_space_status_started ON public.runs USING btree (space_id, status, started_at)
-index CREATE INDEX idx_runs_stall_sweep ON public.runs USING btree (last_heartbeat_at) WHERE ((sink_closed_at IS NULL) AND (sink_expires_at IS NOT NULL))
+index CREATE INDEX idx_runs_stall_sweep ON public.runs USING btree (last_heartbeat_at) WHERE ((sink_closed_at IS NULL) AND (status = ANY (ARRAY['pending'::run_status, 'running'::run_status])))
 index CREATE INDEX idx_runs_status ON public.runs USING btree (status)
 index CREATE INDEX idx_runs_user_id ON public.runs USING btree (user_id)
 index CREATE INDEX idx_schedules_end_user_id ON public.package_schedules USING btree (end_user_id)
@@ -1474,7 +1457,6 @@ index CREATE UNIQUE INDEX organizations_slug_unique ON public.organizations USIN
 index CREATE UNIQUE INDEX package_dist_tags_package_id_tag_pk ON public.package_dist_tags USING btree (package_id, tag)
 index CREATE UNIQUE INDEX package_persistence_pkey ON public.package_persistence USING btree (id)
 index CREATE UNIQUE INDEX package_schedules_pkey ON public.package_schedules USING btree (id)
-index CREATE UNIQUE INDEX package_shares_package_id_space_id_pk ON public.package_shares USING btree (package_id, space_id)
 index CREATE UNIQUE INDEX package_version_dependencies_pkey ON public.package_version_dependencies USING btree (id)
 index CREATE UNIQUE INDEX package_versions_pkey ON public.package_versions USING btree (id)
 index CREATE UNIQUE INDEX package_versions_pkg_version_unique ON public.package_versions USING btree (package_id, version)

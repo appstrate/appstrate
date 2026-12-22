@@ -104,8 +104,8 @@ export function applySpecToSidecarEnv(
     target.MODEL_MAX_TOKENS = String(spec.modelMaxTokens);
   }
   // Integrations the sidecar spawns and serves on its `/mcp` surface. Each
-  // entry carries the bundle bytes and the resolved spawn env (with live OAuth
-  // tokens / API keys).
+  // entry carries the resolved spawn env (with live OAuth tokens / API keys);
+  // the sidecar fetches the bundle bytes at boot.
   if (spec.integrations && spec.integrations.length > 0) {
     target.INTEGRATIONS_TO_SPAWN_JSON = JSON.stringify(spec.integrations);
   }

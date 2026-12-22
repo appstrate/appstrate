@@ -139,15 +139,7 @@ export function resolveBunSpawn(makeError: OpensslExecError): OpensslSpawnFn {
   return fn;
 }
 
-/**
- * How the leaf's serial number is assigned. The per-run CA leaf uses
- * `-CAcreateserial` (a `ca.srl` file alongside the CA cert); the per-SNI
- * minter passes an explicit random serial via `-set_serial` to avoid the
- * shared-serial-file race when minting concurrently under one CA.
- */
-type LeafSerial = { mode: "createserial"; serialPath: string } | { mode: "set"; value: string };
-
-/** Parameters for {@link mintLeafCert}. Captures the two sites' intentional differences. */
+/** Parameters for {@link mintLeafCert}. */
 interface MintLeafCertParams {
   /** Spawn used to drive `openssl` (injectable for tests). */
   spawn: OpensslSpawnFn;
@@ -155,21 +147,16 @@ interface MintLeafCertParams {
   bin: string;
   /** Directory the temp key/CSR/extfile/cert are written into. */
   workDir: string;
-  /** Leaf subject Common Name (`/CN=…`). */
-  cn: string;
-  /**
-   * SAN DNS entries (deduped case-insensitively, blanks dropped). The CA-leaf
-   * site passes `[cn, ...extraSans]`; the SNI minter passes `[host]`.
-   */
-  sans: string[];
+  /** DNS name the leaf is for: its Common Name and its only SAN entry. */
+  host: string;
   /** `-days` validity (already converted from a TTL via {@link secondsToDaysCeil}). */
   days: number;
   /** Signing CA cert PEM path. */
   caCertPath: string;
   /** Signing CA private-key PEM path. */
   caKeyPath: string;
-  /** Serial-assignment strategy (discriminated). */
-  serial: LeafSerial;
+  /** Serial number, as `-set_serial` takes it. */
+  serial: string;
   /** Output paths for the generated leaf key + cert. */
   keyPath: string;
   certPath: string;
@@ -200,10 +187,8 @@ export function ecKeygenArgs(keyPath: string): string[] {
  * key ({@link ecKeygenArgs}) → CSR (`req -new`) → write the X.509 v3 extension file
  * (AKI/SKI/`CA:FALSE`/keyUsage/EKU=serverAuth/SAN) → sign (`x509 -req`).
  *
- * Shared by the per-run CA leaf ({@link ../ca-cert-openssl.ts}) and the
- * per-SNI MITM leaf ({@link ../integration-cert-minter.ts}). The extension
- * block is byte-identical at both sites — only the SAN value and the serial
- * strategy differ, both captured as params.
+ * The Authority Key Identifier is load-bearing: Python 3.14 / OpenSSL 3.6
+ * reject a leaf without it even when the chain otherwise validates.
  *
  * Temp CSR + extfile are written under `workDir` and cleaned up on the way
  * out (best-effort). The key + cert files are left for the caller to read.
@@ -213,8 +198,7 @@ export async function mintLeafCert(params: MintLeafCertParams): Promise<MintLeaf
     spawn,
     bin,
     workDir,
-    cn,
-    sans,
+    host,
     days,
     caCertPath,
     caKeyPath,
@@ -232,7 +216,7 @@ export async function mintLeafCert(params: MintLeafCertParams): Promise<MintLeaf
 
   try {
     await run(ecKeygenArgs(keyPath));
-    await run(["req", "-new", "-key", keyPath, "-subj", `/CN=${cn}`, "-out", csrPath]);
+    await run(["req", "-new", "-key", keyPath, "-subj", `/CN=${host}`, "-out", csrPath]);
 
     const extfile = [
       "authorityKeyIdentifier=keyid,issuer",
@@ -242,15 +226,10 @@ export async function mintLeafCert(params: MintLeafCertParams): Promise<MintLeaf
       // and has no meaning on an ECDSA key.
       "keyUsage=critical,digitalSignature",
       "extendedKeyUsage=serverAuth",
-      `subjectAltName=${buildSanLine(sans)}`,
+      `subjectAltName=DNS:${host}`,
       "",
     ].join("\n");
     await fs.writeFile(extPath, extfile, { encoding: "utf-8", mode: 0o600 });
-
-    const serialArgs =
-      serial.mode === "createserial"
-        ? ["-CAcreateserial", "-CAserial", serial.serialPath]
-        : ["-set_serial", serial.value];
 
     await run([
       "x509",
@@ -261,7 +240,8 @@ export async function mintLeafCert(params: MintLeafCertParams): Promise<MintLeaf
       caCertPath,
       "-CAkey",
       caKeyPath,
-      ...serialArgs,
+      "-set_serial",
+      serial,
       "-days",
       String(days),
       "-sha256",
@@ -281,23 +261,4 @@ export async function mintLeafCert(params: MintLeafCertParams): Promise<MintLeaf
     // caller's to manage (read then clean up at their own layer).
     await Promise.all([csrPath, extPath].map((p) => fs.rm(p, { force: true }).catch(() => {})));
   }
-}
-
-/**
- * Build the `subjectAltName` value passed to openssl. Entries are deduped
- * (case-insensitive) and blanks dropped so the leaf cert stays compact:
- * `["localhost","API.example.com"] → "DNS:localhost,DNS:API.example.com"`.
- */
-function buildSanLine(hosts: readonly string[]): string {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const host of hosts) {
-    const trimmed = host.trim();
-    if (!trimmed) continue;
-    const k = trimmed.toLowerCase();
-    if (seen.has(k)) continue;
-    seen.add(k);
-    out.push(`DNS:${trimmed}`);
-  }
-  return out.join(",");
 }

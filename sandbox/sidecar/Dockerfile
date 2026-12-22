@@ -116,7 +116,7 @@ LABEL org.opencontainers.image.title="Appstrate Sidecar" \
 #   - libstdc++, libgcc  glibc-like symbols the Bun-compiled binary links against
 #   - ca-certificates    TLS trust store for outbound provider calls
 #   - docker-cli         used to spawn per-connection runner containers
-#                        (`appstrate-mcp-runner-{node,python,binary,bun,uv}`) when
+#                        (`appstrate-mcp-runner-{node,python,binary,bun,pi,uv}`) when
 #                        a manifest declares `server.type: <runtime>`. The
 #                        sidecar shells out to `docker run -i ...` and pipes
 #                        stdio through to the runner; the runner image carries
@@ -124,8 +124,8 @@ LABEL org.opencontainers.image.title="Appstrate Sidecar" \
 #   - openssl            Mint the per-run CA + leaf certs for the
 #                        MITM HTTPS proxy that injects integration credentials
 #                        transparently on `delivery.http` auths. Without
-#                        openssl, sidecar falls back to env-delivery only and
-#                        in-run OAuth refresh is unavailable for those auths.
+#                        openssl, every integration with such an auth fails to
+#                        boot.
 # `wget` ships with busybox in Alpine → HEALTHCHECK adds no install cost.
 RUN apk add --no-cache libstdc++ libgcc ca-certificates docker-cli openssl
 

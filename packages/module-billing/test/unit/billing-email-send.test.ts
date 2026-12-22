@@ -24,6 +24,7 @@ describe("sendBillingEmail", () => {
       // `getOrgName` is required at this module's @appstrate/core floor; `null` is its
       // documented "org no longer exists" answer — emails then carry no label.
       getOrgName: async () => null,
+      getLocale: async () => "fr",
     });
   });
 
@@ -34,7 +35,7 @@ describe("sendBillingEmail", () => {
       planName: "Starter",
       price: 29,
       periodEnd: "2026-04-27T00:00:00.000Z",
-      locale: "fr",
+      billingUrl: "/billing",
     });
 
     // Wait for the async fire-and-forget to complete
@@ -46,20 +47,36 @@ describe("sendBillingEmail", () => {
     expect(sentEmails[0]!.subject).toBe("Votre abonnement est actif");
   });
 
-  it("renders correct template for each type", async () => {
+  it("writes to each recipient in the language they read", async () => {
+    const readers: Record<string, "fr" | "en"> = { "fr@example.com": "fr", "en@example.com": "en" };
+    recipients = ["fr@example.com", "en@example.com", "unknown@example.com"];
+    initBillingEmail({
+      sendMail: async (to, subject, html) => {
+        sentEmails.push({ to, subject, html });
+      },
+      getRecipients: async () => recipients,
+      getOrgName: async () => null,
+      getLocale: async (email) => {
+        const locale = readers[email];
+        if (!locale) throw new Error("platform DB unavailable");
+        return locale;
+      },
+    });
+
     sendBillingEmail("org-123", "payment-failed", {
       planName: "Pro",
       amount: 99,
       attemptNumber: 2,
       updateUrl: "/billing",
-      locale: "en",
     });
 
     await new Promise((r) => setTimeout(r, 50));
 
-    expect(sentEmails).toHaveLength(1);
-    expect(sentEmails[0]!.subject).toContain("Payment failed");
-    expect(sentEmails[0]!.html).toContain("Update payment method");
+    expect(Object.fromEntries(sentEmails.map((e) => [e.to, e.subject]))).toEqual({
+      "fr@example.com": "Échec de paiement pour votre abonnement Appstrate",
+      "en@example.com": "Payment failed for your Appstrate subscription",
+      "unknown@example.com": "Échec de paiement pour votre abonnement Appstrate",
+    });
   });
 
   it("does nothing when the org has no billing recipient", async () => {
@@ -67,7 +84,6 @@ describe("sendBillingEmail", () => {
 
     sendBillingEmail("org-123", "subscription-expired", {
       resubscribeUrl: "/billing",
-      locale: "fr",
     });
 
     await new Promise((r) => setTimeout(r, 50));
@@ -82,13 +98,14 @@ describe("sendBillingEmail", () => {
       },
       getRecipients: async () => recipients,
       getOrgName: async () => "Acme Corp",
+      getLocale: async () => "fr",
     });
 
     sendBillingEmail("org-123", "subscription-confirmed", {
       planName: "Starter",
       price: 29,
       periodEnd: "2026-04-27T00:00:00.000Z",
-      locale: "fr",
+      billingUrl: "/billing",
     });
 
     await new Promise((r) => setTimeout(r, 50));
@@ -107,13 +124,14 @@ describe("sendBillingEmail", () => {
       getOrgName: async () => {
         throw new Error("platform DB unavailable");
       },
+      getLocale: async () => "fr",
     });
 
     sendBillingEmail("org-123", "subscription-confirmed", {
       planName: "Starter",
       price: 29,
       periodEnd: "2026-04-27T00:00:00.000Z",
-      locale: "fr",
+      billingUrl: "/billing",
     });
 
     await new Promise((r) => setTimeout(r, 50));
@@ -128,7 +146,7 @@ describe("sendBillingEmail", () => {
       planName: "Starter",
       price: 29,
       periodEnd: "2026-04-27T00:00:00.000Z",
-      locale: "fr",
+      billingUrl: "/billing",
     });
 
     await new Promise((r) => setTimeout(r, 50));
@@ -146,13 +164,14 @@ describe("sendBillingEmail", () => {
       },
       getRecipients: async () => recipients,
       getOrgName: async () => null,
+      getLocale: async () => "fr",
     });
 
     sendBillingEmail("org-123", "subscription-confirmed", {
       planName: "Starter",
       price: 29,
       periodEnd: "2026-04-27T00:00:00.000Z",
-      locale: "fr",
+      billingUrl: "/billing",
     });
 
     await new Promise((r) => setTimeout(r, 50));
@@ -171,13 +190,14 @@ describe("sendBillingEmail", () => {
       },
       getRecipients: async () => recipients,
       getOrgName: async () => null,
+      getLocale: async () => "fr",
     });
 
     sendBillingEmail("org-123", "subscription-confirmed", {
       planName: "Starter",
       price: 29,
       periodEnd: "2026-04-27T00:00:00.000Z",
-      locale: "fr",
+      billingUrl: "/billing",
     });
 
     await new Promise((r) => setTimeout(r, 50));
@@ -199,13 +219,14 @@ describe("sendBillingEmail", () => {
         },
         getRecipients: async () => ["a@example.com"],
         getOrgName: async () => null,
+        getLocale: async () => "fr",
       });
 
       sendBillingEmail("org-123", "subscription-confirmed", {
         planName: "Starter",
         price: 29,
         periodEnd: "2026-04-27T00:00:00.000Z",
-        locale: "fr",
+        billingUrl: "/billing",
       });
 
       await new Promise((r) => setTimeout(r, 100));
@@ -226,7 +247,7 @@ describe("sendBillingEmail", () => {
         planName: "Starter",
         price: 29,
         periodEnd: "2026-04-27T00:00:00.000Z",
-        locale: "fr",
+        billingUrl: "/billing",
       });
     }).not.toThrow();
   });
@@ -246,6 +267,7 @@ describe("sendBillingEmailToBillingPage", () => {
       },
       getRecipients: async () => ["billing@example.com"],
       getOrgName: async () => null,
+      getLocale: async () => "fr",
     });
   });
 
@@ -254,7 +276,6 @@ describe("sendBillingEmailToBillingPage", () => {
       cardLast4: "4242",
       expiryMonth: "03/27",
       updateUrl,
-      locale: "fr",
     }));
 
     await new Promise((r) => setTimeout(r, 50));

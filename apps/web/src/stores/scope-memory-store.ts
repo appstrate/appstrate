@@ -6,10 +6,9 @@
  *
  * Persisted (per browser): the last organization (what `/` opens), and per account and
  * organization the last Work scope (`all` or a space: where the organization's home and the
- * Organization shell's links into Work lead) and the last single space (under « Tous les espaces »,
- * where the run stream listens and the space the role preview offers first; never where a split
- * button starts). In memory (per tab): the last Work address left for the Organization or Account
- * shell (their « Retour »).
+ * Organization shell's links into Work lead) and the last single space (the space the role preview
+ * offers first where the address names none: a space role is previewed in a space). In memory (per
+ * tab): the last Work address left for the Organization or Account shell (their « Retour »).
  */
 
 import { createStore } from "zustand/vanilla";

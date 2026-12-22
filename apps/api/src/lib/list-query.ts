@@ -15,7 +15,7 @@
 import type { Context } from "hono";
 import { z } from "zod";
 import { zFilePurposeEnum } from "@appstrate/db/schema";
-import { parseListPagination, type ListPagination } from "@appstrate/core/list-query";
+import { parseListLimit, type ListPagination } from "@appstrate/core/list-query";
 import { scopedNameRegex } from "@appstrate/core/validation";
 import type { AppEnv } from "../types/index.ts";
 import type { ListFilesFilters } from "../services/files.ts";
@@ -152,7 +152,7 @@ const listFilesQuerySchema = z
     context_chat_session_id: z.string().optional(),
     q: z.string().max(200).trim().optional(),
     startingAfter: z.string().optional(),
-    // Checked by `parseListPagination` (anything but 1..100 is a 400).
+    // Checked by `parseListLimit` (anything but 1..100 is a 400).
     limit: z.string().optional(),
   })
   .strict();
@@ -176,6 +176,6 @@ export function parseListFilesQuery(c: Context<AppEnv>): ListFilesFilters {
   }
   if (parsed.q) filters.search = parsed.q;
   if (parsed.startingAfter) filters.startingAfter = parsed.startingAfter;
-  filters.limit = parseListPagination(c, { defaultLimit: 20 }).limit;
+  filters.limit = parseListLimit(c, { defaultLimit: 20 });
   return filters;
 }

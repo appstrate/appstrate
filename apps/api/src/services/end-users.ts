@@ -15,7 +15,7 @@ import { logger } from "../lib/logger.ts";
 import { notFound, ApiError } from "../lib/errors.ts";
 import { listResponse } from "@appstrate/core/list-query";
 import { prefixedId } from "@appstrate/db/ids";
-import { buildUpdateSet, olderThanTimestampCursor } from "../lib/db-helpers.ts";
+import { buildUpdateSet, isUniqueViolation, olderThanTimestampCursor } from "../lib/db-helpers.ts";
 import { toISORequired } from "../lib/date-helpers.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import { assertSpaceInScope } from "./space-lookup.ts";
@@ -63,21 +63,6 @@ export async function createEndUser(
 
   await assertSpaceInScope(scope);
 
-  // Validate externalId uniqueness within space
-  if (params.externalId) {
-    const existing = await findByExternalId(scope.spaceId, params.externalId);
-    if (existing) {
-      throw new ApiError({
-        status: 409,
-        code: "external_id_taken",
-        title: "Conflict",
-        detail: `externalId '${params.externalId}' is already in use in this space`,
-        param: "externalId",
-      });
-    }
-  }
-
-  // Insert end-user
   const [created] = await db
     .insert(endUsers)
     .values({
@@ -91,7 +76,8 @@ export async function createEndUser(
       createdAt: now,
       updatedAt: now,
     })
-    .returning();
+    .returning()
+    .catch((err: unknown) => throwIdentityTaken(err, params));
 
   logger.info("End-user created via API", {
     endUserId,
@@ -112,7 +98,7 @@ export async function listEndUsers(
     startingAfter?: string;
   } = {},
 ): Promise<ListEnvelope<EndUserInfo>> {
-  // The route validates `limit` up front (`parseListPagination`, 1..100), so
+  // The route validates `limit` up front (`parseListLimit`, 1..100), so
   // this clamp is defence-in-depth for direct service callers. Drizzle's pg
   // dialect emits the `limit` clause only for a `number >= 0`, so a `NaN` or a
   // negative arriving here would not error: the clause would be dropped and the
@@ -204,32 +190,19 @@ export async function getEndUser(scope: SpaceScope, endUserId: string): Promise<
   return toEndUserResponse(row);
 }
 
+/** An absent field is left unchanged; a `null` `name`, `email` or `externalId` clears it. */
 export async function updateEndUser(
   scope: SpaceScope,
   endUserId: string,
   params: {
-    name?: string;
-    email?: string;
-    externalId?: string;
+    name?: string | null;
+    email?: string | null;
+    externalId?: string | null;
     metadata?: Record<string, unknown>;
   },
 ): Promise<EndUserInfo> {
   // Verify end-user exists and belongs to space
-  const existing = await getEndUser(scope, endUserId);
-
-  // Validate externalId uniqueness if changing
-  if (params.externalId !== undefined) {
-    const found = await findByExternalId(existing.spaceId, params.externalId);
-    if (found && found.id !== endUserId) {
-      throw new ApiError({
-        status: 409,
-        code: "external_id_taken",
-        title: "Conflict",
-        detail: `externalId '${params.externalId}' is already in use in this space`,
-        param: "externalId",
-      });
-    }
-  }
+  await getEndUser(scope, endUserId);
 
   // Build update set — merge metadata (Stripe pattern)
   const { metadata, ...rest } = params;
@@ -264,7 +237,8 @@ export async function updateEndUser(
         eq(endUsers.spaceId, scope.spaceId),
       ),
     )
-    .returning();
+    .returning()
+    .catch((err: unknown) => throwIdentityTaken(err, params));
 
   return toEndUserResponse(updated!);
 }
@@ -368,16 +342,30 @@ export async function deleteEndUser(scope: SpaceScope, endUserId: string): Promi
 // Internal helpers
 // ---------------------------------------------------------------------------
 
-async function findByExternalId(
-  spaceId: string,
-  externalId: string,
-): Promise<{ id: string } | null> {
-  const [row] = await db
-    .select({ id: endUsers.id })
-    .from(endUsers)
-    .where(and(eq(endUsers.spaceId, spaceId), eq(endUsers.externalId, externalId)))
-    .limit(1);
-  return row ?? null;
+/** Answer a write that hit one of the space's two unique indexes; rethrow any other error. */
+function throwIdentityTaken(
+  err: unknown,
+  params: { email?: string | null; externalId?: string | null },
+): never {
+  if (isUniqueViolation(err, "idx_end_users_external_id")) {
+    throw new ApiError({
+      status: 409,
+      code: "external_id_taken",
+      title: "Conflict",
+      detail: `externalId '${params.externalId}' is already in use in this space`,
+      param: "externalId",
+    });
+  }
+  if (isUniqueViolation(err, "idx_end_users_space_email")) {
+    throw new ApiError({
+      status: 409,
+      code: "email_taken",
+      title: "Conflict",
+      detail: `email '${params.email}' is already in use in this space`,
+      param: "email",
+    });
+  }
+  throw err;
 }
 
 /**

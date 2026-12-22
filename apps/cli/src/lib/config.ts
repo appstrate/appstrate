@@ -398,8 +398,3 @@ export async function deleteProfile(name: string): Promise<boolean> {
   await writeConfig(config);
   return true;
 }
-
-export async function listProfiles(): Promise<string[]> {
-  const config = await readConfig();
-  return Object.keys(config.profiles).sort();
-}

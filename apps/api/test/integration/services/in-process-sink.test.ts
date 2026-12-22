@@ -13,7 +13,6 @@ import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { runs } from "@appstrate/db/schema";
 import { transcriptEntryEvent, transcriptStep } from "@appstrate/afps-runtime/events";
-import { encrypt } from "@appstrate/connect";
 import { emptyRunResult, type TerminalRunResult } from "@appstrate/afps-runtime/runner";
 import type { RunEvent } from "@appstrate/afps-runtime/types";
 import { getTestApp } from "../../helpers/app.ts";
@@ -32,7 +31,7 @@ const PACKAGE_ID = "@test/in-process-agent";
 
 async function seedOpenRun(
   ctx: TestContext,
-  overrides: { lastEventSequence?: number; withSecret?: boolean } = {},
+  overrides: { lastEventSequence?: number } = {},
 ): Promise<string> {
   const runId = `run_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
   await db.insert(runs).values({
@@ -42,8 +41,6 @@ async function seedOpenRun(
     spaceId: ctx.defaultSpaceId,
     status: "running",
     runOrigin: "platform",
-    sinkSecretEncrypted: overrides.withSecret === false ? null : encrypt("a".repeat(43)),
-    sinkExpiresAt: overrides.withSecret === false ? null : new Date(Date.now() + 3600_000),
     startedAt: new Date(),
     lastEventSequence: overrides.lastEventSequence ?? 0,
     tokenUsage: { input_tokens: 100, output_tokens: 50 } as unknown as Record<string, number>,
@@ -204,9 +201,8 @@ describe("in-process event sink", () => {
     expect((await readRun(runId)).lastEventSequence).toBe(3);
   });
 
-  it("will not open a run with no sink secret", async () => {
-    const runId = await seedOpenRun(ctx, { withSecret: false });
-    await expect(openInProcessEventSink(runId)).rejects.toThrow("has no event sink");
+  it("will not open a run that does not exist", async () => {
+    await expect(openInProcessEventSink("run_missing")).rejects.toThrow("has no event sink");
   });
 
   it("retries a transiently failed ingest on the same sequence, so later events stay contiguous", async () => {
@@ -288,37 +284,5 @@ describe("in-process event sink", () => {
     await expect(sink.handle(progress(runId, "closed"))).rejects.toMatchObject({ status: 410 });
     expect(calls).toBe(1);
     expect(sleeps).toBe(0);
-  });
-
-  it("judges the run's current expiry, not the one read at open", async () => {
-    const runId = await seedOpenRun(ctx);
-    const sink = await openInProcessEventSink(runId);
-    await db
-      .update(runs)
-      .set({ sinkExpiresAt: new Date(Date.now() - 1000) })
-      .where(eq(runs.id, runId));
-
-    await expect(sink.handle(progress(runId, "expired"))).rejects.toMatchObject({
-      status: 410,
-      code: "run_sink_expired",
-    });
-    expect(await progressMessages(runId)).toEqual([]);
-  });
-
-  it("accepts events once an expired sink was extended after open", async () => {
-    const runId = await seedOpenRun(ctx);
-    await db
-      .update(runs)
-      .set({ sinkExpiresAt: new Date(Date.now() - 1000) })
-      .where(eq(runs.id, runId));
-    const sink = await openInProcessEventSink(runId);
-    await db
-      .update(runs)
-      .set({ sinkExpiresAt: new Date(Date.now() + 3600_000) })
-      .where(eq(runs.id, runId));
-
-    await sink.handle(progress(runId, "extended"));
-
-    expect(await progressMessages(runId)).toEqual(["extended"]);
   });
 });

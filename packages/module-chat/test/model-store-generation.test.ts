@@ -7,7 +7,7 @@
  * Two scopes: the stored value is the DEFAULT for a conversation with no
  * transcript; the open conversation's own transcript pre-selects what it is on
  * — a pre-selection, never a lock (the server runs each turn on the
- * `X-Model-Id` it is sent). The stored generation preference is observed
+ * `modelId` it is sent). The stored generation preference is observed
  * through `getCompatibleGenerationSettings` on a model that accepts all of it.
  */
 
@@ -342,7 +342,7 @@ describe("generation settings follow the model that is actually sent", () => {
   });
 
   it("reconciles against a pre-selected model, not the stored default", () => {
-    // Sending `high` with `X-Model-Id: model-a` is a 400.
+    // Sending `high` with `modelId: "model-a"` is a 400.
     attachConversation("chs_a", "model-a");
 
     expect(getSelectedModel()).toBe("model-a");

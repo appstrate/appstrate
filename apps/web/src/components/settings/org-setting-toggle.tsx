@@ -24,13 +24,11 @@ export function OrgSettingToggle({
   label,
   description,
   field,
-  onSuccess,
 }: {
   id: string;
   label: ReactNode;
   description: ReactNode;
   field: OrgToggleField;
-  onSuccess?: () => void;
 }) {
   const { t } = useTranslation("settings");
   const { currentOrg } = useOrg();
@@ -58,13 +56,10 @@ export function OrgSettingToggle({
             checked={orgSettings?.[field] === true}
             disabled={!mayWrite || !orgSettings || update.isPending}
             onCheckedChange={(checked) =>
-              update.mutate(
-                {
-                  params: { path: { orgId: currentOrg.id } },
-                  body: toggleBody(field, checked === true),
-                },
-                { onSuccess },
-              )
+              update.mutate({
+                params: { path: { orgId: currentOrg.id } },
+                body: toggleBody(field, checked === true),
+              })
             }
           />
         </DisabledReasonTooltip>

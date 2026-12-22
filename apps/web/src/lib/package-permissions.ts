@@ -11,18 +11,14 @@ export interface SpaceGrant {
 }
 
 /**
- * May this caller flip an activation of this TYPE in THIS space, with no package in
+ * May this caller switch a package of this TYPE on in THIS space, with no package in
  * hand (anything holding a package row reads the served `activation` verdict instead)?
  * Mirrors the server: the activation grant, or owning the space (RBAC spec §3.6,
  * `gateSpacePackageWrite`). A personal space is reached by its owner alone, so owning
  * the space (`isOwnPersonalSpace`) is simply being its caller.
  */
-export function maySetPackageActive(
-  space: SpaceGrant | undefined,
-  type: PackageType,
-  next: boolean,
-): boolean {
+export function mayActivatePackage(space: SpaceGrant | undefined, type: PackageType): boolean {
   if (!space) return false;
   if (isOwnPersonalSpace(space)) return true;
-  return space.permissions.includes(spacePackagePermission(type, next ? "activate" : "deactivate"));
+  return space.permissions.includes(spacePackagePermission(type, "activate"));
 }

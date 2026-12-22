@@ -25,6 +25,7 @@ import { z } from "zod";
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { runs } from "@appstrate/db/schema";
+import { prefixedId } from "@appstrate/db/ids";
 import { getEnv } from "@appstrate/env";
 import { FILE_URI_PREFIX, UPLOAD_URI_PREFIX } from "@appstrate/core/file-uri";
 import { logger } from "../lib/logger.ts";
@@ -469,7 +470,7 @@ export function createRunsRemoteRouter() {
       // never reach a remote host's workspace. Applies to both source shapes:
       // `agentForRun.manifest` is the resolved manifest in either branch.
       const fileInputSchema = agentForRun.manifest.input?.schema;
-      const runId = `run_${crypto.randomUUID()}`;
+      const runId = prefixedId("run");
       let result: Awaited<ReturnType<typeof createRun>>;
       try {
         if (fileInputSchema) {

@@ -134,8 +134,8 @@ describe("buildConnectLoginSpec", () => {
       prefix: "Bearer ",
       value: "{$credential.session_token}",
     });
-    // Placeholder MITM auth so the sidecar wires the listener + source.
-    expect(spec.httpDeliveryAuths?.session).toBeDefined();
+    // The sidecar wires the listener + source the login goes through.
+    expect(spec.httpDelivery).toBe(true);
     // The login runner's MITM enforces the auth's allowlist (#1458).
     expect(spec.egress).toEqual({
       authorizedUris: ["https://api.example.test/**"],

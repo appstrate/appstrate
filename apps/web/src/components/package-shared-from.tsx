@@ -5,30 +5,17 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@appstrate/ui/component
 import { useSharedFromText } from "../hooks/use-shared-from-text";
 
 /**
- * {@link useSharedFromText} under a provenance icon: in a table the icon alone, the text in a
- * tooltip; `inline` on a card's meta line, the text beside it.
+ * {@link useSharedFromText} under a provenance icon, the text in a tooltip.
  */
 export function PackageSharedFrom({
   homeSpaceId,
   system,
-  inline = false,
 }: {
   homeSpaceId: string | null | undefined;
   system: boolean;
-  inline?: boolean;
 }) {
   const text = useSharedFromText(homeSpaceId, system);
   if (!text) return null;
-  if (inline) {
-    return (
-      <span className="flex min-w-0 items-center gap-1">
-        <FolderInput className="size-3 shrink-0" aria-hidden />
-        <span className="truncate" title={text}>
-          {text}
-        </span>
-      </span>
-    );
-  }
   return (
     <Tooltip>
       <TooltipTrigger

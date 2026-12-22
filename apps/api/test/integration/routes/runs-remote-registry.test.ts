@@ -14,7 +14,7 @@
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { getTestApp } from "../../helpers/app.ts";
 import { RUNNER_PROTOCOL_HEADERS } from "../../helpers/runner-protocol.ts";
 import {
@@ -25,7 +25,6 @@ import {
   transcriptEntryEvent,
   transcriptStep,
 } from "@appstrate/afps-runtime/events";
-import { encrypt } from "@appstrate/connect";
 import { countTestSelects, truncateAll, db } from "../../helpers/db.ts";
 import {
   addOrgMember,
@@ -184,10 +183,8 @@ describe("POST /api/runs/remote — kind: registry", () => {
     });
 
     expect(res.status).toBe(201);
-    const body = (await res.json()) as { id: string; runId?: unknown };
+    const body = (await res.json()) as { id: string };
     expect(body.id).toBeString();
-    // Legacy `runId` alias removed (#657) — the envelope carries `id`.
-    expect(body.runId).toBeUndefined();
 
     // Run is attributed to the real package, not a shadow row.
     const [run] = await db.select().from(runs).where(eq(runs.id, body.id)).limit(1);
@@ -507,35 +504,6 @@ describe("POST /api/runs/remote — kind: registry", () => {
       input: {},
     });
     expect(res.status).toBe(404);
-  });
-
-  it("returns 410 for a yanked version even when its archive has changed", async () => {
-    await seedPublishedAgent(ctx, "1.0.0");
-    await db
-      .update(packageVersions)
-      .set({ yanked: true, yankedReason: "compromised" })
-      .where(
-        and(eq(packageVersions.packageId, "@acme/briefing"), eq(packageVersions.version, "1.0.0")),
-      );
-    await uploadPackageZip(
-      "@acme/briefing",
-      "1.0.0",
-      buildMinimalZip(publishedManifest("1.0.0"), "Changed after withdrawal"),
-    );
-
-    const res = await post({
-      source: {
-        kind: "registry",
-        packageId: "@acme/briefing",
-        stage: "published",
-        spec: "1.0.0",
-      },
-      spaceId: ctx.defaultSpaceId,
-      input: {},
-    });
-    expect(res.status).toBe(410);
-    const body = (await res.json()) as { code?: string };
-    expect(body.code).toBe("version_yanked");
   });
 
   // #1533: a published version whose archive cannot be read has no prompt. The
@@ -1278,24 +1246,21 @@ describe("POST /api/runs/remote — kind: registry", () => {
   it.each([
     ["registry", () => ({ kind: "registry", packageId: "@acme/briefing", stage: "published" })],
     ["inline", () => ({ kind: "inline", manifest: publishedManifest("0.0.1"), prompt: PROMPT })],
-  ])(
-    "rejects `source.proxyId` on the %s shape, `none` included: a run does not choose its egress route",
-    async (_shape, source) => {
-      await seedPublishedAgent(ctx, "1.2.3");
+  ])("rejects an unknown `source` field on the %s shape", async (_shape, source) => {
+    await seedPublishedAgent(ctx, "1.2.3");
 
-      const res = await post({
-        source: { ...source(), proxyId: "none" },
-        spaceId: ctx.defaultSpaceId,
-        input: {},
-      });
+    const res = await post({
+      source: { ...source(), nope: "x" },
+      spaceId: ctx.defaultSpaceId,
+      input: {},
+    });
 
-      expect(res.status).toBe(400);
-      const body = (await res.json()) as { code?: string; detail?: string };
-      expect(body.code).toBe("validation_failed");
-      expect(body.detail).toContain("proxyId");
-      expect(await db.select({ id: runs.id }).from(runs)).toHaveLength(0);
-    },
-  );
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { code?: string; detail?: string };
+    expect(body.code).toBe("validation_failed");
+    expect(body.detail).toContain("nope");
+    expect(await db.select({ id: runs.id }).from(runs)).toHaveLength(0);
+  });
 
   it("carries an author default into the run the inline shape creates", async () => {
     // Regression: the inline preflight used to validate the RESOLVED input
@@ -1470,7 +1435,7 @@ describe("POST /api/runs/remote — runner protocol version", () => {
     expect(await db.select({ id: runs.id }).from(runs)).toHaveLength(1);
   });
 
-  it("refuses a remote run's sink call without the header, a platform run's never", async () => {
+  it("refuses a sink call without the header", async () => {
     const created = (await (await launch({ ...RUNNER_PROTOCOL_HEADERS })).json()) as {
       id: string;
       secret: string;
@@ -1502,23 +1467,5 @@ describe("POST /api/runs/remote — runner protocol version", () => {
     expect((await post(created.id, created.secret, { ...RUNNER_PROTOCOL_HEADERS })).status).toBe(
       200,
     );
-
-    // A platform-executed run is bound by the image version contract instead.
-    const platformSecret = "p".repeat(43);
-    const [platformRun] = await db
-      .insert(runs)
-      .values({
-        id: `run_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`,
-        packageId: "@acme/briefing",
-        orgId: ctx.orgId,
-        spaceId: ctx.defaultSpaceId,
-        status: "running",
-        runOrigin: "platform",
-        sinkSecretEncrypted: encrypt(platformSecret),
-        sinkExpiresAt: new Date(Date.now() + 3_600_000),
-        startedAt: new Date(),
-      })
-      .returning({ id: runs.id });
-    expect((await post(platformRun!.id, platformSecret, {})).status).toBe(200);
   });
 });

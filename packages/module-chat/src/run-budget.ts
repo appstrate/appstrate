@@ -39,7 +39,7 @@ interface TurnBudgetContext {
   /** Absolute wall-clock instant the turn ends (`turnStart + CHAT_TURN_DEADLINE_MS`). */
   turnDeadlineAt: number;
   /** Chat session the turn belongs to, for the refusal's log line. */
-  chatSessionId?: string;
+  chatSessionId: string;
   /** Clock seam (tests inject a fixed now). */
   now?: () => number;
 }
@@ -67,7 +67,7 @@ export function decideRunAndWaitBudget(
 
   if (!budget.launchable) {
     log.warn("chat run_and_wait refused — insufficient turn budget", {
-      chatSessionId: ctx.chatSessionId ?? null,
+      chatSessionId: ctx.chatSessionId,
       remainingMs: budget.remainingMs,
       runBudgetMs: budget.maxMs,
       minRunBudgetMs: CHAT_MIN_RUN_BUDGET_MS,

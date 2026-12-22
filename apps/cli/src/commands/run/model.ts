@@ -94,7 +94,7 @@ export function resolveModel(flags: ModelFlags): ResolvedModel {
   const modelId = flags.model ?? process.env.APPSTRATE_MODEL_ID ?? "claude-sonnet-4-5";
 
   // Single source of truth: the api→provider table lives in
-  // `@appstrate/runner-pi` (shared with the in-container path).
+  // `@appstrate/runner-pi` (shared with the platform's run loop).
   // `deriveProviderFromApi` throws on an unknown api; rethrow as a
   // CLI-shaped error with the accepted-values hint.
   let provider: string;

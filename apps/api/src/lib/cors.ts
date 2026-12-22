@@ -28,7 +28,6 @@ export const CORS_EXPOSED_HEADERS: readonly string[] = [
   "X-Bundle-Integrity",
   "X-Bundle-Version",
   "X-Integrity",
-  "X-Yanked",
 ];
 
 /** The API's CORS policy — shared by the server and the test harness. */

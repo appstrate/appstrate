@@ -490,10 +490,9 @@ function byteLimit(max: number): TransformStream<Uint8Array, Uint8Array> {
 }
 
 /**
- * Bounds on the terminal artifacts summary, matching the server's tolerant
- * ingest contract (`RunResultSchema.artifacts`): `failed` clamped to
- * {@link MAX_ARTIFACTS_FAILED} entries and each `name`/`code` to these lengths,
- * so the two sides agree byte-for-byte.
+ * Bounds on the terminal artifacts summary, stored on the run row as it is:
+ * `failed` clamped to {@link MAX_ARTIFACTS_FAILED} entries and each
+ * `name`/`code` to these lengths.
  */
 const MAX_ARTIFACTS_FAILED = 1000;
 const MAX_ARTIFACT_NAME_LEN = 512;

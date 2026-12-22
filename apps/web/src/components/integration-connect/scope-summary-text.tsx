@@ -9,17 +9,15 @@ export function ScopeSummaryText({
   manifest,
   authKey,
   scopes,
-  className,
 }: {
   manifest: IntegrationManifestView;
   authKey: string;
   scopes: string[];
-  className: string;
 }) {
   const { t } = useTranslation("settings");
   if (scopes.length === 0) return null;
   return (
-    <span className={className} title={scopes.join(" ")}>
+    <span title={scopes.join(" ")}>
       {summarizeScopes(manifest, authKey, scopes) ?? t("integration.connection.defaultPermissions")}
     </span>
   );

@@ -22,7 +22,7 @@ import { spaceLabel } from "../lib/space-label";
 import { orgTile, spaceTile } from "../lib/identity-tile-props";
 import { matchesSearch } from "../lib/strings";
 import { useSpaceSwitcher } from "../hooks/use-current-space";
-import { requestScopeChange } from "../hooks/use-unsaved-changes";
+import { requestPersonaChange } from "../hooks/use-unsaved-changes";
 import { useCanCreateOrg } from "../hooks/use-auth";
 import {
   useInvitationAnswers,
@@ -311,25 +311,23 @@ export function OrgSwitcher() {
    */
   const chooseOrg = (orgId: string) => {
     if (orgId === currentOrg.id) return;
-    requestScopeChange(() => {
+    requestPersonaChange(() => {
       switchOrg(orgId);
       setQuery("");
     });
   };
 
   /** A space of the current organization: its Studio, on the page the address holds. */
-  const chooseSpace = (spaceId: string) =>
-    requestScopeChange(() => {
-      if (isSpaceId(spaceId)) goToScope(spaceId);
-      closeSwitcherAndSidebar();
-    });
+  const chooseSpace = (spaceId: string) => {
+    if (isSpaceId(spaceId)) goToScope(spaceId);
+    closeSwitcherAndSidebar();
+  };
 
   /** « Tous les espaces » of the current organization, on the page the address holds. */
-  const chooseOverview = () =>
-    requestScopeChange(() => {
-      goToScope(ALL_SPACES);
-      closeSwitcherAndSidebar();
-    });
+  const chooseOverview = () => {
+    goToScope(ALL_SPACES);
+    closeSwitcherAndSidebar();
+  };
   const maySpaceWrite = mayCreateSpaceIn(orgs, currentOrg.id);
   // The label replaces the visible text, so it carries the role shown after the space's name.
   const switcherLabel = t("switcher.ariaLabel", {

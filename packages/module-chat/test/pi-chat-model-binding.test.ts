@@ -16,6 +16,7 @@ import {
   piChatModelRuntimeOptions,
   resolvePiChatModelBinding,
 } from "@appstrate/runner-pi/model-binding";
+import { subscriptionRequests } from "./subscription-requests.ts";
 
 const ORIGIN = "http://127.0.0.1:3400";
 
@@ -275,7 +276,11 @@ describe("Pi chat model binding", () => {
     });
     const oauth = resolvePiChatModelBinding({
       model: orgModel({ apiShape: "anthropic-messages", pi_provider: "anthropic" }),
-      subscription: { subscription: true, model: oauthModel() },
+      subscription: {
+        subscription: true,
+        model: oauthModel(),
+        requests: subscriptionRequests("oauth-secret-in-memory"),
+      },
       origin: ORIGIN,
       mintBearer: () => "unused",
     });
@@ -302,8 +307,10 @@ describe("Pi chat model binding", () => {
       },
     } as ExtensionAPI);
 
-    const first = { headers: { "x-trace-id": "trace-1", authorization: "stale" } };
-    const second = { headers: { "x-trace-id": "trace-2" } };
+    const first: { headers: Record<string, string> } = {
+      headers: { "x-trace-id": "trace-1", authorization: "stale" },
+    };
+    const second: { headers: Record<string, string> } = { headers: { "x-trace-id": "trace-2" } };
     handler?.(first);
     handler?.(second);
 
@@ -336,7 +343,11 @@ describe("Pi chat model binding", () => {
     });
     const oauth = resolvePiChatModelBinding({
       model: orgModel({ apiShape: "anthropic-messages", pi_provider: "anthropic" }),
-      subscription: { subscription: true, model: oauthModel() },
+      subscription: {
+        subscription: true,
+        model: oauthModel(),
+        requests: subscriptionRequests("oauth-secret-in-memory"),
+      },
       origin: ORIGIN,
       mintBearer: () => "unused",
     });

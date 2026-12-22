@@ -24,7 +24,6 @@ import { createAgentMessageNotifications } from "../../../src/services/state/not
 import { deleteEndUser } from "../../../src/services/end-users.ts";
 import { removeMember } from "../../../src/services/organizations.ts";
 import { synthesiseFinalize } from "../../../src/services/run-event-ingestion.ts";
-import { encrypt } from "@appstrate/connect";
 import { db, toRows } from "@appstrate/db/client";
 import { describeRequiresPostgres } from "../../helpers/tier.ts";
 import {
@@ -269,14 +268,11 @@ describe("Run read state (per-recipient)", () => {
         status: "running",
         userId: ctx.user.id,
       });
-      // finalizeRun reads a sink context (needs an encrypted sink secret) and
-      // applies the zero-token heuristic — seed a non-zero usage so the run
+      // finalizeRun applies the zero-token heuristic — seed a non-zero usage so the run
       // stays `success` instead of being flipped to `failed`.
       await db
         .update(runs)
         .set({
-          sinkSecretEncrypted: encrypt("test-sink-secret"),
-          sinkExpiresAt: new Date(Date.now() + 60_000),
           tokenUsage: { input_tokens: 10, output_tokens: 5 },
         })
         .where(eq(runs.id, run.id));

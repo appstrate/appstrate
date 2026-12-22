@@ -172,10 +172,7 @@ import {
   PACKAGE_MANIFEST_FILE,
   PACKAGE_TYPE_ROUTE_SEGMENT,
 } from "@appstrate/core/package-files";
-import {
-  collectLoginCriteriaWarnings,
-  collectMetaWarnings,
-} from "../services/integration-import-warnings.ts";
+import { collectLoginCriteriaWarnings } from "../services/integration-import-warnings.ts";
 import { collectAgentImportWarnings } from "../services/agent-import-warnings.ts";
 import {
   ApiError,
@@ -229,14 +226,11 @@ function manifestErrorsToFieldErrors(result: {
 async function assertAgentIntegrationScopesValid(
   manifest: Record<string, unknown>,
   c: Context<AppEnv>,
-  homeSpaceId: string | null | undefined,
   requireCallableTools = false,
 ): Promise<void> {
   const scopeErrors = await validateAgentIntegrationSelections({
     manifest,
     orgId: c.get("orgId"),
-    // The package's home space, else the request's.
-    toolPolicySpaceId: homeSpaceId ?? c.get("spaceId"),
     requireCallableTools,
   });
   if (scopeErrors.length > 0) {
@@ -277,11 +271,6 @@ async function validateManifestForRoute(
   opts: {
     requireCallableTools?: boolean;
     previous?: Record<string, unknown>;
-    /**
-     * The space whose approved tools the selection is judged against: an existing package's home,
-     * the space that governs its edits. Absent (a new package), the request's own.
-     */
-    homeSpaceId?: string | null;
   } = {},
 ): Promise<Record<string, unknown> & { name: string }> {
   const result = validateManifest(
@@ -313,12 +302,7 @@ async function validateManifestForRoute(
     assertManifestConforms(expectedType, validated);
     await assertPackageDependenciesAccessible(c, validated, opts.previous);
   }
-  await assertAgentIntegrationScopesValid(
-    validated,
-    c,
-    opts.homeSpaceId,
-    opts.requireCallableTools,
-  );
+  await assertAgentIntegrationScopesValid(validated, c, opts.requireCallableTools);
   return validated;
 }
 
@@ -474,7 +458,6 @@ export const sharePackageSchema = z
 async function createVersionSafe(params: {
   packageId: string;
   orgId: string;
-  spaceId: string;
   userId: string;
   manifest: Record<string, unknown>;
   normalizedFiles: Record<string, Uint8Array>;
@@ -490,7 +473,6 @@ async function createVersionSafe(params: {
   const gateErrors = await validateAgentIntegrationSelections({
     manifest: params.manifest,
     orgId: params.orgId,
-    toolPolicySpaceId: params.spaceId,
     requireCallableTools: true,
   });
   if (gateErrors.length > 0) {
@@ -722,7 +704,6 @@ function makeCreateHandler(rcfg: PackageRouteConfig) {
       ? await createVersionSafe({
           packageId,
           orgId,
-          spaceId: c.get("spaceId"),
           userId: user.id,
           manifest,
           normalizedFiles: draft.files,
@@ -964,7 +945,7 @@ function makeUpdateHandler(rcfg: PackageRouteConfig) {
       rcfg.cfg.type,
       c,
       authoredManifest ? "author" : "stored",
-      { previous: asRecord(existing.manifest), homeSpaceId: existing.homeSpaceId },
+      { previous: asRecord(existing.manifest) },
     );
     const manifestText = JSON.stringify(validatedManifest, null, 2);
 
@@ -1139,8 +1120,6 @@ async function buildVersionDetailDto(
     version: detail.version,
     manifest: detail.manifest,
     content,
-    yanked: detail.yanked,
-    yanked_reason: detail.yankedReason,
     integrity: detail.integrity,
     artifact_size: detail.artifactSize,
     createdAt: detail.createdAt,
@@ -1185,7 +1164,7 @@ function makeCreateVersionHandler(rcfg: PackageRouteConfig) {
       throw forbidden(`${rcfg.cfg.labelSingular} '${itemId}' is a system package`);
     }
 
-    const existing = await loadOrgItemOr404(rcfg, orgId, itemId);
+    await loadOrgItemOr404(rcfg, orgId, itemId);
 
     // Parse optional version override from request body. The body itself is
     // optional (OpenAPI `requestBody.required: false` — the SPA omits it
@@ -1210,7 +1189,6 @@ function makeCreateVersionHandler(rcfg: PackageRouteConfig) {
       validateManifest: (manifest, type) =>
         validateManifestForRoute(manifest, type, c, "stored", {
           requireCallableTools: true,
-          homeSpaceId: existing.homeSpaceId,
         }),
     });
 
@@ -1305,7 +1283,7 @@ function makeRestoreVersionHandler(rcfg: PackageRouteConfig) {
       asRecord(existing.manifest),
     );
     // Restores share the writer lock and replace the complete tree.
-    await mutatePackageDraftFiles(
+    const { lockVersion } = await mutatePackageDraftFiles(
       { id: itemId, type: rcfg.cfg.type, orgId },
       {
         precondition: { assertVersion: (current) => assertIfMatch(c, current) },
@@ -1315,19 +1293,14 @@ function makeRestoreVersionHandler(rcfg: PackageRouteConfig) {
       },
     );
 
-    // If restoring the latest version, align updatedAt so the draft
-    // doesn't appear as having unpublished changes.
-    const latestDate = await getLatestVersionCreatedAt(itemId);
-    if (
-      latestDate &&
-      detail.createdAt &&
-      new Date(detail.createdAt).getTime() === latestDate.getTime()
-    ) {
-      await db
-        .update(packages)
-        .set({ updatedAt: latestDate })
-        .where(and(eq(packages.id, itemId), eq(packages.orgId, orgId)));
-    }
+    // A draft restored to the latest version has no unpublished changes, unless a save
+    // landed since this write.
+    await finalizeDraftPublication({
+      packageId: itemId,
+      orgId,
+      lockVersion,
+      versionId: detail.id,
+    });
 
     await recordAuditFromContext(c, {
       action: "package.version_restored",
@@ -1434,14 +1407,8 @@ async function loadFileExplorerPackage(c: Context<AppEnv>): Promise<FileExplorer
  * `Vary: X-Org-Id` is NOT optional: the organization decides which package the URL's id names.
  * The request's space decides nothing here (the content read is the same from every space).
  */
-function fileCacheHeaders(etag: string, yanked: boolean): Record<string, string> {
-  const headers: Record<string, string> = {
-    ETag: etag,
-    "Cache-Control": "private, no-cache",
-    Vary: "X-Org-Id",
-  };
-  if (yanked) headers["X-Yanked"] = "true";
-  return headers;
+function fileCacheHeaders(etag: string): Record<string, string> {
+  return { ETag: etag, "Cache-Control": "private, no-cache", Vary: "X-Org-Id" };
 }
 
 /**
@@ -1469,7 +1436,7 @@ async function downloadDraftArchive(c: Context<AppEnv>, pkg: PackageFileSource):
     await resolvePackageFileValidator(pkg, VERSION_SELECTOR_DRAFT),
   );
   const etag = archiveEtag(snapshot.snapshotId);
-  const headers = fileCacheHeaders(etag, false);
+  const headers = fileCacheHeaders(etag);
   if (ifNoneMatchSatisfied(c.req.header("if-none-match"), etag)) {
     return new Response(null, { status: 304, headers });
   }
@@ -1699,7 +1666,6 @@ export function createPackagesRouter() {
       ...contentRead,
       makeVersionDetailHandler(rcfg),
     );
-    // Scoped IDs (@scope/name) — must be registered before unscoped to match first
     // The detail opens at SIGHT level: `agents:run` opens an agent's, in the summary projection
     // the launch form reads its `input` from (§3.4). This route only: the listing above, the
     // versions and the file explorer stay on `<type>:read`.
@@ -2363,12 +2329,7 @@ export function createPackagesRouter() {
       asRecord(manifest),
       asRecord(existing?.draftManifest),
     );
-    await assertAgentIntegrationScopesValid(
-      manifest as Record<string, unknown>,
-      c,
-      existing?.homeSpaceId,
-      true,
-    );
+    await assertAgentIntegrationScopesValid(manifest as Record<string, unknown>, c, true);
     if (existing) {
       if (existing.type !== packageType) {
         throw new ApiError({
@@ -2485,16 +2446,14 @@ export function createPackagesRouter() {
         force,
       },
     });
-    // Lift the validator's `_meta` Appendix B regex soft-fail warnings to the
-    // non-blocking warnings channel so publishers see them on import. Same
-    // channel for agent values narrowed by deployment policy — the run applies the
-    // effective values regardless, and import is the first author-visible seam.
+    // Non-blocking warnings: agent values narrowed by deployment policy (the run applies the
+    // effective values regardless, and import is the first author-visible seam), then a form
+    // login that declares no success criteria.
     // No retired-dependency-key warning here, unlike the bundle path: this
     // route parses through `parseZipWithSkillFallback`, which rejects them
     // outright, so such a manifest is a 400 long before this line.
     // And, for an agent now on here, each declared integration not active in the space.
     const importWarnings = [
-      ...collectMetaWarnings(manifest),
       ...collectAgentImportWarnings(manifest),
       ...collectLoginCriteriaWarnings(manifest),
       ...(activated
@@ -2654,16 +2613,13 @@ export function createPackagesRouter() {
     if (validator.snapshotId !== null) {
       const etag = indexEtag(validator.snapshotId);
       if (ifNoneMatchSatisfied(inm, etag)) {
-        return new Response(null, {
-          status: 304,
-          headers: fileCacheHeaders(etag, validator.yanked),
-        });
+        return new Response(null, { status: 304, headers: fileCacheHeaders(etag) });
       }
     }
 
     const snapshot = await readPackageSnapshot(pkg, validator);
     const etag = indexEtag(snapshot.snapshotId);
-    const headers = fileCacheHeaders(etag, validator.yanked);
+    const headers = fileCacheHeaders(etag);
     if (ifNoneMatchSatisfied(inm, etag)) {
       return new Response(null, { status: 304, headers });
     }
@@ -2695,10 +2651,7 @@ export function createPackagesRouter() {
       if (validator.snapshotId !== null) {
         const etag = fileEtag(validator.snapshotId, path);
         if (ifNoneMatchSatisfied(inm, etag, { allowWildcard: false })) {
-          return new Response(null, {
-            status: 304,
-            headers: fileCacheHeaders(etag, validator.yanked),
-          });
+          return new Response(null, { status: 304, headers: fileCacheHeaders(etag) });
         }
       }
 
@@ -2710,7 +2663,7 @@ export function createPackagesRouter() {
       }
 
       const etag = fileEtag(snapshot.snapshotId, path);
-      const headers = fileCacheHeaders(etag, validator.yanked);
+      const headers = fileCacheHeaders(etag);
       // Existence is established, so `*` is now a legitimate match.
       if (ifNoneMatchSatisfied(inm, etag)) {
         return new Response(null, { status: 304, headers });
@@ -2779,7 +2732,6 @@ export function createPackagesRouter() {
 
       const downloadHeaders = buildDownloadHeaders({
         integrity: ver.integrity,
-        yanked: ver.yanked,
         scope: c.req.param("scope")!,
         name: c.req.param("name")!,
         version: ver.version,

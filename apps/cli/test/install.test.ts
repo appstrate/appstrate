@@ -1116,21 +1116,6 @@ describe("assertSandboxAdapterCompatibleWithTier (tier 0 × backend conflict)", 
     }
   });
 
-  it("readRawSandboxAdapter does not read the retired APPSTRATE_RUN_ADAPTER", () => {
-    const prevNew = process.env.APPSTRATE_SANDBOX_ADAPTER;
-    const prevOld = process.env.APPSTRATE_RUN_ADAPTER;
-    delete process.env.APPSTRATE_SANDBOX_ADAPTER;
-    process.env.APPSTRATE_RUN_ADAPTER = "firecracker";
-    try {
-      expect(readRawSandboxAdapter(undefined)).toBeUndefined();
-    } finally {
-      if (prevNew === undefined) delete process.env.APPSTRATE_SANDBOX_ADAPTER;
-      else process.env.APPSTRATE_SANDBOX_ADAPTER = prevNew;
-      if (prevOld === undefined) delete process.env.APPSTRATE_RUN_ADAPTER;
-      else process.env.APPSTRATE_RUN_ADAPTER = prevOld;
-    }
-  });
-
   it("readRawSandboxAdapter: flag wins over env, blank/whitespace normalizes to undefined", () => {
     const prev = process.env.APPSTRATE_SANDBOX_ADAPTER;
     process.env.APPSTRATE_SANDBOX_ADAPTER = "firecracker";

@@ -148,7 +148,7 @@ describe("resolveSocialProviderForClient", () => {
         clientSecretEncrypted: `v1:retired-unknown-kid:${Buffer.alloc(64).toString("base64")}`,
       })
       .where(eq(spaceSocialProviders.spaceId, spaceId));
-    await invalidateSocialCache(spaceId, "google");
+    invalidateSocialCache(spaceId, "google");
     await expect(resolveSocialProviderForClient(client, "google")).rejects.toMatchObject({
       status: 503,
       code: "encryption_key_unavailable",

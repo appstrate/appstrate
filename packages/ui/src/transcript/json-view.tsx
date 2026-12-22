@@ -8,11 +8,11 @@
 
 import { CopyButton } from "../components/copy-button.tsx";
 
-export function JsonView({ value, copyLabel }: { value: unknown; copyLabel?: string }) {
+export function JsonView({ value }: { value: unknown }) {
   const text = typeof value === "string" ? value : JSON.stringify(value, null, 2);
   return (
     <div className="relative">
-      <CopyButton value={text} label={copyLabel} className="absolute top-1 right-1" />
+      <CopyButton value={text} className="absolute top-1 right-1" />
       <pre className="bg-muted overflow-x-auto rounded-md p-3 pr-9 text-xs whitespace-pre-wrap">
         {text}
       </pre>

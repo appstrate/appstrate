@@ -161,7 +161,7 @@ function mayCarrySignature(buffer: Uint8Array): boolean {
   return found;
 }
 
-export async function verifyStoredBundleSignature(
+async function verifyStoredBundleSignature(
   buffer: Uint8Array,
   packageId: string,
   policy: "warn" | "required",

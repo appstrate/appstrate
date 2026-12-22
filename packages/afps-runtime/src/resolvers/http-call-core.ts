@@ -321,24 +321,13 @@ export const apiCallRequestSchema = z.object({
     .boolean()
     .optional()
     .describe(
-      "When true, the sidecar substitutes `{{credential}}` placeholders inside the request body before forwarding upstream, each value escaped for the body's Content-Type: JSON, form, XML, multipart or text/plain (as is). Under any other Content-Type, or none, a body holding a placeholder is refused. Off by default to avoid accidental token leaks into payloads. Requires a text body (string) — incompatible with { fromBytes } / { fromFile } / { multipart }.",
+      "When true, `{{credential}}` placeholders inside the request body are substituted before it is forwarded upstream, each value escaped for the body's Content-Type: JSON, form, XML, multipart or text/plain (as is). Under any other Content-Type, or none, a body holding a placeholder is refused. Off by default to avoid accidental token leaks into payloads. Requires a text body (string) — incompatible with { fromBytes } / { fromFile } / { multipart }.",
     ),
   responseMode: responseModeSchema,
 });
 
-/**
- * JSON schema for `api_call` arguments — derived once from
- * `apiCallRequestSchema`. Exported so non-Zod consumers (notably
- * `@appstrate/runner-pi`'s container-mode dispatcher, which composes its
- * own parameters object per `{ns}__api_call` tool) can paste in the
- * canonical discriminated body / responseMode shapes without re-deriving
- * them. Without this, the LLM-facing schema for `body` is `{}` (any) and
- * models routinely JSON-stringify object bodies — `{ fromFile: "x" }`
- * arrives as a string, resolveBodyForFetch's file-reading branch never
- * runs, and the literal `{"fromFile":"x"}` is forwarded upstream as the
- * request body.
- */
-export const apiCallRequestJsonSchema: JSONSchema = z.toJSONSchema(apiCallRequestSchema, {
+/** {@link apiCallRequestSchema} as the JSON Schema {@link makeApiCallTool} announces. */
+const apiCallRequestJsonSchema: JSONSchema = z.toJSONSchema(apiCallRequestSchema, {
   target: "draft-7",
 }) as JSONSchema;
 
@@ -428,20 +417,10 @@ export const inlineApiCallRequestJsonSchema: JSONSchema = z.toJSONSchema(
   { target: "draft-7" },
 ) as JSONSchema;
 
-/** The `target` property of {@link apiCallRequestJsonSchema}, for tool schemas composed by hand. */
+/** The `target` property of the `api_call` JSON Schema, for the `api_upload` descriptor. */
 export const apiCallTargetJsonSchema = (
   apiCallRequestJsonSchema as { properties: { target: Record<string, unknown> } }
 ).properties.target;
-
-/**
- * What {@link makeApiCallTool} reads of an integration. The transport behind the {@link ApiCallFn}
- * owns the URL allowlist and the credential header, so the tool schema surfaced to the LLM is
- * identical across auth modes and carries no hint of how the credential is transported.
- */
-export interface ApiCallMeta {
-  /** Scoped package name (e.g. `@appstrate/gmail`). */
-  name: string;
-}
 
 /**
  * Public type for api_call arguments. Structurally compatible with
@@ -469,19 +448,16 @@ export type ApiCallRequest = Omit<z.infer<typeof apiCallRequestSchema>, "body"> 
  * The encoding is explicit on `inline` (always `base64`) so consumers
  * never have to guess.
  *
- * `truncated` signals that the sidecar capped the upstream response at
- * `MAX_RESPONSE_SIZE` (or the agent-requested `maxInlineBytes`). When
- * `truncated` is `true`, `truncatedSize` carries the byte length of the
- * truncated payload so the LLM can report partial data faithfully. The
+ * `truncated` signals that the credential proxy capped the upstream response
+ * at `MAX_RESPONSE_SIZE` (or the agent-requested `maxInlineBytes`). The
  * `file` variant is never truncated — bytes are always streamed in full.
  */
 export type ApiCallResponseBody =
   | {
       kind: "text";
       text: string;
-      /** When `true`, the sidecar capped the upstream response. Absent means `false`. */
+      /** When `true`, the credential proxy capped the upstream response. Absent means `false`. */
       truncated?: true;
-      truncatedSize?: number;
     }
   | {
       kind: "inline";
@@ -495,9 +471,8 @@ export type ApiCallResponseBody =
        */
       mimeTypeSniffed?: true;
       size: number;
-      /** When `true`, the sidecar capped the upstream response. Absent means `false`. */
+      /** When `true`, the credential proxy capped the upstream response. Absent means `false`. */
       truncated?: true;
-      truncatedSize?: number;
     }
   | {
       kind: "file";
@@ -599,45 +574,20 @@ export function applyTransportHeaders(
   return headers;
 }
 
-export interface MakeApiCallToolOptions {
-  /** Tool name override. Defaults to `<sluggedIntegrationName>_call`. */
-  toolName?: string;
-  /** Description override. */
-  description?: string;
-  /** Stable per-call event shape emitted through ctx.emit. */
-  emitApiCallEvent?: boolean;
-}
-
 /**
  * Build a `Tool` exposing a typed credentialled-call surface to the LLM.
  * Agents see `{ns}__api_call(method, target, headers?, body?, responseMode?)`
  * rather than a free-form `curl` invocation — same observability for
- * every resolver, no prompt-level knowledge of the transport. The caller
- * passes `toolName` to set the surfaced name (integrations use
- * `{ns}__api_call`); the default falls back to `<slug>_call`.
+ * every resolver, no prompt-level knowledge of the transport.
  */
 export function makeApiCallTool(
-  meta: ApiCallMeta,
   call: ApiCallFn,
-  opts: MakeApiCallToolOptions = {},
+  { name, description }: { name: string; description: string },
 ): Tool {
-  const toolName = opts.toolName ?? defaultApiCallToolName(meta.name);
-  const description =
-    opts.description ??
-    `Call the ${meta.name} integration. Supply method, target URL, optional headers/body, and responseMode. ` +
-      `Pass binary uploads via { fromFile } and route binary downloads via responseMode.toFile — ` +
-      `inline bytes are decoded as text and bloat the LLM context.`;
-
-  // Generate the JSON schema from the Zod definition — single source of
-  // truth, computed once at module load via apiCallRequestJsonSchema.
-  const parameters = apiCallRequestJsonSchema;
-
-  const emit = opts.emitApiCallEvent ?? true;
-
   return {
-    name: toolName,
+    name,
     description,
-    parameters,
+    parameters: apiCallRequestJsonSchema,
     async execute(args, ctx: ToolContext): Promise<ToolResult> {
       // Validate args with Zod before casting to ApiCallRequest.
       // Note: Uint8Array bodies are valid at the TypeScript level but
@@ -655,41 +605,7 @@ export function makeApiCallTool(
         signal: ctx.signal,
       };
 
-      const started = Date.now();
-      let response: ApiCallResponse;
-      try {
-        response = await call(req, callCtx);
-      } catch (err) {
-        if (emit) {
-          ctx.emit({
-            type: "api_call.called",
-            timestamp: Date.now(),
-            runId: ctx.runId,
-            toolCallId: ctx.toolCallId,
-            integrationId: meta.name,
-            method: req.method,
-            target: req.target,
-            status: 0,
-            durationMs: Date.now() - started,
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
-        throw err;
-      }
-
-      if (emit) {
-        ctx.emit({
-          type: "api_call.called",
-          timestamp: Date.now(),
-          runId: ctx.runId,
-          toolCallId: ctx.toolCallId,
-          integrationId: meta.name,
-          method: req.method,
-          target: req.target,
-          status: response.status,
-          durationMs: Date.now() - started,
-        });
-      }
+      const response = await call(req, callCtx);
 
       return {
         content: [
@@ -706,29 +622,6 @@ export function makeApiCallTool(
       };
     },
   };
-}
-
-/**
- * Canonical slug applied to a package id before forming a default tool
- * name. Strips a leading `@` and replaces any non-word character with `_`
- * so scoped package ids like `@appstrate/gmail` become safe tool
- * identifiers.
- *
- * Module-private: its only caller is {@link defaultApiCallToolName} just
- * below, which {@link makeApiCallTool} uses to derive a tool name when the
- * caller passes no explicit `toolName`. The integration resolvers always pass
- * `{ns}__api_call`, so that fallback mostly serves tests.
- */
-function slugifyIntegrationId(integrationId: string): string {
-  return integrationId.replace(/^@/, "").replace(/[^a-zA-Z0-9_]/g, "_");
-}
-
-/**
- * The default tool name {@link makeApiCallTool} registers for a given
- * integration id. Internal: only consumed inside this file.
- */
-function defaultApiCallToolName(integrationId: string): string {
-  return `${slugifyIntegrationId(integrationId)}_call`;
 }
 
 /**
@@ -1703,18 +1596,9 @@ export async function serializeFetchResponse(
   const contentType = res.headers.get("content-type");
   const mimeType = normalizeMime(contentType) || "application/octet-stream";
 
-  // Read truncation metadata forwarded by the sidecar. X-Truncated is
-  // set when the upstream response was sliced at MAX_RESPONSE_SIZE (or
-  // the caller-requested X-Max-Response-Size). X-Truncated-Size carries
-  // the byte length of the truncated payload (the slice that was kept).
-  const truncatedHeader = res.headers.get("x-truncated");
-  const truncated = truncatedHeader?.toLowerCase() === "true";
-  const truncatedSizeRaw = res.headers.get("x-truncated-size");
-  // Guard against malformed header values (e.g. "abc") by checking
-  // that the parsed integer is finite before accepting it.
-  const parsedTruncatedSize = truncatedSizeRaw !== null ? parseInt(truncatedSizeRaw, 10) : NaN;
-  const truncatedSize =
-    truncated && Number.isFinite(parsedTruncatedSize) ? parsedTruncatedSize : undefined;
+  // X-Truncated is set by the credential proxy when it sliced the upstream
+  // response at MAX_RESPONSE_SIZE (or the caller-requested X-Max-Response-Size).
+  const truncated = res.headers.get("x-truncated")?.toLowerCase() === "true";
 
   const requestedToFile = ctx.responseMode?.toFile;
   const requestedInlineLimit = ctx.responseMode?.maxInlineBytes;
@@ -1783,7 +1667,6 @@ export async function serializeFetchResponse(
         // Omit `truncated` entirely when false — absence means false,
         // which reduces JSON noise and keeps backward-compat cleaner.
         ...(truncated ? { truncated: true as const } : {}),
-        ...(truncatedSize !== undefined && { truncatedSize }),
       },
     };
   }
@@ -1806,7 +1689,6 @@ export async function serializeFetchResponse(
       size,
       // Omit `truncated` entirely when false — absence means false.
       ...(truncated ? { truncated: true as const } : {}),
-      ...(truncatedSize !== undefined && { truncatedSize }),
     },
   };
 }

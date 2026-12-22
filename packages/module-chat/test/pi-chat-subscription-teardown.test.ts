@@ -178,6 +178,7 @@ async function runStubbedTurn(abortSettles: boolean) {
     history: [],
     prompt: {
       id: "1",
+      turn_id: "trn_1",
       kind: "message",
       role: "user",
       parts: [{ type: "text", content: "dis bonjour" }],
@@ -320,6 +321,7 @@ describe("pi chat turn teardown", () => {
         history: [],
         prompt: {
           id: "1",
+          turn_id: "trn_1",
           kind: "message",
           role: "user",
           parts: [{ type: "text", content: "dis bonjour" }],

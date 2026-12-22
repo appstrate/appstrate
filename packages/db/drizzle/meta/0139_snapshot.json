@@ -1,5 +1,5 @@
 {
-  "id": "661d7fc5-53b4-4370-884a-da063bf3d10c",
+  "id": "ce5bd3f1-4529-4fba-8c26-448bde071115",
   "prevId": "40149e10-643e-4fbe-a2d7-a4d0a7ee70de",
   "version": "7",
   "dialect": "postgresql",
@@ -5203,7 +5203,7 @@
             }
           ],
           "isUnique": false,
-          "where": "\"runs\".\"sink_closed_at\" IS NULL AND \"runs\".\"sink_expires_at\" IS NOT NULL",
+          "where": "\"runs\".\"sink_closed_at\" IS NULL AND \"runs\".\"status\" IN ('pending', 'running')",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -9545,24 +9545,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "mcp_method": {
-          "name": "mcp_method",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "tool_name": {
-          "name": "tool_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "tool_error": {
-          "name": "tool_error",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": false
-        },
         "request_id": {
           "name": "request_id",
           "type": "text",
@@ -9719,10 +9701,6 @@
         "connection_calls_owner_type_valid": {
           "name": "connection_calls_owner_type_valid",
           "value": "owner_type IS NULL OR owner_type IN ('user', 'end_user')"
-        },
-        "connection_calls_tool_on_tools_call": {
-          "name": "connection_calls_tool_on_tools_call",
-          "value": "(tool_name IS NULL AND tool_error IS NULL) OR mcp_method IS NOT DISTINCT FROM 'tools/call'"
         }
       },
       "isRLSEnabled": false

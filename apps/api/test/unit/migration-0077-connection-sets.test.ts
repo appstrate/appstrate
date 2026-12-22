@@ -3,9 +3,9 @@
 /**
  * `0077_connection_sets.sql` on a database at `0076`, holding the rows it
  * exists for: scalar pins and org defaults, and connections with no label or
- * an empty one beside labels that already use the "Connexion N" series. Same
- * split as `migration-0059-drop-org-viewer.test.ts`: the replayed-journal
- * parity tests guard the shape, this file guards what the `.sql` does to rows.
+ * an empty one beside labels that already use the "Connexion N" series. The
+ * replayed-journal parity tests guard the shape, this file guards what the
+ * `.sql` does to rows.
  *
  * Duplicate labels and scalar snapshot values are
  * `scripts/migration/0032-connection-sets.sql`'s to rewrite (deleted, at tag

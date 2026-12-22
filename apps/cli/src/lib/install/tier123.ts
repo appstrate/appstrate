@@ -233,7 +233,7 @@ export function parsePendingDataScripts(logs: string): string[] | null {
 }
 
 /**
- * How a migration's refusal names a data script this release's image carries (the `RAISE
+ * How a migration's refusal names a data script of the release that applies it (the `RAISE
  * EXCEPTION` of a `packages/db/drizzle` migration that needs the script run first).
  */
 const RUN_WITH_THIS_RELEASE =
@@ -309,16 +309,48 @@ async function lastRunOutput(
   return logs.ok ? `${logs.stdout}\n${logs.stderr}` : null;
 }
 
+/** Whether the image of the `appstrate` service carries `script`. */
+async function imageCarriesScript(
+  dir: string,
+  projectName: string,
+  script: string,
+): Promise<boolean> {
+  const res = await runCommand(
+    "docker",
+    [
+      "compose",
+      "--project-name",
+      projectName,
+      "run",
+      "--rm",
+      "--no-deps",
+      "-T",
+      "appstrate",
+      "test",
+      "-f",
+      script,
+    ],
+    { cwd: dir },
+  );
+  return res.ok;
+}
+
 /**
  * The data scripts the last run of the `migrate` service refused on
- * (`parseMigrationRefusalDataScripts`), or `null` when it did not stop on such a refusal.
+ * (`parseMigrationRefusalDataScripts`), or `null` when it did not stop on such a refusal, or when
+ * the new image does not carry one of them: a migration keeps its message after a later release
+ * dropped the script, and nothing in this release can then clear the refusal.
  */
 export async function migrationRefusalDataScripts(
   dir: string,
   projectName: string,
 ): Promise<string[] | null> {
   const output = await lastRunOutput(dir, projectName, "migrate");
-  return output === null ? null : parseMigrationRefusalDataScripts(output);
+  const scripts = output === null ? null : parseMigrationRefusalDataScripts(output);
+  for (const script of scripts ?? []) {
+    if (!(await imageCarriesScript(dir, projectName, script))) return null;
+  }
+  return scripts;
 }
 
 /** Stop the `appstrate` service, leaving the rest of the stack up for its data scripts. */

@@ -25,7 +25,13 @@ import { localIntegrationManifest, httpHeaderDelivery } from "./integration-mani
 import type { TestContext } from "./auth.ts";
 import { activatePackage } from "../../src/services/space-packages.ts";
 import { createApiKeyCredential } from "../../src/services/model-providers/credentials.ts";
-import { createOrgModel, setDefaultModel } from "../../src/services/org-models.ts";
+import { requireModelConfig } from "../../src/services/model-configs.ts";
+import {
+  createOrgModelInConfig,
+  orgServesModel,
+  setDefaultModel,
+  type OrgModelCapabilities,
+} from "../../src/services/org-models.ts";
 import { waitForInFlight } from "../../src/services/run-tracker.ts";
 
 /**
@@ -127,6 +133,20 @@ export async function seedIntegrationConnection(
     })
     .returning({ id: integrationConnections.id });
   return row!.id;
+}
+
+/** Add a model to a configuration named by id, as `POST /api/models` does. */
+export async function createOrgModel(
+  orgId: string,
+  label: string,
+  modelId: string,
+  userId: string,
+  configId: string,
+  capabilities?: OrgModelCapabilities,
+): Promise<string> {
+  const config = await requireModelConfig(orgId, configId);
+  const promote = await orgServesModel(orgId, config, modelId, capabilities?.aliased === true);
+  return createOrgModelInConfig(orgId, { config, label, modelId, userId, capabilities, promote });
 }
 
 /** The org needs a resolvable default model for a launch to reach run creation. */

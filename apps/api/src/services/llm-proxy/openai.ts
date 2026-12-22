@@ -31,7 +31,7 @@
  * `cache_write_tokens` is reported separately by OpenRouter-compatible
  * providers. Pi treats `cached_tokens` as cache reads and does not subtract
  * writes from it. Appstrate must preserve that exact partition so a call has
- * identical persisted usage on the proxy and in-container run paths.
+ * identical persisted usage whether the proxy or the run loop counts it.
  */
 
 import type { LlmProxyAdapter, UpstreamUsage } from "./types.ts";

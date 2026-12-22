@@ -21,7 +21,6 @@ import {
   getConnectToolNames,
   validateAgentIntegrationScopes,
   apiUploadToolNameFor,
-  isApiCallToolName,
   API_CALL_TOOL_NAME,
   API_UPLOAD_TOOL_NAME,
   type IntegrationManifest,
@@ -238,16 +237,14 @@ describe("resolveIntegrationToolCatalog", () => {
     expect(out.map((entry) => entry.name)).toEqual(["api_call", "api_upload"]);
   });
 
-  it("no longer reserves the raw long-key spelling against native MCP tools", () => {
+  it("keeps a native tool carrying the unbounded name of a long auth key", () => {
     const longAuthKey = "authentication_key_that_is_valid_but_long";
     const integration = localSourceManifest({
       serverTools: [
-        // These used to be swallowed: the synthetic surface reserved the raw
-        // `api_call__{authKey}` spelling as well as its bounded canonical
-        // form. That alias is gone, so a native tool that happens to carry the
-        // raw name is just a native tool — it collides with nothing.
-        { name: `api_call__${longAuthKey}`, description: "native, not an alias" },
-        { name: `api_upload__${longAuthKey}`, description: "native, not an alias" },
+        // The synthetic surface reserves only its bounded canonical name, so a
+        // native tool with the unbounded one collides with nothing.
+        { name: `api_call__${longAuthKey}`, description: "native" },
+        { name: `api_upload__${longAuthKey}`, description: "native" },
         { name: "native_keep" },
       ],
     });
@@ -461,21 +458,6 @@ describe("api_call / api_upload tool-name helpers", () => {
   it("replaces the api_call prefix and keeps the suffix", () => {
     for (const name of [API_CALL_TOOL_NAME, "api_call__primary", "api_call__backup"]) {
       expect(apiUploadToolNameFor(name)).toBe(name.replace(/^api_call/, "api_upload"));
-    }
-  });
-
-  it("classifies the api_call family and excludes the api_upload one", () => {
-    for (const name of [API_CALL_TOOL_NAME, "api_call__k"]) {
-      expect(isApiCallToolName(name)).toBe(true);
-    }
-    for (const name of [API_UPLOAD_TOOL_NAME, "api_upload__k"]) {
-      expect(isApiCallToolName(name)).toBe(false);
-    }
-  });
-
-  it("does not classify unrelated tools that merely share a prefix", () => {
-    for (const name of ["api_calls", "api_call_extra", "api_uploader", "kv_set"]) {
-      expect(isApiCallToolName(name)).toBe(false);
     }
   });
 });

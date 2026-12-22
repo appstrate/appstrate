@@ -42,7 +42,7 @@ import {
 import { getOrgScope, type SpaceScope, type OrgScope } from "../../lib/scope.ts";
 import { assertSpaceId } from "../../lib/ids.ts";
 import { validateSpaceInOrg } from "../../lib/space-lookup.ts";
-import { parseListPagination } from "@appstrate/core/list-query";
+import { parseListLimit } from "@appstrate/core/list-query";
 import { setCursorLinkHeader } from "../../lib/pagination-link.ts";
 import { credentialAdmitsSpace, credentialConfinedToSpaces } from "../../lib/view-as.ts";
 
@@ -398,8 +398,8 @@ export function createWebhooksRouter() {
     withAuthorizedRow(authorizedWebhook("read"), async (c, webhook) => {
       // Coerce + bound the limit: a raw `Number("-5")`/`Number("x")` (NaN)
       // would otherwise reach the query and 500. Anything but 1..100 is a 400 —
-      // `parseListPagination` owns that rule.
-      const { limit } = parseListPagination(c, { defaultLimit: 20 });
+      // `parseListLimit` owns that rule.
+      const limit = parseListLimit(c, { defaultLimit: 20 });
       const startingAfter = c.req.query("startingAfter");
       const { data, hasMore } = await listDeliveries(webhookScope(c), webhook.id, {
         limit,

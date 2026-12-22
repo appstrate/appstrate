@@ -17,7 +17,6 @@
  *   - The {@link McpHost} class — registry of upstream MCP clients plus
  *     a snapshot of their advertised tools; `buildTools()` produces the flat
  *     `AppstrateToolDefinition[]` the sidecar's `/mcp` serves.
- *   - The `notifications/message` → CloudEvents transducer hook.
  *
  * What it deliberately does NOT own:
  *   - Spawning subprocesses (the runtime adapter owns their lifecycle).
@@ -175,7 +174,7 @@ interface McpHostUpstream {
 }
 
 interface McpHostOptions {
-  /** Sink for `notifications/message` from third-party servers. */
+  /** Sink for the host's own events: tools excluded or rejected, upstream failures. */
   onLog?: (event: { source: string; level: "info" | "warn"; data: unknown }) => void;
   /** Run-scoped budget applied to every upstream result. */
   outputBudget?: ToolOutputBudgetDeps;
@@ -187,18 +186,12 @@ interface McpHostOptions {
   givenNamespaces?: boolean;
 }
 
-/** A tool the host does not expose; an `invalid_definition`'s `detail` is for the run log only. */
-export interface HostUnavailableTool extends UnavailableTool {
-  detail?: string;
-}
-
 /** What {@link McpHost.register} did with one upstream. */
 export interface McpHostRegistration {
   /** The ALLOCATED namespace — the `{namespace}__` prefix of every tool the upstream exposes. */
   namespace: string;
-  unavailable: HostUnavailableTool[];
-  /** Tools the host refused that the `"*"` wildcard admitted: named in the run log, not a loss. */
-  refused: HostUnavailableTool[];
+  /** The selected tools it does not expose. A tool refused under the `"*"` wildcard is only logged. */
+  unavailable: UnavailableTool[];
   /** The definitions the upstream listed that a client can read, before the host's filtering. */
   listed: readonly AppstrateTool[];
 }
@@ -355,10 +348,9 @@ export class McpHost {
     const hiddenSet = upstream.hiddenTools ? new Set<string>(upstream.hiddenTools) : null;
     const blockedSet = upstream.blockedTools ? new Set<string>(upstream.blockedTools) : null;
     const listedNames = new Set([...tools, ...excluded].map((tool) => tool.name));
-    const unavailable: HostUnavailableTool[] = [...new Set(upstream.allowedTools ?? [])]
+    const unavailable: UnavailableTool[] = [...new Set(upstream.allowedTools ?? [])]
       .filter((name) => !listedNames.has(name))
       .map((name) => ({ name, reason: "not_listed" as const }));
-    const refused: HostUnavailableTool[] = [];
     const excludedBySelection = (
       name: string,
       exclusion: NonNullable<ReturnType<typeof toolExclusion>>,
@@ -393,11 +385,7 @@ export class McpHost {
         },
       });
       // Only a tool the agent selected is a loss; an unrestricted selection names none.
-      (allowlist?.has(name) ? unavailable : refused).push({
-        name,
-        reason,
-        ...(detail === undefined ? {} : { detail }),
-      });
+      if (allowlist?.has(name)) unavailable.push({ name, reason });
     };
     for (const { name, reason } of excluded) {
       const exclusion = toolExclusion(name, allowlist, hiddenSet, blockedSet);
@@ -510,7 +498,7 @@ export class McpHost {
       if (!siblings.has(tool.name)) siblings.set(tool.name, finalName);
     }
 
-    return { namespace: normalisedNs, unavailable, refused, listed: tools };
+    return { namespace: normalisedNs, unavailable, listed: tools };
   }
 
   private routeFor(upstream: McpHostUpstream, originalName: string): ToolRoute {

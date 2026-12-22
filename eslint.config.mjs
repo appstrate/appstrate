@@ -8,19 +8,6 @@ import react from "eslint-plugin-react";
 import tseslint from "typescript-eslint";
 import eslintConfigPrettier from "eslint-config-prettier";
 
-// Shared web import-ban patterns (single source of truth). The general web
-// block bans both; the seam exemption (hooks/use-auth.ts) re-uses
-// API_BARREL_BAN alone. Defined here so the api.ts regex can never drift
-// between the two blocks — ESLint flat config replaces (not merges) a rule
-// across blocks, so the exemption must re-declare it.
-const API_BARREL_BAN = {
-  // Matches "./api", "../api" (any depth) and "@/api" — but not the
-  // typed-client modules ("./api/client", "@/api/errors", …). gitignore-style
-  // `group` can't re-include children of an excluded directory, so use a regex.
-  regex: "^(?:(?:\\.{1,2}/)+|@/)api$",
-  message:
-    "Use the typed OpenAPI client from src/api/client.ts ($api / client) — the legacy fetch helpers are gone.",
-};
 // Supply-chain guard: the single-vendor Pi SDK. Shared so the `apps/api` block
 // below can re-state it — ESLint flat config REPLACES a rule across blocks
 // rather than merging it, so a later block that re-declares
@@ -707,22 +694,15 @@ export default tseslint.config(
     // this one. So both patterns must sit together here, and the seam
     // exemption below re-declares the rule rather than adding to it.
     //
-    //   1. Typed-client guard: all web API calls go through the typed OpenAPI
-    //      client (src/api/client.ts — `$api`/`client`). The legacy fetch
-    //      barrel (src/api.ts) is deleted; this keeps it from coming back
-    //      under the old import specifiers (relative or aliased).
-    //   2. Auth seam guard: every Better Auth call funnels through the single
+    //   1. Auth seam guard: every Better Auth call funnels through the single
     //      seam (hooks/use-auth.ts) so a page can't bypass the OIDC hosted-
     //      login redirect (`HostedAuthGate` / `useHostedAuthRedirect`) by
     //      calling `auth-client` directly — the bug class this exists to kill.
     //      Exempted for the seam file itself in the next block.
-    //   3. Translated-error guard: `RAW_ERROR_MESSAGE_BAN`.
+    //   2. Translated-error guard: `RAW_ERROR_MESSAGE_BAN`.
     files: ["apps/web/src/**/*.{ts,tsx}"],
     rules: {
-      "no-restricted-imports": [
-        "error",
-        { patterns: [API_BARREL_BAN, AUTH_CLIENT_BAN, RAW_ERROR_MESSAGE_BAN] },
-      ],
+      "no-restricted-imports": ["error", { patterns: [AUTH_CLIENT_BAN, RAW_ERROR_MESSAGE_BAN] }],
     },
   },
   {
@@ -742,18 +722,18 @@ export default tseslint.config(
   {
     // Seam exemption: hooks/use-auth.ts is the one sanctioned importer of
     // `auth-client`. Re-declare the web ban here WITHOUT the auth-client
-    // pattern (the api.ts guard still applies) — a later, narrower flat-config
-    // block fully replaces the rule for this file.
+    // pattern — a later, narrower flat-config block fully replaces the rule
+    // for this file.
     files: ["apps/web/src/hooks/use-auth.ts"],
     rules: {
-      "no-restricted-imports": ["error", { patterns: [API_BARREL_BAN, RAW_ERROR_MESSAGE_BAN] }],
+      "no-restricted-imports": ["error", { patterns: [RAW_ERROR_MESSAGE_BAN] }],
     },
   },
   {
     // Owns the raw-message fallback `RAW_ERROR_MESSAGE_BAN` forbids elsewhere.
     files: ["apps/web/src/lib/mutation-error.ts"],
     rules: {
-      "no-restricted-imports": ["error", { patterns: [API_BARREL_BAN, AUTH_CLIENT_BAN] }],
+      "no-restricted-imports": ["error", { patterns: [AUTH_CLIENT_BAN] }],
     },
   },
   {

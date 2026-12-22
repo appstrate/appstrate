@@ -4,10 +4,7 @@
  * `SPACE_ID_RE` / `assertSpaceId` — the shape guard that makes an id whose
  * prefix is wrong fail loudly instead of working in silence.
  *
- * One shape is minted and the same one is read. There is a single rejection
- * branch: the `app_` prefix used to get its own message naming the rename, and
- * that branch was retirement machinery, deleted with the transition
- * (`docs/NO_TRANSITIONAL_CODE.md` §4).
+ * One shape is minted and the same one is read, with a single rejection branch.
  *
  * The malformed cases below are the guard's whole reason for being strict:
  * widening `SPACE_ID_RE` to `/^spc_.+/` — the widening its own docblock forbids
@@ -65,38 +62,9 @@ describe("assertSpaceId", () => {
     expect(() => assertSpaceId(prefixedId("spc"))).not.toThrow();
   });
 
-  describe("a retired `app_` id is malformed, nothing more", () => {
-    // The `app_` prefix used to get its own 400 naming the rename. That guard
-    // was retirement machinery and went with the transition
-    // (`docs/NO_TRANSITIONAL_CODE.md` §4) — the platform carries no knowledge
-    // of the old prefix. It is now refused as exactly what it is.
-    const retired = "app_2f1c6d84-9a52-4f2b-b1a7-0c9d3e5f7a10";
-
-    it("is refused, with the generic malformed wording", () => {
-      const err = captureThrow(retired);
-      expect(err.status).toBe(400);
-      expect(err.code).toBe("invalid_request");
-      expect(err.message).toContain(retired);
-      expect(err.message).toContain("Malformed");
-    });
-
-    it("names no rename, no migration and no retired prefix", () => {
-      // The whole point of the deletion: no code here recognises `app_`.
-      const message = captureThrow(retired).message;
-      expect(message).not.toContain("retired");
-      expect(message).not.toContain("migration");
-      expect(message).not.toContain("pre-rename");
-    });
-
-    it("reports the field the id arrived on", () => {
-      expect(captureThrow(retired, "X-Space-Id").param).toBe("X-Space-Id");
-      expect(captureThrow(retired).param).toBe("space_id");
-    });
-  });
-
   describe("malformed ids", () => {
     // Every entry here is accepted by the forbidden `/^spc_.+/` widening except
-    // the two that do not start with `spc_`.
+    // the three that do not start with `spc_`.
     const malformed = [
       "spc_1",
       "spc_2f1c6d849a524f2bb1a70c9d3e5f7a10",
@@ -104,6 +72,7 @@ describe("assertSpaceId", () => {
       "spc_2f1c6d84-9a52-4f2b-0c9d3e5f7a10",
       "spc_",
       "spc_ 2f1c6d84-9a52-4f2b-b1a7-0c9d3e5f7a10",
+      "org_2f1c6d84-9a52-4f2b-b1a7-0c9d3e5f7a10",
       "not-an-id",
       "2f1c6d84-9a52-4f2b-b1a7-0c9d3e5f7a10",
     ];
@@ -116,9 +85,6 @@ describe("assertSpaceId", () => {
         expect(err.message).toContain("Malformed space id");
         expect(err.message).toContain("canonical UUID");
         expect(err.message).toContain(id);
-        // A malformed id must NOT be reported as un-migrated data — that
-        // sends an operator looking for a migration that already ran.
-        expect(err.message).not.toContain("migration");
       });
     }
 

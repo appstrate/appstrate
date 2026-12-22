@@ -17,7 +17,12 @@ import { db } from "@appstrate/db/client";
 import { uploads, runs, spaceRoles } from "@appstrate/db/schema";
 import { eq } from "drizzle-orm";
 import { truncateAll } from "../../helpers/db.ts";
-import { createTestContext, createTestUser, addOrgMember } from "../../helpers/auth.ts";
+import {
+  createTestContext,
+  createTestUser,
+  addOrgMember,
+  type TestContext,
+} from "../../helpers/auth.ts";
 import { seedSpace, seedSpaceMember, seedSpaceRole } from "../../helpers/seed.ts";
 import { parseRequestInput, isStrippedInlineMarker } from "../../../src/services/input-parser.ts";
 import { createFileFromUpload, createFileFromStream } from "../../../src/services/files.ts";
@@ -39,17 +44,18 @@ const fileSchema: JSONSchemaObject = {
   },
 };
 
+/** An upload staged by `ctx`'s user. */
 async function seedUpload(
-  ctx: { orgId: string; spaceId: string },
+  ctx: TestContext,
   opts: { id: string; bytes: Buffer; mime?: string; sizeOverride?: number; name?: string },
 ): Promise<void> {
-  const storagePath = `${ctx.spaceId}/${opts.id}/file.pdf`;
+  const storagePath = `${ctx.defaultSpaceId}/${opts.id}/file.pdf`;
   await storagePut(UPLOAD_BUCKET, storagePath, opts.bytes);
   await db.insert(uploads).values({
     id: opts.id,
     orgId: ctx.orgId,
-    spaceId: ctx.spaceId,
-    createdBy: null,
+    spaceId: ctx.defaultSpaceId,
+    createdBy: ctx.user.id,
     storageKey: `${UPLOAD_BUCKET}/${storagePath}`,
     name: opts.name ?? "file.pdf",
     mime: opts.mime ?? "application/pdf",
@@ -133,11 +139,11 @@ describe("parseRequestInput — streamed file consume", () => {
     const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
     const id = "upl_stream_ok_1";
     const storagePath = `${ctx.defaultSpaceId}/${id}/file.pdf`;
-    await seedUpload(scope, { id, bytes: PDF_BYTES });
+    await seedUpload(ctx, { id, bytes: PDF_BYTES });
 
     const runId = `run_${crypto.randomUUID()}`;
     const result = await parseRequestInput(
-      fakeCtx(scope),
+      fakeCtx({ ...scope, user: ctx.user }),
       { input: { doc: `upload://${id}` } },
       runId,
       fileSchema,
@@ -177,11 +183,16 @@ describe("parseRequestInput — streamed file consume", () => {
     const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
     const id = "upl_stream_size_1";
     // Declared size larger than the bytes actually staged → mismatch at drain.
-    await seedUpload(scope, { id, bytes: PDF_BYTES, sizeOverride: PDF_BYTES.length + 1 });
+    await seedUpload(ctx, { id, bytes: PDF_BYTES, sizeOverride: PDF_BYTES.length + 1 });
 
     const runId = `run_${crypto.randomUUID()}`;
     await expect(
-      parseRequestInput(fakeCtx(scope), { input: { doc: `upload://${id}` } }, runId, fileSchema),
+      parseRequestInput(
+        fakeCtx({ ...scope, user: ctx.user }),
+        { input: { doc: `upload://${id}` } },
+        runId,
+        fileSchema,
+      ),
     ).rejects.toMatchObject({ status: 400 });
 
     // Workspace rolled back via the deletion outbox — draining the worker
@@ -202,11 +213,16 @@ describe("parseRequestInput — streamed file consume", () => {
     // abuse the early-abort guard exists for. The counter must error the stream
     // before the whole object lands in the run workspace.
     const huge = Buffer.concat([PDF_BYTES, Buffer.alloc(64 * 1024, 0x20)]);
-    await seedUpload(scope, { id, bytes: huge, sizeOverride: 5 });
+    await seedUpload(ctx, { id, bytes: huge, sizeOverride: 5 });
 
     const runId = `run_${crypto.randomUUID()}`;
     await expect(
-      parseRequestInput(fakeCtx(scope), { input: { doc: `upload://${id}` } }, runId, fileSchema),
+      parseRequestInput(
+        fakeCtx({ ...scope, user: ctx.user }),
+        { input: { doc: `upload://${id}` } },
+        runId,
+        fileSchema,
+      ),
     ).rejects.toMatchObject({ status: 400 });
 
     // Workspace rolled back, claim released — same guarantees as any rejection
@@ -223,7 +239,7 @@ describe("parseRequestInput — streamed file consume", () => {
     const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
     const id = "upl_stream_mime_1";
     // Declared application/pdf, but the bytes are plain text → magic-byte sniff fails.
-    await seedUpload(scope, {
+    await seedUpload(ctx, {
       id,
       bytes: Buffer.from("not a pdf", "utf-8"),
       mime: "application/pdf",
@@ -233,7 +249,7 @@ describe("parseRequestInput — streamed file consume", () => {
     let thrown: unknown;
     try {
       await parseRequestInput(
-        fakeCtx(scope),
+        fakeCtx({ ...scope, user: ctx.user }),
         { input: { doc: `upload://${id}` } },
         runId,
         fileSchema,
@@ -279,7 +295,7 @@ describe("parseRequestInput — appfile:// cross-actor ACL (S2)", () => {
     // Member A (ctx.user) materializes a run-contained user_upload.
     const runId = `run_${crypto.randomUUID()}`;
     await seedRunningRun(scope, runId, ctx.user.id);
-    await seedUpload(scope, { id: "upl_s2_up", bytes: PDF_BYTES });
+    await seedUpload(ctx, { id: "upl_s2_up", bytes: PDF_BYTES });
     const docA = await createFileFromUpload(scope, { type: "user", id: ctx.user.id }, "upl_s2_up", {
       runId,
     });
@@ -302,7 +318,7 @@ describe("parseRequestInput — appfile:// cross-actor ACL (S2)", () => {
     const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
     const runId = `run_${crypto.randomUUID()}`;
     await seedRunningRun(scope, runId, ctx.user.id);
-    await seedUpload(scope, { id: "upl_s2_own", bytes: PDF_BYTES });
+    await seedUpload(ctx, { id: "upl_s2_own", bytes: PDF_BYTES });
     const docA = await createFileFromUpload(
       scope,
       { type: "user", id: ctx.user.id },
@@ -358,7 +374,7 @@ describe("parseRequestInput — rerun_from (#634)", () => {
     const ctx = await createTestContext({ orgSlug: "org-rerun-ok" });
     const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
     const id = "upl_rerun_ok_1";
-    await seedUpload(scope, { id, bytes: PDF_BYTES });
+    await seedUpload(ctx, { id, bytes: PDF_BYTES });
 
     // A prior run persisted an upload:// input (legacy / pre-materialization);
     // the upload stays re-consumable within its reuse window.
@@ -399,7 +415,7 @@ describe("parseRequestInput — rerun_from (#634)", () => {
 
     // Materialize a durable file from a staged upload on a run.
     const id = "upl_docref_1";
-    await seedUpload(scope, { id, bytes: PDF_BYTES });
+    await seedUpload(ctx, { id, bytes: PDF_BYTES });
     const runId = `run_${crypto.randomUUID()}`;
     await db.insert(runs).values({
       id: runId,
@@ -462,7 +478,7 @@ describe("parseRequestInput — rerun_from (#634)", () => {
     const ctx = await createTestContext({ orgSlug: "org-docquota" });
     const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
     const id = "upl_docquota_1";
-    await seedUpload(scope, { id, bytes: PDF_BYTES });
+    await seedUpload(ctx, { id, bytes: PDF_BYTES });
 
     // Quota below the upload's declared size → the input-parser pre-flight
     // rejects with 403 before any streaming (and, in the route, before createRun).
@@ -561,7 +577,7 @@ describe("parseRequestInput — rerun_from (#634)", () => {
     const ctx = await createTestContext({ orgSlug: "org-rerun-gone" });
     const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
     const id = "upl_rerun_gone_1";
-    await seedUpload(scope, { id, bytes: PDF_BYTES });
+    await seedUpload(ctx, { id, bytes: PDF_BYTES });
     const priorRunId = `run_${crypto.randomUUID()}`;
     await seedRun(scope, { id: priorRunId, input: { doc: `upload://${id}` }, userId: ctx.user.id });
     // The upload was consumed long ago — past the 24h reuse window.
@@ -713,7 +729,7 @@ describe("parseRequestInput — colliding file names (workspace-name hardening)"
 
     // An upload named report.pdf.
     const uploadId = "upl_collide_1";
-    await seedUpload(scope, { id: uploadId, bytes: PDF_BYTES, name: "report.pdf" });
+    await seedUpload(ctx, { id: uploadId, bytes: PDF_BYTES, name: "report.pdf" });
 
     // A durable agent_output file ALSO named report.pdf.
     const producerRunId = `run_${crypto.randomUUID()}`;

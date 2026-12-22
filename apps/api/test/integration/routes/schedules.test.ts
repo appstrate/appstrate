@@ -941,8 +941,8 @@ describe("Schedules API", () => {
       expect(res.status).toBe(400);
     });
 
-    it("refuses the retired snake_case actor keys", async () => {
-      const fid = agentId("actor-snake");
+    it("refuses an unknown actor key", async () => {
+      const fid = agentId("actor-unknown-key");
       await seedAgent({
         id: fid,
         homeSpaceId: ctx.defaultSpaceId,
@@ -954,7 +954,10 @@ describe("Schedules API", () => {
       const res = await app.request(`/api/agents/${fid}/schedules`, {
         method: "POST",
         headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-        body: JSON.stringify({ cron_expression: "0 9 * * *", actor: { user_id: ctx.user.id } }),
+        body: JSON.stringify({
+          cron_expression: "0 9 * * *",
+          actor: { userId: ctx.user.id, nope: "x" },
+        }),
       });
 
       expect(res.status).toBe(400);

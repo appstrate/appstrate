@@ -15,6 +15,7 @@ describe("WebhookFormFields", () => {
         onToggleEvent={() => {}}
         payloadMode="full"
         onPayloadModeChange={() => {}}
+        idPrefix="create-"
       />,
     );
     expect(html).toContain("event-run.connection_missing");

@@ -7,8 +7,7 @@
  *
  * What lands there is each member's content files: `SKILL.md` /
  * `INTEGRATION.md` and the companion files they reference. Not written:
- *   - a member's manifest (`manifest.json`, or an integration's
- *     `integration.json`): the agent only reads `INTEGRATION.md` / `SKILL.md`,
+ *   - a member's `manifest.json`: the agent only reads `INTEGRATION.md` / `SKILL.md`,
  *     and an integration manifest carries connection data (remote URL, header
  *     values, auth configuration) the run must not hand the agent. The runtime
  *     reads manifests from the in-memory {@link Bundle}, never from the
@@ -44,8 +43,8 @@ export interface PrepareBundleOptions {
    *   - `{workspaceDir}/.pi/skills/<packageId>/**`        (skill members)
    *   - `{workspaceDir}/.pi/integrations/<packageId>/**`  (integration members)
    *
-   * Every file of a member except `RECORD`, `manifest.json`,
-   * `integration.json` and, for an integration, its `server/` subtree.
+   * Every file of a member except `RECORD`, `manifest.json` and, for an
+   * integration, its `server/` subtree.
    */
   workspaceDir: string;
 }
@@ -132,15 +131,10 @@ export async function prepareBundleForPi(
 
 /**
  * Files of a member that are never written to the workspace: `RECORD` is a
- * packaging artefact, and the manifest (`manifest.json`, or the
- * `integration.json` an integration may carry instead) holds connection data
- * the agent must not hold (it reads `SKILL.md` / `INTEGRATION.md` instead).
+ * packaging artefact, and the manifest holds connection data the agent must
+ * not hold (it reads `SKILL.md` / `INTEGRATION.md` instead).
  */
-const NOT_MATERIALISED: ReadonlySet<string> = new Set([
-  "RECORD",
-  "manifest.json",
-  "integration.json",
-]);
+const NOT_MATERIALISED: ReadonlySet<string> = new Set(["RECORD", "manifest.json"]);
 
 /** A local integration's server payload: run by the sidecar's runner, never read by the agent. */
 const INTEGRATION_SERVER_DIR = "server/";

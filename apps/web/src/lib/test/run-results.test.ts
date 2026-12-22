@@ -9,8 +9,6 @@ const classify = (overrides: Partial<Parameters<typeof classifyRunResults>[0]> =
     output: null,
     expectedDocumentCount: 0,
     loadedDocumentCount: 0,
-    documentsLoading: false,
-    documentsError: false,
     hasRunMemory: false,
     hasPrimaryDocument: false,
     ...overrides,
@@ -21,15 +19,15 @@ describe("run results classification", () => {
     expect(classify({ output: {} }).hasProduction).toBe(false);
   });
 
-  it("keeps server-reported documents available when the document API fails", () => {
-    expect(classify({ expectedDocumentCount: 2, documentsError: true })).toMatchObject({
+  it("counts the documents the server reports before any is loaded", () => {
+    expect(classify({ expectedDocumentCount: 2 })).toMatchObject({
       shouldRenderDocuments: true,
       hasProduction: true,
     });
   });
 
-  it("does not qualify a document API error as production", () => {
-    expect(classify({ status: "failed", documentsError: true })).toMatchObject({
+  it("finds no production in a failed run that left nothing", () => {
+    expect(classify({ status: "failed" })).toMatchObject({
       shouldRenderDocuments: false,
       hasProduction: false,
       isPartial: false,
