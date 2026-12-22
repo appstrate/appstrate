@@ -623,6 +623,7 @@ column runs.agent_scope text
 column runs.api_key_id text
 column runs.artifacts jsonb
 column runs.boot_deadline_at timestamp with time zone
+column runs.chat_end_owed boolean not null default false
 column runs.checkpoint jsonb
 column runs.completed_at timestamp with time zone
 column runs.connection_overrides jsonb
@@ -1338,10 +1339,10 @@ index CREATE INDEX idx_run_reads_space ON public.run_reads USING btree (space_id
 index CREATE INDEX idx_run_reads_unread ON public.run_reads USING btree (org_id, space_id, recipient_type, recipient_id) WHERE (read_at IS NULL)
 index CREATE INDEX idx_runs_api_key_id ON public.runs USING btree (api_key_id) WHERE (api_key_id IS NOT NULL)
 index CREATE INDEX idx_runs_boot_deadline_sweep ON public.runs USING btree (boot_deadline_at) WHERE ((boot_deadline_at IS NOT NULL) AND (sink_closed_at IS NULL) AND (last_event_sequence = 0))
+index CREATE INDEX idx_runs_chat_end_owed ON public.runs USING btree (completed_at) WHERE chat_end_owed
 index CREATE INDEX idx_runs_end_user_id ON public.runs USING btree (end_user_id)
 index CREATE INDEX idx_runs_model_credential_id ON public.runs USING btree (model_credential_id) WHERE (model_credential_id IS NOT NULL)
 index CREATE INDEX idx_runs_org_id ON public.runs USING btree (org_id)
-index CREATE INDEX idx_runs_origin_chat_completed ON public.runs USING btree (completed_at) WHERE (origin_chat_session_id IS NOT NULL)
 index CREATE INDEX idx_runs_origin_chat_session_started ON public.runs USING btree (origin_chat_session_id, started_at) WHERE (origin_chat_session_id IS NOT NULL)
 index CREATE INDEX idx_runs_origin_run_started ON public.runs USING btree (origin_run_id, started_at) WHERE (origin_run_id IS NOT NULL)
 index CREATE INDEX idx_runs_package_run_number ON public.runs USING btree (package_id, run_number)

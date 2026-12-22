@@ -14,20 +14,17 @@ import { truncateAll } from "../../../apps/api/test/helpers/db.ts";
 import { createTestContext, type TestContext } from "../../../apps/api/test/helpers/auth.ts";
 import { seedPackage, seedRun } from "../../../apps/api/test/helpers/seed.ts";
 import { describeRequiresPostgres } from "../../../apps/api/test/helpers/tier.ts";
-import {
-  OWED_WINDOW_MS,
-  owedConversations,
-  owedRuns,
-  postOwedNotices,
-  RUNS_ENDED_REASON,
-} from "../src/run-reconcile.ts";
+import { owedConversations, owedRuns, postOwedNotices } from "../src/run-reconcile.ts";
 import { runNoticeModelText, type RunNotice } from "../src/run-notice.ts";
 import { parseTurnEnd } from "../src/ui/turn-end.ts";
-import { runNoticeTurnId } from "../src/persistence.ts";
-import { chatToolResponse } from "../src/pi-chat/tool-response.ts";
+import { runNoticeTurnId, storeTurnEntry } from "../src/persistence.ts";
+import { drainTurns } from "../src/inflight.ts";
+import { runPiChat } from "../src/pi-chat/engine.ts";
+import type { ChatPlatformDeps } from "../src/platform-services.ts";
+import { modelsResponse, useChatHarness, userText } from "./chat-stream-harness.ts";
 import { transcriptService } from "./transcript-service.ts";
+import { modernMcpHandler } from "@appstrate/mcp-transport/testing";
 import { terminalRunStatusValues } from "@appstrate/core/run-status";
-import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { readResponse } from "../../../apps/api/src/modules/mcp/tools.ts";
 import { getRunFull } from "../../../apps/api/src/services/state/runs.ts";
 
@@ -63,7 +60,8 @@ describe("runs owed to a conversation", () => {
       userId: ctx.user.id,
       status: "success",
       completedAt: new Date(),
-      ...(chatSessionId ? { originChatSessionId: chatSessionId } : {}),
+      originChatSessionId: chatSessionId,
+      chatEndOwed: chatSessionId !== null,
       ...overrides,
     });
     return run.id;
@@ -185,10 +183,9 @@ describe("runs owed to a conversation", () => {
     expect(await notices(sessionId)).toMatchObject([{ runId, status: "failed", files: [] }]);
   });
 
-  it("owes a run still going, or one ended past the window, nothing", async () => {
+  it("owes nothing of a run still going, or that no conversation launched", async () => {
     const sessionId = await createSession();
     await createRun(sessionId, { status: "running", completedAt: null });
-    await createRun(sessionId, { completedAt: new Date(Date.now() - OWED_WINDOW_MS - 1_000) });
     await createRun(null);
     expect(await owedRuns({ orgId: ctx.orgId, sessionId })).toEqual([]);
   });
@@ -198,214 +195,6 @@ describe("runs owed to a conversation", () => {
     await createRun(sessionId);
     expect(await post(sessionId, "00000000-0000-0000-0000-000000000000")).toBe(0);
     expect(await notices(sessionId)).toHaveLength(0);
-  });
-
-  const TURN = { turnId: "trn_00000000000000000000000000000001" };
-  const TURN_END: TranscriptEntryBody = {
-    kind: "step",
-    type: "turn_end",
-    level: "info",
-    data: { finish_reason: "stop" },
-  };
-  const woke = (runId: string, text = ""): TranscriptEntryBody => ({
-    kind: "step",
-    type: "reprompt",
-    level: "info",
-    data: { reason: RUNS_ENDED_REASON, text, runs: [{ id: runId }] },
-  });
-
-  it("owes nothing of a run a woken turn told, and still owes one it only quotes", async () => {
-    const sessionId = await createSession();
-    const [told, quoted] = [await createRun(sessionId), await createRun(sessionId)];
-    await transcriptService.append(ctx.orgId, { chatSessionId: sessionId, ...TURN }, [
-      woke(told, `et ${quoted}`),
-      TURN_END,
-    ]);
-    const owed = await owedRuns({ orgId: ctx.orgId, sessionId });
-    expect(owed.map((run) => run.id)).toEqual([quoted]);
-  });
-
-  it("still owes a run whose woken turn never closed, whatever other turn did", async () => {
-    const sessionId = await createSession();
-    const runId = await createRun(sessionId);
-    await transcriptService.append(ctx.orgId, { chatSessionId: sessionId, ...TURN }, [woke(runId)]);
-    await transcriptService.append(
-      ctx.orgId,
-      { chatSessionId: sessionId, turnId: "trn_00000000000000000000000000000002" },
-      [TURN_END],
-    );
-    const owed = await owedRuns({ orgId: ctx.orgId, sessionId });
-    expect(owed.map((run) => run.id)).toEqual([runId]);
-  });
-
-  describe("a run an operation answered", () => {
-    const spaceName = { space: { id: "spc_x", name: "Team" } };
-
-    /** Records what `invoke_operation` answered, as the platform relays it and a turn stores it. */
-    async function invoked(sessionId: string, response: Response) {
-      const { content, isError = false } = await readResponse(response, spaceName);
-      const { response: stored } = chatToolResponse("invoke_operation", { content }, isError);
-      await transcriptService.append(ctx.orgId, { chatSessionId: sessionId, ...TURN }, [
-        {
-          kind: "message",
-          role: "tool",
-          parts: [
-            {
-              type: "tool_call_response",
-              id: "call_1",
-              is_error: isError,
-              response: stored,
-            },
-          ],
-        },
-      ]);
-    }
-    /** The body `getRun` and `cancelRun` answer. */
-    const resource = async (runId: string) => {
-      const run = await getRunFull(
-        ctx.orgId,
-        [{ spaceId: ctx.defaultSpaceId, permissions: new Set() }],
-        runId,
-        null,
-        undefined,
-      );
-      expect(run).not.toBeNull();
-      return run!;
-    };
-    const owedIds = async (sessionId: string) =>
-      (await owedRuns({ orgId: ctx.orgId, sessionId })).map((run) => run.id);
-
-    for (const status of terminalRunStatusValues) {
-      it(`is told already when it read ${status}`, async () => {
-        const sessionId = await createSession();
-        const runId = await createRun(sessionId, { status, result: { output: "42" } });
-        await invoked(sessionId, Response.json(await resource(runId)));
-        expect(await owedIds(sessionId)).toEqual([]);
-      });
-    }
-
-    it("is told by a response the store cut", async () => {
-      const sessionId = await createSession();
-      const result = { output: "x".repeat(80_000) };
-      const runId = await createRun(sessionId, { result });
-      await invoked(sessionId, Response.json(await resource(runId)));
-      expect(await owedIds(sessionId)).toEqual([]);
-    });
-
-    it("is owed when it was read still going, whatever its data says", async () => {
-      const sessionId = await createSession();
-      const runId = await createRun(sessionId, {
-        status: "running",
-        completedAt: null,
-        checkpoint: { status: "success" },
-      });
-      await invoked(sessionId, Response.json(await resource(runId)));
-      await db
-        .update(runs)
-        .set({ status: "success", completedAt: new Date() })
-        .where(eq(runs.id, runId));
-      expect(await owedIds(sessionId)).toEqual([runId]);
-    });
-
-    it("is owed when the response is another run's, or a list naming it", async () => {
-      const sessionId = await createSession();
-      const [read, other] = [await createRun(sessionId), await createRun(sessionId)];
-      const run = { ...(await resource(read)), origin_run_id: other };
-      await invoked(sessionId, Response.json(run));
-      await invoked(sessionId, Response.json({ object: "list", data: [await resource(other)] }));
-      expect(await owedIds(sessionId)).toEqual([other]);
-    });
-
-    it("is owed when its model's cancel was refused, and it was cancelled elsewhere", async () => {
-      const sessionId = await createSession();
-      const runId = await createRun(sessionId, { status: "cancelled" });
-      await transcriptService.append(ctx.orgId, { chatSessionId: sessionId, ...TURN }, [
-        {
-          kind: "message",
-          role: "assistant",
-          parts: [
-            {
-              type: "tool_call",
-              id: "call_1",
-              name: "invoke_operation",
-              arguments: { operation_id: "cancelRun", path_params: { id: runId } },
-            },
-          ],
-          finish_reason: "tool_call",
-        },
-      ]);
-      const problem = { status: 409, code: "not_cancellable", detail: runId };
-      await invoked(sessionId, Response.json(problem, { status: 409 }));
-      expect(await owedIds(sessionId)).toEqual([runId]);
-    });
-  });
-
-  describe("a run its start_run call answered", () => {
-    /** The stored response of the call `toolCallId`, recorded as a chat turn records it. */
-    async function answer(
-      sessionId: string,
-      toolCallId: string,
-      payload: Record<string, unknown>,
-      isError = false,
-    ) {
-      const result = { content: [{ type: "text", text: JSON.stringify(payload) }] };
-      await transcriptService.append(
-        ctx.orgId,
-        { chatSessionId: sessionId, turnId: "trn_00000000000000000000000000000001" },
-        [
-          {
-            kind: "message",
-            role: "tool",
-            parts: [
-              {
-                type: "tool_call_response",
-                id: toolCallId,
-                is_error: isError,
-                response: chatToolResponse("start_run", result, isError).response,
-              },
-            ],
-          },
-        ],
-      );
-    }
-
-    for (const isError of [false, true]) {
-      it(`is told already when the answer is final (${isError ? "failed" : "succeeded"})`, async () => {
-        const sessionId = await createSession();
-        const runId = await createRun(sessionId, { originToolCallId: "call_1" });
-        await answer(sessionId, "call_1", { id: runId, done: true, result: { a: 1 } }, isError);
-        expect(await owedRuns({ orgId: ctx.orgId, sessionId })).toEqual([]);
-      });
-    }
-
-    it("is owed when the answer came before the end, or answers another call", async () => {
-      const sessionId = await createSession();
-      const early = await createRun(sessionId, { originToolCallId: "call_1" });
-      await answer(sessionId, "call_1", { id: early, status: "running", done: false });
-      const other = await createRun(sessionId, { originToolCallId: "call_2" });
-      await answer(sessionId, "call_3", { id: "run_x", done: true });
-      const owed = await owedRuns({ orgId: ctx.orgId, sessionId });
-      expect(owed.map((run) => run.id).sort()).toEqual([early, other].sort());
-    });
-
-    it("is owed when a call of the same id answered another run", async () => {
-      const sessionId = await createSession();
-      await answer(sessionId, "functions.start_run:0", { id: "run_old", done: true, result: {} });
-      const runId = await createRun(sessionId, { originToolCallId: "functions.start_run:0" });
-      const owed = await owedRuns({ orgId: ctx.orgId, sessionId });
-      expect(owed.map((run) => run.id)).toEqual([runId]);
-    });
-
-    it("does not take a key inside a quoted text for the call's own", async () => {
-      const sessionId = await createSession();
-      const runId = await createRun(sessionId, { originToolCallId: "call_1" });
-      await answer(sessionId, "call_1", {
-        id: runId,
-        done: false,
-        warnings: [{ message: JSON.stringify({ done: true }) }],
-      });
-      expect(await owedRuns({ orgId: ctx.orgId, sessionId })).toHaveLength(1);
-    });
   });
 
   it("lists the conversation waiting longest first", async () => {
@@ -487,28 +276,26 @@ describe("runs owed to a conversation", () => {
       expect(await notices(sessionId)).toHaveLength(0);
     });
 
-    it("tells nothing a turn told in the window, over by the time the notice is written", async () => {
+    it("tells nothing a turn is telling meanwhile", async () => {
       const sessionId = await createSession();
       const runId = await createRun(sessionId);
-      let pending: Promise<number> | undefined;
-      await db.transaction(async (tx) => {
-        await tx
-          .select({ id: chatSessions.id })
-          .from(chatSessions)
-          .where(eq(chatSessions.id, sessionId))
-          .limit(1)
-          .for("update");
-        pending = post(sessionId);
-        void pending.catch(() => {});
-        await Bun.sleep(250);
-        await transcriptService.append(
-          ctx.orgId,
-          { chatSessionId: sessionId, ...TURN },
-          [woke(runId), TURN_END],
-          tx,
-        );
-      });
-      expect(await pending).toBe(0);
+      const storing = Promise.withResolvers<void>();
+      const told = storeTurnEntry(
+        {
+          ...transcriptService,
+          append: async (...args) => {
+            storing.resolve();
+            await Bun.sleep(250);
+            return transcriptService.append(...args);
+          },
+        },
+        { orgId: ctx.orgId, sessionId, turnId: "trn_00000000000000000000000000000001" },
+        { kind: "step", type: "turn_end", level: "info", data: { finish_reason: "stop" } },
+        [runId],
+      );
+      await storing.promise;
+      expect(await post(sessionId)).toBe(0);
+      await told;
       expect(await notices(sessionId)).toHaveLength(0);
     });
 
@@ -534,6 +321,259 @@ describe("runs owed to a conversation", () => {
       expect(await pending).toBe(1);
       expect(await notices(sessionId)).toHaveLength(1);
     });
+  });
+});
+
+/**
+ * Whole turns: the route, the engine and its tools, over a scripted provider and platform. A run
+ * the turn left owed wakes the conversation when that turn ends, so what is asserted is whether a
+ * second turn told it.
+ */
+describe("a run an answer read ended", () => {
+  const SESSION = `chs_${"d".repeat(32)}`;
+  const h = useChatHarness();
+  const spaceName = { space: { id: "spc_x", name: "Team" } };
+
+  const launched = (overrides: Partial<RunRow> = {}) =>
+    seedRun({
+      packageId: null,
+      orgId: h.ctx.orgId,
+      spaceId: h.ctx.defaultSpaceId,
+      userId: h.ctx.user.id,
+      status: "running",
+      originChatSessionId: SESSION,
+      chatEndOwed: true,
+      ...overrides,
+    });
+  const end = (id: string, overrides: Partial<RunRow> = {}) =>
+    db
+      .update(runs)
+      .set({ status: "success", completedAt: new Date(), ...overrides })
+      .where(eq(runs.id, id));
+
+  /** The body `getRun` and `cancelRun` answer. */
+  const resource = async (runId: string) => {
+    const run = await getRunFull(
+      h.ctx.orgId,
+      [{ spaceId: h.ctx.defaultSpaceId, permissions: new Set() }],
+      runId,
+      null,
+      undefined,
+    );
+    expect(run).not.toBeNull();
+    return run!;
+  };
+
+  interface Call {
+    name: "invoke_operation" | "start_run";
+    arguments: Record<string, unknown>;
+  }
+  const invoke = (operation_id: string): Call => ({
+    name: "invoke_operation",
+    arguments: { operation_id, space_id: h.ctx.defaultSpaceId },
+  });
+  const start = (wait?: number): Call => ({
+    name: "start_run",
+    arguments: {
+      kind: "inline",
+      manifest: { display_name: "Demo" },
+      prompt: "Do it.",
+      space_id: h.ctx.defaultSpaceId,
+      ...(wait !== undefined && { wait }),
+    },
+  });
+
+  const sse = (delta: object, finish: string) =>
+    new Response(
+      [
+        { delta, finish_reason: null },
+        { delta: {}, finish_reason: finish },
+      ]
+        .map((choice) => ({
+          id: "c",
+          object: "chat.completion.chunk",
+          choices: [{ index: 0, ...choice }],
+        }))
+        .map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`)
+        .join("") + "data: [DONE]\n\n",
+      { headers: { "content-type": "text/event-stream" } },
+    );
+
+  /**
+   * Sends a message whose turn makes `call` then answers. `operation` is the REST answer behind
+   * `invoke_operation`; `beforeAnswer` runs once the call returned.
+   */
+  async function turn(
+    call: Call,
+    script: {
+      operation?: () => Promise<Response>;
+      beforeAnswer?: () => Promise<unknown>;
+      transcript?: ChatPlatformDeps["transcript"];
+    } = {},
+  ) {
+    const mcp = modernMcpHandler({
+      tools: (["invoke_operation", "start_run"] as const).map((name) => ({
+        descriptor: { name, description: name, inputSchema: { type: "object" as const } },
+        handler: async () => readResponse(await script.operation!(), spaceName),
+      })),
+    });
+    let requests = 0;
+    const dispatch = async (request: Request): Promise<Response> => {
+      const { pathname } = new URL(request.url);
+      if (pathname === "/api/models") return modelsResponse();
+      if (pathname.startsWith("/api/mcp/")) return mcp(request);
+      if (pathname.endsWith("/chat/completions")) {
+        requests += 1;
+        if (requests === 1) {
+          const { name, arguments: args } = call;
+          const fn = { name, arguments: JSON.stringify(args) };
+          return sse(
+            {
+              role: "assistant",
+              tool_calls: [{ index: 0, id: "call_1", type: "function", function: fn }],
+            },
+            "tool_calls",
+          );
+        }
+        if (requests === 2) await script.beforeAnswer?.();
+        return sse({ role: "assistant", content: "C'est fait." }, "stop");
+      }
+      if (pathname === "/api/runs/inline") {
+        const run = await launched({ originToolCallId: "call_1" });
+        return Response.json({ id: run.id, status: "pending" }, { status: 201 });
+      }
+      const id = /^\/api\/runs\/([^/]+)$/.exec(pathname)?.[1];
+      if (id) {
+        await end(id, { result: { output: 42 } });
+        return Response.json(await resource(id));
+      }
+      return Response.json({ object: "list", data: [], hasMore: false });
+    };
+    const res = await h.postChat(SESSION, undefined, runPiChat, {
+      dispatch,
+      permissions: new Set(["mcp:invoke", "agents:run", "agents:write", "runs:read"]),
+      ...(script.transcript && { transcript: script.transcript }),
+    });
+    expect(res.status, await res.clone().text()).toBe(202);
+    while ((await drainTurns(10_000)) > 0);
+    expect(requests).toBeGreaterThanOrEqual(2);
+  }
+
+  /** The runs a second turn told. */
+  const toldAgain = async () =>
+    (await h.entriesOf(SESSION)).flatMap((entry) =>
+      entry.kind === "step" && entry.type === "reprompt"
+        ? (entry.data.runs as { id: string }[]).map((run) => run.id)
+        : [],
+    );
+  const onlyRun = async () => (await db.select({ id: runs.id }).from(runs))[0]!.id;
+
+  beforeEach(() => h.seedTurn(SESSION, [h.ctx.defaultSpaceId], [userText("lance l'agent")]));
+
+  for (const size of [100, 40_000, 150_000]) {
+    it(`is told by getRun, its result ${size} bytes long`, async () => {
+      const { id } = await launched({
+        status: "success",
+        completedAt: new Date(),
+        result: { output: "x".repeat(size) },
+      });
+      await turn(invoke("getRun"), { operation: async () => Response.json(await resource(id)) });
+      expect(await toldAgain()).toEqual([]);
+    });
+
+    it(`is told by cancelRun, its result ${size} bytes long`, async () => {
+      const { id } = await launched({ result: { output: "x".repeat(size) } });
+      await turn(invoke("cancelRun"), {
+        operation: async () => {
+          await end(id, { status: "cancelled" });
+          return Response.json(await resource(id));
+        },
+      });
+      expect(await toldAgain()).toEqual([]);
+    });
+  }
+
+  for (const status of terminalRunStatusValues) {
+    it(`is told by getRun when it ended ${status}`, async () => {
+      const { id } = await launched({ status, completedAt: new Date() });
+      await turn(invoke("getRun"), { operation: async () => Response.json(await resource(id)) });
+      expect(await toldAgain()).toEqual([]);
+    });
+  }
+
+  it("is told by the start_run call that waited for its end", async () => {
+    await turn(start());
+    expect(await toldAgain()).toEqual([]);
+  });
+
+  it("is still to tell when start_run returned before its end", async () => {
+    await turn(start(0), { beforeAnswer: async () => end(await onlyRun()) });
+    expect(await toldAgain()).toEqual([await onlyRun()]);
+  });
+
+  for (const size of [100, 150_000]) {
+    it(`is still to tell when it was read still going, whatever its ${size} bytes of data say`, async () => {
+      const { id } = await launched({
+        checkpoint: { status: "success" },
+        input: { status: "success", text: '"status":"success"'.repeat(size / 20) },
+      });
+      await turn(invoke("getRun"), {
+        operation: async () => Response.json(await resource(id)),
+        beforeAnswer: () => end(id),
+      });
+      expect(await toldAgain()).toEqual([id]);
+    });
+  }
+
+  it("is still to tell when a list named it, or another run's body did", async () => {
+    const { id } = await launched({ status: "success", completedAt: new Date() });
+    const other = await launched({ originRunId: null, originChatSessionId: null });
+    await end(other.id);
+    const body = { ...(await resource(other.id)), origin_run_id: id };
+    await turn(invoke("listRuns"), {
+      operation: async () =>
+        Response.json({ object: "list", data: [await resource(id), body], hasMore: false }),
+    });
+    expect(await toldAgain()).toEqual([id]);
+  });
+
+  it("is still to tell when its cancel was refused", async () => {
+    const { id } = await launched({ status: "cancelled", completedAt: new Date() });
+    await turn(invoke("cancelRun"), {
+      operation: async () =>
+        Response.json({ status: 409, code: "not_cancellable", detail: id }, { status: 409 }),
+    });
+    expect(await toldAgain()).toEqual([id]);
+  });
+
+  it("is still to tell when the answer that read it could not be stored", async () => {
+    const { id } = await launched({ status: "success", completedAt: new Date() });
+    await turn(invoke("getRun"), {
+      operation: async () => Response.json(await resource(id)),
+      transcript: {
+        ...transcriptService,
+        append: async (orgId, owner, entries, tx) => {
+          if (entries.some((entry) => entry.kind === "message" && entry.role === "tool")) {
+            throw new Error("store unavailable");
+          }
+          return transcriptService.append(orgId, owner, entries, tx);
+        },
+      },
+    });
+    expect(await toldAgain()).toEqual([id]);
+  });
+
+  it("stays owed to the conversation that launched it when another reads it", async () => {
+    const owner = `chs_${"e".repeat(32)}`;
+    await h.seedTurn(owner, [h.ctx.defaultSpaceId], [userText("lance l'agent")]);
+    const { id } = await launched({
+      originChatSessionId: owner,
+      status: "success",
+      completedAt: new Date(),
+    });
+    await turn(invoke("getRun"), { operation: async () => Response.json(await resource(id)) });
+    const owed = await owedRuns({ orgId: h.ctx.orgId, sessionId: owner });
+    expect(owed.map((run) => run.id)).toEqual([id]);
   });
 });
 

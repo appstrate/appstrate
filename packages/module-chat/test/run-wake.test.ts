@@ -14,7 +14,7 @@ import { chatSessions, runs } from "@appstrate/db/schema";
 import { notFound } from "@appstrate/core/api-errors";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import { launchStartRun } from "@appstrate/core/start-run-client";
-import type { TranscriptEntry } from "@appstrate/core/transcript";
+import { RUNS_ENDED_REASON, type TranscriptEntry } from "@appstrate/core/transcript";
 import { seedRun } from "../../../apps/api/test/helpers/seed.ts";
 import {
   MAX_WOKEN_TURNS,
@@ -28,7 +28,7 @@ import type { ChatEngine } from "../src/chat-stream.ts";
 import { _resetChatEnvForTests } from "../src/env.ts";
 import { drainTurns } from "../src/inflight.ts";
 import { acquirePiChatSlot, type PiChatSlot } from "../src/pi-chat/concurrency.ts";
-import { RUNS_ENDED_REASON, TURN_WAIT_MS } from "../src/run-reconcile.ts";
+import { TURN_WAIT_MS } from "../src/run-reconcile.ts";
 import { parseTurnEnd } from "../src/ui/turn-end.ts";
 import { abortTurn } from "../../../apps/api/src/services/run-tracker.ts";
 import { STALE_MARKER_MIN_AGE_MS } from "../src/turn-claim.ts";
@@ -57,6 +57,7 @@ const launched = (overrides: Partial<typeof runs.$inferInsert> = {}) =>
     userId: h.ctx.user.id,
     status: "running",
     originChatSessionId: SESSION,
+    chatEndOwed: true,
     ...overrides,
   });
 
@@ -612,7 +613,7 @@ describe("what a woken turn reads once it claimed the conversation", () => {
       .update(chatSessions)
       .set({ activeStreamId: turnId, updatedAt: new Date() })
       .where(eq(chatSessions.id, SESSION));
-    const prompt = await openWokenTurn({
+    const { prompt } = await openWokenTurn({
       transcript: transcriptService,
       conversation: { orgId: h.ctx.orgId, sessionId: SESSION },
       turnId,
@@ -828,6 +829,19 @@ describe("a refusal that may pass", () => {
 });
 
 describe("an end no process handled", () => {
+  it("is told all the same hours later", async () => {
+    await seed();
+    const { id } = await launched({
+      status: "success",
+      completedAt: new Date(Date.now() - 6 * 3_600_000),
+    });
+    const { engine, calls } = scriptedEngine();
+    await sweepOwedConversations(h.platform(engine, { dispatch: withRuns }).deps);
+    await settle();
+    expect(calls).toHaveLength(1);
+    expect(toldByTurns(await h.entriesOf(SESSION))).toEqual([id]);
+  });
+
   it("is found by the sweep, and told once", async () => {
     await seed();
     await ended();

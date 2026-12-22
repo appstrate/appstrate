@@ -1,5 +1,5 @@
 {
-  "id": "4f1b34a1-c305-4e8d-9987-4a93ce31dd98",
+  "id": "cbdcbef4-672f-4b6b-9c68-2ac14480b346",
   "prevId": "8658846b-e5b0-4ce7-948f-0270b41b6537",
   "version": "7",
   "dialect": "postgresql",
@@ -4648,6 +4648,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "chat_end_owed": {
+          "name": "chat_end_owed",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "root_run_id": {
           "name": "root_run_id",
           "type": "text",
@@ -4979,8 +4986,8 @@
           "method": "btree",
           "with": {}
         },
-        "idx_runs_origin_chat_completed": {
-          "name": "idx_runs_origin_chat_completed",
+        "idx_runs_chat_end_owed": {
+          "name": "idx_runs_chat_end_owed",
           "columns": [
             {
               "expression": "completed_at",
@@ -4990,7 +4997,7 @@
             }
           ],
           "isUnique": false,
-          "where": "\"runs\".\"origin_chat_session_id\" IS NOT NULL",
+          "where": "\"runs\".\"chat_end_owed\"",
           "concurrently": false,
           "method": "btree",
           "with": {}

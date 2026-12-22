@@ -18,7 +18,7 @@
  * A run has exactly one turn, whose id is the run id. A prompt the
  * platform injects into a loop (a run's output re-prompt or deadline nudge, the chat's final
  * step) opens no turn: it is a `reprompt` step of the turn it serves, never a `user` message. A
- * chat turn the platform starts because runs ended opens on one too (`reason: "runs_ended"`).
+ * chat turn the platform starts because runs ended opens on one too ({@link RUNS_ENDED_REASON}).
  *
  * System instructions. A run's transcript opens with one `system` message: the instructions its
  * model is given apart from the conversation (OpenTelemetry's `gen_ai.system_instructions`), once,
@@ -38,6 +38,9 @@ import { boundContent, boundText } from "./bounded-content.ts";
 import { isAttachmentUri } from "./file-uri.ts";
 import { toolPresentationSchema } from "./mcp-presentation.ts";
 import { tokenUsageSchema } from "./token-usage.ts";
+
+/** `reason` of the `reprompt` step opening a chat turn that runs the conversation launched woke. */
+export const RUNS_ENDED_REASON = "runs_ended";
 
 /** Byte budget of one part of an entry as its producer bounds it (`boundTranscriptEntry`). */
 export const TRANSCRIPT_PART_BYTE_LIMIT = 64 * 1024;

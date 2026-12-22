@@ -16,7 +16,7 @@
  */
 
 import { getExternalStoreMessages, type ThreadMessageLike } from "@assistant-ui/react";
-import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+import { RUNS_ENDED_REASON, type PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { AGENT_PROMPT_PART_TYPE } from "@appstrate/core/chat-message";
 import type { LiveTranscriptMessage } from "@appstrate/ui/transcript/state";
 import {
@@ -222,7 +222,7 @@ export function startedByRuns(message: unknown): boolean {
       (entry) =>
         entry.kind === "step" &&
         entry.type === "reprompt" &&
-        asRecordOrNull(entry.data)?.reason === "runs_ended",
+        asRecordOrNull(entry.data)?.reason === RUNS_ENDED_REASON,
     )
   );
 }

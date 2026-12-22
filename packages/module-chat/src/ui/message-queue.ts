@@ -4,7 +4,8 @@
  * Client-side queue of messages typed while the agent is still answering. The
  * server only ever sees ONE user message: when the turn ends, everything queued
  * is joined and sent together. A send that found another turn running comes back
- * at its head, and leaves alone when it is more than text. Pure logic + a tiny
+ * at its head, and leaves alone when it is more than text. assistant-ui's own
+ * `createMessageQueue` sends its items one by one, a turn each. Pure logic + a tiny
  * external store, so React reads it with `useSyncExternalStore` (no setState in
  * effects) and tests need no DOM.
  */
@@ -81,10 +82,8 @@ export interface MessageQueue {
   subscribe: (listener: () => void) => () => void;
   /** Appends a text; blank text is ignored. Returns whether it was queued. */
   add: (text: string) => boolean;
-  /** Puts a refused send back, before what was queued since. */
   putBack: (message: QueuedMessage) => void;
   remove: (index: number) => void;
-  /** Takes the next message to send out of the queue, and clears the stopped mark. */
   take: () => QueuedMessage | undefined;
   markStopped: () => void;
   /** The turn ended without the queue being sent: forget the Stop, keep the items. */

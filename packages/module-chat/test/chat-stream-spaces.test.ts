@@ -233,6 +233,7 @@ describe("a turn across the acting set", () => {
           status: "success",
           completedAt: new Date(),
           originChatSessionId: sessionId,
+          chatEndOwed: true,
         });
         asked.length = 0;
         await wakeConversation(h.platform(engine, overrides).deps, { orgId: ctx.orgId, sessionId });

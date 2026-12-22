@@ -78,6 +78,7 @@ describe("who a woken turn acts for", () => {
       status: "success",
       completedAt: new Date(),
       originChatSessionId: sessionId,
+      chatEndOwed: true,
     });
     await wakeConversation(
       { dispatch: async (request) => app.fetch(request), transcript: transcriptService },
@@ -201,6 +202,7 @@ describe("a woken turn under the role preview of the last send", () => {
       status: "success",
       completedAt: new Date(),
       originChatSessionId: sessionId,
+      chatEndOwed: true,
     });
     await wakeConversation(deps, { orgId: owner.orgId, sessionId });
     await settle();

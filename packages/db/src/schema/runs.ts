@@ -235,6 +235,9 @@ export const runs = pgTable(
     originChatSessionId: text("origin_chat_session_id"),
     originRunId: text("origin_run_id"),
     originToolCallId: text("origin_tool_call_id"),
+    // The conversation that launched the run is not told its end yet: true from the creation of a
+    // run it launched, false in the transaction that stores what tells it (module-chat).
+    chatEndOwed: boolean("chat_end_owed").notNull().default(false),
     // The root of the run tree this run belongs to: set only on a run launched by the platform's
     // native `start_run` tool (its parent is `origin_run_id`), NULL on every other run, a tree's
     // root included. Counts a root's living descendants for the tree's cap.
@@ -390,10 +393,10 @@ export const runs = pgTable(
     index("idx_runs_origin_chat_session_started")
       .on(table.originChatSessionId, table.startedAt)
       .where(sql`${table.originChatSessionId} IS NOT NULL`),
-    // Sweep of the recent ends no conversation was told (module-chat `owedConversations`).
-    index("idx_runs_origin_chat_completed")
+    // The sweep of the ends owed to a conversation (module-chat `owedConversations`).
+    index("idx_runs_chat_end_owed")
       .on(table.completedAt)
-      .where(sql`${table.originChatSessionId} IS NOT NULL`),
+      .where(sql`${table.chatEndOwed}`),
     index("idx_runs_origin_run_started")
       .on(table.originRunId, table.startedAt)
       .where(sql`${table.originRunId} IS NOT NULL`),

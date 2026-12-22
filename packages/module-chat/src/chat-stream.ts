@@ -74,6 +74,7 @@ import {
   fileSpaceId,
   openSession,
   recordAnswer,
+  storeTurnEntry,
   storeUserEntry,
   titleFromText,
   touchSessionSpaces,
@@ -91,7 +92,12 @@ import { turnCapabilities } from "./capabilities.ts";
 import { mintTurnId, SESSION_ID_PATTERN } from "./session-id.ts";
 import { userEntryOf, type UserEntryBody } from "./user-entry.ts";
 import type { ChatTurnAccepted } from "./attachments.ts";
-import { openWokenTurn, USAGE_NOT_ALLOWED_TYPE, wakeConversation } from "./run-wake.ts";
+import {
+  noticeOwedRuns,
+  openWokenTurn,
+  USAGE_NOT_ALLOWED_TYPE,
+  wakeConversation,
+} from "./run-wake.ts";
 import { wokenSessionOf } from "./wake-auth.ts";
 
 function usageRejectionResponse(rejection: UsageRejection): Response {
@@ -557,6 +563,8 @@ ${contextBlock}`;
   };
 
   let prompt: TurnPrompt;
+  /** The runs whose end the prompt tells: told once the turn closed, on an error included. */
+  let promptedRunIds: readonly string[] = [];
   let uploads: ChatTurnAccepted["uploads"] = [];
   let history: TranscriptEntry[];
   try {
@@ -617,7 +625,7 @@ ${contextBlock}`;
       prompt = { ...entry, id: String(position), turn_id: turnId };
       uploads = userEntry.uploads;
     } else {
-      prompt = await openWokenTurn({
+      ({ prompt, runIds: promptedRunIds } = await openWokenTurn({
         transcript: deps.transcript,
         conversation: { orgId, sessionId: chatSessionId },
         turnId,
@@ -631,7 +639,7 @@ ${contextBlock}`;
             ...(viewAs !== undefined && { [VIEW_AS_HEADER]: viewAs }),
           },
         },
-      });
+      }));
     }
   } catch (err) {
     await abandonClaim();
@@ -680,10 +688,16 @@ ${contextBlock}`;
   const promptPosition = Number(prompt.id);
   let lastPosition = promptPosition;
   const sink = {
-    async append(entry: TranscriptEntryBody): Promise<number> {
-      const [position] = await deps.transcript.append(orgId, { chatSessionId, turnId }, [entry]);
-      lastPosition = Math.max(lastPosition, position!);
-      return position!;
+    async append(entry: TranscriptEntryBody, endedRunId?: string): Promise<number> {
+      const closes = entry.kind === "step" && entry.type === "turn_end";
+      const position = await storeTurnEntry(
+        deps.transcript,
+        { orgId, sessionId: chatSessionId, turnId },
+        entry,
+        closes ? promptedRunIds : endedRunId ? [endedRunId] : [],
+      );
+      lastPosition = Math.max(lastPosition, position);
+      return position;
     },
     ...(live ? { live } : {}),
   };
@@ -757,11 +771,8 @@ ${contextBlock}`;
       unregisterStop();
       await clearActiveStream(chatSessionId, turnId).catch(() => {});
       // The runs that ended meanwhile. A person who stopped the turn gets no other at once.
-      void wakeConversation(
-        deps,
-        { orgId, sessionId: chatSessionId },
-        { noticesOnly: generation.signal.aborted },
-      );
+      const tell = generation.signal.aborted ? noticeOwedRuns : wakeConversation;
+      void tell(deps, { orgId, sessionId: chatSessionId });
     });
   const running = turnEnded
     .then(async (outcome) => {

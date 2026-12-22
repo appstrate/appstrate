@@ -2,9 +2,9 @@
 
 /**
  * Waking a conversation when a run it launched ends: a turn starts, whose prompt tells the model
- * the run's result. Nothing is queued: what is owed is read from the transcript
- * (`run-reconcile.ts`) by the run's terminal event, by the end of every turn, and by a sweep for
- * the ends whose process died before either.
+ * the run's result. Nothing is queued: what is owed is read from the runs (`run-reconcile.ts`) by
+ * the run's terminal event, by the end of every turn, and by a sweep for the ends whose process
+ * died before either.
  *
  * The turn goes through the chat's own route as the conversation's user (`wake-auth.ts`), so every
  * gate applies. It claims the conversation before it lists what is owed ({@link openWokenTurn}):
@@ -26,6 +26,7 @@ import {
 } from "@appstrate/core/start-run-client";
 import {
   boundTranscriptEntry,
+  RUNS_ENDED_REASON,
   TRANSCRIPT_PART_BYTE_LIMIT,
   type TranscriptEntry,
 } from "@appstrate/core/transcript";
@@ -39,7 +40,6 @@ import {
   owedConversations,
   owedRuns,
   postOwedNotices,
-  RUNS_ENDED_REASON,
   TURN_WAIT_MS,
   type ConversationRef,
   type OwedRun,
@@ -153,7 +153,11 @@ export async function openWokenTurn(input: {
   history: readonly TranscriptEntry[];
   client: StartRunClientOptions;
   readsTimeoutMs?: number;
-}): Promise<WakePromptBody & { id: string; turn_id: string }> {
+}): Promise<{
+  prompt: WakePromptBody & { id: string; turn_id: string };
+  /** The runs it tells the end of. */
+  runIds: string[];
+}> {
   const { transcript, conversation, turnId } = input;
   if (wokenTurnsOf(input.history) >= MAX_WOKEN_TURNS) {
     throw forbidden("This conversation answers no more ended runs until its user writes.");
@@ -187,7 +191,10 @@ export async function openWokenTurn(input: {
   if (position === undefined) {
     throw conflict("chat_turn_in_flight", "Another turn told the conversation its ended runs.");
   }
-  return { ...prompt, id: String(position), turn_id: turnId };
+  return {
+    prompt: { ...prompt, id: String(position), turn_id: turnId },
+    runIds: ended.map((run) => run.id),
+  };
 }
 
 interface Refusal {
@@ -249,26 +256,35 @@ async function wake(deps: WakeDeps, conversation: ConversationRef): Promise<Refu
 
 const waitedTooLong = () => new Date(Date.now() - TURN_WAIT_MS);
 
+/** `tell`, held as a turn is at shutdown, its failure logged: the runs stay owed. */
+function telling<T>(conversation: ConversationRef, tell: () => Promise<T>): Promise<T | undefined> {
+  if (stopped) return Promise.resolve(undefined);
+  const told = tell().catch((err: unknown) => {
+    logger.warn("chat: telling ended runs failed", { ...conversation, err: String(err) });
+    return undefined;
+  });
+  trackTurn(told);
+  return told;
+}
+
 /**
- * Tell a conversation the ended runs it is owed, with a turn on them unless `noticesOnly` (a date:
- * those ended before it). Never throws. Resolves to the refusal of the turn, if one was refused.
+ * Tell a conversation the ended runs it is owed, in a turn on them. Never throws. Resolves to the
+ * refusal of the turn, if one was refused.
  */
 export function wakeConversation(
   deps: WakeDeps,
   conversation: ConversationRef,
-  { noticesOnly = false }: { noticesOnly?: boolean | Date } = {},
 ): Promise<Refusal | undefined> {
-  if (stopped) return Promise.resolve(undefined);
-  const waking = (async () => {
-    if (!noticesOnly) return wake(deps, conversation);
-    const endedBefore = noticesOnly === true ? undefined : noticesOnly;
-    await postOwedNotices(deps.transcript, conversation, endedBefore);
-  })().catch((err: unknown) => {
-    logger.warn("chat: telling ended runs failed", { ...conversation, err: String(err) });
-    return undefined;
-  });
-  trackTurn(waking);
-  return waking;
+  return telling(conversation, () => wake(deps, conversation));
+}
+
+/** Tell it those ended before `endedBefore`, or all of them, by their notices alone. Never throws. */
+export function noticeOwedRuns(
+  deps: Pick<WakeDeps, "transcript">,
+  conversation: ConversationRef,
+  endedBefore?: Date,
+): Promise<number | undefined> {
+  return telling(conversation, () => postOwedNotices(deps.transcript, conversation, endedBefore));
 }
 
 /** Once a turn is refused for capacity, no other is tried: the slots left are people's. */
@@ -278,10 +294,12 @@ export async function sweepOwedConversations(
 ): Promise<void> {
   let full = false;
   for (const conversation of await owedConversations(endedBefore)) {
-    const refusal = await wakeConversation(deps, conversation, {
-      noticesOnly: full && waitedTooLong(),
-    });
-    full ||= refusal?.code === "chat_capacity";
+    if (full) {
+      await noticeOwedRuns(deps, conversation, waitedTooLong());
+      continue;
+    }
+    const refusal = await wakeConversation(deps, conversation);
+    full = refusal?.code === "chat_capacity";
   }
 }
 

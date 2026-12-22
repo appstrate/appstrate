@@ -20,6 +20,7 @@
 
 import type { PresentationSubject, ToolPresentation } from "@appstrate/core/mcp-presentation";
 import {
+  RUNS_ENDED_REASON,
   runLaunchedStepDataSchema,
   type PublicTranscriptEntry,
   type RunLaunchedStepData,
@@ -158,7 +159,8 @@ function partialArguments(content: string): unknown {
 function endedRuns(step: StepEntry): Record<string, unknown>[] | undefined {
   const data = asRecordOrNull(step.data);
   const tells =
-    step.type === "child_run_ended" || (step.type === "reprompt" && data?.reason === "runs_ended");
+    step.type === "child_run_ended" ||
+    (step.type === "reprompt" && data?.reason === RUNS_ENDED_REASON);
   if (!tells) return undefined;
   return Array.isArray(data?.runs)
     ? data.runs.flatMap((run) => {

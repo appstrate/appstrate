@@ -58,6 +58,7 @@ describe("run launch origin", () => {
         runId: runs.originRunId,
         chatSessionId: runs.originChatSessionId,
         toolCallId: runs.originToolCallId,
+        chatEndOwed: runs.chatEndOwed,
       })
       .from(runs)
       .where(eq(runs.id, runId));
@@ -152,6 +153,7 @@ describe("run launch origin", () => {
       runId: null,
       chatSessionId: sessionId,
       toolCallId: "toolu_inline",
+      chatEndOwed: true,
     });
 
     const dto = await app.request(`/api/runs/${runId}`, { headers: authHeaders(ctx) });
@@ -184,6 +186,7 @@ describe("run launch origin", () => {
       runId: null,
       chatSessionId: null,
       toolCallId: "toolu_inline",
+      chatEndOwed: true,
     });
   });
 
@@ -206,6 +209,7 @@ describe("run launch origin", () => {
       runId: null,
       chatSessionId: sessionId,
       toolCallId: "toolu_mcp",
+      chatEndOwed: true,
     });
   });
 
@@ -262,6 +266,7 @@ describe("run launch origin", () => {
         runId: null,
         chatSessionId: null,
         toolCallId: null,
+        chatEndOwed: false,
       });
     }
     expect(await entriesOf({ chatSessionId: "chs_deleted" })).toEqual([]);
@@ -300,7 +305,12 @@ describe("run launch origin", () => {
       [internalDispatchHeader()[0]]: "forged",
     };
     const runId = await launchedRunId(await app.request(inlineRequest(forged)));
-    expect(await originOf(runId)).toEqual({ runId: null, chatSessionId: null, toolCallId: null });
+    expect(await originOf(runId)).toEqual({
+      runId: null,
+      chatSessionId: null,
+      toolCallId: null,
+      chatEndOwed: false,
+    });
 
     // The chat's own bearer sent over HTTP names its conversation, and still launches no origin.
     const bearer = loopbackHeaders(ctx, ctx.orgId, {
@@ -315,6 +325,7 @@ describe("run launch origin", () => {
       runId: null,
       chatSessionId: null,
       toolCallId: null,
+      chatEndOwed: false,
     });
     expect(await entriesOf({ chatSessionId: sessionId })).toEqual([]);
   });

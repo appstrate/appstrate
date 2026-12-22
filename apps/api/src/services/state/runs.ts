@@ -720,11 +720,8 @@ interface CreateRunParams {
   payerUserId?: string | null;
   /** What launched the run in-process: `runs.origin_*`. */
   launchOrigin?: LaunchOrigin | undefined;
-  /**
-   * The run joins its launching run's tree (`launchOrigin` names that run): the native
-   * `start_run` tool. Admitted under the tree's cap, with `runs.root_run_id` set.
-   */
-  joinsRunTree?: boolean;
+  /** The run that launched this one with `start_run`: it joins its tree, under the tree's cap. */
+  treeParentRunId?: string | undefined;
 }
 
 /** A tree root's living (`pending`/`running`) descendants, at most; its depth is unbounded. */
@@ -767,12 +764,14 @@ async function admitRunTreeChild(tx: DbTx, scope: OrgScope, parentRunId: string)
   return rootRunId;
 }
 
-/** The `runs.origin_*` values of a launch; all NULL when nothing in-process launched it. */
+/** What a run records of its launch: nothing in-process launched it when all are empty. */
 function launchOriginColumns(origin: LaunchOrigin | undefined) {
+  const chatSessionId = origin && "chatSessionId" in origin ? origin.chatSessionId : null;
   return {
     originRunId: origin && "runId" in origin ? origin.runId : null,
-    originChatSessionId: origin && "chatSessionId" in origin ? origin.chatSessionId : null,
+    originChatSessionId: chatSessionId,
     originToolCallId: origin?.toolCallId ?? null,
+    chatEndOwed: chatSessionId !== null,
   };
 }
 
@@ -913,11 +912,9 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
     }
 
     const origin = await resolveLaunchOrigin(tx, scope, params.launchOrigin);
-    const treeParentRunId =
-      params.joinsRunTree && params.launchOrigin && "runId" in params.launchOrigin
-        ? params.launchOrigin.runId
-        : null;
-    const rootRunId = treeParentRunId ? await admitRunTreeChild(tx, scope, treeParentRunId) : null;
+    const rootRunId = params.treeParentRunId
+      ? await admitRunTreeChild(tx, scope, params.treeParentRunId)
+      : null;
 
     // Last of the admission locks: `run_number` is per (org, space, package) and
     // nothing outside this file takes it, but it is still acquired after the

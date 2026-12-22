@@ -20,7 +20,8 @@
 
 import { withChatToolCall, type ChatTurnRef } from "../launch-origin.ts";
 import { createCallPresentations, type CallPresentations } from "./call-presentation.ts";
-import type { InlineRunModel } from "@appstrate/core/start-run-client";
+import { isStartRunTerminalStatus, type InlineRunModel } from "@appstrate/core/start-run-client";
+import { asRecordOrNull } from "@appstrate/core/safe-json";
 import {
   ACTIVE_SPACES_META_KEY,
   defaultMcpSpaceId,
@@ -114,6 +115,8 @@ interface PiToolResult {
   connectOffers?: ConnectOffer[];
   /** Platform-owned metadata for the UI. Remote result text never supplies destinations. */
   actedSpaceIds?: readonly string[];
+  /** The run the call returned ended, whose end its stored response tells; never stored itself. */
+  endedRunId?: string;
   terminate?: boolean;
   /**
    * The platform marked the result relayed (`_meta["dev.appstrate/relayed"]`): a third party
@@ -828,7 +831,24 @@ async function finishPlatformResult(
       turnBudget,
     );
   }
-  return withTurnBudgetNote({ ...linkedToPi(link(visible)), ...acted }, turnBudget);
+  const endedRunId = toolName === "invoke_operation" ? endedRunOf(received) : undefined;
+  return withTurnBudgetNote(
+    { ...linkedToPi(link(visible)), ...acted, ...(endedRunId && { endedRunId }) },
+    turnBudget,
+  );
+}
+
+/**
+ * The head of a run as the API serves it, up to its status: no nested value comes before it. Read
+ * where the MCP server cut the body, which is then no JSON.
+ */
+const RUN_HEAD = /^\{"id":"(?<id>[^"]+)"[^{}]*?"status":"(?<status>[^"]+)"/;
+
+/** The run an operation answered itself, ended (`getRun` read it, `cancelRun` did it). */
+function endedRunOf(received: CallToolResult): string | undefined {
+  const body = asRecordOrNull(received.structuredContent)?.body;
+  const run = typeof body === "string" ? RUN_HEAD.exec(body)?.groups : asRecordOrNull(body);
+  return typeof run?.id === "string" && isStartRunTerminalStatus(run.status) ? run.id : undefined;
 }
 
 /** A redacted result as the model reads it, after the turn's budget step. */
@@ -1140,8 +1160,13 @@ function makeStartRunExtension(
           }
         }
         // The final step is the call's response, the budget note appended to its `content`.
+        const { id, done } = finalPayload;
         return withTurnBudgetNote(
-          { ...toPiToolResult(finalPayload, startRunScope), actedSpaceIds: [target.id] },
+          {
+            ...toPiToolResult(finalPayload, startRunScope),
+            actedSpaceIds: [target.id],
+            ...(done === true && typeof id === "string" && { endedRunId: id }),
+          },
           ctx.turnBudget,
         );
       },

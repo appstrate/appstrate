@@ -15,6 +15,7 @@ import {
   chatSessionSpaces,
   chatSkillStatusValues,
   files,
+  runs,
   type ChatTurnChoices,
 } from "@appstrate/db/schema";
 import { toPgSafe } from "@appstrate/db/pg-safe";
@@ -450,7 +451,52 @@ export async function recordAnswer(sessionId: string, position: number): Promise
   if (owner) notifySessionUpdate(sessionId, owner.orgId, owner.userId);
 }
 
-/** The turn id a run's notice opens: one per run, which is how the run reads as told. */
+/**
+ * The conversation is no longer owed the end of `runIds` (`runs.chat_end_owed`), those of them it
+ * launched. In the transaction storing the entry that tells them, under the conversation row's
+ * lock and before the append, whose own lock is the last a transaction takes.
+ */
+async function markEndsTold(
+  tx: ChatTx,
+  { orgId, sessionId }: { orgId: string; sessionId: string },
+  runIds: readonly string[],
+): Promise<void> {
+  await tx
+    .update(runs)
+    .set({ chatEndOwed: false })
+    .where(
+      and(
+        inArray(runs.id, [...runIds]),
+        eq(runs.orgId, orgId),
+        eq(runs.originChatSessionId, sessionId),
+        eq(runs.chatEndOwed, true),
+      ),
+    );
+}
+
+/** Store one entry of a turn, with the runs whose end it tells. Returns its position. */
+export async function storeTurnEntry(
+  transcript: ChatPlatformDeps["transcript"],
+  turn: { orgId: string; sessionId: string; turnId: string },
+  entry: TranscriptEntryBody,
+  endedRunIds: readonly string[],
+): Promise<number> {
+  const { orgId, sessionId, turnId } = turn;
+  const append = async (tx?: ChatTx) =>
+    (await transcript.append(orgId, { chatSessionId: sessionId, turnId }, [entry], tx))[0]!;
+  if (endedRunIds.length === 0) return append();
+  return db.transaction(async (tx) => {
+    await tx
+      .select({ id: chatSessions.id })
+      .from(chatSessions)
+      .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.orgId, orgId)))
+      .for("key share");
+    await markEndsTold(tx, turn, endedRunIds);
+    return append(tx);
+  });
+}
+
+/** The turn id a run's notice opens: one per run. */
 export function runNoticeTurnId(runId: string): string {
   return `run_notice_${runId}`;
 }
@@ -488,6 +534,11 @@ export async function persistNotices(input: {
   const { transcript, sessionId, orgId, noticesOf } = input;
   const written = await behindSession(input, noLiveTurn(), async (tx) => {
     const notices = await noticesOf(tx);
+    await markEndsTold(
+      tx,
+      input,
+      notices.map((notice) => notice.runId),
+    );
     let last: number | undefined;
     for (const notice of notices) {
       // A closed turn: a reader that finds the transcript ending on an open one takes the
