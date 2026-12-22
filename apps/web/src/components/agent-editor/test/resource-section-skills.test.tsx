@@ -6,16 +6,15 @@
  */
 
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { isValidElement, type ReactNode } from "react";
+import { isValidElement, type ReactElement, type ReactNode } from "react";
 import type { QueryClient } from "@tanstack/react-query";
 import i18n, { i18nReady } from "../../../i18n.ts";
 import { $api } from "../../../api/client.ts";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
 import { memberSpaceClient, renderInSpace, testSpace } from "../../../test/space-context.ts";
 import { ACROSS_SPACES, packageKeys } from "../../../lib/query-keys.ts";
-import { OptionSelect } from "../../app-ui/option-select.tsx";
+import { DataTable, type DataColumn } from "../../data-table.tsx";
 import { ResourceSection } from "../resource-section.tsx";
-import { SkillLoadingCells } from "../skill-loading.tsx";
 import { getResourceEntries, setResourceEntries } from "../utils.ts";
 import type { ResourceEntry } from "../types.ts";
 
@@ -107,12 +106,17 @@ describe("the loading choice of a skill", () => {
       const walk = (node: ReactNode): void => {
         if (Array.isArray(node)) return node.forEach(walk);
         if (!isValidElement<Record<string, unknown>>(node)) return;
-        if (node.type === SkillLoadingCells) {
-          const props = node.props as Parameters<typeof SkillLoadingCells>[0];
-          if (props.entry.id === id) walk(SkillLoadingCells(props));
-        } else if (node.type === OptionSelect) {
-          (node.props.onValueChange as (value: string) => void)(choice);
-        } else walk(node.props.children as ReactNode);
+        if (node.type !== DataTable) return walk(node.props.children as ReactNode);
+        const { columns, rows } = node.props as {
+          columns: DataColumn<ResourceEntry>[];
+          rows: ResourceEntry[];
+        };
+        const select = columns
+          .find((column) => column.id === "loading")!
+          .cell(rows.find((row) => row.id === id)!) as ReactElement<{
+          onValueChange: (value: string) => void;
+        }>;
+        select.props.onValueChange(choice);
       };
       const Probe = () => {
         walk(
@@ -149,6 +153,32 @@ describe("the loading choice of a skill", () => {
     });
     expect(markup).toMatch(new RegExp(`<button[^>]*aria-label="Loading of ${PDF}"`));
     expect(cells(markup, PDF)[2]).toContain("On demand");
+  });
+});
+
+describe("the table too narrow for its columns", () => {
+  it("keeps the skill's name and its menu in place", () => {
+    const heads = html([skill(PDF)], seed([PDF])).match(/<th\b[^>]*>/g)!;
+    const column = (head: string) => head.match(/data-column="(\w+)"/)![1];
+    expect(heads.map(column)).toEqual(["name", "version", "loading", "weight", "actions"]);
+    expect(heads.filter((head) => head.includes("sticky")).map(column)).toEqual([
+      "name",
+      "actions",
+    ]);
+  });
+});
+
+describe("a skill the catalogue does not return", () => {
+  it("is flagged under its name when the catalogue is read", () => {
+    const row = cells(html([skill(PDF), skill(TONE)], seed([PDF])), TONE);
+    expect(row[0]).toContain(i18n.t("agents:editor.dependencyMissing"));
+    expect(row[1]).toBe("");
+  });
+
+  it("shows its range, unflagged, under a line saying the catalogue is out of reach", () => {
+    const markup = html([skill(PDF)], memberSpaceClient([testSpace("spc_a", [])]));
+    expect(markup).toContain(i18n.t("agents:editor.catalogUnreadable"));
+    expect(cells(markup, PDF).slice(0, 2)).toEqual([PDF, "^1.0.0"]);
   });
 });
 

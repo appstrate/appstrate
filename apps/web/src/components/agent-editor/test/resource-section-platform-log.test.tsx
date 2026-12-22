@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The platform integration's row says when the agent does not reach its `log` tool: runs of such
- * an agent cannot write its own progress entries, whatever the prompt asks (#2125). The rule is core's
- * `selectsPlatformLog`; this pins that the row reads it.
+ * A line above the integrations says when the agent does not reach the platform's `log` tool: runs
+ * of such an agent cannot write its own progress entries, whatever the prompt asks (#2125). The
+ * rule is core's `selectsPlatformLog`; this pins that the section reads it.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -25,7 +25,7 @@ function renderSection(entries: ResourceEntry[], listed?: string[]): string {
   if (listed) {
     queryClient.setQueryData(
       packageKeys.list("integrations", "org_1", "spc_a"),
-      listed.map((id) => ({ id })),
+      listed.map((id) => ({ id, description: `Description de ${id}` })),
     );
   }
   return renderInSpace(
@@ -47,7 +47,7 @@ const platform = (tools?: ResourceEntry["tools"]): ResourceEntry => ({
   ...(tools === undefined ? {} : { tools }),
 });
 
-describe("ResourceSection — the platform row and its `log` tool", () => {
+describe("ResourceSection — the platform's `log` tool", () => {
   it.each([
     ["selects no tool", platform([])],
     ["selects tools without `log`", platform(["note", "pin"])],
@@ -64,9 +64,22 @@ describe("ResourceSection — the platform row and its `log` tool", () => {
     expect(renderSection([entry])).not.toContain("platform-no-log");
   });
 
-  it("warns on the platform row only, not on another integration's row", () => {
-    const html = renderSection([platform(["note"]), { id: "@acme/gmail", version: "^1.0.0" }]);
+  it("warns once, above the table, and leaves the row its description", () => {
+    const html = renderSection(
+      [platform(["note"]), { id: "@acme/gmail", version: "^1.0.0" }],
+      [PLATFORM_INTEGRATION_ID, "@acme/gmail"],
+    );
     expect(html.match(/data-testid="platform-no-log"/g)).toHaveLength(1);
+    const [above, table] = html.split("<table");
+    expect(above).toContain("platform-no-log");
+    expect(table).toContain(`Description de ${PLATFORM_INTEGRATION_ID}`);
+  });
+
+  it("stays quiet about another integration, and when the platform row is flagged missing", () => {
+    expect(renderSection([{ id: "@acme/gmail", tools: ["note"] }])).not.toContain(
+      "platform-no-log",
+    );
+    expect(renderSection([platform([])], ["@acme/gmail"])).not.toContain("platform-no-log");
   });
 });
 
