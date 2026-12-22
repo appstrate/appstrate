@@ -2313,8 +2313,10 @@ describe("a run whose plan holds a local source", () => {
     /** A runner that tells when its loop has ended and the run's closing has begun. */
     function closingRunner() {
       let finalizing = false;
+      let signal: AbortSignal | undefined;
       class Closing extends PiRunner {
         override run(...[ctx]: Parameters<PiRunner["run"]>) {
+          signal = ctx.signal;
           return super.run({
             ...ctx,
             eventSink: {
@@ -2330,6 +2332,7 @@ describe("a run whose plan holds a local source", () => {
       return {
         createRunner: (options: PiRunnerOptions) => new Closing(options),
         reached: () => finalizing,
+        stopped: () => signal?.aborted === true,
       };
     }
 
@@ -2359,7 +2362,7 @@ describe("a run whose plan holds a local source", () => {
             headers: authHeaders(ctx),
           }),
         );
-        await Bun.sleep(25);
+        await seen(closing.stopped, "the stop");
         releaseStart();
         const response = await cancel;
         await done;
