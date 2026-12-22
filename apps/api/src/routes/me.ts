@@ -119,7 +119,7 @@ import { getEndUser } from "../services/end-users.ts";
 import { recordAuditFromContext } from "../services/audit.ts";
 import { forbidden, unauthorized } from "../lib/errors.ts";
 import { readJsonBody } from "@appstrate/core/request-body";
-import { listResponse } from "@appstrate/core/list-query";
+import { listResponse, parseStrictQuery } from "@appstrate/core/list-query";
 import { connectionAudience } from "../services/connection-audience.ts";
 
 const router = new Hono<AppEnv>();
@@ -312,6 +312,8 @@ function memberPinOwner(c: Context<AppEnv>, verb: string): string {
   return user.id;
 }
 
+const integrationPinsQuerySchema = z.strictObject({ agent_package_id: z.string().optional() });
+
 router.get(
   "/integration-pins",
   requireCeiling("integrations", "read"),
@@ -324,7 +326,7 @@ router.get(
       // than 403 so the picker can render without special-casing the actor.
       return c.json(listResponse([]));
     }
-    const agentPackageId = c.req.query("agent_package_id");
+    const { agent_package_id: agentPackageId } = parseStrictQuery(c, integrationPinsQuerySchema);
     // Omitted = an empty list, not a 400: the picker renders before it has an agent.
     if (!agentPackageId) return c.json(listResponse([]));
     const scope = getSpaceScope(c);

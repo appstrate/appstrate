@@ -66,11 +66,7 @@ import { parseScopedName } from "@appstrate/core/naming";
 import { z } from "zod";
 import { SKILL_URI_PREFIX } from "@appstrate/core/skill-address";
 import { getMeResultSchema } from "@appstrate/core/me-context";
-import {
-  CONNECTION_RESOLUTION_WARNING_CODES,
-  RUN_LAUNCH_WARNING_CODES,
-  MAX_CONNECTIONS_PER_INTEGRATION,
-} from "@appstrate/core/integration";
+import { MAX_CONNECTIONS_PER_INTEGRATION } from "@appstrate/core/integration";
 import { CONTEXT_FREE_FILENAMES_PHRASE } from "@appstrate/afps-runtime/bundle";
 import {
   CHUNK_REQUEST_PROPERTIES,
@@ -192,7 +188,7 @@ import {
   type OrgWideToolSpaces,
 } from "./spaces.ts";
 import { connectionIdSetJsonSchema } from "../../openapi/paths/integrations.ts";
-import { SERVED_WITHOUT_CONNECTION_DISTINCTION } from "./agent-prompt-render.ts";
+import { START_RUN_WARNINGS_PHRASE } from "../../lib/launch-warnings-text.ts";
 
 /** Issue an in-process request back through the platform app. */
 export type Dispatch = (req: Request) => Promise<Response>;
@@ -1793,16 +1789,6 @@ export const START_RUN_DEFAULT_WAIT_SECONDS = 50;
 /** Ceiling of the `wait` argument, in seconds: the fallback wait ceiling of `start_run`. */
 export const START_RUN_MAX_WAIT_SECONDS = START_RUN_MAX_MS / 1000;
 
-export const WARNING_CODES_PHRASE = CONNECTION_RESOLUTION_WARNING_CODES.map((c) => `\`${c}\``).join(
-  ", ",
-);
-
-/** The launch warnings about the run itself rather than an integration it started without. */
-const RUN_LAUNCH_WARNING_PHRASE =
-  `${RUN_LAUNCH_WARNING_CODES.map((c) => `\`${c}\``).join(", ")} (\`field\` \`skills.<id>\`): ` +
-  "the run started, but no integration it declares gives it a workspace, so that skill's " +
-  "scripts cannot run";
-
 /** What a `done:false` result asks of any other caller, which nothing tells that the run ended. */
 export const START_RUN_LONG_POLL_RESUME = `${START_RUN_RESUME_INSTRUCTION} \`query: { wait: true }\` holds that read until the run ends.`;
 
@@ -2009,12 +1995,7 @@ function buildStartRunTool(ctx: McpToolContext, inline: boolean): AppstrateToolD
       " }` when the run reaches a terminal status; `result` is the run's `{ output }` or, when it " +
       "gave none, `{ message }`, its last message; `error` is the run's own failure" +
       (ctx.orgSpaces ? " and `space` the space it ran in" : "") +
-      ". `warnings` (`[]` when none) names declared " +
-      "integrations, each with the code that state raises as an error " +
-      `on a required integration (${WARNING_CODES_PHRASE}; ` +
-      "`integration_unbound` alone: a pin or override bound none): " +
-      `${SERVED_WITHOUT_CONNECTION_DISTINCTION}; and ` +
-      `${RUN_LAUNCH_WARNING_PHRASE}. If its wait ends first, it ` +
+      `. ${START_RUN_WARNINGS_PHRASE}. If its wait ends first, it ` +
       `returns \`done:false\` with the run \`id\`. ${chat ? START_RUN_CHAT_RESUME : START_RUN_RESUME_INSTRUCTION} ` +
       "After `done:true`, do NOT call `getRun` to wait; the run is over. " +
       "File deliverables: every file the run publishes, with its `publish_file` tool or, with a " +
@@ -2112,8 +2093,9 @@ function buildStartRunTool(ctx: McpToolContext, inline: boolean): AppstrateToolD
             "retry path for a `409 must_choose_connection` launch error — that error lists the " +
             "integration and its `candidate_connections`, each with a `label`, an " +
             "`account_id`, `owned_by_actor`, `needs_reconnection`, `scopes_granted`, " +
-            "`missing_scopes` and `extra_scopes`; pick the candidates the task needs — never one with " +
-            "`needs_reconnection: true` or a non-empty `missing_scopes`, the run fails on it — and " +
+            "`missing_scopes`, `extra_scopes` and `refused_broader`; pick the candidates the task needs — " +
+            "never one with `needs_reconnection: true`, `refused_broader: true` or a non-empty " +
+            "`missing_scopes`, the run fails on it — and " +
             "retry the SAME call with their `id`s here. Those fields are what tells the candidates " +
             "apart, so read them rather than listing connections separately. Each key is the " +
             "integration id itself (`@scope/integration`) — NOT the " +
@@ -2320,11 +2302,8 @@ function projectFileRow(raw: unknown): Record<string, unknown> | null {
     runId: asString(r?.runId) ?? null,
     packageId: asString(r?.packageId) ?? null,
     createdAt: asString(r?.createdAt) ?? null,
-    // Surface the same access capabilities the REST DTO carries (computed by the
-    // one `getFileCapabilities`), so the model can tell before a
-    // `resources/read` whether it will get bytes (`downloadable`) or an opaque
-    // reference (`capabilities.metadata` false).
-    downloadable: r?.downloadable === true,
+    // The capabilities of the REST DTO, so the model can tell before a read whether it
+    // will get the bytes (`download`) or an opaque reference (`metadata` false).
     capabilities: asRecord(r?.capabilities) ?? null,
   };
 }
@@ -2337,7 +2316,10 @@ function buildListFilesTool(ctx: McpToolContext): AppstrateToolDefinition {
       "(`user_upload`) and deliverables agents published from runs (`agent_output`). Filter by " +
       "`runId`, `chat_session_id`, or `purpose`. Each row carries an `appfile://` URI you can " +
       "pass verbatim into a start_run input file field (to feed a file to another agent) " +
-      "or read with read. Returns `{ files: [...], hasMore }`.",
+      "or read with read. Each row's `capabilities` says what you may do with it: with " +
+      "`download` false (a file someone else attached), read returns its metadata only and " +
+      "start_run refuses its URI; with `metadata` false, its name and type are placeholders. " +
+      "Returns `{ files: [...], hasMore }`.",
     annotations: {
       title: "List files",
       readOnlyHint: true,
@@ -2586,7 +2568,6 @@ function buildFileResourceReader(ctx: McpToolContext): {
             mime: view.mime,
             ...(view.sha256 !== undefined ? { sha256: view.sha256 } : {}),
             size: row.size,
-            downloadable: caps.download,
             capabilities: caps,
             ...(caps.download ? { content_url: `${ctx.origin}/api/files/${row.id}/content` } : {}),
             note,

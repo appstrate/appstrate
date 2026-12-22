@@ -20,7 +20,7 @@
 import { describe, it, expect, beforeEach, afterAll } from "bun:test";
 import { eq } from "drizzle-orm";
 import { session, user } from "@appstrate/db/schema";
-import { setPostBootstrapOrgHook, _authHookSlotsForTesting } from "@appstrate/db/auth";
+import { _authHookSlotsForTesting } from "@appstrate/db/auth";
 import { getTestApp } from "../../helpers/app.ts";
 import { restoreAfterSuite } from "../../helpers/auth.ts";
 import { useAuthEnv } from "../../helpers/auth-env.ts";
@@ -65,7 +65,6 @@ async function spendBudget(headers: Record<string, string>): Promise<void> {
 }
 
 restoreAfterSuite(_authHookSlotsForTesting.realmResolver);
-restoreAfterSuite(_authHookSlotsForTesting.postBootstrapOrg);
 
 describe("Better Auth rate limiting keys on the platform-resolved client IP", () => {
   beforeEach(async () => {
@@ -132,7 +131,6 @@ describe("an auth.api-backed route hands Better Auth the platform's address", ()
     await truncateAll();
     await flushRedis();
     _resetBootstrapTokenForTesting();
-    setPostBootstrapOrgHook(async () => {});
     setTrustProxy("true");
     setAuthEnv({
       AUTH_BOOTSTRAP_TOKEN: BOOTSTRAP_TOKEN,

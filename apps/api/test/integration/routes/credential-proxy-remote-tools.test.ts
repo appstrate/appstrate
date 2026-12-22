@@ -1000,13 +1000,13 @@ describe("the typed tools of a remote MCP integration", () => {
     });
     expect(called.status).toBe(400);
     expect(((await called.json()) as { code: string }).code).toBe("validation_failed");
-    for (const query of [{ nope: ID }, { connection_id: "not-a-uuid" }] as Record<
-      string,
-      string
-    >[]) {
-      const listed = await list(query);
+    for (const [param, value] of [
+      ["nope", ID],
+      ["connection_id", "not-a-uuid"],
+    ] as const) {
+      const listed = await list({ [param]: value });
       expect(listed.status).toBe(400);
-      expect(listed.body.code).toBe("validation_failed");
+      expect(listed.body).toMatchObject({ code: "invalid_request", param });
     }
     expect(server.requests).toEqual([]);
   });

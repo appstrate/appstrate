@@ -64,8 +64,8 @@ export interface OpenRouterModel {
   name: string;
   contextWindow: number | null;
   maxTokens: number | null;
-  input: ModelInputModality[];
-  reasoning: boolean;
+  input: ModelInputModality[] | null;
+  reasoning: boolean | null;
   cost: ModelCost | null;
 }
 
@@ -88,8 +88,8 @@ export function useOpenRouterModels(search: string | undefined) {
           name: m.name ?? m.id ?? "",
           contextWindow: m.contextWindow ?? null,
           maxTokens: m.maxTokens ?? null,
-          input: m.input ?? [],
-          reasoning: m.reasoning ?? false,
+          input: m.input ?? null,
+          reasoning: m.reasoning ?? null,
           cost:
             m.cost?.input !== undefined && m.cost.output !== undefined
               ? {

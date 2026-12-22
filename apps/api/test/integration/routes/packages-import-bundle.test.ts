@@ -750,15 +750,14 @@ describe("POST /api/packages/import-bundle — import", () => {
     expect(body.detail).toContain("@srctamper/c@1.0.0");
   });
 
-  it("maps a post-install failure to 400 post_install_failed and leaves no orphan packages row", async () => {
+  it("refuses a circular dependency with a 400 and leaves no orphan packages row", async () => {
     // Export a valid bundle, then tamper the ROOT manifest to declare a
     // self-dependency (`@scope/root` depends on itself). That passes schema
     // validation + bundle read but trips `assertNoCycle` inside
     // `createVersionAndUpload` during post-install — AFTER the importer has
     // inserted the root's `packages` row. The importer must (a) surface a
-    // clean 400 `post_install_failed` (not a raw 500) and (b) delete the
-    // just-inserted orphan row so no un-runnable package (row with no
-    // version) survives.
+    // 400 naming the cycle and (b) delete the just-inserted orphan row so no
+    // un-runnable package (row with no version) survives.
     const sourceCtx = await createTestContext({ orgSlug: "srcorphan" });
     const { bundle } = await seedAndExportBundle({
       ctx: sourceCtx,
@@ -792,10 +791,8 @@ describe("POST /api/packages/import-bundle — import", () => {
       headers: authHeaders(ctx),
     });
 
-    // Clean 4xx (same shape as single-import), NOT a raw 500.
     expect(res.status).toBe(400);
-    const body = (await res.json()) as { code: string };
-    expect(body.code).toBe("post_install_failed");
+    expect(await res.json()).toMatchObject({ code: "invalid_request", param: "dependencies" });
 
     // No orphan packages row for the failed root.
     const [orphan] = await db

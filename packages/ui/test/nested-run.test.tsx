@@ -193,9 +193,9 @@ describe("runCallOf", () => {
     const base = { launching: false, running: false, ended: false };
     expect(runSummary(t, { ...base, launching: true })).toBe("run.starting");
     expect(runSummary(t, { ...base, running: true, steps: 12 })).toBe(
-      "transcript.run.running · transcript.run.steps:12",
+      "common:status.running · transcript.run.steps:12",
     );
-    expect(runSummary(t, { ...base, status: "failed" })).toBe("run.status.failed");
+    expect(runSummary(t, { ...base, status: "failed" })).toBe("common:status.failed");
     // A stored `pending` that nothing says goes on is not « en cours ».
     expect(runSummary(t, { ...base, status: "pending", steps: 3 })).toBe("transcript.run.steps:3");
     expect(runSummary(t, { ...base, status: "pending", ended: true })).toBe("transcript.run.ended");
@@ -294,11 +294,11 @@ describe("a run among a transcript's blocks", () => {
       const item = launch(step);
       expect(runCallOf(item)?.status).toBe("failed");
       const html = render(block(item, false, { aroundRunning: true }));
-      expect(html).toContain("run.status.failed");
-      expect(html).not.toContain("transcript.run.running");
+      expect(html).toContain("common:status.failed");
+      expect(html).not.toContain("common:status.running");
       // A host following the run has the last word.
       expect(render(block(item, false, { aroundRunning: true, status: "success" }))).toContain(
-        "run.status.success",
+        "common:status.success",
       );
     }
     // Another run's end, an end that could not be read, another re-prompt: nothing said of this one.
@@ -407,7 +407,7 @@ describe("NestedRunBlock", () => {
   it("folded, says the run and what it is at, its page one click away", () => {
     const html = render(block(launched("running"), false, { status: "running" }));
     expect(html).toContain("@acme/digest");
-    expect(html).toContain("transcript.run.running");
+    expect(html).toContain("common:status.running");
     expect(html).toContain('aria-expanded="false"');
     expect(html).toContain('href="/agents/@acme/digest/runs/run_1"');
     expect(html).toContain('data-run-id="run_1"');
@@ -417,7 +417,7 @@ describe("NestedRunBlock", () => {
 
   it("does not call a launch « en cours » once nothing says it goes", () => {
     const pending = render(block(launched("pending")));
-    expect(pending).not.toContain("transcript.run.running");
+    expect(pending).not.toContain("common:status.running");
     expect(pending).not.toContain("shimmer-text");
     const interrupted = render(
       block({ ...call("start_run", AGENT), state: "interrupted" }, undefined, {
@@ -427,14 +427,22 @@ describe("NestedRunBlock", () => {
     expect(interrupted).not.toContain("shimmer-text");
     // While the transcript around it runs, a pending launch goes.
     expect(render(block(launched("pending"), false, { aroundRunning: true }))).toContain(
-      "transcript.run.running",
+      "common:status.running",
     );
   });
 
+  it("says a run waits when the host reports it pending", () => {
+    const html = render(
+      block(launched("pending"), false, { aroundRunning: true, status: "pending" }),
+    );
+    expect(html).toContain("common:status.pending");
+    expect(html).not.toContain("common:status.running");
+  });
+
   it("states a settled run's outcome, a failure with its cross", () => {
-    expect(render(block(launched("success")))).toContain("run.status.success");
+    expect(render(block(launched("success")))).toContain("common:status.success");
     const failed = render(block(launched("failed")));
-    expect(failed).toContain("run.status.failed");
+    expect(failed).toContain("common:status.failed");
     expect(failed).toContain("text-destructive");
   });
 
@@ -447,11 +455,11 @@ describe("NestedRunBlock", () => {
       );
     for (const aroundRunning of [false, true]) {
       const html = listing(block(launched("pending"), false, { aroundRunning }));
-      expect(html).toContain("run.status.cancelled");
-      expect(html).not.toContain("transcript.run.running");
+      expect(html).toContain("common:status.cancelled");
+      expect(html).not.toContain("common:status.running");
     }
     expect(listing(block(launched("pending"), false, { status: "success" }))).toContain(
-      "run.status.success",
+      "common:status.success",
     );
   });
 
@@ -466,7 +474,7 @@ describe("NestedRunBlock", () => {
     const item = call("start_run", AGENT, undefined, "running", LAUNCH);
     const html = render(block(item, undefined, { aroundRunning: true }));
     expect(html).not.toContain("run.starting");
-    expect(html).toContain("transcript.run.running");
+    expect(html).toContain("common:status.running");
     expect(html).toContain('data-run-id="run_1"');
     // Folded on its status line, nothing read, for a reader who does not follow the work.
     expect(html).toContain('aria-expanded="false"');
@@ -497,7 +505,7 @@ describe("NestedRunBlock", () => {
   it("stays folded in flight for a reader who does not follow the work, their click opening it", () => {
     const running = render(block(launched("pending"), undefined, { status: "running" }));
     expect(running).toContain('aria-expanded="false"');
-    expect(running).toContain("transcript.run.running");
+    expect(running).toContain("common:status.running");
     expect(running).not.toContain("transcript.run.loading");
     expect(render(block(launched("pending"), true, { status: "running" }))).toContain(
       'aria-expanded="true"',
@@ -604,7 +612,7 @@ describe("NestedRunBlock", () => {
       />,
     );
     expect(html).toContain('data-run-id="run_1"');
-    expect(html).toContain("run.status.success");
+    expect(html).toContain("common:status.success");
     expect(html).toContain("transcript.run.loading");
   });
 

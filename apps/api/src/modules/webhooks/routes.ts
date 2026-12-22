@@ -18,7 +18,6 @@ import type { AppEnv } from "../../types/index.ts";
 import { rateLimit } from "../../middleware/rate-limit.ts";
 import { idempotency } from "../../middleware/idempotency.ts";
 import { requireAnyPermission } from "../../middleware/require-permission.ts";
-import { listResponse } from "@appstrate/core/list-query";
 import { recordAuditFromContext } from "../../services/audit.ts";
 import {
   createWebhook,
@@ -41,8 +40,9 @@ import {
 } from "@appstrate/core/permissions";
 import { getOrgScope, type SpaceScope, type OrgScope } from "../../lib/scope.ts";
 import { assertSpaceId } from "../../lib/ids.ts";
+import { closedSet } from "../../lib/list-query.ts";
 import { validateSpaceInOrg } from "../../lib/space-lookup.ts";
-import { parseListLimit } from "@appstrate/core/list-query";
+import { listResponse, parseListLimit, parseStrictQuery } from "@appstrate/core/list-query";
 import { setCursorLinkHeader } from "../../lib/pagination-link.ts";
 import { credentialAdmitsSpace, credentialConfinedToSpaces } from "../../lib/view-as.ts";
 
@@ -118,6 +118,17 @@ export const rotateSecretSchema = z
     windowSeconds: z.number().int().positive().optional(),
   })
   .strict();
+
+const listWebhooksQuerySchema = z.strictObject({
+  spaceId: z.string().optional(),
+  all: closedSet(["true"]),
+});
+
+/** `limit` is checked by `parseListLimit`. */
+const listDeliveriesQuerySchema = z.strictObject({
+  limit: z.string().optional(),
+  startingAfter: z.string().optional(),
+});
 
 export function createWebhooksRouter() {
   const router = new Hono<AppEnv>();
@@ -240,6 +251,7 @@ export function createWebhooksRouter() {
 
   // GET /api/webhooks[?spaceId=...&all=true] — list webhooks visible to the caller
   router.get("/api/webhooks", rateLimit(300), requireAnyPermission(ANY_WEBHOOK_READ), async (c) => {
+    const { spaceId, all } = parseStrictQuery(c, listWebhooksQuerySchema);
     const scope = webhookScope(c);
 
     // The page spans BOTH levels: drop rows whose level the caller cannot read, and the
@@ -260,8 +272,6 @@ export function createWebhooksRouter() {
       return c.json(listResponse(readable(await listWebhooks(scope))));
     }
 
-    const all = c.req.query("all") === "true";
-    const spaceId = c.req.query("spaceId") || undefined;
     if (spaceId) {
       assertSpaceId(spaceId, "spaceId");
       await assertSpaceBelongsToOrg(spaceId, scope.orgId);
@@ -275,7 +285,9 @@ export function createWebhooksRouter() {
       if (confined) throw forbidden("A credential confined to spaces cannot list every space");
       await assertWebhookPermission(c, "org", "read");
     }
-    return c.json(listResponse(readable(await listWebhooks(scope, { spaceId, all }))));
+    return c.json(
+      listResponse(readable(await listWebhooks(scope, { spaceId, all: all !== undefined }))),
+    );
   });
 
   /** Load the by-id row, then gate on its level. Without any webhook permission, a miss is 403. */
@@ -399,8 +411,8 @@ export function createWebhooksRouter() {
       // Coerce + bound the limit: a raw `Number("-5")`/`Number("x")` (NaN)
       // would otherwise reach the query and 500. Anything but 1..100 is a 400 —
       // `parseListLimit` owns that rule.
+      const { startingAfter } = parseStrictQuery(c, listDeliveriesQuerySchema);
       const limit = parseListLimit(c, { defaultLimit: 20 });
-      const startingAfter = c.req.query("startingAfter");
       const { data, hasMore } = await listDeliveries(webhookScope(c), webhook.id, {
         limit,
         ...(startingAfter ? { startingAfter } : {}),

@@ -12,20 +12,9 @@ import {
   resolveAttachmentContent,
   runFailureMessage,
   runOutcomeText,
-  runStatusLineKey,
 } from "../src/ui/run-events.ts";
 
 describe("run-events helpers", () => {
-  it("keys a run's status line", () => {
-    // Keys, not sentences — the host translator renders them (no literal text
-    // ships from this module).
-    expect(runStatusLineKey("success")).toBe("run.status.success");
-    expect(runStatusLineKey("failed")).toBe("run.status.failed");
-    expect(runStatusLineKey("timeout")).toBe("run.status.timeout");
-    expect(runStatusLineKey("cancelled")).toBe("run.status.cancelled");
-    expect(runStatusLineKey(undefined)).toBe("run.status.done");
-  });
-
   it("settles a failed or timed-out run on its own error, any other end on its label", () => {
     expect(runFailureMessage("failed", "Gmail refused the token")).toBe("Gmail refused the token");
     expect(runFailureMessage("timeout", "No answer in 300 s")).toBe("No answer in 300 s");
@@ -35,15 +24,14 @@ describe("run-events helpers", () => {
     expect(runFailureMessage("success", "stale")).toBeUndefined();
   });
 
-  it("reads a run's outcome: starting, running, then its failure or its status's label", () => {
+  it("reads a run's outcome: its failure, else its status's label", () => {
     const t = (key: string) => `<${key}>`;
-    expect(runOutcomeText(undefined, undefined, t)).toBe("<run.starting>");
-    expect(runOutcomeText("pending", undefined, t)).toBe("<run.starting>");
-    expect(runOutcomeText("running", "stale", t)).toBe("<run.running>");
+    expect(runOutcomeText("pending", undefined, t)).toBe("<common:status.pending>");
+    expect(runOutcomeText("running", "stale", t)).toBe("<common:status.running>");
     expect(runOutcomeText("failed", "Gmail refused the token", t)).toBe("Gmail refused the token");
-    expect(runOutcomeText("failed", undefined, t)).toBe("<run.status.failed>");
-    expect(runOutcomeText("cancelled", "stopped", t)).toBe("<run.status.cancelled>");
-    expect(runOutcomeText("success", undefined, t)).toBe("<run.status.success>");
+    expect(runOutcomeText("failed", undefined, t)).toBe("<common:status.failed>");
+    expect(runOutcomeText("cancelled", "stopped", t)).toBe("<common:status.cancelled>");
+    expect(runOutcomeText("success", undefined, t)).toBe("<common:status.success>");
   });
 
   it("parses a GET /runs/:id run resource down to the lifecycle subset", () => {

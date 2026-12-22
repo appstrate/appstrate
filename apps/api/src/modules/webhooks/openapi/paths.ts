@@ -232,6 +232,7 @@ export const webhooksPaths = {
             },
           },
         },
+        "400": { $ref: "#/components/responses/ValidationError" },
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": { $ref: "#/components/responses/Forbidden" },
         "404": { $ref: "#/components/responses/NotFound" },
@@ -488,13 +489,13 @@ export const webhooksPaths = {
                   secretPrevious: {
                     type: "string",
                     description:
-                      "Previous secret. Remains valid for delivery verification until the rotation window closes.",
+                      "The secret deliveries were signed with until this call: after an earlier rotation whose window closed, that rotation's secret. Deliveries stay signed with it until the rotation window closes.",
                   },
                   rotationWindowEndsAt: {
                     type: "string",
                     format: "date-time",
                     description:
-                      "After this timestamp, the next delivery promotes `secret` and retires `secretPrevious`.",
+                      "After this timestamp, deliveries are signed with `secret` only and `secretPrevious` is retired.",
                   },
                 },
               },

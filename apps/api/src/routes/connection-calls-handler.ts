@@ -15,9 +15,9 @@ import type { AppEnv } from "../types/index.ts";
 import { getActor } from "../lib/actor.ts";
 import { CALL_ORIGINS } from "../lib/call-origin.ts";
 import { connectionPrincipal } from "../lib/connection-principal.ts";
-import { notFound, parseBody } from "../lib/errors.ts";
+import { notFound } from "../lib/errors.ts";
 import type { SpaceGrant } from "../lib/permissions.ts";
-import { parseListLimit } from "@appstrate/core/list-query";
+import { parseListLimit, parseStrictQuery } from "@appstrate/core/list-query";
 import { setCursorLinkHeader } from "../lib/pagination-link.ts";
 import {
   closedSet,
@@ -156,7 +156,7 @@ export async function serveOwnConnectionCalls(c: Context<AppEnv>): Promise<Respo
   const missing = () => notFound(`Connection '${connectionId}' not found`);
   // The id hits a `uuid` column: a non-UUID would raise PG `22P02` and surface as a 500.
   if (!z.uuid().safeParse(connectionId).success) throw missing();
-  const query = parseBody(ownCallsQuerySchema, c.req.query());
+  const query = parseStrictQuery(c, ownCallsQuerySchema);
   const result = await listOwnConnectionCalls(
     connectionPrincipal(c),
     connectionId.toLowerCase(),
@@ -173,7 +173,7 @@ export async function respondSpaceConnectionCalls(
   orgId: string,
   grants: readonly SpaceGrant[],
 ): Promise<Response> {
-  const query = parseBody(spaceCallsQuerySchema, c.req.query());
+  const query = parseStrictQuery(c, spaceCallsQuerySchema);
   const filters = {
     ...readSpaceFilters(query),
     integrationId: query.integration_package_id,
@@ -190,7 +190,7 @@ export async function respondConnectionUsage(
   grants: readonly SpaceGrant[],
   integrationId: string,
 ): Promise<Response> {
-  const query = parseBody(usageQuerySchema, c.req.query());
+  const query = parseStrictQuery(c, usageQuerySchema);
   return c.json(
     await readConnectionUsage(
       within({ orgId, grants, actor: getActor(c) }, query.spaceId),

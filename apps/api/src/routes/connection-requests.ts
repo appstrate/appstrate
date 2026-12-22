@@ -8,13 +8,13 @@
 
 import { Hono, type Context } from "hono";
 import { z } from "zod";
-import { listResponse, parseListPagination } from "@appstrate/core/list-query";
+import { listResponse, parseListPagination, parseStrictQuery } from "@appstrate/core/list-query";
 import { readJsonBody } from "@appstrate/core/request-body";
 import { scopedNameRegex } from "@appstrate/core/validation";
 import type { AppEnv } from "../types/index.ts";
 import { getSpaceScope } from "../lib/scope.ts";
 import { notFound } from "../lib/errors.ts";
-import { packageIdFilter, parseEmptyQuery, parseStrictQuery } from "../lib/list-query.ts";
+import { packageIdFilter, parseEmptyQuery } from "../lib/list-query.ts";
 import { requirePermission } from "../middleware/require-permission.ts";
 import { requireDashboardSession } from "../middleware/require-dashboard-session.ts";
 import { rateLimit } from "../middleware/rate-limit.ts";

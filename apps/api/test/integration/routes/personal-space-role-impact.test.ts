@@ -137,6 +137,7 @@ describe("GET /api/orgs/{orgId}/personal-space-role/impact", () => {
       headers: { Cookie: owner.cookie },
     });
     expect(missing.status).toBe(400);
+    expect(await missing.json()).toMatchObject({ code: "invalid_request", param: "query" });
   });
 
   it("400s a query naming both references", async () => {

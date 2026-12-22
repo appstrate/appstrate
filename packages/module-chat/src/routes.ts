@@ -42,17 +42,11 @@ import {
   reportPermissionDenial,
   type requireModulePermission,
 } from "@appstrate/core/permissions";
-import {
-  conflict,
-  forbidden,
-  invalidRequest,
-  notFound,
-  parseBody,
-} from "@appstrate/core/api-errors";
-import { listResponse, parseListLimit } from "@appstrate/core/list-query";
+import { conflict, forbidden, invalidRequest, notFound } from "@appstrate/core/api-errors";
+import { listResponse, parseListLimit, parseStrictQuery } from "@appstrate/core/list-query";
 import { readJsonBody } from "@appstrate/core/request-body";
 import { setCursorLinkHeader } from "@appstrate/core/pagination-link";
-import { respondTranscriptPage } from "@appstrate/core/transcript-page";
+import { respondTranscriptPage, transcriptPageQuerySchema } from "@appstrate/core/transcript-page";
 import { handleChatStream, pinnedSkillIdsSchema, type ChatEngine } from "./chat-stream.ts";
 import { readChatCommands } from "./chat-commands.ts";
 import { callerMcpOpener, dispatchFetch } from "./platform-mcp.ts";
@@ -118,6 +112,14 @@ export const updateSessionSchema = z
     error: "spaceId needs restricted: true",
     path: ["spaceId"],
   });
+
+/** The session list's query; `limit` is checked by `parseListLimit`. */
+const listSessionsQuerySchema = z.strictObject({
+  limit: z.string().optional(),
+  spaceId: z.string().optional(),
+  q: z.string().trim().max(SESSIONS_SEARCH_MAX).optional(),
+  startingAfter: z.string().optional(),
+});
 
 /** The `/` menu's query: a space stands for a conversation limited to it. */
 const chatCommandsQuerySchema = z
@@ -363,7 +365,7 @@ export function createChatRouter(deps: ChatPlatformDeps, engine?: ChatEngine) {
   // The composer's `/` menu: the skills and agents of the spaces a turn would act in.
   router.get("/api/orgs/:orgId/chat/commands", rateLimited(60), ...actingGuards, async (c) => {
     const reachable = c.get("reachable");
-    const { spaceId } = parseBody(chatCommandsQuerySchema, c.req.query());
+    const { spaceId } = parseStrictQuery(c, chatCommandsQuerySchema);
     if (spaceId !== undefined && !canActIn(reachable, spaceId)) {
       throw invalidRequest("spaceId must be a space this conversation can act in", "spaceId");
     }
@@ -411,10 +413,10 @@ function createSessionHandlers(deps: ChatPlatformDeps) {
     // the bound is the cursor ROW, compared in SQL at full precision.
     list: async (c: Context<ChatEnv>) => {
       const scope = sessionScope(c);
+      const { spaceId, q: search, startingAfter } = parseStrictQuery(c, listSessionsQuerySchema);
       const limit = parseListLimit(c, { defaultLimit: SESSIONS_PAGE_SIZE });
       // `?spaceId=` keeps the conversations whose touched set holds that space or is empty, in a space the caller
       // must read: a space outside their reach is refused, like any unknown filter value.
-      const spaceId = c.req.query("spaceId");
       if (spaceId !== undefined && !scope.readable.includes(spaceId)) {
         throw invalidRequest("spaceId must be a space you can read chats in", "spaceId");
       }
@@ -425,12 +427,7 @@ function createSessionHandlers(deps: ChatPlatformDeps) {
       const conditions: SQL[] = [listed];
       // `?q=` narrows by title; blank = no filter. Untitled rows never match
       // (`NULL ILIKE …` is not true). The cursor stays any row of the filtered list.
-      const search = c.req.query("q")?.trim();
-      if (search && search.length > SESSIONS_SEARCH_MAX) {
-        throw invalidRequest(`q must be ${SESSIONS_SEARCH_MAX} characters or fewer`, "q");
-      }
       if (search) conditions.push(ilike(chatSessions.title, likeContains(search)));
-      const startingAfter = c.req.query("startingAfter");
       if (startingAfter) {
         const [cursor] = await db
           .select({ id: chatSessions.id })
@@ -495,6 +492,7 @@ function createSessionHandlers(deps: ChatPlatformDeps) {
     // them (no reasoning signature), like `GET /api/runs/{id}/transcript`. `after` is the last
     // entry id the caller holds.
     transcript: async (c: Context<ChatEnv>) => {
+      parseStrictQuery(c, transcriptPageQuerySchema);
       const session = await getOwnedSession(c.req.param("id")!, sessionScope(c));
       return respondTranscriptPage(c, deps.publicOrigin, (page) =>
         deps.transcript.list(session.orgId, session.id, page),

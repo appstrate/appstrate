@@ -1077,8 +1077,8 @@ export const credentialProxyPaths = {
         },
         "400": {
           description:
-            "`validation_failed` — an unknown query parameter, an empty `integration_package_id` " +
-            "or `name`, or a `connection_id` that is not a uuid (`errors[]` names each).",
+            "`invalid_request` — an unknown query parameter, an empty `integration_package_id` " +
+            "or `name`, or a `connection_id` that is not a uuid (`param` names it).",
           content: problemContent,
         },
         "401": { $ref: "#/components/responses/Unauthorized" },

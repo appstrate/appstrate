@@ -378,12 +378,8 @@ for (const { dir: moduleDir, entry: indexFile } of moduleEntries) {
 // cast needed at this layer. Subsequent `getTestApp({ modules })` calls
 // reuse this singleton so strategy tests and E2E OAuth flow tests see a
 // coherent auth surface with no double-initialization cost.
-const {
-  collectModuleContributions,
-  collectModulePermissions,
-  emitEvent,
-  loadModulesFromInstances,
-} = await import("../../apps/api/src/lib/modules/module-loader.ts");
+const { collectModuleContributions, collectModulePermissions, loadModulesFromInstances } =
+  await import("../../apps/api/src/lib/modules/module-loader.ts");
 const { setModulePermissionsProvider, setPermissionDenialHandler } =
   await import("@appstrate/core/permissions");
 const { createAuth, setPostBootstrapOrgHook } = await import("../../packages/db/src/auth.ts");
@@ -470,21 +466,10 @@ const { markRunCapacityReady } =
   await import("../../apps/api/src/services/orchestrator/agent-runtime-readiness.ts");
 markRunCapacityReady();
 
-// Mirror the production post-bootstrap wiring (boot.ts) so the bootstrap
-// after-hook does the same provisioning under test as it does in prod.
-// Without this, the bootstrap test would only ever see the org row — the
-// default space + hello-world agent + onOrgCreate emit (issue #228) would
-// never run in CI, and any regression in that wiring would slip past us.
-const { createDefaultSpace } = await import("../../apps/api/src/services/spaces.ts");
-const { provisionDefaultAgentForOrg } =
-  await import("../../apps/api/src/services/default-agent.ts");
-setPostBootstrapOrgHook(async ({ orgId, slug, userId, userEmail }) => {
-  await emitEvent("onOrgCreate", orgId, userEmail);
-  const defaultSpace = await createDefaultSpace(orgId, userId).catch(() => null);
-  if (defaultSpace) {
-    await provisionDefaultAgentForOrg(orgId, slug, userId, defaultSpace.id).catch(() => {});
-  }
-});
+// The production wiring (boot.ts): the sign-up of the bootstrap owner runs what follows any
+// organization's creation.
+const { organizationCreated } = await import("../../apps/api/src/services/org-created.ts");
+setPostBootstrapOrgHook(organizationCreated);
 
 // ─── Global auto-reset for process-wide singletons ────────────
 // Both resets below cover state that is process-wide, and many test files share

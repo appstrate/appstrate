@@ -423,7 +423,7 @@ describe("filters, search, counts, text", () => {
     });
     expect(stepText(ended as StepItem["step"], t)).toEqual({
       label:
-        "@acme/summary · run.status.success, run_b · run.status.failed, Aides 2026 · run.status.success",
+        "@acme/summary · common:status.success, run_b · common:status.failed, Aides 2026 · common:status.success",
     });
   });
 
@@ -434,7 +434,7 @@ describe("filters, search, counts, text", () => {
       runs: [{ id: "run_a", packageId: "@acme/summary", status: "success" }],
     });
     expect(stepText(woken as StepItem["step"], t)).toEqual({
-      label: "@acme/summary · run.status.success",
+      label: "@acme/summary · common:status.success",
     });
     const reprompt = step("2", "reprompt", "info", {
       text: "Final step.",

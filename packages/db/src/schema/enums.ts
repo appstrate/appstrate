@@ -125,8 +125,8 @@ export type ScheduleDisabledReason = (typeof scheduleDisabledReasonValues)[numbe
 /**
  * What a `files` row is: `user_upload` (a staged upload materialized into
  * durable storage when consumed by a run/chat session) or `agent_output` (a
- * deliverable an agent published from a run). Drives the `downloadable`
- * derivation — an agent output is served to any actor who can read the
+ * deliverable an agent published from a run). Drives
+ * `capabilities.download` — an agent output is served to any actor who can read the
  * container, a user upload only to its own creator.
  */
 export const filePurposeValues = ["user_upload", "agent_output"] as const;

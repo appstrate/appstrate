@@ -21,7 +21,7 @@ import { ApiError, forbidden, invalidRequest, internalError, notFound } from "..
 import { readJsonBody } from "@appstrate/core/request-body";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { appearanceColorSchema, appearanceIconSchema } from "@appstrate/core/appearance";
-import { listResponse } from "@appstrate/core/list-query";
+import { listResponse, parseStrictQuery } from "@appstrate/core/list-query";
 import { toISO } from "../lib/date-helpers.ts";
 import {
   assertSpaceAdminAct,
@@ -68,13 +68,13 @@ import {
   getResolvedRunConfig,
   updateSpacePackage,
 } from "../services/space-packages.ts";
+import { isPackageReadableInSpace } from "../services/package-placement.ts";
 import { validateDomainList } from "../services/redirect-validation.ts";
 import {
   assertCatalogPackageAccess,
   assertPackageReachableForPlacement,
   assertPackageShareAccessForPlacement,
   callerPlacementAuthority,
-  isPackageReadableInSpace,
 } from "../lib/package-access.ts";
 import {
   markSpaceRescope,
@@ -193,6 +193,8 @@ function toSpaceWire<
 function callerFor(c: Context<AppEnv>) {
   return { userId: callerPersonalOwnerId(c), orgRole: callerOrgRole(c) };
 }
+
+const spacePackagesQuerySchema = z.strictObject({ type: packageTypeEnum.optional() });
 
 /** A team space's name, the one rule for creating, renaming and converting one. */
 const teamSpaceNameSchema = z
@@ -789,10 +791,8 @@ export function createSpacesRouter() {
   router.get("/:id/packages", requirePermission("spaces", "read"), async (c) => {
     const spaceId = c.req.param("id")!;
     const orgId = c.get("orgId");
-    const rawType = c.req.query("type");
-    const type = packageTypeEnum.optional().safeParse(rawType);
-    if (!type.success) throw invalidRequest(`Unknown package type '${rawType}'`, "type");
-    const rows = await listSpacePackages({ orgId, spaceId }, type.data);
+    const { type } = parseStrictQuery(c, spacePackagesQuerySchema);
+    const rows = await listSpacePackages({ orgId, spaceId }, type);
     const readable = rows.filter((row) =>
       c.get("permissions")?.has(packagePermission(row.package_type, "read")),
     );

@@ -19,8 +19,7 @@ import { lockOrganizationRow } from "../lib/db-helpers.ts";
 import { reachAccessSchema } from "../lib/reach-axes.ts";
 import { recordDispatchSpaces } from "../lib/internal-dispatch.ts";
 import { db } from "@appstrate/db/client";
-import { parseStrictQuery } from "../lib/list-query.ts";
-import { listResponse } from "@appstrate/core/list-query";
+import { listResponse, parseStrictQuery } from "@appstrate/core/list-query";
 import { postInstallPackage } from "../services/post-install-package.ts";
 import { bundleImportAuditRecords, handleImportBundle } from "../services/bundle-import.ts";
 import { assertImportedType, readExpectedImportType } from "../lib/import-type.ts";
@@ -1358,25 +1357,16 @@ function makeDeleteVersionHandler(rcfg: PackageRouteConfig) {
 // File explorer (read-only)
 // ═══════════════════════════════════════════════
 
-const fileIndexQuerySchema = z.object({
+const fileIndexQuerySchema = z.strictObject({
   version: z.string().trim().min(1).optional(),
 });
-const fileContentQuerySchema = z.object({
+const fileContentQuerySchema = z.strictObject({
   version: z.string().trim().min(1).optional(),
   // NOT trimmed: `unzipArtifact` preserves leading/trailing spaces in ZIP entry
   // names, so an entry the index advertises as `"notes .md "` must stay
   // fetchable by that exact key. Trimming would make it permanently 404.
   path: z.string().min(1),
 });
-
-function parseFileQuery<T extends z.ZodType>(c: Context<AppEnv>, schema: T): z.infer<T> {
-  const parsed = schema.safeParse(c.req.query());
-  if (!parsed.success) {
-    const issue = parsed.error.issues[0];
-    throw invalidRequest(issue?.message ?? "Invalid query", issue?.path.join(".") || undefined);
-  }
-  return parsed.data;
-}
 
 /** The file-explorer row of the package the route's content read admitted (`rootContentRead`). */
 async function loadFileExplorerPackage(c: Context<AppEnv>): Promise<FileExplorerPackage> {
@@ -2409,15 +2399,7 @@ export function createPackagesRouter() {
       });
     } catch (err) {
       if (err instanceof PackageAlreadyExistsError) throw conflict("name_collision", err.message);
-      if (err instanceof ApiError) throw err;
-      const message = getErrorMessage(err);
-      logger.error("Post-install failed", { packageId, packageType, error: message });
-      throw new ApiError({
-        status: 400,
-        code: "post_install_failed",
-        title: "Post-Install Failed",
-        detail: message,
-      });
+      throw err;
     }
 
     // Same as the create route: the import homes the package here, so the
@@ -2496,33 +2478,17 @@ export function createPackagesRouter() {
     const spaceId = c.get("spaceId");
     const userId = c.get("user").id;
 
-    let result: Awaited<ReturnType<typeof handleImportBundle>>;
-    try {
-      result = await handleImportBundle(
-        bytes,
-        { orgId, spaceId },
-        userId,
-        (bundle) => authorizeBundlePackages(c, bundle),
-        // A root that already lives in another space is placed here by the same
-        // rule as any activation: through the placement door, when this caller
-        // holds the share authority.
-        (packageId) => heldPlacementAuthority(c, packageId, spaceId),
-        expectedType,
-      );
-    } catch (err) {
-      // Typed errors (ApiError — conflicts, invalid request) propagate as-is.
-      // A raw post-install/version-creation failure becomes the same clean 4xx
-      // as the single-import route rather than a 500.
-      if (err instanceof ApiError) throw err;
-      const message = getErrorMessage(err);
-      logger.error("Bundle import post-install failed", { orgId, error: message });
-      throw new ApiError({
-        status: 400,
-        code: "post_install_failed",
-        title: "Post-Install Failed",
-        detail: message,
-      });
-    }
+    const result = await handleImportBundle(
+      bytes,
+      { orgId, spaceId },
+      userId,
+      (bundle) => authorizeBundlePackages(c, bundle),
+      // A root that already lives in another space is placed here by the same
+      // rule as any activation: through the placement door, when this caller
+      // holds the share authority.
+      (packageId) => heldPlacementAuthority(c, packageId, spaceId),
+      expectedType,
+    );
     // One audit event per package version actually written — "reused"
     // entries changed no state. `recordAudit*` never throws.
     for (const audit of bundleImportAuditRecords(result, { via: "import:bundle" })) {
@@ -2597,7 +2563,7 @@ export function createPackagesRouter() {
 
   // GET /api/packages/:scope/:name/files — flat index of the artifact's files
   router.get(`/${SCOPED_PACKAGE_ROUTE}/files`, rateLimit(50), ...rootContentRead, async (c) => {
-    const { version: requested } = parseFileQuery(c, fileIndexQuerySchema);
+    const { version: requested } = parseStrictQuery(c, fileIndexQuerySchema);
     const pkg = await loadFileExplorerPackage(c);
     // WHICH definition, and whether an explicit `draft` is this caller's to
     // ask for. Above the ETag short-circuit for the same reason the permission
@@ -2634,7 +2600,7 @@ export function createPackagesRouter() {
     rateLimit(50),
     ...rootContentRead,
     async (c) => {
-      const { version: requested, path } = parseFileQuery(c, fileContentQuerySchema);
+      const { version: requested, path } = parseStrictQuery(c, fileContentQuerySchema);
       // The definition selector stays ABOVE the validator: the 304 short-circuit below answers
       // without reading the artifact, so a refusal placed after it would turn `If-None-Match`
       // into an oracle.

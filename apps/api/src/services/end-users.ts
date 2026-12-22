@@ -12,7 +12,7 @@ import { db } from "@appstrate/db/client";
 import { endUsers, notifications, runReads, uploads, organizations } from "@appstrate/db/schema";
 import type { EndUserInfo, ListEnvelope } from "@appstrate/shared-types";
 import { logger } from "../lib/logger.ts";
-import { notFound, ApiError } from "../lib/errors.ts";
+import { notFound, ApiError, validationFailed } from "../lib/errors.ts";
 import { listResponse } from "@appstrate/core/list-query";
 import { prefixedId } from "@appstrate/db/ids";
 import { buildUpdateSet, isUniqueViolation, olderThanTimestampCursor } from "../lib/db-helpers.ts";
@@ -21,6 +21,9 @@ import type { SpaceScope } from "../lib/scope.ts";
 import { assertSpaceInScope } from "./space-lookup.ts";
 import { enqueueStorageDeletion, type StorageDeletionJobInput } from "./storage-deletion.ts";
 import { detachOrDeleteContainedFiles, storageKeyToDeletionJob } from "./files.ts";
+
+/** Checked on what is stored: the body of a create, the merged result of an update. */
+export const MAX_METADATA_KEYS = 50;
 
 function toEndUserResponse(row: {
   id: string;
@@ -201,46 +204,64 @@ export async function updateEndUser(
     metadata?: Record<string, unknown>;
   },
 ): Promise<EndUserInfo> {
-  // Verify end-user exists and belongs to space
-  await getEndUser(scope, endUserId);
-
-  // Build update set — merge metadata (Stripe pattern)
   const { metadata, ...rest } = params;
   // Keys of `updateEndUserSchema` (routes/end-users.ts) minus `metadata`,
   // which is merged with the current value below.
   const updates = buildUpdateSet(rest, ["name", "email", "externalId"]);
-  if (metadata !== undefined) {
-    const [current] = await db
+  const target = and(
+    eq(endUsers.id, endUserId),
+    eq(endUsers.orgId, scope.orgId),
+    eq(endUsers.spaceId, scope.spaceId),
+  );
+
+  return db.transaction(async (tx) => {
+    // Locked: two concurrent patches must each merge into the other's result.
+    const [current] = await tx
       .select({ metadata: endUsers.metadata })
       .from(endUsers)
-      .where(
-        and(
-          eq(endUsers.id, endUserId),
-          eq(endUsers.orgId, scope.orgId),
-          eq(endUsers.spaceId, scope.spaceId),
-        ),
-      )
-      .limit(1);
-    updates.metadata = {
-      ...((current?.metadata as Record<string, unknown>) ?? {}),
-      ...metadata,
-    };
+      .where(target)
+      .limit(1)
+      .for("update");
+    if (!current) throw notFound(`End-user '${endUserId}' not found in this space`);
+    if (metadata !== undefined) {
+      updates.metadata = mergeMetadata(
+        current.metadata as Record<string, unknown> | null,
+        metadata,
+      );
+    }
+
+    const [updated] = await tx
+      .update(endUsers)
+      .set(updates)
+      .where(target)
+      .returning()
+      .catch((err: unknown) => throwIdentityTaken(err, params));
+    return toEndUserResponse(updated!);
+  });
+}
+
+/**
+ * RFC 7396 merge of one level of scalars: a `null` in the patch removes its key. A row stored above
+ * the key limit still takes a patch that adds nothing to its count.
+ */
+function mergeMetadata(
+  current: Record<string, unknown> | null,
+  patch: Record<string, unknown>,
+): Record<string, unknown> {
+  const merged = Object.fromEntries(
+    Object.entries({ ...current, ...patch }).filter(([key]) => patch[key] !== null),
+  );
+  const count = Object.keys(merged).length;
+  if (count > MAX_METADATA_KEYS && count > Object.keys(current ?? {}).length) {
+    throw validationFailed([
+      {
+        field: "metadata",
+        code: "invalid_value",
+        message: `Maximum ${MAX_METADATA_KEYS} metadata keys`,
+      },
+    ]);
   }
-
-  const [updated] = await db
-    .update(endUsers)
-    .set(updates)
-    .where(
-      and(
-        eq(endUsers.id, endUserId),
-        eq(endUsers.orgId, scope.orgId),
-        eq(endUsers.spaceId, scope.spaceId),
-      ),
-    )
-    .returning()
-    .catch((err: unknown) => throwIdentityTaken(err, params));
-
-  return toEndUserResponse(updated!);
+  return merged;
 }
 
 export async function deleteEndUser(scope: SpaceScope, endUserId: string): Promise<void> {

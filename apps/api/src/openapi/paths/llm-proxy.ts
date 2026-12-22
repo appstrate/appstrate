@@ -47,8 +47,7 @@ const baseParameters = [
   // are served from the stored response for 24h" — was a promise the runtime
   // never kept. It now reads as one: `idempotencyGuard` answers
   // `400 idempotency_not_supported` here like on any other unsupported
-  // mutating route. The `Cache-Status` header below documents the
-  // separate, content-addressed response cache these routes *do* have.
+  // mutating route.
 ] as const;
 
 /** A 401 is the caller's credential refused, or the provider's refusal relayed. */
@@ -70,19 +69,7 @@ const baseResponses = {
       "Upstream response forwarded verbatim. For streaming requests " +
       "(`stream: true`), the response is `text/event-stream`; otherwise " +
       "`application/json`.",
-    headers: {
-      ...PROXY_STATUS_HEADER,
-      "Cache-Status": {
-        description:
-          "RFC 9211. This proxy's member is present only when the response " +
-          "cache is enabled (non-streaming 2xx responses): " +
-          "`appstrate-llm-proxy; hit` when served from cache, " +
-          "`appstrate-llm-proxy; fwd=uri-miss; stored` when the upstream was " +
-          "called and the result stored — appended after any member an " +
-          "upstream cache set.",
-        schema: { type: "string" },
-      },
-    },
+    headers: PROXY_STATUS_HEADER,
     content: {
       // Upstream provider response forwarded verbatim — an arbitrary
       // provider-shaped JSON object (OpenAI/Anthropic/Mistral). Permissive

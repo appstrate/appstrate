@@ -301,7 +301,7 @@ export const chatPaths = {
         {
           name: "limit",
           in: "query",
-          description: "Page size. Out-of-range or non-numeric values fall back to 100.",
+          description: "Page size. Anything but an integer from 1 to 100 is a 400.",
           schema: { type: "integer", minimum: 1, maximum: 100, default: 100 },
         },
         {
@@ -679,7 +679,8 @@ export const chatPaths = {
         },
         "400": {
           $ref: "#/components/responses/ValidationError",
-          description: "`after` or `limit` malformed or out of range (`param` names it).",
+          description:
+            "`after` or `limit` malformed or out of range, or an unknown parameter (`param` names it).",
         },
         "403": { $ref: "#/components/responses/Forbidden" },
         "404": { $ref: "#/components/responses/NotFound" },

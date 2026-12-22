@@ -96,8 +96,7 @@ export const PROXY_STATUS_HEADER = {
   "Proxy-Status": {
     description:
       "RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. " +
-      "`appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response. " +
-      "Bare `appstrate`: served by the proxy without contacting the upstream (a cache hit).",
+      "`appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response.",
     schema: { type: "string", example: "appstrate; received-status=401" },
   },
 } as const;

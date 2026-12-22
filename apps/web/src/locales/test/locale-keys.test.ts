@@ -27,6 +27,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join, relative } from "node:path";
 import { CREDENTIAL_DEATH_CAUSES } from "@appstrate/core/sidecar-types";
+import { runStatusValues } from "@appstrate/core/run-status";
 import type { ScheduleWireDto } from "@appstrate/shared-types";
 import { ARTIFACT_FAILURE_CODES, artifactFailureCodeKey } from "../../components/run-artifacts.ts";
 
@@ -273,7 +274,7 @@ const DYNAMIC_KEY_PREFIXES = [
   "chat:tool.verb.", // packages/ui/src/transcript/tool-presentation.ts — showCall(), one per HTTP method
   "chat:transcript.error_category.", // packages/ui/src/transcript/transcript-rows.ts — stepText(), one per model error category
   "chat:transcript.role.", // packages/ui/src/transcript/message-block.tsx — t(`transcript.role.${role}`)
-  "common:status.", // components/status-badge.tsx — t(`status.${status}`)
+  "common:status.", // components/status-badge.tsx, packages/ui + module-chat run lines — one per run status
   "settings:creation.chat.draft.", // lib/creation-handoff.ts — buildChatCreationDraft(), one per package type
   "settings:creation.title.", // components/creation-handoff-modal.tsx — one per package type
   "files:type.", // components/document-columns.tsx, components/file-artifact.tsx — t(`type.${mimeKind(…)}`)
@@ -304,7 +305,6 @@ const DYNAMIC_KEY_PREFIXES = [
   "run.artifacts.code.", // components/run-artifacts.ts — artifactFailureCodeKey()
   "run.connSource.", // lib/run-connections.ts — connectionSourceKey()
   "run.connSourceOrganization.", // lib/run-connections.ts — connectionSourceKey()
-  "run.status.", // packages/module-chat/src/ui/run-events.ts — runStatusLineKey()
   "run.triggerType.", // components/run-trigger.tsx + run-detail/run-snapshot-inspector.tsx
   "schedule.disabledReason.", // components/schedule-status-badge.tsx, pages/schedule-detail.tsx
   "spaceMembers.source.", // components/space-seat-columns.tsx
@@ -437,6 +437,15 @@ describe("schedule disabled reasons", () => {
     expect(reasons.filter((reason) => !allKeys.has(`schedule.disabledReason.${reason}`))).toEqual(
       [],
     );
+  });
+});
+
+describe("run statuses", () => {
+  it("each have a label in en and fr", () => {
+    for (const bundle of [en, fr]) {
+      const common = bundle.get("common")!;
+      for (const status of runStatusValues) expect(common[`status.${status}`]).toBeTruthy();
+    }
   });
 });
 

@@ -48,7 +48,7 @@ const REQUIRED_SCOPES = new Set(["openid", "profile", "email"]);
 interface Props {
   onClose: () => void;
   client: OAuthClient | null;
-  level?: "org" | "space";
+  level: "org" | "space";
   onCreated: (secret: CreatedSecret) => void;
 }
 
@@ -63,13 +63,10 @@ export function OAuthClientFormModal({ client, level, onClose, onCreated }: Prop
   const { can } = usePermissions();
   const isEditing = !!client;
 
-  const effectiveLevel = client?.level === "instance" ? undefined : client?.level;
-  const formLevel = effectiveLevel ?? level;
-  const isOrgLevel = formLevel === "org";
+  const isOrgLevel = level === "org";
   // Either catalog feeds the org signup policy only.
   const catalog = useAssignmentCatalog(isOrgLevel);
-  const isSpaceLevel = formLevel === "space";
-  const createMutation = useCreateOAuthClient(effectiveLevel ?? level);
+  const createMutation = useCreateOAuthClient(level);
   const updateMutation = useUpdateOAuthClient({ errorHandledByCaller: true });
   const { data: availableScopes, error: scopesError } = useOAuthScopes();
   const isPending = createMutation.isPending || updateMutation.isPending;
@@ -326,29 +323,27 @@ export function OAuthClientFormModal({ client, level, onClose, onCreated }: Prop
         </div>
       )}
 
-      {(isOrgLevel || isSpaceLevel) && (
-        <SignupPolicyFields
-          isOrgLevel={isOrgLevel}
-          allowSignup={allowSignup}
-          onAllowSignupChange={() => setAllowSignup((v) => !v)}
-          signupRole={signupRole}
-          onSignupRoleChange={(role) => {
-            setSignupRole(role);
-            clearErrors("root");
-          }}
-          assignments={assignments}
-          onAssignmentsChange={(value) => {
-            setAssignments(value);
-            clearErrors("root");
-          }}
-          isPending={isPending}
-          spaces={catalog.spaces}
-          roleOptions={catalog.roleOptions}
-          catalogLoading={catalog.loading}
-          catalogError={catalog.error}
-          onRetryCatalog={catalog.retry}
-        />
-      )}
+      <SignupPolicyFields
+        isOrgLevel={isOrgLevel}
+        allowSignup={allowSignup}
+        onAllowSignupChange={() => setAllowSignup((v) => !v)}
+        signupRole={signupRole}
+        onSignupRoleChange={(role) => {
+          setSignupRole(role);
+          clearErrors("root");
+        }}
+        assignments={assignments}
+        onAssignmentsChange={(value) => {
+          setAssignments(value);
+          clearErrors("root");
+        }}
+        isPending={isPending}
+        spaces={catalog.spaces}
+        roleOptions={catalog.roleOptions}
+        catalogLoading={catalog.loading}
+        catalogError={catalog.error}
+        onRetryCatalog={catalog.retry}
+      />
     </FormModal>
   );
 }

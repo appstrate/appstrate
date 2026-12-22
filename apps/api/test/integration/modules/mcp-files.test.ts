@@ -161,20 +161,18 @@ describe("mcp list_files", () => {
     const { data } = toolData(envelope);
     const docs = data.files as Array<Record<string, unknown>>;
     expect(docs).toHaveLength(1);
-    expect(docs[0]).toMatchObject({
+    // The compact row, whole. Its capabilities are those of the REST DTO: an
+    // agent_output is downloadable by any reader.
+    expect(docs[0]).toEqual({
       id: docA,
       uri: `appfile://${docA}`,
       name: "a.txt",
       mime: "text/plain",
+      size: 5,
       runId: runA,
-      // Each entry carries the same capabilities the REST DTO computes, plus the
-      // flat `downloadable` mirror — an agent_output is downloadable by any reader.
-      downloadable: true,
-    });
-    expect(docs[0]!.capabilities as Record<string, unknown>).toMatchObject({
-      visible: true,
-      metadata: true,
-      download: true,
+      packageId: null,
+      createdAt: expect.any(String),
+      capabilities: { metadata: true, download: true, preview: true, keep: false, delete: false },
     });
     expect(data.hasMore).toBe(false);
 
@@ -473,9 +471,7 @@ describe("mcp resources/read (appfile://)", () => {
     expect(contents).toHaveLength(1);
     expect(contents[0]!.mimeType).toBe("application/json");
     const meta = JSON.parse(contents[0]!.text as string) as Record<string, unknown>;
-    expect(meta).toMatchObject({ id: docId, downloadable: true });
-    // Metadata-only carries the capabilities and a content URL hint.
-    expect((meta.capabilities as Record<string, unknown>).download).toBe(true);
+    expect(meta).toMatchObject({ id: docId, capabilities: { download: true } });
     expect(meta.content_url).toBe(`http://localhost:3000/api/files/${docId}/content`);
     expect(contents[0]!.blob).toBeUndefined();
   });
@@ -518,7 +514,7 @@ describe("mcp resources/read (appfile://)", () => {
   it("returns metadata only (no bytes) for another member's user_upload the caller cannot download", async () => {
     // Member B uploads a textual file on a run. The caller (the API-key's
     // user) can resolve the run container but is NOT the upload's creator, so
-    // `downloadable` is false — the read serves metadata only, never the bytes.
+    // `capabilities.download` is false — the read serves metadata only, never the bytes.
     const memberB = await createTestUser({ email: "mcpb@docs.test" });
     await addOrgMember(ctx.orgId, memberB.id, "member");
     const runId = await seedRun(scope);
@@ -538,16 +534,17 @@ describe("mcp resources/read (appfile://)", () => {
     expect(contents).toHaveLength(1);
     expect(contents[0]!.mimeType).toBe("application/json");
     const meta = JSON.parse(contents[0]!.text as string) as Record<string, unknown>;
-    expect(meta).toMatchObject({ id: upload.id, downloadable: false });
+    expect(meta).toMatchObject({
+      id: upload.id,
+      capabilities: { metadata: false, download: false },
+    });
     expect(String(meta.note)).toContain("not downloadable");
     // Degraded per the privacy decision: generic name, generic mime, no real
-    // hash, no content URL to follow, and the capabilities say metadata is
-    // withheld.
+    // hash, no content URL to follow.
     expect(meta.name).toBe("file");
     expect(meta.mime).toBe("application/octet-stream");
     expect(meta.sha256).toBeUndefined();
     expect(meta.content_url).toBeUndefined();
-    expect((meta.capabilities as Record<string, unknown>).metadata).toBe(false);
     // Belt-and-braces on the serialized envelope, not just the parsed fields:
     // the private text, the real filename and the real hash leak NOWHERE in
     // the response — a degradation that dropped one of the three would still
@@ -572,7 +569,7 @@ describe("mcp resources/read (appfile://)", () => {
     expect(contents).toHaveLength(1);
     expect(contents[0]!.mimeType).toBe("application/json");
     const meta = JSON.parse(contents[0]!.text as string) as Record<string, unknown>;
-    expect(meta).toMatchObject({ id: docId, downloadable: true });
+    expect(meta).toMatchObject({ id: docId, capabilities: { download: true } });
     expect(String(meta.note)).toContain("1 MiB");
     // The oversized body is not inlined.
     expect(contents[0]!.text).not.toContain("AAAA");

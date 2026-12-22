@@ -37,47 +37,29 @@ function JsonSection({ title, value }: { title: string; value: unknown }) {
   );
 }
 
-export function ToolResponseDetail({
-  input,
-  output,
-  error,
-  metadata,
-}: {
-  input: unknown;
-  /** As `toolOutputOf` reads it. */
-  output: unknown;
-  error?: string | undefined;
-  metadata?: Record<string, unknown> | undefined;
-}) {
+/** A call's detail: under its line, and in the app's detail panels. */
+export function ToolCallDetail({ item }: { item: ToolCallItem }) {
   const { t } = useTranscriptText();
+  const outcome = toolCallOutcome(item);
+  const error =
+    outcome.error ?? (item.state === "interrupted" ? t("transcript.tool.interrupted") : undefined);
+  const duration = item.response?.duration_ms;
   return (
     <div className="flex flex-col gap-4">
-      <JsonSection title={t("tool.detail.input")} value={input} />
-      <JsonSection title={t("tool.detail.output")} value={output} />
+      <JsonSection title={t("tool.detail.input")} value={item.arguments} />
+      <JsonSection title={t("tool.detail.output")} value={outcome.output} />
       {error ? (
         <DetailSection title={t("tool.detail.error")}>
           <p className="text-destructive text-xs break-words whitespace-pre-wrap">{error}</p>
         </DetailSection>
       ) : null}
-      <JsonSection title={t("tool.detail.metadata")} value={metadata} />
+      <JsonSection
+        title={t("tool.detail.metadata")}
+        value={{
+          tool_call_id: item.callId,
+          ...(duration === undefined ? {} : { duration_ms: duration }),
+        }}
+      />
     </div>
-  );
-}
-
-/** {@link ToolResponseDetail} of a transcript's call: under its line, and in the app's detail panel. */
-export function ToolCallDetail({ item }: { item: ToolCallItem }) {
-  const { t } = useTranscriptText();
-  const { output, error } = toolCallOutcome(item);
-  const duration = item.response?.duration_ms;
-  return (
-    <ToolResponseDetail
-      input={item.arguments}
-      output={output}
-      error={error ?? (item.state === "interrupted" ? t("transcript.tool.interrupted") : undefined)}
-      metadata={{
-        tool_call_id: item.callId,
-        ...(duration === undefined ? {} : { duration_ms: duration }),
-      }}
-    />
   );
 }

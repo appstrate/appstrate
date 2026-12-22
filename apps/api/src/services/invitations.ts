@@ -4,7 +4,7 @@ import { db } from "@appstrate/db/client";
 import { orgInvitations, organizations, user, profiles } from "@appstrate/db/schema";
 import type { SpaceAssignment } from "@appstrate/core/permissions";
 import type { AssignableOrgRole } from "@appstrate/shared-types";
-import { eq, and, or, lt, lte, gt, desc, notExists, sql } from "drizzle-orm";
+import { eq, and, or, lte, gt, desc, notExists, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getEnv } from "@appstrate/env";
 import { getAppConfig } from "../lib/app-config.ts";
@@ -14,6 +14,11 @@ import { ApiError, gone } from "../lib/errors.ts";
 
 function generateToken(): string {
   return crypto.randomUUID().replace(/-/g, "") + crypto.randomUUID().replace(/-/g, "");
+}
+
+/** Still open to an answer. A row past its date keeps `pending`: only a read can tell. */
+export function isPendingInvitation(): SQL {
+  return and(eq(orgInvitations.status, "pending"), gt(orgInvitations.expiresAt, new Date()))!;
 }
 
 /**
@@ -33,9 +38,8 @@ export class InvitationAlreadyPendingError extends Error {
  * One row is the whole lifecycle of a person's invitation into an org. A second
  * create for the same address therefore REFUSES rather than replacing: the old
  * behaviour (cancel every pending row, insert a fresh one) silently dropped the
- * first space assignment and invalidated a link already shared. Only an
- * expired-but-unswept pending row is cancelled here, so a fresh invitation can
- * follow an expired one without waiting for `expireOldInvitations()`.
+ * first space assignment and invalidated a link already shared. Only a pending
+ * row past its expiry is cancelled here: it still holds the pair's unique index.
  *
  * Two creates racing past the pre-check both reach the INSERT; the partial
  * unique index `uq_org_invitations_pending` (0056) lets exactly one through and
@@ -58,23 +62,28 @@ export async function createInvitation({
   const token = generateToken();
   const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 days
 
-  const pendingForPair = scopedWhere(orgInvitations, {
+  const forPair = scopedWhere(orgInvitations, {
     orgId,
-    extra: [eq(orgInvitations.email, normalizedEmail), eq(orgInvitations.status, "pending")],
+    extra: [eq(orgInvitations.email, normalizedEmail)],
   });
 
   const invitation = await db
     .transaction(async (tx) => {
-      const now = new Date();
-      // Expired but not yet swept: a dead link, cancelled so the pair is free.
+      // Expired: a dead link, cancelled so the pair is free.
       await tx
         .update(orgInvitations)
         .set({ status: "cancelled" })
-        .where(and(pendingForPair, lte(orgInvitations.expiresAt, now)));
+        .where(
+          and(
+            forPair,
+            eq(orgInvitations.status, "pending"),
+            lte(orgInvitations.expiresAt, new Date()),
+          ),
+        );
       const [existing] = await tx
         .select({ id: orgInvitations.id })
         .from(orgInvitations)
-        .where(and(pendingForPair, gt(orgInvitations.expiresAt, now)))
+        .where(and(forPair, isPendingInvitation()))
         .limit(1);
       if (existing) throw new InvitationAlreadyPendingError(existing.id);
 
@@ -103,7 +112,7 @@ export async function createInvitation({
       const [winner] = await db
         .select({ id: orgInvitations.id })
         .from(orgInvitations)
-        .where(pendingForPair)
+        .where(and(forPair, isPendingInvitation()))
         .limit(1);
       if (!winner) throw err;
       throw new InvitationAlreadyPendingError(winner.id);
@@ -178,7 +187,7 @@ export async function getPendingInvitation(invitationId: string, orgId: string) 
     .where(
       scopedWhere(orgInvitations, {
         orgId,
-        extra: [eq(orgInvitations.id, invitationId), eq(orgInvitations.status, "pending")],
+        extra: [eq(orgInvitations.id, invitationId), isPendingInvitation()],
       }),
     )
     .limit(1);
@@ -201,7 +210,7 @@ export async function getOrgInvitations(orgId: string) {
         orgId,
         extra: [
           or(
-            eq(orgInvitations.status, "pending"),
+            isPendingInvitation(),
             and(
               eq(orgInvitations.status, "declined"),
               gt(orgInvitations.expiresAt, new Date()),
@@ -262,7 +271,7 @@ export async function listPendingInvitationsForUser(userId: string) {
     .innerJoin(organizations, eq(organizations.id, orgInvitations.orgId))
     .leftJoin(inviter, eq(inviter.id, orgInvitations.invitedBy))
     .leftJoin(profiles, eq(profiles.id, inviter.id))
-    .where(and(eq(orgInvitations.status, "pending"), gt(orgInvitations.expiresAt, new Date())))
+    .where(isPendingInvitation())
     .orderBy(desc(orgInvitations.createdAt));
   return rows.map(({ displayName, name, ...invitation }) => ({
     ...invitation,
@@ -276,10 +285,7 @@ export async function listPendingInvitationsForUser(userId: string) {
  * the claimed row if THIS call won, null if the row was already consumed
  * (lost a concurrent race) or has passed `expiresAt`. The `WHERE status =
  * 'pending'` guard is what makes two simultaneous accepts safe — the row lock
- * lets exactly one UPDATE match. The `expiresAt > now()` guard closes the gap
- * between real expiry and the periodic `expireOldInvitations()` sweep that
- * flips the status to `expired`: without it an expired-but-not-yet-swept
- * invitation was still acceptable.
+ * lets exactly one UPDATE match.
  *
  * `status` is the whole write; who accepted and when is the `org.invitation_accepted` audit row
  * (`services/invitation-accept.ts`).
@@ -288,13 +294,7 @@ export async function markInvitationAccepted(invitationId: string, tx: DbOrTx = 
   const [claimed] = await tx
     .update(orgInvitations)
     .set({ status: "accepted" })
-    .where(
-      and(
-        eq(orgInvitations.id, invitationId),
-        eq(orgInvitations.status, "pending"),
-        gt(orgInvitations.expiresAt, new Date()),
-      ),
-    )
+    .where(and(eq(orgInvitations.id, invitationId), isPendingInvitation()))
     .returning();
   return claimed ?? null;
 }
@@ -351,13 +351,7 @@ export async function declineInvitation(invitationId: string, userId: string): P
   const [declined] = await db
     .update(orgInvitations)
     .set({ status: "declined" })
-    .where(
-      and(
-        eq(orgInvitations.id, invitation.id),
-        eq(orgInvitations.status, "pending"),
-        gt(orgInvitations.expiresAt, new Date()),
-      ),
-    )
+    .where(and(eq(orgInvitations.id, invitation.id), isPendingInvitation()))
     .returning();
   if (declined) return declined;
 
@@ -376,7 +370,7 @@ export async function cancelInvitation(invitationId: string, orgId: string) {
     .where(
       scopedWhere(orgInvitations, {
         orgId,
-        extra: [eq(orgInvitations.id, invitationId), eq(orgInvitations.status, "pending")],
+        extra: [eq(orgInvitations.id, invitationId), isPendingInvitation()],
       }),
     )
     .returning({ id: orgInvitations.id });
@@ -394,7 +388,7 @@ export async function updateInvitation(
     .where(
       scopedWhere(orgInvitations, {
         orgId,
-        extra: [eq(orgInvitations.id, invitationId), eq(orgInvitations.status, "pending")],
+        extra: [eq(orgInvitations.id, invitationId), isPendingInvitation()],
       }),
     )
     .returning();
@@ -425,14 +419,4 @@ export async function getInviterName(userId: string): Promise<string | null> {
     .where(eq(user.id, userId))
     .limit(1);
   return inviterNameOf(row);
-}
-
-export async function expireOldInvitations() {
-  const result = await db
-    .update(orgInvitations)
-    .set({ status: "expired" })
-    .where(and(eq(orgInvitations.status, "pending"), lt(orgInvitations.expiresAt, new Date())))
-    .returning({ id: orgInvitations.id });
-
-  return result.length;
 }

@@ -14,7 +14,7 @@
  *
  * Access is never a per-file grant (D2): `resolveFileAcrossSpaces` derives it from
  * the container (run read-ACL, or chat-session owner) at check time.
- * `downloadable` (whether `/content` will serve the bytes to this caller) is
+ * What the caller may then do with the file ({@link FileCapabilities}) is
  * derived, not stored: an agent output is downloadable by anyone who can read
  * the container; a user upload only by its own creator.
  *
@@ -66,6 +66,7 @@ import type { SpaceGrant } from "../lib/permissions.ts";
 import { isUniqueViolation, olderThanTimestampCursor, type DbOrTx } from "../lib/db-helpers.ts";
 import { prefixedId } from "@appstrate/db/ids";
 import { logger } from "../lib/logger.ts";
+import type { PeriodicJob } from "../lib/periodic-job.ts";
 import { listResponse } from "@appstrate/core/list-query";
 import { likeContains } from "../lib/like-pattern.ts";
 import type { ListEnvelope } from "@appstrate/shared-types";
@@ -92,7 +93,6 @@ import {
   recordFileStorageLimitRejection,
 } from "@appstrate/core/telemetry";
 import { toStorageName } from "../lib/storage-name.ts";
-import { synthesiseFinalize } from "./run-event-ingestion.ts";
 import { recordAudit } from "./audit.ts";
 import { previewKind, type PreviewKind } from "@appstrate/core/mime";
 import { signPreviewToken, PREVIEW_TOKEN_TTL_SECONDS } from "./file-preview.ts";
@@ -249,14 +249,12 @@ export interface FileRow {
 }
 
 /**
- * The full access-capability set for one file + caller — the single source
+ * The full access-capability set for one file + a caller who can resolve it
+ * (an unresolved file is a 404, never a set of false flags) — the single source
  * of truth consumed by REST, the DTO serializer, the preview mint, the MCP read
- * path, and (via the DTO) the UI. Every gate that used to be re-derived ad hoc
- * (route permission checks, `deriveDownloadable`, preview minting) now flows
- * from {@link getFileCapabilities}.
+ * path, and (via the DTO) the UI. Every gate (route permission checks, preview
+ * minting) flows from {@link getFileCapabilities}.
  *
- *  - `visible`  — the caller can resolve this file at all (container ACL). A
- *    non-visible file is a 404 everywhere; the other flags are then all false.
  *  - `metadata` — the caller may see the REAL name, mime and sha256. When false
  *    the DTO/MCP read serve an OPAQUE reference (generic name + mime, no sha256)
  *    — a non-creator run reader of a `user_upload` (privacy decision). `size` is
@@ -269,7 +267,6 @@ export interface FileRow {
  *  - `delete`   — the caller may delete the file.
  */
 export interface FileCapabilities {
-  visible: boolean;
   metadata: boolean;
   download: boolean;
   preview: boolean;
@@ -316,7 +313,7 @@ function isFileCreator(
  *  - `user_upload` — content AND sensitive metadata (real name, sha256) are
  *    reserved to the CREATOR (the uploading user, or the end-user who uploaded it
  *    for end-user-scoped flows). Other legitimate run readers still SEE the row
- *    (`visible`) but get an opaque reference (`metadata: false`, `download:
+ *    but get an opaque reference (`metadata: false`, `download:
  *    false`) — never the bytes, the real name, or the hash (kills the
  *    cross-member disclosure + CDN-abuse vectors).
  *  - `keep` / `delete` — a caller holding `files:delete` (`opts.canManage`),
@@ -329,25 +326,15 @@ function isFileCreator(
  * its credential ceiling, and both lifecycle inputs default to FALSE so a
  * caller that does not state its authority gets none.
  *
- * `opts.visible` is the container-ACL outcome (resolved by
- * {@link resolveFileAcrossSpaces} / the list SQL / a valid preview token); when
- * false every capability collapses to false.
+ * Assumes the caller already passed the container ACL
+ * ({@link resolveFileAcrossSpaces} / the list SQL / a valid preview token): it
+ * does not check it.
  */
 export function getFileCapabilities(
   doc: { purpose: FilePurpose; userId: string | null; endUserId: string | null; mime: string },
   actor: Actor,
-  opts: { visible: boolean; canManage?: boolean; creatorCanManage?: boolean },
+  opts: { canManage?: boolean; creatorCanManage?: boolean } = {},
 ): FileCapabilities {
-  if (!opts.visible) {
-    return {
-      visible: false,
-      metadata: false,
-      download: false,
-      preview: false,
-      keep: false,
-      delete: false,
-    };
-  }
   const isAgentOutput = doc.purpose === "agent_output";
   const isCreator = isFileCreator(doc, actor);
   // agent_output → any container reader; user_upload → creator/uploader only.
@@ -361,7 +348,7 @@ export function getFileCapabilities(
   // Lifecycle control: the org's manage permission, or the creator's own
   // ownership right as far as its credential reaches.
   const manage = (opts.canManage ?? false) || (isCreator && (opts.creatorCanManage ?? false));
-  return { visible: true, metadata, download, preview, keep: manage, delete: manage };
+  return { metadata, download, preview, keep: manage, delete: manage };
 }
 
 /**
@@ -557,22 +544,13 @@ interface FileDto {
    * to a non-creator reader.
    */
   sha256?: string;
-  downloadable: boolean;
   /**
    * The full access-capability set for this caller ({@link FileCapabilities}).
    * The single source the UI drives download/preview/keep/delete affordances
-   * from; `downloadable` / `previewable` are kept as flat mirrors of
-   * `capabilities.download` / `capabilities.preview` for existing consumers.
+   * from. Carried on EVERY row, so the gallery can offer a preview without a
+   * signed token per row.
    */
   capabilities: FileCapabilities;
-  /**
-   * Whether this file has an in-browser preview the caller may open — a
-   * previewable mime ({@link PreviewKind}) on a file the caller can read. A
-   * cheap boolean carried on EVERY row (list + single GET) so the gallery can
-   * show the preview affordance without minting a signed token per row (the
-   * token is minted only on the single-file GET, below).
-   */
-  previewable: boolean;
   /**
    * How this file previews — `html` | `image` | `pdf` | `text`, or null when
    * not previewable. Carried on EVERY row so the frontend knows which render
@@ -634,9 +612,6 @@ function mintPreviewUrl(row: FileRow, actor: Actor): string | null {
  *
  * `mintPreview` mints the signed `preview_url` — set ONLY on the single-file
  * GET, never in list rows (a list of N rows must not sign N short-lived tokens).
- * `previewable` / `downloadable` are flat mirrors of the capability booleans so
- * existing consumers keep working while the UI drives affordances off
- * `capabilities`.
  */
 export function toFileDto(
   row: FileRow,
@@ -645,7 +620,6 @@ export function toFileDto(
   opts: { mintPreview?: boolean } = {},
 ): FileDto {
   const view = projectFileMetadata(row, capabilities);
-  const previewable = capabilities.preview;
   return {
     object: "file",
     id: row.id,
@@ -659,14 +633,14 @@ export function toFileDto(
     mime: view.mime,
     size: row.size,
     ...(view.sha256 !== undefined ? { sha256: view.sha256 } : {}),
-    downloadable: capabilities.download,
     capabilities,
-    previewable,
     // `previewKind` is computed from the REAL mime — when metadata is degraded
     // preview is already false (a non-creator upload is never downloadable), so
     // this stays consistent with the generic mime on the wire.
-    preview_kind: previewable ? previewKind(row.mime) : null,
-    ...(opts.mintPreview ? { preview_url: previewable ? mintPreviewUrl(row, actor) : null } : {}),
+    preview_kind: capabilities.preview ? previewKind(row.mime) : null,
+    ...(opts.mintPreview
+      ? { preview_url: capabilities.preview ? mintPreviewUrl(row, actor) : null }
+      : {}),
     expiresAt: row.expiresAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
   };
@@ -1149,8 +1123,7 @@ export async function assertWithinFileLimits(orgId: string, sizes: number[]): Pr
  * input-parser before `createRun`, so a failure here is a rare I/O error. It
  * must NOT be swallowed: the persisted run input references these file ids,
  * so a half-materialized run is a broken state. On any error we roll back the
- * files already created for this run, mark the run failed with a clear
- * reason, and rethrow so the route surfaces the real error to the caller.
+ * files already created for this run and rethrow: the caller ends the run.
  */
 export async function materializeRunUploads(
   scope: SpaceScope,
@@ -1177,21 +1150,6 @@ export async function materializeRunUploads(
         });
       });
     }
-    // Fail the run loudly rather than leaving it pointing at files it never
-    // got — a clear terminal beats a silently broken run. Route through the
-    // canonical convergence point (`synthesiseFinalize` → `finalizeRun`) so the
-    // terminal broadcast fires like any other terminal transition, instead
-    // of writing `runs.status` directly. The run's loop has not started yet, so
-    // this is a clean failed finalize.
-    await synthesiseFinalize(runId, {
-      status: "failed",
-      error: { message: "Failed to persist input files" },
-    }).catch((finErr) => {
-      logger.warn("failed to mark run failed after materialization error", {
-        runId,
-        error: getErrorMessage(finErr),
-      });
-    });
     throw err;
   }
 }
@@ -1268,7 +1226,6 @@ function visibleFileCapabilities(
   creatorCanManage?: boolean,
 ): FileCapabilities {
   return getFileCapabilities(row, actor, {
-    visible: true,
     canManage: spacePermissions?.has("files:delete"),
     creatorCanManage: spacePermissions !== undefined && creatorCanManage,
   });
@@ -1816,8 +1773,8 @@ export async function listFilesForActor(
   const data = (hasMore ? rows.slice(0, limit) : rows).map((r) => {
     const row = r as FileRow;
     const permissions = permissionsBySpace.get(row.spaceId);
-    // Every row passed the visibility SQL, so `visible: true`. No `mintPreview` —
-    // list rows carry only the `previewable` boolean; the signed preview token is
+    // Every row passed the visibility SQL. No `mintPreview`:
+    // list rows carry only `capabilities.preview`; the signed preview token is
     // minted on the single-file GET.
     const capabilities = visibleFileCapabilities(row, actor, permissions, opts.creatorCanManage);
     return toFileDto(row, actor, capabilities);
@@ -2070,8 +2027,10 @@ export async function clearFileExpiry(scope: SpaceScope, fileId: string): Promis
  * would lock files across orgs first and only reach `organizations` through
  * the counter decrement, which is exactly the ABBA cycle that made this
  * every-15-minutes sweep abort an organization or space deletion.
+ *
+ * Once `stop` is aborted, the batch in progress is the last.
  */
-export async function cleanupExpiredFiles(): Promise<number> {
+export async function cleanupExpiredFiles(stop?: AbortSignal): Promise<number> {
   // Orgs holding at least one expired file. Read outside any transaction —
   // it only decides which orgs to visit; each org's set is re-read under its own
   // lock below.
@@ -2082,7 +2041,7 @@ export async function cleanupExpiredFiles(): Promise<number> {
 
   let totalRemoved = 0;
   for (const { orgId } of orgRows) {
-    while (true) {
+    while (!stop?.aborted) {
       const removed = await db.transaction(async (tx) => {
         await tx
           .select({ id: organizations.id })
@@ -2160,6 +2119,7 @@ export async function cleanupExpiredFiles(): Promise<number> {
  * writes only orgs whose value differs. Each organization row is locked before
  * its SUM is read; file writes use the same lock, so reconciliation cannot
  * clobber a concurrent increment or decrement. Returns the number of orgs fixed.
+ * Once `stop` is aborted, the org in progress is the last.
  *
  * Note: this pass only corrects the byte COUNTER. The corresponding storage
  * objects are NOT orphaned by cascade deletes — the org / space / end-user
@@ -2169,7 +2129,7 @@ export async function cleanupExpiredFiles(): Promise<number> {
  * counter recompute remains as a defense-in-depth drift safety net. See
  * docs/architecture/FILES.md.
  */
-export async function reconcileOrgFileBytes(): Promise<number> {
+export async function reconcileOrgFileBytes(stop?: AbortSignal): Promise<number> {
   let fixed = 0;
   let cursor: string | null = null;
 
@@ -2183,6 +2143,7 @@ export async function reconcileOrgFileBytes(): Promise<number> {
     if (orgRows.length === 0) break;
 
     for (const { id } of orgRows) {
+      if (stop?.aborted) return fixed;
       const corrected = await db.transaction(async (tx) => {
         const [org] = await tx
           .select({ filesBytesUsed: organizations.filesBytesUsed })
@@ -2217,51 +2178,34 @@ export async function reconcileOrgFileBytes(): Promise<number> {
 const FILE_GC_INTERVAL_MS = 15 * 60 * 1000;
 
 /**
- * Run the counter reconciliation once every N sweep ticks (≈ daily at the 15-min
+ * Run the counter reconciliation once every N sweep passes (≈ daily at the 15-min
  * cadence). Low-frequency because it is a full correlated scan of `organizations`
  * — the transactional counter maintenance is the hot path; this is only the
  * drift safety net for cascade deletes.
  */
-const FILE_RECONCILE_EVERY_N_TICKS = 96;
+const FILE_RECONCILE_EVERY_N_PASSES = 96;
 
-let gcTimer: ReturnType<typeof setInterval> | null = null;
-let gcTicks = 0;
-
-/**
- * Start the periodic file GC: an expired-file sweep every tick, plus a
- * low-frequency counter reconciliation pass (every N ticks). Safe to call
- * multiple times.
- */
-export function startFileGc(): void {
-  if (gcTimer) return;
-  gcTimer = setInterval(() => {
-    cleanupExpiredFiles()
-      .then((count) => {
-        if (count > 0) logger.info("Removed expired files", { count });
-      })
-      .catch((err) => {
-        logger.warn("Periodic file GC failed", { error: getErrorMessage(err) });
-      });
-    if (gcTicks++ % FILE_RECONCILE_EVERY_N_TICKS === 0) {
-      reconcileOrgFileBytes()
-        .then((count) => {
-          if (count > 0) logger.info("Reconciled org file-byte counters", { orgs: count });
-        })
-        .catch((err) => {
+/** An expired-file sweep every pass, plus the low-frequency counter reconciliation. */
+export function fileGcJob(): PeriodicJob {
+  let passes = 0;
+  return {
+    name: "file-gc",
+    everyMs: FILE_GC_INTERVAL_MS,
+    runAtStart: true,
+    run: async (stop) => {
+      // Not on the pass at start: a boot does not pay for the full scan.
+      if (passes++ % FILE_RECONCILE_EVERY_N_PASSES === 1) {
+        try {
+          const orgs = await reconcileOrgFileBytes(stop);
+          if (orgs > 0) logger.info("Reconciled org file-byte counters", { orgs });
+        } catch (err) {
           logger.warn("File counter reconciliation failed", { error: getErrorMessage(err) });
-        });
-    }
-  }, FILE_GC_INTERVAL_MS);
-  gcTimer.unref?.();
-}
-
-/** Stop the periodic sweep. Called from the shutdown handler. */
-export function stopFileGc(): void {
-  if (gcTimer) {
-    clearInterval(gcTimer);
-    gcTimer = null;
-    gcTicks = 0;
-  }
+        }
+      }
+      const count = await cleanupExpiredFiles(stop);
+      if (count > 0) logger.info("Removed expired files", { count });
+    },
+  };
 }
 
 /**

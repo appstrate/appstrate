@@ -6,9 +6,10 @@ import { useStoredConversation } from "@appstrate/module-chat/stored-conversatio
 import {
   conversationTools,
   type ConversationToolCall,
-  type ConversationToolStatus,
 } from "@appstrate/module-chat/conversation-tools";
-import { showCall, type ShownCall } from "@appstrate/ui/transcript/tool-presentation";
+import { toolCallText } from "@appstrate/ui/transcript/rows";
+import type { ShownCall } from "@appstrate/ui/transcript/tool-presentation";
+import type { ToolPhase } from "@appstrate/ui/transcript/tool-result";
 import { useChatTranslate } from "./use-chat-runtime";
 
 /**
@@ -38,19 +39,18 @@ export function useConversationTools(conversationId: string | null, active: bool
   return { tools, messages, error };
 }
 
-/** The call as its line in the thread shows it (`showCall`): label, target, what it acted on. */
+/** The call as its line in the thread shows it (`toolCallText`): label, target, what it acted on. */
 export function useToolLabel() {
   const t = useChatTranslate();
-  return (call: ConversationToolCall): ShownCall =>
-    showCall({ toolName: call.toolName, args: call.input, presentation: call.presentation }, t);
+  return (call: ConversationToolCall): ShownCall => toolCallText(call.item, t);
 }
 
 export function actsInSeveralSpaces(calls: readonly ConversationToolCall[]): boolean {
   return new Set(calls.map((call) => call.spaceId).filter(Boolean)).size > 1;
 }
 
-/** A call's outcome in words, said only when it is not a plain success. */
-export const TOOL_STATUS_LABEL: Record<Exclude<ConversationToolStatus, "success">, string> = {
-  running: "context.tools.status.running",
-  error: "context.tools.status.error",
+/** A call's outcome in a run's words, said only when it is not a plain success. */
+export const TOOL_STATUS_LABEL: Record<Exclude<ToolPhase, "success">, string> = {
+  running: "common:status.running",
+  error: "common:status.failed",
 };

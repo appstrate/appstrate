@@ -2,13 +2,29 @@
 
 /**
  * List-endpoint building blocks shared by the platform and its modules: the
- * `limit` / `offset` query parsers (a 400 naming the parameter, never a silent
- * fallback) and the Stripe-canonical list envelope. They live in core because a
- * module cannot import from the platform's source tree.
+ * strict query parser, the `limit` / `offset` parsers (a 400 naming the
+ * parameter, never a silent fallback) and the Stripe-canonical list envelope.
+ * They live in core because a module cannot import from the platform's source
+ * tree.
  */
 
 import type { Context } from "hono";
-import { invalidRequest } from "./api-errors.ts";
+import type { z } from "zod";
+import { invalidRequest, zodIssuesToFieldErrors } from "./api-errors.ts";
+
+/**
+ * A request's query read through `schema` (a strict object): an unknown parameter or an invalid
+ * value is one 400 `invalid_request` naming the parameter (`query` when the schema refuses the
+ * combination), so a misspelled filter never reads as a list that was narrowed.
+ */
+export function parseStrictQuery<S extends z.ZodType>(c: Context, schema: S): z.output<S> {
+  const parsed = schema.safeParse(c.req.query());
+  if (!parsed.success) {
+    const [issue] = zodIssuesToFieldErrors(parsed.error.issues, "query");
+    throw invalidRequest(issue!.message, issue!.field);
+  }
+  return parsed.data;
+}
 
 export interface ListPagination {
   limit: number;

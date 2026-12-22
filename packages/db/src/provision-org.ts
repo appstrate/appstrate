@@ -38,7 +38,7 @@ type SpaceRow = InferSelectModel<typeof spaces>;
 const PERSONAL_SPACE_NAME = "Mon espace";
 
 /** The name every organization's landing space is created with. */
-export const DEFAULT_SPACE_NAME = "Default";
+const DEFAULT_SPACE_NAME = "Default";
 
 /**
  * `userId`'s personal space in `orgId`, created if it does not exist yet.

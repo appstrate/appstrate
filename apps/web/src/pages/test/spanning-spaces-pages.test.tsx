@@ -432,7 +432,6 @@ describe("the files gallery across spaces", () => {
       spaceId,
       runId: `run_${name}`,
       capabilities: {
-        visible: true,
         metadata: true,
         download: false,
         preview: false,
@@ -468,7 +467,6 @@ describe("the files gallery across spaces", () => {
         spaceId,
         expiresAt: "2026-12-01T00:00:00.000Z",
         capabilities: {
-          visible: true,
           metadata: true,
           download: false,
           preview: false,

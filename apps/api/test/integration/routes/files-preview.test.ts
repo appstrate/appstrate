@@ -474,9 +474,9 @@ describe("GET /api/files/:id — preview_url minting", () => {
     const dto = (await res.json()) as {
       preview_url: string | null;
       preview_kind: string | null;
-      previewable: boolean;
+      capabilities: { preview: boolean };
     };
-    expect(dto.previewable).toBe(true);
+    expect(dto.capabilities.preview).toBe(true);
     expect(dto.preview_kind).toBe("html");
     expect(dto.preview_url).toBeTruthy();
     const url = new URL(dto.preview_url!);
@@ -505,9 +505,9 @@ describe("GET /api/files/:id — preview_url minting", () => {
     const dto = (await res.json()) as {
       preview_url: string | null;
       preview_kind: string | null;
-      previewable: boolean;
+      capabilities: { preview: boolean };
     };
-    expect(dto.previewable).toBe(false);
+    expect(dto.capabilities.preview).toBe(false);
     expect(dto.preview_kind).toBeNull();
     expect(dto.preview_url).toBeNull();
   });

@@ -30,12 +30,16 @@ import { AFPS_SCHEMA_VERSION } from "@appstrate/core/validation";
 import {
   getAuth,
   setBeforeSignupHook,
-  setPostBootstrapOrgHook,
   setRealmResolver,
   _authHookSlotsForTesting,
 } from "@appstrate/db/auth";
 import { getTestApp } from "../helpers/app.ts";
-import { captureIssuedMagicLinks, createTestContext, restoreAfterSuite } from "../helpers/auth.ts";
+import {
+  captureIssuedMagicLinks,
+  createTestContext,
+  createTestUser,
+  restoreAfterSuite,
+} from "../helpers/auth.ts";
 import { useAuthEnv } from "../helpers/auth-env.ts";
 import { db, truncateAll } from "../helpers/db.ts";
 import { flushRedis } from "../helpers/redis.ts";
@@ -53,11 +57,10 @@ import {
   _resetBootstrapTokenForTesting,
   isBootstrapTokenPending,
 } from "../../src/lib/bootstrap-token.ts";
-import { triggerPostBootstrapOrg } from "../../src/lib/post-bootstrap-hook.ts";
+import { loadModulesFromInstances, resetModules } from "../../src/lib/modules/module-loader.ts";
+import { restoreDiscoveredModules } from "../helpers/test-modules.ts";
+import type { AppstrateModule, ModuleInitContext } from "@appstrate/core/module";
 import { resetRateLimiters } from "../../src/middleware/rate-limit.ts";
-import { emitEvent } from "../../src/lib/modules/module-loader.ts";
-import { createDefaultSpace } from "../../src/services/spaces.ts";
-import { provisionDefaultAgentForOrg } from "../../src/services/default-agent.ts";
 
 const app = getTestApp();
 
@@ -143,7 +146,6 @@ async function expectRootOrgOwnedBy(email: string, slug: string) {
 }
 
 restoreAfterSuite(_authHookSlotsForTesting.realmResolver);
-restoreAfterSuite(_authHookSlotsForTesting.postBootstrapOrg);
 restoreAfterSuite(_authHookSlotsForTesting.beforeSignup);
 
 describe("Bootstrap owner account (AUTH_BOOTSTRAP_OWNER_EMAIL)", () => {
@@ -155,7 +157,6 @@ describe("Bootstrap owner account (AUTH_BOOTSTRAP_OWNER_EMAIL)", () => {
     // here arrives from the same (absent) address — reset the budget so a
     // test is never throttled by the one before it.
     await flushRedis();
-    setPostBootstrapOrgHook(async () => {});
     setRealmResolver(async () => "platform");
     setEnv({
       AUTH_BOOTSTRAP_OWNER_EMAIL: "owner@acme.com",
@@ -510,7 +511,6 @@ describe("Bootstrap owner account (AUTH_BOOTSTRAP_OWNER_EMAIL)", () => {
       it("creates the account and the root organization, and retires the token", async () => {
         // Through Better Auth's own routes, so the row is born verified
         // because the link was consumed and not because a test said so.
-        setPostBootstrapOrgHook(triggerPostBootstrapOrg);
         setEnv({ AUTH_BOOTSTRAP_TOKEN: VALID_TOKEN, AUTH_DISABLE_SIGNUP: "true" });
         expect(isBootstrapTokenPending()).toBe(true);
 
@@ -545,46 +545,94 @@ describe("Bootstrap owner account (AUTH_BOOTSTRAP_OWNER_EMAIL)", () => {
       expect(org).toMatchObject({ slug: "default", name: "Default" });
     });
 
-    it("provisions default space + hello-world agent + emits onOrgCreate, once", async () => {
-      // Mirror what `boot.ts` registers in production. The preload already
-      // wires this up but we re-register here with a local spy on
-      // `onOrgCreate` to assert the event fired.
+    describe("what follows the creation", () => {
       const orgCreateCalls: Array<{ orgId: string; userEmail: string }> = [];
-      const originalEmit = emitEvent;
-      setPostBootstrapOrgHook(async ({ orgId, slug, userId, userEmail }) => {
-        orgCreateCalls.push({ orgId, userEmail });
-        await originalEmit("onOrgCreate", orgId, userEmail);
-        const defaultSpace = await createDefaultSpace(orgId, userId);
-        await provisionDefaultAgentForOrg(orgId, slug, userId, defaultSpace.id);
+      const recordingModule: AppstrateModule = {
+        manifest: { id: "test-org-create-recorder", name: "Org create recorder", version: "1.0.0" },
+        async init() {},
+        events: {
+          onOrgCreate: async (orgId, userEmail) => {
+            orgCreateCalls.push({ orgId, userEmail });
+            throw new Error("a module's failure stays its own");
+          },
+        },
+      };
+
+      beforeEach(async () => {
+        orgCreateCalls.length = 0;
+        resetModules();
+        await loadModulesFromInstances([recordingModule], {
+          redisUrl: null,
+          appUrl: "http://localhost:3000",
+          getSendMail: async () => async () => {},
+          getOrgOwnerEmails: async () => [],
+          getOrgMembers: async () => [],
+          getOrgName: async () => null,
+          getAccountLocale: async () => "fr",
+          services: {} as ModuleInitContext["services"],
+        });
+        // Restores the RBAC snapshot the load above replaced.
+        getTestApp();
       });
-      setEnv({ AUTH_BOOTSTRAP_TOKEN: VALID_TOKEN, AUTH_BOOTSTRAP_ORG_NAME: "Acme" });
 
-      expect((await redeem("owner@acme.com")).status).toBe(200);
+      afterAll(async () => {
+        await restoreDiscoveredModules();
+        getTestApp();
+      });
 
-      const [org] = await db.select().from(organizations).limit(1);
-      expect(org).toBeDefined();
+      async function expectUsableOrganization(userEmail: string) {
+        const [org] = await db.select().from(organizations).limit(1);
+        // The default space and the owner's personal space, nothing else.
+        const spaceRows = await db.select().from(spaces).where(eq(spaces.orgId, org!.id));
+        expect(spaceRows).toHaveLength(2);
+        const [defaultSpace] = spaceRows.filter((row) => row.isDefault);
+        expect(defaultSpace).toMatchObject({ name: "Default", ownerUserId: null });
+        const [personal] = spaceRows.filter((row) => row.ownerUserId !== null);
+        expect(personal).toMatchObject({ visibility: "private", isDefault: false });
 
-      // Default space AND the owner's personal space, both inside the org
-      // transaction (`provisionOrg`, RBAC spec §3.6) — mirrors POST /api/orgs.
-      const spaceRows = await db.select().from(spaces).where(eq(spaces.orgId, org!.id));
-      expect(spaceRows).toHaveLength(2);
-      const defaultSpaces = spaceRows.filter((row) => row.isDefault);
-      expect(defaultSpaces).toHaveLength(1);
-      expect(defaultSpaces[0]!.name).toBe("Default");
-      expect(defaultSpaces[0]!.ownerUserId).toBeNull();
-      const personal = spaceRows.filter((row) => row.ownerUserId !== null);
-      expect(personal).toHaveLength(1);
-      expect(personal[0]!.visibility).toBe("private");
+        const orgPackages = await db.select().from(packages).where(eq(packages.orgId, org!.id));
+        const helloWorld = orgPackages.find((p) => p.id === `@${org!.slug}/hello-world`);
+        expect(helloWorld?.homeSpaceId).toBe(defaultSpace!.id);
+        expect(helloWorld!.draftManifest).toMatchObject({ schema_version: AFPS_SCHEMA_VERSION });
 
-      // hello-world agent provisioned in the org's namespace
-      const orgPackages = await db.select().from(packages).where(eq(packages.orgId, org!.id));
-      const helloWorld = orgPackages.find((p) => p.id === `@${org!.slug}/hello-world`);
-      expect(helloWorld).toBeDefined();
-      expect(helloWorld!.draftManifest).toMatchObject({ schema_version: AFPS_SCHEMA_VERSION });
+        expect(orgCreateCalls).toEqual([{ orgId: org!.id, userEmail }]);
+      }
 
-      // The sign-up hook and the redeem route both reach for the org; the
-      // fan-out still fires exactly once.
-      expect(orgCreateCalls).toEqual([{ orgId: org!.id, userEmail: "owner@acme.com" }]);
+      it("is the same, once, for a redeemed token", async () => {
+        setEnv({ AUTH_BOOTSTRAP_TOKEN: VALID_TOKEN, AUTH_BOOTSTRAP_ORG_NAME: "Acme" });
+
+        // The sign-up hook and the redeem route both reach for the org.
+        const res = await redeem("owner@acme.com");
+        expect(res.status).toBe(200);
+        const [org] = await db.select().from(organizations).limit(1);
+        expect(((await res.json()) as { bootstrap: unknown }).bootstrap).toEqual({
+          orgId: org!.id,
+          org_slug: org!.slug,
+        });
+        await expectUsableOrganization("owner@acme.com");
+      });
+
+      it("is the same for an address the operator did not name", async () => {
+        setEnv({ AUTH_BOOTSTRAP_TOKEN: VALID_TOKEN, AUTH_BOOTSTRAP_OWNER_EMAIL: undefined });
+
+        expect((await redeem("first@acme.com")).status).toBe(200);
+        await expectUsableOrganization("first@acme.com");
+      });
+
+      it("is the same for POST /api/orgs, which retires the token too", async () => {
+        const member = await createTestUser({ email: "member@acme.com" });
+        setEnv({ AUTH_BOOTSTRAP_TOKEN: VALID_TOKEN });
+        expect(isBootstrapTokenPending()).toBe(true);
+
+        const res = await app.request("/api/orgs", {
+          method: "POST",
+          headers: { Cookie: member.cookie, "Content-Type": "application/json" },
+          body: JSON.stringify({ name: "Acme" }),
+        });
+        expect(res.status).toBe(201);
+        expect(isBootstrapTokenPending()).toBe(false);
+        await expectUsableOrganization("member@acme.com");
+      });
     });
 
     describe("a social sign-in whose provider asserts the address", () => {
@@ -598,7 +646,6 @@ describe("Bootstrap owner account (AUTH_BOOTSTRAP_OWNER_EMAIL)", () => {
         );
 
       it("creates the account and the root organization, and retires the token", async () => {
-        setPostBootstrapOrgHook(triggerPostBootstrapOrg);
         setEnv({ AUTH_BOOTSTRAP_TOKEN: VALID_TOKEN, AUTH_DISABLE_SIGNUP: "true" });
 
         await createFromProvider(true);
@@ -615,7 +662,6 @@ describe("Bootstrap owner account (AUTH_BOOTSTRAP_OWNER_EMAIL)", () => {
       });
 
       it("in an end-user realm, creates the account and no platform organization", async () => {
-        setPostBootstrapOrgHook(triggerPostBootstrapOrg);
         setRealmResolver(async () => "end_user:spc_test_space_id");
         setEnv({ AUTH_BOOTSTRAP_TOKEN: VALID_TOKEN });
 

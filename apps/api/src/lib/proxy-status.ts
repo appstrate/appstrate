@@ -177,23 +177,18 @@ export function isRelayedResponse(headers: Headers): boolean {
 }
 
 /**
- * Marks every response of a proxy route that did not mark itself: a refusal the proxy produced
- * (`proxy_internal_response`), its own failure (`proxy_internal_error`), or a response it served
- * without contacting the upstream (a cache hit: the bare member).
+ * Marks every error response of a proxy route that did not mark itself: a refusal the proxy
+ * produced (`proxy_internal_response`) or its own failure (`proxy_internal_error`).
  */
 export function proxyStatusMarker(): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     await next();
-    if (ownMember(c.res.headers)) return;
-    const headers = new Headers(c.res.headers);
     const status = c.res.status;
+    if (status < 400 || ownMember(c.res.headers)) return;
+    const headers = new Headers(c.res.headers);
     headers.append(
       "Proxy-Status",
-      status >= 500
-        ? proxyErrorStatus("proxy_internal_error")
-        : status >= 400
-          ? proxyErrorStatus("proxy_internal_response")
-          : PROXY_NAME,
+      proxyErrorStatus(status >= 500 ? "proxy_internal_error" : "proxy_internal_response"),
     );
     c.res = new Response(c.res.body, {
       status: c.res.status,

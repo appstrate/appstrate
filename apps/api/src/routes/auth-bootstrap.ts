@@ -24,11 +24,8 @@
  *      exactly once for this request. The bypass is scoped — it does
  *      NOT skip an active `AUTH_ALLOWED_SIGNUP_DOMAINS` allowlist (see
  *      `packages/db/src/auth.ts`).
- *   8. Create the bootstrap org. The post-bootstrap hook (default space
- *      + hello-world agent) fires uniformly via `triggerPostBootstrapOrg`.
- *      Its failures are logged + surfaced in the response `warnings`
- *      array so the operator can self-heal (createDefaultSpace
- *      is idempotent — first manual call after login backfills).
+ *   8. Create the bootstrap org, then run what follows any organization's
+ *      creation (`organizationCreated`), whose failures are only logged.
  *   9. Mark the in-memory consume flag so a concurrent retry sees an
  *      already-redeemed instance even before the org row is committed.
  *
@@ -61,7 +58,7 @@ import {
 } from "../lib/bootstrap-token.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@appstrate/db/password-policy";
-import { triggerPostBootstrapOrg } from "../lib/post-bootstrap-hook.ts";
+import { organizationCreated } from "../services/org-created.ts";
 
 export const redeemSchema = z
   .object({
@@ -298,7 +295,6 @@ export function createAuthBootstrapRouter(): Hono {
       }
 
       const env = getEnv();
-      const warnings: string[] = [];
       let orgInfo: { orgId: string; slug: string };
       try {
         const result = await createBootstrapOrg(row.id, env.AUTH_BOOTSTRAP_ORG_NAME);
@@ -310,21 +306,12 @@ export function createAuthBootstrapRouter(): Hono {
             orgId: result.orgId,
             slug: result.slug,
           });
-          // Best-effort post-bootstrap (default space + agent). On failure
-          // we still return 200 — the org/user exist and login works —
-          // but surface a `warnings` array so the SPA can show a "default
-          // space provisioning failed, retry by visiting /o/<org>/settings/spaces"
-          // banner. `createDefaultSpace` is idempotent so any
-          // subsequent call (manual or boot-time backfill) self-heals.
-          await triggerPostBootstrapOrg({
+          await organizationCreated({
             orgId: result.orgId,
             slug: result.slug,
+            defaultSpaceId: result.defaultSpaceId,
             userId: row.id,
             userEmail: data.email,
-          }).catch((err: unknown) => {
-            const msg = getErrorMessage(err);
-            logger.error("bootstrap-redeem: post-hook failed", { error: msg });
-            warnings.push("default_space_provisioning_failed");
           });
         }
       } catch (err) {
@@ -363,11 +350,7 @@ export function createAuthBootstrapRouter(): Hono {
       return new Response(
         JSON.stringify({
           ...baBody,
-          bootstrap: {
-            orgId: orgInfo.orgId,
-            org_slug: orgInfo.slug,
-            ...(warnings.length > 0 ? { warnings } : {}),
-          },
+          bootstrap: { orgId: orgInfo.orgId, org_slug: orgInfo.slug },
         }),
         { status: 200, headers: passThroughHeaders },
       );

@@ -3,7 +3,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../types/index.ts";
-import { listResponse, parseListPagination } from "@appstrate/core/list-query";
+import { listResponse, parseListPagination, parseStrictQuery } from "@appstrate/core/list-query";
 import { parseFieldSelection, paginate, projectFields } from "../lib/list-query.ts";
 import { setOffsetLinkHeader } from "../lib/pagination-link.ts";
 import { rateLimit } from "../middleware/rate-limit.ts";
@@ -357,7 +357,15 @@ export function createModelProviderCredentialsRouter() {
     "models",
   ] as const;
 
+  // The values are checked by `parseFieldSelection` and `parseListPagination`.
+  const registryQuerySchema = z.strictObject({
+    fields: z.string().optional(),
+    limit: z.string().optional(),
+    offset: z.string().optional(),
+  });
+
   router.get("/registry", requireAnyPermission(VIEW_CREDENTIALS), (c) => {
+    parseStrictQuery(c, registryQuerySchema);
     const fields = parseFieldSelection(c, REGISTRY_FIELDS);
     const pagination = parseListPagination(c, { defaultLimit: 100 });
     // Only pay the catalog serialization cost when `models` is actually

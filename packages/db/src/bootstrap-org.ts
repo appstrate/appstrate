@@ -29,6 +29,7 @@ export type CreateBootstrapOrgResult =
       created: true;
       orgId: string;
       slug: string;
+      defaultSpaceId: string;
     }
   | {
       created: false;
@@ -95,9 +96,9 @@ export async function createBootstrapOrg(
   // commit together (`provisionOrg`, shared with `createOrganization`): a
   // partial write would strand an org with no owner, or an owner with nowhere
   // to land.
-  const { org } = await db.transaction(async (tx) =>
+  const { org, defaultSpace } = await db.transaction(async (tx) =>
     provisionOrg(tx, { name: orgName, slug, ownerUserId: userId }),
   );
 
-  return { created: true, orgId: org.id, slug: org.slug };
+  return { created: true, orgId: org.id, slug: org.slug, defaultSpaceId: defaultSpace.id };
 }

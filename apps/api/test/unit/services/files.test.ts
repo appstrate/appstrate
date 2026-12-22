@@ -28,22 +28,10 @@ const euB: Actor = { type: "end_user", id: "eu-b" };
 describe("getFileCapabilities", () => {
   const mime = "text/plain"; // not previewable → preview stays false throughout
 
-  it("a non-visible file collapses every capability to false", () => {
-    const doc = { purpose: "agent_output" as const, userId: null, endUserId: null, mime };
-    expect(getFileCapabilities(doc, userA, { visible: false })).toEqual({
-      visible: false,
-      metadata: false,
-      download: false,
-      preview: false,
-      keep: false,
-      delete: false,
-    });
-  });
-
   it("an agent output grants metadata + download to anyone who can read the container", () => {
     const doc = { purpose: "agent_output" as const, userId: "user-a", endUserId: null, mime };
     for (const actor of [userA, userB, euA]) {
-      const caps = getFileCapabilities(doc, actor, { visible: true });
+      const caps = getFileCapabilities(doc, actor);
       expect(caps.metadata).toBe(true);
       expect(caps.download).toBe(true);
     }
@@ -51,12 +39,12 @@ describe("getFileCapabilities", () => {
 
   it("a user upload reserves metadata + download to its creator (user)", () => {
     const doc = { purpose: "user_upload" as const, userId: "user-a", endUserId: null, mime };
-    const creator = getFileCapabilities(doc, userA, { visible: true });
+    const creator = getFileCapabilities(doc, userA);
     expect(creator.metadata).toBe(true);
     expect(creator.download).toBe(true);
     for (const other of [userB, euA]) {
-      const caps = getFileCapabilities(doc, other, { visible: true });
-      // Visible (resolved the container) but opaque: no metadata, no bytes.
+      const caps = getFileCapabilities(doc, other);
+      // Resolved through the container but opaque: no metadata, no bytes.
       expect(caps.metadata).toBe(false);
       expect(caps.download).toBe(false);
     }
@@ -64,24 +52,24 @@ describe("getFileCapabilities", () => {
 
   it("a user upload reserves metadata + download to its creator (end-user)", () => {
     const doc = { purpose: "user_upload" as const, userId: null, endUserId: "eu-a", mime };
-    expect(getFileCapabilities(doc, euA, { visible: true }).download).toBe(true);
-    expect(getFileCapabilities(doc, euB, { visible: true }).download).toBe(false);
-    expect(getFileCapabilities(doc, userA, { visible: true }).download).toBe(false);
+    expect(getFileCapabilities(doc, euA).download).toBe(true);
+    expect(getFileCapabilities(doc, euB).download).toBe(false);
+    expect(getFileCapabilities(doc, userA).download).toBe(false);
   });
 
   it("keep/delete follow creator OR the files:delete grant (canManage)", () => {
     const doc = { purpose: "user_upload" as const, userId: "user-a", endUserId: null, mime };
     // Creator, no manage grant, credential admits lifecycle → keep/delete via creator.
-    const creator = getFileCapabilities(doc, userA, { visible: true, creatorCanManage: true });
+    const creator = getFileCapabilities(doc, userA, { creatorCanManage: true });
     expect(creator.keep).toBe(true);
     expect(creator.delete).toBe(true);
     // Non-creator without the grant → no lifecycle control.
-    const stranger = getFileCapabilities(doc, userB, { visible: true, creatorCanManage: true });
+    const stranger = getFileCapabilities(doc, userB, { creatorCanManage: true });
     expect(stranger.keep).toBe(false);
     expect(stranger.delete).toBe(false);
     // Non-creator WITH the grant → may keep/delete, but the manage permission
     // never widens metadata/download of another member's upload.
-    const admin = getFileCapabilities(doc, userB, { visible: true, canManage: true });
+    const admin = getFileCapabilities(doc, userB, { canManage: true });
     expect(admin.keep).toBe(true);
     expect(admin.delete).toBe(true);
     expect(admin.metadata).toBe(false);
@@ -92,17 +80,17 @@ describe("getFileCapabilities", () => {
     const doc = { purpose: "user_upload" as const, userId: "user-a", endUserId: null, mime };
     // Creator on a credential that does not admit file lifecycle (an API key
     // minted without `files:delete`): the ownership right does not survive it.
-    const scoped = getFileCapabilities(doc, userA, { visible: true, creatorCanManage: false });
+    const scoped = getFileCapabilities(doc, userA, { creatorCanManage: false });
     expect(scoped.keep).toBe(false);
     expect(scoped.delete).toBe(false);
     // Reading its own upload is untouched — only lifecycle is capped.
     expect(scoped.download).toBe(true);
     expect(scoped.metadata).toBe(true);
     // Omitting the option is the same fail-closed answer.
-    expect(getFileCapabilities(doc, userA, { visible: true }).delete).toBe(false);
+    expect(getFileCapabilities(doc, userA).delete).toBe(false);
     // The grant arm already passed through the ceiling (`permissions` is
     // role ∩ scopes), so holding it is enough on its own.
-    const granted = getFileCapabilities(doc, userA, { visible: true, canManage: true });
+    const granted = getFileCapabilities(doc, userA, { canManage: true });
     expect(granted.keep).toBe(true);
     expect(granted.delete).toBe(true);
   });
@@ -114,7 +102,7 @@ describe("getFileCapabilities", () => {
       endUserId: null,
       mime: "text/html",
     };
-    expect(getFileCapabilities(html, userA, { visible: true }).preview).toBe(true);
+    expect(getFileCapabilities(html, userA).preview).toBe(true);
     // A non-previewable mime (e.g. a zip) → no preview even when downloadable.
     const zip = {
       purpose: "agent_output" as const,
@@ -122,7 +110,7 @@ describe("getFileCapabilities", () => {
       endUserId: null,
       mime: "application/zip",
     };
-    expect(getFileCapabilities(zip, userA, { visible: true }).preview).toBe(false);
+    expect(getFileCapabilities(zip, userA).preview).toBe(false);
     const priv = {
       purpose: "user_upload" as const,
       userId: "user-a",
@@ -130,7 +118,7 @@ describe("getFileCapabilities", () => {
       mime: "text/html",
     };
     // Non-creator can't download → can't preview even a previewable mime.
-    expect(getFileCapabilities(priv, userB, { visible: true }).preview).toBe(false);
+    expect(getFileCapabilities(priv, userB).preview).toBe(false);
   });
 });
 
@@ -157,13 +145,18 @@ describe("toFileDto — capabilities + metadata degradation", () => {
 
   it("a non-creator reader gets an opaque DTO: generic name, generic mime, no sha256", () => {
     const row = uploadRow();
-    const caps = getFileCapabilities(row, userB, { visible: true });
+    const caps = getFileCapabilities(row, userB);
     const dto = toFileDto(row, userB, caps);
     expect(dto.name).toBe("file");
     expect(dto.mime).toBe("application/octet-stream");
     expect(dto.sha256).toBeUndefined();
-    expect(dto.downloadable).toBe(false);
-    expect(dto.capabilities).toMatchObject({ visible: true, metadata: false, download: false });
+    expect(dto.capabilities).toEqual({
+      metadata: false,
+      download: false,
+      preview: false,
+      keep: false,
+      delete: false,
+    });
     // Non-sensitive fields still ride through.
     expect(dto.id).toBe(row.id);
     expect(dto.size).toBe(42);
@@ -172,7 +165,7 @@ describe("toFileDto — capabilities + metadata degradation", () => {
 
   it("the creator gets the real name, mime and sha256", () => {
     const row = uploadRow();
-    const caps = getFileCapabilities(row, userA, { visible: true });
+    const caps = getFileCapabilities(row, userA);
     const dto = toFileDto(row, userA, caps);
     expect(dto.name).toBe("secret.pdf");
     expect(dto.mime).toBe("application/pdf");
@@ -181,7 +174,7 @@ describe("toFileDto — capabilities + metadata degradation", () => {
   });
 });
 
-describe("toFileDto — preview_url honours the downloadable gate (S1)", () => {
+describe("toFileDto — preview_url honours the download gate (S1)", () => {
   const htmlRow = (over: Partial<FileRow> = {}): FileRow => ({
     id: "file_previewgate12",
     orgId: "org-1",
@@ -203,37 +196,35 @@ describe("toFileDto — preview_url honours the downloadable gate (S1)", () => {
   });
 
   // Single-file GET semantics: pass `mintPreview` so `preview_url` is minted
-  // (list rows carry only the `previewable` boolean).
+  // (list rows carry only `capabilities.preview`).
   const singleDto = (row: FileRow, actor: Actor) =>
-    toFileDto(row, actor, getFileCapabilities(row, actor, { visible: true }), {
+    toFileDto(row, actor, getFileCapabilities(row, actor), {
       mintPreview: true,
     });
 
   it("a non-creator member gets NO preview_url for an html user_upload (cross-member disclosure blocked)", () => {
     const dto = singleDto(htmlRow(), userB);
-    expect(dto.downloadable).toBe(false);
-    expect(dto.previewable).toBe(false);
+    expect(dto.capabilities).toMatchObject({ download: false, preview: false });
+    expect(dto.preview_kind).toBeNull();
     expect(dto.preview_url).toBeNull();
   });
 
   it("the creator gets a working preview_url for their own html user_upload", () => {
     const dto = singleDto(htmlRow(), userA);
-    expect(dto.downloadable).toBe(true);
-    expect(dto.previewable).toBe(true);
+    expect(dto.capabilities).toMatchObject({ download: true, preview: true });
     expect(dto.preview_url).toContain("/preview/files/file_previewgate12?t=");
   });
 
   it("an html agent_output stays previewable by anyone who resolved the container", () => {
     const dto = singleDto(htmlRow({ purpose: "agent_output" }), userB);
-    expect(dto.downloadable).toBe(true);
-    expect(dto.previewable).toBe(true);
+    expect(dto.capabilities).toMatchObject({ download: true, preview: true });
     expect(dto.preview_url).toContain("/preview/files/file_previewgate12?t=");
   });
 
-  it("list rows carry `previewable` but never mint a `preview_url`", () => {
+  it("list rows carry `capabilities.preview` but never mint a `preview_url`", () => {
     const row = htmlRow({ purpose: "agent_output" });
-    const dto = toFileDto(row, userB, getFileCapabilities(row, userB, { visible: true }));
-    expect(dto.previewable).toBe(true);
+    const dto = toFileDto(row, userB, getFileCapabilities(row, userB));
+    expect(dto.capabilities.preview).toBe(true);
     expect(dto.preview_url).toBeUndefined();
   });
 });

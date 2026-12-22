@@ -153,13 +153,13 @@ export async function createOrganization(
   name: string,
   slug: string,
   userId: string,
-): Promise<OrgResult> {
+): Promise<OrgResult & { defaultSpaceId: string }> {
   // Org row, owner membership, default space and the owner's personal space are
   // ONE unit — `provisionOrg` (`@appstrate/db/provision-org`), shared with the
   // bootstrap path so neither can provision half an organization. A default
   // space created after this commit, outside the transaction, is an
   // organization that can commit without one.
-  const { org } = await db
+  const { org, defaultSpace } = await db
     .transaction(async (tx) =>
       provisionOrg(tx, {
         name,
@@ -175,7 +175,7 @@ export async function createOrganization(
   // row that did not exist yet) must not outlive the commit.
   orgApiVersionCache.invalidate(org.id);
 
-  return toOrgResult(org);
+  return { ...toOrgResult(org), defaultSpaceId: defaultSpace.id };
 }
 
 export async function getUserOrganizations(
@@ -1162,7 +1162,7 @@ export async function reserveOrgDeletion(orgId: string): Promise<void> {
       .where(eq(organizations.id, orgId))
       .limit(1)
       .for("update");
-    if (!org) throw new Error("Failed to delete organization: not found");
+    if (!org) throw notFound("Organization not found");
 
     if ((await countInProgressRuns(tx, { orgId })) > 0) {
       throw orgHasActiveRuns();
@@ -1198,7 +1198,7 @@ export async function deleteOrganization(orgId: string): Promise<void> {
       .where(eq(organizations.id, orgId))
       .limit(1)
       .for("update");
-    if (!lockedOrg) throw new Error("Failed to delete organization: not found");
+    if (!lockedOrg) throw notFound("Organization not found");
 
     if ((await countInProgressRuns(tx, { orgId })) > 0) {
       throw orgHasActiveRuns();

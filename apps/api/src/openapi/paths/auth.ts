@@ -251,12 +251,6 @@ export const authPaths = {
                     properties: {
                       orgId: { type: "string" },
                       org_slug: { type: "string" },
-                      warnings: {
-                        type: "array",
-                        items: { type: "string" },
-                        description:
-                          "Optional advisory codes — e.g. `default_space_provisioning_failed` when the post-bootstrap default-space/agent hook failed. The owner+org are still committed; the operator can self-heal via /api/spaces.",
-                      },
                     },
                   },
                 },

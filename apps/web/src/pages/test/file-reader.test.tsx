@@ -33,7 +33,7 @@ function renderReader(spaceId: string): string {
       mime: "text/plain",
       preview_kind: "text",
       spaceId,
-      capabilities: { visible: true, metadata: true, download: true, preview: true },
+      capabilities: { metadata: true, download: true, preview: true },
     },
   );
   return renderInSpace(
