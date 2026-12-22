@@ -46,7 +46,12 @@ export async function runIsolated(code: string) {
  * its commander wiring can only be observed from outside. `home` holds `HOME`,
  * config and data, and the environment is otherwise empty.
  */
-export async function runCli(home: string, ...args: string[]) {
+export function runCli(home: string, ...args: string[]) {
+  return runCliWithEnv(home, {}, ...args);
+}
+
+/** {@link runCli} with variables added to its environment. */
+export async function runCliWithEnv(home: string, env: Record<string, string>, ...args: string[]) {
   const proc = Bun.spawn([process.execPath, "src/cli.ts", ...args], {
     cwd: CLI_ROOT,
     env: {
@@ -56,6 +61,7 @@ export async function runCli(home: string, ...args: string[]) {
       XDG_DATA_HOME: join(home, "data"),
       APPSTRATE_NO_DUAL_INSTALL_CHECK: "1",
       NO_COLOR: "1",
+      ...env,
     },
     stdout: "pipe",
     stderr: "pipe",

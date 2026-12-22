@@ -29,7 +29,7 @@ import type { ModelInputModality } from "@appstrate/core/module";
 import { isPiModelDialect } from "@appstrate/core/sidecar-types";
 import {
   isProxySupported,
-  listModelPresets,
+  listModelPresetsAs,
   PROXY_SUPPORTED_APIS,
   type ModelPreset,
 } from "../../lib/models.ts";
@@ -50,27 +50,25 @@ interface ResolvedModel {
 }
 
 interface PresetResolutionInputs {
-  /** CLI profile (for `GET /api/models` + bearer token lookup). */
-  profileName: string;
   /** Preset id. Optional — falls back to the org default when omitted. */
   modelId?: string;
-  /** Appstrate instance base URL (profile.instance). */
+  /** Appstrate instance base URL. */
   instance: string;
-  /** Bearer token to carry to `/api/llm-proxy/*`. Must have `llm-proxy:call`. */
+  /**
+   * The run's credential, API key or profile token: it lists the presets
+   * (`models:read`) and calls `/api/llm-proxy/*` (`llm-proxy:call`).
+   */
   bearerToken: string;
   /**
-   * Org id pinned on the profile. Forwarded as `X-Org-Id` on every
-   * upstream call so `requireOrgContext` resolves without falling back
-   * to the header-less path (JWT auth uses `deferOrgResolution`, which
-   * requires the header). API-key auth pre-resolves the org inline and
-   * ignores the header.
+   * Sent as `X-Org-Id` on every call when set. A profile's token needs it (JWT
+   * auth uses `deferOrgResolution`); an API key pins its org server-side.
    */
-  orgId: string;
+  orgId?: string;
   /**
    * Test seam — inject a presets loader to avoid hitting the network in
-   * unit tests. Production calls `listModelPresets(profileName)`.
+   * unit tests. Production calls {@link listModelPresetsAs}.
    */
-  presetsLoader?: (profileName: string) => Promise<ModelPreset[]>;
+  presetsLoader?: typeof listModelPresetsAs;
 }
 
 const ENV_KEY_BY_PROVIDER: Record<string, string> = {
@@ -163,8 +161,12 @@ export function resolveModel(flags: ModelFlags): ResolvedModel {
  * before any LLM call goes out.
  */
 export async function resolvePresetModel(inputs: PresetResolutionInputs): Promise<ResolvedModel> {
-  const loader = inputs.presetsLoader ?? listModelPresets;
-  const presets = await loader(inputs.profileName);
+  const loader = inputs.presetsLoader ?? listModelPresetsAs;
+  const presets = await loader({
+    instance: inputs.instance,
+    accessToken: inputs.bearerToken,
+    orgId: inputs.orgId,
+  });
   const preset = pickPreset(presets, inputs.modelId);
   if (!isProxySupported(preset.apiShape)) {
     throw new ModelResolutionError(
@@ -192,7 +194,8 @@ export async function resolvePresetModel(inputs: PresetResolutionInputs): Promis
   // No OAuth-shaped placeholder: the llm-proxy refuses OAuth-subscription
   // models outright (`LlmProxyUnsupportedSubscriptionError`).
   const isAnthropic = preset.apiShape === "anthropic-messages";
-  const headers: Record<string, string> = { "X-Org-Id": inputs.orgId };
+  const headers: Record<string, string> = {};
+  if (inputs.orgId) headers["X-Org-Id"] = inputs.orgId;
   if (isAnthropic) {
     headers["Authorization"] = `Bearer ${inputs.bearerToken}`;
   }

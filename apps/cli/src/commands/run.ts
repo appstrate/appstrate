@@ -244,7 +244,7 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
   // ─── 2. Resolve the LLM (fails fast if no key) ─────────────────────
   //   env    — user-supplied credentials, no Appstrate call
   //   preset — preset id resolved via `/api/models`, LLM traffic routed
-  //            through `/api/llm-proxy/<api>/*` with the profile's bearer
+  //            through `/api/llm-proxy/<api>/*`, both with the run's bearer
   const {
     model,
     apiKey: llmApiKey,
@@ -773,34 +773,22 @@ async function resolveLlmConfig(
   if (!resolverInputs || !("bearerToken" in resolverInputs)) {
     throw new ModelResolutionError(
       "--model-source preset requires remote integration mode",
-      "Remove --integrations=none/local, or log in with `appstrate login`.",
+      "Remove --integrations=none/local, or use --model-source env with your own LLM key.",
     );
   }
-  const profileName = await resolveProfileNameForPreset(opts);
-  if (!resolverInputs.orgId) {
+  // An API key carries its org; a profile's token names it in `X-Org-Id`.
+  if (!resolverInputs.orgId && !explicitApiKey(opts.apiKey)) {
     throw new ModelResolutionError(
-      "--model-source preset requires a pinned org id (JWT auth needs X-Org-Id on /api/llm-proxy/*)",
-      "Run `appstrate org switch`, or set APPSTRATE_ORG_ID when running headless.",
+      "--model-source preset requires a profile with an organization pinned",
+      "Run `appstrate org switch` to select one.",
     );
   }
   return resolvePresetModel({
-    profileName,
     modelId: opts.model,
     instance: resolverInputs.instance,
     bearerToken: resolverInputs.bearerToken,
     orgId: resolverInputs.orgId,
   });
-}
-
-async function resolveProfileNameForPreset(opts: RunCommandOptions): Promise<string> {
-  const resolved = await resolveActiveProfileOrNull(opts.profile);
-  if (!resolved) {
-    throw new ModelResolutionError(
-      "--model-source preset requires a CLI profile for `GET /api/models`",
-      "Run `appstrate login` or pass --profile.",
-    );
-  }
-  return resolved.profileName;
 }
 
 /**

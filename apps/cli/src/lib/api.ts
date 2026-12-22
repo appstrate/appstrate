@@ -132,7 +132,7 @@ async function resolveProfileOrThrow(profileName: string): Promise<Profile> {
   return profile;
 }
 
-interface AuthContext {
+export interface AuthContext {
   instance: string;
   accessToken: string;
   orgId?: string;
@@ -412,6 +412,11 @@ export async function apiFetchWithHeaders<T>(
   const res = await apiFetchRaw(profileName, path, init);
 
   if (res.status === 401) throw await sessionRevokedError(profileName);
+  return { body: await readJson<T>(res), headers: res.headers };
+}
+
+/** A 2xx JSON body (204 → undefined); any other status throws an {@link ApiError}. */
+async function readJson<T>(res: Response): Promise<T> {
   if (!res.ok) {
     let body: unknown;
     try {
@@ -429,8 +434,8 @@ export async function apiFetchWithHeaders<T>(
     throw new ApiError(res.status, message, body);
   }
 
-  if (res.status === 204) return { body: undefined as T, headers: res.headers };
-  return { body: (await res.json()) as T, headers: res.headers };
+  if (res.status === 204) return undefined as T;
+  return (await res.json()) as T;
 }
 
 /**
@@ -453,7 +458,25 @@ export async function apiList<T>(
   path: string,
   init: ApiFetchInit = {},
 ): Promise<T[]> {
-  const envelope = await apiFetch<{ data?: unknown }>(profileName, path, init);
+  return unwrapList<T>(await apiFetch(profileName, path, init), path);
+}
+
+/**
+ * {@link apiList} with a credential the caller already resolved, an API key or
+ * a profile's token: no profile is read and nothing is refreshed.
+ */
+export async function apiListAs<T>(auth: AuthContext, path: string): Promise<T[]> {
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${auth.accessToken}`,
+    "User-Agent": CLI_USER_AGENT,
+  };
+  if (auth.orgId) headers["X-Org-Id"] = auth.orgId;
+  if (auth.spaceId) headers["X-Space-Id"] = auth.spaceId;
+  const res = await instanceFetch(`${normalizeInstance(auth.instance)}${path}`, { headers });
+  return unwrapList<T>(await readJson(res), path);
+}
+
+function unwrapList<T>(envelope: { data?: unknown } | undefined, path: string): T[] {
   if (!envelope || typeof envelope !== "object" || !Array.isArray(envelope.data)) {
     throw new ApiError(
       500,
