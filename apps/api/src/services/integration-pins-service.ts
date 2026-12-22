@@ -2,7 +2,7 @@
 
 /**
  * Service layer for `integration_pins` + the per-(space, integration)
- * `block_user_connections` toggle (connection edits live in `connection-shares.ts`).
+ * connection switches (connection edits live in `connection-shares.ts`).
  * Consumed by the routes in `routes/integrations.ts` and `routes/me.ts`.
  *
  * Pin model (flat): one row per (space, agent, integration, scope), carrying
@@ -72,6 +72,7 @@ import {
   rankByLeastPrivilege,
   servingCandidates,
 } from "./integration-connection-resolver.ts";
+import type { ConnectionSwitch } from "./package-settings-audit.ts";
 import {
   isUnauthenticatedIntegration,
   MAX_CONNECTIONS_PER_INTEGRATION,
@@ -106,10 +107,11 @@ type PinSummary = IntegrationPin;
 /** An admin pin as the space lists it, with the organization's pin a space's own pin replaces. */
 type ListedAdminPin = PinSummary & { organization: AdminPinValue | null };
 
-// ─────────────────────────── block_user_connections toggle ────────────────────
+// ─────────────────────────── connection switches ────────────────────────────
 
 /**
- * Toggle the per-(space, integration) lock.
+ * Set the per-(space, integration) switches sent; one not sent is left as stored. Answers those
+ * written.
  *
  * An existing `space_packages` row is updated in place.
  *
@@ -122,36 +124,38 @@ type ListedAdminPin = PinSummary & { organization: AdminPinValue | null };
  * may proceed: an integration an offer of the organization reaches here is active
  * with no row, so materializing one records the flag and changes no verdict — hence no
  * `package.activated` audit and no activation grant. Anything else would be
- * switched ON by the row, and recording a connection lock is not a decision to
+ * switched ON by the row, and recording a connection switch is not a decision to
  * switch an integration on, so the throw rolls the transaction back. The same
  * door refuses an integration not placed here: no home, no row, no `placeAs`,
  * its own 404 before the row is touched.
  */
-export async function setBlockUserConnections(
+export async function setConnectionSwitches(
   scope: SpaceScope,
   integrationId: string,
-  blocked: boolean,
-): Promise<{ blocked: boolean }> {
+  switches: Partial<Record<ConnectionSwitch, boolean>>,
+): Promise<Partial<Record<ConnectionSwitch, boolean>>> {
+  const sent = Object.fromEntries(
+    Object.entries(switches).filter(([, value]) => value !== undefined),
+  ) as Partial<Record<ConnectionSwitch, boolean>>;
   return db.transaction(async (tx) => {
-    const writeFlag = () =>
+    const writeSwitches = () =>
       tx
         .update(spacePackages)
-        .set({ blockUserConnections: blocked, updatedAt: new Date() })
+        .set({ ...sent, updatedAt: new Date() })
         .where(
           and(eq(spacePackages.spaceId, scope.spaceId), eq(spacePackages.packageId, integrationId)),
         )
-        .returning({ blockUserConnections: spacePackages.blockUserConnections });
+        .returning({ packageId: spacePackages.packageId });
 
-    const updated = await writeFlag();
-    if (updated.length > 0) return { blocked: updated[0]!.blockUserConnections };
+    if ((await writeSwitches()).length > 0) return sent;
 
     const activation = await activatePackageWithin(tx, scope, integrationId);
     if (!activation.wasActive) {
       throw notFound(`Integration '${integrationId}' is not active in this space`);
     }
     // The door above created the row, so this second write matches.
-    const [materialized] = await writeFlag();
-    return { blocked: materialized!.blockUserConnections };
+    await writeSwitches();
+    return sent;
   });
 }
 
@@ -946,16 +950,24 @@ async function resolveAgentIntegrationPick(args: {
   // Without a manifest nothing is judged: the listing order stands.
   const ranked = manifest
     ? rankByLeastPrivilege(requirement ?? { manifest, agentTools: [], agentScopes: [] }, scoped)
-    : scoped.map((row) => ({ row, scopeFit: "unjudged" as const, missingScopes: [] }));
-  const candidates: IntegrationCandidate[] = ranked.map(({ row, scopeFit, missingScopes }) => ({
-    ...row.c,
-    missing_scopes: missingScopes,
-    scope_fit: scopeFit,
-    is_own:
-      actor.type === "user"
-        ? row.c.owner_user_id === actor.id
-        : row.c.owner_end_user_id === actor.id,
-  }));
+    : scoped.map((row) => ({
+        row,
+        scopeFit: "unjudged" as const,
+        missingScopes: [],
+        extraScopes: [],
+      }));
+  const candidates: IntegrationCandidate[] = ranked.map(
+    ({ row, scopeFit, missingScopes, extraScopes }) => ({
+      ...row.c,
+      missing_scopes: missingScopes,
+      scope_fit: scopeFit,
+      extra_scopes: extraScopes,
+      is_own:
+        actor.type === "user"
+          ? row.c.owner_user_id === actor.id
+          : row.c.owner_end_user_id === actor.id,
+    }),
+  );
 
   // `[]` (bound to none, or switched off here) has no member to name a source.
   const resolved = resolution.resolved[integrationId] ?? null;

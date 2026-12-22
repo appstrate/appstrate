@@ -2068,6 +2068,43 @@ export function scopesNotCovered(
   return required.filter((s) => s !== "offline_access" && !expanded.has(s));
 }
 
+/** OIDC sign-in scopes and Google's aliases of two of them: they open the person's identity, no data. */
+const IDENTITY_SCOPES: ReadonlySet<string> = new Set([
+  "openid",
+  "profile",
+  "email",
+  "address",
+  "phone",
+  "offline_access",
+  "https://www.googleapis.com/auth/userinfo.email",
+  "https://www.googleapis.com/auth/userinfo.profile",
+]);
+
+export function isIdentityScope(scope: string): boolean {
+  return IDENTITY_SCOPES.has(scope);
+}
+
+/** Whether a grant on `auth` can be judged broader than asked: only an oauth2 catalog says what is extra. */
+export function judgesExtraScopes(
+  auth: { type: string; scope_catalog?: readonly unknown[] } | undefined,
+): boolean {
+  return auth?.type === "oauth2" && (auth.scope_catalog?.length ?? 0) > 0;
+}
+
+/**
+ * The `granted` scopes a consent carried beyond `requested` (expanded as in
+ * {@link scopesNotCovered}), identity scopes aside. Never filtered by the catalog: a provider can
+ * grant what was consented for another integration of the same OAuth app (Microsoft Entra).
+ */
+export function scopesUnrequested(
+  requested: readonly string[],
+  granted: readonly string[],
+  manifest: IntegrationManifest,
+  authKey: string,
+): string[] {
+  return scopesNotCovered(granted, requested, manifest, authKey).filter((s) => !isIdentityScope(s));
+}
+
 /**
  * Scopes the agent's selected tools/scopes require on `authKey` that the
  * connection's `granted` set lacks. Non-oauth2 auths short-circuit to no gap
@@ -2327,6 +2364,7 @@ export const CONNECTION_RESOLUTION_ERROR_CODES = [
   "connection_set_too_large",
   "must_choose_connection",
   "insufficient_scopes",
+  "excess_scopes",
   "auth_key_mismatch",
   "auth_serves_no_selected_tool",
   "auth_key_serves_no_selected_tool",
@@ -2400,6 +2438,8 @@ export interface ConnectionCandidate {
   scopesGranted: string[];
   /** Scopes the agent's selection requires that the row lacks. */
   missingScopes: string[];
+  /** Scopes it grants beyond the agent's selection; empty on a row missing some, or unjudged. */
+  extraScopes: string[];
 }
 
 /** One unresolved integration plus structured detail. */
@@ -2413,6 +2453,7 @@ export interface ConnectionResolutionError {
   /**
    * The connection the error is bound to:
    *   - `insufficient_scopes` → the under-scoped connection (target of an upgrade, if chosen).
+   *   - `excess_scopes` → the over-scoped connection, to take out of the binding.
    *   - `needs_reconnection` → the dead connection (target of OAuth reconnect).
    *   - `auth_serves_no_selected_tool` → the member to take out of the set.
    * Threaded into the OAuth re-kickoff `state` so the callback UPDATEs the
@@ -2422,10 +2463,12 @@ export interface ConnectionResolutionError {
   connectionId?: string;
   /** Scopes the agent needs that the connection lacks (insufficient_scopes). */
   missingScopes?: string[];
+  /** Scopes the connection grants that the agent does not ask for (excess_scopes). */
+  extraScopes?: string[];
   /**
    * The FULL set of oauth scopes the run's selected tools require on
    * {@link authKey} — not the diff. `insufficient_scopes` also carries
-   * {@link missingScopes} (required minus granted); `not_connected` ends at a
+   * {@link missingScopes} (required minus granted), `excess_scopes` {@link extraScopes}; `not_connected` ends at a
    * consent that has to stand on its own, so the full set is the only thing it
    * can be built from. Never on `needs_reconnection`: a reconnect re-consents
    * what the row holds plus the auth's `required_scopes`, adding no agent's scopes. The caller
@@ -2454,7 +2497,7 @@ export interface ConnectionResolutionError {
   boundConnectionIds?: string[];
   /**
    * True when the resolved connection belongs to the current actor. Carried on
-   * the two connection-bound codes — `insufficient_scopes` and `needs_reconnection` —
+   * the connection-bound codes — `insufficient_scopes`, `excess_scopes` and `needs_reconnection` —
    * because re-consenting THAT row (a reconnect, or a chosen upgrade) is its owner's to do.
    */
   ownedByActor?: boolean;
@@ -2543,6 +2586,7 @@ export const CONNECT_FLOW_CODES = [
   "auth_key_mismatch",
   "needs_reconnection",
   "insufficient_scopes",
+  "excess_scopes",
 ] as const satisfies readonly ConnectionResolutionErrorCode[];
 
 /** Full resolver output. */

@@ -988,6 +988,13 @@
       "when": 1797886876057,
       "tag": "0140_drop_retired_columns",
       "breakpoints": true
+    },
+    {
+      "idx": 141,
+      "version": "7",
+      "when": 1797893204013,
+      "tag": "0141_refuse_broader_connections",
+      "breakpoints": true
     }
   ]
 }

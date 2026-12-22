@@ -32,6 +32,8 @@ import {
 import { largeResultFinisher } from "@appstrate/runner-pi/read-resource-tool";
 import { localWorkspacePort, type WorkspacePort } from "@appstrate/runner-pi";
 import { actorFromIds } from "../../../src/lib/actor.ts";
+import { proxyCall } from "../../../src/services/credential-proxy/core.ts";
+import { platformRunSelection } from "../../../src/services/credential-proxy/integration-resolver.ts";
 import { ApiError } from "../../../src/lib/errors.ts";
 import { logger } from "../../../src/lib/logger.ts";
 import { drainAudits } from "../../../src/services/audit.ts";
@@ -1121,6 +1123,64 @@ describe("api_call tool source", () => {
     expect(journaled).toEqual([{ runId: host.id, outcome: "200" }]);
   });
 
+  const limited = (
+    spec: IntegrationSpawnSpec,
+    apiAccess: NonNullable<IntegrationSpawnSpec["apiCalls"]>[number]["apiAccess"],
+  ): IntegrationSpawnSpec => ({
+    ...spec,
+    apiCalls: spec.apiCalls!.map((cfg) => ({ ...cfg, apiAccess })),
+  });
+
+  it("refuses a POST under a GET-only limit, the upstream never contacted", async () => {
+    const { spec } = await seedRest();
+    await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
+    const { tools } = await open([limited(spec, { methods: ["GET"] })]);
+    await expect(
+      tools
+        .get("rest__api_call")!
+        .execute("c1", { method: "POST", target: `http://127.0.0.1:${upstream.port}/items` }),
+    ).rejects.toThrow(/api_access_refused: .*allows GET only/);
+    expect(received).toEqual([]);
+  });
+
+  it("announces the agent's limit: the method enum narrowed, what is allowed described", async () => {
+    const { spec } = await seedRest();
+    await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
+    const { sources } = await open([limited(spec, { methods: ["GET", "HEAD"] })]);
+    const tool = sources.announced[0]!.definition.descriptor;
+    const schema = tool.inputSchema as unknown as {
+      properties: { method: { enum: string[] } };
+      required: string[];
+    };
+    expect(schema.properties.method.enum).toEqual(["GET", "HEAD"]);
+    // No default to fall on: a model states its method.
+    expect(schema.required).toContain("method");
+    expect(tool.description).toContain("This agent's api_call allows GET, HEAD only.");
+  });
+
+  it("does not judge the remote MCP transport by the limit", async () => {
+    const { spec } = await seedRest();
+    await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
+    const result = await proxyCall({
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      actor: host.actor!,
+      connectionId: spec.connection!.id,
+      integrationId: REST,
+      method: "POST",
+      target: `http://127.0.0.1:${upstream.port}/items`,
+      mcpTransport: true,
+      run: platformRunSelection({
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        runId: host.id,
+        integrationId: REST,
+        apiAccess: { methods: ["GET"] },
+      }),
+    });
+    expect(result.status).toBe(200);
+  });
+
   it("refuses a finalised run's call before the credential goes out", async () => {
     const { spec } = await seedRest();
     await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
@@ -1945,6 +2005,17 @@ describe("api_upload tool source", () => {
     const spec = await seedFiles(["tus"]);
     const { sources } = await open([spec], { workspace });
     expect([...sources.toolNames].sort()).toEqual(["files__api_call", "files__api_upload"]);
+    await sources.close();
+  });
+
+  it("serves no api_upload when the agent's methods can serve none of its protocols", async () => {
+    const spec = await seedFiles(["tus"]);
+    const apiCalls = spec.apiCalls!.map((cfg) => ({
+      ...cfg,
+      apiAccess: { methods: ["GET" as const, "POST" as const, "PUT" as const] },
+    }));
+    const { sources } = await open([{ ...spec, apiCalls }], { workspace });
+    expect([...sources.toolNames]).toEqual(["files__api_call"]);
     await sources.close();
   });
 

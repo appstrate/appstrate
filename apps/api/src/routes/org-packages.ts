@@ -37,7 +37,11 @@ import {
 } from "../services/org-package-settings.ts";
 import type { OrgPackageSettings } from "../services/package-settings.ts";
 import { recordAuditsFromContext } from "../services/audit.ts";
-import { changedInputFields, recordSettingsChanges } from "../services/package-settings-audit.ts";
+import {
+  changedInputFields,
+  CONNECTION_SWITCH_AUDITS,
+  recordSettingsChanges,
+} from "../services/package-settings-audit.ts";
 import { SCOPED_PACKAGE_ROUTE } from "./scoped-package-route.ts";
 import { agentInputSchema } from "./agents.ts";
 
@@ -49,6 +53,7 @@ export const orgPackageSettingsPatchSchema = z
     run_size: runSizeSchema.nullable().optional(),
     values: z.record(z.string(), z.unknown()).optional(),
     block_user_connections: z.boolean().optional(),
+    refuse_broader_connections: z.boolean().optional(),
   })
   .strict();
 
@@ -57,7 +62,7 @@ type OrgSettingsBody = z.infer<typeof orgPackageSettingsPatchSchema>;
 /** The fields each package type has; a field of another type is a 400. */
 const FIELDS_BY_TYPE: Record<"agent" | "integration", readonly (keyof OrgSettingsBody)[]> = {
   agent: ["modelId", "generation", "run_size", "values"],
-  integration: ["block_user_connections"],
+  integration: ["block_user_connections", "refuse_broader_connections"],
 };
 
 /** The permission that writes a type's settings at the organization's level. */
@@ -81,7 +86,13 @@ export const resetSpaceIdsSchema = z
 /** Body of `POST /api/org-packages/{scope}/{name}/settings/reset`: the PATCH's spellings. */
 export const orgPackageSettingsResetSchema = z
   .object({
-    setting: z.enum(["model", "run_size", "block_user_connections", "value"]),
+    setting: z.enum([
+      "model",
+      "run_size",
+      "block_user_connections",
+      "refuse_broader_connections",
+      "value",
+    ]),
     field: z.string().min(1).optional(),
     space_ids: resetSpaceIdsSchema,
   })
@@ -102,6 +113,7 @@ const RESETS: Record<
   run_size: { type: "agent", setting: "runSize" },
   value: { type: "agent", setting: "value" },
   block_user_connections: { type: "integration", setting: "blockUserConnections" },
+  refuse_broader_connections: { type: "integration", setting: "refuseBroaderConnections" },
 };
 
 /** The overriding spaces of one setting, on the wire (an input value's with its `locked`). */
@@ -122,10 +134,12 @@ async function wire(
     run_size: settings.runSize,
     values: settings.values,
     block_user_connections: settings.blockUserConnections,
+    refuse_broader_connections: settings.refuseBroaderConnections,
     overrides: {
       model: wireSpaces(overrides.model),
       run_size: wireSpaces(overrides.runSize),
       block_user_connections: wireSpaces(overrides.blockUserConnections),
+      refuse_broader_connections: wireSpaces(overrides.refuseBroaderConnections),
       values: Object.fromEntries(
         Object.entries(overrides.values).map(([field, spaces]) => [field, wireSpaces(spaces)]),
       ),
@@ -245,6 +259,7 @@ export function createOrgPackagesRouter() {
         ),
         runSize: body.run_size,
         blockUserConnections: body.block_user_connections,
+        refuseBroaderConnections: body.refuse_broader_connections,
         values:
           sent && schema && ((stored) => storedInputValues(schema, mergeFields(stored, sent))),
       };
@@ -258,6 +273,10 @@ export function createOrgPackagesRouter() {
             generation: [before.generationConfig, after.generationConfig],
             runSize: [before.runSize, after.runSize],
             blockUserConnections: [before.blockUserConnections, after.blockUserConnections],
+            refuseBroaderConnections: [
+              before.refuseBroaderConnections,
+              after.refuseBroaderConnections,
+            ],
           },
           fields: changedInputFields(before.values, after.values),
         },
@@ -286,15 +305,19 @@ export function createOrgPackagesRouter() {
           ? { setting: "value", field: body.field! }
           : { setting: reset.setting };
       const written = await resetSpaceSettings(orgId, pkg.id, body.space_ids, target);
-      // The block is the integration's own trail, written by its door in a space too.
-      if (reset.setting === "blockUserConnections") {
+      // A connection switch is the integration's own trail, written by its door in a space too.
+      if (
+        reset.setting === "blockUserConnections" ||
+        reset.setting === "refuseBroaderConnections"
+      ) {
+        const { action, after } = CONNECTION_SWITCH_AUDITS[reset.setting];
         await recordAuditsFromContext(
           c,
           written.map((space) => ({
-            action: "integration.block_user_connections.updated",
+            action,
             resourceType: "integration",
             resourceId: pkg.id,
-            after: { blocked: false },
+            after: after(false),
             spaceIdOverride: space.spaceId,
           })),
         );

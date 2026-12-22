@@ -330,6 +330,27 @@ describe("getResourceEntries / setResourceEntries", () => {
   });
 });
 
+describe("integration API access — editor round trip", () => {
+  it("survives a change to another field of the entry, with the other `_meta` keys", () => {
+    const config = {
+      tools: ["api_call"],
+      _meta: { "dev.appstrate/api": { methods: ["GET"] }, "vendor.example/x": { a: 1 } },
+    };
+    const m: Record<string, unknown> = {
+      dependencies: { integrations: { "@vendor/gmail": "^1.0.0" } },
+      integrations_configuration: { "@vendor/gmail": config },
+    };
+    setResourceEntries(
+      m,
+      "integrations",
+      getResourceEntries(m, "integrations").map((e) => ({ ...e, required: true })),
+    );
+    expect(m.integrations_configuration).toEqual({
+      "@vendor/gmail": { ...config, required: true },
+    });
+  });
+});
+
 // ─── default manifests ──────────────────────────────────────
 
 describe("defaultAgentManifest", () => {

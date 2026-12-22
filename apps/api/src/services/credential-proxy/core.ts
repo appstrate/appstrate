@@ -30,6 +30,13 @@ import {
   credentialCarryingHeader,
 } from "@appstrate/connect/proxy-primitives";
 import {
+  apiMethodAllowed,
+  apiOverrideHeader,
+  apiUrlAllowed,
+  apiUrlNamesMethod,
+  describeApiAccess,
+} from "@appstrate/core/api-access";
+import {
   classifyApiCallFailure,
   cookieScope,
   credentialUnusableMessage,
@@ -246,6 +253,22 @@ function credentialOf(forced: ForcedRefreshResult): { credential?: CredentialSta
  * upstream response headers + body, streamed back as-is.
  */
 export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult> {
+  // The agent's limit, for a run's calls. Method and headers are judged here, before any
+  // credential is read; the URL once rendered, on the target and every redirect hop.
+  const access = input.run && !input.mcpTransport ? await input.run.apiAccess() : undefined;
+  const limitRefusal = (what: string) =>
+    new ProxyCallError(
+      "api_access_refused",
+      `Integration ${input.integrationId}: this agent's api_call ${describeApiAccess(access!)}; ${what}`,
+    );
+  if (access) {
+    if (!apiMethodAllowed(access, input.method)) {
+      throw limitRefusal(`${input.method.toUpperCase()} refused`);
+    }
+    const override = apiOverrideHeader(access, Object.keys(input.headers ?? {}));
+    if (override) throw limitRefusal(`the ${override} header is refused`);
+  }
+
   const selection = {
     integrationId: input.integrationId,
     orgId: input.orgId,
@@ -388,17 +411,31 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
       // The MCP endpoint is refused on the target before the URL policy, and on every hop: a
       // redirect from an allowlisted URL onto it would otherwise reach the server without the
       // tool policy.
+      checkTarget: (url: string) => {
+        if (remoteMcp !== null && targetsMcpEndpoint(url, remoteMcp)) {
+          throw remoteMcpEndpointNotProxied(input.integrationId);
+        }
+        if (!apiUrlAllowed(access, url)) {
+          throw limitRefusal(
+            access?.methods && apiUrlNamesMethod(url)
+              ? "the _method query parameter is refused"
+              : `${templateTarget(input.target)} refused`,
+          );
+        }
+      },
       ...(remoteMcp !== null
         ? {
-            checkTarget: (url: string) => {
-              if (targetsMcpEndpoint(url, remoteMcp)) {
-                throw remoteMcpEndpointNotProxied(input.integrationId);
-              }
-            },
             refusedTarget: {
               matches: (url: URL) => targetsMcpEndpoint(url, remoteMcp),
               message: remoteMcpEndpointNotProxied(input.integrationId).message,
             },
+          }
+        : {}),
+      // The agent's limit narrows `authorized_uris`: a redirect outside it is not followed either.
+      ...(access
+        ? {
+            followsRedirect: (url: URL, method: string) =>
+              apiMethodAllowed(access, method) && apiUrlAllowed(access, url.href),
           }
         : {}),
       // The platform's network is not the manifest author's to declare: a literal

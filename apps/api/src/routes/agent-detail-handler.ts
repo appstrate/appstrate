@@ -93,6 +93,7 @@ async function buildDependencyGroups(
     ...(e.scopes !== undefined ? { scopes: [...e.scopes] } : {}),
     ...(e.auth_key !== undefined ? { auth_key: e.auth_key } : {}),
     ...(e.required !== undefined ? { required: e.required } : {}),
+    ...(e.api_access !== undefined ? { api_access: e.api_access } : {}),
   }));
 
   if (opts.summaryOnly) return { integrations };

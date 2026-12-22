@@ -173,7 +173,13 @@ export function remoteMcpToolSource(input: {
           actor: requireRunActor(integrationId, run.actor),
           deadline,
           connectionId: spec.connection.id,
-          run: platformRunSelection({ ...scope, runId: run.id, integrationId }),
+          // The agent's limit is `api_call`'s: the MCP transport is not judged by it.
+          run: platformRunSelection({
+            ...scope,
+            runId: run.id,
+            integrationId,
+            apiAccess: undefined,
+          }),
           launchOrigin: () => ({
             runId: run.id,
             toolCallId: toolCallOfExchange.getStore() ?? null,

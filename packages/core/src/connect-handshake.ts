@@ -58,6 +58,8 @@ export interface IntegrationConnectCompletion {
   error?: string | undefined;
   /** Requested OAuth scopes a successful consent left out. */
   scopesDenied?: string[] | undefined;
+  /** OAuth scopes a successful consent granted beyond those requested. */
+  scopesUnrequested?: string[] | undefined;
 }
 
 /** Mint a completion payload with the shared discriminator applied. */
@@ -67,6 +69,7 @@ export function buildIntegrationConnectCompletion(detail: {
   packageId?: string | undefined;
   error?: string | undefined;
   scopesDenied?: string[] | undefined;
+  scopesUnrequested?: string[] | undefined;
 }): IntegrationConnectCompletion {
   return { type: INTEGRATION_CONNECT_MESSAGE_TYPE, ...detail };
 }

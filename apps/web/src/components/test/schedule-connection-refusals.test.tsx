@@ -28,6 +28,7 @@ const CANDIDATE = {
   needs_reconnection: false,
   scopes_granted: [],
   missing_scopes: [],
+  extra_scopes: [],
 };
 
 const GMAIL = "@acme/gmail";

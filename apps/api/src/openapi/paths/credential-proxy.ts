@@ -336,11 +336,15 @@ const proxyResponses = {
       "`X-Stream-Request`) an `api_upload` tool one of them blocked; `remote_mcp_endpoint_not_proxied` — `X-Target` is the connection's " +
       "remote MCP endpoint (same origin and path, query and trailing slash ignored; the whole origin " +
       "of an SSE endpoint): that server is reached through its tools, which apply the space's tool " +
-      "policy (a redirect hop onto it is refused too, as `unauthorized_target`); `forbidden` — the principal lacks the permission of the path " +
+      "policy (a redirect hop that would be followed onto it is refused too, as `unauthorized_target`); `forbidden` — the principal lacks the permission of the path " +
       "the call takes (`credential-proxy:call` with `X-Run-Id`, `credential-proxy:call-own` " +
       "or `credential-proxy:call` without), session " +
       "bound to a different principal, cookie session used, or `X-Run-Id` names another " +
-      "actor's run or a run the platform executes.",
+      "actor's run or a run the platform executes; `api_access_refused` — with `X-Run-Id`, the " +
+      "run's agent limits this integration's `api_call` " +
+      '(`integrations_configuration.<id>._meta["dev.appstrate/api"]`) and the method, a ' +
+      "method- or URL-override header, a `_method` query key or the target is outside that limit (a " +
+      "redirect outside it is returned unfollowed); the message names what is allowed (`http_request_denied`).",
     headers: PROXY_STATUS_HEADER,
     content: problemContent,
   },

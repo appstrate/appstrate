@@ -156,6 +156,8 @@ const EMITTED_OUT_OF_SIGHT = [
   // The provisioning refusal of `assertProvisionableServer`
   // (`services/integration-oauth-provisioning.ts`).
   "authorization_server_pkce_unsupported",
+  // The agent's `api_call` limit (`limitRefusal` in `services/credential-proxy/core.ts`).
+  "api_access_refused",
   // An `authorized_uris` entry a credential field leaves unrenderable (`services/connect/fields-strategy.ts`).
   "unrenderable_authorized_uri",
   // Thrown as `CREDENTIAL_CHANGE_REVOCATION_FAILED` (`@appstrate/db/auth`).

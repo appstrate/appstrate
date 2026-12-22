@@ -30,6 +30,7 @@ const CANDIDATE = {
   needs_reconnection: false,
   scopes_granted: [],
   missing_scopes: [],
+  extra_scopes: [],
 };
 
 describe("integrationIdOfField", () => {
@@ -301,6 +302,7 @@ describe("candidate labels", () => {
     needs_reconnection: false,
     scopes_granted: [],
     missing_scopes: [],
+    extra_scopes: [],
   };
 
   it("names the account and keeps a live own connection selectable", () => {

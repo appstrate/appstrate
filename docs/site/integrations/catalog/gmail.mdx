@@ -14,7 +14,7 @@ Gmail is Google's email service. Appstrate ships two Gmail integrations. They ar
 
 Both use Google OAuth 2.0 and need an OAuth client registered by an administrator. For the model behind this page, see [How integrations work](/integrations/how-integrations-work).
 
-With the MCP integration, the platform grants the OAuth scopes the selected tools need, so an agent that only searches mail is never asked for write access. No tool in its catalogue sends a message: agents create drafts.
+With the MCP integration, a connect asks for the OAuth scopes the selected tools need, so connecting a new account for an agent that only searches mail asks for no write access. Those scopes are [not a limit](/integrations/how-integrations-work#scopes-are-not-a-limit) on a connection that already holds more. No tool in its catalogue sends a message: agents create drafts.
 
 ## Connect Gmail
 
