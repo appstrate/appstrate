@@ -42,7 +42,7 @@
     "drizzle-orm": "^0.45.4",
     "fflate": "^0.8.4",
     "file-type": "^22.3.0",
-    "hono": "^4.13.23",
+    "hono": "^5.0.3",
     "ioredis": "^6.1.1",
     "jose": "^6.3.1",
     "nodemailer": "^10.6.7",
