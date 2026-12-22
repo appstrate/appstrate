@@ -5,21 +5,19 @@
  * reply needs it by a reader who reads files, and read again when a run ends.
  */
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { createMemoryRouter } from "react-router";
 import { RouterProvider } from "react-router/dom";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
-import { container } from "../../../../../packages/ui/test/dom-shim.ts";
+import { installPlainDocument } from "../../../../../packages/ui/test/plain-document.ts";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 
+const container = installPlainDocument();
 installFakeStorage({
   __APP_CONFIG__: { features: {}, trustedOrigins: [] },
   location: { pathname: "/", origin: "http://localhost" },
-  // What react-dom's client reads of a window (`container`).
-  document: container().ownerDocument,
-  HTMLIFrameElement: class {},
 });
 
 const { client } = await import("../../api/client.ts");
@@ -33,14 +31,6 @@ const { memberSpaceClient, testSpace } = await import("../../test/space-context.
 const { useConversationFiles, useReplyFiles } = await import("./use-conversation-lists.ts");
 
 await i18nReady;
-
-const globals = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
-beforeAll(() => {
-  globals.IS_REACT_ACT_ENVIRONMENT = true;
-});
-afterAll(() => {
-  delete globals.IS_REACT_ACT_ENVIRONMENT;
-});
 
 const FILES = "/api/orgs/{orgId}/files";
 const READER = testSpace("spc_a", ["chat:read", "files:read"]);
@@ -142,6 +132,7 @@ describe("the files a reply opens", () => {
         orgId: "org_1",
         spaceId: "spc_b",
         scheduleId: null,
+        rootRunId: null,
         error: null,
         modelError: null,
         startedAt: null,
