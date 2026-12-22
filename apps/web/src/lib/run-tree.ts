@@ -20,16 +20,17 @@ function byLaunch(a: RunTreeRow, b: RunTreeRow): number {
 }
 
 /**
- * What is below the run `topId`, from `rows`: every sub-run of its tree's root (`root_run_id`),
+ * What is below the run `top`, from `rows`: every sub-run of its tree's root (`root_run_id`),
  * the root itself left out. A row whose parent is not among them hangs from the root: it was
- * launched by it, or by a run deleted since.
+ * launched by it, or by a run deleted since. `null` for a sub-run `rows` lack (launched since they
+ * were read): they cannot say what is below it.
  */
 export function buildRunTree<T extends RunTreeRow>(
   rows: readonly T[],
-  topId: string,
-): RunTreeNode<T>[] {
+  top: Pick<EnrichedRun, "id" | "root_run_id">,
+): RunTreeNode<T>[] | null {
   const known = new Set(rows.map((row) => row.id));
-  const top = known.has(topId) ? topId : null;
+  if (top.root_run_id != null && !known.has(top.id)) return null;
   const childrenOf = new Map<string | null, T[]>();
   for (const row of rows) {
     const parent =
@@ -40,7 +41,7 @@ export function buildRunTree<T extends RunTreeRow>(
   }
   const below = (parent: string | null): RunTreeNode<T>[] =>
     (childrenOf.get(parent) ?? []).sort(byLaunch).map((run) => ({ run, children: below(run.id) }));
-  return below(top);
+  return below(top.root_run_id == null ? null : top.id);
 }
 
 /** The rows a list shows of `nodes`: the first level (1), then what hangs from each unfolded run. */

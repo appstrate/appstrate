@@ -79,6 +79,63 @@ test("roots unfold with the keyboard, and a filter leads to the sub-runs it matc
   await everyFailure();
 });
 
+test("the runs list keeps its names whole down to level 3, and every row inside its column", async ({
+  authedPage: page,
+  browserCtx,
+}) => {
+  const { runs } = await stubRunTree(page, browserCtx.org.defaultSpaceId);
+  // Under « Fiche fournisseur » (level 2), a chain down to level 7.
+  const deepest = runs.find(({ id }) => id === "fiche")!;
+  const { sub_runs } = runs.find(({ id }) => id === "rapport")!;
+  deepest.sub_runs = sub_runs;
+  const names = ["Analyse de conformité", "Niveau 4", "Niveau 5", "Niveau 6", "Niveau 7"];
+  names.forEach((agent_name, index) =>
+    runs.push({
+      ...deepest,
+      id: `deep${index}`,
+      agent_name,
+      origin_run_id: index === 0 ? "fiche" : `deep${index - 1}`,
+      sub_runs: index === names.length - 1 ? null : sub_runs,
+    }),
+  );
+  const table = page.getByRole("table", { name: "Liste des runs" });
+  for (const width of [900, 1100, 1280]) {
+    await page.setViewportSize({ width, height: 1000 });
+    await page.goto(addressesOf(browserCtx.org).studio("runs"));
+    const folded = page.locator('button[aria-label^="Sous-runs de"][aria-expanded="false"]');
+    const deepestName = table.getByText("Niveau 7", { exact: true });
+    await expect(async () => {
+      if (await folded.count()) await folded.first().click();
+      await expect(deepestName).toBeAttached({ timeout: 100 });
+    }).toPass({ intervals: [50] });
+
+    for (const text of [
+      "Veille concurrentielle",
+      "Rapport comparatif",
+      "Fiche fournisseur",
+      "Analyse de conformité",
+    ]) {
+      const name = page.getByText(text, { exact: true });
+      await expectWhole(table.locator(name), table.getByRole("cell").filter({ has: name }));
+    }
+    // What a truncated line cuts is not drawn past it.
+    const spilling = await table.getByRole("cell").evaluateAll((cells) =>
+      cells.flatMap((cell) => {
+        const { right } = cell.getBoundingClientRect();
+        return [...cell.querySelectorAll("span, p, button")]
+          .filter(
+            (el) =>
+              !el.parentElement!.closest(".truncate") &&
+              !el.closest(".sr-only") &&
+              el.getBoundingClientRect().right > right + 0.5,
+          )
+          .map((el) => el.textContent);
+      }),
+    );
+    expect(spilling).toEqual([]);
+  }
+});
+
 test("the execution tree tells apart two deep sub-runs whose names differ by their last letter", async ({
   authedPage: page,
   browserCtx,

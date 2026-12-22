@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { FilterSpec } from "../components/list-toolbar";
+import { toggleValue } from "./toggle-value";
 
 function sameValues(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((value) => b.includes(value));
@@ -14,6 +15,25 @@ export function readerFiltered(filters: readonly FilterSpec[]): boolean {
   return filters.some(
     (filter) => filter.values.length > 0 && !sameValues(filter.values, filter.defaultValues ?? []),
   );
+}
+
+/** How many values narrow the list, the screen's own defaults included. */
+export function narrowingCount(filters: readonly FilterSpec[]): number {
+  return filters.reduce(
+    (total, { values, everything }) =>
+      total + values.filter((value) => value !== everything).length,
+    0,
+  );
+}
+
+/**
+ * The filter's values once `value` is picked, `null` when nothing changes. A single choice replaces
+ * the one before, and picked again it empties, unless it has a default: it then always holds one.
+ */
+export function pickedValues(filter: FilterSpec, value: string): string[] | null {
+  if (!filter.single) return toggleValue(filter.values, value);
+  if (!filter.values.includes(value)) return [value];
+  return filter.defaultValues ? null : [];
 }
 
 /**

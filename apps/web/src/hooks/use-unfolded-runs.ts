@@ -31,7 +31,7 @@ export function useUnfoldedRuns(
     isUnfolded,
     toggle: (runId) => setUnfolded((current) => toggleValue(current, runId)),
     below: (root) =>
-      runsBelow(trees[open.indexOf(root)], root.id, {
+      runsBelow(trees[open.indexOf(root)], root, {
         expected: root.sub_runs?.total ?? 0,
         isUnfolded,
       }),

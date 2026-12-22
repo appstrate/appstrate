@@ -12,6 +12,7 @@ import { runAncestors } from "../lib/run-tree";
 import { runLaunches, type RunLaunches } from "../lib/run-transcript-facts";
 import { useMcpRuns } from "./use-mcp-runs";
 import { useRunAgentName } from "./use-run-agent-name";
+import { useRunOfOrg } from "./use-run-of-org";
 import { runsBelow, useRunTree, type RunsBelow } from "./use-run-tree";
 
 /** Its own row does not follow the runs it launches: while it goes, its transcript says it did. */
@@ -37,22 +38,30 @@ export interface RunInTree {
 
 /**
  * `launches`: what the run's transcript says it launched; `null` when it cannot say. The tree is
- * read only when it says more than the run's own row.
+ * read only when it says more than the run's own row, and the root itself only when the tree does
+ * not name it: the run between them was deleted.
  */
 export function useRunInTree(
   run: EnrichedRun | undefined,
   launches: RunLaunches | null,
 ): RunInTree | undefined {
   const tree = useTreeOf(run, !!run && (expectsBelow(run, launches) || !rowNamesAncestors(run)));
-  if (!run) return undefined;
-  const below = runsBelow(tree, run.id, {
-    expected: run.sub_runs?.total ?? 1,
-    isUnfolded: () => true,
-  });
+  const below =
+    run && runsBelow(tree, run, { expected: run.sub_runs?.total ?? 1, isUnfolded: () => true });
+  const ancestors = run ? runAncestors(run, tree.data ?? []) : [];
+  const rootId = run?.root_run_id ?? null;
+  const rootMissing =
+    rootId !== null && ancestors[0]?.id !== rootId && (below?.known || tree.isError);
+  const root = useRunOfOrg(rootMissing ? rootId : null, run?.spaceId).data;
+  if (!run || !below) return undefined;
+
+  const waited = expectsBelow(run, launches) && (below.loading > 0 || below.failure !== undefined);
   return {
-    run: tree.data ? { ...run, sub_runs: summarizeSubRuns(below.rows.map((row) => row.run)) } : run,
-    below: (tree.data ? below.rows.length > 0 : expectsBelow(run, launches)) ? below : null,
-    ancestors: runAncestors(run, tree.data ?? []),
+    run: below.known
+      ? { ...run, sub_runs: summarizeSubRuns(below.rows.map((row) => row.run)) }
+      : run,
+    below: below.rows.length > 0 || waited ? below : null,
+    ancestors: rootMissing && root ? [root, ...ancestors] : ancestors,
   };
 }
 

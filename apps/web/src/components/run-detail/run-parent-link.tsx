@@ -2,41 +2,22 @@
 
 import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
-import { useQueryClient } from "@tanstack/react-query";
 import { CornerLeftUp } from "lucide-react";
 import type { EnrichedRun, OriginRun } from "@appstrate/shared-types";
 import { cn } from "@appstrate/ui/cn";
-import { $api, type components } from "../../api/client";
 import { useRunAgentName } from "../../hooks/use-run-agent-name";
+import { useRunOfOrg } from "../../hooks/use-run-of-org";
 import { useRunPageHref } from "../../hooks/use-run-page-href";
-import { useCurrentOrgId } from "../../hooks/use-scope";
-import { runKeys } from "../../lib/query-keys";
 import { isQueryInFlight } from "../../lib/query-state";
 import { runReference } from "../../lib/run-title";
 import { SkeletonLine } from "../skeleton-line";
-
-type Run = components["schemas"]["Run"];
 
 /**
  * The run that launched this root by calling the MCP server, linked when its page opens for the
  * reader. The run's row names it, unless it is in another space: the organization's route does.
  */
 export function RunOriginLink({ run }: { run: EnrichedRun }) {
-  const orgId = useCurrentOrgId();
-  const qc = useQueryClient();
-  const parentId = run.origin_run_id;
-  const query = $api.useQuery(
-    "get",
-    "/api/orgs/{orgId}/runs/{id}",
-    { params: { path: { orgId: orgId ?? "", id: parentId ?? "" } } },
-    {
-      enabled: !!orgId && !!parentId && !run.origin_run,
-      // Its number and address never change: read once, or taken from its page just left.
-      staleTime: Infinity,
-      initialData: () =>
-        parentId ? qc.getQueryData<Run>(runKeys.detail(orgId, run.spaceId, parentId)) : undefined,
-    },
-  );
+  const query = useRunOfOrg(run.origin_run ? null : (run.origin_run_id ?? null), run.spaceId);
   const parent = run.origin_run ?? query.data;
   if (parent) return <RunParentLink parent={parent} spaceId={run.spaceId} />;
   return isQueryInFlight(query) ? <SkeletonLine className="w-52 max-w-full text-xs" /> : null;

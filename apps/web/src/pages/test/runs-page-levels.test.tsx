@@ -21,17 +21,35 @@ await i18n.changeLanguage("fr");
 
 const READS = ["agents:read", "runs:read", "runs:read-all", "schedules:read"];
 
-type Asked = { level?: string; limit: number; status?: string; user?: string; unread?: boolean };
+type Asked = {
+  level?: string;
+  limit: number;
+  spaceKind?: string;
+  status?: string;
+  user?: string;
+  unread?: boolean;
+};
 
-/** `total` answers the read of matching sub-runs, once its key is known from a first render. */
-function show(node: ReactElement, search = "", total?: number) {
+/**
+ * `total` answers the read of matching sub-runs (`"failed"`: it does not), once its key is known
+ * from a first render. `spanning`: « Tous les espaces », a personal space among them.
+ */
+function show(
+  node: ReactElement,
+  search = "",
+  total?: number | "failed",
+  { spanning = false }: { spanning?: boolean } = {},
+) {
   const client = () => {
-    const queryClient = memberSpaceClient([testSpace("spc_a", READS)]);
+    const queryClient = memberSpaceClient([
+      testSpace("spc_a", READS),
+      ...(spanning ? [{ ...testSpace("spc_b", READS), personal: true }] : []),
+    ]);
     queryClient.setQueryData(["agents", "org_1", "spc_a"], []);
     return queryClient;
   };
   const draw = (queryClient: QueryClient) =>
-    renderInSpace(node, { spanning: false, queryClient, rest: "runs", search });
+    renderInSpace(node, { spanning, readSpace: false, queryClient, rest: "runs", search });
   const lists = (queryClient: QueryClient) =>
     queryClient
       .getQueryCache()
@@ -39,7 +57,8 @@ function show(node: ReactElement, search = "", total?: number) {
       .filter((query) => (query.options as { enabled?: unknown }).enabled !== false);
   const read = (key: readonly unknown[]) => key[3] as Asked;
   /** The page header counts the unread runs of every level, whatever the list shows. */
-  const isUnreadCount = ({ level, limit }: Asked) => level === undefined && limit === 1;
+  const isUnreadCount = ({ level, limit, unread }: Asked) =>
+    level === undefined && limit === 1 && unread === true;
 
   const first = client();
   let html = draw(first);
@@ -50,6 +69,14 @@ function show(node: ReactElement, search = "", total?: number) {
     const answered = client();
     for (const { queryKey } of lists(first)) {
       const sub = read(queryKey).level === "sub";
+      if (sub && total === "failed") {
+        answered.setQueryDefaults(queryKey, { retryOnMount: false });
+        answered
+          .getQueryCache()
+          .build(answered, { queryKey })
+          .setState({ status: "error", fetchStatus: "idle", error: new Error("boom") });
+        continue;
+      }
       answered.setQueryData(queryKey, {
         pages: [
           { object: "list", hasMore: false, data: sub ? [makeRun()] : [], total: sub ? total : 0 },
@@ -101,8 +128,37 @@ describe("the runs page", () => {
     );
   });
 
+  it("says that sub-runs may match when they could not be counted", () => {
+    const { html } = show(<RunsPage />, "?status=failed", "failed");
+    expect(html).toContain("Des sous-runs peuvent aussi correspondre.");
+    expect(html).toContain("Les afficher");
+  });
+
+  it("counts the hidden runs of personal spaces on the level the list shows", () => {
+    const hidden = (search: string) =>
+      show(<RunsPage />, search, undefined, { spanning: true })
+        .asked.filter(({ spaceKind, limit }) => spaceKind === "personal" && limit === 1)
+        .map(({ level }) => level);
+    expect(hidden("")).toEqual(["root"]);
+    expect(hidden("?level=all")).toEqual([undefined]);
+  });
+
   it("says nothing when none matches", () => {
     expect(show(<RunsPage />, "?status=failed", 0).html).not.toContain("Les afficher");
+  });
+});
+
+/** The figure on « Filtres », none when nothing narrows the list. */
+const filterCount = (html: string) =>
+  html.match(/aria-label="Filtres"[\s\S]*?<\/button>/)![0].match(/>(\d+)</)?.[1];
+
+describe("« Niveau » on the « Filtres » button", () => {
+  it("counts when it narrows the list, a default included, and never on « Tous »", () => {
+    expect(filterCount(show(<RunsPage />).html)).toBe("1");
+    expect(filterCount(show(<RunsPage />, "?level=all").html)).toBeUndefined();
+    const tab = <AgentRunsTab packageId="@acme/reporter" />;
+    expect(filterCount(show(tab).html)).toBeUndefined();
+    expect(filterCount(show(tab, "?agentRunLevel=root").html)).toBe("1");
   });
 });
 

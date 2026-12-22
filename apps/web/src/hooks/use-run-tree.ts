@@ -85,21 +85,27 @@ export interface RunsBelow {
 /** A tree is read at once whatever its size: a few rows stand for it. */
 const MAX_LOADING_ROWS = 3;
 
-/** What `tree` (`undefined`: not asked for) puts under the run `topId`; `expected`: how many runs. */
+/**
+ * What `tree` (`undefined`: not asked for) puts under the run `top`; `expected`: how many runs.
+ * `known`: the tree's rows say it, `top` being its root or one of them.
+ */
 export function runsBelow(
-  tree: Pick<UseQueryResult<TreeRun[]>, "data" | "isError" | "error" | "refetch"> | undefined,
-  topId: string,
+  tree:
+    | Pick<UseQueryResult<TreeRun[]>, "data" | "isError" | "isFetching" | "error" | "refetch">
+    | undefined,
+  top: Pick<EnrichedRun, "id" | "root_run_id">,
   { expected, isUnfolded }: { expected: number; isUnfolded: (runId: string) => boolean },
-): RunsBelow {
-  if (tree?.data) {
-    return { rows: unfoldedRows(buildRunTree(tree.data, topId), isUnfolded), loading: 0 };
-  }
+): RunsBelow & { known: boolean } {
+  const nodes = tree?.data && buildRunTree(tree.data, top);
+  if (nodes) return { known: true, rows: unfoldedRows(nodes, isUnfolded), loading: 0 };
   if (tree?.isError) {
     return {
+      known: false,
       rows: [],
       loading: 0,
       failure: { error: tree.error, retry: () => void tree.refetch() },
     };
   }
-  return { rows: [], loading: tree ? Math.min(expected, MAX_LOADING_ROWS) : 0 };
+  const waiting = tree && (!tree.data || tree.isFetching);
+  return { known: false, rows: [], loading: waiting ? Math.min(expected, MAX_LOADING_ROWS) : 0 };
 }

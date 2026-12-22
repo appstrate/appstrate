@@ -90,6 +90,42 @@ describe("RunList inside one agent", () => {
   });
 });
 
+describe("RunList of a schedule", () => {
+  it("unfolds its runs, which are roots, without a level", () => {
+    const queryClient = readerClient();
+    queryClient.setQueryData(
+      paginatedRunsKeys.list(
+        TEST_ORG.id,
+        "spc_a",
+        "/schedules/sch_1/runs",
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        25,
+      ),
+      {
+        pages: [
+          {
+            object: "list",
+            data: [makeRun({ sub_runs: { total: 2, active: 0, failed: 0 } as never })],
+            total: 1,
+            hasMore: false,
+          },
+        ],
+        pageParams: [undefined],
+      },
+    );
+    const html = renderInSpace(<RunList scheduleId="sch_1" />, { queryClient, spanning: false });
+    expect(html).toMatch(/aria-expanded="false"[^>]*aria-label="Sous-runs de /);
+  });
+});
+
 describe("RunList narrowed by the runs page's filters", () => {
   it("reads the list of the chosen agent and period", () => {
     const queryClient = readerClient();

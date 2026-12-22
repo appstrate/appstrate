@@ -58,6 +58,8 @@ const run = (id: string, over: Partial<EnrichedRun> = {}) =>
   });
 const sub = (id: string, parent: string, over: Partial<EnrichedRun> = {}) =>
   run(id, { root_run_id: "root", origin_run_id: parent, origin_run: named(parent), ...over });
+/** The run that launched it was deleted. */
+const ORPHAN = sub("b", "a", { origin_run_id: null, origin_run: null });
 
 /** The page of `shown`; `tree` answers the read of its tree. */
 function page(shown: EnrichedRun, tree?: EnrichedRun[] | "failed") {
@@ -125,6 +127,20 @@ describe("what a run's page asks for", () => {
   });
 });
 
+describe("the root of a sub-run whose parent was deleted", () => {
+  it("is read when the tree does not name it, or cannot be read", () => {
+    expect(page(ORPHAN, [ORPHAN]).parent).toBe(true);
+    expect(page(ORPHAN, "failed").parent).toBe(true);
+  });
+
+  it("is not read while the tree may still name it, nor once it does", () => {
+    expect(page(ORPHAN).parent).toBe(false);
+    expect(page(ORPHAN, [sub("d", "e")]).parent).toBe(false);
+    expect(page(ORPHAN, [ORPHAN, sub("d", "root")]).parent).toBe(false);
+    expect(page(sub("b", "a"), [sub("a", "root"), sub("b", "a")]).parent).toBe(false);
+  });
+});
+
 describe("the cost on a run's page", () => {
   const root = run("root", { sub_runs: below({ cost: 0.2 }) });
 
@@ -155,8 +171,15 @@ describe("useRunInTree", () => {
     shown: EnrichedRun,
     tree?: EnrichedRun[],
     launches: Parameters<typeof useRunInTree>[1] = { subRuns: 0, mcpRuns: 0 },
+    /** The rows were just read: nothing reads them again. */
+    { fresh = false, root }: { fresh?: boolean; root?: EnrichedRun } = {},
   ) {
     const queryClient = memberSpaceClient(SPACES);
+    if (root) {
+      const init = { params: { path: { orgId: "org_1", id: root.id } } };
+      queryClient.setQueryData(["get", "/api/orgs/{orgId}/runs/{id}", init], root);
+    }
+    if (fresh) queryClient.setDefaultOptions({ queries: { staleTime: Infinity } });
     const { queryKey } = runTreeQuery("org_1", shown.root_run_id ?? shown.id);
     if (tree) queryClient.setQueryData(queryKey, tree);
     let read: ReturnType<typeof useRunInTree>;
@@ -184,5 +207,30 @@ describe("useRunInTree", () => {
     expect(read.run.sub_runs?.total).toBe(1);
     expect(read.ancestors.map(({ id }) => id)).toEqual(["root", "a"]);
     expect(inTree(tree[2]!, tree).below).toBeNull();
+  });
+
+  it("names the root by its own read above a chain cut under it", () => {
+    const above = (shown: EnrichedRun) =>
+      inTree(shown, [ORPHAN, sub("c", "b")], undefined, { root: run("root") }).ancestors.map(
+        ({ id }) => id,
+      );
+    expect(above(ORPHAN)).toEqual(["root"]);
+    expect(above(sub("c", "b"))).toEqual(["root", "b"]);
+  });
+
+  it("goes by its own row for a sub-run launched since the tree was read", () => {
+    const older = [sub("a", "root", { cost: 3 }), sub("b", "a", { cost: 4 })];
+    const leaf = inTree(sub("new", "root"), older);
+    expect(leaf.below).toBeNull();
+    expect(leaf.run.sub_runs).toBeNull();
+
+    const parent = sub("new", "root", { sub_runs: below({ total: 2 }) });
+    const read = inTree(parent, older);
+    expect(read.below).toMatchObject({ rows: [], loading: 2 });
+    expect(read.run.sub_runs).toEqual(below({ total: 2 }));
+    // No read going: nothing to wait for either.
+    const settled = inTree(parent, older, undefined, { fresh: true });
+    expect(settled.below).toBeNull();
+    expect(settled.run.sub_runs?.total).toBe(2);
   });
 });

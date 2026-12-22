@@ -27,6 +27,7 @@ export function useRunLevelFilter(
     single: true,
     values: [level],
     defaultValues: [defaultLevel],
+    everything: "all",
     options: [
       { value: "root", label: t("runs.levelRoot") },
       { value: "all", label: t("runs.levelAll") },

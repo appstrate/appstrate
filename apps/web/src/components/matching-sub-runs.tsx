@@ -5,10 +5,13 @@ import { GitBranch } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
 import { cn } from "@appstrate/ui/cn";
 
-/** Above a list of roots: the filters also match `count` sub-runs, which only the flat list shows. */
-export function MatchingSubRuns({ count, onShow }: { count: number; onShow?: () => void }) {
+/**
+ * Above a list of roots: the filters also match `count` sub-runs (`null`: they could not be
+ * counted), which only the flat list shows.
+ */
+export function MatchingSubRuns({ count, onShow }: { count: number | null; onShow?: () => void }) {
   const { t } = useTranslation("agents");
-  const some = count > 0;
+  const some = count !== 0;
   return (
     <div
       className={cn(
@@ -18,7 +21,8 @@ export function MatchingSubRuns({ count, onShow }: { count: number; onShow?: () 
       {some && <GitBranch size={14} className="text-muted-foreground shrink-0" aria-hidden />}
       {/* Mounted while empty: a screen reader announces what a live region receives. */}
       <p role="status" className="min-w-0 flex-1">
-        {some && t("runs.matchingSubRuns", { count })}
+        {some &&
+          (count === null ? t("runs.maybeMatchingSubRuns") : t("runs.matchingSubRuns", { count }))}
       </p>
       {some && (
         <Button variant="outline" size="sm" className="shrink-0" onClick={onShow}>

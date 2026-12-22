@@ -12,17 +12,19 @@ const row = (id: string, origin_run_id: string | null, started_at: string | null
   started_at,
 });
 type Row = ReturnType<typeof row>;
+const ROOT = { id: "root", root_run_id: null };
+const inside = (id: string) => ({ id, root_run_id: "root" });
 
 /** `a(b c)`: the tree as text. */
-const shape = (nodes: RunTreeNode<Row>[]): string =>
-  nodes
+const shape = (nodes: RunTreeNode<Row>[] | null): string =>
+  nodes!
     .map(({ run, children }) => run.id + (children.length ? `(${shape(children)})` : ""))
     .join(" ");
 
 describe("buildRunTree", () => {
   it("nests every run under the one that launched it", () => {
     const rows = [row("c", "a"), row("a", "root"), row("d", "c"), row("b", "root")];
-    expect(shape(buildRunTree(rows, "root"))).toBe("a(c(d)) b");
+    expect(shape(buildRunTree(rows, ROOT))).toBe("a(c(d)) b");
   });
 
   it("orders children by launch, then id, a run not started yet last", () => {
@@ -32,7 +34,7 @@ describe("buildRunTree", () => {
       row("d", "root", "10:01"),
       row("c", "root", "10:01"),
     ];
-    expect(shape(buildRunTree(rows, "root"))).toBe("c d b z");
+    expect(shape(buildRunTree(rows, ROOT))).toBe("c d b z");
   });
 
   it("hangs a run whose parent was deleted from the root, its own sub-runs with it", () => {
@@ -42,18 +44,25 @@ describe("buildRunTree", () => {
       row("b", "orphan"),
       row("lost", "gone", "10:03"),
     ];
-    expect(shape(buildRunTree(rows, "root"))).toBe("a orphan(b) lost");
+    expect(shape(buildRunTree(rows, ROOT))).toBe("a orphan(b) lost");
   });
 
   it("keeps only what is below a run inside the tree", () => {
     const rows = [row("a", "root"), row("b", "a"), row("c", "b"), row("d", "root"), row("e", null)];
-    expect(shape(buildRunTree(rows, "a"))).toBe("b(c)");
-    expect(shape(buildRunTree(rows, "c"))).toBe("");
+    expect(shape(buildRunTree(rows, inside("a")))).toBe("b(c)");
+    expect(shape(buildRunTree(rows, inside("c")))).toBe("");
+  });
+
+  it("says nothing of a sub-run the rows lack, never what is below the root", () => {
+    const rows = [row("a", "root"), row("b", "a")];
+    expect(buildRunTree(rows, inside("new"))).toBeNull();
+    expect(buildRunTree([], inside("new"))).toBeNull();
+    expect(buildRunTree([], ROOT)).toEqual([]);
   });
 
   it("leaves the rows it reads as they were", () => {
     const rows = [row("b", "root", "10:02"), row("a", "root", "10:01")];
-    buildRunTree(rows, "root");
+    buildRunTree(rows, ROOT);
     expect(rows.map((r) => r.id)).toEqual(["b", "a"]);
   });
 });
@@ -61,8 +70,8 @@ describe("buildRunTree", () => {
 describe("unfoldedRows", () => {
   const tree = buildRunTree(
     [row("a", "root"), row("b", "a"), row("c", "b"), row("d", "root", "10:01")],
-    "root",
-  );
+    ROOT,
+  )!;
   const shown = (...unfolded: string[]) =>
     unfoldedRows(tree, (id) => unfolded.includes(id)).map(({ run, level }) => `${run.id}${level}`);
 

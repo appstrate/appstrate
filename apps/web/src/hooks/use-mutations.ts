@@ -313,6 +313,7 @@ export function useCancelRun() {
 /** Deletes an agent's completed runs in `spaceId` (the route is per space). */
 export function useDeleteAgentRuns(packageId: string) {
   const qc = useQueryClient();
+  const orgId = useCurrentOrgId();
   return useMutation({
     mutationFn: async (spaceId: string) => {
       const { data } = await client.DELETE("/api/agents/{scope}/{name}/runs", {
@@ -322,6 +323,7 @@ export function useDeleteAgentRuns(packageId: string) {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: paginatedRunsKeys.all });
+      qc.invalidateQueries({ queryKey: runTreeKeys.inOrg(orgId) });
       qc.invalidateQueries({ queryKey: packageKeys.family("agents") });
       qc.invalidateQueries({ queryKey: agentsKeys.all });
     },

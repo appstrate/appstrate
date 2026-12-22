@@ -42,11 +42,12 @@ import { RunDuration } from "../run-duration";
 import { DetailSectionCard } from "../detail-section-card";
 import { RunTreeCard } from "./run-tree-card";
 import { HealthAction, HealthCard, HealthCardItem } from "../health-card";
+import { useReachableSpaceLink } from "../../hooks/use-can-reach";
 import { useUrlModal } from "../../hooks/use-url-modal";
 import type { RunModelFallback } from "../../lib/run-model-fallback";
 import { RunWarnings } from "./run-warnings";
 import { formatNumber } from "../../lib/format-number";
-import { scheduleRest } from "../../lib/addresses";
+import { packageRest, scheduleRest } from "../../lib/addresses";
 import { readRunContext } from "../run-context";
 import { ContextGaugeReadout } from "./run-context-gauge";
 import { Fact, FactGrid } from "@appstrate/ui/components/fact-grid";
@@ -94,6 +95,7 @@ export function RunSnapshotInspector({
   const { t } = useTranslation("agents");
   const turnsParam = useUrlModal("turns");
   const studio = useStudioPath();
+  const linkInSpace = useReachableSpaceLink();
   // The run's whole file container (the query the Results tab reads too): its
   // inputs are what it consumed, uploads and files chained in from earlier runs.
   const filesQuery = useFiles({ runId: run.id, limit: 100 });
@@ -105,6 +107,10 @@ export function RunSnapshotInspector({
   const connections = runConnectionRows(run);
   const agentExecuted =
     [run.agent_scope, run.agent_name].filter(Boolean).join("/") || t("run.unknownValue");
+  const agentHref =
+    run.packageId && !run.package_ephemeral
+      ? linkInSpace(studio(packageRest("agent", run.packageId)), run.spaceId)
+      : undefined;
   const triggerActor = getRunTriggerActor(run);
   const runnerLabel =
     run.runner_name ??
@@ -174,7 +180,15 @@ export function RunSnapshotInspector({
               className="lg:col-span-2"
             >
               <FactGrid columns={4}>
-                <Fact label={t("run.sourceAgent")}>{agentExecuted}</Fact>
+                <Fact label={t("run.sourceAgent")}>
+                  {agentHref ? (
+                    <Link className="text-primary hover:underline" to={agentHref}>
+                      {agentExecuted}
+                    </Link>
+                  ) : (
+                    agentExecuted
+                  )}
+                </Fact>
                 {!run.package_ephemeral && (
                   <Fact label={t("run.infoVersion")}>{versionText(run, t)}</Fact>
                 )}

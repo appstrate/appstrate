@@ -90,7 +90,9 @@ export function useRunColumns({
       // The row's name, though the status comes first: it carries the row's
       // link, stays in place when the table scrolls, and cannot be hidden.
       identity: true,
-      width: 240,
+      // A name of some twenty characters whole down to level 3.
+      width: 320,
+      narrowWidth: 240,
       elastic: true,
       lead: unfolding?.gutter
         ? ({ run, ...row }) => (

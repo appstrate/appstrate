@@ -32,8 +32,8 @@ type IdentifiedRun = Pick<
  * With its `agent`: the agent's tile and name, then `#42 · <start> · <duration>`
  * under them. Without (inside one agent, whose name is already the page's):
  * `#42`, then `<start> · <duration>`. Either way the badges explaining an action
- * the run lacks sit on the first line, then the runs below it (`SubRunsPill`); under a 32rem
- * container (`@lg`) they wrap under the name instead of crushing it.
+ * the run lacks sit on the first line, then the runs below it (`SubRunsPill`): they wrap under the
+ * name where the line has no room for both, instead of crushing it.
  */
 export function RunIdentity({
   run,
@@ -68,7 +68,7 @@ export function RunIdentity({
         />
       )}
       <div className="min-w-0 flex-1">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 @lg:flex-nowrap">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
           <span className="truncate text-sm font-medium">{title}</span>
           <RunProvenanceBadges run={run} />
           <RunDegradedBadge metadata={run.metadata} />

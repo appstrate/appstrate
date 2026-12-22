@@ -4,14 +4,17 @@ import type { CSSProperties, ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 import { cn } from "@appstrate/ui/cn";
 
-/** The indentation of a row `level` runs below the first one. */
+/**
+ * The indentation of a row `level` runs below the first one. Capped: a tree has no depth limit, and
+ * the levels would otherwise take the room of the name they lead to.
+ */
 export function LevelIndent({ level }: { level: number }) {
   if (level === 0) return null;
   return (
     <span
       aria-hidden
       style={{ "--level": level } as CSSProperties}
-      className="w-[calc(min(var(--level),3)*0.75rem)] @lg/table:w-[calc(var(--level)*1.875rem)]"
+      className="w-[calc(min(var(--level),3)*0.75rem)] @lg/table:w-[calc(min(var(--level),5)*1.25rem)]"
     />
   );
 }

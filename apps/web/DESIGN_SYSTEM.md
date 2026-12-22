@@ -446,7 +446,8 @@ only the open tab's panel.
    `aria-hidden`: status, level and duration are text. The agent's column has all the room the others do not need:
    a name takes a second line before it is cut. It scrolls in a height of its own. The runs
    launched through MCP stand under a heading of their own, out of the count and the total.
-   A sub-run's trail is the runs above it, root first, instead of its agent; a phone's header
+   A sub-run's trail is the runs above it, root first, instead of its agent (« Agent exécuté » links
+   to that one); a phone's header
    keeps the last segment alone, so « Lancé par » stands beside the title there. One read of the tree
    (`hooks/use-run-in-tree.ts`) serves the card, the total cost, the trail and the Journal's lines.
    **A run served by another model than the one chosen** is told after the launch, never as
@@ -799,9 +800,11 @@ surface that picks a model uses this component.
   columns are in `stores/column-visibility-store.ts`.
 - **A filter takes several values; one whose endpoint takes one is `single`** (an agent, a
   period): a radio list in the same menu, where a pick replaces the previous value and closes
-  the menu. A dimension of two values the endpoint reads as "one, or both" (the runs' kind)
-  stays a checkbox list, both ticked meaning no filter. A dimension named after what it filters
-  on says so (« Produit par », not « Agent », on the files).
+  the menu. Picked again, the value empties the dimension, or stays when the dimension has a
+  default (« Niveau »): it then always holds one, and the one that narrows nothing (« Tous »,
+  `everything`) is not counted on « Filtres ». A dimension of two values the endpoint reads as
+  "one, or both" (the runs' kind) stays a checkbox list, both ticked meaning no filter. A
+  dimension named after what it filters on says so (« Produit par », not « Agent », on the files).
 - Toolbar buttons have two treatments (`lib/toolbar-button.ts`): `TOOLBAR_UTILITY`
   adjusts the view (filters, columns), `TOOLBAR_ACTION` acts on the data (outline,
   32 px, on a `bg-card` surface — the same in a detail page's header).
@@ -810,10 +813,15 @@ surface that picks a model uses this component.
 - **Rows that unfold** (`DataTable`'s `lead`, `rowTone`, `rowBelow`): the rows under a row are plain
   rows of the same table, on the `muted` tone. The button that unfolds them comes before the row's
   link, never inside it (`aria-expanded`, named after the row), and the link's label says the level;
-  no `treegrid`. While they load, placeholder rows; a failed read is one row with a retry.
+  no `treegrid`. The indentation is `LevelIndent`'s, capped (3 levels under a 32rem table, 5 from
+  there): the name it leads to keeps its room. While they load, placeholder rows; a failed read is
+  one row with a retry.
 - **Runs** (`components/run-columns.tsx`): identity, timing and total cost only; the outcome (error,
   output, files) lives on the run's own page. A list is on one « Niveau »: « Racines » (the runs
-  page's default) unfolds each run's sub-runs in place, « Tous » (an agent's tab's) is flat.
+  page's default) unfolds each run's sub-runs in place, « Tous » (an agent's tab's) is flat. When
+  the filters also match sub-runs, or their count failed, a strip above the roots says so and leads
+  to « Tous ». The badges and the pill wrap under the name before it is cut, at every width; it is
+  whole for some twenty characters down to level 3.
   `SubRunsPill` says how many runs are below one, how many failed or still go. An inline run has a
   name and no number. Déclencheur names what launched it, the parent run first (linked), then who,
   and a dash when nothing is recorded; only a sub-run unfolded under its parent leaves it blank.
