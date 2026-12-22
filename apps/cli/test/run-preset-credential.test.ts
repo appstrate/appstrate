@@ -18,7 +18,7 @@ import {
   seedLoggedInProfile,
   useTempConfigHome,
 } from "./helpers/auth-fixture.ts";
-import { runCliWithEnv } from "./helpers/isolated-process.ts";
+import { runCliWithEnv, runIsolated } from "./helpers/isolated-process.ts";
 
 const API_KEY = `apst_${"a".repeat(32)}`;
 const ENV_KEYS = [
@@ -88,7 +88,6 @@ describe("appstrate run --model-source preset — with an API key and no profile
         APPSTRATE_API_KEY: API_KEY,
         APPSTRATE_INSTANCE: instance.url,
         APPSTRATE_SPACE_ID: "spc_test",
-        APPSTRATE_ORG_ID: "org_test",
       },
       "run",
       "@acme/hello",
@@ -97,7 +96,8 @@ describe("appstrate run --model-source preset — with an API key and no profile
       PRESET.id,
     );
 
-    const credential = { authorization: `Bearer ${API_KEY}`, orgId: "org_test" };
+    // No `APPSTRATE_ORG_ID`, no `X-Org-Id`: the key pins its org.
+    const credential = { authorization: `Bearer ${API_KEY}`, orgId: null };
     expect(instance.seen).toEqual([
       { path: "/api/spaces/spc_test/packages/@acme/hello/run-config", ...credential },
       { path: "/api/models", ...credential },
@@ -105,6 +105,30 @@ describe("appstrate run --model-source preset — with an API key and no profile
       { path: "/api/agents/@acme/hello/bundle", ...credential },
     ]);
     expect(stdout + stderr).toContain("Package @acme/hello not found");
+  }, 30_000);
+});
+
+describe("appstrate run --model-source preset — with a profile", () => {
+  it("refuses one with no organization pinned before listing the presets", async () => {
+    const instance = fakeInstance(listing);
+    cleanup.push(instance.stop);
+    const home = await mkdtemp(join(tmpdir(), "appstrate-run-preset-"));
+    cleanup.push(() => rm(home, { recursive: true, force: true }));
+
+    // In a child: the refusal exits the process. The keyring is the fixture's.
+    const { stdout, stderr, exitCode } = await runIsolated(`
+      process.env.XDG_CONFIG_HOME = ${JSON.stringify(join(home, "config"))};
+      for (const key of ${JSON.stringify(ENV_KEYS)}) delete process.env[key];
+      const { installFakeKeyring, seedLoggedInProfile } = await import("./test/helpers/auth-fixture.ts");
+      const { runCommand } = await import("./src/commands/run.ts");
+      installFakeKeyring();
+      await seedLoggedInProfile("default", { instance: ${JSON.stringify(instance.url)}, spaceId: "spc_1" });
+      await runCommand({ bundle: "@acme/hello", local: true, modelSource: "preset", noInherit: true });
+    `);
+
+    expect(stdout + stderr).toContain("requires a profile with an organization pinned");
+    expect(exitCode).toBe(1);
+    expect(instance.seen).toEqual([]);
   }, 30_000);
 });
 
@@ -140,7 +164,7 @@ describe("resolvePresetModel — listing the presets over HTTP", () => {
     const { model } = await resolvePresetModel({
       instance: inputs.instance,
       bearerToken,
-      orgId: orgId!,
+      orgId,
       modelId: PRESET.id,
     });
 

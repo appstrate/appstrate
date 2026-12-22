@@ -261,6 +261,15 @@ describe("resolvePresetModel — proxy routing per protocol", () => {
     expect(apiKey.length).toBeGreaterThan(0);
   });
 
+  it("names no org in the model's headers for a credential that carries its own", async () => {
+    const { model } = await resolvePresetModel({
+      instance: "https://app.example.com",
+      bearerToken: "ask_test",
+      presetsLoader: async () => [PRESET_OPENAI],
+    });
+    expect(model.headers).toEqual({});
+  });
+
   it("routes mistral-conversations through /api/llm-proxy/mistral-conversations", async () => {
     const { model, apiKey } = await resolvePresetModel({
       modelId: "preset_mistral",

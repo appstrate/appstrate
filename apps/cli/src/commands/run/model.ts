@@ -60,13 +60,10 @@ interface PresetResolutionInputs {
    */
   bearerToken: string;
   /**
-   * Org id: `APPSTRATE_ORG_ID`, or the one pinned on the profile. Forwarded as `X-Org-Id` on every
-   * upstream call so `requireOrgContext` resolves without falling back
-   * to the header-less path (JWT auth uses `deferOrgResolution`, which
-   * requires the header). API-key auth pre-resolves the org inline and
-   * ignores the header.
+   * Sent as `X-Org-Id` on every call when set. A profile's token needs it (JWT
+   * auth uses `deferOrgResolution`); an API key pins its org server-side.
    */
-  orgId: string;
+  orgId?: string;
   /**
    * Test seam — inject a presets loader to avoid hitting the network in
    * unit tests. Production calls {@link listModelPresetsAs}.
@@ -197,7 +194,8 @@ export async function resolvePresetModel(inputs: PresetResolutionInputs): Promis
   // No OAuth-shaped placeholder: the llm-proxy refuses OAuth-subscription
   // models outright (`LlmProxyUnsupportedSubscriptionError`).
   const isAnthropic = preset.apiShape === "anthropic-messages";
-  const headers: Record<string, string> = { "X-Org-Id": inputs.orgId };
+  const headers: Record<string, string> = {};
+  if (inputs.orgId) headers["X-Org-Id"] = inputs.orgId;
   if (isAnthropic) {
     headers["Authorization"] = `Bearer ${inputs.bearerToken}`;
   }

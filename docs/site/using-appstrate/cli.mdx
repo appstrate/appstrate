@@ -283,9 +283,9 @@ Installs and manages the Firecracker runner daemon (`install`, `doctor`, `update
 | `APPSTRATE_API_KEY`  | An `apst_` [API key](/features/api-keys). Same as `--api-key`, and the flag wins when both are set. It replaces the profile's session entirely, so the run is made as the key. |
 | `APPSTRATE_INSTANCE` | Base URL of the instance. When unset, the active profile's instance is used.                                                                                                   |
 | `APPSTRATE_SPACE_ID` | Id of the space (`spc_...`). Not needed for a platform run. A remote run with remote integrations (the default, see below) requires it, and the command stops without it.      |
-| `APPSTRATE_ORG_ID`   | Organization id. Not needed for a platform run. Required by `--model-source preset`, which refuses to start without it.                                                        |
+| `APPSTRATE_ORG_ID`   | Organization id. Never needed: the key carries its own.                                                                                                                        |
 
-With an API key, the organization and the space come only from `APPSTRATE_ORG_ID` and `APPSTRATE_SPACE_ID`, never from the active profile, and only the instance falls back to the profile. A key is pinned to one organization and one space: leave both unset for a platform run, and when you set them, use the ones the key is pinned to (a space that disagrees with the key is a `403`). An empty value counts as unset.
+With an API key, the organization and the space come only from `APPSTRATE_ORG_ID` and `APPSTRATE_SPACE_ID`, never from the active profile, and only the instance falls back to the profile. A key is pinned to one organization and one space: leave both unset for a platform run, set the space alone for a remote run, and when you set them, use the ones the key is pinned to (a space that disagrees with the key is a `403`). An empty value counts as unset.
 
 The key needs a few scopes, depending on what you run:
 
@@ -347,7 +347,7 @@ The flags that matter most:
 
 `appstrate run --help` lists every flag, and the [CLI README](https://github.com/appstrate/appstrate/blob/main/apps/cli/README.md#appstrate-run) covers the rest of the command.
 
-`--model-source preset` lists the presets with the credential of the run: the API key when there is one, and then no `appstrate login` is needed, else the profile's session. With a key it needs `APPSTRATE_ORG_ID`, and the key needs the scopes listed above. A job that brings its own LLM key passes `--model-source env`.
+`--model-source preset` lists the presets with the credential of the run: the API key when there is one, and then no `appstrate login` is needed, else the profile's session. The key needs the scopes listed above. A job that brings its own LLM key passes `--model-source env`.
 
 When you run a package id with `--local`, the CLI also reads the space's run configuration for that agent (model, generation settings, stored input values) and applies it under your flags. Pass `--no-inherit` in CI so that a change made in the dashboard cannot alter a pipeline.
 
