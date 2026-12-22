@@ -16,21 +16,20 @@ concurrency:
 
 jobs:
   unit:
-    name: Unit tests (${{ matrix.partition }}/3)
+    name: Unit tests (${{ matrix.partition }}/2)
     runs-on: ubuntu-latest
-    # The suite runs as three slices on three runners — `scripts/run-tests.ts
+    # The suite runs as two slices on two runners — `scripts/run-tests.ts
     # --partition` deals the file list by file size, so every runner computes
-    # the same three slices and together they cover it exactly once. Tier 3
-    # shares one PostgreSQL/Redis/MinIO/DinD per runner, so a runner cannot
-    # split its slice across processes; machines are the unit of parallelism
-    # here. The required check is the `Unit tests` gate job below.
+    # the same two slices and together they cover it exactly once — and each
+    # slice as four processes (`--shards`), one per vCPU of the runner. The
+    # required check is the `Unit tests` gate job below.
     #
     # 10 minutes bounds a hang; it is not a target.
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        partition: [1, 2, 3]
+        partition: [1, 2]
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -41,17 +40,15 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      # Unit tests need PostgreSQL + Redis because bunfig.toml preload starts
-      # docker-compose unconditionally. Services start fast with tmpfs + fsync=off.
-      - name: Start test infrastructure
-        run: docker compose -f test/setup/docker-compose.test.yml up -d --wait
-
       # scripts/test/ssh-mcp.test.ts runs an unprivileged sshd on the loopback
       # and fails on CI without one; the runner image ships the ssh client only.
       # Which slice holds that file is decided at run time, so every slice installs it.
       - name: Install sshd
         run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends openssh-server
 
+      # `scripts/run-tests.ts` starts the PostgreSQL, Redis and MinIO its processes
+      # need, and removes them at the end; no step starts services here.
+      #
       # Every `bun test` in this workflow names its per-test timeout: bunfig has no
       # such key, so without `--timeout` Bun applies its own 5 s. The runner passes
       # 15 s itself; the CLI workspace's `test` script passes 10 s (below), so
@@ -89,7 +86,7 @@ jobs:
       # (see flags.*.carryforward in .codecov.yml).
       - name: Run unit tests
         run: |
-          bun scripts/run-tests.ts --partition=${{ matrix.partition }}/3 \
+          bun scripts/run-tests.ts --partition=${{ matrix.partition }}/2 --shards=4 \
             --coverage --coverage-reporter=lcov --coverage-dir=coverage \
             --path-ignore-patterns='**/test/integration/**' \
             --path-ignore-patterns='apps/cli/**'
@@ -97,7 +94,7 @@ jobs:
       - name: Run public-origin regression
         if: matrix.partition == 1
         run: |
-          bun test --timeout=15000 --coverage --coverage-reporter=lcov \
+          bun scripts/run-tests.ts --coverage --coverage-reporter=lcov \
             --coverage-dir=coverage-public-origin \
             apps/api/src/modules/oidc/test/integration/routes/oauth-public-origin.test.ts
 
@@ -106,19 +103,25 @@ jobs:
       # this public-endpoint regression mandatory and fast on every PR.
       - name: Run health readiness regression
         if: matrix.partition == 1
-        run: bun test --timeout=15000 apps/api/test/integration/middleware/boot-gate.test.ts
+        run: bun scripts/run-tests.ts apps/api/test/integration/middleware/boot-gate.test.ts
 
       # Surface the figure in the job summary so humans see it without opening
-      # Codecov. Sums LF/LH across the lcov report; informational only (the gate
-      # is Codecov). Flagged as partial because it omits the integration suite.
+      # Codecov. Each process writes a report (`coverage/shard-<n>/lcov.info`); a line
+      # counts once, as hit if any of them hit it. Informational only (the gate is
+      # Codecov). Flagged as partial because it omits the integration suite.
       - name: Coverage summary
         if: always()
         run: |
-          if [ -f coverage/lcov.info ]; then
-            pct=$(awk -F: '/^LF:/{lf+=$2} /^LH:/{lh+=$2} END{ if (lf>0) printf "%.2f", (lh/lf)*100; else printf "0.00" }' coverage/lcov.info)
-            files=$(grep -c '^SF:' coverage/lcov.info || echo 0)
+          reports=$(find coverage -name lcov.info)
+          if [ -n "$reports" ]; then
+            # shellcheck disable=SC2086 # One word per report.
+            read -r pct files < <(awk -F'[:,]' '
+              /^SF:/ { file = $2; if (!(file in seen)) { seen[file]; files++ } }
+              /^DA:/ { line = file ":" $2; if (!(line in hits)) { hits[line] = 0; found++ }
+                       if ($3 > 0 && !hits[line]) { hits[line] = 1; hit++ } }
+              END { printf "%.2f %d\n", found ? 100 * hit / found : 0, files }' $reports)
             {
-              echo "## Coverage (unit slice ${{ matrix.partition }}/3)"
+              echo "## Coverage (unit slice ${{ matrix.partition }}/2)"
               echo ""
               echo "Line coverage: **${pct}%** across ${files} instrumented files."
               echo ""
@@ -133,11 +136,15 @@ jobs:
       # Codecov `project` status is `informational: true` (.codecov.yml), so it
       # never blocks a fork PR that could not upload. Same-repo PRs use the
       # token and upload normally.
+      #
+      # `directory`, not `files`: the action uploads every report it finds below it, one
+      # per process, and with `files` it would still search the whole checkout and send
+      # the other suites' reports under this flag.
       - name: Upload unit coverage to Codecov
         if: always()
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
-          files: coverage/lcov.info
+          directory: coverage
           flags: unit
           fail_ci_if_error: false
           token: ${{ secrets.CODECOV_TOKEN }}
@@ -146,7 +153,7 @@ jobs:
         if: always() && matrix.partition == 1
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
-          files: coverage-public-origin/lcov.info
+          directory: coverage-public-origin
           flags: public-origin
           fail_ci_if_error: false
           token: ${{ secrets.CODECOV_TOKEN }}
@@ -171,7 +178,7 @@ jobs:
         if: always() && matrix.partition == 1
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
-          files: apps/cli/coverage/lcov.info
+          directory: apps/cli/coverage
           flags: cli
           fail_ci_if_error: false
           token: ${{ secrets.CODECOV_TOKEN }}
@@ -234,9 +241,11 @@ jobs:
     # a cancellation still reads as a red gate for a suite that never ran —
     # which is exactly why the fix had to be the workload and not the budget.
     #
-    # It runs as two slices on two runners (`scripts/run-tests.ts
-    # --partition`, the same deal as the unit job's), and the required check is
-    # the `Integration tests` gate job below.
+    # It runs as two slices on two runners, four processes each
+    # (`scripts/run-tests.ts --partition --shards`, the same deal as the unit
+    # job's), plus one process for the files that need a Docker engine, on the
+    # slice that holds them. The required check is the `Integration tests` gate
+    # job below.
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -252,9 +261,6 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Start test infrastructure
-        run: docker compose -f test/setup/docker-compose.test.yml up -d --wait
-
       # Only the integration suite. The `unit` job already ran everything else
       # at this same tier, so running it again here proved nothing and cost two
       # thirds of the budget (see `timeout-minutes` above).
@@ -268,17 +274,16 @@ jobs:
       # already runs, and ran them twice.
       - name: Run integration tests with coverage
         run: |
-          bun scripts/run-tests.ts test/integration/ --partition=${{ matrix.partition }}/2 \
+          bun scripts/run-tests.ts test/integration/ \
+            --partition=${{ matrix.partition }}/2 --shards=4 \
             --coverage --coverage-reporter=lcov --coverage-dir=coverage
 
       - name: Upload integration coverage to Codecov
         if: always()
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
-          # Bun's lcov reporter writes coverage/lcov.info (the previous
-          # report.lcov path never existed, so this upload was silently a no-op
-          # under fail_ci_if_error: false).
-          files: coverage/lcov.info
+          # One report per process: `coverage/shard-<n>/lcov.info`.
+          directory: coverage
           flags: integration
           fail_ci_if_error: false
           token: ${{ secrets.CODECOV_TOKEN }}

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Appstrate
 
+// @run-tests docker — its last suite runs an agent in a real sandbox.
+
 /**
  * Every run executes its loop in this process (`run-launcher/in-process.ts`). These tests drive
  * `executeAgentInBackground` end to end — a real Pi session, real ingestion, real finalize —
@@ -2311,8 +2313,10 @@ describe("a run whose plan holds a local source", () => {
     /** A runner that tells when its loop has ended and the run's closing has begun. */
     function closingRunner() {
       let finalizing = false;
+      let signal: AbortSignal | undefined;
       class Closing extends PiRunner {
         override run(...[ctx]: Parameters<PiRunner["run"]>) {
+          signal = ctx.signal;
           return super.run({
             ...ctx,
             eventSink: {
@@ -2328,6 +2332,7 @@ describe("a run whose plan holds a local source", () => {
       return {
         createRunner: (options: PiRunnerOptions) => new Closing(options),
         reached: () => finalizing,
+        stopped: () => signal?.aborted === true,
       };
     }
 
@@ -2357,7 +2362,7 @@ describe("a run whose plan holds a local source", () => {
             headers: authHeaders(ctx),
           }),
         );
-        await Bun.sleep(25);
+        await seen(closing.stopped, "the stop");
         releaseStart();
         const response = await cancel;
         await done;

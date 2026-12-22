@@ -126,9 +126,10 @@ appstrate/appstrate#2730 (2026-12, on bun 1.4.2, the `packageManager` pin at the
 `integration` job did not even run, so the first cause could not apply.
 
 **How the unit coverage is built.** The `unit` job of `.github/workflows/test.yml` runs the unit
-suite as slices (its `matrix.partition`). Each slice is one `bun scripts/run-tests.ts
---partition=I/K --coverage --coverage-reporter=lcov` process, and each uploads its `lcov.info` under
-the `unit` flag. Codecov merges the uploads, so a line counts as hit if any slice hit it.
+suite as slices (its `matrix.partition`), and each slice as several `bun test` processes
+(`bun scripts/run-tests.ts --partition=I/K --shards=N --coverage --coverage-reporter=lcov`). Each
+process writes its own `coverage/shard-<n>/lcov.info`, and the slice uploads all of them under the
+`unit` flag. Codecov merges the reports, so a line counts as hit if any process hit it.
 
 **What bun's lcov says about a function that never ran.** For a function that ran, bun emits a
 `DA:` entry only for its statement lines; its comments and blank lines are absent. For a function
@@ -136,13 +137,13 @@ in a loaded module that was never called, bun emits `DA:<line>,0` for every line
 comments and blank lines included. A closure counts as a function: a `useEffect` callback under
 `renderToString` never runs, even though the hook around it does.
 
-**Why no test can fix it.** If a test file in one slice loads a module (often transitively) without
-running one of its functions, that slice reports every comment line of the function as missed. A
-slice that does run the function reports nothing for those lines, neither hit nor miss, so the merge
-keeps the miss. A PR that rewrites comment lines inside that function then has uncovered patch lines
-that are never executed by any test. On #2730, every line Codecov reported missing in
-`packages/module-chat/src/ui/use-run-status.ts` was a comment inside `useRunStatus`'s `useEffect`
-callback, and every executable line was covered. The loader was
+**Why no test can fix it.** If the test files of one process load a module (often transitively)
+without running one of its functions, that process reports every comment line of the function as
+missed. A process that does run the function reports nothing for those lines, neither hit nor miss,
+so the merge keeps the miss. A PR that rewrites comment lines inside that function then has
+uncovered patch lines that are never executed by any test. On #2730, every line Codecov reported
+missing in `packages/module-chat/src/ui/use-run-status.ts` was a comment inside `useRunStatus`'s
+`useEffect` callback, and every executable line was covered. The loader was
 `packages/module-chat/test/chat-reply.test.tsx`: it renders `Thread` with `renderToString`, which
 reaches the hook through `chat-run.tsx`.
 

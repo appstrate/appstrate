@@ -3,10 +3,11 @@
 /**
  * Test preload script — runs once before any test file.
  *
- * 1. Starts test containers (PostgreSQL + Redis + MinIO + DinD) if not already running
- * 2. Sets environment variables for the test database and Redis
- * 3. Runs the core Drizzle migrations — module tables live in the core schema. `module-billing` is
- *    the exception: it self-migrates its `ee_*` tables from `init()`, which phase 3 below runs.
+ * 1. Gets a migrated database, Redis, MinIO and DinD (`./services.ts`) — the ones
+ *    `scripts/run-tests.ts` prepared for this process, else the machine's shared stack
+ * 2. Sets the environment variables that point the platform at them
+ * 3. Module tables live in the core schema, so they are there already. `module-billing` is the
+ *    exception: it self-migrates its `ee_*` tables from `init()`, which phase 3 below runs.
  * 4. Registers the tables a module reads/writes for truncation
  *
  * Module discovery — two roots:
@@ -29,17 +30,12 @@ import { existsSync, mkdtempSync } from "fs";
 import { tmpdir } from "os";
 import type { AppstrateModule } from "@appstrate/core/module";
 import {
-  TEST_DB_NAME,
-  TEST_DB_USER,
-  TEST_MINIO_CONTAINER,
-  TEST_POSTGRES_CONTAINER,
-} from "./constants.ts";
-import {
   discoverModules,
   loadModuleRequirements,
   skipsInTier,
   type DiscoveredModule,
 } from "./modules.ts";
+import { SERVICES_ENV, sharedServices, type TestServices } from "./services.ts";
 import { ownTmpdir } from "./temp-dirs.ts";
 import rootPackage from "../../package.json";
 
@@ -68,27 +64,17 @@ const removeTmpdir = ownTmpdir();
 // via docker-compose, exactly as before.
 const TIER0 = process.env.TEST_TIER === "0";
 
-// ─── Docker Compose (idempotent — no-op if already running) ─────
-// tier3 only — tier0 needs no external services.
-if (!TIER0) {
-  const composeFile = resolve(import.meta.dir, "docker-compose.test.yml");
-  const compose = Bun.spawnSync(["docker", "compose", "-f", composeFile, "up", "-d", "--wait"], {
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  if (compose.exitCode !== 0) {
-    const stderr = compose.stderr.toString();
-    throw new Error(`Docker Compose failed (exit ${compose.exitCode}): ${stderr}`);
-  }
-}
+// ─── Services (tier3 only) ──────────────────────────────────
+const provided = process.env[SERVICES_ENV];
+const services: TestServices | null = TIER0
+  ? null
+  : provided
+    ? (JSON.parse(provided) as TestServices)
+    : await sharedServices();
 
 // ─── Environment ────────────────────────────────────────────
 // Set test env vars BEFORE any module that calls getEnv() is imported.
 // Bun preload runs before test files, so getEnv() will pick these up.
-
-const TEST_DATABASE_URL =
-  process.env.TEST_DATABASE_URL ?? "postgres://test:test@localhost:5433/appstrate_test";
-const TEST_REDIS_URL = process.env.TEST_REDIS_URL ?? "redis://localhost:6380";
 
 // Secrets + app config — required in every tier.
 process.env.BETTER_AUTH_SECRET = "test-secret-at-least-32-chars-long-for-hmac";
@@ -129,7 +115,7 @@ process.env.EGRESS_ALLOW_INTERNAL_HOSTS =
   process.env.EGRESS_ALLOW_INTERNAL_HOSTS ??
   "auth.example.test,127.0.0.1,localhost,mcp.example.com,api.openai.test,api.anthropic.test,api.mistral.test,api.example.com,intranet.corp,mcp-norefresh.example,mcp-refresh.example";
 
-if (TIER0) {
+if (!services) {
   // tier0: clear DATABASE_URL / REDIS_URL / S3_* (Bun auto-loads them from the
   // dev .env) so the platform picks PGlite + in-memory infra + filesystem
   // storage. PGlite runs against a throwaway temp directory wiped on exit.
@@ -145,13 +131,11 @@ if (TIER0) {
   process.env.FS_STORAGE_PATH = mkdtempSync(join(tmpdir(), "storage-"));
 } else {
   // tier3: real external services from docker-compose.test.yml.
-  process.env.DATABASE_URL = TEST_DATABASE_URL;
-  process.env.REDIS_URL = TEST_REDIS_URL;
-  process.env.S3_BUCKET = "test-bucket";
+  process.env.DATABASE_URL = services.databaseUrl;
+  process.env.REDIS_URL = services.redisUrl;
+  process.env.S3_BUCKET = services.s3Bucket;
   process.env.S3_REGION = "us-east-1";
-  // Port 9012 mirrors the MinIO host-port mapping in docker-compose.test.yml
-  // (kept off 9000/9002 to avoid colliding with other dev servers on the host).
-  process.env.S3_ENDPOINT = "http://localhost:9012";
+  process.env.S3_ENDPOINT = services.s3Endpoint;
   process.env.AWS_ACCESS_KEY_ID = "minioadmin";
   process.env.AWS_SECRET_ACCESS_KEY = "minioadmin";
 }
@@ -174,8 +158,10 @@ delete process.env.MICROSOFT_TENANT_ID;
 // shouldn't leak into the test suite (they'd populate the registry
 // asymmetrically and break the zero-footprint invariant).
 delete process.env.SYSTEM_PROVIDER_KEYS;
-if (!TIER0) {
-  process.env.DOCKER_SOCKET = "http://localhost:2375";
+if (services) {
+  // Without an engine, an address nothing listens on: a file that needs one and
+  // does not carry the `@run-tests docker` marker fails instead of finding another.
+  process.env.DOCKER_SOCKET = services.dockerUrl ?? "http://127.0.0.1:1";
 }
 
 // Belt-and-suspenders: when `bun test` runs from the monorepo root, the
@@ -217,90 +203,6 @@ if (TIER0) {
   afterAllTier0(async () => {
     await closeDb();
   });
-} else {
-  // ─── MinIO bucket creation ─────────────────────────────────
-  // Create the test bucket via mc inside the MinIO container (idempotent).
-  const mcAlias = Bun.spawnSync(
-    [
-      "docker",
-      "exec",
-      TEST_MINIO_CONTAINER,
-      "mc",
-      "alias",
-      "set",
-      "local",
-      "http://localhost:9000",
-      "minioadmin",
-      "minioadmin",
-    ],
-    { stdout: "pipe", stderr: "pipe" },
-  );
-  if (mcAlias.exitCode === 0) {
-    Bun.spawnSync(
-      [
-        "docker",
-        "exec",
-        TEST_MINIO_CONTAINER,
-        "mc",
-        "mb",
-        "--ignore-existing",
-        "local/test-bucket",
-      ],
-      { stdout: "pipe", stderr: "pipe" },
-    );
-  }
-
-  // ─── DinD: pre-pull alpine image ───────────────────────────
-  // Pull alpine:3.20 into the DinD daemon so docker API tests don't wait for pulls.
-  Bun.spawnSync(["docker", "-H", "tcp://localhost:2375", "pull", "alpine:3.20"], {
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-
-  // ─── Migrations ────────────────────────────────────────────
-  // Drop and recreate the test DB to ensure a clean slate (fresh migration).
-  // Uses psql via the test postgres container to avoid needing a local client.
-  const psqlAdmin = (sqlCommand: string): void => {
-    Bun.spawnSync(
-      [
-        "docker",
-        "exec",
-        TEST_POSTGRES_CONTAINER,
-        "psql",
-        "-U",
-        TEST_DB_USER,
-        "-d",
-        "postgres",
-        "-c",
-        sqlCommand,
-      ],
-      { stdout: "pipe", stderr: "pipe" },
-    );
-  };
-
-  psqlAdmin(
-    `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '${TEST_DB_NAME}' AND pid <> pg_backend_pid();`,
-  );
-  psqlAdmin(`DROP DATABASE IF EXISTS ${TEST_DB_NAME};`);
-  psqlAdmin(`CREATE DATABASE ${TEST_DB_NAME};`);
-
-  // Run drizzle-kit migrate as a subprocess from the packages/db directory,
-  // since the postgres driver is a dependency of @appstrate/db, not @appstrate/api.
-  const dbDir = resolve(import.meta.dir, "../../packages/db");
-  const result = Bun.spawnSync(["bun", "drizzle-kit", "migrate"], {
-    cwd: dbDir,
-    env: { ...process.env, DATABASE_URL: TEST_DATABASE_URL },
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-
-  if (result.exitCode !== 0) {
-    const stderr = result.stderr.toString();
-    const stdout = result.stdout.toString();
-    throw new Error(
-      `Migration failed (exit ${result.exitCode}):\nstderr: ${stderr}\nstdout: ${stdout}`,
-    );
-  }
 }
 
 // ─── Module discovery + truncation registration ─────────────

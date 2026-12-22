@@ -2,26 +2,26 @@
 /// <reference types="bun" />
 
 /**
- * The test suite, split across processes. `bun run test:tier0` is this script
- * with `TEST_TIER=0`.
+ * The test suite, split across processes. `bun run test:tier3` is this script,
+ * `bun run test:tier0` the same with `TEST_TIER=0`.
  *
  * `bun test` runs every file in one process, on one core. Measured on
  * `apps/api/test/integration` in tier 0: 412 s in one process, 63 s over six,
- * same pass/skip counts. Tier 0 needs nothing else to allow it — each process
- * owns its database (a private
- * PGlite directory), its storage directory and in-memory infra (see
- * `test/setup/preload.ts`). Tier 3 shares one PostgreSQL, Redis, MinIO and DinD,
- * so it runs as a single process here; CI spreads it across machines instead,
- * with `--partition`.
+ * same pass/skip counts. What allows it is that the processes share nothing. In
+ * tier 0 each one owns a PGlite directory, a storage directory and in-memory
+ * infra. In tier 3 the runner starts a stack of services for the run, gives each
+ * process a database, a Redis server and a bucket of its own, and removes the
+ * stack at the end (`test/setup/services.ts`), so two runs at once on a machine
+ * share nothing either.
  *
  *   bun scripts/run-tests.ts [path-filter…] [--shards=N] [--partition=I/K] [bun test flags…]
  *
  * - A path filter keeps the files whose repo-relative path contains it, as the
  *   positional arguments of `bun test` do.
  * - `--shards=N` — processes to run. Default: `APPSTRATE_TEST_SHARDS`, else the
- *   available cores minus two, capped at 8. Always 1 in tier 3.
- * - `--partition=I/K` — run only the I-th of K slices of the file list, in one
- *   process. The slicing weighs files by size alone, so every machine computes
+ *   available cores minus two, capped at 8.
+ * - `--partition=I/K` — run only the I-th of K slices of the file list (one per
+ *   machine). The slicing weighs files by size alone, so every machine computes
  *   the same K slices and together they cover the list exactly once.
  * - `--path-ignore-patterns=GLOB` — ADDED to bunfig's `pathIgnorePatterns`
  *   (where `bun test` would replace them).
@@ -34,31 +34,39 @@
  * run. Modules the current tier cannot load are excluded the way the preload
  * declines them (`test/setup/modules.ts`).
  *
- * A file marked `@run-tests exclusive` (it changes the shared checkout) runs in
- * a process of its own after the others.
+ * A line `// @run-tests <kind> — <reason>` in a test file constrains where it runs:
+ * - `exclusive` — it changes the shared checkout (deletes or rewrites a tracked
+ *   file and restores it): in a process of its own after the others, never while
+ *   another process may read that file.
+ * - `docker` — it needs the tier-3 Docker engine: with the other `docker` files,
+ *   in one process of one slice, the only one given an engine. That process starts
+ *   when the engine is up, the others do not wait for it. Where the Docker tests
+ *   are off (`dockerTestsEnabled`) no engine starts and the marker has no effect.
  *
- * The files are dealt to the processes by their measured duration, kept in
- * `node_modules/.cache/appstrate-test/timings.json` and refreshed by every run;
- * a file never measured is weighed by its size. Each process's output is
- * printed when it finishes, then one summary for the whole run.
+ * The files are dealt to the processes by their measured duration, kept per tier in
+ * `node_modules/.cache/appstrate-test/` and refreshed by every run; a file never
+ * measured is weighed by its size. Each process's output is printed when it
+ * finishes, then one summary for the whole run.
  */
 
 import { availableParallelism } from "node:os";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { discoverModules, loadModuleRequirements, skipsInTier } from "../test/setup/modules.ts";
+import {
+  dockerTestsEnabled,
+  SERVICES_ENV,
+  startStack,
+  stopStack,
+  type TestStack,
+} from "../test/setup/services.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
 const TIER0 = process.env.TEST_TIER === "0";
 const CACHE_DIR = join(ROOT, "node_modules/.cache/appstrate-test");
-const TIMINGS_FILE = join(CACHE_DIR, "timings.json");
+const TIMINGS_FILE = join(CACHE_DIR, `timings-tier${TIER0 ? 0 : 3}.json`);
 const TEST_TIMEOUT_MS = 15_000;
-/**
- * A test file carrying this marker changes the shared checkout (deletes or
- * rewrites a tracked file and restores it), so with several processes it runs
- * alone, after the others — never while another process may read that file.
- */
-const EXCLUSIVE_MARKER = "@run-tests exclusive";
+const MARKER = /^\/\/ @run-tests (\S+)/m;
 /** The file names `bun test` collects. */
 const TEST_FILE = /[._](test|spec)\.(js|jsx|ts|tsx)$/;
 /** `bun test` flags whose value may come as the NEXT argument. */
@@ -159,18 +167,35 @@ export async function collectFiles(options: Options): Promise<string[]> {
   return [...files].sort();
 }
 
-/** Longest-processing-time first: each file, heaviest first, to the lightest bin. */
+/** The kind a file's `@run-tests` marker names, if it carries one. */
+export async function markerOf(file: string): Promise<"exclusive" | "docker" | undefined> {
+  const kind = MARKER.exec(await Bun.file(join(ROOT, file)).text())?.[1];
+  if (kind === undefined || kind === "exclusive" || kind === "docker") return kind;
+  throw new Error(`${file}: unknown marker \`@run-tests ${kind}\` — exclusive or docker.`);
+}
+
+/**
+ * Longest-processing-time first: each file, heaviest first, to the lightest bin.
+ * The files of `together` are dealt as one.
+ */
 export function deal(
   files: readonly string[],
   bins: number,
   weight: (file: string) => number,
+  together: ReadonlySet<string> = new Set(),
 ): string[][] {
+  const kept = files.filter((file) => together.has(file)).sort();
+  const heaviestFirst = [
+    ...files.filter((file) => !together.has(file)).map((file) => [file]),
+    ...(kept.length > 0 ? [kept] : []),
+  ]
+    .map((group) => ({ group, load: group.reduce((sum, file) => sum + weight(file), 0) }))
+    .sort((a, b) => b.load - a.load || a.group[0]!.localeCompare(b.group[0]!));
   const loads = Array.from({ length: bins }, () => ({ load: 0, files: [] as string[] }));
-  const heaviestFirst = [...files].sort((a, b) => weight(b) - weight(a) || a.localeCompare(b));
-  for (const file of heaviestFirst) {
+  for (const { group, load } of heaviestFirst) {
     const lightest = loads.reduce((min, bin) => (bin.load < min.load ? bin : min));
-    lightest.files.push(file);
-    lightest.load += weight(file);
+    lightest.files.push(...group);
+    lightest.load += load;
   }
   return loads.map((bin) => bin.files);
 }
@@ -236,25 +261,24 @@ async function main(): Promise<number> {
     return 1;
   }
 
+  const marked = new Map(
+    await Promise.all(files.map(async (f) => [f, await markerOf(f)] as const)),
+  );
+  const docker = new Set(
+    TIER0 || !dockerTestsEnabled ? [] : files.filter((file) => marked.get(file) === "docker"),
+  );
+
   let selected = files;
   if (options.partition) {
     const { index, count } = options.partition;
-    selected = deal(files, count, (file) => Bun.file(join(ROOT, file)).size)[index - 1]!;
+    const size = (file: string) => Bun.file(join(ROOT, file)).size;
+    selected = deal(files, count, size, docker)[index - 1]!;
     console.log(`partition ${index}/${count}: ${selected.length} of ${files.length} files`);
   }
 
   const requested = options.shards ?? (Number(process.env.APPSTRATE_TEST_SHARDS) || undefined);
-  if (!TIER0 && (requested ?? 1) > 1) {
-    throw new Error(
-      "Tier 3 runs one process: every process would share one PostgreSQL, Redis and MinIO. " +
-        "Use TEST_TIER=0 to run in parallel, or --partition to split across machines.",
-    );
-  }
   const defaultShards = Math.max(1, Math.min(8, availableParallelism() - 2));
-  const shardCount = Math.min(
-    selected.length,
-    options.partition || !TIER0 ? 1 : (requested ?? defaultShards),
-  );
+  const shardCount = Math.min(selected.length, requested ?? defaultShards);
 
   const timings = await readTimings();
   let measuredSeconds = 0;
@@ -265,18 +289,18 @@ async function main(): Promise<number> {
     measuredBytes += Bun.file(join(ROOT, file)).size;
   }
   const secondsPerByte = measuredBytes > 0 ? measuredSeconds / measuredBytes : 1 / 2000;
-  const exclusive: string[] = [];
-  if (shardCount > 1) {
-    for (const file of selected) {
-      if ((await Bun.file(join(ROOT, file)).text()).includes(EXCLUSIVE_MARKER))
-        exclusive.push(file);
-    }
-  }
-  const shards = deal(
-    selected.filter((file) => !exclusive.includes(file)),
-    shardCount,
-    (file) => timings[file] ?? Bun.file(join(ROOT, file)).size * secondsPerByte,
-  )
+  // A single process takes everything, marked files included.
+  const apart = (test: (file: string) => boolean) => (shardCount > 1 ? selected.filter(test) : []);
+  const exclusive = apart((file) => marked.get(file) === "exclusive");
+  const dockerShard = apart((file) => docker.has(file));
+  const shards = [
+    ...deal(
+      selected.filter((file) => !exclusive.includes(file) && !dockerShard.includes(file)),
+      shardCount,
+      (file) => timings[file] ?? Bun.file(join(ROOT, file)).size * secondsPerByte,
+    ),
+    dockerShard,
+  ]
     .filter((shard) => shard.length > 0)
     // Each process runs its files in path order, the order a plain `bun test`
     // uses: a file that leaves process-wide state behind then meets the same
@@ -298,10 +322,21 @@ async function main(): Promise<number> {
     console.log(`${selected.length} test files in ${processes} processes (tier ${TIER0 ? 0 : 3})…`);
   }
 
+  const running = new Set<Bun.Subprocess>();
+  let stack: TestStack | undefined;
+  const release = () => {
+    for (const proc of running) proc.kill();
+    if (!TIER0) stopStack();
+  };
+
   const runShard = async (
     shardFiles: readonly string[],
     index: number,
   ): Promise<ShardResult & { junit: string }> => {
+    const services = stack && {
+      ...stack.services[index - 1]!,
+      ...(shardFiles.some((file) => docker.has(file)) && { dockerUrl: await stack.dockerUrl }),
+    };
     const junit = join(CACHE_DIR, `junit-${process.pid}-${index}.xml`);
     const cmd = [
       // The runner's own binary, so a run started under a pinned Bun
@@ -314,11 +349,12 @@ async function main(): Promise<number> {
     ];
     const proc = Bun.spawn(cmd, {
       cwd: ROOT,
-      env: process.env,
+      env: { ...process.env, ...(services && { [SERVICES_ENV]: JSON.stringify(services) }) },
       stdin: "ignore",
       stdout: live ? "inherit" : "pipe",
       stderr: live ? "inherit" : "pipe",
     });
+    running.add(proc);
     const output = live
       ? ""
       : (
@@ -330,6 +366,7 @@ async function main(): Promise<number> {
           .join("\n")
           .replace(ANSI, "");
     const exitCode = await proc.exited;
+    running.delete(proc);
     const seconds = (performance.now() - started) / 1000;
     if (!live) {
       const c = counts(output);
@@ -345,8 +382,30 @@ async function main(): Promise<number> {
     return { index, files: shardFiles.length, exitCode, seconds, output, junit };
   };
 
-  const results = await Promise.all(shards.map((shardFiles, i) => runShard(shardFiles, i + 1)));
-  if (exclusive.length > 0) results.push(await runShard(exclusive, processes));
+  const results: (ShardResult & { junit: string })[] = [];
+  if (!TIER0) {
+    for (const signal of ["SIGINT", "SIGTERM"] as const) {
+      process.once(signal, () => {
+        release();
+        process.exit(1);
+      });
+    }
+  }
+  try {
+    if (!TIER0) {
+      stack = await startStack(
+        processes,
+        selected.some((file) => docker.has(file)),
+      );
+      console.log(`services ready (${((performance.now() - started) / 1000).toFixed(0)} s)`);
+    }
+    results.push(
+      ...(await Promise.all(shards.map((shardFiles, i) => runShard(shardFiles, i + 1)))),
+    );
+    if (exclusive.length > 0) results.push(await runShard(exclusive, processes));
+  } finally {
+    release();
+  }
 
   if (ownsReporter) {
     for (const { junit } of results) {

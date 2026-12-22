@@ -1696,9 +1696,10 @@ describe("the typed tools of a remote MCP integration", () => {
     });
 
     it("answers 504 upstream_timeout for a tool call past its deadline, journaling the tools/call", async () => {
-      _setRemoteToolTimeoutsForTesting({ callMs: 80 });
+      // Wide enough for the handshake, which the deadline covers too, on a busy machine.
+      _setRemoteToolTimeoutsForTesting({ callMs: 500 });
       await withServer(
-        { tools: ["search"], delayMs: 250, delayedMethod: "tools/call" },
+        { tools: ["search"], delayMs: 1_000, delayedMethod: "tools/call" },
         async (other) => {
           await seedProxyIntegration(ctx, on(other, { tools_policy: { search: {} } }));
           const connectionId = await seedProxyConnection(ctx, ID, "api_key", { token: TOKEN });

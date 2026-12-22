@@ -320,7 +320,7 @@ Core schema: `packages/db/src/schema/` (Drizzle, barrel via `schema/index.ts`) �
   justification `knip.config.ts` demands at the call site — never to make a finding go away. What
   is out of scope, what knip derives on its own, and the ~161-finding false red the rule came out
   of: `docs/QUALITY_GATE.md`.
-- **Tests**: `bun test` from root runs all packages in one process; `bun run test:tier0` runs them over several. See **Testing** below.
+- **Tests**: `bun test` from root runs all packages in one process; `bun run test:tier0` and `bun run test:tier3` run them over several. See **Testing** below.
 
 ### Migrations
 
@@ -405,7 +405,8 @@ The skill **`testing`** (`.claude/skills/testing/SKILL.md`) owns the full guide 
 
 ```sh
 bun run test:tier0                # Full suite on PGlite, over several processes (no Docker)
-bun test                          # Full suite; Docker tests skip unless TEST_DOCKER=1
+bun run test:tier3                # Full suite on PostgreSQL/Redis/MinIO, over several processes
+bun test                          # Full suite, one process; Docker tests skip unless TEST_DOCKER=1
 bun test apps/api/test/unit/      # API unit tests only (fast, no DB)
 bun test apps/api/test/           # API unit + integration
 bun test sandbox/                 # Sidecar tests
@@ -413,7 +414,7 @@ bun test packages/core/           # Core library tests (no DB)
 bun test packages/afps-runtime/   # AFPS bundle runtime tests
 ```
 
-**Locally, run only the tests your change touches** — the test files you edited plus the ones covering the code you changed (`bun test <file-or-dir>`). When you do want the whole suite locally, use `bun run test:tier0` (`scripts/run-tests.ts`): it splits the files across processes, each on its own throwaway PGlite, so it neither shares a database with other sessions nor runs on one core — a plain full `bun test` does both. CI (`.github/workflows/test.yml`) runs every tier on each PR against the merge with `main`. `bun run check` runs no tests at all.
+**Locally, run only the tests your change touches** — the test files you edited plus the ones covering the code you changed (`bun test <file-or-dir>`). When you do want the whole suite locally, use `bun run test:tier0` (`scripts/run-tests.ts`): it splits the files across processes, each on its own throwaway PGlite, so it neither shares a database with other sessions nor runs on one core — a plain full `bun test` does both. `bun run test:tier3 [path]` is the same runner on real services, which it starts for the run and removes at the end; use it instead of `bun test` for a tier-3 run while another session is testing. CI (`.github/workflows/test.yml`) runs every tier on each PR against the merge with `main`. `bun run check` runs no tests at all.
 
 ### Test Conventions
 
