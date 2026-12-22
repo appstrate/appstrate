@@ -19,8 +19,8 @@ KERNEL="./data/firecracker/vmlinux"
 ROOTFS="./data/firecracker/rootfs.ext4"
 
 if [ ! -f "$KERNEL" ]; then
-  echo "==> Building guest kernel (Docker, ~15-25 min — cached afterwards)"
-  bash apps/api/src/modules/firecracker/scripts/build-kernel.sh "$KERNEL"
+  echo "==> Providing guest kernel (built from source, minutes long, when its recipe changed)"
+  bash apps/api/src/modules/firecracker/scripts/guest-kernel.sh "$KERNEL"
 fi
 
 if [ ! -f "$ROOTFS" ] || [ "${FORCE_ROOTFS:-0}" = "1" ]; then

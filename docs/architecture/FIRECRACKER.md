@@ -726,9 +726,15 @@ across re-installs) → the compile-time pinned constant. The key is never
 fetched from the network.
 
 Publication: the `firecracker-artifacts` job in `.github/workflows/release.yml`
-(matrix `{x86_64, aarch64}`, native runners) reuses `build-kernel.sh` /
+(matrix `{x86_64, aarch64}`, native runners) runs `guest-kernel.sh` and
 `build-rootfs.sh`, zstd-compresses the rootfs, and attaches the assets + the
 combined manifest + its Ed25519 signature to each `v*` GitHub Release.
+
+`guest-kernel.sh` does not rebuild an unchanged kernel: it downloads the one an
+earlier release published and refuses it unless it matches the sha256 pinned in
+the script. When `build-kernel.sh` changes, the release builds the kernel from
+source and says so in a warning; update the pins from that release's manifest
+afterwards, or every following release builds it again.
 
 **Dev**: iterate on `guest/` with `bun run firecracker:build`, then set
 `FIRECRACKER_ARTIFACTS_LOCAL=1` to skip the resolver entirely.
