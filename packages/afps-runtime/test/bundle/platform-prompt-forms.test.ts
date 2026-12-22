@@ -352,7 +352,7 @@ describe("platform prompt forms", () => {
 
     it("the shell tools, when the baked tools are there", () => {
       expect(sandbox({ runsInAgentImage: true })).toContain(
-        "- **Shell tools**: `rg`, `fd`, GNU `grep`, `file`, `zip`, `unzip`, `git` and `curl` are installed.",
+        "- **Shell tools**: `rg`, `fd`, `jq`, `file`, `zip`, `unzip`, `git` and `curl` are installed.",
       );
       expect(sandbox()).not.toContain("**Shell tools**");
     });

@@ -738,12 +738,12 @@ export class PiRunner {
       sessionManager: sdk.SessionManager.inMemory(),
       compaction: budget.compaction,
       transport: this.opts.transport ?? "auto",
-      // Pi SDK's built-in retry (Retry-After honoring + jitter) covers
-      // transient 429/5xx upstream — including OpenAI's mid-stream 5xx
-      // `server_error`, which the Codex/Responses adapter surfaces as a
-      // failed turn. 4 attempts (was 2) rides out the short upstream
-      // blips that 2 retries occasionally exhausted, before the agent
-      // loop has to self-recover. Opt-out: {@link PiRunnerOptions.modelRetry}.
+      // Pi SDK's built-in retry covers transient 429/5xx upstream — including
+      // OpenAI's mid-stream 5xx `server_error`, which the Codex/Responses
+      // adapter surfaces as a failed turn. It waits 2, 4, 8 then 16 s and reads
+      // no `Retry-After`: it rides out a blip. A subscription's exhausted quota
+      // lasts hours: waiting longer would only hold the run's slot.
+      // Opt-out: {@link PiRunnerOptions.modelRetry}.
       retry: this.opts.modelRetry === false ? { enabled: false } : { enabled: true, maxRetries: 4 },
       builtinTools: !hosted,
       ...(this.opts.modelRequests

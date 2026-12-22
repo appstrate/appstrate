@@ -16,8 +16,11 @@
 #   - file, zip        file-type detection and archive creation: the two commands agents most
 #                      often reach for and miss (busybox ships `unzip` but neither of these)
 #   - ripgrep, fd      the Pi SDK's search tools call them, and the platform prompt names them
-#   - grep             GNU grep: busybox's refuses `--include` and `--exclude-dir`, so a search
-#                      written for it finds nothing once its errors are discarded
+#   - grep, sed, coreutils, findutils, diffutils
+#                      the GNU tools models write for, over busybox's, which refuse common options
+#                      (`grep --include`, `find -printf`, `date -d '2 days ago'`): a command whose
+#                      errors are discarded then looks like one that found nothing
+#   - jq               JSON on the command line
 #
 # Python isolation via a virtualenv, `/opt/agent-venv`, which the image puts first on `PATH` and
 # names in `VIRTUAL_ENV` (an `ENV` line in the Dockerfile: a script cannot set the image's
@@ -58,16 +61,21 @@ uid="$1"
 apk add --no-cache \
     bash \
     ca-certificates \
+    coreutils \
     curl \
+    diffutils \
     fd \
     file \
+    findutils \
     git \
     grep \
+    jq \
     openssh-client \
     poppler-utils \
     py3-pip \
     python3 \
     ripgrep \
+    sed \
     zip
 
 python3 -m venv /opt/agent-venv

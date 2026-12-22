@@ -369,6 +369,29 @@ describe.skipIf(!RUN)("@appstrate/sandbox through the sidecar container (docker)
     expect(out).toContain("venv=/opt/agent-venv pip=/opt/agent-venv/bin/pip");
   });
 
+  it("carries the GNU tools and jq: the options busybox refuses are accepted", async () => {
+    const out = await bash(
+      [
+        "mkdir -p gnu && cd gnu && printf 'a\\nb\\n' > f.txt",
+        "find . -name f.txt -printf 'size=%s\\n'",
+        "find . -newermt 2020-01-01 -name f.txt",
+        "date -u -d '2026-01-03 2 days ago' +day=%F",
+        "sed -z 's/\\n/,/g' f.txt && echo",
+        "printf 'f.txt\\n' | xargs -d '\\n' stat --format=stat=%s",
+        "diff -u --color=never f.txt f.txt",
+        "echo '{\"a\":1}' | jq -c '{b:.a}'",
+      ].join(" && "),
+    );
+    expect(out.trim().split("\n")).toEqual([
+      "size=4",
+      "./f.txt",
+      "day=2026-01-01",
+      "a,b,",
+      "stat=4",
+      '{"b":1}',
+    ]);
+  });
+
   it("curl and pip reach a public host through the forward proxy, and the runner imports what it installed", async () => {
     const curl = await bash(
       "curl -sS -o /dev/null -w '%{http_code}' --max-time 20 https://example.com/; echo",

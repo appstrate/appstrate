@@ -25,7 +25,7 @@
  *     SubprocessTransport.
  */
 
-import { isMcpProtocolError } from "@appstrate/mcp-transport";
+import { isMcpProtocolError, isRequestTimeout } from "@appstrate/mcp-transport";
 import { normaliseMcpToolNamespace } from "@appstrate/core/naming";
 import { mcpNamespaceSlot } from "@appstrate/afps-shared/mcp-naming";
 import type { IntegrationSpawnSpec, UnavailableTool } from "@appstrate/core/sidecar-types";
@@ -473,18 +473,13 @@ export class McpHost {
             (err instanceof Error && err.name === "AbortError")
           )
             throw err;
-          return {
-            isError: true,
-            content: [
-              {
-                type: "text",
-                text:
-                  err instanceof Error
-                    ? scrubSecretMaterial(err.message)
-                    : "Upstream MCP tool call failed",
-              },
-            ],
-          };
+          const text = isRequestTimeout(err)
+            ? "The integration did not answer in time and the call was abandoned. It may still " +
+              "have taken effect: check before calling again, and ask for less in one call."
+            : err instanceof Error
+              ? scrubSecretMaterial(err.message)
+              : "Upstream MCP tool call failed";
+          return { isError: true, content: [{ type: "text", text }] };
         } finally {
           relay?.close();
         }

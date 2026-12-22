@@ -717,8 +717,9 @@ function renderRemoteSandboxEnvironment(sections: string[], opts: PlatformPrompt
     );
     sections.push(
       (closed
-        ? "- **Shell tools**: `rg`, `fd`, GNU `grep`, `file`, `zip` and `unzip` are installed. "
-        : "- **Shell tools**: `rg`, `fd`, GNU `grep`, `file`, `zip`, `unzip`, `git` and `curl` are installed. ") +
+        ? "- **Shell tools**: `rg`, `fd`, `jq`, `file`, `zip` and `unzip` are installed. "
+        : "- **Shell tools**: `rg`, `fd`, `jq`, `file`, `zip`, `unzip`, `git` and `curl` are installed. ") +
+        "`grep`, `sed`, `find` and `date` are the GNU ones. " +
         "Prefer `rg` to search in files and `fd` to find them. A search that failed looks like one " +
         "that found nothing: never discard its errors. " +
         "You are not root: system packages cannot be added during the run.",
