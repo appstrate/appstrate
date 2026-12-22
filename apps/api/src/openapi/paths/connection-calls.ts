@@ -203,7 +203,7 @@ const spaceConnectionCallSchema = {
         },
         agent_package_id: {
           type: ["string", "null"],
-          description: `The agent whose run made the call; null for any other origin. ${NAMES_RULE}`,
+          description: `The package of the run that made the call: its agent, or the inline run's own. Null for a deleted agent and for a call made outside a run. ${NAMES_RULE}`,
         },
         agent_name: {
           type: ["string", "null"],

@@ -486,7 +486,9 @@ describe("connection call journal routes", () => {
 
     it("names the agent, the actor and the connection of each call, and filters by agent and origin", async () => {
       const agentId = "@calls/agent";
-      for (const id of [agentId, "@calls/gone"]) await seedPackage({ id, orgId: ctx.orgId });
+      const shadowId = "@inline/r-1";
+      for (const id of [agentId, "@calls/gone", shadowId])
+        await seedPackage({ id, orgId: ctx.orgId });
       const runOf = async (packageId: string, agentName: string) =>
         (await seedRun({ packageId, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId, agentName })).id;
       const connectionId = await seedIntegrationConnection(ctx, CRM, { label: "Main account" });
@@ -497,6 +499,7 @@ describe("connection call journal routes", () => {
       });
       await record(connectionId, { requestId: "req_run", runId: await runOf(agentId, "Triage") });
       await record(null, { requestId: "req_gone", runId: await runOf("@calls/gone", "Gone") });
+      await record(null, { requestId: "req_inline", runId: await runOf(shadowId, "Shadow") });
       await db.delete(packages).where(eq(packages.id, "@calls/gone"));
       await record(null, {
         requestId: "req_chat",
@@ -519,6 +522,7 @@ describe("connection call journal routes", () => {
       ).toEqual([
         ["req_api", "api", null, null, "Ada", null],
         ["req_chat", "chat", null, null, colleague.user.name, null],
+        ["req_inline", "inline_run", shadowId, null, ctx.user.name, null],
         ["req_gone", "deleted_agent", null, "Gone", ctx.user.name, null],
         ["req_run", "agent", agentId, "Triage", ctx.user.name, "Main account"],
       ]);

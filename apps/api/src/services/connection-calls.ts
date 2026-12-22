@@ -77,7 +77,7 @@ export interface ConnectionCallView {
 export interface SpaceConnectionCallView extends ConnectionCallView {
   origin: CallOrigin;
   failed: boolean;
-  /** The run's agent and the actor, NULL where the reader does not read every run of the space. */
+  /** The run's package, its agent and the actor, NULL where the reader does not read every run of the space. */
   agent_package_id: string | null;
   agent_name: string | null;
   actor_name: string | null;
@@ -277,7 +277,7 @@ export async function listSpaceConnectionCalls(
         ...toView(row.call),
         origin: row.origin,
         failed: row.failed,
-        agent_package_id: ofAgent ? row.agentId : null,
+        agent_package_id: names ? row.agentId : null,
         agent_name: ofAgent ? row.agentName : null,
         actor_name: names ? (row.userName ?? row.endUserName) : null,
         connection_label: row.connectionLabel,

@@ -25,9 +25,12 @@ import { SpaceNameOf } from "./space-name";
 
 export function CallDetail({
   calls,
+  more = false,
   action,
 }: {
   calls: readonly IntegrationCall[];
+  /** The action made more calls than these, its latest. */
+  more?: boolean | undefined;
   /** Absent: the call belongs to no known action, so its arguments and response are not known. */
   action?: ActionReading | undefined;
 }) {
@@ -43,18 +46,20 @@ export function CallDetail({
       ) : (
         <Unread>{t("integration.usage.call.actionUnknown")}</Unread>
       )}
-      {calls.length > 1 && <CallLines calls={calls} />}
+      {calls.length > 1 && <CallLines calls={calls} more={more} />}
     </>
   );
 }
 
 /** The calls of an action that made several (an upload in chunks), under it: they can be many. */
-function CallLines({ calls }: { calls: readonly IntegrationCall[] }) {
+function CallLines({ calls, more }: { calls: readonly IntegrationCall[]; more: boolean }) {
   const { t } = useTranslation("settings");
   return (
     <section className="flex flex-col gap-1">
       <h4 className="text-muted-foreground text-xs font-medium">
-        {t("integration.usage.call.ofAction", { count: calls.length })}
+        {t(more ? "integration.usage.call.latestOfAction" : "integration.usage.call.ofAction", {
+          count: calls.length,
+        })}
       </h4>
       <ol className="divide-y border-y">
         {calls.map((call) => (

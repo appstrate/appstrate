@@ -15,6 +15,7 @@ import { entryLink } from "../../lib/run-journal";
 import { CALL_PARAM } from "../../lib/usage-view";
 import { CallDetail } from "../call-detail";
 import { DetailSheet } from "../detail-sheet";
+import { ErrorState } from "../page-states";
 
 const keyOf = (call: IntegrationCall) => String(call.id);
 
@@ -26,6 +27,7 @@ export function CallPanel({
   /** The loaded calls: the open one is drawn from them at once. */
   rows: readonly IntegrationCall[];
 }) {
+  const { t } = useTranslation("settings");
   const value = useSearchParams()[0].get(CALL_PARAM);
   const id = value !== null && /^[1-9]\d{0,14}$/.test(value) ? Number(value) : null;
   // Read by itself: the list drops a row its refetch pushes to a page not loaded.
@@ -37,14 +39,16 @@ export function CallPanel({
     call ? [call] : settled ? [] : undefined,
     keyOf,
   );
+  const failure = call ? null : read.error;
   return (
     <DetailSheet
-      open={target !== undefined}
+      open={target !== undefined || failure !== null}
       onClose={close}
-      title={target && toolText(target)}
+      title={target ? toolText(target) : t("integration.usage.call.title")}
       actions={target && <RunLink call={target} />}
     >
       {target && <CallPanelBody call={target} />}
+      {failure && <ErrorState error={failure} compact />}
     </DetailSheet>
   );
 }

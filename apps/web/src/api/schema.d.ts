@@ -16342,7 +16342,7 @@ export interface operations {
                             origin: "agent" | "inline_run" | "deleted_agent" | "chat" | "api";
                             /** @description `tool_error` is true, or `outcome` is neither a 1xx-3xx status nor `cancelled`: what every usage read counts as a failure. */
                             failed: boolean;
-                            /** @description The agent whose run made the call; null for any other origin. Null where the caller does not hold `runs:read-all` in the call's space, which is what shows who ran which agent there. */
+                            /** @description The package of the run that made the call: its agent, or the inline run's own. Null for a deleted agent and for a call made outside a run. Null where the caller does not hold `runs:read-all` in the call's space, which is what shows who ran which agent there. */
                             agent_package_id: string | null;
                             /** @description The agent's name when the run started, kept once the agent is deleted. Null where the caller does not hold `runs:read-all` in the call's space, which is what shows who ran which agent there. */
                             agent_name: string | null;
@@ -28416,7 +28416,7 @@ export interface operations {
                             origin: "agent" | "inline_run" | "deleted_agent" | "chat" | "api";
                             /** @description `tool_error` is true, or `outcome` is neither a 1xx-3xx status nor `cancelled`: what every usage read counts as a failure. */
                             failed: boolean;
-                            /** @description The agent whose run made the call; null for any other origin. Null where the caller does not hold `runs:read-all` in the call's space, which is what shows who ran which agent there. */
+                            /** @description The package of the run that made the call: its agent, or the inline run's own. Null for a deleted agent and for a call made outside a run. Null where the caller does not hold `runs:read-all` in the call's space, which is what shows who ran which agent there. */
                             agent_package_id: string | null;
                             /** @description The agent's name when the run started, kept once the agent is deleted. Null where the caller does not hold `runs:read-all` in the call's space, which is what shows who ran which agent there. */
                             agent_name: string | null;

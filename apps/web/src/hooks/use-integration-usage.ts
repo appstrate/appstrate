@@ -25,7 +25,7 @@ export type IntegrationCall =
   paths["/api/integrations/calls"]["get"]["responses"][200]["content"]["application/json"]["data"][number];
 
 const CALLS_PAGE_SIZE = 50;
-/** The most a page holds: an action's calls are read in one. */
+/** The most a page holds: an action that made more calls shows the latest. */
 const ACTION_CALLS_MAX = 200;
 
 function useUsageScope(packageId: string, enabled = true) {
@@ -138,7 +138,7 @@ export function useIntegrationCall(packageId: string, id: number | null) {
 export function useActionCalls(
   run: { id: string; spaceId: string },
   toolCallId: string,
-  /** A call is recorded when it ends: there is nothing to read of an action still running. */
+  /** Its calls are recorded one by one as it runs: they are read once it has ended. */
   answered: boolean,
 ) {
   const { header, enabled } = useSpaceReadScope("integrations:configure", run.spaceId);
@@ -151,7 +151,7 @@ export function useActionCalls(
         query: { runId: run.id, tool_call_id: toolCallId, limit: ACTION_CALLS_MAX },
       },
     },
-    { enabled: enabled && answered, select: (page) => page.data },
+    { enabled: enabled && answered },
   );
 }
 

@@ -347,7 +347,11 @@ export function RunActionDetail({
   return (
     <>
       {calls.error && <ErrorState error={calls.error} compact />}
-      <CallDetail calls={calls.data ?? []} action={{ state: "read", item: action }} />
+      <CallDetail
+        calls={calls.data?.data ?? []}
+        more={calls.data?.hasMore}
+        action={{ state: "read", item: action }}
+      />
     </>
   );
 }

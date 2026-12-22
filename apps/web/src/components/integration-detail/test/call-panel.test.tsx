@@ -98,7 +98,7 @@ const refusal = (status: number) => new ApiError("some_code", "boom", status);
 
 describe("the panel", () => {
   /** The sheet drawn at `?call=7`: `read` is the call's own read, `undefined` while it runs. */
-  const sheet = (rows: IntegrationCall[], read?: IntegrationCall[]) => {
+  const sheet = (rows: IntegrationCall[], read?: IntegrationCall[] | Error) => {
     let props: ComponentProps<typeof DetailSheet> | undefined;
     const Probe = () => {
       const tree = CallPanel({ packageId: "@acme/crm", rows });
@@ -109,12 +109,17 @@ describe("the panel", () => {
       return tree;
     };
     const queryClient = memberSpaceClient([testSpace("spc_a", READS)]);
+    queryClient.setDefaultOptions({ queries: { retryOnMount: false } });
     const draw = () =>
       renderInSpace(<Probe />, { spanning: false, queryClient, search: "?view=calls&call=7" });
     draw();
-    for (const { queryKey } of queryClient.getQueryCache().getAll())
-      if (read && queryKey[1] === "/api/integrations/calls")
-        queryClient.setQueryData(queryKey, { object: "list", data: read, hasMore: false });
+    for (const cached of queryClient.getQueryCache().getAll()) {
+      if (!read || cached.queryKey[1] !== "/api/integrations/calls") continue;
+      if (read instanceof Error)
+        cached.setState({ status: "error", error: read, errorUpdateCount: 1 });
+      else
+        queryClient.setQueryData(cached.queryKey, { object: "list", data: read, hasMore: false });
+    }
     draw();
     return { open: props?.open, title: props?.title };
   };
@@ -130,6 +135,11 @@ describe("the panel", () => {
     expect(sheet([]).open).toBe(false);
     // The next older call answers in its place.
     expect(sheet([], [{ ...CALL, id: 6 }]).open).toBe(false);
+  });
+
+  it("opens on the error of a call it could not read, unless its row is loaded", () => {
+    expect(sheet([], refusal(500))).toEqual({ open: true, title: "Détail de l’appel" });
+    expect(sheet([CALL], refusal(500)).title).toBe("list_deals");
   });
 });
 
@@ -156,6 +166,15 @@ describe("a call of a run", () => {
     expect(html).not.toContain("autre");
     expect(html).toContain(`href="${RUN}?entry=12&amp;action=call_1#journal"`);
     expect(html).toContain("Voir dans le run");
+  });
+
+  it("leads to an inline run's page, which no agent names", () => {
+    const { html } = open(
+      { ...CALL, origin: "inline_run", agent_package_id: "@inline/r-1", agent_name: null },
+      { entries: ENTRIES },
+    );
+    expect(html).toContain("Run inline");
+    expect(html).toContain('href="/o/acme/s/spc_a/agents/@inline/r-1/runs/run_1?entry=12');
   });
 
   it("asks in the call's own space", () => {

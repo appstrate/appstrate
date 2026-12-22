@@ -41503,7 +41503,7 @@
                               },
                               "agent_package_id": {
                                 "type": ["string", "null"],
-                                "description": "The agent whose run made the call; null for any other origin. Null where the caller does not hold `runs:read-all` in the call's space, which is what shows who ran which agent there."
+                                "description": "The package of the run that made the call: its agent, or the inline run's own. Null for a deleted agent and for a call made outside a run. Null where the caller does not hold `runs:read-all` in the call's space, which is what shows who ran which agent there."
                               },
                               "agent_name": {
                                 "type": ["string", "null"],
@@ -41895,7 +41895,7 @@
                               },
                               "agent_package_id": {
                                 "type": ["string", "null"],
-                                "description": "The agent whose run made the call; null for any other origin. Null where the caller does not hold `runs:read-all` in the call's space, which is what shows who ran which agent there."
+                                "description": "The package of the run that made the call: its agent, or the inline run's own. Null for a deleted agent and for a call made outside a run. Null where the caller does not hold `runs:read-all` in the call's space, which is what shows who ran which agent there."
                               },
                               "agent_name": {
                                 "type": ["string", "null"],

@@ -35,8 +35,8 @@ const FAILED: ToolCallItem = {
   live: false,
 };
 
-const draw = (calls: IntegrationCall[], item?: ToolCallItem, spanning = false) =>
-  renderInSpace(<CallDetail calls={calls} action={item && { state: "read", item }} />, {
+const draw = (calls: IntegrationCall[], item?: ToolCallItem, spanning = false, more = false) =>
+  renderInSpace(<CallDetail calls={calls} more={more} action={item && { state: "read", item }} />, {
     spanning,
     queryClient: memberSpaceClient([testSpace("spc_a", [])]),
   });
@@ -58,6 +58,7 @@ describe("CallDetail", () => {
     expect(order).not.toContain(-1);
     expect(order).toEqual([...order].sort((a, b) => a - b));
     expect(count(html, ">Entrée<")).toBe(1);
+    expect(draw(parts, FAILED, false, true)).toContain("Les 3 derniers appels envoyés");
   });
 
   it("draws one call without a list, and an action without a call as itself", () => {

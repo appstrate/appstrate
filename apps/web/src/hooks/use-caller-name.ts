@@ -8,7 +8,7 @@ import type { IntegrationCall } from "./use-integration-usage";
 export function useCallerName() {
   const { t } = useTranslation("settings");
   return (call: IntegrationCall) => {
-    const agent = call.agent_name ?? call.agent_package_id;
+    const agent = call.agent_name ?? (call.origin === "agent" ? call.agent_package_id : null);
     if (agent) return agent;
     const label = t(CALLER_LABELS[call.origin], { count: 1 });
     // « Agent supprimé · Marie » would name the agent.
