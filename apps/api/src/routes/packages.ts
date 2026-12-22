@@ -89,6 +89,7 @@ import {
 import { agentDetailHandler, buildAgentDetailDto } from "./agent-detail-handler.ts";
 import { detailAvailability } from "../services/package-library.ts";
 import { readJsonBody } from "@appstrate/core/request-body";
+import { SKILL_ARCHIVE_MAX_SKILLS } from "@appstrate/core/skill-uri";
 import { rateLimit } from "../middleware/rate-limit.ts";
 import { VERSION_SELECTOR_DRAFT } from "../services/agent-version-resolver.ts";
 import {
@@ -453,6 +454,11 @@ export const sharePackageSchema = z
     }),
   })
   .strict();
+
+/** Body of `POST /api/packages/skills/served/archive`: the `SKILL.md` URIs of the skills to download. */
+export const servedSkillArchiveSchema = z.strictObject({
+  uris: z.array(z.string().min(1)).min(1).max(SKILL_ARCHIVE_MAX_SKILLS),
+});
 
 /** Publish a valid initial snapshot; incomplete authoring drafts remain editable. */
 async function createVersionSafe(params: {
@@ -1575,6 +1581,17 @@ function requestServedSkills(c: Context<AppEnv>) {
   );
 }
 
+function servedSkillZip(files: Record<string, Uint8Array>): Response {
+  return new Response(new Uint8Array(zipArtifact(files)), {
+    status: 200,
+    headers: {
+      "Content-Type": "application/zip",
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "private, no-cache",
+    },
+  });
+}
+
 export function createPackagesRouter() {
   const router = new Hono<AppEnv>();
 
@@ -1600,14 +1617,12 @@ export function createPackagesRouter() {
     const { uri } = parseStrictQuery(c, archiveQuery);
     const files = await requestServedSkills(c).skillFiles(uri);
     if (!files) throw notFound(`No skill readable at ${uri}`);
-    return new Response(new Uint8Array(zipArtifact(files)), {
-      status: 200,
-      headers: {
-        "Content-Type": "application/zip",
-        "X-Content-Type-Options": "nosniff",
-        "Cache-Control": "private, no-cache",
-      },
-    });
+    return servedSkillZip(files);
+  });
+  // A read, sent as a POST because fifty URIs do not fit in a query string.
+  router.post("/skills/served/archive", rateLimit(50), readSkills, async (c) => {
+    const { uris } = await readJsonBody(c, servedSkillArchiveSchema);
+    return servedSkillZip(await requestServedSkills(c).archiveFiles(uris));
   });
 
   // --- Package CRUD routes (skills, agents, integrations) ---

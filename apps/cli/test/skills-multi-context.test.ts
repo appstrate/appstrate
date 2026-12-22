@@ -15,7 +15,12 @@ import {
 } from "./helpers/auth-fixture.ts";
 import { createMemoryIO } from "./helpers/memory-io.ts";
 import { CommandExit } from "../src/lib/io.ts";
-import { createSkillServer, skillMd, type SkillFixture } from "./helpers/skills-server.ts";
+import {
+  ARCHIVE_PATH,
+  createSkillServer,
+  skillMd,
+  type SkillFixture,
+} from "./helpers/skills-server.ts";
 
 const configHome = useTempConfigHome("appstrate-multi-context-config-");
 const originalFetch = globalThis.fetch;
@@ -136,16 +141,17 @@ function installSpaces(
         hasMore: false,
       });
     }
-    if (url.pathname === "/api/packages/skills/served/archive") {
-      const uri = url.searchParams.get("uri") ?? "";
+    if (url.pathname === ARCHIVE_PATH) {
+      const { uris } = JSON.parse(String(init?.body)) as { uris: string[] };
       // A URI of another space, or a skill not attributed to this one, is not readable here.
-      if (
-        !uri.startsWith(`skill://${spaceId}/`) ||
-        !memberships[spaceId]?.includes(packageOf(uri))
-      ) {
+      const readable = uris.filter(
+        (uri) =>
+          uri.startsWith(`skill://${spaceId}/`) && memberships[spaceId]?.includes(packageOf(uri)),
+      );
+      options.seen?.push(...readable.map((uri) => `${spaceId}:${uri}`));
+      if (readable.length < uris.length) {
         return Response.json({ message: "Not found" }, { status: 404 });
       }
-      options.seen?.push(`${spaceId}:${uri}`);
     }
     return serve(input, init);
   }) as typeof fetch;
@@ -193,7 +199,7 @@ describe("multi-space skill distribution regressions", () => {
     );
 
     expect(server.draftDownloads()).toBe(1);
-    // One archive per skill, named by its SKILL.md URI.
+    // Each skill is named by its SKILL.md URI.
     expect(seen).toEqual(["spc_library:skill://spc_library/acme/library@draft/library/SKILL.md"]);
     expect(await readFile(join(pluginRoot(), "skills/library/references/detail.md"), "utf8")).toBe(
       "Library-only draft reference",

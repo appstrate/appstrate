@@ -20,6 +20,7 @@ import { describe, it, expect } from "bun:test";
 import { lstat, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { SKILL_ARCHIVE_MAX_SKILLS } from "@appstrate/core/skill-uri";
 import { codeSyncCommand } from "../src/commands/code-sync.ts";
 import { getDataDir } from "../src/lib/config.ts";
 import { deleteTokens } from "../src/lib/keyring.ts";
@@ -37,7 +38,12 @@ import { seedLoggedInProfile } from "./helpers/auth-fixture.ts";
 import { runCli } from "./helpers/isolated-process.ts";
 import { createMemoryIO } from "./helpers/memory-io.ts";
 import { CommandExit } from "../src/lib/io.ts";
-import { createSkillServer, skillMd, type SkillFixture } from "./helpers/skills-server.ts";
+import {
+  ARCHIVE_PATH,
+  createSkillServer,
+  skillMd,
+  type SkillFixture,
+} from "./helpers/skills-server.ts";
 import { exists, pluginRoot, readText, snapshot, useSyncHarness } from "./helpers/sync-harness.ts";
 
 const harness = useSyncHarness("appstrate-cli-skills", "spc_1");
@@ -1442,7 +1448,7 @@ describe("code sync — session notice", () => {
     const serve = globalThis.fetch;
     globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
       const path = new URL(String(input)).pathname;
-      if (path === "/api/packages/skills/served/archive") return new Response("", { status: 401 });
+      if (path === ARCHIVE_PATH) return new Response("", { status: 401 });
       if (path === "/api/auth/cli/token") {
         return Response.json({ error: "invalid_grant" }, { status: 400 });
       }
@@ -1626,12 +1632,55 @@ describe("code sync — session notice", () => {
   });
 });
 
+const manySkills = (count: number) =>
+  Array.from({ length: count }, (_, i) => ({
+    id: `@acme/skill-${i}`,
+    skillMd: skillMd(`skill-${i}`),
+  }));
+
 describe("code sync — request concurrency", () => {
+  it("installs, then replaces on an organization switch, more skills than one archive names", async () => {
+    const { updateProfile } = await import("../src/lib/config.ts");
+    const server = createSkillServer(manySkills(63));
+    server.install();
+    const { io } = createMemoryIO();
+
+    await codeSyncCommand({ target: ["claude-plugin", "codex"] }, io);
+
+    expect(await readdir(join(pluginRoot(), "skills"))).toHaveLength(63);
+    expect(await readdir(codexRoot())).toHaveLength(63);
+    expect(server.archiveRequests()).toBe(2);
+
+    await updateProfile("default", { orgId: "org_2" });
+    createSkillServer(manySkills(120)).install();
+    await codeSyncCommand({ target: ["claude-plugin", "codex"] }, io);
+
+    expect(await readdir(join(pluginRoot(), "skills"))).toHaveLength(120);
+    expect(
+      JSON.parse(await readText(join(pluginRoot(), ".mcp.json"))).mcpServers.appstrate.url,
+    ).toBe("https://app.example.com/api/mcp/o/org_2");
+  });
+
+  it("fails the run, writing nothing, on an instance that does not serve the archive route", async () => {
+    createSkillServer(ONE_SKILL).install();
+    const serve = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
+      new URL(String(input)).pathname === ARCHIVE_PATH
+        ? Response.json({ code: "not_found", detail: "Route not found" }, { status: 404 })
+        : serve(input, init)) as unknown as typeof fetch;
+    const { io, stdout, stderr } = createMemoryIO();
+
+    await expect(
+      codeSyncCommand({ target: ["claude-plugin"], printPath: true }, io),
+    ).rejects.toBeInstanceOf(CommandExit);
+
+    expect(stdout()).toBe("");
+    expect(stderr()).toContain("its version is older than this CLI's");
+    expect(await exists(pluginRoot())).toBe(false);
+  });
+
   it("never holds more than eight skill-route requests open", async () => {
-    const many = Array.from({ length: 24 }, (_, i) => ({
-      id: `@acme/skill-${String(i).padStart(2, "0")}`,
-      skillMd: skillMd(`skill-${String(i).padStart(2, "0")}`),
-    }));
+    const many = manySkills(9 * SKILL_ARCHIVE_MAX_SKILLS);
     const server = createSkillServer(many);
     const firstBatch = Promise.withResolvers<void>();
     let started = 0;
@@ -1643,7 +1692,7 @@ describe("code sync — request concurrency", () => {
 
     await codeSyncCommand({ target: ["claude-plugin"] }, io);
 
-    expect((await readdir(join(pluginRoot(), "skills"))).length).toBe(24);
+    expect((await readdir(join(pluginRoot(), "skills"))).length).toBe(many.length);
     expect(server.peakInFlight()).toBe(8);
   });
 });
@@ -1789,13 +1838,13 @@ describe("code sync — multiple spaces", () => {
           hasMore: false,
         });
       }
-      if (url.search.includes("other")) expect(space).toBe("spc_2");
+      if (String(init?.body).includes("other")) expect(space).toBe("spc_2");
       seen.push(path);
       return serve(input, init);
     }) as unknown as typeof fetch;
     const { io } = createMemoryIO();
     await codeSyncCommand({ target: ["claude-plugin"], space: ["spc_1", "Library", "spc_2"] }, io);
-    expect(seen.filter((path) => path === "/api/packages/skills/served/archive")).toHaveLength(2);
+    expect(seen.filter((path) => path === ARCHIVE_PATH)).toHaveLength(2);
     expect(
       JSON.parse(await readText(join(pluginRoot(), ".mcp.json"))).mcpServers.appstrate.url,
     ).toBe("https://app.example.com/api/mcp/o/org_1");
@@ -1857,7 +1906,7 @@ describe("code sync — active context replacement", () => {
     createSkillServer(ONE_SKILL).install();
     const serve = globalThis.fetch;
     globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-      if (new URL(String(input)).pathname === "/api/packages/skills/served/archive") {
+      if (new URL(String(input)).pathname === ARCHIVE_PATH) {
         await updateProfile("default", { orgId: "org_changed" });
       }
       return serve(input, init);
@@ -1881,7 +1930,7 @@ describe("code sync — active context replacement", () => {
     serve.install();
     const passthrough = globalThis.fetch;
     globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-      if (new URL(String(input)).pathname === "/api/packages/skills/served/archive") {
+      if (new URL(String(input)).pathname === ARCHIVE_PATH) {
         await updateProfile("default", { spaceId: "spc_2" });
       }
       return passthrough(input, init);
@@ -2021,7 +2070,7 @@ it("serializes logout behind an in-flight sync and leaves no connected installat
   });
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(input)).pathname;
-    if (path === "/api/packages/skills/served/archive") {
+    if (path === ARCHIVE_PATH) {
       started();
       await held;
     }

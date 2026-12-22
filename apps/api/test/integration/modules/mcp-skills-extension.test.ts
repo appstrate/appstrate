@@ -12,7 +12,11 @@ import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { packageDistTags, packages } from "@appstrate/db/schema";
 import { unzipArtifact, zipArtifact } from "@appstrate/core/zip";
-import { SKILL_DEFINITION_META_KEY, SKILL_LOCK_VERSION_META_KEY } from "@appstrate/core/skill-uri";
+import {
+  SKILL_ARCHIVE_MAX_SKILLS,
+  SKILL_DEFINITION_META_KEY,
+  SKILL_LOCK_VERSION_META_KEY,
+} from "@appstrate/core/skill-uri";
 import { parseSkillUri } from "@appstrate/core/skill-address";
 import { computeIntegrity } from "@appstrate/core/integrity";
 import * as storage from "@appstrate/db/storage";
@@ -646,6 +650,69 @@ describe("served skills of the package API (`appstrate code sync`)", () => {
     };
     const tone = body.data.find((e) => e.uri === toneUri())!;
     expect(tone.frontmatter.metadata).toEqual({ version: "1.0.0" });
+  });
+
+  const archive = (headers: Record<string, string>, body: unknown) =>
+    app.request("/api/packages/skills/served/archive", {
+      method: "POST",
+      headers: {
+        ...headers,
+        "X-Space-Id": owner.defaultSpaceId,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+
+  it("downloads several skills in one archive, each file as its own archive serves it", async () => {
+    await seedPublishedSkill("@skillsext/second", "second", owner.defaultSpaceId);
+    const { data } = (await (await rest(ownerHeaders(), "/api/packages/skills/served")).json()) as {
+      data: Entry[];
+    };
+    const uris = data.map((entry) => entry.uri).filter((uri) => uri.includes("/skillsext/"));
+    const draftUri = `skill://${owner.defaultSpaceId}/skillsext/tone@draft/tone/SKILL.md`;
+    uris.push(draftUri);
+    expect(uris.length).toBeGreaterThanOrEqual(3);
+
+    const expected: Record<string, Uint8Array> = {};
+    for (const uri of uris) {
+      const one = await rest(ownerHeaders(), archivePath(uri));
+      const directory = uri.slice(`skill://${owner.defaultSpaceId}/`.length, -"SKILL.md".length);
+      const files = unzipArtifact(new Uint8Array(await one.arrayBuffer()));
+      for (const [path, bytes] of Object.entries(files)) expected[`${directory}${path}`] = bytes;
+    }
+    // A URI named twice is served once; one that names nothing has no file.
+    const missing = uris[0]!.replaceAll("/tone/", "/absent/").replaceAll("/second/", "/absent/");
+    const res = await archive(ownerHeaders(), { uris: [...uris, uris[0], missing] });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toBe("application/zip");
+    const served = unzipArtifact(new Uint8Array(await res.arrayBuffer()));
+    expect({ ...served }).toEqual(expected);
+  });
+
+  it("gives no file of a draft to a reader, nor of a space the request did not enter", async () => {
+    const reader = await guest({ [owner.defaultSpaceId]: ["skills:read"] });
+    const other = await createTestContext({ orgSlug: "skillsbatch" });
+    await seedPublishedSkill("@skillsbatch/secret", "secret", other.defaultSpaceId, other.orgId);
+    const res = await archive(reader, {
+      uris: [
+        toneUri(),
+        `skill://${owner.defaultSpaceId}/skillsext/tone@draft/tone/SKILL.md`,
+        `skill://${other.defaultSpaceId}/skillsbatch/secret/secret/SKILL.md`,
+      ],
+    });
+    expect(res.status).toBe(200);
+    const paths = Object.keys(unzipArtifact(new Uint8Array(await res.arrayBuffer())));
+    expect(paths).toContain("skillsext/tone/tone/SKILL.md");
+    expect(paths.filter((path) => !path.startsWith("skillsext/tone/tone/"))).toEqual([]);
+  });
+
+  it("refuses an archive request without skills:read, with no uri, or with too many", async () => {
+    const headers = await guest({ [owner.defaultSpaceId]: ["mcp:read"] });
+    expect((await archive(headers, { uris: [toneUri()] })).status).toBe(403);
+    expect((await archive(ownerHeaders(), { uris: [] })).status).toBe(400);
+    expect((await archive(ownerHeaders(), { uris: [toneUri()], uri: "x" })).status).toBe(400);
+    const uris = Array.from({ length: SKILL_ARCHIVE_MAX_SKILLS + 1 }, () => toneUri());
+    expect((await archive(ownerHeaders(), { uris })).status).toBe(400);
   });
 
   it("refuses a caller without skills:read, a request without uri, and an unknown definition", async () => {

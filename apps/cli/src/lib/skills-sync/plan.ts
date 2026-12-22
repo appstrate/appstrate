@@ -4,17 +4,26 @@
  * Server half of `appstrate code sync`: reads the skills as the instance serves
  * them to MCP clients (the MCP Skills extension, SEP-2640) through the package
  * API (`GET /api/packages/skills/served…`, documented in the OpenAPI). One list call per space (its published skills, or its drafts),
- * and one archive download per changed skill, each file checked against its
- * served digest; concurrency is capped because the routes are rate limited.
+ * and one archive download per batch of changed skills, each file checked against
+ * its served digest; concurrency is capped because the routes are rate limited.
  */
 
 import { isDeepStrictEqual } from "node:util";
 import { parseSkillFrontmatter } from "@appstrate/afps-shared/companion-files";
-import { ApiError, apiFetchRaw, apiList, problemFields, sessionRevokedError } from "../api.ts";
+import {
+  ApiError,
+  apiFetchRaw,
+  apiList,
+  problemFields,
+  retryAfterMs,
+  sessionRevokedError,
+} from "../api.ts";
+import { formatError } from "../ui.ts";
 import { isReservedScope, parseScopedName } from "@appstrate/core/naming";
 import { canonicalPackagePath } from "@appstrate/core/package-file-operations";
 import { unzipArtifact } from "@appstrate/core/zip";
 import {
+  SKILL_ARCHIVE_MAX_SKILLS,
   SKILL_MAX_FILES,
   SKILL_MAX_TOTAL_BYTES,
   skillFileDigest,
@@ -24,6 +33,7 @@ import {
 import {
   parseSkillUri,
   parseSkillUriPackage,
+  skillDirectory,
   type SkillAddress,
 } from "@appstrate/core/skill-address";
 import { lstat } from "node:fs/promises";
@@ -45,6 +55,8 @@ export const MAX_CONCURRENCY = 8;
 export type SkillSource = TargetState["source"];
 
 const SKILLS_PATH = "/api/packages/skills/served";
+/** The window of the served routes' rate limit. */
+const RATE_LIMIT_WINDOW_MS = 60_000;
 const DRAFT_VERSION = "draft";
 const DIGEST_PATTERN = /^sha256:[0-9a-f]{64}$/;
 
@@ -55,6 +67,16 @@ class SkillSyncError extends Error {
   ) {
     super(message);
     this.name = "SkillSyncError";
+  }
+}
+
+/** A served-skill route answered 404: no skill can be read, whichever one was asked. */
+export class SkillRouteMissingError extends SkillSyncError {
+  constructor(problem: string) {
+    super(
+      problem,
+      "The instance does not serve this route (its version is older than this CLI's: ask its administrator to upgrade it), or the space is not readable.",
+    );
   }
 }
 
@@ -199,9 +221,8 @@ export async function listSyncableSkills(
     entries = await apiList<SkillEntry>(profileName, path, { spaceId });
   } catch (err) {
     if (err instanceof ApiError && err.status === 404) {
-      throw new SkillSyncError(
+      throw new SkillRouteMissingError(
         `Listing the skills of space ${spaceId} failed: ${SKILLS_PATH} answered 404 (${err.message})`,
-        "The instance does not serve this route (its version is older than this CLI's: ask its administrator to upgrade it), or the space is not readable.",
       );
     }
     throw err;
@@ -215,43 +236,124 @@ export async function listSyncableSkills(
 }
 
 /**
- * Every file of the skill, read in one archive request and each checked
- * against the size and digest its entry serves, by path inside the skill
- * directory. The archive holds exactly the entry's files, and the frontmatter
- * of the received `SKILL.md` equals the entry's, field by field (SEP-2640).
+ * The archive requests that download `skills`: each names skills of one space,
+ * within the route's limits in count and in bytes.
+ */
+export function archiveBatches<S extends ResolvedSkill>(skills: readonly S[]): S[][] {
+  const batches: S[][] = [];
+  for (const ofSpace of Map.groupBy(skills, (skill) => skill.spaceId).values()) {
+    let batch: S[] = [];
+    let bytes = 0;
+    for (const skill of ofSpace) {
+      const size = skill.entry.resources.reduce((sum, resource) => sum + resource.size, 0);
+      const full =
+        batch.length === SKILL_ARCHIVE_MAX_SKILLS || bytes + size > SKILL_MAX_TOTAL_BYTES;
+      if (batch.length === 0 || full) {
+        batch = [];
+        bytes = 0;
+        batches.push(batch);
+      }
+      batch.push(skill);
+      bytes += size;
+    }
+  }
+  return batches;
+}
+
+/** The files of a skill by path inside its directory, or why they could not be read. */
+export type SkillDownload = { files: Record<string, Uint8Array> } | { error: unknown };
+
+/**
+ * Every file of the skills of one {@link archiveBatches} batch, in its order,
+ * read in one archive request. A skill whose files are missing or are not the
+ * ones its entry serves fails alone; a refused request throws.
  */
 export async function fetchSkillFiles(
   profileName: string,
-  skill: ResolvedSkill,
-): Promise<Record<string, Uint8Array>> {
-  const expected = entryFiles(skill.entry).files;
-  const res = await apiFetchRaw(
-    profileName,
-    `${SKILLS_PATH}/archive?uri=${encodeURIComponent(skill.entry.uri)}`,
-    { spaceId: skill.spaceId },
+  batch: readonly ResolvedSkill[],
+): Promise<SkillDownload[]> {
+  const archive = await fetchArchive(profileName, batch);
+  const byDirectory = Map.groupBy(Object.keys(archive), (path) =>
+    path.split("/", DIRECTORY_DEPTH).join("/"),
   );
+  return batch.map((skill) => {
+    const directory = skillDirectory(parseSkillUri(skill.entry.uri)!);
+    const files: Record<string, Uint8Array> = Object.create(null);
+    for (const path of byDirectory.get(directory.slice(0, -1)) ?? []) {
+      files[path.slice(directory.length)] = archive[path]!;
+    }
+    try {
+      checkSkillFiles(skill, files);
+      return { files };
+    } catch (error) {
+      return { error };
+    }
+  });
+}
+
+/** `<scope>/<package-name>/<name>`: the segments of a `skillDirectory`. */
+const DIRECTORY_DEPTH = 3;
+
+async function fetchArchive(
+  profileName: string,
+  batch: readonly ResolvedSkill[],
+): Promise<Record<string, Uint8Array>> {
+  const request = () =>
+    apiFetchRaw(profileName, `${SKILLS_PATH}/archive`, {
+      method: "POST",
+      body: JSON.stringify({ uris: batch.map((skill) => skill.entry.uri) }),
+      spaceId: batch[0]!.spaceId,
+    });
+  let res = await request();
+  if (res.status === 429) {
+    const wait = retryAfterMs(res) ?? RATE_LIMIT_WINDOW_MS;
+    // Once, and no longer than the route's window: Claude Code stops the sync after two minutes.
+    if (wait <= RATE_LIMIT_WINDOW_MS) {
+      await res.body?.cancel();
+      await Bun.sleep(wait);
+      res = await request();
+    }
+  }
   if (res.status === 401) throw await sessionRevokedError(profileName);
-  if (!res.ok) {
-    const problem = problemFields(await res.json().catch(() => undefined));
-    throw new SkillSyncError(
-      `Reading ${skill.entry.uri} failed: ${problem.detail ?? `HTTP ${res.status} ${res.statusText}`}`,
+  if (res.status === 404) {
+    throw new SkillRouteMissingError(
+      `Downloading the skill files failed: POST ${SKILLS_PATH}/archive answered 404`,
     );
+  }
+  if (!res.ok) {
+    const { detail } = problemFields(await res.json().catch(() => undefined));
+    throw new SkillSyncError(
+      `Downloading the skill files failed: ${detail ?? `HTTP ${res.status} ${res.statusText}`}`,
+    );
+  }
+  try {
+    // The route's own limits, not the sum of the entries: a skill that grew
+    // since it was listed fails its own check, not its whole batch.
+    return unzipArtifact(new Uint8Array(await res.arrayBuffer()), {
+      maxFiles: batch.length * SKILL_MAX_FILES,
+      maxDecompressedBytes: SKILL_MAX_TOTAL_BYTES,
+    });
+  } catch (err) {
+    throw new SkillSyncError(`The archive of skill files could not be read: ${formatError(err)}`);
+  }
+}
+
+/**
+ * Checks `files` against the entry: exactly the files it lists, each at the
+ * size and digest it serves, and a `SKILL.md` whose frontmatter equals the
+ * entry's, field by field (SEP-2640).
+ */
+function checkSkillFiles(skill: ResolvedSkill, files: Record<string, Uint8Array>): void {
+  const expected = entryFiles(skill.entry).files;
+  const count = Object.keys(files).length;
+  if (count === 0) {
+    throw new SkillSyncError(`Reading ${skill.entry.uri} failed: no skill is readable there`);
   }
   const changed = new SkillSyncError(
     `${skill.entry.uri} does not match its served digests`,
     "Re-run the sync; the skill may have changed during it.",
   );
-  let files: Record<string, Uint8Array>;
-  try {
-    // The entry bounds the archive: no more files or bytes than it lists.
-    files = unzipArtifact(new Uint8Array(await res.arrayBuffer()), {
-      maxFiles: expected.size,
-      maxDecompressedBytes: [...expected.values()].reduce((sum, file) => sum + file.size, 0),
-    });
-  } catch {
-    throw changed;
-  }
-  if (Object.keys(files).length !== expected.size) throw changed;
+  if (count !== expected.size) throw changed;
   for (const [path, resource] of expected) {
     const bytes = files[path];
     if (!bytes || bytes.byteLength !== resource.size) throw changed;
@@ -267,7 +369,6 @@ export async function fetchSkillFiles(
       "Re-run the sync; the skill may have changed during it.",
     );
   }
-  return files;
 }
 
 /**

@@ -34,6 +34,7 @@ import { getErrorMessage } from "@appstrate/core/errors";
 import type { ConnectionOverrides } from "@appstrate/core/integration";
 import { publicTranscriptEntrySchema, type TranscriptEntryBody } from "@appstrate/core/transcript";
 import { transcriptEntryEvent } from "@appstrate/afps-runtime/events";
+import { retryAfterMs } from "../../lib/api.ts";
 import { createConsoleSink } from "./sink.ts";
 import {
   announceLaunch,
@@ -667,12 +668,6 @@ async function fetchRunRecord(
     });
   }
   return (await res.json()) as RemoteRunRecord;
-}
-
-/** `Retry-After` in seconds (the form the platform sends), as milliseconds. */
-function retryAfterMs(res: Response): number | undefined {
-  const seconds = Number(res.headers.get("Retry-After"));
-  return Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds * 1000) : undefined;
 }
 
 /**
