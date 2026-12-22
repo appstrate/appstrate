@@ -2,14 +2,93 @@
 
 /** Streaming-aware markdown renderer for assistant messages (GFM + prose). */
 
-import { MarkdownTextPrimitive } from "@assistant-ui/react-markdown";
+import { MarkdownTextPrimitive, useIsMarkdownCodeBlock } from "@assistant-ui/react-markdown";
+import { defaultUrlTransform, type UrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { TRANSCRIPT_PROSE_CLASS } from "@appstrate/ui/transcript/transcript-markdown";
 import { LinkContent, RemoteImageLink } from "@appstrate/ui/transcript/remote-image-link";
+import { parseFileUri } from "@appstrate/core/file-uri";
+import { cn } from "@appstrate/ui/cn";
+import { fileActivation } from "./file-activation.ts";
+import { ReplyFilesContext, useReplyFiles } from "./reply-files.ts";
+import { useChatHost } from "./runtime-context.ts";
+
+/** A link's `appfile://` address is kept for {@link MarkdownLink}; every other URL is filtered as usual. */
+const urlTransform: UrlTransform = (url, key) =>
+  key === "href" && parseFileUri(url) ? url : defaultUrlTransform(url);
+
+/** A file opened from the text. With a mouse, its underline waits for the hover. */
+const FILE_BUTTON_CLASS =
+  "focus-visible:ring-ring cursor-pointer rounded-sm text-left underline underline-offset-2 outline-none focus-visible:ring-2";
+
+/**
+ * Inline code that is a file's name opens it. Markdown makes a code element only once its closing
+ * backtick arrived: a name being written never opens the file its first letters name.
+ */
+function MarkdownCode({
+  node: _node,
+  children,
+  ...props
+}: {
+  node?: unknown;
+  children?: React.ReactNode;
+}) {
+  const { openFile, t } = useChatHost();
+  const files = useReplyFiles();
+  const inBlock = useIsMarkdownCodeBlock();
+  const file = !inBlock && typeof children === "string" ? files?.named(children) : undefined;
+  const code = <code {...props}>{children}</code>;
+  if (!file) return code;
+  const { onActivate, label } = fileActivation(file, openFile, t);
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      onClick={onActivate}
+      className={cn(
+        FILE_BUTTON_CLASS,
+        "desktop-pointer:no-underline desktop-pointer:hover:underline",
+      )}
+    >
+      {code}
+    </button>
+  );
+}
+
+/** What a link holds: neither an image nor a file's name in it is a control of its own. */
+function LinkText({ children }: { children?: React.ReactNode }) {
+  return (
+    <ReplyFilesContext value={null}>
+      <LinkContent>{children}</LinkContent>
+    </ReplyFilesContext>
+  );
+}
+
+/** A link to a stored file, by id: one the list does not hold opens too, the host answers for it. */
+function FileLink({ id, children }: { id: string; children?: React.ReactNode }) {
+  const { openFile, t } = useChatHost();
+  const files = useReplyFiles();
+  if (!files) return children;
+  const file = files.byId(id) ?? { id, name: typeof children === "string" ? children : "" };
+  const { onActivate, label } = fileActivation(file, openFile, t);
+  return (
+    // Named by its own text, which the reader sees; the file it opens is its description.
+    <button
+      type="button"
+      title={label}
+      onClick={onActivate}
+      className={cn(FILE_BUTTON_CLASS, "text-primary font-medium")}
+    >
+      <LinkText>{children}</LinkText>
+    </button>
+  );
+}
 
 /**
  * Open links in a new tab so a click never navigates the chat SPA away — the
- * conversation stays mounted.
+ * conversation stays mounted. A stored file's opens in the context panel, and an
+ * address {@link urlTransform} emptied leaves its text.
  *
  * Declared at module scope, NOT inline in the `components` object below. An
  * arrow function written there is a NEW function identity on every render, so
@@ -27,9 +106,12 @@ function MarkdownLink({
   href?: string;
   children?: React.ReactNode;
 }) {
+  if (!href) return children;
+  const fileId = parseFileUri(href);
+  if (fileId) return <FileLink id={fileId}>{children}</FileLink>;
   return (
     <a {...props} href={href} target="_blank" rel="noopener noreferrer">
-      <LinkContent>{children}</LinkContent>
+      <LinkText>{children}</LinkText>
     </a>
   );
 }
@@ -40,7 +122,7 @@ function MarkdownImage({ src, alt }: { node?: unknown; src?: string; alt?: strin
 }
 
 /** Stable identity for the same reason as {@link MarkdownLink}. */
-const MARKDOWN_COMPONENTS = { a: MarkdownLink, img: MarkdownImage };
+const MARKDOWN_COMPONENTS = { a: MarkdownLink, code: MarkdownCode, img: MarkdownImage };
 
 const REMARK_PLUGINS = [remarkGfm];
 
@@ -81,6 +163,7 @@ function Markdown() {
       smooth={{ drainMs: 150, maxCharIntervalMs: 10 }}
       className={TRANSCRIPT_PROSE_CLASS}
       components={MARKDOWN_COMPONENTS}
+      urlTransform={urlTransform}
     />
   );
 }

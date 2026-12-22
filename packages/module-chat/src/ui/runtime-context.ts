@@ -162,7 +162,25 @@ export function useSelectConversation(): SelectConversation | null {
 export type OpenFile = (file: OpenFileTarget) => void;
 
 /** What {@link OpenFile} presents: a stored file, or a picked one not yet sent. */
-export type OpenFileTarget = { id: string; name: string; spaceId?: string } | { local: File };
+export type OpenFileTarget = ConversationFile | { local: File };
+
+/** A stored file as the chat opens it. */
+export interface ConversationFile {
+  id: string;
+  name: string;
+  spaceId?: string;
+}
+
+/**
+ * The host's list of a conversation's files, newest first: the very one its Files tab shows, so a
+ * reply opens what that tab lists. A HOOK, as {@link UseFileImageSrc}; it requests nothing until
+ * `active`. `null` for a reader who reads files in no space. The array keeps its identity while the
+ * list is unchanged: every reply reads it.
+ */
+export type UseConversationFiles = (
+  conversationId: string,
+  active: boolean,
+) => readonly ConversationFile[] | null;
 
 /**
  * What the thread names and the host's context panel details: a tool call, by its call id, or a
@@ -223,6 +241,7 @@ export interface ChatHost {
   openFile: OpenFile;
   openThreadItem: OpenThreadItem;
   useFileImageSrc: UseFileImageSrc;
+  useConversationFiles: UseConversationFiles;
   t: ChatTranslate;
   can: ChatCan;
   /**
