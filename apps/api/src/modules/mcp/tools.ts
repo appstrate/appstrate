@@ -1279,7 +1279,7 @@ function encodePathSegment(value: string): string {
  */
 function isSafePathParamValue(value: string): boolean {
   if (value === "") return false;
-  // eslint-disable-next-line no-control-regex -- intentionally matching control chars
+  // oxlint-disable-next-line no-control-regex -- intentionally matching control chars
   if (/[\u0000-\u001f\u007f\\]/.test(value)) return false;
   const segments = value.split("/");
   for (const seg of segments) {

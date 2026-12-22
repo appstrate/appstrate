@@ -45,12 +45,12 @@ export async function searchOpenRouterModels(query: string): Promise<SearchedMod
       });
     }
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    // oxlint-disable-next-line typescript/no-explicit-any
     const json: any = await res.json();
     const rawModels = json?.data;
     if (!Array.isArray(rawModels)) return [];
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    // oxlint-disable-next-line typescript/no-explicit-any
     let models = rawModels.map((m: any): SearchedModel => {
       // OpenRouter pricing is per-token; convert to $/M tokens for ModelCost
       const pricing = m.pricing;

@@ -181,7 +181,7 @@ export class ApiError extends Error {
     /**
      * The underlying failure, when this error is raised from a `catch`.
      *
-     * ESLint's `preserve-caught-error` only inspects `throw new <builtin
+     * lint's `preserve-caught-error` only inspects `throw new <builtin
      * Error>`, so it cannot see a custom class — this parameter is what makes
      * the obligation expressible for the one thrown ~20 times inside a catch.
      * Same treatment `PackageZipError` got, adapted to this class's

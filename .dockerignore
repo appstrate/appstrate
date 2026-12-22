@@ -8,7 +8,6 @@
 .turbo
 .bun
 .DS_Store
-.eslintcache
 
 # Agent worktrees (each is a full repo checkout — gigabytes of build context)
 .claude/
@@ -46,7 +45,6 @@ conformance-snapshot/
 
 # Lint and format configs
 .prettier*
-.eslint*
 
 # Documentation and configs (not needed in images)
 docs/
@@ -64,7 +62,7 @@ SECURITY.md
 TRADEMARK.md
 bunfig.toml
 commitlint.config.ts
-eslint.config.mjs
+oxlint.config.ts
 .editorconfig
 .prettierrc
 .gitattributes

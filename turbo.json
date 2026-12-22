@@ -52,9 +52,9 @@
   //
   // `bun.lock` is the second entry, and it is here rather than on any single
   // task because EVERY cached task reads `node_modules`: `tsc` resolves the
-  // `.d.ts` of every dependency, `eslint` loads its plugin CODE from there,
+  // `.d.ts` of every dependency, `oxlint` is a binary there,
   // `type-coverage` reads the same program `tsc` does, `vite build` bundles it.
-  // A caret-range bump — a new `typescript-eslint` minor, a patched `@types/*` —
+  // A caret-range bump — a new `oxlint`, a patched `@types/*` —
   // changes all of that while touching NO `package.json`, and a lock-only
   // change was measured replaying `//#lint` from cache: the new rules never
   // ran, and the gate reported the previous resolution's verdict. Turbo does
@@ -200,115 +200,27 @@
         "package.json"
       ]
     },
-    // `lint` runs `scripts/lint.ts`, which hands eslint every TRACKED
-    // `.ts/.tsx/.js/.jsx/.mjs/.cjs` file. These inputs only decide when turbo
-    // REPLAYS it, so they must track that scope, not the other way round: a
-    // zone eslint covers but this list omits is a zone whose findings arrive
-    // once and are then cached away.
+    // `lint` runs `scripts/lint.ts`, which hands oxlint every TRACKED
+    // `.ts/.tsx/.js/.jsx/.mjs/.cjs` file (`SOURCE_GLOBS`, `scripts/lib/tracked-files.ts`:
+    // turbo cannot import it, so change the extension list in both places).
+    // These inputs only decide when turbo REPLAYS it, so they are a superset of
+    // what the command reads, never a directory roster: a file oxlint covers
+    // and this list omits gets one real run, then a cached pass forever. The
+    // config (`oxlint.config.ts`), its plugin and the script are matched by the
+    // glob; `bun.lock`, which decides which oxlint runs, and
+    // `tsconfig.base.json` are in `globalDependencies`.
     //
-    // Which is why this is a superset shaped like the script's own glob list
-    // rather than a parallel directory roster. The roster this replaces
-    // (`apps/*/src/**`, `packages/*/test/**`, …) had already fallen behind: it
-    // did not reach `apps/web/vite.config.ts`, `packages/db/drizzle.config.ts`,
-    // `packages/afps-runtime/bin/afps.ts` or either `examples/` file. Those
-    // were outside eslint's `files` too, so the two lists were consistently
-    // wrong together — the moment the config was widened to cover them, an
-    // unwidened list here would have handed them one real run and then a cache
-    // hit forever. Two supersets that cannot drift beats two rosters that
-    // agreed by accident.
+    // The two negations are measured, not decoration: turbo hashes gitignored
+    // files too, so without them every `bun install` busts this cache.
     //
-    // The two negations are NOT decoration, and the comment they replace
-    // claimed the opposite ("turbo hashes only non-ignored files, so `**` costs
-    // nothing for `node_modules` / `dist`"). Measured 2026-08-25 on this
-    // machine with a bare `**/*.{ts,tsx}`: creating `node_modules/.zzprobe/a.ts`
-    // moved this task's hash `8be6968e1f982bc5` → `820658372368758f`. A
-    // gitignored file DID enter the hash, so every `bun install` busted the
-    // lint cache. With the negations in place the same probe leaves the hash
-    // unmoved (`bfccf7e59fedff90` both times). Do not restore the claim
-    // without re-running that probe.
+    // The JSON entries are there because the type-aware rules read whole
+    // programs: the tsconfigs that define them, the JSON modules they import
+    // (`resolveJsonModule`: the locales, `packages/*/schema`), and the workspace
+    // manifests whose `exports` decide which types an import resolves to.
     //
-    // No `eslint.config.mjs` entry: `.mjs` is in the glob, so the config file
-    // is already hashed — a rule change invalidates every verdict, derived
-    // rather than restated. `package.json` is not matched by the glob and holds
-    // the `lint` script itself, so it stays listed. `scripts/lint.ts`, which
-    // now defines the scope, is matched by the glob like any other `.ts`.
-    //
-    // The glob restates the extension list that lives in TypeScript as
-    // `SOURCE_GLOBS` in `scripts/lib/tracked-files.ts`. That restatement is the
-    // one unavoidable copy — turbo reads JSON and cannot import it — so when
-    // the extension list changes, change it in both places.
-    //
-    // The tsconfigs are listed because eslint READS them on every run and no
-    // glob above reaches a `.json`: every `parserOptions.projectService` block
-    // in the config resolves the nearest tsconfig for the files it covers, and
-    // those tsconfigs set `target`, `lib`, `jsx`, `paths` and `allowJs`.
-    // Without an entry, a PR editing one left this task's hash unmoved, turbo
-    // replayed the cached logs, and the type-AWARE rules never re-derived a
-    // single verdict — and `.github/workflows/check.yml` keys the restored
-    // `.turbo/cache` on `bun.lock, eslint.config.mjs, .prettierrc, turbo.json,
-    // tsconfig.base.json`, so via `restore-keys` that stale replay survived
-    // across CI runs too. `//#verify:type-coverage` below already lists
-    // `apps/web/tsconfig.json` in its own `inputs` for the same reason.
-    // `apps/*/src/**/*.json` is the other half of the same tsconfig story. The
-    // SPA's tsconfig sets `resolveJsonModule`, and 8 files under `apps/web/src`
-    // import `../../locales/<lng>/<ns>.json`, so those JSON files are MEMBERS
-    // of the type-aware program — while no glob above reaches a `.json`.
-    // Measured 2026-08-25: adding a key to `apps/web/src/locales/fr/agents.json`
-    // left this task's hash at `02fd25ac952d7956`, unmoved, so the one
-    // type-aware rule in the config replayed its cached verdict over a program
-    // whose contents had changed. Scoped to `apps/*/src` rather than
-    // `**/*.json` on purpose: a repo-wide JSON glob would put every
-    // `package.json`, every fixture and every generated artefact in the lint
-    // cache key. 11 files today (1 api, 10 web).
-    //
-    // ─── The backend type-aware block (eslint.config.mjs) ────────────────
-    //
-    // `apps/api/src/**` and `packages/*/src/**` now carry three type-aware
-    // rules (no-floating-promises, no-misused-promises, await-thenable), so
-    // their programs are read on every run too, and the four entries below were
-    // added for that. Each was PROVEN missing first — probe on 2026-09-08, on
-    // the config as it stood, `turbo run '//#lint' --dry=json`, base hash
-    // `ec64d50a6e1e20ab`, editing one file's CONTENT per row:
-    //
-    //   apps/api/tsconfig.json               ec64d50a6e1e20ab  UNMOVED
-    //   packages/core/tsconfig.json          ec64d50a6e1e20ab  UNMOVED
-    //   apps/api/src/data/featured-models.json  ec64d50a6e1e20ab  UNMOVED
-    //   packages/core/schema/agent.schema.json  72a27df96ec0efbb  moved
-    //
-    // The last row is the interesting one, and it is why `packages/*/schema`
-    // is listed anyway. It moved through `hashOfInternalDependencies`, not
-    // through any glob here: the ROOT `package.json` depends on
-    // `@appstrate/core` as `workspace:*`, and turbo hashes an internal
-    // dependency by its publishable file set — core's `"files"` is
-    // `["src", "schema", "LICENSE", "NOTICE"]`. That coverage is a
-    // coincidence of two unrelated fields, it holds for only the five
-    // packages the root happens to depend on, and `packages/core/tsconfig.json`
-    // (same package, not in `files`) sits one row above showing it does NOT
-    // generalise. Stated explicitly here instead of inherited.
-    //
-    // Same probe, same day, with the entries below in place — base hash
-    // `cf20f4ec31c085ad`, and every row moves, including the two that already
-    // worked:
-    //
-    //   apps/api/tsconfig.json                  77234cfc9d60ecfd
-    //   packages/core/tsconfig.json             e21f6d8ca13a85fa
-    //   apps/api/src/data/featured-models.json  369727613c425b9b
-    //   packages/core/schema/agent.schema.json  574544fed5958af4
-    //   apps/web/tsconfig.json                  bfac4ab8c5e96c95
-    //   apps/web/src/locales/fr/agents.json     204f82518306970f
-    //
-    // (restoring every file returned the hash to `cf20f4ec31c085ad`).
-    //
-    // `apps/web/tsconfig.json` widened to `apps/*/tsconfig.json` and
-    // `apps/web/src/**/*.json` to `apps/*/src/**/*.json` for the same reason
-    // the eslint `files` roster was widened to a superset: the next app to get
-    // a type-aware rule would otherwise get one real run and a cache hit
-    // forever. Three app tsconfigs, sixteen package tsconfigs, four schema
-    // JSONs today — all discovered by the glob, none listed.
-    //
-    // `tsconfig.base.json`, which every one of those extends, and `bun.lock`,
-    // which decides which eslint plugin and which `bun-types` run, are both in
-    // `globalDependencies`.
+    // Probe when changing it: `turbo run '//#lint' --dry=json`, EDIT one of
+    // these files (turbo hashes content — `touch` moves nothing), run again —
+    // the hash must move.
     "//#lint": {
       "inputs": [
         "**/*.{ts,tsx,js,jsx,mjs,cjs}",
@@ -319,19 +231,6 @@
         "apps/*/src/**/*.json",
         "packages/*/tsconfig.json",
         "packages/*/schema/**/*.json",
-        // The workspace manifests, for the same reason the tsconfigs above are
-        // here: `exports`, `types` and `typesVersions` decide which `.d.ts` a
-        // cross-workspace import resolves to, so editing one CAN change a
-        // type-aware verdict while moving no `.ts` file. Unlike the four
-        // entries above this was NOT reached through a measured false green —
-        // it is a hole nobody probed, listed because an over-broad input costs
-        // one extra invalidation and an under-broad one is a silent pass. The
-        // same manifests are already inputs to `//#verify:type-coverage` below,
-        // which measures the same programs.
-        //
-        // Probed 2026-09-08 with these two lines in place, appending a newline
-        // to `packages/core/package.json` (content, not `touch`):
-        //   base b5ff99806eeedafa → after c28441226f51236b → restored b5ff99806eeedafa
         "apps/*/package.json",
         "packages/*/package.json"
       ]
@@ -564,14 +463,15 @@
       "inputs": [
         "scripts/**/*.ts",
         "scripts/tsconfig.json",
-        // The two root config files `scripts/tsconfig.json` pulls in. They are
+        // The root config files `scripts/tsconfig.json` pulls in. They are
         // in no other program, which is how `knip.config.ts` came to carry a
         // duplicate object key (TS1117) that nothing reported. Listing them in
         // the tsconfig alone does not close that: turbo hashes THIS list, so
-        // without these two lines an edit to either file is a `cache hit,
+        // without these lines an edit to one of them is a `cache hit,
         // replaying logs` and the gate reports a green it never re-derived.
         "knip.config.ts",
         "commitlint.config.ts",
+        "oxlint.config.ts",
         "apps/*/src/**",
         "apps/*/package.json",
         "apps/*/tsconfig.json",

@@ -78,7 +78,7 @@ function defaultErrorSink(err: unknown): void {
     // is sanctioned precisely because it is the fallback FOR the write the ban
     // points at: `console.error` swallows its own write failures by contract,
     // so it cannot throw a second time out of an error path.
-    // eslint-disable-next-line no-console
+    // oxlint-disable-next-line no-console
     console.error("[sink-heartbeat]", err);
   }
 }

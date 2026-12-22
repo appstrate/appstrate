@@ -1162,7 +1162,7 @@ function decodeBase64Body(
     // (`ErrorOptions`), which is what sets `error.cause` and lets
     // `formatErrorChain` walk it. Passed positionally as `details` it was
     // serialized onto the wire as `details.cause` instead, and `error.cause`
-    // stayed unset while ESLint's `preserve-caught-error` read as satisfied.
+    // stayed unset while lint's `preserve-caught-error` read as satisfied.
     throw new ResolverError("RESOLVER_BODY_INVALID", "Invalid base64 in fromBytes", undefined, {
       cause: err,
     });

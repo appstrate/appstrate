@@ -75,7 +75,7 @@ import {
 } from "./lib/openapi-error-responses.ts";
 import { checkExtensibleCodeLists } from "./lib/openapi-extensible-codes.ts";
 import { collectModuleOpenApi, discoverWorkspaceModuleDirs } from "./lib/module-openapi.ts";
-import { getTypeShape, type TypeShape } from "./lib/ts-interface-required-keys.ts";
+import { openSharedTypes, type TypeShape } from "./lib/ts-interface-required-keys.ts";
 
 // ---------------------------------------------------------------------------
 // Auto-discover built-in modules and collect their OpenAPI contributions
@@ -288,7 +288,7 @@ try {
 console.log(`\n  4. Zod <> OpenAPI Request Body Comparison`);
 console.log(`  -------------------------------------------`);
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
+/* oxlint-disable typescript/no-explicit-any */
 /**
  * Deref (`$ref`) and merge (`allOf`) a spec schema node into a normalized view
  * for the recursive step-7 comparison. `oneOf`/`anyOf` schemas are treated as
@@ -456,7 +456,7 @@ function compareShapeToSchema(
     }
   }
 }
-/* eslint-enable @typescript-eslint/no-explicit-any */
+/* oxlint-enable typescript/no-explicit-any */
 
 /**
  * Extract the request-body JSON Schema from the OpenAPI spec for a given path+method.
@@ -807,7 +807,7 @@ function getOpenApiRequestBodySchema(
   const pathObj = (openApiSpec.paths as Record<string, Record<string, unknown>>)[specPath];
   if (!pathObj) return undefined;
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  // oxlint-disable-next-line typescript/no-explicit-any
   const operation = pathObj[method.toLowerCase()] as any;
   if (!operation?.requestBody) return undefined;
 
@@ -2085,7 +2085,7 @@ for (const [ep, inferred] of codeRouteStatuses) {
   const sepIdx = ep.indexOf(" ");
   const method = ep.slice(0, sepIdx).toLowerCase();
   const specPath = ep.slice(sepIdx + 1);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  // oxlint-disable-next-line typescript/no-explicit-any
   const op = (openApiSpec.paths as Record<string, any>)[specPath]?.[method];
   if (!op?.responses) continue;
   const documented = new Set(Object.keys(op.responses));
@@ -2394,6 +2394,8 @@ const responseDrifts: ResponseDrift[] = [];
 const deadExemptions: string[] = [];
 let responseCompared = 0;
 
+await using sharedTypes = await openSharedTypes();
+
 for (const entry of responseTypeRegistry) {
   // Resolve the spec schema (named component or inline response).
   let specSchema: Record<string, unknown> | undefined;
@@ -2407,7 +2409,7 @@ for (const entry of responseTypeRegistry) {
   } else if (entry.path && entry.method && entry.status) {
     driftKey = entry.path;
     const pathObj = (openApiSpec.paths as Record<string, Record<string, unknown>>)[entry.path];
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    // oxlint-disable-next-line typescript/no-explicit-any
     const op = pathObj?.[entry.method.toLowerCase()] as any;
     let resp = op?.responses?.[entry.status] as Record<string, unknown> | undefined;
     if (resp && typeof resp.$ref === "string") resp = resolveRef(openApiSpec, resp.$ref);
@@ -2437,7 +2439,7 @@ for (const entry of responseTypeRegistry) {
   // Resolve the shared-type's recursive shape (nested objects + array elements).
   let shape: TypeShape;
   try {
-    shape = getTypeShape(entry.sharedTypeName);
+    shape = await sharedTypes.getTypeShape(entry.sharedTypeName);
   } catch (err) {
     responseDrifts.push({
       description: entry.description,

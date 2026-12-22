@@ -48,7 +48,7 @@ function PairingPoll({ pairing }: { pairing: PendingPairing }) {
       toast.error(t("credentials.oauth.pairingFailed"));
     }
     removePendingPairing(pairing.id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // oxlint-disable-next-line react/exhaustive-deps
   }, [state]);
 
   return null;

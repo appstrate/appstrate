@@ -65,7 +65,7 @@ function PairingBody({
   useEffect(() => {
     if (pairing || createPairing.isPending) return;
     void generatePairing();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // oxlint-disable-next-line react/exhaustive-deps
   }, []);
 
   useEffect(() => (pairingId ? markPairingShown(pairingId) : undefined), [pairingId]);
@@ -78,14 +78,16 @@ function PairingBody({
     if (firedRef.current) return;
     firedRef.current = true;
     if (onConnected) queueMicrotask(() => onConnected(credentialId));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // oxlint-disable-next-line react/exhaustive-deps
   }, [state, credentialId]);
 
   // Report "busy" while a token is minted and its outcome awaited — hosts use it
   // to confirm before an accidental dismiss. Ref keeps the latest callback
   // without making it an effect dependency; reset to false on unmount.
   const onBusyChangeRef = useRef(onBusyChange);
-  onBusyChangeRef.current = onBusyChange;
+  useEffect(() => {
+    onBusyChangeRef.current = onBusyChange;
+  });
   const busy = !!pairing && state === "pending";
   useEffect(() => {
     onBusyChangeRef.current?.(busy);

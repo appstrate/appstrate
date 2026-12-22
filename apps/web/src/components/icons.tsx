@@ -157,7 +157,7 @@ function OpenCodeIcon(props: SVGProps<SVGSVGElement>) {
   );
 }
 
-// eslint-disable-next-line react-refresh/only-export-components
+// oxlint-disable-next-line react/only-export-components
 export const PROVIDER_ICONS: Record<string, ComponentType<SVGProps<SVGSVGElement>>> = {
   anthropic: AnthropicIcon,
   openai: OpenAIIcon,
@@ -183,7 +183,7 @@ export const PROVIDER_ICONS: Record<string, ComponentType<SVGProps<SVGSVGElement
  * (codex, claude-code, …) set it to the upstream vendor's key
  * ("openai", "anthropic") so they share the catalog vendor's icon.
  */
-// eslint-disable-next-line react-refresh/only-export-components
+// oxlint-disable-next-line react/only-export-components
 export function getProviderIcon(
   p: { iconUrl: string } | null | undefined,
 ): ComponentType<SVGProps<SVGSVGElement>> | undefined {
@@ -219,7 +219,7 @@ function AliasIcon(props: SVGProps<SVGSVGElement>) {
  *  3. A generic {@link AliasIcon} for aliases that declare no icon, so an
  *     aliased model is never icon-less.
  */
-// eslint-disable-next-line react-refresh/only-export-components
+// oxlint-disable-next-line react/only-export-components
 export function getModelIcon(
   m: {
     iconUrl: string | null;

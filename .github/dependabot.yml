@@ -14,17 +14,6 @@ updates:
       # offers the real 0.x updates.
       - dependency-name: "@afps-spec/*"
         versions: [">=1.0.0"]
-      # typescript-eslint 8.72.1 and later run `bun run lint` out of heap
-      # (8 GB): 8.72.1 builds one TypeScript Program per tsconfig for the
-      # project service in single-run mode (typescript-eslint#12988), and
-      # 8.72.2, 8.73.0 and 8.74.0 still do (measured 2026-11-27, #2419). 8.72.0
-      # lints this tree, and the root package.json pins it exactly so that a
-      # fresh lock cannot resolve a later one. Narrow this range, and loosen the
-      # pin, once a release lints main under the limit.
-      - dependency-name: "typescript-eslint"
-        versions: [">=8.72.1"]
-      - dependency-name: "@typescript-eslint/*"
-        versions: [">=8.72.1"]
     groups:
       # The Pi SDK is a single-maintainer, pinned-exact supply-chain dependency
       # (docs/architecture/SUPPLY_CHAIN.md): every @earendil-works package in one

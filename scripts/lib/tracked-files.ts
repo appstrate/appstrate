@@ -70,10 +70,10 @@ import { join } from "node:path";
 const REPO_ROOT = join(import.meta.dir, "..", "..");
 
 /**
- * Every extension eslint and the casing lint have an opinion about.
+ * Every extension oxlint and the casing lint have an opinion about.
  *
- * `.ts`/`.tsx` come from `eslint.config.mjs`'s `ALL_TS`; `.js`/`.jsx`/`.mjs`/
- * `.cjs` come from the `js.configs.recommended` block beside it. That block is
+ * `.ts`/`.tsx` come from `oxlint.config.ts`'s `ALL_TS`; `.js`/`.jsx`/`.mjs`/
+ * `.cjs` come from the `RECOMMENDED_JS` block beside it. That block is
  * what makes these four more than decoration — see `scripts/lint.ts` for the
  * measurement that put it there.
  *

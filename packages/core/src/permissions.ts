@@ -422,7 +422,7 @@ export const SPACE_LEVEL_PERMISSIONS: ReadonlySet<SpaceLevelPermission> =
  * shape IS the contract. Interfaces (not types) are required because only
  * `interface` supports declaration merging from external modules.
  */
-// eslint-disable-next-line @typescript-eslint/no-empty-object-type
+// oxlint-disable-next-line typescript/no-empty-object-type
 export interface ModuleResources {}
 
 /** Resource names contributed by modules. `never` when no module augments. */

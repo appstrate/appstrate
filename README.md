@@ -361,7 +361,7 @@ Test infrastructure (PostgreSQL, Redis, MinIO, DinD) is started automatically by
 - **Scheduling**: BullMQ (Redis-backed distributed cron) + cron-parser
 - **Validation**: Zod 4 everywhere — every route request body is validated with `.safeParse()`, and `@appstrate/env` validates the environment. AJV is used only for the dynamic JSON Schemas an agent manifest declares (input/output)
 - **Build**: Turborepo + Bun workspaces
-- **Code quality**: ESLint + Prettier + OpenAPI lint (`@redocly/openapi-core`)
+- **Code quality**: oxlint + Prettier + OpenAPI lint (`@redocly/openapi-core`)
 
 ## FAQ
 

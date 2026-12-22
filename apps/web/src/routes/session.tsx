@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-/* eslint-disable react-refresh/only-export-components -- a route table: the few local elements are route-only, never hot-reloaded on their own */
+/* oxlint-disable react/only-export-components -- a route table: the few local elements are route-only, never hot-reloaded on their own */
 
 /**
  * The root table: the app's one route tree. Signed in, the session route draws the signed-in app;

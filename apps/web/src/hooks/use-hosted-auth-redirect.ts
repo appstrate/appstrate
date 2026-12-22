@@ -44,7 +44,7 @@ export function useHostedAuthRedirect(options: HostedAuthRedirectOptions = {}): 
       })
       .catch((err) => onError?.(err));
     // `onError` is excluded: an inline closure would re-fire the redirect on every render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // oxlint-disable-next-line react/exhaustive-deps
   }, [active, starter, redirectTo, loginHint]);
 
   return { redirecting: active };

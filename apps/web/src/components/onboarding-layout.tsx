@@ -60,7 +60,7 @@ function useOnboardingSteps(): readonly OnboardingStepKey[] {
   return useMemo(() => onboardingSteps(!!features.billing), [features.billing]);
 }
 
-// eslint-disable-next-line react-refresh/only-export-components
+// oxlint-disable-next-line react/only-export-components
 export function useOnboardingNav(current: OnboardingStepKey) {
   const steps = useOnboardingSteps();
   const org = useOrgSlug();

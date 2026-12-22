@@ -166,9 +166,9 @@ describe("withSpinner", () => {
       `),
     ]);
     expect(guarded.stdout).toBe("Downloading\nDownloaded\n");
-    // eslint-disable-next-line no-control-regex -- asserting on ANSI CSI bytes
+    // oxlint-disable-next-line no-control-regex -- asserting on ANSI CSI bytes
     expect(guarded.stdout).not.toMatch(/\x1b\[/);
-    // eslint-disable-next-line no-control-regex -- same, for the control
+    // oxlint-disable-next-line no-control-regex -- same, for the control
     expect(control.stdout).toMatch(/\x1b\[/);
   });
 

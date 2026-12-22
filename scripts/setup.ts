@@ -221,7 +221,7 @@ ${GREEN}${BOLD}Setup complete!${RESET} ${envHint}
 
   ${BOLD}Useful commands:${RESET}
     bun run dev              Start API + frontend (hot-reload)
-    bun run check            TypeScript + ESLint + Prettier + OpenAPI
+    bun run check            TypeScript + oxlint + Prettier + OpenAPI
     bun test                 Run all tests
     bun run docker:dev       Start Tier 3 Docker infrastructure
 `);

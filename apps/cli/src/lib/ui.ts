@@ -121,7 +121,7 @@ export function cancel(message: string, io: CommandIO = DEFAULT_IO): void {
  */
 /**
  * The three prompt wrappers below each take a trailing `io`, like every other
- * wrapper in this file. They did not, and the ESLint funnel message named them
+ * wrapper in this file. They did not, and the lint funnel message named them
  * anyway ("Only `ui.ts` hands clack an `output`") — so a command with an
  * injected sink still had its prompt bytes and its "Cancelled." go to the real
  * stdout. `requireTTY` gates on stdin, not stdout, so this was reachable in

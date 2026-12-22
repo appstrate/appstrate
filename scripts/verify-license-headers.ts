@@ -34,7 +34,7 @@ const GENERATED_ALLOWLIST: readonly string[] = [
 
 /**
  * Lines of a generated file's banner this gate reads. Wider than `HEADER_LINES`
- * because a banner leads with `/* eslint-disable *\/` and may carry provenance
+ * because a banner leads with `/* oxlint-disable *\/` and may carry provenance
  * prose above the marker.
  */
 const GENERATED_HEADER_LINES = 6;
@@ -69,7 +69,7 @@ export function checkLicenseHeader(path: string, lines: readonly string[]): stri
 }
 
 /**
- * Everything eslint has an opinion about, plus the two TypeScript module
+ * Everything the linter reads, plus the two TypeScript module
  * extensions its config omits. Not `.sql`/`.json`/`.md`: applied migrations are
  * immutable, and the root LICENSE covers data and prose.
  */

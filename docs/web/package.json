@@ -33,7 +33,7 @@
     "@types/react-dom": "^19.2.3",
     "postcss": "^8.5.10",
     "tailwindcss": "~4.2.2",
-    "typescript": "^5.9.3",
+    "typescript": "7.1.2",
     "wrangler": "^4.42.0"
   }
 }

@@ -63,7 +63,7 @@ export function TranscriptView({
   // The anchor the list was last positioned on: a link names another, or one past the pages read.
   const positionedOn = React.useRef<string | null>(null);
 
-  // eslint-disable-next-line react-hooks/incompatible-library
+  // oxlint-disable-next-line react/incompatible-library
   const virtualizer = useVirtualizer({
     count: blocks.length,
     // A measured height belongs to its block, not its position: folding moves blocks.

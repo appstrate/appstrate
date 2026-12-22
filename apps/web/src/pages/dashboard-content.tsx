@@ -109,6 +109,7 @@ export function DashboardHeader({
     weekday: "long",
     day: "numeric",
     month: "long",
+    // oxlint-disable-next-line react/purity -- a render past midnight must show the new day
   }).format(new Date());
 
   const openChat = () => {

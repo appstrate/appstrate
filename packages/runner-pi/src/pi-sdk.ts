@@ -5,8 +5,8 @@
  * (`@earendil-works/pi-ai`, `@earendil-works/pi-coding-agent`).
  *
  * With `pi-model.ts`, the ONLY files in `@appstrate/runner-pi` allowed to import
- * the Pi SDK directly — enforced by the `no-restricted-imports` ESLint
- * guard (see `eslint.config.mjs`). Every other module imports the symbols
+ * the Pi SDK directly — enforced by the `no-restricted-imports` lint
+ * guard (see `oxlint.config.ts`). Every other module imports the symbols
  * it needs from here, so swapping or forking the single-vendor SDK is a
  * two-file change.
  *

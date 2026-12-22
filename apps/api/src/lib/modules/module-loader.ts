@@ -901,7 +901,7 @@ export async function applyModuleFeatures(base: AppConfig): Promise<AppConfig> {
 // Internal type: hooks/events objects cast to indexable records for dynamic dispatch.
 // The public types (ModuleHooks/ModuleEvents) are strict — this cast is only used
 // inside the loader where dispatch is inherently dynamic (by hook/event name).
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+// oxlint-disable-next-line typescript/no-explicit-any
 type AnyHandler = (...args: any[]) => any;
 
 /** Unwrap the Promise return type of a hook. */

@@ -108,11 +108,15 @@ describe("an OAuth auth's clients in « Tous les espaces »", () => {
       .getQueryCache()
       .getAll()
       .some((query) => {
-        const [, path, init] = query.queryKey as [string, string, { params?: { path?: object } }];
+        const [, path, init] = query.queryKey as [
+          string,
+          string,
+          { params?: { path?: { packageId?: string } } },
+        ];
         // A hook builds its read at both levels, the other one disabled.
         return (
           path === SPACE_CLIENTS &&
-          (init?.params?.path as { packageId?: string } | undefined)?.packageId === PACKAGE_ID &&
+          init?.params?.path?.packageId === PACKAGE_ID &&
           (query.options as { enabled?: unknown }).enabled !== false
         );
       });

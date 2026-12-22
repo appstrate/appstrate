@@ -70,7 +70,7 @@ export const MAX_SCHEMA_SERIALISED_BYTES = 8192;
 // Hidden code points stripped on every text field. Encoded as a
 // per-code-point predicate (not a regex character class) because some
 // adjacent fillers — e.g. Hangul ᅟ + ᅠ — render as a single
-// combined glyph and trip eslint's no-misleading-character-class rule.
+// combined glyph and trip the linter's no-misleading-character-class rule.
 // The DB CHECK `integration_connections_label_normalized` mirrors this set (pinned by
 // `apps/api/test/unit/lib/connection-label-check.test.ts`).
 export function isHiddenCodePoint(cp: number): boolean {
@@ -104,7 +104,7 @@ function stripHiddenCodePoints(value: string): string {
  * C0 control characters (U+0000-U+001F) plus DEL (U+007F), with `\n`
  * and `\t` preserved.
  */
-// eslint-disable-next-line no-control-regex
+// oxlint-disable-next-line no-control-regex
 const CONTROL_CHARS_RE = new RegExp("[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F]", "g");
 
 /**

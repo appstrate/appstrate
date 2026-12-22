@@ -37,7 +37,7 @@ RUN --mount=type=cache,target=/root/.bun/install/cache,sharing=locked \
 # `.bun` store), apps/api, and packages/* — so the runtime install is filtered
 # to that subgraph. This drops apps/web (monaco-editor, react-icons,
 # lucide-react …), apps/cli, e2e (playwright) and the root dev toolchain
-# (turbo, typescript, prettier, eslint, redocly) from the store the final
+# (turbo, typescript, prettier, oxlint, redocly) from the store the final
 # stage copies: measured 1.0 GB → 642 MB.
 #
 # NOT `--production`: several packages value-import at runtime a dependency
