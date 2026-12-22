@@ -47,6 +47,11 @@ describe("replyFilesOf", () => {
     }
   });
 
+  it("finds a file stored with spaces around its name", () => {
+    const file = { id: "file_spaces_01", name: " devis.pdf " };
+    expect(replyFilesOf([file]).named("devis.pdf")).toBe(file);
+  });
+
   it("finds none for a path, a part of a name, another case or nothing", () => {
     for (const text of ["/workspace/report.md", "src/report.md", "report", "Report.md", " "]) {
       expect(files.named(text)).toBeUndefined();
@@ -89,10 +94,12 @@ const html = (text: string, files: readonly ConversationFile[] | null = FILES) =
   renderToStaticMarkup(reply(text, files)).replace(/^<div[^>]*>|<\/div>$/g, "");
 
 describe("a file's name in a reply", () => {
-  it("is a button named after the file, still inline code", () => {
-    expect(html("Voir `report.md`.")).toMatch(
-      /^<p>Voir <button type="button"[^>]*aria-label="file\.previewOf report\.md"[^>]*><code>report\.md<\/code><\/button>\.<\/p>$/,
+  it("is a button said by its own text, still inline code", () => {
+    const out = html("Voir `report.md`.");
+    expect(out).toMatch(
+      /^<p>Voir <button type="button" title="file\.previewOf report\.md"[^>]*><code>report\.md<\/code><\/button>\.<\/p>$/,
     );
+    expect(out).not.toContain("aria-label");
   });
 
   it("reads as the text around it, underlined on every pointer", () => {
@@ -160,8 +167,10 @@ describe("a link to a file's address", () => {
   });
 
   it("without a text, is named after its file, and nothing when the list does not hold it", () => {
-    expect(html(`[](appfile://${NEW.id})`)).toContain(">report.md</button>");
-    expect(html("Voir [](appfile://file_elsewhere).")).toBe("<p>Voir .</p>");
+    for (const blank of ["", " "]) {
+      expect(html(`[${blank}](appfile://${NEW.id})`)).toContain(">report.md</button>");
+      expect(html(`Voir [${blank}](appfile://file_elsewhere).`)).toBe("<p>Voir .</p>");
+    }
     expect(html(`Voir [](appfile://${NEW.id}).`, null)).toBe("<p>Voir .</p>");
   });
 

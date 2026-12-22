@@ -41,13 +41,8 @@ function MarkdownCode({
   if (!file) return code;
   const { onActivate, label } = fileActivation(file, openFile, t);
   return (
-    <button
-      type="button"
-      title={label}
-      aria-label={label}
-      onClick={onActivate}
-      className={FILE_BUTTON_CLASS}
-    >
+    // Named by its own text, which the reader sees; the file it opens is its description.
+    <button type="button" title={label} onClick={onActivate} className={FILE_BUTTON_CLASS}>
       {code}
     </button>
   );
@@ -68,13 +63,13 @@ function FileLink({ id, children }: { id: string; children?: React.ReactNode }) 
   const files = useReplyFiles();
   if (!files) return children;
   const listed = files.byId(id);
-  // A link written without a text (`[](appfile://…)`) shows the file's name.
-  const content = children || listed?.name;
+  // A link written without a text (`[](appfile://…)`, or only spaces) shows the file's name.
+  const text = typeof children === "string" ? children.trim() : children;
+  const content = text || listed?.name;
   if (!content) return null;
-  const file = listed ?? { id, name: typeof children === "string" ? children : "" };
+  const file = listed ?? { id, name: typeof text === "string" ? text : "" };
   const { onActivate, label } = fileActivation(file, openFile, t);
   return (
-    // Named by its own text, which the reader sees; the file it opens is its description.
     <button
       type="button"
       title={label}

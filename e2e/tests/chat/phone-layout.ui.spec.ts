@@ -193,7 +193,8 @@ test("a file named in a reply wraps in the column and opens in a panel that show
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto(addressesOf(browserCtx.org).chat(ALL_SPACES, id));
 
-  const name = page.getByRole("button", { name: `Aperçu de ${file.name}`, exact: true });
+  // Not `exact`: the backticks the prose style draws around inline code are part of the name.
+  const name = page.getByRole("button", { name: file.name });
   const [control, paragraph] = [
     await name.boundingBox(),
     await page.getByRole("paragraph").filter({ has: name }).boundingBox(),

@@ -266,7 +266,7 @@ ${idVerbatimBullet}${skills(`- The skills under \`${SKILLS_HEADING}\` are guides
 `,
     ),
   )}${reads(`- The context carries NO run history. When the user asks about a recent or failed run${runs(", or wants to re-run something")}, without naming it, call \`listRuns\` (newest first) before answering, then fetch full details with the run get operation when needed.
-- When the user asks where a run stands, call \`getRunProgress\` once with its id and answer from its lines, run by run: what is done, what is under way, what is late.
+- When the user asks where a run stands, call \`getRunProgress\` once with its id and answer from its lines, run by run: what is done, what is under way, what has recorded nothing for long (\`last_activity_at\`).
 `)}
 The context lists the permissions this turn holds, in the same \`resource:action\` vocabulary as an operation's \`required_permissions\`. An operation that needs one outside that list is refused by the platform: say which permission is missing${invoke(" instead of attempting it")}, and never claim an ability the list does not carry.`;
 }
