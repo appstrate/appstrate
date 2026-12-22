@@ -798,9 +798,16 @@ surface that picks a model uses this component.
   32 px, on a `bg-card` surface — the same in a detail page's header).
   `CollectionTabs` splits one collection into parts at the head of the bar; it is
   not a detail page's tabs.
-- **Runs** (`components/run-columns.tsx`): identity and timing columns only; the outcome (error,
-  output, files) lives on the run's own page. Déclencheur names who or what launched it, and a
-  dash when nothing is recorded: no column is left blank.
+- **Rows that unfold** (`DataTable`'s `lead`, `rowTone`, `rowBelow`): the rows under a row are plain
+  rows of the same table, on the `muted` tone. The button that unfolds them comes before the row's
+  link, never inside it (`aria-expanded`, named after the row), and the link's label says the level;
+  no `treegrid`. While they load, placeholder rows; a failed read is one row with a retry.
+- **Runs** (`components/run-columns.tsx`): identity, timing and total cost only; the outcome (error,
+  output, files) lives on the run's own page. A list is on one « Niveau »: « Racines » (the runs
+  page's default) unfolds each run's sub-runs in place, « Tous » (an agent's tab's) is flat.
+  `SubRunsPill` says how many runs are below one, how many failed or still go. An inline run has a
+  name and no number. Déclencheur names what launched it, the parent run first (linked), then who,
+  and a dash when nothing is recorded; only a sub-run unfolded under its parent leaves it blank.
 - **Model configurations** (Paramètres › Paramètres de l'organisation › Modèles; Paramètres › Moi ici › Mes clés de modèles; code in
   `components/model-configs/`). The rule that reads the whole page: **a configuration is a service
   the organization set up; its connections serve its models.** A row is a configuration, never a

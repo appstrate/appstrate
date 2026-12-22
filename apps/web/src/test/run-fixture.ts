@@ -23,7 +23,7 @@ export function makeRun(overrides: Partial<EnrichedRun> = {}): EnrichedRun {
     error: null,
     file_counts: { input: 2, output: 1 },
     user_name: "Alice",
-    package_ephemeral: true,
+    package_ephemeral: false,
     token_usage: {
       input_tokens: 1000,
       output_tokens: 200,

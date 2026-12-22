@@ -45,6 +45,7 @@ function failedQuery(data: ListEnvelope<EnrichedRun> | undefined): QueryClient {
     undefined,
     undefined,
     undefined,
+    undefined,
     25,
   );
   queryClient.setDefaultOptions({ queries: { retryOnMount: false } });
@@ -101,6 +102,7 @@ describe("RunList narrowed by the runs page's filters", () => {
       undefined,
       undefined,
       "7d",
+      undefined,
       undefined,
       undefined,
       undefined,

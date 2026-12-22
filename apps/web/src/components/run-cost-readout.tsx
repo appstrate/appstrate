@@ -9,22 +9,24 @@ interface RunCostReadoutProps {
   cost: number | null | undefined;
   /** `runs.cost_pricing_status` — what that aggregate is worth. */
   pricingStatus: RunPricingStatus | null | undefined;
+  /** Runs the amount covers are not over yet: it is a floor. */
+  inFlight?: boolean;
 }
 
 /**
  * The run cost, rendered with whatever caveat its pricing provenance calls for.
- * Every surface that displays a run's cost goes through this — today the Usage
- * card (`run-detail/run-snapshot-inspector.tsx`) — so two of them can never
- * disagree about the same run.
+ * Every surface that displays a run's cost goes through this, the runs table's
+ * total (`run-total-cost.tsx`) included, so two of them can never disagree
+ * about the same run.
  *
  * A `priced` (or status-less) run renders exactly as it always did: bare text,
  * no tooltip, no interactive affordance. The tooltip only appears when there is
  * something to explain — otherwise every run would grow a dotted underline
  * saying "this number is fine".
  */
-export function RunCostReadout({ cost, pricingStatus }: RunCostReadoutProps) {
+export function RunCostReadout({ cost, pricingStatus, inFlight }: RunCostReadoutProps) {
   const { t } = useTranslation("agents");
-  const { text, tooltipKey } = describeRunCost(cost, pricingStatus);
+  const { text, tooltipKey } = describeRunCost(cost, pricingStatus, inFlight);
 
   if (!tooltipKey) return <span>{text}</span>;
 

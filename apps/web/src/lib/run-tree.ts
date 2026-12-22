@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import type { EnrichedRun } from "@appstrate/shared-types";
+
+type RunTreeRow = Pick<EnrichedRun, "id" | "origin_run_id" | "started_at">;
+
+export interface RunTreeNode<T> {
+  run: T;
+  children: RunTreeNode<T>[];
+}
+
+/** Launch order; a run with no start yet comes last. */
+function byLaunch(a: RunTreeRow, b: RunTreeRow): number {
+  if (a.started_at !== b.started_at) {
+    if (a.started_at === null) return 1;
+    if (b.started_at === null) return -1;
+    return a.started_at < b.started_at ? -1 : 1;
+  }
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+/**
+ * What is below the run `topId`, from `rows`: every sub-run of its tree's root (`root_run_id`),
+ * the root itself left out. A row whose parent is not among them hangs from the root: it was
+ * launched by it, or by a run deleted since.
+ */
+export function buildRunTree<T extends RunTreeRow>(
+  rows: readonly T[],
+  topId: string,
+): RunTreeNode<T>[] {
+  const known = new Set(rows.map((row) => row.id));
+  const top = known.has(topId) ? topId : null;
+  const childrenOf = new Map<string | null, T[]>();
+  for (const row of rows) {
+    const parent =
+      row.origin_run_id !== null && known.has(row.origin_run_id) ? row.origin_run_id : null;
+    const siblings = childrenOf.get(parent);
+    if (siblings) siblings.push(row);
+    else childrenOf.set(parent, [row]);
+  }
+  const below = (parent: string | null): RunTreeNode<T>[] =>
+    (childrenOf.get(parent) ?? []).sort(byLaunch).map((run) => ({ run, children: below(run.id) }));
+  return below(top);
+}
+
+/** The rows a list shows of `nodes`: the first level (1), then what hangs from each unfolded run. */
+export function unfoldedRows<T extends { id: string }>(
+  nodes: readonly RunTreeNode<T>[],
+  isUnfolded: (runId: string) => boolean,
+  level = 1,
+): { run: T; level: number }[] {
+  return nodes.flatMap(({ run, children }) => [
+    { run, level },
+    ...(isUnfolded(run.id) ? unfoldedRows(children, isUnfolded, level + 1) : []),
+  ]);
+}

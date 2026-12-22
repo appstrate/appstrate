@@ -12,6 +12,7 @@ import { useListParams } from "../lib/list-params";
 import { RunList } from "../components/run-list";
 import { PageActionsMenu } from "../components/page-actions-menu";
 import { useFirstRunsPage, type RunKindFilter } from "../hooks/use-paginated-runs";
+import { useRunLevelFilter } from "../hooks/use-run-level-filter";
 import { useRunStatusFilter } from "../hooks/use-run-status-filter";
 import { useRunFacets } from "../hooks/use-run-facets";
 import { useAgentFilter } from "../hooks/use-agent-filter";
@@ -26,7 +27,17 @@ import { showsTeamEmpty } from "../lib/space-filter";
 const KINDS = ["package", "inline"] as const;
 
 /** The query parameters this screen filters on, and nothing else. */
-const FILTER_PARAMS = ["user", "agent", "kind", "status", "period", "read", "q", "space"] as const;
+const FILTER_PARAMS = [
+  "level",
+  "user",
+  "agent",
+  "kind",
+  "status",
+  "period",
+  "read",
+  "q",
+  "space",
+] as const;
 
 /** `?status=failed,timeout` — the wire shape the endpoint takes. */
 export function RunsPage() {
@@ -39,18 +50,20 @@ export function RunsPage() {
   const { spaceIds } = spaceFilter;
   const teamPreset = spaceFilter.mode === "team";
   const shownSpaces = spaceIds ? runSpaces.filter((s) => spaceIds.includes(s.id)) : runSpaces;
+  const list = useListParams(FILTER_PARAMS);
+  const { level, showEveryLevel, filter: levelFilter } = useRunLevelFilter(list, "root");
   // Runs of personal spaces, which the team default hides. A disabled query keeps serving its
   // cached `data`: gate the figure on `teamPreset`, not just the fetch.
   const hiddenPage = useFirstRunsPage({
     spanning: true,
     spaces: { spaceKind: "personal" },
+    level: level === "root" ? "root" : undefined,
     limit: 1,
     enabled: teamPreset,
   });
   const hiddenCount = teamPreset ? (hiddenPage.data?.total ?? 0) : 0;
   const unreadCount = useUnreadRunCount({ spanning, spaces: spaceFilter.runs });
   const markAllRead = useMarkAllRunsRead();
-  const list = useListParams(FILTER_PARAMS);
   const searchPlaceholder = useSearchPlaceholder(t("common:nav.runs"));
 
   const kinds = list.values("kind", KINDS);
@@ -73,6 +86,7 @@ export function RunsPage() {
       onChange: list.setValues("kind"),
     },
     statusFilter,
+    levelFilter,
     ...facets.filters,
   ];
 
@@ -115,6 +129,8 @@ export function RunsPage() {
         unread={facets.unread}
         spanning={spanning}
         spaces={spaceFilter.runs}
+        level={level}
+        onShowEveryLevel={showEveryLevel}
         search={search}
         toolbar={({ columns }) => (
           <ListToolbar

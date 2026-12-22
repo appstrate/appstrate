@@ -20,7 +20,7 @@
  * rate, so the amount shown is a floor and says so.
  */
 
-import type { RunWireDto } from "@appstrate/shared-types";
+import { ACTIVE_RUN_STATUSES, type EnrichedRun, type RunWireDto } from "@appstrate/shared-types";
 import i18n from "../i18n";
 
 /**
@@ -32,7 +32,10 @@ export type RunPricingStatus = NonNullable<RunWireDto["cost_pricing_status"]>;
 
 /** i18n key of the caveat a figure needs, or `null` when it stands on its own. */
 type CostTooltipKey =
-  "run.costUnpricedTooltip" | "run.costUnpricedFloorTooltip" | "run.costPartialTooltip";
+  | "run.costUnpricedTooltip"
+  | "run.costUnpricedFloorTooltip"
+  | "run.costPartialTooltip"
+  | "run.costInFlightTooltip";
 
 interface RunCostDisplay {
   /** The value to render — a formatted amount, or the em-dash placeholder. */
@@ -63,6 +66,8 @@ export const COST_UNAVAILABLE = "—";
 export function describeRunCost(
   cost: number | null | undefined,
   pricingStatus: RunPricingStatus | null | undefined,
+  /** Runs the amount covers are not over yet. */
+  inFlight = false,
 ): RunCostDisplay {
   const amount = cost ?? 0;
   // The placeholder is for having NOTHING to say, not for the status alone.
@@ -86,5 +91,32 @@ export function describeRunCost(
   }).format(amount);
   if (pricingStatus === "unpriced") return { text, tooltipKey: "run.costUnpricedFloorTooltip" };
   if (pricingStatus === "partial") return { text, tooltipKey: "run.costPartialTooltip" };
+  if (inFlight) return { text, tooltipKey: "run.costInFlightTooltip" };
   return { text, tooltipKey: null };
+}
+
+export type CostedRun = Pick<EnrichedRun, "status" | "cost" | "cost_pricing_status" | "sub_runs">;
+
+/** Worst first, as the ledger aggregates them. */
+const WORST_PRICING = ["unpriced", "partial", "priced"] as const satisfies RunPricingStatus[];
+
+/**
+ * A run's own cost plus its sub-runs', priced as the worst of the two. `cost` is null when neither
+ * is known. `inFlight`: the run or one below it is not over, so the amount is only a floor.
+ */
+export function totalRunCost(run: CostedRun): {
+  cost: number | null;
+  pricingStatus: RunPricingStatus | null;
+  inFlight: boolean;
+} {
+  const own = run.cost ?? null;
+  const below = run.sub_runs?.cost ?? null;
+  const statuses = [run.cost_pricing_status, run.sub_runs?.cost_pricing_status];
+  return {
+    cost: own === null && below === null ? null : (own ?? 0) + (below ?? 0),
+    pricingStatus: WORST_PRICING.find((status) => statuses.includes(status)) ?? null,
+    inFlight:
+      (ACTIVE_RUN_STATUSES as ReadonlySet<string>).has(run.status) ||
+      (run.sub_runs?.active ?? 0) > 0,
+  };
 }

@@ -368,7 +368,7 @@ function ScheduleHistory({
 
   return (
     <ScopedRunList
-      scope={{ scheduleId: schedule.id, agentName }}
+      scope={{ scheduleId: schedule.id }}
       banner={previewRow}
       emptyState={
         <div className="p-6">

@@ -3,28 +3,39 @@
 /**
  * The runs column set over {@link DataTable}: how it ended first, then which run
  * (its agent, number, start and duration, on two lines — the same block as the
- * dashboard's rows) and who launched it. The status leads, in a column of its
- * own: finding what failed or still runs is reading down the list, and that
- * needs the badges lined up at the edge the eye starts from.
+ * dashboard's rows), what it cost with its sub-runs and what launched it. The
+ * status leads, in a column of its own: finding what failed or still runs is
+ * reading down the list, and that needs the badges lined up at the edge the eye
+ * starts from.
  *
  * The set is ONE array of column literals. Widths, breakpoint behaviour,
  * alignment and content sit together per column, so adding one is one edit
  * rather than the same key typed into five parallel maps.
  *
- * Every track is content-INDEPENDENT (px or fr), and that is a constraint, not
- * a style: each row is its own grid container, so an `auto` track would be
- * measured per row and the columns would stop lining up — the one thing the
- * table exists to do.
+ * « Run » alone is elastic: it names the row and holds the levels, so the room
+ * the others leave is its own.
  */
 
 import { useTranslation } from "react-i18next";
 import type { EnrichedRun } from "@appstrate/shared-types";
+import type { NamedRun } from "../hooks/use-run-agent-name";
 import type { RunAgentIdentity } from "../hooks/use-run-agent-identity";
+import type { TreeRun } from "../hooks/use-run-tree";
+import type { RunUnfolding } from "../hooks/use-unfolded-runs";
+import { runReference } from "../lib/run-title";
 import type { DataColumn } from "./data-table";
+import { RunIdentitySkeleton } from "./loading-skeletons";
 import { RunIdentity } from "./run-identity";
+import { RunTotalCost } from "./run-total-cost";
 import { RunStatusBadge } from "./status-badge";
 import { RunTrigger } from "./run-trigger";
 import { useSpaceColumn } from "./space-column";
+import { UnfoldLead } from "./unfold-lead";
+import { SkeletonLine } from "./skeleton-line";
+
+/** A listed run, or a sub-run unfolded under it (`level` from 1). */
+export type RunTableRow =
+  { sub: false; run: EnrichedRun } | { sub: true; run: TreeRun; level: number };
 
 /**
  * The column set, as a value the caller holds.
@@ -39,22 +50,25 @@ export function useRunColumns({
   agentIdentity,
   oneAgent = false,
   spanning = false,
+  unfolding,
 }: {
   /** What to call the agent a run executed — see `use-run-agent-name.ts`. */
-  agentName: (run: EnrichedRun) => string;
+  agentName: (run: NamedRun) => string;
   /** Its tile, drawn before the name — see `use-run-agent-identity.ts`. */
-  agentIdentity: (run: EnrichedRun) => RunAgentIdentity;
+  agentIdentity: (run: Pick<EnrichedRun, "packageId" | "package_ephemeral">) => RunAgentIdentity;
   /**
-   * Every run is one agent's (its tab, a schedule's history): the agent would
-   * repeat the page title on every row, so the « Run » column leads with the
-   * number instead.
+   * Every listed run is one agent's (its tab, a schedule's history): the agent
+   * would repeat the page title on every row, so the « Run » column leads with
+   * the number instead. A sub-run is another agent's and names it.
    */
   oneAgent?: boolean;
   /** The list spans several spaces: each row names its own. */
   spanning?: boolean;
-}): DataColumn<EnrichedRun>[] {
+  /** The listed runs unfold — see `use-unfolded-runs.ts`. */
+  unfolding?: RunUnfolding;
+}): DataColumn<RunTableRow>[] {
   const { t } = useTranslation(["agents"]);
-  const spaceColumn = useSpaceColumn<EnrichedRun>(spanning);
+  const spaceColumn = useSpaceColumn<RunTableRow["run"]>(spanning);
 
   return [
     {
@@ -68,7 +82,7 @@ export function useRunColumns({
       width: 124,
       // In a table under 32rem the compact badge is its icon alone: the column follows.
       narrowWidth: 40,
-      cell: (run) => <RunStatusBadge status={run.status} compact unread={run.unread} />,
+      cell: ({ run }) => <RunStatusBadge status={run.status} compact unread={run.unread} />,
     },
     {
       id: "run",
@@ -76,22 +90,59 @@ export function useRunColumns({
       // The row's name, though the status comes first: it carries the row's
       // link, stays in place when the table scrolls, and cannot be hidden.
       identity: true,
-      width: 180,
+      width: 240,
       elastic: true,
-      cell: (run) => (
+      lead: unfolding?.gutter
+        ? ({ run, ...row }) => (
+            <UnfoldLead
+              level={row.sub ? row.level : 0}
+              unfold={
+                run.sub_runs == null
+                  ? undefined
+                  : {
+                      label: t("runs.subRunsOf", { run: runReference(agentName(run), run) }),
+                      open: unfolding.isUnfolded(run.id),
+                      onToggle: () => unfolding.toggle(run.id),
+                    }
+              }
+            />
+          )
+        : undefined,
+      cell: ({ sub, run }) => (
         <RunIdentity
           run={run}
-          agent={oneAgent ? undefined : { name: agentName(run), identity: agentIdentity(run) }}
+          agent={
+            oneAgent && !sub ? undefined : { name: agentName(run), identity: agentIdentity(run) }
+          }
         />
       ),
+      placeholder: <RunIdentitySkeleton tile={!oneAgent} />,
     },
-    ...spaceColumn,
+    ...spaceColumn.map(({ id, header, cell }) => ({
+      id,
+      header,
+      width: 160,
+      cell: ({ run }: RunTableRow) => cell(run),
+    })),
+    {
+      id: "cost",
+      header: t("runs.column.cost"),
+      width: 116,
+      align: "end",
+      // Raised over the row's link, for the tooltip of a figure that needs one.
+      cell: ({ run }) => (
+        <span className="relative z-10 text-xs tabular-nums">
+          <RunTotalCost run={run} />
+        </span>
+      ),
+      placeholder: <SkeletonLine className="w-14 text-xs" />,
+    },
     {
       id: "trigger",
       header: t("runs.column.trigger"),
-      width: 80,
-      elastic: true,
-      cell: (run) => <RunTrigger run={run} />,
+      width: 200,
+      // The rows above a sub-run already say what launched it.
+      cell: (row) => (row.sub ? null : <RunTrigger run={row.run} agentName={agentName} />),
     },
   ];
 }

@@ -190,7 +190,8 @@ function FacetedFilter({ filter }: { filter: FilterSpec }) {
                 );
               })}
             </CommandGroup>
-            {selected.length > 0 && (
+            {/* A single choice sitting on its default has nothing to clear. */}
+            {selected.length > 0 && (!filter.single || readerFiltered([filter])) && (
               <>
                 <CommandSeparator />
                 <CommandGroup>

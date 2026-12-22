@@ -110,6 +110,24 @@ describe("the dashboard", () => {
     expect(html).not.toContain("Planifications à venir");
   });
 
+  it("says on a recent run how many runs are below it", () => {
+    const root = {
+      ...run,
+      sub_runs: {
+        total: 3,
+        active: 2,
+        failed: 0,
+        cost: null,
+        cost_pricing_status: null,
+        tool_call_count: null,
+      },
+    };
+    const data = content({ runs: [root], runTotal: 1 });
+    expect(asOrgMember(READER, <DashboardContent {...data} />)).toContain(
+      "3 sous-runs, 2 en cours",
+    );
+  });
+
   it("draws the sections that hold something, and only those", () => {
     const html = asOrgMember(
       READER,

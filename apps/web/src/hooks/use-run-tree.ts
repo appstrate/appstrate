@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import { queryOptions, useQueries, useQuery } from "@tanstack/react-query";
+import type { EnrichedRun } from "@appstrate/shared-types";
+import { client } from "../api/client";
+import { runTreeKey } from "../lib/query-keys";
+import { useCurrentOrgId } from "./use-scope";
+
+/** The route's largest page. */
+const PAGE_SIZE = 100;
+
+/** What the screens draw of a sub-run; the rest (its input, its result) stays off the wire. */
+const RUN_TREE_FIELDS = [
+  "id",
+  "origin_run_id",
+  "root_run_id",
+  "packageId",
+  "spaceId",
+  "agent_name",
+  "package_ephemeral",
+  "runNumber",
+  "runOrigin",
+  "status",
+  "unread",
+  "metadata",
+  "started_at",
+  "completed_at",
+  "duration",
+  "cost",
+  "cost_pricing_status",
+  "tool_call_count",
+  "sub_runs",
+] as const satisfies readonly (keyof EnrichedRun)[];
+
+export type TreeRun = Pick<EnrichedRun, (typeof RUN_TREE_FIELDS)[number]>;
+
+/** Exported for its test. */
+export function runTreeQuery(orgId: string | null, rootId: string) {
+  const path = { orgId: orgId ?? "" };
+  const query = { root_run_id: rootId, limit: PAGE_SIZE, fields: RUN_TREE_FIELDS.join(",") };
+  return queryOptions({
+    queryKey: runTreeKey({ params: { path, query } }),
+    queryFn: async ({ signal }) => {
+      const rows: TreeRun[] = [];
+      for (;;) {
+        const { data } = await client.GET("/api/orgs/{orgId}/runs", {
+          params: { path, query: { ...query, startingAfter: rows[rows.length - 1]?.id } },
+          signal,
+        });
+        // The list schema types a row as optional-keyed; every field `TreeRun` holds is asked for.
+        rows.push(...(data!.data as TreeRun[]));
+        if (!data!.hasMore || data!.data.length === 0) return rows;
+      }
+    },
+  });
+}
+
+/**
+ * Every sub-run of the root `rootId`, at every depth, in one cache entry whatever screen asks. The
+ * rows are flat: `buildRunTree` (`lib/run-tree.ts`) nests them under the root or a run inside.
+ */
+export function useRunTree(rootId: string, { enabled = true }: { enabled?: boolean } = {}) {
+  const orgId = useCurrentOrgId();
+  return useQuery({ ...runTreeQuery(orgId, rootId), enabled: enabled && !!orgId });
+}
+
+/** {@link useRunTree} for several roots, in their order. */
+export function useRunTrees(rootIds: readonly string[]) {
+  const orgId = useCurrentOrgId();
+  return useQueries({
+    queries: rootIds.map((rootId) => ({ ...runTreeQuery(orgId, rootId), enabled: !!orgId })),
+  });
+}

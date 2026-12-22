@@ -527,6 +527,7 @@ describe("the dashboard across spaces", () => {
         undefined,
         undefined,
         undefined,
+        "root",
         undefined,
         15,
       ),
@@ -557,13 +558,13 @@ describe("the dashboard across spaces", () => {
         "paginated-runs",
         "org_1",
         "across-spaces",
-        { endpoint: "/runs", status: undefined, limit: 15 },
+        { endpoint: "/runs", level: "root", status: undefined, limit: 15 },
       ],
       [
         "paginated-runs",
         "org_1",
         "across-spaces",
-        { endpoint: "/runs", status: "running", limit: 1 },
+        { endpoint: "/runs", level: "root", status: "running", limit: 1 },
       ],
     ]);
   });
@@ -614,6 +615,7 @@ describe("the dashboard across spaces", () => {
             undefined,
             undefined,
             undefined,
+            "root",
             undefined,
             15,
           ),

@@ -82,7 +82,9 @@ describe("RunSnapshotInspector — the run's facts", () => {
   });
 
   it("says an inline run's details expired once compaction cleared them", () => {
-    const html = overview(makeRun({ inline_prompt: null, inline_manifest: null }));
+    const html = overview(
+      makeRun({ package_ephemeral: true, inline_prompt: null, inline_manifest: null }),
+    );
     expect(html).toContain(agentsFr["runs.detailsExpired"]);
   });
 

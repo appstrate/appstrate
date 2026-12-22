@@ -440,6 +440,7 @@ describe("the sheet's actions", () => {
           undefined,
           undefined,
           undefined,
+          undefined,
           25,
         ),
         {

@@ -87,6 +87,7 @@ export const paginatedRunsKeys = {
     period: RunPeriod | undefined,
     spaceKind: SpaceKind | undefined,
     spaceIds: string | undefined,
+    level: "root" | "sub" | undefined,
     search: string | null | undefined,
     limit: number,
   ) =>
@@ -94,9 +95,16 @@ export const paginatedRunsKeys = {
       "paginated-runs",
       orgId,
       spaceId,
-      { endpoint, user, kind, status, unread, period, spaceKind, spaceIds, search, limit },
+      { endpoint, user, kind, status, unread, period, spaceKind, spaceIds, level, search, limit },
     ] as const,
 };
+
+/**
+ * A run tree's rows, every page in one entry: a run event reaches it by the route's
+ * `[method, path]` prefix, the marker keeps it apart from a single page of the same route.
+ */
+export const runTreeKey = <const I>(init: I) =>
+  ["get", "/api/orgs/{orgId}/runs", "tree", init] as const;
 
 /** Package caches; `path` is the plural route segment (`"agents"`, `"skills"`, …), NOT the singular type. */
 export const packageKeys = {

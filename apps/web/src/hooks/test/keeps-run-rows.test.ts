@@ -15,6 +15,7 @@ const key = (
     spaceKind?: "team" | "personal";
     spaceIds?: string;
     period?: RunPeriod;
+    level?: "root" | "sub";
   } = {},
 ) =>
   paginatedRunsKeys.list(
@@ -28,6 +29,7 @@ const key = (
     overrides.period,
     overrides.spaceKind,
     overrides.spaceIds,
+    overrides.level,
     overrides.search ?? "",
     overrides.limit ?? 25,
   );
@@ -61,6 +63,7 @@ describe("keepsRunRows", () => {
     expect(keepsRunRows(key(), key({ period: "7d" }))).toBe(false);
     expect(keepsRunRows(key({ period: "7d" }), key({ period: "24h" }))).toBe(false);
     expect(keepsRunRows(key({ period: "7d" }), key())).toBe(false);
+    expect(keepsRunRows(key({ level: "root" }), key())).toBe(false);
   });
 
   it("treats a list across spaces like any list: searching keeps, entering or leaving it drops", () => {
@@ -69,6 +72,7 @@ describe("keepsRunRows", () => {
         "org_1",
         ACROSS_SPACES,
         "/runs",
+        undefined,
         undefined,
         undefined,
         undefined,

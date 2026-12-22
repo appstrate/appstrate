@@ -29,7 +29,7 @@ export function RunRow({
   spanning?: boolean;
 }) {
   const href = useRunPageHref(run);
-  const className = "flex min-h-16 items-center gap-3 px-4 py-3";
+  const className = "@container flex min-h-16 items-center gap-3 px-4 py-3";
   const content = (
     <>
       <RunIdentity run={run} agent={{ name: agentName, identity: agent }} />

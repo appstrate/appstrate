@@ -22,7 +22,7 @@
  *   (`sticky`), so a row is always named and its actions in reach.
  */
 
-import { useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
 import { cn } from "@appstrate/ui/cn";
@@ -67,6 +67,11 @@ export interface DataColumn<T> {
   align?: "end";
   cell: (row: T) => ReactNode;
   /**
+   * Drawn before the cell's content, outside the row's link and above its cover: a control of the
+   * row itself (the button that unfolds it) and its indentation. Null draws the plain cell.
+   */
+  lead?: (row: T) => ReactNode;
+  /**
    * Holds something to act on (a select, a switch, a tick, a button), as opposed
    * to a READ column (text, a badge, a date). Never carries the row's link; the
    * first read column names the row, unless another is marked `identity`.
@@ -80,6 +85,19 @@ export interface DataColumn<T> {
    */
   placeholder?: ReactNode;
 }
+
+/** `muted`: a row that belongs to the one above it, on a ground of its own. */
+export type RowTone = "muted";
+
+/** Placeholder rows; `cells` replaces a column's own placeholder, by id, where these rows differ. */
+interface PlaceholderRows {
+  placeholders: number;
+  lead?: ReactNode;
+  cells?: Record<string, ReactNode>;
+}
+
+/** Rows standing for the ones a row is still to show under it: placeholders, or one message. */
+export type RowBelow = { tone?: RowTone } & (PlaceholderRows | { message: ReactNode });
 
 interface DataTableProps<T> extends CollectionState {
   /** Stable preference key, independent of the translated accessible label. */
@@ -97,6 +115,8 @@ interface DataTableProps<T> extends CollectionState {
   rowLabel?: (row: T) => string;
   /** Router state to carry, e.g. a run number the destination can show before it loads. */
   rowState?: (row: T) => unknown;
+  rowTone?: (row: T) => RowTone | undefined;
+  rowBelow?: (row: T) => RowBelow | undefined;
   /** Pinned above the first row, inside the frame (e.g. a scheduled next run). */
   banner?: ReactNode;
   /** Names the table for screen readers (never drawn). */
@@ -180,6 +200,23 @@ function widthClass<T>(column: DataColumn<T>): string | undefined {
 const HELD = "sticky z-20 bg-(--dt-surface)";
 const HELD_HOVER = "transition-colors group-hover/row:bg-(--dt-surface-hover)";
 
+/** The row's own ground: what its held cells and its tiles' rings are painted in follows it. */
+const TONE: Record<RowTone, string> = {
+  muted:
+    "bg-(--dt-surface) [--dt-surface-hover:color-mix(in_oklab,var(--color-muted)_85%,var(--color-card))] [--dt-surface:color-mix(in_oklab,var(--color-muted)_40%,var(--color-card))]",
+};
+
+/** `content` after its column's `lead`; alone, as it was, when there is none. */
+function WithLead({ lead, children }: { lead: ReactNode; children: ReactNode }) {
+  if (lead == null) return children;
+  return (
+    <div className="flex min-w-0 items-center gap-1.5">
+      <div className="relative z-10 flex shrink-0 items-center">{lead}</div>
+      <div className="min-w-0 flex-1">{children}</div>
+    </div>
+  );
+}
+
 const MAX_COLUMN_WIDTH = 720;
 
 /** What a reader can drag: a column with a head, bar the fixed-size ticks and buttons. */
@@ -247,6 +284,8 @@ export function DataTable<T>({
   rowActionable,
   rowLabel,
   rowState,
+  rowTone,
+  rowBelow,
   banner,
   label,
   ...state
@@ -319,6 +358,53 @@ export function DataTable<T>({
   const heldClass = (hold: Hold | undefined, hover = false) =>
     hold && cn(HELD, holdClass(hold), hover && HELD_HOVER);
 
+  /* The data row's own cell box (`py-2`, the content wrapper), so a placeholder taller than the
+     row grows it exactly as its cell would. */
+  const placeholderRow = (
+    key: number,
+    { tone, lead, cells = {} }: { tone?: RowTone } & Omit<PlaceholderRows, "placeholders"> = {},
+  ) => (
+    <TableRow
+      key={key}
+      aria-hidden
+      className={cn(
+        "border-border/60 h-12",
+        tone ? cn(TONE[tone], "hover:bg-(--dt-surface)") : "hover:bg-transparent",
+      )}
+    >
+      {columns.map((column, i) => (
+        <TableCell key={column.id} className={cn(cellClass(column), "py-2")}>
+          <WithLead lead={i === linkColumn ? lead : undefined}>
+            <div
+              className={cn(
+                "flex min-w-0 items-center gap-1.5",
+                column.align === "end" && "justify-end",
+              )}
+            >
+              {column.id in cells ? cells[column.id] : (column.placeholder ?? <CellPlaceholder />)}
+            </div>
+          </WithLead>
+        </TableCell>
+      ))}
+    </TableRow>
+  );
+  const rowsBelow = (below: RowBelow) =>
+    "message" in below ? (
+      <TableRow
+        className={cn(
+          "border-border/60 h-12",
+          below.tone ? cn(TONE[below.tone], "hover:bg-(--dt-surface)") : "hover:bg-transparent",
+        )}
+      >
+        <TableCell colSpan={columns.length} className="px-3 py-2">
+          {/* In reach when the table scrolls sideways. */}
+          <div className="sticky left-3 w-fit max-w-[calc(100cqw-1.5rem)]">{below.message}</div>
+        </TableCell>
+      </TableRow>
+    ) : (
+      Array.from({ length: below.placeholders }, (_, i) => placeholderRow(i, below))
+    );
+
   return (
     <div className={frameClass}>
       <Table
@@ -374,97 +460,85 @@ export function DataTable<T>({
             </TableRow>
           )}
           {verdict === "loading"
-            ? Array.from({ length: SKELETON_ROWS }, (_, i) => (
-                <TableRow
-                  key={i}
-                  aria-hidden
-                  className="border-border/60 h-12 hover:bg-transparent"
-                >
-                  {/* The data row's own cell box (`py-2`, the content wrapper), so a
-                      placeholder taller than the row grows it exactly as its cell would. */}
-                  {columns.map((column) => (
-                    <TableCell key={column.id} className={cn(cellClass(column), "py-2")}>
-                      <div
-                        className={cn(
-                          "flex min-w-0 items-center gap-1.5",
-                          column.align === "end" && "justify-end",
-                        )}
-                      >
-                        {column.placeholder ?? <CellPlaceholder />}
-                      </div>
-                    </TableCell>
-                  ))}
-                </TableRow>
-              ))
+            ? Array.from({ length: SKELETON_ROWS }, (_, i) => placeholderRow(i))
             : rows.map((row) => {
                 const href = rowHref?.(row);
                 const action = rowAction && (rowActionable?.(row) ?? true) ? rowAction : undefined;
                 const interactive = Boolean(href || action);
+                const tone = rowTone?.(row);
+                const below = rowBelow?.(row);
                 return (
-                  <TableRow
-                    key={rowKey(row)}
-                    className={cn(
-                      // `--tile-ring`: the row's ground, which stacked tiles in its cells ring
-                      // themselves in.
-                      "group/row border-border/60 relative h-12 [--tile-ring:var(--dt-surface)]",
-                      interactive
-                        ? "cursor-pointer hover:bg-(--dt-surface-hover) hover:[--tile-ring:var(--dt-surface-hover)]"
-                        : "hover:bg-transparent",
-                    )}
-                    onClick={interactive ? (e) => handOver(e, () => open(row, href)) : undefined}
-                  >
-                    {columns.map((column, i) => {
-                      const hold = held.get(column.id);
-                      const content = (
-                        <div
-                          className={cn(
-                            "flex min-w-0 items-center gap-1.5",
-                            column.align === "end" && "justify-end",
-                          )}
-                        >
-                          {column.cell(row)}
-                        </div>
-                      );
-                      return (
-                        <TableCell
-                          key={column.id}
-                          data-column={column.id}
-                          style={hold && holdStyle(hold)}
-                          className={cn(cellClass(column), "py-2", heldClass(hold, interactive))}
-                        >
-                          {i === coverColumn && href && (
-                            <Link
-                              to={href}
-                              state={rowState?.(row)}
-                              tabIndex={-1}
-                              aria-hidden
-                              className="absolute inset-0"
-                            />
-                          )}
-                          {i === coverColumn && !href && action && (
-                            <button
-                              type="button"
-                              aria-label={rowLabel?.(row) ?? rowKey(row)}
-                              onClick={() => action(row)}
-                              className="focus-visible:outline-ring absolute inset-0 cursor-pointer rounded-none bg-transparent p-0 hover:bg-transparent focus-visible:outline-2 focus-visible:-outline-offset-2"
-                            />
-                          )}
-                          {i === linkColumn && href ? (
-                            <Link
-                              to={href}
-                              state={rowState?.(row)}
-                              aria-label={rowLabel?.(row)}
-                              className="relative block min-w-0"
-                            >
-                              {content}
-                            </Link>
-                          ) : (
-                            content
-                          )}
-                        </TableCell>
-                      );
-                    })}
-                  </TableRow>
+                  <Fragment key={rowKey(row)}>
+                    <TableRow
+                      className={cn(
+                        // `--tile-ring`: the row's ground, which stacked tiles in its cells ring
+                        // themselves in.
+                        "group/row border-border/60 relative h-12 [--tile-ring:var(--dt-surface)]",
+                        tone && TONE[tone],
+                        interactive
+                          ? "cursor-pointer hover:bg-(--dt-surface-hover) hover:[--tile-ring:var(--dt-surface-hover)]"
+                          : tone
+                            ? "hover:bg-(--dt-surface)"
+                            : "hover:bg-transparent",
+                      )}
+                      onClick={interactive ? (e) => handOver(e, () => open(row, href)) : undefined}
+                    >
+                      {columns.map((column, i) => {
+                        const hold = held.get(column.id);
+                        const content = (
+                          <div
+                            className={cn(
+                              "flex min-w-0 items-center gap-1.5",
+                              column.align === "end" && "justify-end",
+                            )}
+                          >
+                            {column.cell(row)}
+                          </div>
+                        );
+                        return (
+                          <TableCell
+                            key={column.id}
+                            data-column={column.id}
+                            style={hold && holdStyle(hold)}
+                            className={cn(cellClass(column), "py-2", heldClass(hold, interactive))}
+                          >
+                            {i === coverColumn && href && (
+                              <Link
+                                to={href}
+                                state={rowState?.(row)}
+                                tabIndex={-1}
+                                aria-hidden
+                                className="absolute inset-0"
+                              />
+                            )}
+                            {i === coverColumn && !href && action && (
+                              <button
+                                type="button"
+                                aria-label={rowLabel?.(row) ?? rowKey(row)}
+                                onClick={() => action(row)}
+                                className="focus-visible:outline-ring absolute inset-0 cursor-pointer rounded-none bg-transparent p-0 hover:bg-transparent focus-visible:outline-2 focus-visible:-outline-offset-2"
+                              />
+                            )}
+                            <WithLead lead={column.lead?.(row)}>
+                              {i === linkColumn && href ? (
+                                <Link
+                                  to={href}
+                                  state={rowState?.(row)}
+                                  aria-label={rowLabel?.(row)}
+                                  className="relative block min-w-0"
+                                >
+                                  {content}
+                                </Link>
+                              ) : (
+                                content
+                              )}
+                            </WithLead>
+                          </TableCell>
+                        );
+                      })}
+                    </TableRow>
+                    {below && rowsBelow(below)}
+                  </Fragment>
                 );
               })}
         </TableBody>
