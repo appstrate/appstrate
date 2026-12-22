@@ -36,6 +36,17 @@ describe("replyFilesOf", () => {
     expect(files.byId(OLD.id)).toBe(OLD);
   });
 
+  it("finds a name written in the other Unicode form, both ways", () => {
+    const [nfc, nfd] = ["r\u00e9sum\u00e9.md", "re\u0301sume\u0301.md"];
+    for (const [stored, written] of [
+      [nfd, nfc],
+      [nfc, nfd],
+    ] as const) {
+      const file = { id: "file_accents1", name: stored };
+      expect(replyFilesOf([file]).named(written)).toBe(file);
+    }
+  });
+
   it("finds none for a path, a part of a name, another case or nothing", () => {
     for (const text of ["/workspace/report.md", "src/report.md", "report", "Report.md", " "]) {
       expect(files.named(text)).toBeUndefined();
@@ -84,6 +95,24 @@ describe("a file's name in a reply", () => {
     );
   });
 
+  it("reads as the text around it, underlined on every pointer", () => {
+    for (const text of ["Voir `report.md`.", `Voir [le rapport](appfile://${NEW.id}).`]) {
+      const classes = html(text)
+        .match(/<button[^>]* class="([^"]*)"/)![1]!
+        .split(" ");
+      expect(classes).toEqual(
+        expect.arrayContaining([
+          "inline-block",
+          "max-w-full",
+          "text-[length:inherit]",
+          "leading-[inherit]",
+          "underline",
+        ]),
+      );
+      expect(classes.filter((name) => name.startsWith("desktop-pointer:"))).toEqual([]);
+    }
+  });
+
   it("stays code when it is a path, a command or an unknown name", () => {
     for (const text of ["/workspace/audit/report.md", "cat report.md", "other.md"]) {
       expect(html(`Voir \`${text}\`.`)).toBe(`<p>Voir <code>${text}</code>.</p>`);
@@ -128,6 +157,12 @@ describe("a link to a file's address", () => {
     );
     expect(out.match(/<button/g)).toHaveLength(1);
     expect(out.match(/<a /g)).toHaveLength(1);
+  });
+
+  it("without a text, is named after its file, and nothing when the list does not hold it", () => {
+    expect(html(`[](appfile://${NEW.id})`)).toContain(">report.md</button>");
+    expect(html("Voir [](appfile://file_elsewhere).")).toBe("<p>Voir .</p>");
+    expect(html(`Voir [](appfile://${NEW.id}).`, null)).toBe("<p>Voir .</p>");
   });
 
   it("is its text for a reader of no file", () => {

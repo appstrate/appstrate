@@ -17,9 +17,9 @@ import { useChatHost } from "./runtime-context.ts";
 const urlTransform: UrlTransform = (url, key) =>
   key === "href" && parseFileUri(url) ? url : defaultUrlTransform(url);
 
-/** A file opened from the text. With a mouse, its underline waits for the hover. */
+/** A file opened from the text: the text it stands in, underlined, without the base `button` look. */
 const FILE_BUTTON_CLASS =
-  "focus-visible:ring-ring cursor-pointer rounded-sm text-left underline underline-offset-2 outline-none focus-visible:ring-2";
+  "focus-visible:ring-ring inline-block max-w-full cursor-pointer rounded-sm text-left text-[length:inherit] leading-[inherit] text-inherit underline underline-offset-2 outline-none focus-visible:ring-2";
 
 /**
  * Inline code that is a file's name opens it. Markdown makes a code element only once its closing
@@ -46,10 +46,7 @@ function MarkdownCode({
       title={label}
       aria-label={label}
       onClick={onActivate}
-      className={cn(
-        FILE_BUTTON_CLASS,
-        "desktop-pointer:no-underline desktop-pointer:hover:underline",
-      )}
+      className={FILE_BUTTON_CLASS}
     >
       {code}
     </button>
@@ -70,7 +67,11 @@ function FileLink({ id, children }: { id: string; children?: React.ReactNode }) 
   const { openFile, t } = useChatHost();
   const files = useReplyFiles();
   if (!files) return children;
-  const file = files.byId(id) ?? { id, name: typeof children === "string" ? children : "" };
+  const listed = files.byId(id);
+  // A link written without a text (`[](appfile://…)`) shows the file's name.
+  const content = children || listed?.name;
+  if (!content) return null;
+  const file = listed ?? { id, name: typeof children === "string" ? children : "" };
   const { onActivate, label } = fileActivation(file, openFile, t);
   return (
     // Named by its own text, which the reader sees; the file it opens is its description.
@@ -80,7 +81,7 @@ function FileLink({ id, children }: { id: string; children?: React.ReactNode }) 
       onClick={onActivate}
       className={cn(FILE_BUTTON_CLASS, "text-primary font-medium")}
     >
-      <LinkText>{children}</LinkText>
+      <LinkText>{content}</LinkText>
     </button>
   );
 }

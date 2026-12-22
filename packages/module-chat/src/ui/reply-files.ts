@@ -12,15 +12,16 @@ export interface ReplyFiles {
   byId: (id: string) => ConversationFile | undefined;
 }
 
-/** `files` newest first. */
+/** `files` newest first. Names compare in NFC: a file named on macOS may be stored in NFD. */
 export function replyFilesOf(files: readonly ConversationFile[]): ReplyFiles {
   const byName = new Map<string, ConversationFile>();
   const byId = new Map<string, ConversationFile>();
   for (const file of files) {
-    if (file.name && !byName.has(file.name)) byName.set(file.name, file);
+    const name = file.name.normalize("NFC");
+    if (name && !byName.has(name)) byName.set(name, file);
     byId.set(file.id, file);
   }
-  return { named: (text) => byName.get(text.trim()), byId: (id) => byId.get(id) };
+  return { named: (text) => byName.get(text.trim().normalize("NFC")), byId: (id) => byId.get(id) };
 }
 
 /** `null` where a reply opens no file: its reader reads none, or the text already is a link's. */
