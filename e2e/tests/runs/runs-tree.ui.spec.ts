@@ -11,19 +11,24 @@ import { addressesOf, runRest } from "../../helpers/addresses.ts";
 import { mockRunTranscript, type TranscriptEntry } from "../../helpers/chat-transcript.ts";
 import { stubRunTree } from "../../helpers/run-tree.ts";
 
-/** Nothing of a text is cut by the box holding it, `within` included. */
+/**
+ * Nothing of a text is cut by the box holding it, `within` included. Tried again while the page
+ * settles: two boxes are read one after the other.
+ */
 async function expectWhole(text: Locator, within: Locator) {
   await expect(text).toBeVisible();
-  const outer = (await within.boundingBox())!;
-  const inner = (await text.boundingBox())!;
-  expect(inner.x).toBeGreaterThanOrEqual(outer.x);
-  expect(inner.x + inner.width).toBeLessThanOrEqual(outer.x + outer.width);
-  // An inline text has no box to be cut by: it reads 0 for both.
-  const hidden = await text.evaluate((el) => [
-    el.clientWidth && el.scrollWidth - el.clientWidth,
-    el.clientHeight && el.scrollHeight - el.clientHeight,
-  ]);
-  expect(Math.max(...hidden)).toBeLessThanOrEqual(0);
+  await expect(async () => {
+    const outer = (await within.boundingBox())!;
+    const inner = (await text.boundingBox())!;
+    expect(inner.x).toBeGreaterThanOrEqual(outer.x);
+    expect(inner.x + inner.width).toBeLessThanOrEqual(outer.x + outer.width);
+    // An inline text has no box to be cut by: it reads 0 for both.
+    const hidden = await text.evaluate((el) => [
+      el.clientWidth && el.scrollWidth - el.clientWidth,
+      el.clientHeight && el.scrollHeight - el.clientHeight,
+    ]);
+    expect(Math.max(...hidden)).toBeLessThanOrEqual(0);
+  }).toPass({ timeout: 5_000 });
 }
 
 test("roots unfold with the keyboard, and a filter leads to the sub-runs it matches", async ({
@@ -134,6 +139,11 @@ test("the runs list keeps its names whole down to level 3, and every row inside 
     );
     expect(spilling).toEqual([]);
   }
+
+  // A phone's column is narrower than a run's date and duration: they take two lines.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const facts = page.locator("p").filter({ hasText: /^#42 · / });
+  await expectWhole(table.locator(facts), table.getByRole("cell").filter({ has: facts }));
 });
 
 test("the execution tree tells apart two deep sub-runs whose names differ by their last letter", async ({
@@ -158,12 +168,15 @@ test("the execution tree tells apart two deep sub-runs whose names differ by the
   }
 });
 
-test("on a phone, a launched run's line keeps its agent's name whole, what it did under it", async ({
+test("a launched run's line keeps its name and what it did in view, on a phone and in a wide column", async ({
   authedPage: page,
   browserCtx,
 }) => {
   const spaceId = browserCtx.org.defaultSpaceId;
-  await stubRunTree(page, spaceId);
+  const { runs } = await stubRunTree(page, spaceId);
+  const long =
+    "Rapport comparatif des fournisseurs, de leurs tarifs et de leurs délais de livraison";
+  runs.find(({ id }) => id === "rapport")!.agent_name = long;
   const children = ["rapport", "recherche"];
   await mockRunTranscript(page, "veille", [
     {
@@ -199,6 +212,28 @@ test("on a phone, a launched run's line keeps its agent's name whole, what it di
   for (const text of [name, duration, line.getByText("2 outils", { exact: true })]) {
     await expectWhole(text, line);
   }
-  const above = (await name.boundingBox())!;
-  expect((await duration.boundingBox())!.y).toBeGreaterThanOrEqual(above.y + above.height);
+  const under = async (figure: Locator, text: Locator) => {
+    const above = (await text.boundingBox())!;
+    return (await figure.boundingBox())!.y >= above.y + above.height;
+  };
+  await expect.poll(() => under(duration, name)).toBe(true);
+  // A name longer than the phone is cut at its line's end, never drawn past it.
+  const longLine = together.getByRole("button", { name: /^Rapport comparatif/ });
+  const longName = longLine.getByText(long, { exact: true });
+  const right = async (box: Locator) => {
+    const { x, width } = (await box.boundingBox())!;
+    return x + width;
+  };
+  await expect
+    .poll(async () => (await right(longName)) - (await right(longLine)))
+    .toBeLessThanOrEqual(0);
+
+  // A wide column has room beside a name, and under one too long for both.
+  await page.setViewportSize({ width: 1024, height: 844 });
+  await expect.poll(() => under(duration, name)).toBe(false);
+  const subRuns = longLine.getByText("1 sous-run", { exact: true });
+  for (const text of [longName, subRuns]) {
+    await expectWhole(text, longLine);
+  }
+  await expect.poll(() => under(subRuns, longName)).toBe(true);
 });

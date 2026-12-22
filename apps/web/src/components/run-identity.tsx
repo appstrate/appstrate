@@ -69,20 +69,24 @@ export function RunIdentity({
       )}
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-          <span className="truncate text-sm font-medium">{title}</span>
+          <span className="line-clamp-2 text-sm font-medium wrap-break-word">{title}</span>
           <RunProvenanceBadges run={run} />
           <RunDegradedBadge metadata={run.metadata} />
           <SubRunsPill subRuns={run.sub_runs} />
         </div>
-        <p className="text-muted-foreground mt-0.5 truncate text-xs">
-          {subtitle}
-          {/* Live while the run goes, absent until it has a figure: the
-              separator belongs to the duration, so it never dangles. */}
+        <p className="text-muted-foreground mt-0.5 overflow-hidden text-xs">
+          {subtitle && <span className="pr-3">{subtitle}</span>}
+          {/* Live while the run goes, absent until it has a figure: the separator belongs to the
+              duration, in the room the text before leaves, and is cut off where a line starts. */}
           <RunDuration
             status={run.status}
             startedAt={run.started_at}
             duration={run.duration}
-            className={subtitle ? "before:content-['_·_']" : undefined}
+            className={
+              subtitle
+                ? "-ml-3 inline-block before:inline-block before:w-3 before:text-center before:content-['·']"
+                : undefined
+            }
           />
         </p>
       </div>

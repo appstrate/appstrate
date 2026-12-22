@@ -37,7 +37,7 @@ describe("RunIdentity with its agent", () => {
     expect(html).toContain(`#42 · ${START}`);
     expect(html).toContain("4,2\u202fs");
     // The separator is the duration's own, drawn only when there is one.
-    expect(html).toContain("before:content-['_·_']");
+    expect(html).toContain("before:content-['·']");
   });
 
   it("leaves the separator out with the duration when there is none yet", () => {

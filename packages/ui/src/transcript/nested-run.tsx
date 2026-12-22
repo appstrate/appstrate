@@ -108,25 +108,23 @@ function RetryReadButton({ onRetry }: { onRetry: () => void }) {
   );
 }
 
-/** On one line with the name, the figures give way before it, the failures never (`run-head.tsx`). */
+/** Beside the name or under it (`run-head.tsx`), breaking between two figures only. */
 function RunFigures({ figures, failedBelow }: { figures: string[]; failedBelow: number }) {
   const { t } = useTranscriptText();
   return (
-    <span className="text-muted-foreground block text-xs first-letter:uppercase @xl/run:contents">
-      <span className="min-w-0 shrink-[999999] first-letter:uppercase @xl/run:truncate">
-        {figures.length > 1
-          ? figures.map((figure, index) => (
-              <React.Fragment key={index}>
-                {index > 0 ? " " : null}
-                <span className="whitespace-nowrap">
-                  {index < figures.length - 1 ? `${figure} ·` : figure}
-                </span>
-              </React.Fragment>
-            ))
-          : figures[0]}
-      </span>{" "}
+    <span className="text-muted-foreground min-w-0 text-xs first-letter:uppercase">
+      {figures.length > 1
+        ? figures.map((figure, index) => (
+            <React.Fragment key={index}>
+              {index > 0 ? " " : null}
+              <span className="whitespace-nowrap">
+                {index < figures.length - 1 ? `${figure} ·` : figure}
+              </span>
+            </React.Fragment>
+          ))
+        : figures[0]}{" "}
       {failedBelow > 0 ? (
-        <span className="text-destructive shrink-0 whitespace-nowrap">
+        <span className="text-destructive whitespace-nowrap">
           ({t("transcript.run.failures", { count: failedBelow })})
         </span>
       ) : null}
@@ -224,8 +222,8 @@ export function NestedRunBlock({
   const name = (
     <span
       className={cn(
-        "flex min-w-0 items-center gap-1.5 @max-xl/run:flex-col @max-xl/run:items-stretch @max-xl/run:gap-0",
         RUN_HEAD_STACK_CLASS,
+        "gap-x-1.5 @max-xl/run:flex-col @max-xl/run:flex-nowrap @max-xl/run:items-stretch",
       )}
     >
       <CallName label={title} running={inFlight} />
@@ -288,9 +286,7 @@ export function NestedRunBlock({
         <Collapsible open={shown} onOpenChange={onOpenChange}>
           <RunHead lead={lead} controls={controls}>
             <CollapsibleTrigger
-              render={
-                <ActivityTrigger className="@max-xl/run:h-auto @max-xl/run:grow @max-xl/run:items-start" />
-              }
+              render={<ActivityTrigger className="h-auto items-start @max-xl/run:grow" />}
             >
               {name}
               <span className={RUN_HEAD_ROW_CLASS}>

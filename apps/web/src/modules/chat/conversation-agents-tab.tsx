@@ -177,15 +177,9 @@ function AgentLine({
             className="size-8 rounded-lg"
           />
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <div className="flex h-5 min-w-0 items-center gap-2">
-              <span className="min-w-0 truncate text-sm font-medium">
-                {name}
-                {number !== null ? (
-                  <span className="text-muted-foreground font-normal"> #{number}</span>
-                ) : null}
-              </span>
-              <span className="ml-auto flex shrink-0 items-center gap-2">
-                {run.sub_runs == null ? <RunProvenanceBadges run={run} /> : null}
+            {/* The name reads whole: past its first line, it runs under what stands beside it. */}
+            <div className="text-sm font-medium break-words">
+              <span className="float-right ml-2 flex h-5 items-center gap-2">
                 <SubRunsPill subRuns={run.sub_runs} inPanel />
                 {spanning ? (
                   <span className="text-muted-foreground flex text-xs">
@@ -194,14 +188,17 @@ function AgentLine({
                 ) : null}
                 <AgentStatusIcon run={run} />
               </span>
+              <span>
+                {name}
+                {number !== null ? (
+                  <span className="text-muted-foreground font-normal"> #{number}</span>
+                ) : null}
+              </span>
             </div>
             <div id={factsId} className="text-muted-foreground min-h-4 min-w-0 text-xs leading-4">
-              {/* Beside the pill, they would leave a phone's line no room for the name. */}
-              {run.sub_runs != null ? (
-                <span className="mr-1.5 inline-flex gap-1 align-middle empty:hidden">
-                  <RunProvenanceBadges run={run} />
-                </span>
-              ) : null}
+              <span className="mr-1.5 inline-flex gap-1 align-middle empty:hidden">
+                <RunProvenanceBadges run={run} />
+              </span>
               <AgentFacts run={run} />
             </div>
           </div>

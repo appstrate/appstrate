@@ -44,7 +44,9 @@ test("the agents tab unfolds with the keyboard, opens an agent in place and lead
   const { id } = (await created.json()) as { id: string };
   await mockTranscript(page, orgId, id, [...CALL, assistantText(4, "Voici la comparaison.")]);
   for (const run of ["veille", "rapport"]) await mockRunTranscript(page, run, CALL);
-  const { treeReads } = await stubRunTree(page, defaultSpaceId);
+  const { treeReads } = await stubRunTree(page, defaultSpaceId, {
+    result: { output: { resume: "Trois fournisseurs comparés.", prix: 1200 } },
+  });
   const transcripts = transcriptReads(page);
 
   await page.goto(addressesOf(browserCtx.org).chat(ALL_SPACES, id));
@@ -78,6 +80,12 @@ test("the agents tab unfolds with the keyboard, opens an agent in place and lead
   await expect(lead).toHaveAttribute("aria-expanded", "true");
   await expect(panel.getByRole("button", { name: /^Revenir/ })).toHaveCount(0);
   await expect.poll(() => transcripts).toEqual(["veille"]);
+  // The panel is narrow on a wide screen too: its result reads in one column.
+  const [first, second] = await Promise.all(
+    ["resume", "prix"].map((key) => panel.getByText(key, { exact: true }).boundingBox()),
+  );
+  expect(second!.x).toBe(first!.x);
+  expect(second!.y).toBeGreaterThan(first!.y);
   await report.click();
   await expect(lead).toHaveAttribute("aria-expanded", "false");
   await expect(agent("Fiche fournisseur, sous-agent de niveau 2")).toBeVisible();
@@ -88,7 +96,7 @@ test("the agents tab unfolds with the keyboard, opens an agent in place and lead
   expect(treeReads).toEqual(["veille"]);
 });
 
-test("a running agent keeps its full name beside its sub-agents failed and in flight", async ({
+test("an agent keeps its full name, long or beside its sub-agents failed and in flight", async ({
   authedPage: page,
   browserCtx,
   orgOnlyClient,
@@ -98,7 +106,7 @@ test("a running agent keeps its full name beside its sub-agents failed and in fl
   expect(created.status()).toBe(201);
   const { id } = (await created.json()) as { id: string };
   await mockTranscript(page, orgId, id, CALL);
-  await stubRunTree(page, defaultSpaceId, {
+  const { runs } = await stubRunTree(page, defaultSpaceId, {
     status: "running",
     started_at: new Date().toISOString(),
     completed_at: null,
@@ -112,26 +120,29 @@ test("a running agent keeps its full name beside its sub-agents failed and in fl
       tool_call_count: 9,
     },
   });
+  runs.find((run) => run.id === "brouillon")!.agent_name =
+    "Brouillon de réponse aux fournisseurs retenus";
   await page.goto(addressesOf(browserCtx.org).chat(ALL_SPACES, id));
   await page.getByRole("button", { name: "Afficher le contexte" }).click();
 
-  const nameIsWhole = async (tab: string) => {
-    const name = page
-      .getByRole("tabpanel", { name: tab })
-      .getByText(/^Veille concurrentielle/)
-      .first();
+  const nameIsWhole = async (tab: string, text: RegExp) => {
+    const name = page.getByRole("tabpanel", { name: tab }).getByText(text).first();
     await expect(name).toBeVisible();
     // Where the name's own text ends, against the box that cuts it: the number after it may be cut.
-    const [end, edge] = await name.evaluate((box) => {
+    const past = await name.evaluate((own) => {
+      let box: Element = own;
+      while (getComputedStyle(box).display === "inline") box = box.parentElement!;
       const text = document.createRange();
-      text.selectNodeContents(box.firstChild!);
-      return [text.getBoundingClientRect().right, box.getBoundingClientRect().right];
+      text.selectNodeContents(own.firstChild!);
+      const [end, edge] = [text.getBoundingClientRect(), box.getBoundingClientRect()];
+      return Math.max(end.right - edge.right, end.bottom - edge.bottom);
     });
-    expect(end).toBeLessThanOrEqual(edge + 0.5);
+    expect(past).toBeLessThanOrEqual(0.5);
   };
-  await nameIsWhole("Résumé");
+  await nameIsWhole("Résumé", /^Veille concurrentielle/);
   await page.getByRole("tab", { name: "Agents" }).click();
-  await nameIsWhole("Agents");
+  await nameIsWhole("Agents", /^Veille concurrentielle/);
+  await nameIsWhole("Agents", /^Brouillon de réponse aux fournisseurs retenus/);
 });
 
 test("back from a file, an agent whose tree is read again leaves the focus where the reader took it", async ({

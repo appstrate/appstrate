@@ -42,12 +42,7 @@ function RunsHeader({ block, titleId }: { block: RunsBlock; titleId: string }) {
   const { finished, failed } = runsProgress(block.items, host?.runs);
   return (
     <RunHead lead={<GitBranchIcon aria-hidden />}>
-      <span
-        className={cn(
-          "flex min-w-0 grow items-center gap-x-2 @max-xl/run:flex-wrap",
-          RUN_HEAD_STACK_CLASS,
-        )}
-      >
+      <span className={cn(RUN_HEAD_STACK_CLASS, "grow gap-x-2")}>
         <span id={titleId} className="text-foreground min-w-0 grow truncate font-medium">
           {t(runsAs === "runs" ? "transcript.runs.togetherAsRuns" : "transcript.runs.together", {
             count: total,
