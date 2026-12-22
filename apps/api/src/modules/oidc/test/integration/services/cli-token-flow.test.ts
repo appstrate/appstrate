@@ -33,17 +33,26 @@
 
 import { describe, it, expect, beforeEach } from "bun:test";
 import { and, eq } from "drizzle-orm";
-import { db } from "@appstrate/db/client";
+import { db, isEmbeddedDb } from "@appstrate/db/client";
 import { user as userTable, session as sessionTable } from "@appstrate/db/schema";
 import { getTestApp } from "../../../../../../test/helpers/app.ts";
 import { truncateAll } from "../../../../../../test/helpers/db.ts";
 import { createTestContext } from "../../../../../../test/helpers/auth.ts";
+import { backendPid, waitsOn } from "../../../../../../test/helpers/pg-locks.ts";
 import { flushRedis } from "../../../../../../test/helpers/redis.ts";
+import { lockOAuthGrantsOfUser } from "../../../../../services/oauth-token-revocation.ts";
+import type { Tx } from "../../../../../lib/db-helpers.ts";
 import oidcModule from "../../../index.ts";
 import { resetOidcGuardsLimiters } from "../../../auth/guards.ts";
 import { ensureCliClient } from "../../../services/ensure-cli-client.ts";
 import { cliRefreshToken, deviceCode } from "@appstrate/db/schema";
-import { _hashRefreshTokenForTesting } from "../../../services/cli-tokens.ts";
+import {
+  _hashRefreshTokenForTesting,
+  CliTokenError,
+  revokeAllFamiliesForUser,
+  revokeFamilyForUser,
+  rotateRefreshToken,
+} from "../../../services/cli-tokens.ts";
 import {
   verifyEndUserAccessToken as verifyToken,
   overrideJwks,
@@ -536,55 +545,113 @@ describe("POST /api/auth/cli/token — grant_type=refresh_token", () => {
     expect(retryBody.error).toBe("invalid_grant");
   });
 
-  it("serializes concurrent rotations — both fail with invalid_grant, entire family revoked", async () => {
-    // RFC 6819 §5.2.2.3 — two concurrent rotations of the same refresh
-    // token is indistinguishable from a stolen-token-replay attack;
-    // the correct response is to revoke the entire family and force
-    // re-login. Prior implementation returned 200 to the winner with
-    // tokens that were server-side-revoked immediately after; the
-    // split-transaction refactor (PGlite deadlock fix) tightened the
-    // story so both racers now surface the revocation synchronously:
-    // the loser detects `used_at` is set → revokes family + throws
-    // invalid_grant; the winner's persist-tx notices the family was
-    // revoked between validate and persist → self-revokes its child +
-    // throws invalid_grant. Net effect is identical to the old
-    // behavior for the CLI (wipes credentials + re-auth prompt) but
-    // the signal is immediate rather than one request later.
+  it("revokes the whole family on concurrent rotations of one token", async () => {
+    // RFC 6819 §5.2.2.3 — two rotations of one token are indistinguishable from
+    // the replay of a stolen one. The second is refused; the first is refused
+    // too when the revocation lands before its child is stored, else it is
+    // answered a pair that is already dead.
     const { refreshToken: first } = await loginAndGetPair();
-
-    const makeReq = () =>
-      app.request("/api/auth/cli/token", {
+    const rotate = async (refreshToken: string) => {
+      const res = await app.request("/api/auth/cli/token", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           grant_type: "refresh_token",
-          refresh_token: first,
+          refresh_token: refreshToken,
           client_id: "appstrate-cli",
         }),
       });
+      const body = (await res.json()) as { error?: string; refresh_token?: string };
+      return { status: res.status, ...body };
+    };
 
-    const [a, b] = await Promise.all([makeReq(), makeReq()]);
-    expect(a.status).toBe(400);
-    expect(b.status).toBe(400);
-    const aBody = (await a.json()) as { error?: string };
-    const bBody = (await b.json()) as { error?: string };
-    expect(aBody.error).toBe("invalid_grant");
-    expect(bBody.error).toBe("invalid_grant");
+    const answers = await Promise.all([rotate(first), rotate(first)]);
+    const refused = answers.filter((answer) => answer.status === 400);
+    expect(refused.length).toBeGreaterThanOrEqual(1);
+    for (const answer of refused) expect(answer.error).toBe("invalid_grant");
 
-    // Family: the parent (presented, now used_at) + the winner's child
-    // row (inserted then self-revoked). Both share one family_id.
-    const allInFamily = await db.select().from(cliRefreshToken);
-    const familyIds = new Set(allInFamily.map((r) => r.familyId));
-    expect(familyIds.size).toBe(1);
-    expect(allInFamily.length).toBe(2);
-
-    // Both rows MUST be revoked with reason=reuse — the loser's
-    // revokeFamily sweep handles the parent; the winner's persist-tx
-    // self-revoke handles the freshly-inserted child.
-    for (const r of allInFamily) {
-      expect(r.revokedAt).not.toBeNull();
-      expect(r.revokedReason).toBe("reuse");
+    // The parent and the winner's child, one family.
+    const family = await db.select().from(cliRefreshToken);
+    expect(family).toHaveLength(2);
+    expect(new Set(family.map((row) => row.familyId)).size).toBe(1);
+    for (const row of family) {
+      expect(row.revokedAt).not.toBeNull();
+      expect(row.revokedReason).toBe("reuse");
     }
+
+    for (const answer of answers.filter((other) => other.status !== 400)) {
+      expect(answer.status).toBe(200);
+      expect(await rotate(answer.refresh_token!)).toMatchObject({
+        status: 400,
+        error: "invalid_grant",
+      });
+    }
+  });
+
+  // The two orders of a revocation and a rotation storing its child. PGlite has one
+  // connection, so only a real PostgreSQL interleaves them.
+  describe("a rotation and a revocation wait for each other", () => {
+    /** Hold the user's grant lock; `release()` does `work` under it, then commits. */
+    async function holdGrantLock(userId: string, work: (tx: Tx) => Promise<unknown>) {
+      const locked = Promise.withResolvers<number>();
+      const released = Promise.withResolvers<void>();
+      const held = db.transaction(async (tx) => {
+        await lockOAuthGrantsOfUser(tx, userId);
+        locked.resolve(await backendPid(tx));
+        await released.promise;
+        await work(tx);
+      });
+      held.catch(locked.reject);
+      return {
+        pid: await locked.promise,
+        release: async () => {
+          released.resolve();
+          await held;
+        },
+      };
+    }
+
+    const revocations = async () =>
+      (await db.select().from(cliRefreshToken)).map((row) => row.revokedReason);
+
+    it.skipIf(isEmbeddedDb)("refuses a rotation caught by a password change", async () => {
+      const { userId, refreshToken } = await loginAndGetPair();
+      const change = await holdGrantLock(userId, (tx) =>
+        revokeAllFamiliesForUser(tx, userId, "password_changed"),
+      );
+      const rotation = rotateRefreshToken({ refreshToken, clientId: "appstrate-cli" }).then(
+        () => "rotated",
+        (error: unknown) => (error instanceof CliTokenError ? error.code : error),
+      );
+      try {
+        await waitsOn(change.pid);
+      } finally {
+        await change.release();
+      }
+      expect(await rotation).toBe("invalid_grant");
+      expect(await revocations()).toEqual(["password_changed", "password_changed"]);
+    });
+
+    it.skipIf(isEmbeddedDb)("signs out a device whose rotation is being stored", async () => {
+      const { userId } = await loginAndGetPair();
+      const [head] = await db.select().from(cliRefreshToken);
+      const storing = await holdGrantLock(userId, (tx) =>
+        tx.insert(cliRefreshToken).values({
+          ...head!,
+          id: "crf_child",
+          tokenHash: _hashRefreshTokenForTesting("child"),
+          parentId: head!.id,
+        }),
+      );
+      const signOut = revokeFamilyForUser({ userId, familyId: head!.familyId });
+      try {
+        await waitsOn(storing.pid);
+      } finally {
+        await storing.release();
+      }
+      expect(await signOut).toBe(true);
+      expect(await revocations()).toEqual(["user_revoked", "user_revoked"]);
+    });
   });
 
   it("rejects an unknown refresh token with invalid_grant", async () => {
