@@ -149,8 +149,10 @@ export function useRunStatus(
     queryKey: filesKey,
     queryFn: async () =>
       producedFilesFromFileList(await read(runProducedFilesPath(runId!)), runId!),
-    // Read by `refreshFiles` alone: enabled, the query would join a read that left before the end.
-    enabled: false,
+    // Read by `refreshFiles`: enabled, the query would join a read that left before the end. A read
+    // that failed is made again when the network comes back.
+    enabled: ({ state }) => readsFiles && state.status === "error",
+    staleTime: 0,
   });
   const refreshFiles = useCallback(() => {
     if (readsFiles) readAgain(client, filesKey, refetchFiles);

@@ -286,6 +286,32 @@ describe("useRunStatus", () => {
     probe.unmount();
   });
 
+  it("reads the files again when the network comes back after a failed read", async () => {
+    let down = true;
+    const { transport, calls } = fakeTransport({
+      [`/api/runs/${RUN}`]: () => ({ id: RUN, status: "success" }),
+      [runProducedFilesPath(RUN)]: () => {
+        if (down) throw new Error("unreachable");
+        return { object: "list", data: [fileRow("file_out")] };
+      },
+    });
+    const probe = mount(transport, "success");
+    const reads = () => calls.filter((path) => path === runProducedFilesPath(RUN)).length;
+    try {
+      await settle();
+      expect(reads()).toBe(1);
+      down = false;
+      act(() => onlineManager.setOnline(false));
+      act(() => onlineManager.setOnline(true));
+      await settle();
+      expect(probe.read().producedFiles.map((f) => f.id)).toEqual(["file_out"]);
+      expect(reads()).toBe(2);
+    } finally {
+      onlineManager.setOnline(true);
+      probe.unmount();
+    }
+  });
+
   it("reads a finished run no more when the network comes back", async () => {
     const { transport, calls } = fakeTransport({
       [`/api/runs/${RUN}`]: () => ({ id: RUN, status: "success" }),

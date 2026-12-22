@@ -91,8 +91,8 @@ describe("readResourceToolFactory with a resolver", () => {
       for (const id of ["run_0/01HZX0Q3ABCDEFGHJKMNPQRSTV", `run_1/${crypto.randomUUID()}`, ""]) {
         const uri = `appstrate://tool-output/${id}`;
         const read = reader.execute("c", { uri });
-        await expect(read).rejects.toThrow(`${uri} is no longer available`);
-        await expect(read).rejects.toThrow("Call the tool that produced it again");
+        await expect(read).rejects.toThrow(`${uri} is not available`);
+        await expect(read).rejects.toThrow("only calling its tool again");
       }
     }
   });

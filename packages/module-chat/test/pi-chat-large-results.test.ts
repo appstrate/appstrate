@@ -61,7 +61,7 @@ const CONNECT_ARGS = {
   path_params: { packageId: "@acme/crm" },
 };
 
-const expired = (uri: string) => `${uri} is no longer available`;
+const expired = (uri: string) => `${uri} is not available`;
 
 const text = (result: ToolResult) => result.content.map((block) => block.text ?? "").join("\n");
 

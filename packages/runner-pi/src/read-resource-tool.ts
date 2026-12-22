@@ -71,9 +71,10 @@ const notServed = (uri: string, hasWorkspace: boolean): string =>
     ? "The files of your workspace are read with the tools of that workspace."
     : "You have no workspace: there is no file here to read another way.");
 
-const linkExpired = (uri: string): string =>
-  `${uri} is no longer available: a large tool result is kept only during the turn or run that ` +
-  "produced it. Call the tool that produced it again for a new link.";
+const linkNotHeld = (uri: string): string =>
+  `${uri} is not available. If you did not copy it verbatim, copy it again. A large tool result is ` +
+  "kept only during the turn or run that produced it: after that, only calling its tool again " +
+  "gives a new link.";
 
 export function readResourceToolFactory(options: ReadResourceToolOptions): ExtensionFactory {
   return (pi: ExtensionAPI) => {
@@ -102,7 +103,7 @@ export function readResourceToolFactory(options: ReadResourceToolOptions): Exten
         const request = parseChunkRequest(args);
         const source = await options.resolve(uri, signal);
         if (!source) {
-          if (isBlobUri(uri)) throw new Error(linkExpired(uri));
+          if (isBlobUri(uri)) throw new Error(linkNotHeld(uri));
           if (!("render" in options)) throw new Error(notServed(uri, options.hasWorkspace));
           if (isChunkRequested(request)) {
             throw new ChunkRequestError(
