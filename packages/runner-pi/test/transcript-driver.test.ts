@@ -840,13 +840,14 @@ describe("transcript driver — the `output` tool", () => {
     };
     const almost = MAX_OUTPUT_REJECTIONS - 1;
     defer(almost);
-    // Another call succeeding, then a child's end told, each start the row again.
+    // Another call succeeding, a child's end told, an alert told: each starts the row again.
     session.emit({ type: "tool_execution_end", toolCallId: "l", toolName: "log", isError: false });
     defer(almost);
     void driver.emitStep("child_run_ended", "info", { message: "ended", runs: [], living: 1 });
     defer(almost);
-    // An alert does not, the child still running; nor does a failing call.
     void driver.emitStep("child_run_alert", "warn", { message: "silent", reason: "silent" });
+    defer(almost);
+    // A failing call does not.
     session.emit({ type: "tool_execution_end", toolCallId: "f", toolName: "log", isError: true });
     // None of them was a refusal of what `output` delivers.
     for (let i = 0; i < almost; i += 1) outputEnd(session, true, `r${i}`);

@@ -19,8 +19,8 @@ import { descendantIds, hostedSecondsLeft } from "./run-tree.ts";
 
 /** Above a tree's living runs (`RUN_TREE_MAX_LIVING_DESCENDANTS` and the root): all are listed. */
 export const RUN_PROGRESS_MAX_RUNS = 25;
-const MAX_LINES = 5;
-const MAX_LINE_CHARS = 300;
+export const RUN_PROGRESS_MAX_LINES = 5;
+export const RUN_PROGRESS_MAX_LINE_CHARS = 300;
 
 interface RunProgressLine {
   at: string;
@@ -89,8 +89,10 @@ function readLines(ids: string[]) {
       id: transcriptEntries.id,
       at: transcriptEntries.createdAt,
       level: sql<string>`${transcriptEntries.entry} ->> 'level'`.as("level"),
-      message: sql<string>`CASE WHEN char_length(${message}) > ${MAX_LINE_CHARS}
-        THEN left(${message}, ${MAX_LINE_CHARS - 1}) || '…' ELSE ${message} END`.as("message"),
+      message: sql<string>`CASE WHEN char_length(${message}) > ${RUN_PROGRESS_MAX_LINE_CHARS}
+        THEN left(${message}, ${RUN_PROGRESS_MAX_LINE_CHARS - 1}) || '…' ELSE ${message} END`.as(
+        "message",
+      ),
     })
     .from(transcriptEntries)
     .where(
@@ -101,7 +103,7 @@ function readLines(ids: string[]) {
       ),
     )
     .orderBy(desc(transcriptEntries.id))
-    .limit(MAX_LINES)
+    .limit(RUN_PROGRESS_MAX_LINES)
     .as("last_lines");
   return db
     .select({ runId: runs.id, at: last.at, level: last.level, message: last.message })
@@ -111,7 +113,10 @@ function readLines(ids: string[]) {
     .orderBy(desc(last.id));
 }
 
-/** Each run's last entry, and the first call of its last assistant message with no response. */
+/**
+ * Each run's last entry, and the first call of its last assistant message with no response. The
+ * calls of a message that failed or was stopped never ran.
+ */
 function readActivity(ids: string[]) {
   const ofRun = eq(transcriptEntries.runId, runs.id);
   const newest = db
@@ -141,7 +146,9 @@ function readActivity(ids: string[]) {
       callingTool: sql<string | null>`(
         SELECT call.part ->> 'name'
         FROM jsonb_array_elements(${said.entry} -> 'parts') WITH ORDINALITY AS call(part, position)
-        WHERE call.part ->> 'type' = 'tool_call' AND NOT EXISTS (
+        WHERE call.part ->> 'type' = 'tool_call'
+          AND coalesce(${said.entry} ->> 'finish_reason', '') NOT IN ('error', 'cancelled')
+          AND NOT EXISTS (
           SELECT 1 FROM ${transcriptEntries} answer
           WHERE answer.run_id = ${runs.id} AND answer.id > ${said.id}
             AND answer.entry @> jsonb_build_object('parts', jsonb_build_array(

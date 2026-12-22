@@ -63,7 +63,7 @@ export interface HostedRunTreeScope {
   /** Its manifest's `integrations_configuration`. */
   configuration: Record<string, unknown>;
   /** Its seat at the run gate, given back while a `start_run` call waits. */
-  seat: Pick<RunSeat, "whileWaiting">;
+  seat: Pick<RunSeat, "whileWaiting" | "heldSince">;
   children: Pick<RunTreeWatch, "launch" | "cancel">;
   /** Launches one: the pipeline that launched this run hands it down (`run-pipeline.ts`). */
   launchChild: typeof launchChildRun;
@@ -107,9 +107,9 @@ export function onRunHosted(runId: string, listener: () => void): () => void {
   return () => hostedListeners.delete(runId);
 }
 
-/** When the loop of `runId` started; `undefined` when this process does not host it. */
-export const hostedSince = (runId: string): number | undefined =>
-  hostedScopes.get(runId)?.launchedAt;
+/** Since when `runId` holds its slot; `undefined` while it holds none, or is not hosted here. */
+export const slotHeldSince = (runId: string): number | undefined =>
+  hostedScopes.get(runId)?.seat.heldSince();
 
 /** The seconds a run has left; `undefined` when this process does not host it. */
 export function hostedSecondsLeft(runId: string): number | undefined {

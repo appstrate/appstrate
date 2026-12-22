@@ -137,6 +137,17 @@ describe("readRunProgress", () => {
     expect(await tool()).toBeNull();
   });
 
+  it("names no tool of a message that failed or was stopped: its calls never ran", async () => {
+    for (const finish_reason of ["error", "cancelled"] as const) {
+      const run = await seed();
+      await record(run.id, calls(["a", "search"]), answers("a"), {
+        ...calls(["b", "fetch"]),
+        finish_reason,
+      } as TranscriptEntryBody);
+      expect((await read(run.id)).runs[0]!.calling_tool).toBeNull();
+    }
+  });
+
   it("dates the last activity by the transcript's last entry, whatever its kind", async () => {
     const root = await seed();
     const [, id] = await record(root.id, log("first"), answers("a"));

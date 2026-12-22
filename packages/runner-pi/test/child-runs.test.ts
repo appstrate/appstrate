@@ -25,7 +25,7 @@ import {
   stubGatewayModel,
   type StubRequest,
 } from "./helpers.ts";
-import { completionResponse } from "../../../e2e/helpers/completion-stream.ts";
+import { completionResponse, completionStream } from "../../../e2e/helpers/completion-stream.ts";
 
 function end(runId: string, status = "success"): ChildRunEnd {
   return {
@@ -53,14 +53,11 @@ function fakePort() {
   let ready: ChildRunEnd[] = [];
   let living: OpenRun[] = [];
   let alerts: ChildRunAlert[] = [];
-  const news = () => {
-    for (const listener of [...listeners]) listener();
-    wake?.();
-  };
   let wake: (() => void) | undefined;
   let waiting: (() => void) | undefined;
   const port: ChildRunPort & {
     finish(...ends: ChildRunEnd[]): void;
+    /** Raised when the loop waits, now or later. */
     alert(...raised: ChildRunAlert[]): void;
     setLiving(ids: Array<string | null>): void;
     /** Runs `then` once the loop settled and waits for an end. */
@@ -71,17 +68,13 @@ function fakePort() {
   } = {
     nextCalls: 0,
     failOpen: 0,
-    onNews(listener) {
+    onEnd(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
     ends: () => [...ready],
     told(ends) {
       ready = ready.filter((ended) => !ends.includes(ended));
-    },
-    alerts: () => [...alerts],
-    alerted(told) {
-      alerts = alerts.filter((alert) => alert !== told);
     },
     async open() {
       if (port.failOpen > 0) {
@@ -94,7 +87,9 @@ function fakePort() {
       port.nextCalls += 1;
       for (;;) {
         if (signal.aborted) return null;
-        if (ready.length > 0 || alerts.length > 0) return [...ready];
+        if (ready.length > 0 || alerts.length > 0) {
+          return { ends: [...ready], alerts: alerts.splice(0) };
+        }
         if (living.length === 0) return null;
         await new Promise<void>((resolve) => {
           wake = resolve;
@@ -113,11 +108,12 @@ function fakePort() {
       const over = (runId: string | null) => ends.some((ended) => ended.runId === runId);
       living = living.filter((run) => !over(run.runId));
       alerts = alerts.filter((alert) => !over(alert.runId));
-      news();
+      for (const listener of [...listeners]) listener();
+      wake?.();
     },
     alert(...raised) {
-      alerts = [...alerts, ...raised];
-      news();
+      alerts.push(...raised);
+      wake?.();
     },
     setLiving(ids) {
       living = ids.map((runId) => ({ runId, packageId: runId && "@acme/child" }));
@@ -454,48 +450,53 @@ describe("child run alerts", () => {
         },
       },
     ]);
-    // Told, the alert is over; the child is still waited for.
-    expect(port.alerts()).toEqual([]);
+    // The child is still waited for.
     expect(settled).toBe(false);
     port.finish(end("run_a"));
     await settling;
     expect(steps.map((step) => step.type)).toEqual(["child_run_alert", "child_run_ended"]);
   });
 
-  it("a working loop is steered once, and the step is recorded when Pi delivers the alert", async () => {
-    const { port, session, steps } = setup();
+  it("a working loop is told of no alert: one raised meanwhile waits for its wait", async () => {
+    const { port, session, settle, prompts, steps } = setup();
     session.isStreaming = true;
     port.setLiving(["run_a", "run_b"]);
     port.alert(silent("run_a"));
-    await tick();
-    // Any later news leaves an alert already queued alone.
     port.finish(end("run_b"));
     await tick();
-    expect(session.steers).toHaveLength(2);
-    expect(steps).toEqual([]);
-    expect(port.alerts()).toHaveLength(1);
+    expect(session.steers).toHaveLength(1);
+    expect(session.steers[0]).toStartWith("A child run you launched with `start_run` ended");
     session.deliver();
-    expect(steps.map((step) => step.type)).toEqual(["child_run_alert", "child_run_ended"]);
-    expect(port.alerts()).toEqual([]);
-    // The alerted child is still open: the end's notice counts it.
-    expect(steps[1]!.data.living).toBe(1);
-    expect(await outputRefusal(port)).toContain("run_a");
+    session.isStreaming = false;
+    await settle({
+      onPrompt: () => {
+        if (prompts.length === 1) port.finish(end("run_a"));
+      },
+    });
+    expect(prompts).toHaveLength(2);
+    expect(prompts[0]).toBe(childRunAlertText(silent("run_a")));
+    expect(steps.map((step) => step.type)).toEqual([
+      "child_run_ended",
+      "child_run_alert",
+      "child_run_ended",
+    ]);
   });
 
-  it("an alert still queued when its run ends is not sent, and other steers are", async () => {
-    const { port, session, steps } = setup();
-    session.isStreaming = true;
-    port.setLiving(["run_a"]);
+  it("does not alert about a run that ended while the notice of another was made", async () => {
+    const { port, settle, prompts, steps } = setup();
+    port.setLiving(["run_a", "run_b"]);
+    port.finish(end("run_b"));
     port.alert(silent("run_a"));
-    await tick();
-    await session.steer("Time check: about 30 seconds remain");
-    port.finish(end("run_a"));
-    await tick();
-    expect(session.queue).toHaveLength(2);
-    expect(session.queue[0]).toBe("Time check: about 30 seconds remain");
-    expect(session.queue[1]).toContain("ended");
-    session.deliver();
-    expect(steps.map((step) => step.type)).toEqual(["child_run_ended"]);
+    const { open } = port;
+    port.open = async () => {
+      port.open = open;
+      port.finish(end("run_a"));
+      return open();
+    };
+    await settle();
+    expect(steps.map((step) => step.type)).toEqual(["child_run_ended", "child_run_ended"]);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[0]).not.toContain("has recorded nothing");
   });
 
   it("an end and an alert that wake the loop together make one turn, the time said once", async () => {
@@ -522,23 +523,6 @@ describe("child run alerts", () => {
       "child_run_ended",
     ]);
   });
-
-  it("an alert the loop settled before goes to the wake-up turn", async () => {
-    const { port, session, settle, prompts } = setup();
-    session.isStreaming = true;
-    port.setLiving(["run_a"]);
-    port.alert(silent("run_a"));
-    await tick();
-    session.isStreaming = false;
-    await settle({
-      onPrompt: () => {
-        if (prompts.length === 1) port.finish(end("run_a"));
-      },
-    });
-    expect(session.queue).toEqual([]);
-    expect(prompts).toHaveLength(2);
-    expect(prompts[0]).toBe(childRunAlertText(silent("run_a")));
-  });
 });
 
 describe("childRunAlertText", () => {
@@ -546,8 +530,9 @@ describe("childRunAlertText", () => {
     const text = childRunAlertText(silent("run_a"));
     expect(text).toContain("has recorded nothing for 5 minutes and is still running");
     expect(text.split("\n")[1]).toBe(JSON.stringify(silent("run_a").progress[0]));
-    expect(text).toContain("end your turn with one short sentence and no tool call");
+    expect(text).toContain("End your turn with one short sentence and no tool call");
     expect(text).toContain("`cancel_run`");
+    expect(text).toContain("`output` is refused, until that one has ended or is cancelled");
     const late = childRunAlertText({ ...silent("run_a"), reason: "deadline", seconds: 42.4 });
     expect(late).toContain("about 42 seconds are left");
   });
@@ -765,6 +750,56 @@ describe("PiRunner — a loop with child runs", () => {
     expect(stepsOf(sink.events, "child_run_ended")).toHaveLength(1);
   });
 
+  it("an end queued as Pi compacts is told once, whatever alert and end come meanwhile", async () => {
+    const port = fakePort();
+    port.setLiving(["run_a", "run_b"]);
+    const answers: string[] = [];
+    let compactions = 0;
+    const { sink } = await runAgainstStub({
+      model: (origin) => ({
+        ...stubGatewayModel("openai-completions")(origin),
+        contextWindow: 40_000,
+        maxTokens: 4_000,
+      }),
+      runner: {
+        modelRetry: false,
+        childRuns: port,
+        outputSchema: { type: "object" },
+      },
+      respond: async (request) => {
+        if (!request.body.includes('"name":"output"')) {
+          // The queue was drained before this request, and none of it is delivered yet.
+          if (++compactions === 1) port.finish(end("run_a"));
+          await tick();
+          return completionResponse("The task so far.");
+        }
+        answers.push(request.body);
+        if (answers.length === 1) {
+          port.alert(silent("run_a"));
+          port.finish(end("run_b"));
+          await tick();
+          // A last message larger than what a compaction keeps whole: the task is summarized.
+          const data = { early: "x".repeat(100_000) };
+          const answer = completionStream("chatcmpl-1", "scripted", {
+            name: "output",
+            arguments: { data },
+          });
+          return new Response(answer.replace('"prompt_tokens":20', '"prompt_tokens":39000'), {
+            headers: { "content-type": "text/event-stream" },
+          });
+        }
+        return completionResponse(
+          port.ends().length > 0 ? "I wait." : { name: "output", arguments: { data: {} } },
+        );
+      },
+    });
+    expect(compactions).toBeGreaterThan(0);
+    expect(sink.finalized?.status).toBe("success");
+    expect(stepsOf(sink.events, "child_run_alert")).toEqual([]);
+    expect(stepsOf(sink.events, "child_run_ended").flatMap(endedRuns)).toEqual(["run_b", "run_a"]);
+    expect(answers.at(-1)!.split('\\"id\\":\\"run_b\\"')).toHaveLength(2);
+  });
+
   it("refuses `output` while a child lives, and takes it once the child ended", async () => {
     const port = fakePort();
     port.setLiving(["run_a"]);
@@ -845,6 +880,31 @@ describe("PiRunner — a loop with child runs", () => {
     expect(finished).toBe(ids.length);
     expect(sink.finalized?.status).toBe("success");
     expect(stepsOf(sink.events, "output")).toHaveLength(1);
+  });
+
+  it("an `output` refused after each alert never fails the run", async () => {
+    const port = fakePort();
+    const ids = ["a", "b", "c", "d", "e", "f"].map((id) => `run_${id}`);
+    port.setLiving(ids);
+    let calls = 0;
+    let alerted = 0;
+    const { sink } = await runAgainstStub({
+      model: stubGatewayModel("openai-completions"),
+      runner: { modelRetry: false, childRuns: port, outputSchema: { type: "object" } },
+      respond: () => {
+        calls += 1;
+        if (calls % 2 === 1)
+          return completionResponse({ name: "output", arguments: { data: { n: calls } } });
+        const id = ids[alerted++];
+        port.whenWaiting(() =>
+          id ? port.alert(silent(id)) : port.finish(...ids.map((i) => end(i))),
+        );
+        return completionResponse("I wait.");
+      },
+    });
+    expect(alerted).toBe(ids.length + 1);
+    expect(sink.finalized?.status).toBe("success");
+    expect(stepsOf(sink.events, "child_run_alert")).toHaveLength(ids.length);
   });
 
   it("an `output` called over and over within one turn fails the run", async () => {

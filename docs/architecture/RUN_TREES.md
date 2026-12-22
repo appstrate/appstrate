@@ -254,30 +254,35 @@ The runner gets the children through a port (`ChildRunPort`, `@appstrate/runner-
 - **Settled loop.** After the task's prompt settles, `createChildRunNotices().settle` waits while a
   run is open: a child's entry, or a deeper descendant alive (the tree's rows, walked from the run).
   Each batch of ends ready starts a wake-up turn (`session.prompt`, every tool), recorded as a
-  `child_run_ended` step. Then comes the missing-`output` re-prompt, then the finalize. A loop that
-  delivered its `output` or failed waits no more.
+  `child_run_ended` step; so does an alert, below. Then comes the missing-`output` re-prompt, then
+  the finalize. A loop that delivered its `output` or failed waits no more.
 - **The notice** presents the results as data, not instructions. While runs are still open it says
   how many, and to open and check the files these results name before ending the turn: told only how
   to wait, a model left the report a result named unread. When none is open, it says to finish the
   task now. The ends of the notices queued before it count as told: Pi delivers them first, and what
   it does not deliver is taken back with this one. A result and an `error` are each bounded at
   `RUN_RESULT_INLINE_MAX_BYTES`.
-- **Alerts.** A followed child still running is alerted about at most once, for the first of two
-  reasons. `silent`: it is `running`, no run below it is alive, and nothing was recorded in its
-  transcript for `SILENCE_MS`, counted from the start of its loop or the end of the last run it
-  waited for when that is later.
-  `deadline`: less than a tenth of its own time is left, and it ends before the deadline its parent
-  gives any child (`childDeadlineAlertAt`): the parent knows its own. One timer per watch, armed for
-  the next moment either can be true; a child waiting for its slot arms none (`onRunHosted`). A look
-  that cannot be read is logged and taken again after `SILENCE_MS`, and is never an end.
-- **Telling an alert.** It takes the path of an end, steered live or in a wake-up turn, and is
-  recorded as a `child_run_alert` step (level `warn`: `message`, `reason`, `run`). It closes nothing:
-  the child stays open and its end is told as any other. It is held back while the child's cancel is
-  under way, and leaves with the child's end, taken back from Pi's queue if it was still there. A
-  child a waiting `start_run` call will return is not alerted about: the parent is inside that call.
+- **Alerts.** A parent waiting between its turns (`ChildRunPort.next`) is alerted at most once about
+  each followed child still running, for the first of two reasons. `silent`: it is
+  `running`, holds its run-gate slot, has no run below it alive, and nothing was recorded in its
+  transcript for `SILENCE_MS`, counted from when it took that slot, the first time or back after a
+  wait. `deadline`: less than a tenth of its own time is left, and it ends before the deadline its
+  parent gives any child (`childDeadlineAlertAt`): the parent knows its own.
+- **Looking at the children.** They are looked at inside `next` only: at once for a child already
+  due, then by one timer, armed for the next moment either reason can be true (a child whose loop
+  has not started arms none, `onRunHosted`). A parent is never interrupted by an alert, and one that
+  never waits is told of nothing but ends. A look that needs an alert ends the wait; the parent takes
+  its slot back, then looks again, so what it is told is true as it is told. A look that cannot be
+  read is logged and taken again after `SILENCE_MS`, or when the child's deadline is near if that is
+  sooner, and is never an end.
+- **Telling an alert.** It is told in a wake-up turn, with the ends ready by then, and recorded as a
+  `child_run_alert` step (level `warn`: `message`, `reason`, `run`). It closes nothing: the child
+  stays open and its end is told as any other. None is told of a child whose end is known or whose
+  cancel is under way. A child a waiting `start_run` call will return is not alerted about: the
+  parent is inside that call.
 - **`output`** is refused while a run is open, naming them (`outputRefusal`). Such a refusal does
   not count toward the tool's refusal limit; as many of them in a row, with no other call succeeding
-  and no end told in between, fail the run.
+  and no end or alert told in between, fail the run.
 - **Time.** The wait counts against the run's own timeout, which ends it at once as `timeout`. The
   heartbeat pump keeps beating, so the watchdog's stall predicate does not fire on a waiting parent.
   A deadline warning is steered into any streaming turn, a wake-up turn included; past the first

@@ -22,7 +22,11 @@ import { MAX_WAIT_SECONDS } from "../../lib/run-wait-limits.ts";
 import { runStatusValues, terminalRunStatusValues } from "@appstrate/core/run-status";
 import { TRANSCRIPT_STEP_LEVELS } from "@appstrate/core/transcript";
 import { extensibleEnum } from "../extensible-enum.ts";
-import { RUN_PROGRESS_MAX_RUNS } from "../../services/run-progress.ts";
+import {
+  RUN_PROGRESS_MAX_LINE_CHARS,
+  RUN_PROGRESS_MAX_LINES,
+  RUN_PROGRESS_MAX_RUNS,
+} from "../../services/run-progress.ts";
 import {
   FILE_BY_ID_READ,
   ORG_READ_REACH,
@@ -1290,9 +1294,8 @@ const canonicalRunsPaths = {
                         },
                         log: {
                           type: "array",
-                          maxItems: 5,
-                          description:
-                            "The last lines the agent wrote with its `log` tool, oldest first, each cut to 300 characters",
+                          maxItems: RUN_PROGRESS_MAX_LINES,
+                          description: `The last lines the agent wrote with its \`log\` tool, oldest first, each cut to ${RUN_PROGRESS_MAX_LINE_CHARS} characters`,
                           items: {
                             type: "object",
                             required: ["at", "level", "message"],
