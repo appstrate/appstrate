@@ -226,7 +226,7 @@ async function getOwnedSession(id: string, scope: SessionScope): Promise<Session
 
 /**
  * What the conversation's turns consumed: every ledger row metered for it, summed. A run launched
- * from it is metered to the run, and the conversation's Runs tab presents it.
+ * from it is metered to the run, and the conversation's Agents tab presents it.
  */
 async function loadSessionUsage(sessionId: string, orgId: string): Promise<TokenUsage> {
   const sum = (column: AnyColumn) =>

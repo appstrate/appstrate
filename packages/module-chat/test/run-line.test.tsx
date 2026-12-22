@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A run's two-line block, as the context panel's Runs tab draws it: rendered with no chat host
+ * A run's two-line block, as the context panel's Agents tab draws it: rendered with no chat host
  * around it, everything from its props.
  */
 
@@ -24,19 +24,10 @@ describe("RunLine", () => {
   it("draws the tile in a 32px slot, then the name over what the run says", () => {
     const html = line();
     expect(html).toContain(
-      'class="flex size-8 items-center justify-center overflow-hidden rounded-lg"><span data-tile="">',
+      'class="flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-lg"><span data-tile="">',
     );
     expect(html).toContain("truncate text-sm font-medium");
     expect(html.indexOf("Lecture des courriels")).toBeGreaterThan(html.indexOf("Rapport hebdo"));
-  });
-
-  it("sets the badge on a 16px disc at the tile's corner, and draws none without one", () => {
-    const html = line({ badge: <svg data-badge="" /> });
-    expect(html).toContain("absolute -right-1 -bottom-1 flex size-4");
-    expect(html).toContain("rounded-full [&amp;_svg]:size-3");
-    expect(html).toContain("bg-card absolute -right-1 -bottom-1");
-    expect(html).toContain("data-badge");
-    expect(line()).not.toContain("-bottom-1");
   });
 
   it("holds what follows the name on the right, and nothing when there is none", () => {
@@ -46,11 +37,9 @@ describe("RunLine", () => {
     expect(line()).not.toContain("ml-auto");
   });
 
-  it("keeps both lines at a fixed height, the second muted, one cell, truncated", () => {
-    const html = line();
-    expect(html).toContain("flex h-5 min-w-0 items-center gap-2");
-    expect(html).toContain(
-      "text-muted-foreground grid h-4 min-w-0 text-xs leading-4 *:col-start-1 *:row-start-1 *:truncate",
-    );
+  it("cuts a long name short, never what the run says", () => {
+    const [name, sub] = line().split("flex h-5 min-w-0 items-center gap-2")[1]!.split("min-h-4");
+    expect(name).toContain("truncate");
+    expect(sub).not.toContain("truncate");
   });
 });

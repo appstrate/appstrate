@@ -11,6 +11,7 @@ import type {
   ConversationTools,
 } from "@appstrate/module-chat/conversation-tools";
 import { ActivityId, ActivityLead, FailedGlyph } from "@appstrate/ui/transcript/activity-line";
+import { runStatusLabel } from "@appstrate/ui/transcript/run-call";
 import { cn } from "@appstrate/ui/cn";
 import { Button } from "@appstrate/ui/components/button";
 import { MimeIcon } from "@appstrate/ui/components/mime-icon";
@@ -20,19 +21,23 @@ import {
 } from "@appstrate/ui/components/integration-logo-stack";
 import { EmptyState, ErrorState } from "../../components/page-states";
 import { PackageIcon } from "../../components/package-icon";
-import { RowSpaceName } from "../../components/run-row";
-import { RunStatusBadge } from "../../components/status-badge";
+import { SpaceTilesOf } from "../../components/space-name";
+import { SubRunsPill } from "../../components/sub-runs-pill";
 import { Waiting } from "../../components/loading-skeletons";
 import { SkeletonLine } from "../../components/skeleton-line";
+import { useTranscriptWords } from "../../hooks/use-run-transcript";
+import { shownRunNumber } from "../../lib/run-title";
 import { formatBytes } from "../../lib/format-bytes";
 import { formatDateField, formatRelativeTime } from "../../lib/format-date";
 import type {
   ConversationSidebarAction,
   ConversationSidebarTab,
 } from "./conversation-sidebar-state";
+import { AgentStatusIcon } from "./conversation-agents-tab";
 import { ToolCallIcon } from "./conversation-tools-tab";
 import {
   readShown,
+  useConversationAgentNames,
   useConversationFiles,
   useConversationIntegrations,
   useConversationRuns,
@@ -139,48 +144,63 @@ type ConversationRun = ReturnType<typeof useConversationRuns>["runs"][number];
 type ConversationFile = ReturnType<typeof useConversationFiles>["files"][number];
 
 /**
- * A run on one line, led by its agent's tile and opening on its line of the Runs tab, naming its
- * space in a list spanning spaces. Its page is one click away in the open run.
+ * An agent on one line, led by its tile and opening on its line of the Agents tab, its sub-agents
+ * counted, naming its space in a list spanning spaces. Its page is one click away once open.
  */
-function SummaryRunLine({
+function SummaryAgentLine({
   run,
-  agentName,
-  agent,
+  name,
+  identity,
   spanning,
   dispatch,
 }: {
   run: ConversationRun;
-  agentName: string;
-  agent: AgentListItem | undefined;
+  name: string;
+  identity: AgentListItem | undefined;
   spanning: boolean;
   dispatch: Dispatch<ConversationSidebarAction>;
 }) {
+  const { t } = useTranscriptWords();
+  const number = shownRunNumber(run);
   return (
     <button
       type="button"
       className={BUTTON_LINE_CLASS}
-      onClick={() => dispatch({ type: "show-item", item: { kind: "run", id: run.id } })}
+      onClick={() =>
+        dispatch({ type: "show-item", item: { kind: "run", id: run.id }, from: "summary" })
+      }
     >
       <SummaryLine
         bareIcon
         icon={
           <PackageIcon
             type="agent"
-            id={run.packageId ?? agentName}
-            name={agentName}
-            icon={agent?.icon}
-            color={agent?.color}
+            id={run.packageId ?? name}
+            name={name}
+            icon={identity?.icon}
+            color={identity?.color}
             size="xs"
           />
         }
-        label={agentName}
+        label={name}
         detail={
-          run.runNumber != null ? (
-            <span className="min-w-0 truncate text-xs">{`#${run.runNumber}`}</span>
-          ) : null
+          number !== null ? <span className="min-w-0 truncate text-xs">{`#${number}`}</span> : null
         }
-        space={spanning ? <RowSpaceName spaceId={run.spaceId} /> : null}
-        trailing={<RunStatusBadge status={run.status} unread={run.unread} compact />}
+        space={
+          <>
+            <SubRunsPill subRuns={run.sub_runs} noun="chat:transcript.run.subAgents" />
+            {/* Its tile alone: the name in full would leave a phone no room for the agent's. */}
+            {spanning ? (
+              <SpaceTilesOf spaceIds={[run.spaceId]} tilesOnly interactive={false} />
+            ) : null}
+          </>
+        }
+        trailing={
+          <>
+            <AgentStatusIcon run={run} />
+            <span className="sr-only">{runStatusLabel(t, run.status)}</span>
+          </>
+        }
       />
     </button>
   );
@@ -300,8 +320,8 @@ function SummaryGroup({
 }
 
 /**
- * What the conversation did, in one view: its runs, its files and its integration calls (lookups
- * included), the latest of each on one line; the integrations it reached, its runs' included (the
+ * What the conversation did, in one view: its agents, its files and its integration calls (lookups
+ * included), the latest of each on one line; the integrations it reached, its agents' included (the
  * call journal), stack their logos beside the « Intégrations » heading. A group with nothing in it is left out; a group whose
  * tab the reader cannot see too. Each group stands on its own read: the calls, held by the
  * conversation, show at once; a group whose read is on its way waits in its shape, one whose read
@@ -326,6 +346,7 @@ function SummaryActivity({
 }) {
   const { t } = useTranslation(["chat", "common"]);
   const runs = useConversationRuns(conversationId, active && showsRuns);
+  const { agentName, agentOf } = useConversationAgentNames(active && showsRuns);
   const files = useConversationFiles(conversationId, active && showsFiles);
   const reached = useConversationIntegrations(conversationId, active);
   const runsRead = showsRuns ? readShown(runs.query) : null;
@@ -363,22 +384,23 @@ function SummaryActivity({
         <div className="flex flex-col gap-1 py-2">
           {runsRead === "pending" ? <GroupSkeleton /> : null}
           {runsRead === "error" ? (
-            <SummaryGroup title={t("common:nav.runs")}>
+            <SummaryGroup title={t("common:nav.agents")}>
               <ErrorState error={runs.query.error} compact />
             </SummaryGroup>
           ) : null}
           {runRows.length > 0 ? (
             <SummaryGroup
-              title={t("common:nav.runs")}
-              total={runs.total}
-              onSeeAll={runs.total > SUMMARY_ROWS ? seeAll("runs") : undefined}
+              title={t("common:nav.agents")}
+              // The Agents tab's own figure; none while the list does not hold them all.
+              total={runs.sum.whole ? runs.sum.agents : undefined}
+              onSeeAll={runs.sum.agents > runRows.length ? seeAll("agents") : undefined}
             >
               {runRows.map((run) => (
-                <SummaryRunLine
+                <SummaryAgentLine
                   key={run.id}
                   run={run}
-                  agentName={runs.agentName(run)}
-                  agent={run.packageId ? runs.agentById.get(run.packageId) : undefined}
+                  name={agentName(run)}
+                  identity={agentOf(run)}
                   spanning={runs.spanning}
                   dispatch={dispatch}
                 />
@@ -445,7 +467,7 @@ function SummaryActivity({
 }
 
 /**
- * The conversation in one view: its title and gist, then all it did (runs, files, integration
+ * The conversation in one view: its title and gist, then all it did (agents, files, integration
  * calls) on one line each, each group leading to its tab.
  */
 export function ConversationSummary({
@@ -497,7 +519,7 @@ export function ConversationSummary({
         conversationId={conversationId}
         active={active}
         tools={tools}
-        showsRuns={shows("runs")}
+        showsRuns={shows("agents")}
         showsFiles={shows("files")}
         seeAll={seeAll}
         dispatch={dispatch}

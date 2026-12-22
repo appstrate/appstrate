@@ -31,7 +31,7 @@ const { fetchSessionsPage, sessionQueryKey, sessionsQueryKey } =
   await import("../../../../../packages/module-chat/src/ui/sessions.ts");
 const { ApiError } = await import("../../api/errors.ts");
 const { ConversationFiles, ShownFile } = await import("./conversation-sidebar.tsx");
-const { ConversationRuns } = await import("./conversation-runs-tab.tsx");
+const { ConversationAgents } = await import("./conversation-agents-tab.tsx");
 const { useConversationTabs } = await import("./use-conversation-tabs.ts");
 const { useChatCan, useChatTransport } = await import("./use-chat-runtime.ts");
 const { usePermissions } = await import("../../hooks/use-permissions.ts");
@@ -47,11 +47,14 @@ const space = (id: string, permissions: string[]) => testSpace(id, permissions, 
 /** The label of a conversation's own skeleton (`conversation.loading`). */
 const THREAD_LOADING = "Chargement…";
 
-/** The Runs list's props past its conversation: every line folded. */
-const RUNS_PROPS = {
-  openRunId: null,
+/** The Agents list's props past its conversation: every line folded. */
+const AGENTS_PROPS = {
+  open: null,
+  origin: null,
   missing: false,
-  onOpenChange: () => {},
+  onOpen: () => {},
+  onClose: () => {},
+  onBack: () => {},
   onShowInThread: () => {},
   onSelectFile: () => {},
 };
@@ -237,7 +240,7 @@ describe("the conversation panel", () => {
 
   it("reads the runs of every space without polling: the organization stream refreshes them", () => {
     const { queryClient } = renderOverview(
-      <ConversationRuns conversationId="chs_1" active {...RUNS_PROPS} />,
+      <ConversationAgents conversationId="chs_1" active {...AGENTS_PROPS} />,
       spaces,
     );
     const query = queryClient
@@ -277,7 +280,7 @@ describe("the conversation panel", () => {
       testSpace("spc_a", ["chat:read", permission]),
       testSpace("spc_b", ["chat:read"]),
     ];
-    const runList = <ConversationRuns conversationId="chs_1" active {...RUNS_PROPS} />;
+    const runList = <ConversationAgents conversationId="chs_1" active {...AGENTS_PROPS} />;
     const fileList = <ConversationFiles conversationId="chs_1" active onSelect={() => {}} />;
     // The row is drawn either way; only its space's name depends on how many spaces admit the list.
     const cases: [React.ReactElement, string, string, unknown[], string][] = [
@@ -297,15 +300,15 @@ describe("the conversation panel", () => {
   function Tabs() {
     return (
       <p>
-        {useConversationTabs("runs")
+        {useConversationTabs("agents")
           .tabs.map(({ id }) => id)
           .join(",")}
       </p>
     );
   }
 
-  it("lists the runs and files tabs where some space admits them, beside Summary, Tools and Info", () => {
-    expect(renderOverview(<Tabs />, spaces).html).toContain("<p>summary,runs,tools,info</p>");
+  it("lists the agents and files tabs where some space admits them, beside Summary, Tools and Info", () => {
+    expect(renderOverview(<Tabs />, spaces).html).toContain("<p>summary,agents,tools,info</p>");
     const files = [space("spc_a", ["chat:read"]), space("spc_b", ["chat:read", "files:read"])];
     expect(renderOverview(<Tabs />, files).html).toContain("<p>summary,files,tools,info</p>");
     expect(renderOverview(<Tabs />, [space("spc_a", ["chat:read"])]).html).toContain(
@@ -313,20 +316,25 @@ describe("the conversation panel", () => {
     );
   });
 
-  it("lists the runs and files tabs for a role without the Studio: the chat keeps its data", () => {
+  it("lists the agents and files tabs for a role without the Studio: the chat keeps its data", () => {
     const chatOnly = [
       testSpace("spc_a", ["chat:read", "runs:read", "files:read"], "spc_a", { studio: false }),
     ];
     expect(renderOverview(<Tabs />, chatOnly).html).toContain(
-      "<p>summary,runs,files,tools,info</p>",
+      "<p>summary,agents,files,tools,info</p>",
     );
   });
 
-  it("opens a run of a space without the Studio with no way to its page: a Studio screen", () => {
+  it("opens an agent of a space without the Studio with no way to its page: a Studio screen", () => {
     const runs = [makeRun({ id: "run_a", spaceId: "spc_a", packageId: "@acme/reporter" })];
     const html = (studio: boolean) =>
       listed(
-        <ConversationRuns conversationId="chs_1" active {...RUNS_PROPS} openRunId="run_a" />,
+        <ConversationAgents
+          conversationId="chs_1"
+          active
+          {...AGENTS_PROPS}
+          open={{ id: "run_a", above: [] }}
+        />,
         [testSpace("spc_a", ["chat:read", "runs:read"], "spc_a", { studio })],
         "/api/orgs/{orgId}/runs",
         runs,

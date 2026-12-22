@@ -65,7 +65,7 @@ const ENTRY_COMPANIONS = [ACTION_PARAM];
  * with, where the runs it names are read (in its own space), what those it launched are at, and the
  * run marked open so a run naming it does not open it again inside itself.
  */
-export function RunTranscriptScope({
+function RunTranscriptScope({
   run,
   entries,
   children,

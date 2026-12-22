@@ -39,15 +39,6 @@ export function runFailureMessage(
   return (status === "failed" || status === "timeout") && error ? error : undefined;
 }
 
-/** A run's outcome in words: its own failure message, else its status's label. */
-export function runOutcomeText(
-  status: RunStatus,
-  error: string | undefined,
-  t: (key: string) => string,
-): string {
-  return runFailureMessage(status, error) ?? t(`common:status.${status}`);
-}
-
 /**
  * What a run's line reads of the run: from the host's `run_update` frames, and from the resource,
  * which alone carries the name and the counts (`undefined`: not said; `null`: none, or not recorded).

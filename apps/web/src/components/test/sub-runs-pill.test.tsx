@@ -11,9 +11,13 @@ import { SubRunsPill } from "../sub-runs-pill.tsx";
 await i18nReady;
 await i18n.changeLanguage("fr");
 
-function pill(over: Partial<SubRunsSummary>) {
+function pill(
+  over: Partial<SubRunsSummary>,
+  noun?: React.ComponentProps<typeof SubRunsPill>["noun"],
+) {
   const html = render(
     <SubRunsPill
+      noun={noun}
       subRuns={{
         total: 5,
         active: 0,
@@ -41,6 +45,10 @@ describe("SubRunsPill", () => {
   it("says a whole sentence to a screen reader", () => {
     expect(pill({ failed: 1, active: 2 }).spoken).toBe("5 sous-runs, 1 échec, 2 en cours");
     expect(pill({ total: 1 }).spoken).toBe("1 sous-run");
+    // A conversation names them its own way.
+    expect(pill({ failed: 1 }, "chat:transcript.run.subAgents").spoken).toBe(
+      "5 sous-agents, 1 échec",
+    );
   });
 
   it("draws nothing for a run with none below it", () => {

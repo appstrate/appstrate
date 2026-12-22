@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useId } from "react";
-import { WrenchIcon } from "lucide-react";
+import { ArrowRightIcon, WrenchIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { ConversationToolCall } from "@appstrate/module-chat/conversation-tools";
 import { activityCounts } from "@appstrate/ui/transcript/rows";
@@ -10,6 +10,7 @@ import { ToolCallDetail } from "@appstrate/ui/transcript/tool-response-detail";
 import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
 import { CallStep } from "@appstrate/ui/transcript/call-step";
 import { cn } from "@appstrate/ui/cn";
+import { Button } from "@appstrate/ui/components/button";
 import { IntegrationIcon } from "@appstrate/ui/components/integration-icon";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { Switch } from "@appstrate/ui/components/switch";
@@ -17,6 +18,7 @@ import { EmptyState, ErrorState } from "../../components/page-states";
 import { Waiting } from "../../components/loading-skeletons";
 import { SkeletonLine } from "../../components/skeleton-line";
 import { RowSpaceName } from "../../components/run-row";
+import { describeAgentsCount } from "../../lib/conversation-agents";
 import { formatDuration } from "../../lib/format-duration";
 import { useTranscriptWords } from "../../hooks/use-run-transcript";
 import {
@@ -25,9 +27,13 @@ import {
   useConversationTools,
   useToolLabel,
 } from "./use-conversation-tools";
+import { useConversationRuns } from "./use-conversation-lists";
 import { useChatTranslate } from "./use-chat-runtime";
 import { ShowInThreadAction } from "./show-in-thread-action";
 import { useOpenItem } from "./use-open-item";
+
+/** What the list below is: the agents' own calls are theirs. */
+const TITLE_CLASS = "flex min-h-10 items-center border-b px-4 text-sm font-medium";
 
 /** The line holding the lookups' switch: the whole line is its label, a 40 px target. */
 const SWITCH_LINE_CLASS = "flex min-h-10 items-center justify-between gap-3 border-b px-4";
@@ -107,7 +113,7 @@ function ToolCallStep({
 }
 
 /** A step line on its way: its icon's square and its label's bar. */
-function CallLineSkeleton({ width }: { width: string }) {
+export function CallLineSkeleton({ width }: { width: string }) {
   return (
     <div className="desktop-pointer:h-8 flex h-10 items-center gap-2">
       <Skeleton className="size-4 shrink-0 rounded-sm" />
@@ -117,12 +123,15 @@ function CallLineSkeleton({ width }: { width: string }) {
 }
 
 /**
- * The Tools tab while its calls are read: a turn's heading, its step lines. No lookups' switch:
+ * The Tools tab while its calls are read: the title, a turn's heading, its step lines. No lookups' switch:
  * the list draws it only when the calls hold a lookup.
  */
 function ToolsListSkeleton() {
   return (
     <Waiting>
+      <div className={TITLE_CLASS}>
+        <SkeletonLine className="w-36" />
+      </div>
       <div className={TURN_HEAD_CLASS}>
         <SkeletonLine className="w-12" />
       </div>
@@ -135,9 +144,43 @@ function ToolsListSkeleton() {
   );
 }
 
+/** What the agents called themselves, as one line leading to them; none without an agent. */
+function AgentsCallsLine({
+  conversationId,
+  active,
+  onShowAgents,
+}: {
+  conversationId: string;
+  active: boolean;
+  onShowAgents: () => void;
+}) {
+  const { t } = useTranslation("chat");
+  const { sum } = useConversationRuns(conversationId, active);
+  if (sum.agents === 0) return null;
+  const agents = describeAgentsCount(sum, t);
+  return (
+    <div className="text-muted-foreground flex min-h-10 flex-wrap items-center gap-x-2 border-t px-4 py-1 text-xs">
+      <span>
+        {sum.toolCalls === null
+          ? t("context.tools.callsUncounted", { agents })
+          : t("context.tools.calls", { count: sum.toolCalls, agents })}
+      </span>
+      <Button
+        variant="link"
+        size="sm"
+        className="desktop-pointer:h-7 h-10 px-0 text-xs"
+        onClick={onShowAgents}
+      >
+        {t("context.tools.seeAgents")}
+        <ArrowRightIcon />
+      </Button>
+    </div>
+  );
+}
+
 /**
- * The conversation's calls by turn, each heading counting its turn's calls as the thread's group
- * does, its lookups behind a switch the panel keeps. A call is a step line holding its detail;
+ * The assistant's own calls by turn, each heading counting its turn's calls as the thread's group
+ * does, its lookups behind a switch the panel keeps, then a line on the calls its agents made. A call is a step line holding its detail;
  * the one the panel holds open (`openToolCallId`, from the thread too) is listed even when it is a
  * hidden lookup.
  */
@@ -150,6 +193,7 @@ export function ConversationToolsList({
   missing,
   onOpenChange,
   onShowInThread,
+  onShowAgents,
 }: {
   conversationId: string | null;
   active: boolean;
@@ -160,6 +204,7 @@ export function ConversationToolsList({
   missing: boolean;
   onOpenChange: (call: ConversationToolCall, open: boolean) => void;
   onShowInThread: (call: ConversationToolCall) => void;
+  onShowAgents: () => void;
 }) {
   const { t } = useTranslation("chat");
   const chatT = useChatTranslate();
@@ -188,6 +233,7 @@ export function ConversationToolsList({
 
   return (
     <div>
+      <h3 className={TITLE_CLASS}>{t("context.tools.title")}</h3>
       {lookups > 0 ? (
         <div className={SWITCH_LINE_CLASS}>
           {/* The whole line is the switch's label: a 40 px target, the switch itself is smaller. */}
@@ -208,7 +254,7 @@ export function ConversationToolsList({
           const turnLookups = turnCalls.filter((call) => call.lookup).length;
           return (
             <section key={turn} aria-labelledby={`${switchId}-turn-${turn}`}>
-              <h3 id={`${switchId}-turn-${turn}`} className={TURN_HEAD_CLASS}>
+              <h4 id={`${switchId}-turn-${turn}`} className={TURN_HEAD_CLASS}>
                 <span className="shrink-0">{t("context.tools.turn", { turn })}</span>
                 <span className="ml-auto min-w-0 truncate font-normal">
                   {activityCounts(chatT, {
@@ -216,7 +262,7 @@ export function ConversationToolsList({
                     actions: turnCalls.length - turnLookups,
                   })}
                 </span>
-              </h3>
+              </h4>
               <div className={TURN_CALLS_CLASS}>
                 {shown
                   .filter((call) => call.turn === turn)
@@ -240,6 +286,11 @@ export function ConversationToolsList({
           );
         })
       )}
+      <AgentsCallsLine
+        conversationId={conversationId}
+        active={active}
+        onShowAgents={onShowAgents}
+      />
     </div>
   );
 }

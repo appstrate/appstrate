@@ -12,7 +12,6 @@ import {
   resolveAttachmentContent,
   runFactsOf,
   runFailureMessage,
-  runOutcomeText,
 } from "../src/ui/run-events.ts";
 
 describe("run-events helpers", () => {
@@ -23,16 +22,6 @@ describe("run-events helpers", () => {
     expect(runFailureMessage("failed", "")).toBeUndefined();
     expect(runFailureMessage("cancelled", "stopped")).toBeUndefined();
     expect(runFailureMessage("success", "stale")).toBeUndefined();
-  });
-
-  it("reads a run's outcome: its failure, else its status's label", () => {
-    const t = (key: string) => `<${key}>`;
-    expect(runOutcomeText("pending", undefined, t)).toBe("<common:status.pending>");
-    expect(runOutcomeText("running", "stale", t)).toBe("<common:status.running>");
-    expect(runOutcomeText("failed", "Gmail refused the token", t)).toBe("Gmail refused the token");
-    expect(runOutcomeText("failed", undefined, t)).toBe("<common:status.failed>");
-    expect(runOutcomeText("cancelled", "stopped", t)).toBe("<common:status.cancelled>");
-    expect(runOutcomeText("success", undefined, t)).toBe("<common:status.success>");
   });
 
   it("parses a GET /runs/:id run resource down to the lifecycle subset", () => {

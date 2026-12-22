@@ -50,7 +50,7 @@ export const REVEAL_RING_CLASS =
 
 /**
  * A line's anchor: focusable by script only, marked while it is the revealed one. A run's line is
- * anchored by its run as well (`runId`), so the panel's Runs tab finds it without its call.
+ * anchored by its run as well (`runId`), so the panel's Agents tab finds it without its call.
  */
 export function useRevealAnchor(toolCallId: string | undefined, runId?: string) {
   const { marked } = useRevealedToolCalls();

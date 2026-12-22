@@ -23,11 +23,12 @@ import { readShown, useConversationFiles } from "./use-conversation-lists";
 import { ConversationInfo } from "./conversation-info";
 import { ConversationSummary } from "./conversation-summary";
 import { ConversationToolsList } from "./conversation-tools-tab";
-import { ConversationRuns } from "./conversation-runs-tab";
+import { ConversationAgents } from "./conversation-agents-tab";
 import { ConversationFileRow } from "./conversation-file-row";
 import { openItemTrigger } from "./use-open-item";
 import {
-  openRunId,
+  openAgent,
+  openAgentOrigin,
   openToolCallId,
   revealMissed,
   shownFile,
@@ -93,12 +94,12 @@ const FILE_CLOSE_LABEL: Record<SidebarOrigin, string> = {
   thread: "context.collapse",
   list: "context.backToFiles",
   summary: "context.backToSummary",
-  runs: "context.backToRuns",
+  agents: "context.backToAgent",
 };
 
 /**
  * The file's frame IS the panel: its header replaces the panel's. Its X closes the panel, or goes
- * back to the file list, the summary or the run the file was opened from.
+ * back to the file list, the summary or the agent the file was opened from.
  */
 export function ShownFile({
   file,
@@ -217,7 +218,7 @@ function ConversationContext({
   dispatch: Dispatch<ConversationSidebarAction>;
   /** The phone's sheet has no header toggle beside it: it carries its own close. */
   closable: boolean;
-  /** "See in the thread": bring a call's or a run's line into view, where the panel leaves room for it. */
+  /** "See in the thread": bring a call's or an agent's line into view, where the panel leaves room for it. */
   onShowInThread: (item: ThreadItem) => void;
 }) {
   // The desktop column stays mounted while closed (for its transition): its
@@ -288,21 +289,20 @@ function ConversationContext({
         </AgentDetailPaneHeader>
         {tabs.map(({ id }) => (
           <TabsContent key={id} value={id} className="mt-0 min-h-0 overflow-auto">
-            {id === "runs" ? (
-              <ConversationRuns
+            {id === "agents" ? (
+              <ConversationAgents
                 conversationId={conversationId}
                 active={active}
-                openRunId={openRunId(state)}
+                open={openAgent(state)}
+                origin={openAgentOrigin(state)}
                 missing={revealMissed(state)}
-                onOpenChange={(run, open) =>
-                  dispatch(
-                    open
-                      ? { type: "show-item", item: { kind: "run", id: run.id } }
-                      : { type: "close-item" },
-                  )
+                onOpen={(agent, from) =>
+                  dispatch({ type: "show-item", item: { kind: "run", ...agent }, from })
                 }
-                onShowInThread={(run) => onShowInThread({ kind: "run", id: run.id })}
-                onSelectFile={(file) => dispatch({ type: "show-file", file, from: "runs" })}
+                onClose={() => dispatch({ type: "close-item" })}
+                onBack={() => dispatch({ type: "back" })}
+                onShowInThread={(runId) => onShowInThread({ kind: "run", id: runId })}
+                onSelectFile={(file) => dispatch({ type: "show-file", file, from: "agents" })}
               />
             ) : null}
             {id === "files" ? (
@@ -328,6 +328,7 @@ function ConversationContext({
                   )
                 }
                 onShowInThread={(call) => onShowInThread({ kind: "call", id: call.item.callId })}
+                onShowAgents={() => dispatch({ type: "select-tab", tab: "agents" })}
               />
             ) : null}
             {id === "summary" ? (
@@ -365,7 +366,7 @@ export function ConversationSidebar({
   // The line "See in the thread" asked for, while the phone's sheet closes over the thread.
   const pendingReveal = useRef<ThreadItem | null>(null);
   const reveal = (item: ThreadItem) => {
-    // Missed, the panel opens again on the call or the run to say so.
+    // Missed, the panel opens again on the call or the agent to say so.
     dispatch({ type: "revealed", item, found: revealThreadItem(item) });
   };
   const showInThread = (item: ThreadItem) => {

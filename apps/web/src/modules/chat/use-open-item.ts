@@ -11,7 +11,7 @@ export function openItemTrigger(container: ParentNode | null): HTMLElement | nul
 }
 
 /**
- * Props for a Runs or Tools item's disclosure root: once open it scrolls into view and its trigger takes the
+ * Props for an Agents or Tools item's disclosure root: once open it scrolls into view and its trigger takes the
  * focus, so an item opened from the thread, the summary or a missed reveal is in sight and reached.
  */
 export function useOpenItem(open: boolean) {
