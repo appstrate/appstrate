@@ -133,13 +133,10 @@ function ShownStoredFile({
     otherSpaceFileContext(file.spaceId, orgId, currentSpaceId),
     { spanning: !file.spaceId },
   );
-  // A file of another space (a conversation's) is copied and downloaded there, once it is known.
-  const context = otherSpaceFileContext(file.spaceId ?? data?.spaceId, orgId, currentSpaceId);
 
   return (
     <FileArtifact
       fileId={file.id}
-      context={context}
       file={data}
       isLoading={isLoading}
       error={error}

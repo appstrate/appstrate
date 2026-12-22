@@ -97,7 +97,7 @@ export async function stubRunTree(page: Page, spaceId: string, lead: Partial<Run
       json: { object: "list", data, total: data.length, hasMore: false },
     });
   });
-  await page.route(/\/api\/runs\/[a-z]+$/, async (route) => {
+  await page.route(/\/api\/(?:orgs\/[^/]+\/)?runs\/[a-z]+$/, async (route) => {
     const id = new URL(route.request().url()).pathname.split("/").pop();
     const run = runs.find((candidate) => candidate.id === id);
     await (run ? route.fulfill({ json: run }) : route.fallback());
