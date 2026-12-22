@@ -9,33 +9,7 @@
 import { describe, it, expect } from "bun:test";
 import { TOOL_INTEGRATION_META_KEY } from "@appstrate/mcp-transport";
 import { mcpToolForwardFactory } from "../src/mcp-forward.ts";
-import { entriesOf, runAgainstStub, stubGatewayModel } from "./helpers.ts";
-
-const chunk = (delta: unknown, finish: string | null) =>
-  `data: ${JSON.stringify({
-    id: "c1",
-    object: "chat.completion.chunk",
-    created: 0,
-    model: "gateway-model",
-    choices: [{ index: 0, delta, finish_reason: finish }],
-  })}\n\n`;
-
-/** One streamed turn calling `name` with `args`. */
-const toolCallTurn = (id: string, name: string, args: unknown) =>
-  new Response(
-    chunk(
-      {
-        role: "assistant",
-        tool_calls: [
-          { index: 0, id, type: "function", function: { name, arguments: JSON.stringify(args) } },
-        ],
-      },
-      null,
-    ) +
-      chunk({}, "tool_calls") +
-      "data: [DONE]\n\n",
-    { headers: { "Content-Type": "text/event-stream" } },
-  );
+import { entriesOf, runAgainstStub, stubGatewayModel, toolCallTurn } from "./helpers.ts";
 
 describe("PiRunner — integration identity on tool calls", () => {
   it("presents an integration tool's call under its integration, nothing on a harness tool", async () => {
@@ -67,8 +41,8 @@ describe("PiRunner — integration identity on tool calls", () => {
       },
       respond: () => {
         turn += 1;
-        if (turn === 1) return toolCallTurn("call_1", exposed, {});
-        if (turn === 2) return toolCallTurn("call_2", "output", { data: { ok: true } });
+        if (turn === 1) return toolCallTurn({ name: exposed, args: {} });
+        if (turn === 2) return toolCallTurn({ name: "output", args: { data: { ok: true } } });
         return new Response("stop", { status: 400 });
       },
     });

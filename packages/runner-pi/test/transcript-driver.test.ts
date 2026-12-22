@@ -787,7 +787,10 @@ describe("transcript driver — the `output` tool", () => {
   const outputEnd = (session: FakeSession, isError: boolean, id = "o") =>
     session.emit({ type: "tool_execution_end", toolCallId: id, toolName: "output", isError });
 
-  it("settles the loop once on the first successful call", () => {
+  const turnEnd = (session: FakeSession) =>
+    session.emit({ type: "turn_end", message: { role: "assistant", stopReason: "toolUse" } });
+
+  it("stops the loop at the end of the turn whose `output` succeeded, not before", () => {
     let settled = 0;
     const { session, driver } = drive({
       outputRequired: true,
@@ -796,11 +799,15 @@ describe("transcript driver — the `output` tool", () => {
       },
     });
     outputEnd(session, true, "o1");
+    turnEnd(session);
     expect(settled).toBe(0);
     outputEnd(session, false, "o2");
-    outputEnd(session, false, "o3");
-    expect(settled).toBe(1);
+    // A call made beside `output` is still running: stopping now would cut it.
     expect(driver.outputCompleted).toBe(true);
+    expect(settled).toBe(0);
+    session.emit({ type: "tool_execution_end", toolCallId: "b", toolName: "bash", isError: false });
+    turnEnd(session);
+    expect(settled).toBe(1);
   });
 
   it("fails the loop once `output` has refused its budget of calls", () => {
@@ -814,6 +821,7 @@ describe("transcript driver — the `output` tool", () => {
     for (let i = 0; i < MAX_OUTPUT_REJECTIONS; i += 1) outputEnd(session, true, `o${i}`);
     // A call of the same batch settling after the verdict changes nothing.
     outputEnd(session, false, "late");
+    turnEnd(session);
 
     expect(settled).toBe(1);
     expect(driver.outputCompleted).toBe(false);

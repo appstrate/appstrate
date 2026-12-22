@@ -40,7 +40,7 @@ export interface FakeSession extends DrivableSession, PromptableSession, ToolWid
   endMessage(message: Record<string, unknown>): void;
   /** Every message passed to `prompt()`, in order. */
   prompts: string[];
-  /** Times the driver's early-stop `onOutputSettled` fired (stands in for `session.abort()`). */
+  /** Times the driver's `onOutputSettled` fired (stands in for `session.abort()`). */
   aborts: number;
   /** Test hook: drives what the session does during a `prompt()` turn. */
   onPrompt?: (message: string) => void | Promise<void>;
@@ -419,6 +419,30 @@ export async function runAgainstStub(opts: {
     await server.stop(true);
     await rm(scratch, { recursive: true, force: true });
   }
+}
+
+/** One streamed `openai-completions` answer making `calls` in a single message, `call_1` first. */
+export function toolCallTurn(...calls: Array<{ name: string; args: unknown }>): Response {
+  const chunk = (delta: unknown, finish: string | null) =>
+    `data: ${JSON.stringify({
+      id: "c1",
+      object: "chat.completion.chunk",
+      created: 0,
+      model: "gateway-model",
+      choices: [{ index: 0, delta, finish_reason: finish }],
+    })}\n\n`;
+  const toolCalls = calls.map(({ name, args }, index) => ({
+    index,
+    id: `call_${index + 1}`,
+    type: "function",
+    function: { name, arguments: JSON.stringify(args) },
+  }));
+  return new Response(
+    chunk({ role: "assistant", tool_calls: toolCalls }, null) +
+      chunk({}, "tool_calls") +
+      "data: [DONE]\n\n",
+    { headers: { "Content-Type": "text/event-stream" } },
+  );
 }
 
 /** Names of the tools the first model request offered. */
