@@ -295,9 +295,9 @@ The key needs a few scopes, depending on what you run:
 | A remote run of a package id (`--local`)     | `agents:read` to download the bundle and read the space's run configuration, `skills:read` when the agent depends on a skill (the bundle carries it), `agents:run` to register the run |
 | A remote run of a bundle path                | `agents:run`, and `agents:write` too, because the run is registered with its manifest and prompt                                                                                       |
 | A remote run with integrations (the default) | `credential-proxy:call`                                                                                                                                                                |
-| A remote run with `--model-source preset`    | `llm-proxy:call`                                                                                                                                                                       |
+| A remote run with `--model-source preset`    | `models:read` to list the presets, `llm-proxy:call` to call the model                                                                                                                  |
 
-The last two are explained in [LLM proxy and credential proxy](#llm-proxy-and-credential-proxy). Mint the key with the narrowest list that covers your case.
+`credential-proxy:call` and `llm-proxy:call` are explained in [LLM proxy and credential proxy](#llm-proxy-and-credential-proxy). Mint the key with the narrowest list that covers your case.
 
 ### Call the API with an API key
 
@@ -347,7 +347,7 @@ The flags that matter most:
 
 `appstrate run --help` lists every flag, and the [CLI README](https://github.com/appstrate/appstrate/blob/main/apps/cli/README.md#appstrate-run) covers the rest of the command.
 
-`--model-source preset` reads the list of presets with the session of a CLI profile, not with the API key, so it needs `appstrate login` on that machine. A job that has only an API key must pass `--model-source env`.
+`--model-source preset` lists the presets with the credential of the run: the API key when there is one, and then no `appstrate login` is needed, else the profile's session. With a key it needs `APPSTRATE_ORG_ID`, and the key needs the scopes listed above. A job that brings its own LLM key passes `--model-source env`.
 
 When you run a package id with `--local`, the CLI also reads the space's run configuration for that agent (model, generation settings, stored input values) and applies it under your flags. Pass `--no-inherit` in CI so that a change made in the dashboard cannot alter a pipeline.
 

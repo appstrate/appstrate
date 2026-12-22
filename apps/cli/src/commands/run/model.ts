@@ -29,7 +29,7 @@ import type { ModelInputModality } from "@appstrate/core/module";
 import { isPiModelDialect } from "@appstrate/core/sidecar-types";
 import {
   isProxySupported,
-  listModelPresets,
+  listModelPresetsAs,
   PROXY_SUPPORTED_APIS,
   type ModelPreset,
 } from "../../lib/models.ts";
@@ -50,16 +50,17 @@ interface ResolvedModel {
 }
 
 interface PresetResolutionInputs {
-  /** CLI profile (for `GET /api/models` + bearer token lookup). */
-  profileName: string;
   /** Preset id. Optional — falls back to the org default when omitted. */
   modelId?: string;
-  /** Appstrate instance base URL (profile.instance). */
+  /** Appstrate instance base URL. */
   instance: string;
-  /** Bearer token to carry to `/api/llm-proxy/*`. Must have `llm-proxy:call`. */
+  /**
+   * The run's credential, API key or profile token: it lists the presets
+   * (`models:read`) and calls `/api/llm-proxy/*` (`llm-proxy:call`).
+   */
   bearerToken: string;
   /**
-   * Org id pinned on the profile. Forwarded as `X-Org-Id` on every
+   * Org id: `APPSTRATE_ORG_ID`, or the one pinned on the profile. Forwarded as `X-Org-Id` on every
    * upstream call so `requireOrgContext` resolves without falling back
    * to the header-less path (JWT auth uses `deferOrgResolution`, which
    * requires the header). API-key auth pre-resolves the org inline and
@@ -68,9 +69,9 @@ interface PresetResolutionInputs {
   orgId: string;
   /**
    * Test seam — inject a presets loader to avoid hitting the network in
-   * unit tests. Production calls `listModelPresets(profileName)`.
+   * unit tests. Production calls {@link listModelPresetsAs}.
    */
-  presetsLoader?: (profileName: string) => Promise<ModelPreset[]>;
+  presetsLoader?: typeof listModelPresetsAs;
 }
 
 const ENV_KEY_BY_PROVIDER: Record<string, string> = {
@@ -163,8 +164,12 @@ export function resolveModel(flags: ModelFlags): ResolvedModel {
  * before any LLM call goes out.
  */
 export async function resolvePresetModel(inputs: PresetResolutionInputs): Promise<ResolvedModel> {
-  const loader = inputs.presetsLoader ?? listModelPresets;
-  const presets = await loader(inputs.profileName);
+  const loader = inputs.presetsLoader ?? listModelPresetsAs;
+  const presets = await loader({
+    instance: inputs.instance,
+    accessToken: inputs.bearerToken,
+    orgId: inputs.orgId,
+  });
   const preset = pickPreset(presets, inputs.modelId);
   if (!isProxySupported(preset.apiShape)) {
     throw new ModelResolutionError(

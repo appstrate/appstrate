@@ -227,7 +227,6 @@ describe("resolvePresetModel — proxy routing per protocol", () => {
 
   it("routes openai-completions through /api/llm-proxy/openai-completions/v1", async () => {
     const { model, apiKey } = await resolvePresetModel({
-      profileName: "default",
       instance: "https://app.example.com",
       bearerToken: "ask_test",
       orgId: "org_1",
@@ -242,7 +241,6 @@ describe("resolvePresetModel — proxy routing per protocol", () => {
 
   it("routes anthropic-messages through /api/llm-proxy/anthropic-messages with bearer header injection", async () => {
     const { model, apiKey } = await resolvePresetModel({
-      profileName: "default",
       modelId: "preset_anthropic",
       instance: "https://app.example.com",
       bearerToken: "ask_test_bearer",
@@ -265,7 +263,6 @@ describe("resolvePresetModel — proxy routing per protocol", () => {
 
   it("routes mistral-conversations through /api/llm-proxy/mistral-conversations", async () => {
     const { model, apiKey } = await resolvePresetModel({
-      profileName: "default",
       modelId: "preset_mistral",
       instance: "https://app.example.com",
       bearerToken: "ask_test_mistral",
@@ -284,7 +281,6 @@ describe("resolvePresetModel — proxy routing per protocol", () => {
 
   it("never hands pi-ai an OAuth-shaped placeholder for an Anthropic preset", async () => {
     const { apiKey } = await resolvePresetModel({
-      profileName: "default",
       modelId: "preset_anthropic_apikey",
       instance: "https://app.example.com",
       bearerToken: "ask_test_apikey",
@@ -308,7 +304,6 @@ describe("resolvePresetModel — proxy routing per protocol", () => {
     // llm-proxy and die there. "No preset matches" would be a lie: it exists.
     await expect(
       resolvePresetModel({
-        profileName: "default",
         modelId: "preset_dead",
         instance: "https://app.example.com",
         bearerToken: "ask_test",
@@ -327,7 +322,6 @@ describe("resolvePresetModel — proxy routing per protocol", () => {
   it("rejects a dead org default rather than reporting no default is set", async () => {
     await expect(
       resolvePresetModel({
-        profileName: "default",
         instance: "https://app.example.com",
         bearerToken: "ask_test",
         orgId: "org_1",
@@ -346,7 +340,6 @@ describe("resolvePresetModel — proxy routing per protocol", () => {
 
   it("takes the dialect the platform sends", async () => {
     const { model } = await resolvePresetModel({
-      profileName: "default",
       instance: "https://app.example.com",
       bearerToken: "ask_test",
       orgId: "org_1",
@@ -382,7 +375,6 @@ describe("resolvePresetModel — proxy routing per protocol", () => {
     };
     const resolve = (limits: Partial<ModelPreset>) =>
       resolvePresetModel({
-        profileName: "default",
         instance: "https://app.example.com",
         bearerToken: "ask_test",
         orgId: "org_1",
@@ -404,7 +396,6 @@ describe("resolvePresetModel — proxy routing per protocol", () => {
     for (const pi_dialect of [undefined, { compat: {} }, "deepseek"]) {
       await expect(
         resolvePresetModel({
-          profileName: "default",
           instance: "https://app.example.com",
           bearerToken: "ask_test",
           orgId: "org_1",
@@ -421,7 +412,6 @@ describe("resolvePresetModel — proxy routing per protocol", () => {
 
   it("builds a preset with no `pi_provider` without a record: preset id on the wire, the default limits", async () => {
     const { model } = await resolvePresetModel({
-      profileName: "default",
       instance: "https://app.example.com",
       bearerToken: "ask_test",
       orgId: "org_1",
@@ -444,7 +434,6 @@ describe("resolvePresetModel — proxy routing per protocol", () => {
   it("rejects unsupported protocols with an actionable hint", async () => {
     await expect(
       resolvePresetModel({
-        profileName: "default",
         instance: "https://app.example.com",
         bearerToken: "ask_test",
         orgId: "org_1",
@@ -472,7 +461,6 @@ describe("resolvePresetModel — proxy routing per protocol", () => {
       ]
     }`);
     const { model } = await resolvePresetModel({
-      profileName: "default",
       instance: "https://app.example.com",
       bearerToken: "ask_test",
       orgId: "org_1",
@@ -484,7 +472,6 @@ describe("resolvePresetModel — proxy routing per protocol", () => {
   it("refuses an aliased preset, whose listing nulls its apiShape", async () => {
     await expect(
       resolvePresetModel({
-        profileName: "default",
         instance: "https://app.example.com",
         bearerToken: "ask_test",
         orgId: "org_1",

@@ -12,7 +12,7 @@
 
 import { LLM_PROXY_ROUTES } from "@appstrate/runner-pi";
 import type { OrgModelInfo } from "@appstrate/shared-types";
-import { apiList } from "./api.ts";
+import { apiList, apiListAs, type AuthContext } from "./api.ts";
 
 /**
  * One row of `GET /api/models`, derived from the server's wire type so a renamed
@@ -45,6 +45,11 @@ export function isProxySupported(apiShape: string | null): apiShape is string {
 
 export async function listModelPresets(profileName: string): Promise<ModelPreset[]> {
   return apiList<ModelPreset>(profileName, "/api/models");
+}
+
+/** {@link listModelPresets} with the credential a run already holds, API key or profile token. */
+export async function listModelPresetsAs(auth: AuthContext): Promise<ModelPreset[]> {
+  return apiListAs<ModelPreset>(auth, "/api/models");
 }
 
 /**
