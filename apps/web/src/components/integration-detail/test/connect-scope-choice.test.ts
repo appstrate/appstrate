@@ -93,8 +93,8 @@ describe("scopeChoiceFor", () => {
 });
 
 describe("agentScopes", () => {
-  const scopesOf = (entry: Parameters<typeof agentScopes>[3]) =>
-    agentScopes(choice(), MANIFEST, "google", entry);
+  const target = { choice: choice(), manifest: MANIFEST, authKey: "google", tools: [] };
+  const scopesOf = (entry: Parameters<typeof agentScopes>[1]) => agentScopes(target, entry);
 
   it("ticks the selectable scopes the agent's tools need, never the baseline", () => {
     expect(scopesOf({ tools: ["read_email", "send_email"] })).toEqual(["gmail.send"]);
@@ -111,8 +111,16 @@ describe("agentScopes", () => {
 
   it("ticks the scopes of the integration's default_tools for an agent that selects none", () => {
     const inherited = { ...MANIFEST, default_tools: ["send_email"] } as IntegrationManifestView;
-    expect(agentScopes(choice(), inherited, "google", {})).toEqual(["gmail.send"]);
+    expect(agentScopes({ ...target, manifest: inherited }, {})).toEqual(["gmail.send"]);
     expect(scopesOf({})).toEqual([]);
+  });
+
+  it("ticks nothing for a tool blocked in the space, unless the agent names its scope", () => {
+    const blocked = { ...target, tools: [{ name: "send_email", status: "blocked" as const }] };
+    expect(agentScopes(blocked, { tools: ["send_email"] })).toEqual([]);
+    expect(agentScopes(blocked, { tools: ["send_email"], scopes: ["gmail.send"] })).toEqual([
+      "gmail.send",
+    ]);
   });
 
   it("ticks nothing for an agent pinned to another auth", () => {
@@ -175,6 +183,13 @@ describe("toolOptions", () => {
       },
     ]);
   });
+
+  it("offers no blocked tool, and still one awaiting approval", () => {
+    const names = (status: "blocked" | "pending") =>
+      toolOptions({ ...target, tools: [{ name: "send_email", status }] }).map((o) => o.name);
+    expect(names("blocked")).toEqual([]);
+    expect(names("pending")).toEqual(["send_email"]);
+  });
 });
 
 describe("initialSelection", () => {
@@ -189,6 +204,15 @@ describe("initialSelection", () => {
     const start = initialSelection(target);
     expect(start.sources.map((s) => s.id)).toEqual([toolSourceId("send_email")]);
     expect(tickedScopes(start)).toEqual(["gmail.send"]);
+  });
+
+  it("ticks nothing for a blocked default tool", () => {
+    const tools = [{ name: "send_email", status: "blocked" as const }];
+    expect(initialSelection({ ...target, tools })).toEqual({
+      manual: [],
+      dropped: [],
+      sources: [],
+    });
   });
 
   it("ticks by hand a default scope no listed tool stands for", () => {

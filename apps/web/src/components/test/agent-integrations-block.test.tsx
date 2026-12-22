@@ -74,6 +74,7 @@ function candidate(isOwn: boolean): Candidate {
     missing_scopes: [],
     scope_fit: "unjudged",
     extra_scopes: [],
+    refused_broader: false,
     is_own: isOwn,
     allowed_actions: [],
   };
@@ -129,8 +130,6 @@ function renderCard(
       {
         manifest: { display_name: "Gmail", auths: { oauth: { type: "oauth2" } } },
         auths: [],
-        refuse_broader_connections: false,
-        organization: { refuse_broader_connections: false },
       },
     );
   }
@@ -145,8 +144,6 @@ function renderCard(
         },
         auths: [],
         active: entry.active ?? true,
-        refuse_broader_connections: false,
-        organization: { refuse_broader_connections: false },
       },
     ],
   );
@@ -538,8 +535,6 @@ function renderAs(
         manifest: { display_name: "Gmail", auths: { oauth: { type: "oauth2" } } },
         auths: [],
         active: opts.active ?? true,
-        refuse_broader_connections: false,
-        organization: { refuse_broader_connections: false },
         ...opts.detail,
       },
     ],

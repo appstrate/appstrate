@@ -42,7 +42,7 @@ describe("a default Gmail connection requests read access and no write access", 
     it(name, () => {
       const manifest = manifestOf(prefix);
       const scopes = Object.keys(manifest.auths ?? {}).flatMap((authKey) =>
-        defaultConnectionScopes(manifest, authKey),
+        defaultConnectionScopes(manifest, authKey, []),
       );
       expect([...scopes].sort()).toEqual([...DEFAULT_CONNECTION].sort());
       for (const write of [...WRITE_SCOPES, FULL_MAILBOX]) expect(scopes).not.toContain(write);

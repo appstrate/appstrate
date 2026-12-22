@@ -30,6 +30,7 @@ describe("connection choice", () => {
     scopes_granted: [],
     missing_scopes: [],
     extra_scopes: [],
+    refused_broader: false,
   };
   const refusal = (code: string) =>
     new ApiError(code, "en", 409, [

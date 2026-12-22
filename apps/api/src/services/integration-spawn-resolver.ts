@@ -8,22 +8,20 @@
  *
  *   1. Verifies the integration package exists + is active in the
  *      run's space (`space_packages`).
- *   2. Loads the integration's bundle bytes — system packages from the
- *      in-memory registry (loaded at boot), local packages from object
- *      storage via `downloadVersionZip`.
- *   3. Emits ONE spec per bound connection, decrypting each (oauth2: refreshed past the lead
- * window).
+ *   2. Reads the integration's manifest; the sidecar fetches the archive
+ *      the spec names.
+ *   3. Emits ONE spec per bound connection, decrypting each. A token about to expire is
+ *      refreshed first when the runner reads it from its environment or a file
+ *      ({@link fieldsForDelivery}).
  *   4. Materialises the `delivery.env` mapping into a flat env dict
- *      (one entry per env var, value taken from the credential field
- *      named in `from`).
+ *      (one entry per env var, its `value` template rendered on the credential).
  *
  * Integrations that are declared but not active / not connected are
  * skipped rather than aborting the run — the agent still spins up without
  * the missing integration's tools. That degradation is never silent: every
  * skip is returned to the caller as a {@link DroppedIntegration} so the run
  * pipeline can persist a `warning` step the operator (and the API) can
- * read back. The sidecar surfaces the same gap via its own `failed[]` log
- * line, which gives the operator two-sided diagnosis.
+ * read back.
  */
 
 import {
@@ -45,7 +43,9 @@ import {
   getLocalServerEnv,
   isUnauthenticatedIntegration,
   resolveEffectiveToolSelection,
-  selectedApiCallConfigs,
+  apiCallGrant,
+  getApiCallConfigs,
+  hiddenToolNames,
 } from "@appstrate/core/integration";
 import type {
   IntegrationManifest,
@@ -64,10 +64,12 @@ import { OBSERVED_TOOLS_MAX_COUNT } from "@appstrate/core/sidecar-types";
 
 import { UNAVAILABLE_INTEGRATION_REASONS } from "@appstrate/afps-runtime/bundle";
 import { isVariableTemplate } from "@appstrate/afps-shared/connection-variables";
+import { getErrorMessage } from "@appstrate/core/errors";
+import { bounded } from "../lib/bounded.ts";
+import { CREDENTIAL_FAILURE_SENTENCES } from "../lib/credential-failure.ts";
 import { checkEgressUrl } from "../lib/egress-host-guard.ts";
 import { logger } from "../lib/logger.ts";
 import {
-  apiCallBlocks,
   approvedFingerprintsByTool,
   isClosedRemoteCatalog,
   namedToolSelection,
@@ -82,6 +84,7 @@ import {
 import type { Actor } from "../lib/actor.ts";
 import { cascadeVerdict } from "./integration-connection-resolver.ts";
 import { isIntegrationActive, loadAccessibleConnectionById } from "./integration-connections.ts";
+import { refreshConnectionCredential } from "./integration-token-refresh.ts";
 import type { ConnectionVariables } from "./connect/connection-variables.ts";
 import {
   fetchIntegrationManifest,
@@ -92,6 +95,7 @@ import {
   renderRemoteSource,
   syntheticToolNames,
   renderCredentialTemplate,
+  buildConnectLogin,
   renderAuthAuthorizedUris,
   runnerEgressFor,
   parseFileMode,
@@ -451,21 +455,28 @@ async function resolveOne(
   // an approval is offered only at an approved definition, and on a closed remote catalog an
   // undeclared tool the agent names needs one to be offered at all.
   const policy = await loadToolPolicy({ orgId, spaceId }, integrationId, manifest);
-  const judgedConfigs = selectedApiCallConfigs(manifest, effectiveSelection).map((cfg) => ({
+  const hiddenNames = hiddenToolNames(manifest);
+  const withheldNames = new Set([...policy.blocks, ...hiddenNames]);
+  const apiGrants = getApiCallConfigs(manifest).map((cfg) => ({
     cfg,
-    ...apiCallBlocks(cfg, policy.blocks),
+    ...apiCallGrant(cfg, effectiveSelection, withheldNames),
   }));
-  // Selected and blocked: removed below, so the run says why the tool is missing.
-  const unavailableTools = judgedConfigs.flatMap(({ cfg, callBlocked, uploadBlocked }) => {
-    const name = callBlocked ? cfg.toolName : uploadBlocked ? cfg.uploadToolName! : undefined;
-    return name ? [{ name, reason: "blocked_in_space" as const }] : [];
-  });
-  const selectedApiCalls: ApiCallSpec[] = judgedConfigs
-    // An `api_upload` dispatches through its `api_call`: blocking the call removes both.
-    .filter(({ callBlocked }) => !callBlocked)
-    .map(({ cfg, uploadBlocked }) => {
+  // Never sent, so the run says here why they are missing. A name the manifest hides is a loss only
+  // when the selection spells it.
+  const lostApiTools = apiGrants
+    .flatMap(({ lost }) => lost)
+    .filter(
+      (name) =>
+        !hiddenNames.has(name) || (!wildcardSelection && effectiveSelection?.includes(name)),
+    );
+  const unavailableTools = lostApiTools.map((name) => ({
+    name,
+    reason: hiddenNames.has(name) ? ("hidden_tools" as const) : ("blocked_in_space" as const),
+  }));
+  const selectedApiCalls: ApiCallSpec[] = apiGrants
+    .filter(({ call }) => call)
+    .map(({ cfg, upload }) => {
       const auth = manifest.auths?.[cfg.authKey] as AfpsManifestAuth | undefined;
-      const upload = cfg.uploadProtocols.length > 0 && !uploadBlocked;
       return {
         authKey: cfg.authKey,
         toolName: cfg.toolName,
@@ -476,14 +487,13 @@ async function resolveOne(
       } satisfies ApiCallSpec;
     });
   const apiCallAuthKeys = new Set(selectedApiCalls.map((cfg) => cfg.authKey));
-  // A selection made only of blocked `api_call`/`api_upload` tools starts nothing, `required` or
-  // not: no spec and no drop; the run reports the tools in `metadata.unavailable_tools`
-  // (`blocked_in_space`), which marks it degraded.
-  const blockedNames = new Set(unavailableTools.map((t) => t.name));
+  // A selection made only of lost `api_call`/`api_upload` tools starts nothing, `required` or
+  // not: no spec and no drop; the run reports the tools in `metadata.unavailable_tools`, which
+  // marks it degraded.
   if (
-    Array.isArray(effectiveSelection) &&
-    blockedNames.size > 0 &&
-    effectiveSelection.every((name) => blockedNames.has(name))
+    lostApiTools.length > 0 &&
+    !wildcardSelection &&
+    effectiveSelection?.every((name) => lostApiTools.includes(name))
   ) {
     return { specs: [], drops: [], unavailable: unavailableTools };
   }
@@ -631,15 +641,13 @@ async function resolveOne(
   const uncheckable = gatedNames.slice(OBSERVED_TOOLS_MAX_COUNT);
   // The tools a spec exposes. A login tool is its auth's, never the agent's.
   // Blocked by the space, not hidden by the manifest: a run is told so.
-  // The `api_call` tools are removed above, never sent.
-  const blockedTools = policy.blocks.filter((name) => !platformTools.has(name));
-  const blockedSurface = blockedTools.length > 0 ? { blockedTools } : {};
+  const blockedSurface = policy.blocks.length > 0 ? { blockedTools: policy.blocks } : {};
   const fingerprintSurface =
     Object.keys(approvedToolFingerprints).length > 0 ? { approvedToolFingerprints } : {};
   const loginTools = getConnectToolNames(manifest);
-  const hiddenTools = [
-    ...new Set([...(manifest.hidden_tools ?? []), ...uncheckable, ...loginTools]),
-  ];
+  // A server's tool under a name of the platform's is never exposed, served to this run or not.
+  const reservedNames = [...platformTools].filter((name) => !policy.blocks.includes(name));
+  const hiddenTools = [...new Set([...hiddenNames, ...uncheckable, ...reservedNames])];
   const toolSurface = {
     ...(wildcardSelection && !closedWildcard
       ? {}
@@ -683,7 +691,7 @@ async function resolveOne(
         apiCallAuthKeys,
         requiredAuthKey,
       );
-      if (!deliveries) return { reason: "no_delivery", connectionLabel: pick.label };
+      if ("reason" in deliveries) return { ...deliveries, connectionLabel: pick.label };
       let server = serverSpec;
       if (perConnectionRemoteUrl) {
         const rendered = await renderConnectionRemoteUrl(
@@ -733,7 +741,10 @@ async function resolveOne(
     }
   }
   return {
-    specs,
+    // With no server and its `api_call` lost, a connection has nothing to start.
+    specs: specs.filter(
+      (spec) => spec.sourceKind !== "none" || spec.apiCalls || lostApiTools.length === 0,
+    ),
     drops,
     unavailable: specs.length > 0 ? unavailableTools : [],
     ...(networked && specs.length > 0 ? { requestsNetwork: true as const } : {}),
@@ -808,9 +819,66 @@ interface ResolvedDeliveries {
   egress?: NonNullable<IntegrationSpawnSpec["egress"]>;
 }
 
+/** Longest a launch waits on a provider: past it, the run starts with the token it has. */
+const LAUNCH_REFRESH_BUDGET_MS = 10_000;
+
+/**
+ * The credential fields to render a connection's deliveries from. A runner keeps for the whole run
+ * what `delivery.env` and `delivery.files` hold at its start, so a token about to expire is
+ * refreshed first; `delivery.http` and `api_call` refresh on each request. A refresh that fails or
+ * outlasts `budgetMs` leaves the stored token, which may still be valid; one that finds the
+ * credential dead drops the connection.
+ */
+export async function fieldsForDelivery(
+  input: Omit<Parameters<typeof refreshConnectionCredential>[0], "trigger">,
+  stored: Record<string, string>,
+  budgetMs = LAUNCH_REFRESH_BUDGET_MS,
+): Promise<{ fields: Record<string, string> } | IntegrationDrop> {
+  const { env, files } = input.authDef.delivery ?? {};
+  if (Object.keys({ ...env, ...files }).length === 0) return { fields: stored };
+
+  const log = {
+    integrationId: input.integrationId,
+    authKey: input.connection.authKey,
+    connectionId: input.connection.id,
+  };
+  try {
+    const outcome = await bounded(
+      refreshConnectionCredential({ ...input, trigger: { kind: "expiring" } }),
+      budgetMs,
+    );
+    if (outcome === "timeout") {
+      logger.warn("token refresh outlasted the launch budget; delivering the stored token", {
+        ...log,
+        budgetMs,
+      });
+      return { fields: stored };
+    }
+    if (outcome.status === "refreshed") return { fields: outcome.fields };
+    if (outcome.status === "kept") return { fields: stored };
+    logger.warn("integration credential not refreshed before the run", {
+      ...log,
+      outcome: outcome.status,
+      cause: outcome.cause,
+      detail: outcome.detail,
+    });
+    return outcome.status === "retry"
+      ? { fields: stored }
+      : { reason: "no_delivery", detail: CREDENTIAL_FAILURE_SENTENCES[outcome.cause] };
+  } catch (err) {
+    logger.warn("token refresh failed before the run; delivering the stored token", {
+      ...log,
+      error: getErrorMessage(err),
+    });
+    return { fields: stored };
+  }
+}
+
+const NO_DELIVERY: IntegrationDrop = { reason: "no_delivery" };
+
 /**
  * Delivery plan (env + http) for ONE bound connection, from its auth's `manifest.auths[X]`;
- * `null` when the row is no longer reachable or yields no usable delivery.
+ * a drop when the row is no longer reachable or yields no usable delivery.
  */
 async function resolveDeliveries(
   integrationId: string,
@@ -820,7 +888,7 @@ async function resolveDeliveries(
   connectionId: string,
   apiCallAuthKeys: ReadonlySet<string>,
   requiredAuthKey: string | undefined,
-): Promise<ResolvedDeliveries | null> {
+): Promise<ResolvedDeliveries | IntegrationDrop> {
   const auths = (manifest.auths ?? {}) as Record<string, AfpsManifestAuth>;
 
   const row = await loadAccessibleConnectionById(
@@ -836,7 +904,7 @@ async function resolveDeliveries(
       actorType: actor.type,
       connectionId,
     });
-    return null;
+    return NO_DELIVERY;
   }
 
   const auth = auths[row.authKey];
@@ -849,7 +917,7 @@ async function resolveDeliveries(
       authKey: row.authKey,
       connectionId: row.id,
     });
-    return null;
+    return NO_DELIVERY;
   }
 
   const { variables } = row;
@@ -861,24 +929,16 @@ async function resolveDeliveries(
   //
   // The run policy (`run_at`, `reauth_on`, `produces`) lives under
   // `connect._meta["dev.appstrate/connect"]`.
-  const httpDecl0 = auth.delivery?.http;
-  const connectMeta = getAppstrateConnectMeta(auth.connect);
-  const loginToolName = connectToolName(auth);
-  if (auth.type === "custom" && loginToolName && connectMeta?.run_at === "run-start") {
-    if (!httpDecl0) {
-      // A run-start connect.tool auth without delivery.http has nothing to
-      // inject the captured session into — the manifest is mis-declared.
-      logger.warn("run-start connect.tool auth has no delivery.http; skipping", {
-        integrationId,
-        authKey: row.authKey,
-      });
-      return null;
-    }
+  if (
+    auth.type === "custom" &&
+    connectToolName(auth) !== undefined &&
+    getAppstrateConnectMeta(auth.connect)?.run_at === "run-start"
+  ) {
     const inputs = decryptStoredCredential(
       () => decryptCredentialInputsToStringMap(row.credentialsEncrypted),
       { integrationId, authKey: row.authKey, connectionId: row.id },
     );
-    if (!inputs) return null;
+    if (!inputs) return NO_DELIVERY;
     if (Object.keys(inputs).length === 0) {
       // No persisted login secret → treat as not-connected for this run.
       // Do NOT spawn a half-broken session.
@@ -886,14 +946,18 @@ async function resolveDeliveries(
         integrationId,
         authKey: row.authKey,
       });
-      return null;
+      return NO_DELIVERY;
     }
-    // A connect auth's entries carry no credential field, only variables (AFPS §7.9).
-    const authorizedUris = renderAuthAuthorizedUris(auth, {}, variables);
-    const loginEgress =
-      getIntegrationSourceKind(manifest) === "local"
-        ? runnerEgressFor(auth, authorizedUris)
-        : undefined;
+    const login = buildConnectLogin(row.authKey, auth, variables, inputs);
+    if (!login) {
+      // A run-start connect.tool auth without delivery.http has nothing to
+      // inject the captured session into — the manifest is mis-declared.
+      logger.warn("run-start connect.tool auth has no delivery.http; skipping", {
+        integrationId,
+        authKey: row.authKey,
+      });
+      return NO_DELIVERY;
+    }
     return {
       authKey: row.authKey,
       variables,
@@ -901,26 +965,24 @@ async function resolveDeliveries(
       // No live session exists yet: `runConnectLogin` installs it at boot
       // (`source.setSessionOutputs`) on the source this flag has the sidecar create.
       httpDelivery: true,
-      connectLogin: {
-        toolName: loginToolName,
-        ...(connectMeta.produces ? { produces: connectMeta.produces } : {}),
-        authKey: row.authKey,
-        authType: auth.type,
-        authorizedUris: [...authorizedUris],
-        deliveryHttp: httpDecl0,
-        variables: { ...variables },
-        inputs,
-        ...(connectMeta.reauth_on ? { reauthOn: [...connectMeta.reauth_on] } : {}),
-      },
-      ...(loginEgress ? { egress: loginEgress } : {}),
+      connectLogin: login.connectLogin,
+      ...(login.egress && getIntegrationSourceKind(manifest) === "local"
+        ? { egress: login.egress }
+        : {}),
     };
   }
 
-  const fields = decryptStoredCredential(
+  const stored = decryptStoredCredential(
     () => decryptCredentialsToStringMap(row.credentialsEncrypted),
     { integrationId, authKey: row.authKey, connectionId: row.id },
   );
-  if (!fields) return null;
+  if (!stored) return NO_DELIVERY;
+  const delivered = await fieldsForDelivery(
+    { connection: row, integrationId, manifest, authDef: auth },
+    stored,
+  );
+  if ("reason" in delivered) return delivered;
+  const { fields } = delivered;
 
   const renderedUris = renderAuthAuthorizedUris(auth, fields, variables);
   const spawnEnv: Record<string, string> = {};
@@ -929,8 +991,8 @@ async function resolveDeliveries(
   let resolvedAtLeastOne = false;
 
   // ─── delivery.env ───
-  // AFPS: each entry carries a `{$credential.<field>}` value template
-  // (was the 1.x `{ from }` field pointer). Render it against the credential bag.
+  // AFPS: each entry carries a `{$credential.<field>}` value template, rendered
+  // against the credential bag.
   //
   // The server's literal `mcp_config.env` is merged under these by the caller.
   const envMap = auth.delivery?.env;
@@ -1058,9 +1120,8 @@ async function resolveDeliveries(
       ? runnerEgressFor(auth, renderedUris)
       : undefined;
 
-  // An auth with a selected api_call stays viable on the row alone: `custom`
-  // resolves no plan but its fields are served via the live endpoint.
-  if (!resolvedAtLeastOne && !apiCallAuthKeys.has(row.authKey)) return null;
+  // An `api_call` needs no delivery: the credential proxy reads the connection itself on each call.
+  if (!resolvedAtLeastOne && !apiCallAuthKeys.has(row.authKey)) return NO_DELIVERY;
   return {
     authKey: row.authKey,
     variables,

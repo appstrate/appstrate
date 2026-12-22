@@ -207,39 +207,46 @@ describe("resolveIntegrationSpawns — tool policy", () => {
   });
 });
 
-describe("resolveIntegrationSpawns — a blocked api_call", () => {
+describe("resolveIntegrationSpawns — a withheld api_call", () => {
   const API = "@orga/driveish";
   let ctx: TestContext;
 
   let unavailable: { integrationId: string; name: string; reason: string }[] = [];
 
-  async function spawnApi(blocks: string[]) {
+  async function spawnApi(
+    blocks: string[],
+    tools: string[] | "*" = ["api_call"],
+    hidden?: string[],
+  ) {
     await seedPackage({
       id: API,
       orgId: ctx.orgId,
       type: "integration",
       source: "local",
-      draftManifest: apiIntegrationManifest({
-        name: API,
-        version: "1.0.0",
-        apiCall: { authKey: "primary", uploadProtocols: ["google-resumable"] },
-        auths: {
-          primary: {
-            type: "api_key",
-            authorizedUris: ["https://api.example.com/**"],
-            credentialFields: ["api_key"],
-            delivery: { env: { TOKEN: { value: "{$credential.api_key}" } } },
+      draftManifest: {
+        ...apiIntegrationManifest({
+          name: API,
+          version: "1.0.0",
+          apiCall: { authKey: "primary", uploadProtocols: ["google-resumable"] },
+          auths: {
+            primary: {
+              type: "api_key",
+              authorizedUris: ["https://api.example.com/**"],
+              credentialFields: ["api_key"],
+              delivery: { env: { TOKEN: { value: "{$credential.api_key}" } } },
+            },
           },
-        },
-      }),
+        }),
+        ...(hidden ? { hidden_tools: hidden } : {}),
+      },
     });
     await seedSpacePackage(ctx.defaultSpaceId, API);
     await seedProxyConnection(ctx, API, "primary", { api_key: "k-1" });
-    await insertToolBlocks(policyTarget(ctx, API), blocks);
+    if (blocks.length > 0) await insertToolBlocks(policyTarget(ctx, API), blocks);
     const result = await resolveIntegrationSpawns({
       spaceId: ctx.defaultSpaceId,
       actor: { type: "user", id: ctx.user.id },
-      agentManifest: agentSelecting(API, "^1.0.0", ["api_call"]),
+      agentManifest: agentSelecting(API, "^1.0.0", tools),
       resolvedConnections: await bindAllConnections(API),
     });
     unavailable = result.unavailable;
@@ -251,11 +258,37 @@ describe("resolveIntegrationSpawns — a blocked api_call", () => {
     ctx = await createTestContext({ orgSlug: "orga" });
   });
 
-  it("is not granted to the run, upload companion included: a selection it empties starts nothing", async () => {
-    expect(await spawnApi(["api_call"])).toBeUndefined();
-    expect(unavailable).toEqual([
-      { integrationId: API, name: "api_call", reason: "blocked_in_space" },
-    ]);
+  const lost = (reason: string, ...names: string[]) =>
+    names.map((name) => ({ integrationId: API, name, reason }));
+
+  for (const tools of [["api_call"], ["api_upload"], ["api_call", "api_upload"]]) {
+    it(`blocked, starts nothing for ${JSON.stringify(tools)} and names each`, async () => {
+      expect(await spawnApi(["api_call"], tools)).toBeUndefined();
+      expect(unavailable).toEqual(lost("blocked_in_space", ...tools));
+    });
+  }
+
+  it("starts nothing for its blocked upload picked alone", async () => {
+    expect(await spawnApi(["api_upload"], ["api_upload"])).toBeUndefined();
+    expect(unavailable).toEqual(lost("blocked_in_space", "api_upload"));
+  });
+
+  it("hidden, starts nothing for a selection that spells it and names it", async () => {
+    expect(await spawnApi([], ["api_call"], ["api_call"])).toBeUndefined();
+    expect(unavailable).toEqual(lost("hidden_tools", "api_call"));
+  });
+
+  it("hidden, is not sent under every tool, nor its upload, and neither is named", async () => {
+    const spec = (await spawnApi([], "*", ["api_call"]))!;
+    expect(spec.apiCalls).toBeUndefined();
+    expect(spec.hiddenTools).toEqual(["api_call", "api_upload"]);
+    expect(unavailable).toEqual([]);
+  });
+
+  it("keeps the call without its hidden upload, which is no loss of the run", async () => {
+    const spec = (await spawnApi([], ["api_call"], ["api_upload"]))!;
+    expect(spec.apiCalls![0]!.uploadProtocols).toBeUndefined();
+    expect(unavailable).toEqual([]);
   });
 
   it("keeps the call when only its upload companion is blocked", async () => {

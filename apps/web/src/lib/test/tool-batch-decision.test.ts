@@ -29,6 +29,8 @@ const tool = (name: string, status: PolicyTool["organization_status"] = "pending
   name,
   status,
   organization_status: status,
+  unblocked_status: "pending",
+  admitted_by_auto: false,
   origin: "listed",
   modified: false,
   approval: null,

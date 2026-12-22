@@ -31,7 +31,6 @@
  * the result below.
  */
 
-import { getAppstrateConnectMeta } from "@appstrate/core/integration";
 import { createDecipheriv, randomBytes } from "node:crypto";
 
 import { toCredentialStringMap } from "@appstrate/connect/integration-credentials";
@@ -55,7 +54,7 @@ import {
   getLocalServerEnv,
 } from "@appstrate/core/integration";
 import { effectiveMcpServerType } from "@appstrate/core/mcp-server";
-import { runnerEgressFor, type AfpsManifestAuth } from "../integration-manifest-helpers.ts";
+import { buildConnectLogin, type AfpsManifestAuth } from "../integration-manifest-helpers.ts";
 import {
   getSandboxBackend,
   SANDBOX_BACKEND_MISSING_DETAIL,
@@ -130,13 +129,9 @@ interface ConnectRunExecutorOptions {
 
 /**
  * Build the single {@link IntegrationSpawnSpec} the connect-run sidecar boots.
- * Derives the spawn spec's TS-internal `authType` / `authorizedUris` /
- * `deliveryHttp` fields from the execution's manifest auth — the same fields
- * the spawn resolver emits for the run-start path. These names are
- * TS-internal (camelCase per the documented Zone 3 carve-out); the
- * snake_case-on-wire mapping (`authorized_uris`, `delivery.http`) happens at
- * serialization. Throws (mapped onto a structured strategy error) when the
- * manifest auth is mis-declared (missing auth or `delivery.http`).
+ * Its login payload is the one a run start carries ({@link buildConnectLogin}).
+ * Throws (mapped onto a structured strategy error) when the manifest auth is
+ * mis-declared (missing auth, login tool or `delivery.http`).
  */
 export async function buildConnectLoginSpec(
   execution: ConnectToolExecution,
@@ -148,10 +143,18 @@ export async function buildConnectLoginSpec(
       `connect-run: auth '${execution.authKey}' not declared on '${execution.integrationId}'`,
     );
   }
-  const deliveryHttp = auth.delivery?.http;
-  if (!deliveryHttp) {
+  const login = buildConnectLogin(
+    execution.authKey,
+    auth,
+    execution.variables,
+    // Same projection as the run-start re-bootstrap reads back from storage
+    // (`decryptCredentialInputsToStringMap`), so a login input is never
+    // delivered on the first login and lost on the next.
+    toCredentialStringMap(execution.inputs),
+  );
+  if (!login) {
     throw new Error(
-      `connect-run: auth '${execution.authKey}' has no delivery.http — nothing to inject the captured session into`,
+      `connect-run: auth '${execution.authKey}' has no login tool, or no delivery.http to inject the captured session into`,
     );
   }
 
@@ -174,11 +177,6 @@ export async function buildConnectLoginSpec(
     );
   }
   const version = execution.bundleVersion;
-
-  const connectMeta = getAppstrateConnectMeta(auth.connect);
-  const reauthOn = connectMeta?.reauth_on;
-  const authorizedUris = auth.authorized_uris ?? [];
-  const egress = runnerEgressFor(auth, authorizedUris);
 
   return {
     integrationId: execution.integrationId,
@@ -203,22 +201,9 @@ export async function buildConnectLoginSpec(
     // The sidecar creates the credentials source + MITM listener the login goes through; the
     // session itself is captured by runConnectLogin.
     httpDelivery: true,
-    connectLogin: {
-      toolName: execution.toolName,
-      ...(execution.produces ? { produces: execution.produces } : {}),
-      authKey: execution.authKey,
-      authType: auth.type,
-      authorizedUris: [...authorizedUris],
-      deliveryHttp,
-      variables: {},
-      // Same projection as the run-start re-bootstrap reads back from storage
-      // (`decryptCredentialInputsToStringMap`), so a login input is never
-      // delivered on the first login and lost on the next.
-      inputs: toCredentialStringMap(execution.inputs),
-      ...(reauthOn ? { reauthOn: [...reauthOn] } : {}),
-    },
+    connectLogin: login.connectLogin,
     // The login runner's MITM enforces the same allowlist as an agent run's.
-    ...(egress ? { egress } : {}),
+    ...(login.egress ? { egress: login.egress } : {}),
   };
 }
 

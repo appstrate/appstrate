@@ -70,6 +70,9 @@ import {
   translateResolutionError,
   requirementOf,
   rankByLeastPrivilege,
+  isInert,
+  loadScopeRules,
+  UNJUDGED_CANDIDATE,
   servingCandidates,
 } from "./integration-connection-resolver.ts";
 import type { ConnectionSwitch } from "./package-settings-audit.ts";
@@ -877,6 +880,8 @@ async function resolveAgentIntegrationPick(args: {
   runWarnings: ConnectionResolutionWarning[];
   /** Agent-level member pins, fetched once. */
   memberPins: MemberPinSummary[];
+  /** Agent-level, read once: what a candidate's scope verdict is judged by. */
+  scopeRules: Awaited<ReturnType<typeof loadScopeRules>>;
   /** Shared integration-manifest memo, so N integrations cost N fetches, not N². */
   manifestCache: IntegrationManifestCache;
 }): Promise<IntegrationAgentResolution> {
@@ -949,19 +954,25 @@ async function resolveAgentIntegrationPick(args: {
   // Ranked on the resolver's own scope selection, so a candidate's `missing_scopes` is the verdict's.
   // Without a manifest nothing is judged: the listing order stands.
   const ranked = manifest
-    ? rankByLeastPrivilege(requirement ?? { manifest, agentTools: [], agentScopes: [] }, scoped)
-    : scoped.map((row) => ({
-        row,
-        scopeFit: "unjudged" as const,
-        missingScopes: [],
-        extraScopes: [],
-      }));
+    ? rankByLeastPrivilege(
+        {
+          ...(requirement ?? { manifest, agentTools: [], agentScopes: [] }),
+          blockedTools: args.scopeRules.blockedTools.get(integrationId) ?? [],
+          refusesBroader:
+            requirement !== null &&
+            !isInert(requirement) &&
+            args.scopeRules.refusesBroader.has(integrationId),
+        },
+        scoped,
+      )
+    : scoped.map((row) => ({ row, scopeFit: "unjudged" as const, ...UNJUDGED_CANDIDATE }));
   const candidates: IntegrationCandidate[] = ranked.map(
-    ({ row, scopeFit, missingScopes, extraScopes }) => ({
+    ({ row, scopeFit, missingScopes, extraScopes, refusedBroader }) => ({
       ...row.c,
       missing_scopes: missingScopes,
       scope_fit: scopeFit,
       extra_scopes: extraScopes,
+      refused_broader: refusedBroader,
       is_own:
         actor.type === "user"
           ? row.c.owner_user_id === actor.id
@@ -1113,7 +1124,7 @@ export async function resolveAgentConnectionReadiness(args: {
   // the required-auth carve-out); the management DTO includes them so an inert
   // integration stays pinnable in the Connexions tab. Neither is derivable from
   // the other, but both are agent-level: one call each, not one per integration.
-  const [runResolution, pickResolution, memberPins] = await Promise.all([
+  const [runResolution, pickResolution, memberPins, scopeRules] = await Promise.all([
     resolveConnectionsForRun({
       agentManifest,
       packageId: agent.id,
@@ -1132,6 +1143,10 @@ export async function resolveAgentConnectionReadiness(args: {
     userId
       ? listMemberPinsForAgent(scope, agent.id, userId)
       : Promise.resolve([] as MemberPinSummary[]),
+    loadScopeRules(
+      scope,
+      declared.map((e) => e.id),
+    ),
   ]);
   const blockingIds = new Set(runResolution.errors.map((e) => e.integrationId));
   const judged = (resolution: ConnectionResolutionResult, id: string) =>
@@ -1153,6 +1168,7 @@ export async function resolveAgentConnectionReadiness(args: {
         resolution: pickResolution,
         runWarnings: runResolution.warnings,
         memberPins,
+        scopeRules,
         manifestCache,
       }),
     ),

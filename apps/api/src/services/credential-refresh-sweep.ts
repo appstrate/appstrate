@@ -12,8 +12,8 @@ import { integrationConnections, modelProviderCredentials } from "@appstrate/db/
 import { OAUTH_REFRESH_LEAD_MS } from "@appstrate/core/sidecar-types";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { mapWithConcurrency } from "@appstrate/core/map-with-concurrency";
-import { createQueue, type JobQueue } from "../infra/queue/index.ts";
 import { logger } from "../lib/logger.ts";
+import type { PeriodicJob } from "../lib/periodic-job.ts";
 import { ApiError } from "../lib/errors.ts";
 import type { AfpsManifestAuth } from "./integration-manifest-helpers.ts";
 import { credentialRevision } from "./integration-connections.ts";
@@ -22,25 +22,11 @@ import { refreshConnectionCredential } from "./integration-token-refresh.ts";
 import { listModelProviders } from "./model-providers/registry.ts";
 import { resolveOAuthModelProviderToken } from "./model-providers/token-resolver.ts";
 
-const SCAN_QUEUE_NAME = "credential-refresh-scan";
-const SCAN_SCHEDULER_ID = "credential-refresh-scan";
-/** Hourly at :43, off the hour and away from the other schedulers' minutes (0, 15-step, 17). */
-const SCAN_CRON = "43 * * * *";
-
 /** Rows claimed per source per scan; the rest is claimed by the next scan. */
 const CLAIM_LIMIT = 500;
 /** Once a day: one cron period short of 24 h, so scan-start jitter never defers a visit an hour. */
 const VISIT_INTERVAL_MS = 23 * 60 * 60 * 1000;
 const REFRESH_CONCURRENCY = 4;
-
-type ScanJobData = Record<string, never>;
-
-let scanQueue: JobQueue<ScanJobData> | null = null;
-
-async function getScanQueue(): Promise<JobQueue<ScanJobData>> {
-  if (!scanQueue) scanQueue = await createQueue<ScanJobData>(SCAN_QUEUE_NAME);
-  return scanQueue;
-}
 
 /** Not flagged, expires within the lead (or already has), and was not visited within the interval. */
 function due(
@@ -227,7 +213,7 @@ async function refreshModelCredential(id: string, refused: Set<string>): Promise
 }
 
 // ─────────────────────────────────────────────
-// Scan + job handlers
+// Scan + periodic job
 // ─────────────────────────────────────────────
 
 /** Run one claimed row's refresh; one failure never stops the others, the next visit is tomorrow. */
@@ -244,8 +230,14 @@ async function refreshIsolated(kind: string, id: string, refresh: () => Promise<
   }
 }
 
-/** One `now` for the due predicate and the visit stamp, so the interval does not drift. */
-export async function scanCredentialRefreshes(): Promise<{ integrations: number; models: number }> {
+/**
+ * One `now` for the due predicate and the visit stamp, so the interval does not drift. Once `stop`
+ * is aborted no refresh starts, so those in flight end, each keeping its rotated token; a claimed
+ * row left out is visited tomorrow.
+ */
+export async function scanCredentialRefreshes(
+  stop?: AbortSignal,
+): Promise<{ integrations: number; models: number }> {
   const now = new Date();
   const integrationIds = await claimIntegrationConnections(CLAIM_LIMIT, now);
   const modelIds = await claimModelCredentials(CLAIM_LIMIT, now);
@@ -262,14 +254,16 @@ export async function scanCredentialRefreshes(): Promise<{ integrations: number;
         refreshIsolated("model_provider_credential", id, () => refreshModelCredential(id, refused)),
     ),
   ];
-  await mapWithConcurrency(jobs, REFRESH_CONCURRENCY, (job) => job());
+  await mapWithConcurrency(jobs, REFRESH_CONCURRENCY, async (job) => {
+    if (!stop?.aborted) await job();
+  });
   return { integrations: integrationIds.length, models: modelIds.length };
 }
 
-async function handleScanJob(): Promise<void> {
+async function runScan(stop: AbortSignal): Promise<void> {
   const startedAt = Date.now();
   try {
-    const claimed = await scanCredentialRefreshes();
+    const claimed = await scanCredentialRefreshes(stop);
     logger.info("credential_refresh_scan_done", { claimed, durationMs: Date.now() - startedAt });
   } catch (err) {
     logger.error("credential_refresh_scan_failed", {
@@ -279,22 +273,9 @@ async function handleScanJob(): Promise<void> {
   }
 }
 
-/** Start the sweep workers and its hourly scan. Idempotent. */
-export async function initCredentialRefreshSweep(): Promise<void> {
-  const scan = await getScanQueue();
-  scan.process(handleScanJob, { concurrency: 1 });
-
-  await scan.upsertScheduler(
-    SCAN_SCHEDULER_ID,
-    { pattern: SCAN_CRON, tz: "UTC" },
-    { name: "scan", data: {} },
-  );
-  logger.info("Credential refresh sweep started", { cron: SCAN_CRON });
-}
-
-/** Stop the sweep workers. Idempotent. */
-export async function shutdownCredentialRefreshSweep(): Promise<void> {
-  await scanQueue?.shutdown();
-  scanQueue = null;
-  logger.info("Credential refresh sweep stopped");
-}
+export const credentialRefreshJob: PeriodicJob = {
+  name: "credential-refresh-scan",
+  schedulerId: "credential-refresh-scan",
+  cron: "43 * * * *", // off the hour, away from the other schedulers' minutes (0, 15-step, 17).
+  run: runScan,
+};

@@ -9,7 +9,8 @@
  * answers 401 otherwise, or fails with a 503 (and a `Retry-After`) when told to.
  */
 import { describe, it, expect, beforeAll, afterAll, beforeEach, spyOn } from "bun:test";
-import { truncateAll } from "../../helpers/db.ts";
+import { integrationConnections } from "@appstrate/db/schema";
+import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedPackage } from "../../helpers/seed.ts";
 import { flushRedis } from "../../helpers/redis.ts";
@@ -72,6 +73,7 @@ function loginManifest(origin: string, mutate?: (auth: LoginAuth) => void) {
 }
 
 interface LoginAuth {
+  required_identity_claims?: string[];
   credentials: { schema: { properties: Record<string, unknown> } };
   connect: {
     login: { request: Record<string, unknown>; outputs: Record<string, unknown> };
@@ -166,6 +168,23 @@ describe("declarative connect.login at the route boundary", () => {
       expect(raw).not.toContain(UPSTREAM_BODY);
     });
   }
+
+  it("connect/submit: refuses a login that lacks a required identity claim, and the form can be sent again", async () => {
+    await reseed(
+      loginManifest(server.url.origin, (auth) => {
+        auth.required_identity_claims = ["email"];
+      }),
+    );
+
+    const res = await submitHosted(ctx, { username: USERNAME, password: PASSWORD });
+
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as ProblemBody;
+    expect(body.code).toBe("identity_claims_missing");
+    expect(body.detail).toContain("'email'");
+    expect(body).not.toHaveProperty("connect_session_ended");
+    expect(await db.select().from(integrationConnections)).toHaveLength(0);
+  });
 
   it("connect/fields: answers a target slower than request_timeout_ms with 504 timeout", async () => {
     slow = true;

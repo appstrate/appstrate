@@ -27,6 +27,9 @@ import {
   remoteIntegrationManifest,
 } from "../../helpers/integration-manifests.ts";
 import type { IntegrationManifest } from "@appstrate/core/integration";
+import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
+import { buildConnectLoginSpec } from "../../../src/services/connect/connect-run-launcher.ts";
+import { OrchestratedStrategy } from "../../../src/services/connect/orchestrated-strategy.ts";
 
 const INTEG = "@orga/forge-mcp";
 
@@ -375,6 +378,74 @@ describe("resolveIntegrationSpawns — run-start connect.tool with connection va
       variables: { base_url: "https://mcp.example.com/forge" },
       inputs: { password: "s3cr3t" },
     });
+  });
+});
+
+describe("connect.tool login payload — dashboard connect and run start", () => {
+  it("is the same on both, the connection's variables included", async () => {
+    await truncateAll();
+    const ctx = await createTestContext({ orgSlug: "orga" });
+    const variables = { tenant: "acme" };
+    const manifest = withVariables(
+      localIntegrationManifest({
+        name: INTEG,
+        version: "0.1.0",
+        auths: {
+          session: {
+            type: "custom",
+            authorizedUris: ["https://acme.example.com/**"],
+            credentialFields: ["password"],
+            delivery: httpHeaderDelivery({ name: "Cookie", field: "sid" }),
+            connect: connectToolBlock({
+              tool: "login",
+              runAt: "run-start",
+              persistLoginSecret: true,
+              produces: ["sid"],
+              reauthOn: [401, 419],
+            }),
+          },
+        },
+        tools_policy: { search: {}, login: {} },
+      }),
+      {
+        schema: {
+          type: "object",
+          properties: { tenant: { type: "string" } },
+          required: ["tenant"],
+        },
+      },
+    );
+    await seedIntegration(ctx, manifest);
+
+    let connectSpec: IntegrationSpawnSpec | undefined;
+    await new OrchestratedStrategy({
+      run: async (execution) => {
+        connectSpec = await buildConnectLoginSpec(execution);
+        return { outputs: { sid: "s" }, expiresAt: null };
+      },
+    }).complete(
+      {
+        scope: { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+        actor: { type: "user", id: ctx.user.id },
+        integrationId: INTEG,
+        authKey: "session",
+        variables,
+      },
+      { kind: "fields", credentials: { password: "s3cr3t" } },
+    );
+    const { specs } = await resolve(ctx);
+
+    expect(connectSpec!.connectLogin).toMatchObject({
+      authorizedUris: ["https://acme.example.com/**"],
+      variables,
+    });
+    expect(connectSpec!.egress).toEqual({
+      authorizedUris: ["https://acme.example.com/**"],
+      declaredUris: ["https://acme.example.com/**"],
+      allowAllUris: false,
+    });
+    expect(specs[0]!.connectLogin).toEqual(connectSpec!.connectLogin);
+    expect(specs[0]!.egress).toEqual(connectSpec!.egress);
   });
 });
 

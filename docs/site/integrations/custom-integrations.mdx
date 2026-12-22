@@ -103,6 +103,7 @@ Points that matter:
 - `scope_separator` defaults to a space. Some providers use a comma, for example Slack, Pinterest and Linear.
 - `new_connection_params`, next to it, lists authorize parameters sent on a new connection only, never on a reconnect. `{ "prompt": "select_account" }` makes Google or Microsoft ask which account to use instead of taking the one the browser is signed in to. Declare it only for a provider that documents the parameter: some refuse a `prompt` they do not know.
 - `identity_claims` maps the provider's user payload to an `account_id` (for example `"account_id": "$.email"`), which labels the connection and tells two accounts of the same service apart. Keys must be snake_case, and the platform refuses a manifest that uses another spelling. Without `account_id`, connections fall back to `Connexion 1`, `Connexion 2`.
+- `required_identity_claims` lists the claims a connection must provide, by the name the provider's payload uses (`["email"]`). It holds for every way of connecting: an OAuth sign-in, a `connect.login` or `connect.tool` login, whose outputs are the payload, and typed fields, where a claim is the name of a field. A connection that lacks one is refused with `identity_claims_missing` and nothing is stored. The one exception is a `connect.tool` with `run_at: "run-start"`, which logs in at each run and has no identity to check when the account is connected.
 - `callback_url_hint` and `setup_guide` give the admin the steps shown when they register the OAuth app. Use the `{{callback_url}}` placeholder for the redirect URI.
 - An admin still has to register an OAuth client for it, as described in [How integrations work](/integrations/how-integrations-work#setting-up-an-integration). The `@acme` scope has no system client.
 
@@ -235,6 +236,7 @@ The integration's auth says where the credential lands inside the runner. A loca
 - `delivery.env` maps an environment variable name to an object: `{ "value": "{$credential.api_key}", "sensitive": true }`. A bare string is refused.
 - `delivery.files` maps an absolute path to `{ "value": "{$credential.client_cert}", "mode": "0400" }`. `mode` is an octal string and defaults to `"0400"`. Paths under system directories are refused when the runner starts (the import does not check them), so keep to `/run/secrets/`. On the Firecracker backend, a path outside `/run/secrets/` and `/tmp/` is refused too.
 - `delivery.http` cannot be combined with `env` or `files` on the same auth.
+- The server receives the credential once, when the run starts. An OAuth token about to expire is refreshed first, but it is not renewed during the run, so a run that lasts longer than the token ends up calling with an expired one.
 
 The credential reaches only the runner, never the model. The runner's network access is limited to the auth's `authorized_uris`, rendered for the connection, so declare every host the server must call. Its HTTP traffic is routed through the sidecar, and a server that starts child processes must pass its own `process.env` on to them, or their requests cannot get out.
 

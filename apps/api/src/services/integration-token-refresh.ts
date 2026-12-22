@@ -48,8 +48,6 @@ import { getErrorMessage } from "@appstrate/core/errors";
 interface IntegrationRefreshResult {
   /** Decrypted credentials — snake_case wire keys only (`toCredentialStringMap`). */
   fields: Record<string, string>;
-  /** Parsed `expires_at` from the token response, or `null` if upstream did not return `expires_in`. */
-  expiresAt: Date | null;
   /** Of the stored credential these fields are: the one an upstream rejection would name. */
   credentialRevision: string;
 }
@@ -133,7 +131,6 @@ async function refreshUnderLock(
       if (row.expiresAt && row.expiresAt.getTime() - Date.now() > OAUTH_REFRESH_LEAD_MS) {
         return {
           fields: decryptCredentialsToStringMap(row.credentialsEncrypted),
-          expiresAt: row.expiresAt,
           credentialRevision: row.credentialRevision,
         };
       }
@@ -247,7 +244,7 @@ async function doRefresh(
     auditScopeChange({ connectionId, orgId, spaceId }, heldScopes, responseScopes);
   }
   await recordClientRefreshError(orgId, clientRef, null);
-  return { fields: newCreds, expiresAt, credentialRevision: written.credentialRevision };
+  return { fields: newCreds, credentialRevision: written.credentialRevision };
 }
 
 /** A grant the provider changed on its own reaches every agent the connection serves. Not awaited: hot path. */
@@ -330,7 +327,6 @@ type ConnectionRefreshOutcome =
   | {
       status: "refreshed";
       fields: Record<string, string>;
-      expiresAt: Date | null;
       credentialRevision: string;
     }
   | { status: "kept"; cause?: CredentialFailureCause; detail?: string }

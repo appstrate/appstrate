@@ -323,7 +323,7 @@ function CandidateLines({
         </span>
       ) : (
         <ScopeSummaryText
-          manifest={picker.manifest}
+          integration={{ manifest: picker.manifest, auths: picker.authStatuses }}
           authKey={c.auth_key}
           scopes={c.scopes_granted}
         />

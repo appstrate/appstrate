@@ -24,7 +24,7 @@ function cellOf(id: string): DataColumn<ConnectionRow>["cell"] {
   function Probe(): ReactElement | null {
     columns = useConnectionColumns({
       packageId: "@appstrate/google-drive",
-      manifestOf: () => ({}) as IntegrationManifestView,
+      integrationOf: () => ({ manifest: {} as IntegrationManifestView, auths: [] }),
       userId: "user_1",
       isAdminOf: () => false,
       spanning: false,

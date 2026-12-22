@@ -67,6 +67,7 @@ interface Detail {
     description?: string;
     status: string;
     organization_status: string;
+    unblocked_status: string;
     origin: string;
     modified: boolean;
     block_level?: string;
@@ -96,6 +97,8 @@ interface View {
     description?: string;
     status: string;
     organization_status: string;
+    unblocked_status: string;
+    admitted_by_auto: boolean;
     modified: boolean;
     approval: { approved_by: string | null; approved_at: string } | null;
     block: { blocked_by: string | null; blocked_at: string; level: string } | null;
@@ -872,6 +875,8 @@ describe("integration tool policy routes", () => {
         block_level: "organization",
         approval: null,
         block: { blocked_by: ctx.user.id, level: "organization" },
+        // Lifting the block would only send it to review.
+        unblocked_status: "pending",
       });
       expect(tools.get("gone")).toMatchObject({ status: "missing", approval: null, block: null });
       expect(tools.get("gone")?.description).toBeUndefined();
@@ -882,6 +887,7 @@ describe("integration tool policy routes", () => {
         status: "blocked",
         block_level: "space",
         organization_status: "available",
+        unblocked_status: "available",
       });
       expect(await catalogEntry("new_tool")).toMatchObject({
         status: "blocked",
@@ -1025,6 +1031,23 @@ describe("integration tool policy routes", () => {
       expect(events).toEqual([
         { before: { toolAdmission: "review" }, after: { toolAdmission: "auto" } },
       ]);
+    });
+
+    it("says beforehand which tools the `auto` rule approves, exactly those it then approves", async () => {
+      await listed(tool("read_file"), tool("peek"), tool("stopped"));
+      expect((await sendOrg("POST", "/blocks", { tools: ["stopped"] })).status).toBe(204);
+      // A changed definition of a declared tool, a new tool, and one the organization blocks.
+      await listed(tool("read_file", "Reads, v2"), tool("peek"), tool("stopped"));
+      const admitted = async () =>
+        (await orgView()).tools.filter((t) => t.admitted_by_auto).map((t) => t.name);
+      const before = new Set((await policyRows()).approvals);
+
+      const announced = await admitted();
+      expect(announced).toEqual(["read_file", "peek"]);
+      expect((await sendOrg("PUT", "/admission", { tool_admission: "auto" })).status).toBe(200);
+      const approved = (await policyRows()).approvals.filter((row) => !before.has(row));
+      expect(approved.map((row) => row.split(":")[0]!).sort()).toEqual([...announced].sort());
+      expect(await admitted()).toEqual([]);
     });
 
     it("applies a changed rule to the tools waiting now; the same rule writes nothing, a stricter one withdraws nothing", async () => {

@@ -26,7 +26,7 @@ import { rowActionsColumn } from "../row-actions-column";
 import { CellText } from "../table-cells";
 import { isConnectionOwnedBy } from "../integration-connect/connection-ownership";
 import type { ConnectionAuthContext } from "../../lib/integration-presentation";
-import type { IntegrationManifestView } from "../../hooks/use-integrations";
+import type { GrantSource } from "../integration-connect/scope-summary-text";
 import type { ConnectionRow } from "../../lib/connection-rows";
 import { useRowSpacesColumn } from "../space-column";
 import { formatDateField } from "../../lib/format-date";
@@ -216,7 +216,7 @@ export function useIntegrationClientColumns({
  */
 export function useConnectionColumns({
   packageId,
-  manifestOf,
+  integrationOf,
   userId,
   isAdminOf,
   authForConnection,
@@ -224,8 +224,8 @@ export function useConnectionColumns({
   spanning,
 }: {
   packageId: string;
-  /** Names the granted scopes by each auth's `scope_catalog`, as the row's space reads it. */
-  manifestOf: (connection: ConnectionRow) => IntegrationManifestView;
+  /** The integration as the row's space reads it: names the granted scopes and the default ones. */
+  integrationOf: (connection: ConnectionRow) => GrantSource;
   userId: string | undefined;
   /** Whether the reader configures the integration in the row's space. */
   isAdminOf: (connection: ConnectionRow) => boolean;
@@ -249,7 +249,7 @@ export function useConnectionColumns({
           <ConnectionSubtitle
             connection={c}
             method={methodLabel(c)}
-            manifest={manifestOf(c)}
+            integration={integrationOf(c)}
             authKey={authForConnection(c).authKey}
           />
         </AccountCell>

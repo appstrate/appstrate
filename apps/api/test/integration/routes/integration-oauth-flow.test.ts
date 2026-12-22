@@ -82,6 +82,7 @@ async function setup(
     authorizationParams?: Record<string, string>;
     refreshTokenIssuance?: "default" | "not_supported";
     resource?: string;
+    requiredIdentityClaims?: string[];
     /** Declare `code_challenge_methods_supported: ["S256"]` (default true). */
     declaresPkce?: boolean;
   },
@@ -111,6 +112,9 @@ async function setup(
             ? { refreshTokenIssuance: manifest.refreshTokenIssuance }
             : {}),
           ...(manifest.resource ? { resource: manifest.resource } : {}),
+          ...(manifest.requiredIdentityClaims
+            ? { requiredIdentityClaims: manifest.requiredIdentityClaims }
+            : {}),
           delivery: httpHeaderDelivery({
             name: "Authorization",
             prefix: "Bearer ",
@@ -1059,6 +1063,24 @@ describe("integration OAuth2 flow (conformant provider)", () => {
     expect(html).toContain("is no longer available");
     expect(html).not.toContain("expired");
     expect(provider.tokenRequests).toHaveLength(0);
+    expect(await storedConnection()).toBeNull();
+  });
+
+  it("says that the account lacks an identity claim the integration requires", async () => {
+    startProvider({
+      clientId: "cid",
+      clientSecret: "shh",
+      acceptedAuthMethods: ["client_secret_post"],
+    });
+    await setup(
+      ctx,
+      provider,
+      { tokenEndpointAuthMethod: "client_secret_post", requiredIdentityClaims: ["employee_id"] },
+      { clientId: "cid", clientSecret: "shh" },
+    );
+    const html = await consentAndCallback(await beginConnect(ctx));
+
+    expect(html).toContain("does not provide all the identity information");
     expect(await storedConnection()).toBeNull();
   });
 

@@ -45,6 +45,8 @@ const pending: ToolPolicy = {
       name: "search",
       status: "pending",
       organization_status: "pending",
+      unblocked_status: "pending",
+      admitted_by_auto: true,
       origin: "listed",
       modified: false,
       approval: null,

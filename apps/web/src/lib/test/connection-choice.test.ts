@@ -31,6 +31,7 @@ const CANDIDATE = {
   scopes_granted: [],
   missing_scopes: [],
   extra_scopes: [],
+  refused_broader: false,
 };
 
 describe("integrationIdOfField", () => {
@@ -303,6 +304,7 @@ describe("candidate labels", () => {
     scopes_granted: [],
     missing_scopes: [],
     extra_scopes: [],
+    refused_broader: false,
   };
 
   it("names the account and keeps a live own connection selectable", () => {

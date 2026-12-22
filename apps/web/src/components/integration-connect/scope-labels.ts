@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import {
-  defaultConnectionScopes,
-  expandScopesGranted,
-  type IntegrationManifest,
-} from "@appstrate/core/integration";
+import { expandScopesGranted, type IntegrationManifest } from "@appstrate/core/integration";
 
 const SUMMARY_MAX = 2;
 
@@ -20,18 +16,17 @@ export function scopeLabels(
 }
 
 /**
- * A non-empty grant in one line, non-default scopes first, `+N`-folded; `null` when it is the
- * defaults exactly. An IdP echo the catalog does not declare is left out, and a default the IdP
- * did not echo is never reported missing.
+ * A non-empty grant in one line, non-default scopes first, `+N`-folded; `null` when it is exactly
+ * the `defaults` a new connection requests. An IdP echo the catalog does not declare is left out,
+ * and a default the IdP did not echo is never reported missing.
  */
 export function summarizeScopes(
   manifest: IntegrationManifest | undefined,
   authKey: string,
   scopes: readonly string[],
+  defaults: readonly string[],
 ): string | null {
-  const auth = manifest?.auths?.[authKey];
-  const defaults = manifest ? defaultConnectionScopes(manifest, authKey) : [];
-  const catalog = auth?.scope_catalog ?? [];
+  const catalog = manifest?.auths?.[authKey]?.scope_catalog ?? [];
   const declared = catalog.length
     ? scopes.filter((s) => catalog.some((entry) => entry.value === s))
     : scopes;

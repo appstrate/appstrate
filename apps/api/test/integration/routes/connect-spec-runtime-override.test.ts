@@ -69,7 +69,7 @@ async function execution(ctx: TestContext): Promise<ConnectToolExecution> {
     manifest: read.manifest,
     bundleVersion: read.version,
     scope: { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
-    toolName: "login",
+    variables: {},
     inputs: {},
     inputFields: ["email", "password"],
   };

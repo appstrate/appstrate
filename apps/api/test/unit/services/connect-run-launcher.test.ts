@@ -95,8 +95,7 @@ function execution(): ConnectToolExecution {
     authKey: "session",
     manifest: MANIFEST,
     bundleVersion: BUNDLE_VERSION,
-    toolName: "login",
-    produces: ["session_token"],
+    variables: {},
     inputs: { email: "a@b.c", password: "pw" },
     inputFields: ["email", "password"],
   };

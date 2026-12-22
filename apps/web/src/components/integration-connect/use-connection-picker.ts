@@ -63,12 +63,12 @@ export interface ConnectionPickerOptions {
   authStatuses: IntegrationAuthStatus[];
   agentTools: string[] | "*" | undefined;
   agentScopes: string[] | undefined;
+  /** The integration's tools blocked in the space. */
+  blockedTools: string[];
   persistence: ConnectionPickerPersistence;
   /** Version the readiness verdict is read for, so a launch form matches what it runs. Omitted: the server's default. */
   version?: string;
   scheduleId?: string;
-  /** The integration refuses connections granting more than the agent asks (`excess_scopes`). */
-  refusesBroader?: boolean;
 }
 
 /** `openPopup` is injectable for tests (must resolve `true` once active integration queries refetched). */
@@ -109,10 +109,10 @@ export function useConnectionPicker(
     authStatuses,
     agentTools,
     agentScopes,
+    blockedTools,
     persistence,
     version,
     scheduleId,
-    refusesBroader,
   }: ConnectionPickerOptions,
   deps: ConnectionPickerDeps = {},
 ) {
@@ -151,7 +151,7 @@ export function useConnectionPicker(
     (k) => connectable.has(k) && (requiredAuthKey === null || k === requiredAuthKey),
   );
   const requiredScopesFor = (authKey: string) =>
-    requiredScopesForAgent({ manifest, authKey, agentTools, agentScopes });
+    requiredScopesForAgent({ manifest, authKey, agentTools, agentScopes, blockedTools });
 
   // `required` is unknown before the entry: "no connection" must not be offered for a required one.
   if (isPending || !entry) return null;
@@ -188,9 +188,6 @@ export function useConnectionPicker(
     scopeLabels(manifest, c.auth_key, c.missing_scopes);
   const extraScopeLabels = (c: IntegrationCandidate) =>
     scopeLabels(manifest, c.auth_key, c.extra_scopes);
-  // The resolver judges no inert requirement, whatever the setting.
-  const refuses = (c: IntegrationCandidate) =>
-    !!refusesBroader && !entry.inert && c.scope_fit === "broader";
   const connectsWithAgentScopes = (authKey: string) =>
     auths[authKey]?.type === "oauth2" && requiredScopesFor(authKey).length > 0;
   const ownerLabel = (c: IntegrationCandidate): string =>
@@ -258,7 +255,7 @@ export function useConnectionPicker(
         .map((conn) => ({ kind: "underScoped" as const, conn })),
       // Imposed ones too: the amber state alone would not name what is refused.
       ...[...conns(imposedIds), ...bound]
-        .filter(refuses)
+        .filter((c) => c.refused_broader)
         .map((conn) => ({ kind: "excessScopes" as const, conn })),
     ];
   };
@@ -272,7 +269,9 @@ export function useConnectionPicker(
   const shownConns = conns(shownIds);
   const gatesRun =
     overrideMode && explicitIds !== null && !closedLock
-      ? shownConns.some((c) => c.missing_scopes.length > 0 || c.needs_reconnection || refuses(c)) ||
+      ? shownConns.some(
+          (c) => c.missing_scopes.length > 0 || c.needs_reconnection || c.refused_broader,
+        ) ||
         unavailableIds.length > 0 ||
         imposedUnavailableIds.length > 0 ||
         shownIds.length > MAX_CONNECTIONS_PER_INTEGRATION ||
@@ -283,7 +282,9 @@ export function useConnectionPicker(
   const boundConns = closedLock ? conns(lockedConnectionIds) : shownConns;
   const grantedBeyond = [
     ...new Set(
-      boundConns.filter((c) => c.scope_fit === "broader" && !refuses(c)).flatMap(extraScopeLabels),
+      boundConns
+        .filter((c) => c.scope_fit === "broader" && !c.refused_broader)
+        .flatMap(extraScopeLabels),
     ),
   ];
 
@@ -440,9 +441,9 @@ export function useConnectionPicker(
     clearWriteError,
     ownerLabel,
     manifest,
+    authStatuses,
     missingScopeLabels,
     extraScopeLabels,
-    refuses,
     grantedBeyond,
     connectsWithAgentScopes,
     oauthPending,

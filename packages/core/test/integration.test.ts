@@ -36,6 +36,7 @@ import {
   authRequiredScopes,
   defaultConnectionScopes,
   resolveIntegrationToolCatalog,
+  apiCallGrant,
   selectedApiCallConfigs,
   findNonSnakeCaseIdentityClaimKeys,
   findCleartextInjectedCredentials,
@@ -2208,21 +2209,34 @@ describe("scopesContributedByTools / requiredScopesForAgent", () => {
         manifest: m,
         authKey: "oauth",
         agentTools: ["read_tool", "admin_tool"],
+        blockedTools: [],
       }).sort(),
     ).toEqual(["admin:org", "read:org"].sort());
   });
 
   it("returns [] with no tools selected", () => {
-    expect(scopesContributedByTools({ manifest: m, authKey: "oauth", agentTools: [] })).toEqual([]);
+    expect(
+      scopesContributedByTools({ manifest: m, authKey: "oauth", agentTools: [], blockedTools: [] }),
+    ).toEqual([]);
   });
 
   it("reads no selection as the integration's default_tools", () => {
     const inherited = { ...m, default_tools: ["admin_tool"] } as IntegrationManifest;
     expect(
-      scopesContributedByTools({ manifest: inherited, authKey: "oauth", agentTools: undefined }),
+      scopesContributedByTools({
+        manifest: inherited,
+        authKey: "oauth",
+        agentTools: undefined,
+        blockedTools: [],
+      }),
     ).toEqual(["admin:org"]);
     expect(
-      scopesContributedByTools({ manifest: m, authKey: "oauth", agentTools: undefined }),
+      scopesContributedByTools({
+        manifest: m,
+        authKey: "oauth",
+        agentTools: undefined,
+        blockedTools: [],
+      }),
     ).toEqual([]);
   });
 
@@ -2233,6 +2247,7 @@ describe("scopesContributedByTools / requiredScopesForAgent", () => {
         authKey: "oauth",
         agentTools: ["read_tool"],
         agentScopes: ["write:org"],
+        blockedTools: [],
       }).sort(),
     ).toEqual(["read:org", "write:org"].sort());
   });
@@ -2243,6 +2258,7 @@ describe("scopesContributedByTools / requiredScopesForAgent", () => {
       manifest: hidden,
       authKey: "oauth",
       agentTools: "*",
+      blockedTools: [],
     });
     expect(scopes).toContain("read:org");
     expect(scopes).not.toContain("admin:org");
@@ -2255,6 +2271,7 @@ describe("scopesContributedByTools / requiredScopesForAgent", () => {
         authKey: "oauth",
         agentTools: "*",
         agentScopes: undefined,
+        blockedTools: [],
       }).sort(),
     ).toEqual(["admin:org", "read:org"]);
     expect(
@@ -2263,6 +2280,7 @@ describe("scopesContributedByTools / requiredScopesForAgent", () => {
         authKey: "oauth",
         agentTools: "*",
         agentScopes: ["write:org"],
+        blockedTools: [],
       }).sort(),
     ).toEqual(["admin:org", "read:org", "write:org"]);
   });
@@ -2276,13 +2294,98 @@ describe("scopesContributedByTools / requiredScopesForAgent", () => {
       }),
     );
     for (const agentTools of [["api_call"], ["api_upload"], "*"] as const) {
-      expect(scopesContributedByTools({ manifest: api, authKey: "oauth", agentTools })).toEqual([
-        "read:org",
-      ]);
+      expect(
+        scopesContributedByTools({ manifest: api, authKey: "oauth", agentTools, blockedTools: [] }),
+      ).toEqual(["read:org"]);
     }
-    expect(scopesContributedByTools({ manifest: api, authKey: "oauth", agentTools: [] })).toEqual(
-      [],
+    expect(
+      scopesContributedByTools({
+        manifest: api,
+        authKey: "oauth",
+        agentTools: [],
+        blockedTools: [],
+      }),
+    ).toEqual([]);
+  });
+});
+
+describe("a blocked tool contributes no scope", () => {
+  const m = parse(
+    baseManifest({
+      tools_policy: {
+        read_tool: { required_scopes: { oauth: ["read:org"] } },
+        list_tool: { required_scopes: { oauth: ["read:org"] } },
+        admin_tool: { required_scopes: { oauth: ["admin:org"] } },
+      },
+      default_tools: ["read_tool", "admin_tool"],
+    }),
+  );
+  const needs = (
+    agentTools: readonly string[] | "*" | undefined,
+    blockedTools: string[],
+    agentScopes?: string[],
+  ) =>
+    requiredScopesForAgent({
+      manifest: m,
+      authKey: "oauth",
+      agentTools,
+      agentScopes,
+      blockedTools,
+    });
+
+  it("whether the tool is written, inherited or under the wildcard", () => {
+    expect(needs(["read_tool", "admin_tool"], ["admin_tool"])).toEqual(["read:org"]);
+    expect(needs(undefined, ["admin_tool"])).toEqual(["read:org"]);
+    expect(needs("*", ["admin_tool"])).toEqual(["read:org"]);
+    expect(defaultConnectionScopes(m, "oauth", ["admin_tool"])).toEqual(["read:org"]);
+  });
+
+  it("keeps a scope an allowed tool needs too, and one the agent names", () => {
+    expect(needs(["read_tool", "list_tool"], ["read_tool"])).toEqual(["read:org"]);
+    expect(needs(["read_tool", "list_tool"], ["read_tool", "list_tool"])).toEqual([]);
+    expect(needs(["admin_tool"], ["admin_tool"], ["admin:org"])).toEqual(["admin:org"]);
+  });
+
+  it("leaves a grant without its scope covering the agent, until it is unblocked", () => {
+    const missing = (blockedTools: string[]) =>
+      missingScopesForConnection({
+        manifest: m,
+        authKey: "oauth",
+        granted: ["read:org"],
+        agentTools: undefined,
+        agentScopes: undefined,
+        blockedTools,
+      });
+    expect(missing(["admin_tool"])).toEqual([]);
+    expect(missing([])).toEqual(["admin:org"]);
+  });
+
+  it("counts an api_call only when the run is served it", () => {
+    const api = parse(
+      baseManifest({
+        tools_policy: {
+          api_call: { required_scopes: { oauth: ["read:org"] } },
+          api_upload: { required_scopes: { oauth: ["write:org"] } },
+          send_mail: { required_scopes: { oauth: ["admin:org"] } },
+        },
+        _meta: { "dev.appstrate/api": { auths: { oauth: { upload_protocols: ["tus"] } } } },
+      }),
     );
+    const scopes = (agentTools: string[], blockedTools: string[], manifest = api) =>
+      scopesContributedByTools({ manifest, authKey: "oauth", agentTools, blockedTools });
+    const both = ["api_call", "api_upload"];
+    expect(scopes(both, ["api_call"])).toEqual([]);
+    expect(scopes(both, ["api_upload"])).toEqual(["read:org"]);
+    expect(scopes(["api_upload"], ["api_call"])).toEqual([]);
+    expect(scopes(["api_upload"], ["api_upload"])).toEqual([]);
+    expect(scopes(["api_upload", "send_mail"], ["api_upload"])).toEqual(["admin:org"]);
+    expect(scopes(["api_upload", "send_mail"], ["api_upload", "send_mail"])).toEqual([]);
+    expect(scopes(["api_upload", "send_mail"], ["send_mail"]).sort()).toEqual([
+      "read:org",
+      "write:org",
+    ]);
+    const hidden = { ...api, hidden_tools: ["api_call"] } as IntegrationManifest;
+    expect(scopes(["api_upload", "send_mail"], [], hidden)).toEqual(["admin:org"]);
   });
 });
 
@@ -2306,9 +2409,9 @@ describe("authRequiredScopes / defaultConnectionScopes", () => {
   });
 
   it("a default connection adds the scopes of default_tools to the required ones", () => {
-    expect(defaultConnectionScopes(withRequired(), "oauth")).toEqual(["openid"]);
+    expect(defaultConnectionScopes(withRequired(), "oauth", [])).toEqual(["openid"]);
     expect(
-      defaultConnectionScopes(withRequired({ default_tools: ["read_tool"] }), "oauth").sort(),
+      defaultConnectionScopes(withRequired({ default_tools: ["read_tool"] }), "oauth", []).sort(),
     ).toEqual(["openid", "read:org"]);
   });
 });
@@ -2367,6 +2470,7 @@ describe("requiredScopesForAgent — per-auth scope_catalog", () => {
         authKey: "a",
         agentTools: [],
         agentScopes: ["b:write"],
+        blockedTools: [],
       }),
     ).toEqual([]);
   });
@@ -2378,6 +2482,7 @@ describe("requiredScopesForAgent — per-auth scope_catalog", () => {
         authKey: "a",
         agentTools: [],
         agentScopes: ["a:read"],
+        blockedTools: [],
       }),
     ).toEqual(["a:read"]);
   });
@@ -2390,6 +2495,7 @@ describe("requiredScopesForAgent — per-auth scope_catalog", () => {
         authKey: "a",
         agentTools: [],
         agentScopes: ["b:write", "anything"],
+        blockedTools: [],
       }).sort(),
     ).toEqual(["anything", "b:write"]);
   });
@@ -2415,6 +2521,7 @@ describe("requiredScopesForAgent — per-auth scope_catalog", () => {
         authKey: "b",
         agentTools: ["read_tool"],
         agentScopes: undefined,
+        blockedTools: [],
       }),
     ).toEqual(["b:undeclared"]);
   });
@@ -2429,6 +2536,7 @@ describe("requiredScopesForAgent — per-auth scope_catalog", () => {
         granted: ["a:read"],
         agentTools: [],
         agentScopes: ["b:write"],
+        blockedTools: [],
       }),
     ).toEqual([]);
   });
@@ -2502,6 +2610,7 @@ describe("missingScopesForConnection", () => {
         granted: ["write:org"],
         agentTools: ["read_tool", "admin_tool"],
         agentScopes: undefined,
+        blockedTools: [],
       }),
     ).toEqual(["admin:org"]);
   });
@@ -2514,6 +2623,7 @@ describe("missingScopesForConnection", () => {
         granted: ["admin:org"],
         agentTools: ["read_tool", "admin_tool"],
         agentScopes: undefined,
+        blockedTools: [],
       }),
     ).toEqual([]);
   });
@@ -2539,6 +2649,7 @@ describe("missingScopesForConnection", () => {
         granted: [],
         agentTools: undefined,
         agentScopes: ["whatever"],
+        blockedTools: [],
       }),
     ).toEqual([]);
   });
@@ -3058,6 +3169,62 @@ describe("resolveEffectiveToolSelection", () => {
   });
   it("an undefined selection with no declared default stays undefined", () => {
     expect(resolveEffectiveToolSelection(undefined, noDefault)).toBeUndefined();
+  });
+});
+
+describe("apiCallGrant", () => {
+  const CALL = "api_call";
+  const UPLOAD = "api_upload";
+  type Selection = readonly string[] | "*" | undefined;
+  type Row = [withheld: string[], call: boolean, upload: boolean, lost: string[]];
+  const pair = { toolName: CALL, uploadToolName: UPLOAD };
+
+  const both: Row[] = [
+    [[], true, true, []],
+    [[CALL], false, false, [CALL, UPLOAD]],
+    [[UPLOAD], true, false, [UPLOAD]],
+    [[CALL, UPLOAD], false, false, [CALL, UPLOAD]],
+  ];
+  const callAlone: Row[] = [
+    [[], true, true, []],
+    [[CALL], false, false, [CALL]],
+    [[UPLOAD], true, false, [UPLOAD]],
+    [[CALL, UPLOAD], false, false, [CALL]],
+  ];
+  const uploadAlone: Row[] = [
+    [[], true, true, []],
+    [[CALL], false, false, [UPLOAD]],
+    [[UPLOAD], false, false, [UPLOAD]],
+    [[CALL, UPLOAD], false, false, [UPLOAD]],
+  ];
+  const neither: Row[] = [[], [CALL], [UPLOAD], [CALL, UPLOAD]].map((w) => [w, false, false, []]);
+  const table: [Selection, Row[]][] = [
+    ["*", both],
+    [[CALL, UPLOAD], both],
+    [[CALL], callAlone],
+    [[CALL, "search"], callAlone],
+    [[UPLOAD], uploadAlone],
+    [[UPLOAD, "search"], uploadAlone],
+    [["search"], neither],
+    [[], neither],
+    [undefined, neither],
+  ];
+  for (const [selection, rows] of table) {
+    for (const [withheld, call, upload, lost] of rows) {
+      it(`selection ${JSON.stringify(selection)}, withheld ${JSON.stringify(withheld)}`, () => {
+        expect(apiCallGrant(pair, selection, new Set(withheld))).toEqual({ call, upload, lost });
+      });
+    }
+  }
+
+  it("without an upload companion, loses its api_call alone", () => {
+    const alone = { toolName: CALL };
+    expect(apiCallGrant(alone, "*", new Set([UPLOAD]))).toEqual({
+      call: true,
+      upload: false,
+      lost: [],
+    });
+    expect(apiCallGrant(alone, "*", new Set([CALL])).lost).toEqual([CALL]);
   });
 });
 

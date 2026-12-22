@@ -30,6 +30,8 @@
  * bound set (two owners') get ` (n)` in set order: the snapshot and the sidecar read the same names.
  * Where the integration refuses broader connections, a bound row granting more than the agent asks
  * fails like any unhealthy one ({@link excessScopesOf}).
+ * A tool blocked in the space asks no connection for its scopes; unblocked, a row short of them
+ * answers `insufficient_scopes`, whose remedy widens or replaces it.
  * `resolveConnections()` is pure; `resolveConnectionsForRun()` loads its inputs.
  */
 
@@ -97,6 +99,7 @@ import {
 } from "./integration-manifest-helpers.ts";
 import { listSpaceDefaultsForResolver } from "./space-integration-defaults-service.ts";
 import { broaderConnectionsRefused } from "./package-settings.ts";
+import { loadBlockedTools } from "./integration-tool-catalog.ts";
 import type { DefaultState } from "./defaults-in-force.ts";
 import { listActiveIntegrationIds, listReachableConnections } from "./integration-connections.ts";
 import { getSandboxBackend } from "./orchestrator/sandbox-backends.ts";
@@ -196,12 +199,17 @@ interface ResolveConnectionsInput {
   noServeWithoutConnection?: boolean;
   /** Integrations that refuse a connection granting more than the requirement asks. */
   refusesBroader?: ReadonlySet<string>;
+  /**
+   * Per integration, its tools blocked in the space. A credential-proxy call passes none: a
+   * blocked tool is refused before its connection is selected.
+   */
+  blockedTools?: ReadonlyMap<string, readonly string[]>;
 }
 
 // ─────────────────────────── Pure resolver (unit-tested) ──────────────────────
 
 /** Inert: nothing the spawn resolver would start, so no verdict is needed — unless required. */
-function isInert(req: IntegrationRequirement): boolean {
+export function isInert(req: IntegrationRequirement): boolean {
   return (
     !req.required && !req.hasSelectedTools && req.agentScopes.length === 0 && !req.hasMandatoryAuth
   );
@@ -288,6 +296,7 @@ export function resolveConnections(input: ResolveConnectionsInput): ConnectionRe
     if (isUnauthenticatedIntegration(req.manifest)) continue;
 
     const auth = authFilterOf(req);
+    const blockedTools = input.blockedTools?.get(req.integrationId) ?? [];
 
     // The agent's configuration, not a connection: no connection, pin or override clears it.
     const misfit = authKeyServingNoSelectedTool(
@@ -324,7 +333,10 @@ export function resolveConnections(input: ResolveConnectionsInput): ConnectionRe
       // Not `not_connected`: that would hide the real cause.
       record(
         req.integrationId,
-        gapOf(req, authKeyMismatch({ ...req, auth }, req.requiredAuthKey!, availableAuthKeys)),
+        gapOf(
+          req,
+          authKeyMismatch({ ...req, auth, blockedTools }, req.requiredAuthKey!, availableAuthKeys),
+        ),
       );
       continue;
     }
@@ -336,6 +348,7 @@ export function resolveConnections(input: ResolveConnectionsInput): ConnectionRe
       manifest: req.manifest,
       agentTools: req.agentTools,
       agentScopes: req.agentScopes,
+      blockedTools,
       adminPin: adminPin && {
         ids: adminPin.connectionIds,
         allowsAdditions: adminPin.allowAdditionalConnections,
@@ -383,6 +396,8 @@ interface ResolveOneArgs {
   manifest: IntegrationManifest;
   agentTools: readonly string[] | "*";
   agentScopes: readonly string[];
+  /** The integration's tools blocked in the space. */
+  blockedTools: readonly string[];
   adminPin: { ids: readonly string[]; allowsAdditions: boolean; level?: GovernanceLevel } | null;
   spaceDefault: ResolverDefault | null;
   launchOverride: { ids: readonly string[]; source: LaunchOverrides["source"] } | null;
@@ -714,17 +729,34 @@ function unavailableIn(
 
 /** `serving` as a `must_choose_connection` item lists it: readiness's `candidates[]` order. */
 function rankedCandidates(args: ResolveOneArgs, serving: ConnectionRow[]): ConnectionCandidate[] {
-  return rankByLeastPrivilege(args, serving).map(({ row, missingScopes, extraScopes }) =>
-    candidateOf(args, row, missingScopes, extraScopes),
+  return rankByLeastPrivilege(args, serving).map(({ row, ...standing }) =>
+    candidateOf(args, row, standing),
   );
 }
 
-type ScopeSelection = Pick<ResolveOneArgs, "manifest" | "agentTools" | "agentScopes">;
+type ScopeSelection = Pick<
+  ResolveOneArgs,
+  "manifest" | "agentTools" | "agentScopes" | "blockedTools"
+>;
 type ScopedRow = Pick<ConnectionRow, "authKey" | "scopesGranted" | "needsReconnection">;
+
+/** A candidate's grant against the selection. */
+type CandidateStanding = Pick<
+  ConnectionCandidate,
+  "missingScopes" | "extraScopes" | "refusedBroader"
+>;
+
+/** The standing of a row no selection is judged against (the credential proxy). */
+export const UNJUDGED_CANDIDATE: CandidateStanding = {
+  missingScopes: [],
+  extraScopes: [],
+  refusedBroader: false,
+};
 
 /**
  * `rows` least privilege first, each with its fit, the scopes the selection misses on it and, on a
- * `broader` row only, those it does not ask for ({@link excessScopesOf}).
+ * `broader` row only, those it does not ask for ({@link excessScopesOf}) and whether the
+ * integration refuses it for them.
  * Ordered by fit (`CONNECTION_SCOPE_FITS`), then what the agent misses, what the row grants
  * beyond the agent's scopes and the auth's `required_scopes`, what it misses of those, breadth,
  * then health: a narrow row (dead, or short of a newer required scope) stays ahead of a broader one. Ties keep
@@ -732,9 +764,9 @@ type ScopedRow = Pick<ConnectionRow, "authKey" | "scopesGranted" | "needsReconne
  * an umbrella is never narrower.
  */
 export function rankByLeastPrivilege<T extends ScopedRow>(
-  selection: ScopeSelection,
+  selection: ScopeSelection & Pick<ResolveOneArgs, "refusesBroader">,
   rows: readonly T[],
-): { row: T; scopeFit: ConnectionScopeFit; missingScopes: string[]; extraScopes: string[] }[] {
+): ({ row: T; scopeFit: ConnectionScopeFit } & CandidateStanding)[] {
   const { manifest } = selection;
   const standings = rows.map((row) => {
     const { authKey } = row;
@@ -764,7 +796,8 @@ export function rankByLeastPrivilege<T extends ScopedRow>(
       Number(row.needsReconnection),
     ];
     const extraScopes = scopeFit === "broader" ? excessScopes : [];
-    return { row, scopeFit, missingScopes, extraScopes, order };
+    const refusedBroader = scopeFit === "broader" && selection.refusesBroader === true;
+    return { row, scopeFit, missingScopes, extraScopes, refusedBroader, order };
   });
   standings.sort((a, b) => {
     const at = a.order.findIndex((key, i) => key !== b.order[i]);
@@ -777,6 +810,8 @@ export function rankByLeastPrivilege<T extends ScopedRow>(
  * The scopes `conn` grants beyond the selection's and the auth's `required_scopes` (`implies`
  * expanded, identity scopes aside). `judged`: only an oauth2 catalog says these are extra access,
  * so only then do they make a row `broader` or `excess_scopes`; unjudged they only order rows.
+ * The scopes of a selected tool the space blocks are none: a block never turns the connections
+ * already bound into refused ones.
  */
 function excessScopesOf(
   selection: ScopeSelection,
@@ -787,7 +822,10 @@ function excessScopesOf(
   const auth = manifest.auths?.[authKey];
   const allowed = new Set(
     expandScopesGranted(
-      [...oauthScopesForAuth(selection, authKey), ...authRequiredScopes(manifest, authKey)],
+      [
+        ...oauthScopesForAuth({ ...selection, blockedTools: [] }, authKey),
+        ...authRequiredScopes(manifest, authKey),
+      ],
       manifest,
       authKey,
     ),
@@ -812,6 +850,7 @@ function missingScopesOf(
     granted: conn.scopesGranted,
     agentTools: selection.agentTools,
     agentScopes: selection.agentScopes,
+    blockedTools: selection.blockedTools,
   });
 }
 
@@ -903,7 +942,7 @@ function nothingOwnServes(args: ResolveOneArgs, serving: ConnectionRow[]): Gap {
   };
 }
 
-type ConnectTargetArgs = Pick<ResolveOneArgs, "manifest" | "auth" | "agentTools" | "agentScopes">;
+type ConnectTargetArgs = ScopeSelection & Pick<ResolveOneArgs, "auth">;
 
 /** The auth and scopes a connect flow needs, so its consent clears the next resolution. */
 function connectTarget(args: ConnectTargetArgs): { authKey?: string; requiredScopes?: string[] } {
@@ -984,6 +1023,7 @@ function oauthScopesForAuth(args: ScopeSelection, authKey: string): string[] {
     authKey,
     agentTools: args.agentTools,
     agentScopes: args.agentScopes,
+    blockedTools: args.blockedTools,
   });
 }
 
@@ -1006,15 +1046,14 @@ export function actorIdentityOf(actor: Actor): ActorIdentity {
   };
 }
 
-/** A candidate row as the 409 carries it, with the selection's gap and excess on it. */
+/** A candidate row as the 409 carries it, with its standing against the selection. */
 export function candidateOf(
   actor: ActorIdentity,
   conn: Pick<
     ConnectionRow,
     "id" | "label" | "accountId" | "needsReconnection" | "userId" | "endUserId" | "scopesGranted"
   >,
-  missingScopes: string[],
-  extraScopes: string[],
+  { missingScopes, extraScopes, refusedBroader }: CandidateStanding,
 ): ConnectionCandidate {
   return {
     id: conn.id,
@@ -1025,6 +1064,7 @@ export function candidateOf(
     scopesGranted: conn.scopesGranted,
     missingScopes,
     extraScopes,
+    refusedBroader,
   };
 }
 
@@ -1265,6 +1305,18 @@ export async function sandboxMissingFor(
   );
 }
 
+/** What the space and its organization decided on these integrations that a scope verdict reads. */
+export async function loadScopeRules(
+  scope: SpaceScope,
+  integrationIds: readonly string[],
+): Promise<Required<Pick<ResolveConnectionsInput, "refusesBroader" | "blockedTools">>> {
+  const [refusesBroader, blockedTools] = await Promise.all([
+    broaderConnectionsRefused(scope.spaceId, integrationIds),
+    loadBlockedTools(scope, integrationIds),
+  ]);
+  return { refusesBroader, blockedTools };
+}
+
 export async function resolveConnectionsForRun(
   input: ResolveConnectionsForRunInput,
 ): Promise<ConnectionResolutionResult> {
@@ -1276,26 +1328,24 @@ export async function resolveConnectionsForRun(
   const { actorUserId, actorEndUserId } = actorIdentityOf(input.actor);
 
   const integrationIds = validReqs.map((r) => r.integrationId);
-  const [accessibleConnections, pins, spaceDefaults, activeIds, refusesBroader] = await Promise.all(
-    [
-      listReachableConnections(
-        { spaceId: input.scope.spaceId, actor: input.actor },
-        "usable",
-        integrationIds,
-      ),
-      pinsBindingActor(db, input.scope.spaceId, input.packageId, actorUserId, integrationIds),
-      listSpaceDefaultsForResolver(input.scope.spaceId),
-      listActiveIntegrationIds(integrationIds, input.scope.spaceId),
-      broaderConnectionsRefused(input.scope.spaceId, integrationIds),
-    ],
-  );
+  const [accessibleConnections, pins, spaceDefaults, activeIds, scopeRules] = await Promise.all([
+    listReachableConnections(
+      { spaceId: input.scope.spaceId, actor: input.actor },
+      "usable",
+      integrationIds,
+    ),
+    pinsBindingActor(db, input.scope.spaceId, input.packageId, actorUserId, integrationIds),
+    listSpaceDefaultsForResolver(input.scope.spaceId),
+    listActiveIntegrationIds(integrationIds, input.scope.spaceId),
+    loadScopeRules(input.scope, integrationIds),
+  ]);
 
   return resolveConnections({
     requirements: validReqs,
     accessibleConnections,
     pins,
     spaceDefaults,
-    refusesBroader,
+    ...scopeRules,
     launchOverrides: input.launchOverrides ?? null,
     actorUserId,
     actorEndUserId,
@@ -1424,6 +1474,7 @@ export function translateResolutionError(e: ResolutionItem): ResolutionFieldErro
             scopes_granted: c.scopesGranted,
             missing_scopes: c.missingScopes,
             extra_scopes: c.extraScopes,
+            refused_broader: c.refusedBroader,
           })),
         }
       : {}),

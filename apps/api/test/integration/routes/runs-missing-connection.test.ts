@@ -22,7 +22,8 @@
  *         message: <human-readable>,
  *         // optional smuggles:
  *         candidate_connections?: { id, label, account_id, owned_by_actor, needs_reconnection,
- *                                   scopes_granted, missing_scopes, extra_scopes }[],
+ *                                   scopes_granted, missing_scopes, extra_scopes,
+ *                                   refused_broader }[],
  *         connection_id?, missing_scopes?, remedy?, owned_by_actor?,
  *         auth_key?, required_scopes? }
  *     ] }
@@ -156,6 +157,7 @@ interface ValidationFieldError {
     scopes_granted: string[];
     missing_scopes: string[];
     extra_scopes: string[];
+    refused_broader: boolean;
   }[];
   connection_id?: string;
   missing_scopes?: string[];
@@ -413,6 +415,7 @@ describe("POST /api/agents/:scope/:name/run — 409 missing_integration_connecti
           scopes_granted: [],
           missing_scopes: [],
           extra_scopes: [],
+          refused_broader: false,
         },
         {
           id: conn2,
@@ -424,6 +427,7 @@ describe("POST /api/agents/:scope/:name/run — 409 missing_integration_connecti
           scopes_granted: [],
           missing_scopes: [],
           extra_scopes: [],
+          refused_broader: false,
         },
       ].sort((a, b) => a.id.localeCompare(b.id)),
     );

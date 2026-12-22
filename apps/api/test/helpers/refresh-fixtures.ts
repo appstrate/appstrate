@@ -19,7 +19,19 @@ import { seedPackage } from "./seed.ts";
 
 export const GMAIL_PACKAGE_ID = "@official/gmail";
 
-function gmailManifest(tokenUrl: string): IntegrationManifest {
+const HTTP_DELIVERY = {
+  http: {
+    in: "header",
+    name: "Authorization",
+    prefix: "Bearer ",
+    value: "{$credential.access_token}",
+  },
+};
+
+export function gmailManifest(
+  tokenUrl: string,
+  delivery: Record<string, unknown> = HTTP_DELIVERY,
+): IntegrationManifest {
   return {
     schema_version: "0.1",
     type: "integration",
@@ -40,14 +52,7 @@ function gmailManifest(tokenUrl: string): IntegrationManifest {
         authorization_endpoint: "https://idp/a",
         token_endpoint: tokenUrl,
         authorized_uris: ["https://api/*"],
-        delivery: {
-          http: {
-            in: "header",
-            name: "Authorization",
-            prefix: "Bearer ",
-            value: "{$credential.access_token}",
-          },
-        },
+        delivery,
       },
     },
   } as unknown as IntegrationManifest;
@@ -57,13 +62,17 @@ function gmailManifest(tokenUrl: string): IntegrationManifest {
  * The integration, its token endpoint at `tokenUrl`, and the OAuth client (reaching the integration's home) a connection
  * pins (`client_ref`) so its refresh context builds. Returns that client's id.
  */
-export async function seedPinnedClient(ctx: TestContext, tokenUrl: string): Promise<string> {
+export async function seedPinnedClient(
+  ctx: TestContext,
+  tokenUrl: string,
+  delivery?: Record<string, unknown>,
+): Promise<string> {
   await seedPackage({
     id: GMAIL_PACKAGE_ID,
     orgId: ctx.orgId,
     type: "integration",
     source: "local",
-    draftManifest: gmailManifest(tokenUrl) as unknown as Record<string, unknown>,
+    draftManifest: gmailManifest(tokenUrl, delivery) as unknown as Record<string, unknown>,
   });
   const [client] = await db
     .insert(integrationOauthClients)

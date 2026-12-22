@@ -605,13 +605,13 @@ async function registerAutoProvisionedClient(
       ? ["authorization_code", "refresh_token"]
       : ["authorization_code"];
     // What the client may ever request (RFC 7591 §2 `scope`), not one connection's: the required
-    // scopes, the catalog and every tool's.
+    // scopes, the catalog and every tool's, blocked ones too since a block may be lifted.
     const scopes = withOfflineAccess(
       [
         ...new Set([
           ...authRequiredScopes(manifest, authKey),
           ...(auth.scope_catalog ?? []).map((entry) => entry.value),
-          ...scopesContributedByTools({ manifest, authKey, agentTools: "*" }),
+          ...scopesContributedByTools({ manifest, authKey, agentTools: "*", blockedTools: [] }),
         ]),
       ],
       metadata.scopesSupported,

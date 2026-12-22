@@ -202,8 +202,6 @@ describe("MissingRow", () => {
       icon: null,
       manifest: { display_name: "Slack", auths: { primary: { type: "custom" } } },
       auths: [],
-      refuse_broader_connections: false,
-      organization: { refuse_broader_connections: false },
     });
     qc.setQueryData(
       readinessKey(undefined, SPACE),
@@ -231,6 +229,7 @@ describe("MissingRow", () => {
               missing_scopes: [],
               scope_fit: "unjudged",
               extra_scopes: [],
+              refused_broader: false,
               is_own: true,
               allowed_actions: [],
             },
@@ -265,8 +264,6 @@ describe("MissingRow", () => {
           },
         },
         auths: [],
-        refuse_broader_connections: true,
-        organization: { refuse_broader_connections: false },
       },
     );
     qc.setQueryData(
@@ -296,6 +293,7 @@ describe("MissingRow", () => {
               missing_scopes: [],
               scope_fit: "broader",
               extra_scopes: ["send"],
+              refused_broader: true,
               is_own: true,
               allowed_actions: [],
             },

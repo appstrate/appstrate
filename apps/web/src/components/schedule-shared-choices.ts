@@ -11,7 +11,7 @@ export type CandidateGroup = {
   integrationId: string;
   candidates: Pick<
     ConnectionChoice["candidates"][number],
-    "id" | "account_id" | "needs_reconnection" | "label" | "owned_by_actor" | "extra_scopes"
+    "id" | "account_id" | "needs_reconnection" | "label" | "owned_by_actor" | "refused_broader"
   >[];
   max?: number;
   allowNone?: boolean;
@@ -52,7 +52,7 @@ export function sharedChoices(
               account_id: c.account_id,
               needs_reconnection: c.needs_reconnection,
               label: c.owner_name ? `${c.label} — ${c.owner_name}` : c.label,
-              extra_scopes: c.extra_scopes,
+              refused_broader: c.refused_broader,
               owned_by_actor:
                 c.owner_user_id === actor.userId || c.owner_end_user_id === actor.endUserId,
             }))
