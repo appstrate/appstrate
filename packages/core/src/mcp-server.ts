@@ -172,8 +172,9 @@ export const RUNNER_CA_PATH = "/tmp/appstrate-ca.pem";
  *     credential files may be delivered under `/etc/<vendor>/`.
  *   - `/usr`, `/bin`, `/sbin`, `/lib`, `/lib32`, `/lib64`, `/libexec`, `/opt`, `/node_modules`:
  *     executables, the loader's search path, the pi runner's Python venv (`/opt/agent-venv`, first
- *     on its PATH) and SDK (`/node_modules`, resolved by every import under `/bundle`): a mount
- *     there runs the model's code in the runner.
+ *     on its PATH) and SDK (`/opt/pi/node_modules`), and the last directory Node.js and Bun look an
+ *     import up in, from any bundle (no image has one: a mount would create it): a mount there runs
+ *     the model's code in the runner.
  *   - {@link RUNNER_BUNDLE_PATH}: the runner's own code, copied there by the sidecar — into the
  *     volume, under a mount there.
  *   - `/root`, `/home`: the home directories, whose dotfiles and tool configuration the runner reads.
