@@ -66,7 +66,7 @@ import type { ConnectOfferPolicy } from "../lib/connect-offer-policy.ts";
 import type { LaunchSpacesLookup } from "../lib/launch-spaces.ts";
 import type { FileReference } from "./run-launcher/types.ts";
 import { preflightGateApiError, runPreflightGates } from "./run-preflight-gates.ts";
-import { skillScriptWarnings } from "./skill-scripts-warning.ts";
+import { bundledSkillsFillContextWarnings, skillScriptWarnings } from "./skill-launch-warnings.ts";
 import type { RunSize } from "@appstrate/db/schema";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { runWithSpan } from "@appstrate/core/telemetry";
@@ -408,8 +408,12 @@ export async function freezeRunSpawnDependencies(params: {
  * rate limit, concurrency, beforeUsage hook rejection) so the HTTP error handler
  * can surface RFC 9457 problem details directly. Background callers (scheduler)
  * catch `ApiError` to translate into their own failure semantics.
+ *
+ * Returns the launch warnings only the built run can tell, beside its preflight's.
  */
-export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<void> {
+export async function prepareAndExecuteRun(
+  params: RunPipelineParams,
+): Promise<ResolutionFieldError[]> {
   // Before anything is written: refused until the boot's run-capacity phase is
   // done (see `assertRunCapacityReady`).
   assertRunCapacityReady();
@@ -810,4 +814,5 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
       error: getErrorMessage(err),
     });
   });
+  return bundledSkillsFillContextWarnings(plan.bundle, plan.llmConfig.contextWindow);
 }

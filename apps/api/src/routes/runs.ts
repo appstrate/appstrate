@@ -43,6 +43,7 @@ import { prepareAndExecuteRun, resolveRunPreflight } from "../services/run-pipel
 import type { IntegrationManifestCache } from "../services/integration-service.ts";
 import { toLaunchOverrides } from "../services/integration-connection-resolver.ts";
 import { assertExplicitModelExists } from "../services/org-models.ts";
+import { declaredSkillsFillContextWarnings } from "../services/skill-launch-warnings.ts";
 import { resolveRunnerContext } from "../lib/runner-context.ts";
 import { getActor } from "../lib/actor.ts";
 import { markAllRunsRead, markRunRead } from "../services/state/run-reads.ts";
@@ -440,7 +441,7 @@ export function createRunsRouter() {
         const manifestCache: IntegrationManifestCache = new Map();
         const launchOverrides = toLaunchOverrides(connectionOverrides, "run_override");
 
-        const warnings = await resolveRunPreflight({
+        const preflightWarnings = await resolveRunPreflight({
           agent: effectiveAgent,
           versionRef: versionRefOf(overrideVersionLabel),
           spaceId: c.get("spaceId"),
@@ -460,7 +461,7 @@ export function createRunsRouter() {
         });
 
         const runner = await resolveRunnerContext(c);
-        await prepareAndExecuteRun({
+        const runWarnings = await prepareAndExecuteRun({
           runId,
           agent: effectiveAgent,
           orgId,
@@ -525,7 +526,7 @@ export function createRunsRouter() {
           // half-resource. Effectively unreachable in normal operation.
           throw internalError();
         }
-        return c.json({ ...row, warnings }, 201);
+        return c.json({ ...row, warnings: [...preflightWarnings, ...runWarnings] }, 201);
       } catch (err) {
         // Roll back any input files streamed into the run workspace before
         // the run launched (size/MIME mismatch, failed preflight, …). Once
@@ -730,7 +731,7 @@ export function createRunsRouter() {
           { injectedInput: inputPatch },
         );
 
-        const { packageId } = await triggerInlineRun({
+        const { packageId, warnings } = await triggerInlineRun({
           orgId,
           spaceId,
           actor,
@@ -768,7 +769,7 @@ export function createRunsRouter() {
           // Effectively unreachable in normal operation.
           throw internalError();
         }
-        return c.json({ ...row, warnings: preflight.warnings }, 201);
+        return c.json({ ...row, warnings }, 201);
       } catch (err) {
         // Roll back any input files streamed into the run workspace before
         // the run launched — same pre-launch teardown as the agent route. Once
@@ -802,7 +803,7 @@ export function createRunsRouter() {
       const actor = getActor(c);
       const body = await readJsonBody(c, inlineRunBodySchema);
 
-      const { warnings } = await runInlinePreflight({
+      const { manifest, modelIdOverride, warnings } = await runInlinePreflight({
         orgId,
         spaceId,
         actor,
@@ -815,9 +816,17 @@ export function createRunsRouter() {
       assertContextFilesFieldAvailable(body.manifest, body.input);
       normalizeContextFileUris(body.context_files);
 
+      const skillWarnings = await declaredSkillsFillContextWarnings({
+        agentManifest: manifest as Record<string, unknown>,
+        orgId,
+        dependencyOverrides: null,
+        packageId: manifest.name,
+        modelIds: modelIdOverride ? [modelIdOverride] : [],
+        payerUserId: requestPayerUserId(c),
+      });
       // Failures never reach this line — the preflight throws problem+json
       // ApiErrors (accumulated) — so a 200 always means `valid: true`.
-      return c.json({ valid: true, warnings });
+      return c.json({ valid: true, warnings: [...warnings, ...skillWarnings] });
     },
   );
 

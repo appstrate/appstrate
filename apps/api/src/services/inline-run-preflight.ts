@@ -52,7 +52,7 @@ import {
 import { buildShadowLoadedPackage, generateShadowPackageId } from "./inline-run.ts";
 import { getInlineRunLimits } from "./run-limits.ts";
 import { validateAgentReadiness, collectAgentReadiness } from "./agent-readiness.ts";
-import { skillScriptWarnings } from "./skill-scripts-warning.ts";
+import { skillScriptWarnings } from "./skill-launch-warnings.ts";
 import { VERSION_SELECTOR_DRAFT } from "./agent-version-resolver.ts";
 import type { InlineRunBody } from "@appstrate/core/platform-types";
 import { toLaunchOverrides, type LaunchOverrides } from "./integration-connection-resolver.ts";

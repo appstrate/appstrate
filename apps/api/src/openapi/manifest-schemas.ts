@@ -60,7 +60,10 @@ export const manifestSchemas = {
       SEMVER_RULES +
       " `dependencies` holds versions only: the tools, scopes, `auth_key` and `required` of an " +
       "integration go in `integrations_configuration`, whose every key must also be a key of " +
-      "`dependencies.integrations`.",
+      "`dependencies.integrations`. The `SKILL.md` of a skill under `dependencies.skills` is in " +
+      "the agent's system prompt from the start of the run; with `on_demand: true` in " +
+      "`skills_configuration`, whose every key must also be a key of `dependencies.skills`, the " +
+      "agent is given its name and description, and reads it when it needs it.",
   ),
   SkillManifest: manifestComponent(
     skillSchema,

@@ -68,7 +68,6 @@ import { SKILL_URI_PREFIX } from "@appstrate/core/skill-address";
 import { getMeResultSchema } from "@appstrate/core/me-context";
 import {
   CONNECTION_RESOLUTION_WARNING_CODES,
-  RUN_LAUNCH_WARNING_CODES,
   MAX_CONNECTIONS_PER_INTEGRATION,
 } from "@appstrate/core/integration";
 import { CONTEXT_FREE_FILENAMES_PHRASE } from "@appstrate/afps-runtime/bundle";
@@ -192,7 +191,10 @@ import {
   type OrgWideToolSpaces,
 } from "./spaces.ts";
 import { connectionIdSetJsonSchema } from "../../openapi/paths/integrations.ts";
-import { SERVED_WITHOUT_CONNECTION_DISTINCTION } from "./agent-prompt-render.ts";
+import {
+  RUN_LAUNCH_WARNING_PHRASE,
+  SERVED_WITHOUT_CONNECTION_DISTINCTION,
+} from "./agent-prompt-render.ts";
 
 /** Issue an in-process request back through the platform app. */
 export type Dispatch = (req: Request) => Promise<Response>;
@@ -1797,12 +1799,6 @@ export const WARNING_CODES_PHRASE = CONNECTION_RESOLUTION_WARNING_CODES.map((c) 
   ", ",
 );
 
-/** The launch warnings about the run itself rather than an integration it started without. */
-const RUN_LAUNCH_WARNING_PHRASE =
-  `${RUN_LAUNCH_WARNING_CODES.map((c) => `\`${c}\``).join(", ")} (\`field\` \`skills.<id>\`): ` +
-  "the run started, but no integration it declares gives it a workspace, so that skill's " +
-  "scripts cannot run";
-
 /** What a `done:false` result asks of any other caller, which nothing tells that the run ended. */
 export const START_RUN_LONG_POLL_RESUME = `${START_RUN_RESUME_INSTRUCTION} \`query: { wait: true }\` holds that read until the run ends.`;
 
@@ -2013,7 +2009,7 @@ function buildStartRunTool(ctx: McpToolContext, inline: boolean): AppstrateToolD
       "integrations, each with the code that state raises as an error " +
       `on a required integration (${WARNING_CODES_PHRASE}; ` +
       "`integration_unbound` alone: a pin or override bound none): " +
-      `${SERVED_WITHOUT_CONNECTION_DISTINCTION}; and ` +
+      `${SERVED_WITHOUT_CONNECTION_DISTINCTION}; and what the run started with all the same: ` +
       `${RUN_LAUNCH_WARNING_PHRASE}. If its wait ends first, it ` +
       `returns \`done:false\` with the run \`id\`. ${chat ? START_RUN_CHAT_RESUME : START_RUN_RESUME_INSTRUCTION} ` +
       "After `done:true`, do NOT call `getRun` to wait; the run is over. " +
