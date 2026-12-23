@@ -2,7 +2,7 @@
 
 /**
  * The bell's panel, drawn: each row says its kind, its space and what following it does; the head
- * offers « Toutes · Non lues » and « Tout marquer comme lu ».
+ * offers « Toutes · Non lues » and « Tout marquer comme lu », the foot the history.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -103,6 +103,26 @@ describe("a row of the bell", () => {
   it("draws a notification whose package is gone", () => {
     const gone = makeNotification("integration_tools_review", { subject: null, payload: null });
     expect(textOf(draw({ notifications: [gone] }))).toContain("Outils à examiner");
+  });
+});
+
+describe("the bell's foot", () => {
+  it("leads to the history in every state of the panel", () => {
+    const states: Partial<Props>[] = [
+      {},
+      { filter: "unread" },
+      { loading: true },
+      { failed: true },
+      { notifications: [makeNotification("run_failed")] },
+    ];
+    for (const state of states) {
+      for (const spanning of [false, true]) {
+        const html = draw(state, { spanning });
+        expect(html).toMatch(
+          /href="\/o\/acme\/me\/notifications"[^>]*>Voir toutes les notifications</,
+        );
+      }
+    }
   });
 });
 

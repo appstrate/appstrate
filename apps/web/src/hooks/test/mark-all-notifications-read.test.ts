@@ -10,11 +10,11 @@ import type { SpaceScopedInit } from "../../lib/mark-all-read.ts";
 installSpaStorage();
 
 const { client } = await import("../../api/client.ts");
-const { render } = await import("../../test/render.tsx");
+const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
 const { useMarkAllRead } = await import("../use-notifications.ts");
 
 describe("useMarkAllRead", () => {
-  it("sends one request per space listed, each naming its own", async () => {
+  it("sends one request per space the reader enters, each naming its own", async () => {
     const put = spyOn(client, "PUT").mockResolvedValue({ data: undefined });
     const box: { mutation?: ReturnType<typeof useMarkAllRead> } = {};
     function Probe() {
@@ -22,8 +22,16 @@ describe("useMarkAllRead", () => {
       return null;
     }
     try {
-      render(createElement(Probe));
-      await box.mutation!.mutateAsync(["spc_a", "spc_b"]);
+      renderInSpace(createElement(Probe), {
+        spanning: true,
+        queryClient: memberSpaceClient([
+          testSpace("spc_a", []),
+          testSpace("spc_b", []),
+          // Listed, never entered: it sends the reader nothing.
+          { ...testSpace("spc_c", []), access: "none" },
+        ]),
+      });
+      await box.mutation!.mutateAsync();
       expect(
         put.mock.calls.map((call) => [
           String(call[0]),

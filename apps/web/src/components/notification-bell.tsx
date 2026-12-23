@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
 import { Bell, CheckCheck } from "lucide-react";
 import { CountBadge } from "./count-badge";
 import { Button } from "@appstrate/ui/components/button";
@@ -12,9 +13,8 @@ import { ToggleGroup, ToggleGroupItem } from "@appstrate/ui/components/toggle-gr
 import { NotificationItem, NotificationItemSkeleton } from "./notification-item";
 import { EmptyState, ErrorState } from "./page-states";
 import { useUnreadCount, useMarkAllRead, useNotifications } from "../hooks/use-notifications";
-import { useSpaces } from "../hooks/use-spaces";
+import { useOrgPath } from "../hooks/use-scope";
 import type { NotificationItem as Notification } from "../lib/notification-row";
-import { isSpaceEnterable } from "../lib/space-lists";
 
 const FILTERS = ["all", "unread"] as const;
 type NotificationFilter = (typeof FILTERS)[number];
@@ -43,7 +43,7 @@ export function NotificationContent({
   notifications: readonly Notification[];
   filter: NotificationFilter;
   onFilterChange: (filter: NotificationFilter) => void;
-  /** A row was followed in this tab. */
+  /** A row, or the way to the history, was followed in this tab. */
   onLeave: () => void;
   markAllRead: () => void;
   /** The list is still being read: the badge may already say N. */
@@ -52,6 +52,7 @@ export function NotificationContent({
   failed?: boolean;
 }) {
   const { t } = useTranslation("common");
+  const orgPath = useOrgPath();
   return (
     <>
       <div className="flex flex-col gap-2 px-4 py-3">
@@ -106,7 +107,7 @@ export function NotificationContent({
           <EmptyState compact icon={Bell} message={t("notifications.empty")} />
         )
       ) : (
-        // The list alone scrolls, under its fixed head.
+        // The list alone scrolls, between its fixed head and foot.
         <ul className="max-h-[60dvh] divide-y overflow-y-auto sm:max-h-96">
           {notifications.map((notification) => (
             <li key={notification.id}>
@@ -115,6 +116,17 @@ export function NotificationContent({
           ))}
         </ul>
       )}
+      <Separator />
+      <div className="p-2">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="text-muted-foreground hover:text-foreground w-full"
+          render={<Link to={orgPath("me/notifications")} onClick={onLeave} />}
+        >
+          {t("notifications.seeAll")}
+        </Button>
+      </div>
     </>
   );
 }
@@ -126,7 +138,6 @@ export function NotificationContent({
  */
 export function NotificationBell({ className }: { className?: string }) {
   const { t } = useTranslation("common");
-  const { data: spaces } = useSpaces();
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState<NotificationFilter>("all");
   // Only the badge's count is read on every page; the rows are read while the panel is open.
@@ -169,9 +180,7 @@ export function NotificationBell({ className }: { className?: string }) {
           filter={filter}
           onFilterChange={setFilter}
           onLeave={() => setOpen(false)}
-          markAllRead={() =>
-            markAllRead.mutate((spaces ?? []).filter(isSpaceEnterable).map((space) => space.id))
-          }
+          markAllRead={() => markAllRead.mutate()}
           // The other list's emptiness says nothing of the one on its way.
           loading={isPending || (isPlaceholderData && notifications?.length === 0)}
           failed={isError && notifications === undefined}

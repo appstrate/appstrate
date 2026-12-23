@@ -79,6 +79,8 @@ export interface NotificationRow {
   target: string | null;
   /** The locale key naming what `target` is for. */
   action: string;
+  /** The target's address for a colleague; `null` where it is the recipient's own business. */
+  link: string | null;
 }
 
 /**
@@ -93,6 +95,9 @@ export function notificationRow(
 ): NotificationRow {
   const reachable = (href: string | null) => (href && canReach(href) ? href : null);
   const about = notification.subject?.display_name;
+  const ownScope: StudioScope = isSpaceId(notification.spaceId)
+    ? { org: scope.org, space: notification.spaceId }
+    : scope;
   switch (notification.type) {
     case "credential_needs_reconnection": {
       const kind = KINDS.credential_needs_reconnection;
@@ -107,6 +112,7 @@ export function notificationRow(
         // The owner's own connections: where a connection is reconnected.
         target: reachable(accountPath("connections")),
         action: "notifications.reconnect",
+        link: null,
       };
     }
     case "connection_scopes_requested": {
@@ -123,14 +129,12 @@ export function notificationRow(
         sender: null,
         target: reachable(accountPath("connections")),
         action: "notifications.grantScopes",
+        link: null,
       };
     }
     case "connection_requested": {
       const kind = KINDS.connection_requested;
       const asked = notification.payload;
-      const ownScope: StudioScope = isSpaceId(notification.spaceId)
-        ? { org: scope.org, space: notification.spaceId }
-        : scope;
       return {
         kind,
         title:
@@ -148,11 +152,13 @@ export function notificationRow(
             `${studioPath(ownScope, packageRest("integration", asked.packageId))}?${connectRequestParams("", asked.auth_key, asked.request_id).toString()}#connections`,
         ),
         action: "notifications.connectIntegration",
+        link: null,
       };
     }
     case "integration_tools_review": {
       const kind = KINDS.integration_tools_review;
       const review = notification.payload;
+      const sheet = reachable(review && `${orgPath(scope.org, sheetRest(review.packageId))}#tools`);
       return {
         kind,
         title: about
@@ -161,35 +167,40 @@ export function notificationRow(
         detail: null,
         sender: null,
         // The organization decides on the tools on the integration's sheet, its « Outils » tab.
-        target: reachable(review && `${orgPath(scope.org, sheetRest(review.packageId))}#tools`),
+        target: sheet,
         action: "notifications.reviewTools",
+        link: sheet,
       };
     }
     case "agent_message": {
       const sent = notification.payload;
       const agent = about ?? t("runs.deletedAgent", { ns: "agents" });
       const run = runPath(notification, scope);
+      const target = reachable(
+        run && `${run}?${new URLSearchParams({ [NOTIFICATION_PARAM]: notification.id })}`,
+      );
       return {
         kind: KINDS.agent_message,
         title: sent?.title ?? agent,
         detail: sent?.message ?? null,
         sender: agent,
         // The run's page shows the message in full.
-        target: reachable(
-          run && `${run}?${new URLSearchParams({ [NOTIFICATION_PARAM]: notification.id })}`,
-        ),
+        target,
         action: "notifications.readMessage",
+        link: target && runPath(notification, ownScope),
       };
     }
     case "run_failed": {
       const timedOut = notification.payload?.status === "timeout";
+      const target = reachable(runPath(notification, scope));
       return {
         kind: timedOut ? KINDS.run_timeout : KINDS.run_failed,
         title: about ?? t("runs.deletedAgent", { ns: "agents" }),
         detail: t(timedOut ? "notifications.runTimedOut" : "notifications.runFailed"),
         sender: null,
-        target: reachable(runPath(notification, scope)),
+        target,
         action: "notifications.openRun",
+        link: target && runPath(notification, ownScope),
       };
     }
   }
@@ -209,19 +220,23 @@ function runPath(
   return payload?.packageId && runId ? studioPath(scope, runRest(payload.packageId, runId)) : null;
 }
 
-/**
- * Where a row leads: its target, or the notification's own page when the target is closed to the
- * reader; retargeted to the notification's space by `linkedSpacePath`.
- */
+/** Where a row leads: its target, or the notification's own page when that is closed to the reader. */
 export function notificationHref(
   notification: NotificationItem,
   target: string | null,
   scope: StudioScope,
 ): string {
-  return linkedSpacePath(
-    target ?? studioPath(scope, notificationRest(notification.id)),
-    notification.spaceId,
-  );
+  return target
+    ? linkedSpacePath(target, notification.spaceId)
+    : notificationPagePath(notification, scope);
+}
+
+/** The notification's own page, in its space (`linkedSpacePath`). */
+export function notificationPagePath(
+  { id, spaceId }: Pick<NotificationItem, "id" | "spaceId">,
+  scope: StudioScope,
+): string {
+  return linkedSpacePath(studioPath(scope, notificationRest(id)), spaceId);
 }
 
 type PressedKeys = Pick<MouseEvent, "metaKey" | "ctrlKey" | "shiftKey" | "altKey">;

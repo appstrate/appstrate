@@ -209,7 +209,8 @@ they start with `packages/` or `e2e/`.
     on a phone it is the kinds' list, as a settings scope's index is its sections' (§17). The **onboarding** (`/o/<org>/onboarding/<step>`):
     its steps as the rail's group. The **settings** (`/o/<org>/settings/…`, `/o/<org>/me/…`): the
     organization's settings, then « Moi ici »; a page reads as a column. « Moi ici » ›
-    « Applications » (`/o/<org>/me/apps`) is one page for what the reader connected to this
+    « Notifications » (`/o/<org>/me/notifications`) is the reader's own history, over every space they
+    reach. « Applications » (`/o/<org>/me/apps`) is one page for what the reader connected to this
     organization (its MCP clients) and, for an admin, every member's (absent when neither the oidc
     module, its lists, nor the mcp module, its instructions, loads); the CLI's and GitHub Action's
     sessions name no organization, so they stay in the Account shell (« Applications »,
@@ -894,7 +895,14 @@ surface that picks a model uses this component.
   page when that is closed to the reader), and following it reads it, a new tab included. An unread
   row has a dot and the foreground colour, a read one `text-muted-foreground`; a screen reader
   hears the kind and « non lue ». The bell (`notification-bell.tsx`) lists the 20 latest of every
-  space the reader reaches, under a fixed head with « Toutes · Non lues ».
+  space the reader reaches, under a fixed head with « Toutes · Non lues » and over a fixed foot
+  leading to the history. The history (`pages/me/notifications.tsx`) lists them all under a heading
+  per local day (« Aujourd'hui », « Hier », then the date, with its year past this one:
+  `lib/day-groups.ts`), filtered in the address by kind (four groups,
+  `lib/notification-groups.ts`) and read state. Its rows carry the « … » menu beside the link,
+  never inside it: open the notification's own page, copy the link, mark as read. « Copier le
+  lien » gives the target's address, in the notification's space, and only for a run or an
+  integration's sheet: the rest is the recipient's own business.
 - **Packages** (agents, skills, integrations, the organisation catalogue) are one
   list: `components/package-collection.tsx`, with `PackageCard` and
   `packages-table.tsx`. Do not build another.

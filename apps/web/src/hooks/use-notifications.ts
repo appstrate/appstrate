@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useCallback, useEffect } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation } from "@tanstack/react-query";
+import { keysetPaging, pagedQueryKey } from "@appstrate/ui/keyset-paging";
 import { $api, client } from "../api/client";
 import { useAllSpaces, useCurrentOrgId, useCurrentSpaceId } from "./use-scope";
 import { useOrgScope } from "./use-org-scope";
+import { useSpaces } from "./use-spaces";
 import { markAllReadIn } from "../lib/mark-all-read";
 import { scopeHeader } from "../lib/scoping-headers";
+import { isSpaceEnterable } from "../lib/space-lists";
 import type { NotificationItem } from "../lib/notification-row";
 
 /**
- * The notification feed — the bell, whatever the address: every space of the organization the
- * reader holds a role in, as the org routes read them. A run's read state rides with the runs
- * (`use-run-reads.ts`).
+ * The notification feed — the bell and the history, whatever the address: every space of the
+ * organization the reader holds a role in, as the org routes read them. A run's read state rides
+ * with the runs (`use-run-reads.ts`).
  *
  * Every write of a notification row, whoever makes it (a finished run, a share,
  * a read), is announced on the change feed (`lib/change-feed.ts`), which
@@ -23,6 +26,7 @@ const NOTIFICATION_POLL_INTERVAL_MS = 300_000;
 
 /** The bell shows the latest ones only. */
 const BELL_LIMIT = 20;
+const HISTORY_PAGE_SIZE = 25;
 
 export function useUnreadCount() {
   const orgId = useCurrentOrgId();
@@ -60,6 +64,31 @@ export function useNotifications({ unread, enabled }: { unread: boolean; enabled
         previousQuery?.meta?.orgId === orgId ? previous : undefined,
     },
   );
+}
+
+/** Every notification, newest first, keyset-paged; `types`: of these kinds only. */
+export function useNotificationHistory({
+  types,
+  unread,
+}: {
+  types: NotificationItem["type"][] | undefined;
+  unread: boolean;
+}) {
+  const orgId = useCurrentOrgId();
+  const path = { orgId: orgId ?? "" };
+  const query = { limit: HISTORY_PAGE_SIZE, type: types, unread: unread || undefined };
+  return useInfiniteQuery({
+    queryKey: pagedQueryKey("/api/orgs/{orgId}/notifications", { params: { path, query } }),
+    queryFn: async ({ pageParam, signal }) => {
+      const { data } = await client.GET("/api/orgs/{orgId}/notifications", {
+        params: { path, query: { ...query, startingAfter: pageParam } },
+        signal,
+      });
+      return data!;
+    },
+    ...keysetPaging,
+    enabled: !!orgId,
+  });
 }
 
 /** Under « Tous les espaces » read through the organization, which finds its space. */
@@ -117,10 +146,14 @@ export function useReadWhenShown(notification: ReadableNotification | null | und
   }, [id, spaceId, read_at, read]);
 }
 
-/** « Tout marquer comme lu »: every space listed (`markAllReadIn`). */
+/** « Tout marquer comme lu »: in every space the reader enters (`markAllReadIn`). */
 export function useMarkAllRead() {
+  const { data: spaces } = useSpaces();
   return useMutation({
-    mutationFn: (spaceIds: readonly string[]) =>
-      markAllReadIn(spaceIds, (init) => client.PUT("/api/notifications/read-all", init)),
+    mutationFn: () =>
+      markAllReadIn(
+        (spaces ?? []).filter(isSpaceEnterable).map((space) => space.id),
+        (init) => client.PUT("/api/notifications/read-all", init),
+      ),
   });
 }

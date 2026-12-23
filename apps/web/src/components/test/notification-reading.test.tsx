@@ -2,7 +2,8 @@
 
 /**
  * A notification is read by following its row, however it opens, and by the run's page showing the
- * agent's message, and by its own page; one already read writes nothing. The list's own reads.
+ * agent's message, and by its own page; one already read writes nothing. The panel's list and its
+ * switch, once open.
  */
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
@@ -12,7 +13,9 @@ import { installPlainDocument } from "../../../../../packages/ui/test/plain-docu
 import { installSpaStorage } from "../../test/fake-storage.ts";
 
 const container = installPlainDocument();
-installSpaStorage();
+installSpaStorage({
+  matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+});
 
 const { client } = await import("../../api/client.ts");
 const { useNotifications } = await import("../../hooks/use-notifications.ts");
@@ -21,6 +24,10 @@ const { orgSlugStore } = await import("../../lib/request-scope.ts");
 const { mountNode } = await import("../../test/mount-node.tsx");
 const { makeNotification } = await import("../../test/notification-fixture.ts");
 const { testSpace } = await import("../../test/space-context.ts");
+const { findElement } = await import("../../test/testid-walker.tsx");
+const { breadcrumbStore } = await import("../../stores/breadcrumb-store.ts");
+const { Popover } = await import("@appstrate/ui/components/popover");
+const { NotificationBell, NotificationContent } = await import("../notification-bell.tsx");
 const { NotificationItem } = await import("../notification-item.tsx");
 const { NotificationDetailPage } = await import("../../pages/notification-detail.tsx");
 const { HeaderSlotOutlet, ShellFrameProvider } = await import("../shell-header-slots.tsx");
@@ -30,6 +37,7 @@ await i18nReady;
 await i18n.changeLanguage("fr");
 
 const SPACES = [testSpace("spc_a", ["runs:read"]), testSpace("spc_b", ["runs:read"])];
+const RUN = "/o/acme/s/spc_a/agents/@acme/worker/runs/run_1";
 const READ_AT = "2026-09-10T11:00:00.000Z";
 
 let put: ReturnType<typeof spyOn>;
@@ -165,11 +173,29 @@ describe("a notification's own page", () => {
     return page;
   }
 
+  /** The header's action: its words and its address. */
+  const action = (page: Awaited<ReturnType<typeof open>>) => {
+    const link = page
+      .elements()
+      .find(({ attributes }) => attributes.get("data-page-action") === "open-target")!;
+    return [link.textContent, link.attributes.get("href")];
+  };
+
+  it("sits under the history in the header's trail", async () => {
+    await open(makeNotification("agent_message"));
+    expect(breadcrumbStore.getState().entries).toEqual([
+      { label: "Notifications", href: "/o/acme/me/notifications" },
+      { label: "Factures prêtes" },
+    ]);
+  });
+
   it("reads it, and offers its action", async () => {
     const page = await open(makeNotification("credential_needs_reconnection"));
     expect(page.text()).toContain("Notes à reconnecter");
     expect(page.text()).toContain("sam@notes.test");
-    expect(page.buttons().map(({ textContent }) => textContent)).toContain("Reconnecter");
+    expect(action(page)).toEqual(["Reconnecter", "/account/connections"]);
+    // Its target is the reader's own: no link to give.
+    expect(page.text()).not.toContain("Actions");
     expect(written()).toEqual([readIn("spc_a")]);
   });
 
@@ -177,8 +203,54 @@ describe("a notification's own page", () => {
     const page = await open(makeNotification("agent_message", { read_at: READ_AT }));
     expect(page.text()).toContain("Message de Worker");
     expect(page.text()).toContain("12 factures attendent votre relecture.");
-    expect(page.buttons().map(({ textContent }) => textContent)).toContain("Voir l'exécution");
+    expect(action(page)).toEqual(["Voir l'exécution", `${RUN}?notification=ntf_1`]);
+    expect(page.text()).toContain("Actions");
     expect(written()).toEqual([]);
+  });
+});
+
+describe("the open panel", () => {
+  it("lists the latest, then the unread ones alone once « Non lues » is pressed", async () => {
+    const LIST = "/api/orgs/{orgId}/notifications";
+    get.mockImplementation(
+      async (path: string, init: { params: { query?: { unread?: boolean } } }) => {
+        const read = makeNotification("agent_message", { id: "ntf_2", read_at: READ_AT });
+        const rows = [makeNotification("run_failed"), ...(init.params.query?.unread ? [] : [read])];
+        const data = path === LIST ? { object: "list", data: rows } : { count: 1 };
+        return { data, response: new Response() };
+      },
+    );
+    let setOpen = (_open: boolean) => {};
+    // The popover itself needs a layout: its panel is drawn in place, on the bell's own state.
+    function Bell() {
+      const bell = NotificationBell({});
+      const popover = findElement<{ onOpenChange: (open: boolean) => void }>(
+        bell,
+        ({ type }) => type === Popover,
+      );
+      useEffect(() => {
+        setOpen = popover!.props.onOpenChange;
+      });
+      return findElement(bell, ({ type }) => type === NotificationContent);
+    }
+    const panel = await mountNode(container(), <Bell />, SPACES);
+    unmount = panel.unmount;
+    const settle = () =>
+      act(async () => void (await new Promise((resolve) => setTimeout(resolve, 5))));
+    const reads = () => get.mock.calls.filter(([path]: unknown[]) => path === LIST).length;
+    await settle();
+    expect(reads()).toBe(0);
+
+    await act(async () => setOpen(true));
+    await settle();
+    expect(panel.text()).toContain("Worker");
+    expect(panel.text()).toContain("Factures prêtes");
+
+    await panel.press("Non lues");
+    await settle();
+    expect(reads()).toBe(2);
+    expect(panel.text()).toContain("Worker");
+    expect(panel.text()).not.toContain("Factures prêtes");
   });
 });
 

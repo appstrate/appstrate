@@ -1,25 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A notification's own page (`/o/:org/s/:space/notifications/:id`), where a row leads when its
- * target is closed to the reader: opening it marks the notification read.
+ * A notification's own page (`/o/:org/s/:space/notifications/:id`), opened from the history's row
+ * menu, and by a row whose target is closed to the reader: opening it marks the notification read.
  */
 
-import { useNavigate, useParams } from "react-router";
+import { useParams } from "react-router";
 import { useTranslation } from "react-i18next";
+import { ArrowUpRight } from "lucide-react";
 import { DetailBar } from "../components/detail-bar";
 import { DetailSectionCard } from "../components/detail-section-card";
-import { HeaderActionButton } from "../components/header-action-button";
 import { NotificationDetailSkeleton } from "../components/loading-skeletons";
 import { NotificationTile } from "../components/notification-item";
+import { PageActionsMenu } from "../components/page-actions-menu";
 import { UnreadableDetail } from "../components/unreadable-detail";
 import { ResourceReadSpace } from "../components/resource-read-space";
 import { SpaceNameOf } from "../components/space-name";
 import { notificationRow } from "../lib/notification-row";
 import { useNotification, useReadWhenShown } from "../hooks/use-notifications";
 import { useCanReachInSpace } from "../hooks/use-can-reach";
+import { useCopyNotificationLink } from "../hooks/use-notification-link";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
-import { useStudioScope } from "../hooks/use-scope";
+import { useOrgPath, useStudioScope } from "../hooks/use-scope";
 import { formatDateField } from "../lib/format-date";
 import { isQueryInFlight } from "../lib/query-state";
 
@@ -40,10 +42,11 @@ export function NotificationDetailPage() {
 
 function NotificationDetailBody({ id }: { id: string }) {
   const { t } = useTranslation(["common", "agents"]);
-  const navigate = useNavigate();
+  const orgPath = useOrgPath();
   const canReach = useCanReachInSpace();
   const scope = useStudioScope();
   const spanning = useSpansSpaces();
+  const copyLink = useCopyNotificationLink();
   const query = useNotification(id);
   const { data: notification, error } = query;
   useReadWhenShown(notification);
@@ -67,7 +70,7 @@ function NotificationDetailBody({ id }: { id: string }) {
       <DetailBar
         title={view.title}
         icon={<NotificationTile subject={notification.subject} kind={view.kind} size="md" />}
-        trail={[{ label: t("notifications.ariaLabel") }]}
+        trail={[{ label: t("notifications.ariaLabel"), href: orgPath("me/notifications") }]}
         // In « Tous les espaces » the switcher does not name the space the page entered.
         spaces={
           spanning ? (
@@ -82,12 +85,19 @@ function NotificationDetailBody({ id }: { id: string }) {
           </span>
         }
         actions={
-          target && (
-            <HeaderActionButton onClick={() => navigate(target)}>
-              {/* The message is read here already: what its target adds is the run. */}
-              {t(notification.type === "agent_message" ? "notifications.openRun" : view.action)}
-            </HeaderActionButton>
-          )
+          <PageActionsMenu
+            primary={{
+              id: "open-target",
+              // The message is read here already: what its target adds is the run.
+              label: t(
+                notification.type === "agent_message" ? "notifications.openRun" : view.action,
+              ),
+              icon: ArrowUpRight,
+              to: target ?? undefined,
+              hidden: target === null,
+            }}
+            actions={[copyLink(view)]}
+          />
         }
       />
       <DetailSectionCard title={t("notifications.message")} icon={view.kind.icon}>

@@ -25,6 +25,7 @@ import { IntegrationUsageSkeleton } from "./integration-detail/usage-tab";
 import { SkillOverviewSkeleton } from "./skill-detail/skill-overview";
 import { ScheduleOverviewSkeleton } from "./schedule-overview-skeleton";
 import { RunOverviewSkeleton } from "./run-detail/run-snapshot-inspector";
+import { NotificationItemSkeleton } from "./notification-item";
 import { DeedSkeleton, SkeletonBadge, SkeletonLine } from "./skeleton-line";
 import { MODEL_ROW_ACTIONS, MODEL_ROW_ITEM, MODEL_ROW_MENUS } from "./model-configs/row-layout";
 import type { ReactNode } from "react";
@@ -78,6 +79,7 @@ import {
   useAllSpaces,
   useCurrentSpaceId,
   useCurrentOrgId,
+  useOrgPath,
 } from "../hooks/use-scope";
 import { chatConversationOf, isChatAddress, packageRest } from "../lib/addresses";
 
@@ -496,10 +498,12 @@ export function NotificationDetailSkeleton() {
   const { t } = useTranslation("common");
   // The page names its notification's space in « Tous les espaces ».
   const spanning = useSpansSpaces();
+  const orgPath = useOrgPath();
   return (
     <DetailPageSkeleton
-      trail={[{ label: t("notifications.ariaLabel") }]}
+      trail={[{ label: t("notifications.ariaLabel"), href: orgPath("me/notifications") }]}
       tabCount={0}
+      actions={2}
       spaces={spanning}
       panel={
         <div className="bg-muted/40 flex min-w-0 flex-col overflow-hidden rounded-lg border">
@@ -658,12 +662,15 @@ function ViewedCollectionBlocks({ list, views }: { list: ViewedList; views: bool
 
 /** `ListToolbar`'s bar: an `h-8` search, the filter and columns buttons, the view switch. */
 function ToolbarBlocks({
+  search = true,
   filters = true,
   columns = false,
   views = false,
   action = false,
   openFilters = 0,
 }: {
+  /** The search bar: absent on a list its endpoint does not search. */
+  search?: boolean;
   /** The filter button: absent on a list that only searches. */
   filters?: boolean;
   columns?: boolean;
@@ -676,7 +683,7 @@ function ToolbarBlocks({
   return (
     <div className="mb-3 flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
-        <Skeleton className="h-8 min-w-40 flex-1 sm:max-w-[280px]" />
+        {search && <Skeleton className="h-8 min-w-40 flex-1 sm:max-w-[280px]" />}
         {filters && <Skeleton className="h-8 w-[5.5rem]" />}
         {columns && <Skeleton className="h-8 w-[6.5rem]" />}
         {views && <Skeleton className="ml-auto h-8 w-[5.25rem]" />}
@@ -1020,6 +1027,21 @@ export function AppsPageSkeleton() {
       )}
       {features.oidc && grantTable}
       {features.oidc && can("access-grants:read") && grantTable}
+    </Waiting>
+  );
+}
+
+/** « Moi ici › Notifications »: its bar, then a day; without the bar, the list alone while it loads. */
+export function NotificationHistorySkeleton({ toolbar = true }: { toolbar?: boolean }) {
+  return (
+    <Waiting>
+      {toolbar && <ToolbarBlocks search={false} />}
+      <SkeletonLine className="mb-2 w-28 text-sm" />
+      <div className="bg-card divide-y overflow-hidden rounded-lg border">
+        {Array.from({ length: 5 }, (_, i) => (
+          <NotificationItemSkeleton key={i} menu />
+        ))}
+      </div>
     </Waiting>
   );
 }

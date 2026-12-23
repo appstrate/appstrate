@@ -52,6 +52,7 @@ describe("notificationRow", () => {
       sender: null,
       target: RUN,
       action: "Voir l'exécution",
+      link: RUN,
     });
   });
 
@@ -77,6 +78,7 @@ describe("notificationRow", () => {
       sender: "Worker",
       target: `${RUN}?notification=ntf_1`,
       action: "Lire le message",
+      link: RUN,
     });
   });
 
@@ -90,6 +92,7 @@ describe("notificationRow", () => {
       sender: null,
       target: "/account/connections",
       action: "Reconnecter",
+      link: null,
     });
   });
 
@@ -103,6 +106,7 @@ describe("notificationRow", () => {
       sender: null,
       target: "/account/connections",
       action: "Accorder les droits",
+      link: null,
     });
   });
 
@@ -117,6 +121,7 @@ describe("notificationRow", () => {
       target:
         "/o/acme/s/spc_a/integrations/@acme/notes?connectScopes=google&connectionRequest=6f1c0a52-0000-4000-8000-000000000001#connections",
       action: "Connecter",
+      link: null,
     });
   });
 
@@ -136,10 +141,22 @@ describe("notificationRow", () => {
       sender: null,
       target: "/o/acme/packages/@acme/notes#tools",
       action: "Examiner les outils",
+      link: "/o/acme/packages/@acme/notes#tools",
     });
   });
 
-  it("leads nowhere when the target is closed to the reader", () => {
+  it("gives a colleague a run's address in its own space, wherever the reader stands", () => {
+    const elsewhere = { spaceId: "spc_b" };
+    for (const scope of [HERE, EVERYWHERE]) {
+      for (const type of ["run_failed", "agent_message"] as const) {
+        expect(read(makeNotification(type, elsewhere), { scope }).link).toBe(
+          "/o/acme/s/spc_b/agents/@acme/worker/runs/run_1",
+        );
+      }
+    }
+  });
+
+  it("leads nowhere, and has no link to give, when the target is closed to the reader", () => {
     for (const type of [
       "run_failed",
       "agent_message",
@@ -148,7 +165,10 @@ describe("notificationRow", () => {
       "connection_requested",
       "integration_tools_review",
     ] as const) {
-      expect(read(makeNotification(type), { canReach: false }).target).toBeNull();
+      expect(read(makeNotification(type), { canReach: false })).toMatchObject({
+        target: null,
+        link: null,
+      });
     }
   });
 
