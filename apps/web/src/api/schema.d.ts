@@ -27958,7 +27958,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The session and its usage. Its entries: `getChatSessionTranscript`. */
+            /** @description The session, its usage and what that cost. Its entries: `getChatSessionTranscript`. */
             200: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -27969,6 +27969,13 @@ export interface operations {
                     "application/json": components["schemas"]["ChatSession"] & {
                         /** @description Tokens of every model call metered for the conversation's turns. Runs launched from it are metered to the run. */
                         usage: components["schemas"]["TokenUsage"];
+                        /** @description What those calls cost in USD, without the runs launched from the conversation (`GET /api/orgs/{orgId}/runs/summary` adds those up). Null while none was metered. */
+                        cost: number | null;
+                        /**
+                         * @description The worst pricing status among those calls, read as a run's `cost_pricing_status`. Null when none carries one.
+                         * @enum {string|null}
+                         */
+                        cost_pricing_status: "priced" | "partial" | "unpriced" | null;
                     };
                 };
             };

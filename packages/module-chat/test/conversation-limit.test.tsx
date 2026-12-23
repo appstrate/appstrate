@@ -125,6 +125,8 @@ describe("changing the limit of an existing conversation", () => {
         skills: DEFAULT_STORED_SKILLS,
         createdAt: "",
         usage: { input_tokens: 0, output_tokens: 0 },
+        cost: null,
+        cost_pricing_status: null,
       });
       qc.setQueryData<SessionsCache>(listKey, {
         pages: [{ data: [{ ...row, ...changes }], hasMore: false }],

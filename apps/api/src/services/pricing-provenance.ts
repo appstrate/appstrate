@@ -20,9 +20,7 @@
  * other paths are fine".
  */
 
-import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import type { TokenUsage } from "@appstrate/afps-shared/token-usage";
-import type { PricingStatus } from "@appstrate/db/pricing-status";
 import {
   classifyTokenPricing,
   type TokenCost,
@@ -94,17 +92,4 @@ export function resolvePricingStatus(input: PricingProvenanceInput): TokenPricin
     ...input.context,
   });
   return status;
-}
-
-/**
- * The status of a sum over the aggregated rows, the WORST of theirs: any `unpriced` makes it
- * unpriced, else any `partial` partial, since one such row is enough to make the total an
- * undercount. NULL when no row carries one, never coerced to `priced`.
- */
-export function worstPricingStatus(status: SQLWrapper): SQL<PricingStatus | null> {
-  return sql<PricingStatus | null>`CASE
-    WHEN bool_or(${status} = 'unpriced') THEN 'unpriced'
-    WHEN bool_or(${status} = 'partial') THEN 'partial'
-    WHEN count(${status}) > 0 THEN 'priced'
-  END`;
 }

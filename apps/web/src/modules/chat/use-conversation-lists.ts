@@ -106,13 +106,20 @@ export function useConversationRuns(
   };
 }
 
-/** What every agent of a conversation adds up to, the ones below those it launched included. */
-export function useConversationRunsSummary(conversationId: string | null, active: boolean) {
+/**
+ * What every agent of a conversation adds up to; with a `level`, the ones it launched itself
+ * (`root`) or the ones below those (`sub`).
+ */
+export function useConversationRunsSummary(
+  conversationId: string | null,
+  active: boolean,
+  level?: "root" | "sub",
+) {
   const { path, enabled } = useRunsScope(conversationId, active);
   return $api.useQuery(
     "get",
     "/api/orgs/{orgId}/runs/summary",
-    { params: { path, query: { context_chat_session_id: conversationId ?? undefined } } },
+    { params: { path, query: { context_chat_session_id: conversationId ?? undefined, level } } },
     { enabled },
   );
 }

@@ -37,6 +37,8 @@ import type { TokenUsage } from "@appstrate/core/token-usage";
 import type { ConversationAccessParams } from "@appstrate/core/module";
 import { db } from "@appstrate/db/client";
 import { chatSessions, chatSessionSpaces, llmUsage } from "@appstrate/db/schema";
+import type { PricingStatus } from "@appstrate/db/pricing-status";
+import { worstPricingStatus } from "@appstrate/db/worst-pricing-status";
 import {
   PERMISSION_REQUIREMENT_MARKER,
   reportPermissionDenial,
@@ -224,11 +226,19 @@ async function getOwnedSession(id: string, scope: SessionScope): Promise<Session
   return session;
 }
 
+/** What the conversation's turns consumed, and what that cost. */
+interface SessionSpend {
+  usage: TokenUsage;
+  /** In USD; null while nothing was metered. */
+  cost: number | null;
+  cost_pricing_status: PricingStatus | null;
+}
+
 /**
- * What the conversation's turns consumed: every ledger row metered for it, summed. A run launched
- * from it is metered to the run, and the conversation's Agents tab presents it.
+ * Every ledger row metered for the conversation, summed. A run launched from it is metered to the
+ * run: the runs' own summary adds those up.
  */
-async function loadSessionUsage(sessionId: string, orgId: string): Promise<TokenUsage> {
+async function loadSessionSpend(sessionId: string, orgId: string): Promise<SessionSpend> {
   const sum = (column: AnyColumn) =>
     sql<number>`coalesce(sum(${column}), 0)::bigint`.mapWith(Number);
   const [row] = await db
@@ -237,10 +247,13 @@ async function loadSessionUsage(sessionId: string, orgId: string): Promise<Token
       output_tokens: sum(llmUsage.outputTokens),
       cache_read_input_tokens: sum(llmUsage.cacheReadTokens),
       cache_creation_input_tokens: sum(llmUsage.cacheWriteTokens),
+      cost: sql<number | null>`sum(${llmUsage.costUsd})`,
+      cost_pricing_status: worstPricingStatus(llmUsage.pricingStatus),
     })
     .from(llmUsage)
     .where(and(eq(llmUsage.chatSessionId, sessionId), eq(llmUsage.orgId, orgId)));
-  return row!;
+  const { cost, cost_pricing_status, ...usage } = row!;
+  return { usage, cost, cost_pricing_status };
 }
 
 // ---------------------------------------------------------------------------
@@ -481,11 +494,11 @@ function createSessionHandlers(deps: ChatPlatformDeps) {
     // GET …/sessions/:id — the conversation and what its turns consumed
     get: async (c: Context<ChatEnv>) => {
       const session = await getOwnedSession(c.req.param("id")!, sessionScope(c));
-      const [[dto], usage] = await Promise.all([
+      const [[dto], spend] = await Promise.all([
         toSessionDtos([session]),
-        loadSessionUsage(session.id, session.orgId),
+        loadSessionSpend(session.id, session.orgId),
       ]);
-      return c.json({ ...dto, usage });
+      return c.json({ ...dto, ...spend });
     },
 
     // GET …/sessions/:id/transcript — one page of the conversation's entries, as the API serves

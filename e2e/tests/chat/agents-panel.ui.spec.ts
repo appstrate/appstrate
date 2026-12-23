@@ -142,6 +142,25 @@ test("the assistant's calls are a page of Conversation, and lead to the agents' 
   await expect(line("Retour : Appels de l’assistant")).toBeFocused();
 });
 
+test("Conversation divides its cost, and a share leads to its agents", async ({
+  authedPage: page,
+  browserCtx,
+  orgOnlyClient,
+}) => {
+  const { panel } = await openPanel({ page, browserCtx, orgOnlyClient }, "Coûts");
+  await panel.getByRole("tab", { name: "Conversation" }).click();
+  const cost = panel.getByRole("region", { name: "Coût estimé" });
+  await expect(cost.getByRole("listitem")).toHaveText([
+    /^Assistant/,
+    /^2 agents lancés0,0200/,
+    /^3 sous-agents0,0300/,
+  ]);
+  await cost.getByRole("button", { name: "3 sous-agents" }).press("Enter");
+  // The share went with its tab: the focus is on the one that opened, not lost.
+  const agents = panel.getByRole("tab", { name: /^Agents/, selected: true });
+  await expect(agents).toBeFocused();
+});
+
 test("an agent keeps its full name, long or beside its sub-agents failed and in flight", async ({
   authedPage: page,
   browserCtx,

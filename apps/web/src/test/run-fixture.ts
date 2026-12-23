@@ -56,8 +56,9 @@ export const makeRunsSummary = (overrides: Partial<SubRunsSummary> = {}) => ({
 });
 
 /** Where that is read, for the conversation `chs_1` of the test organization. */
-export const RUNS_SUMMARY_KEY: QueryKey = [
+export const runsSummaryKey = (level?: "root" | "sub"): QueryKey => [
   "get",
   "/api/orgs/{orgId}/runs/summary",
-  { params: { path: { orgId: "org_1" }, query: { context_chat_session_id: "chs_1" } } },
+  { params: { path: { orgId: "org_1" }, query: { context_chat_session_id: "chs_1", level } } },
 ];
+export const RUNS_SUMMARY_KEY = runsSummaryKey();

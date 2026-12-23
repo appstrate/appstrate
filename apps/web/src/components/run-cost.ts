@@ -115,29 +115,45 @@ export function summarizeSubRuns(
   };
 }
 
-/** Something is known of a total: an amount, or that no model it used has a rate. */
-export const isCostKnown = ({
-  cost,
-  pricingStatus,
-}: {
+/** What was spent, by a run, several, or a conversation. `cost` is null when it is not known. */
+export interface Spend {
   cost: number | null;
   pricingStatus: RunPricingStatus | null;
-}) => cost !== null || pricingStatus === "unpriced";
-
-/**
- * A run's own cost plus its sub-runs', priced as the worst of the two. `cost` is null when neither
- * is known. `inFlight`: the run or one below it is not over, so the amount is only a floor.
- */
-export function totalRunCost(run: CostedRun): {
-  cost: number | null;
-  pricingStatus: RunPricingStatus | null;
+  /** A run it covers is not over: the amount is only a floor. */
   inFlight: boolean;
-} {
-  const own = run.cost ?? null;
-  const below = run.sub_runs?.cost ?? null;
+}
+
+/** Something is known of a total: an amount, or that no model it used has a rate. */
+export const isCostKnown = ({ cost, pricingStatus }: Pick<Spend, "cost" | "pricingStatus">) =>
+  cost !== null || pricingStatus === "unpriced";
+
+/** Several spends as one, priced as the worst of them. Its cost is null when none is known. */
+export function totalSpend(spends: readonly Spend[]): Spend {
+  const costs = spends.flatMap(({ cost }) => cost ?? []);
   return {
-    cost: own === null && below === null ? null : (own ?? 0) + (below ?? 0),
-    pricingStatus: worstPricing([run.cost_pricing_status, run.sub_runs?.cost_pricing_status]),
-    inFlight: isInFlight(run) || (run.sub_runs?.active ?? 0) > 0,
+    cost: costs.length > 0 ? costs.reduce((total, cost) => total + cost, 0) : null,
+    pricingStatus: worstPricing(spends.map(({ pricingStatus }) => pricingStatus)),
+    inFlight: spends.some(({ inFlight }) => inFlight),
   };
+}
+
+/** What the runs of a summary spent. */
+export const summarySpend = ({
+  cost,
+  cost_pricing_status,
+  active,
+}: Pick<SubRunsSummary, "cost" | "cost_pricing_status" | "active">): Spend => ({
+  cost,
+  pricingStatus: cost_pricing_status,
+  inFlight: active > 0,
+});
+
+/** A run's own cost plus its sub-runs'. */
+export function totalRunCost(run: CostedRun): Spend {
+  const own = {
+    cost: run.cost ?? null,
+    pricingStatus: run.cost_pricing_status ?? null,
+    inFlight: isInFlight(run),
+  };
+  return run.sub_runs ? totalSpend([own, summarySpend(run.sub_runs)]) : own;
 }

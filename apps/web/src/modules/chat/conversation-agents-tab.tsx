@@ -13,7 +13,12 @@ import { EmptyState, ErrorState } from "../../components/page-states";
 import { Waiting } from "../../components/loading-skeletons";
 import { SkeletonLine } from "../../components/skeleton-line";
 import { PackageIcon } from "../../components/package-icon";
-import { describeRunCost, isCostKnown, totalRunCost } from "../../components/run-cost";
+import {
+  describeRunCost,
+  isCostKnown,
+  summarySpend,
+  totalRunCost,
+} from "../../components/run-cost";
 import { RunCostReadout } from "../../components/run-cost-readout";
 import { RunDuration } from "../../components/run-duration";
 import { RunsReadError } from "../../components/runs-read-error";
@@ -443,11 +448,7 @@ function AgentsHead({
   sum: ReturnType<typeof useConversationRunsSummary>["data"];
 }) {
   const { t } = useTranslation("chat");
-  const spent = sum && {
-    cost: sum.cost,
-    pricingStatus: sum.cost_pricing_status,
-    inFlight: sum.active > 0,
-  };
+  const spent = sum && summarySpend(sum);
   return (
     <div className={HEAD_CLASS}>
       <p>{t("context.agents.launches", { count: launched })}</p>

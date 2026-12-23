@@ -31,6 +31,7 @@ import {
 import { projectFields } from "../../lib/list-query.ts";
 import { db, toRows, type Db } from "@appstrate/db/client";
 import { conversationRunIds } from "@appstrate/db/conversation-runs";
+import { worstPricingStatus } from "@appstrate/db/worst-pricing-status";
 import type { UnavailableToolReason } from "@appstrate/core/sidecar-types";
 import { toPgSafe } from "@appstrate/db/pg-safe";
 import {
@@ -104,7 +105,6 @@ import type {
   SubRunsSummary,
   ListEnvelope,
 } from "@appstrate/shared-types";
-import { worstPricingStatus } from "../pricing-provenance.ts";
 import { readOriginRuns } from "./origin-runs.ts";
 import { readSubRuns, runSums, summedRunColumns } from "./sub-runs.ts";
 
