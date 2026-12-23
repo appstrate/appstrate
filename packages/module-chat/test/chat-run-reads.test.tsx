@@ -118,6 +118,15 @@ async function untilSaid(drawn: () => string, text: string) {
   expect(drawn()).toContain(text);
 }
 
+/** `run_1` launched another, which its own message names by its package alone. */
+const calls = [assistantEntry("n_1", [launch("n_c", "child")]), launched("n_c", "run_2")];
+const child = {
+  id: "run_2",
+  status: "running",
+  agent_name: "Recherche",
+  sub_runs: { total: 7, active: 1, failed: 0 },
+};
+
 describe("a run the reply launched, as read", () => {
   const reply = [assistantEntry("e_a", [launch("c_1", "digest")]), launched("c_1", "run_1")];
   const lead = {
@@ -125,14 +134,6 @@ describe("a run the reply launched, as read", () => {
     status: "running",
     agent_name: "Lead",
     sub_runs: { total: 1, active: 1, failed: 0 },
-  };
-  /** The run launched another, which its own message names by its package alone. */
-  const calls = [assistantEntry("n_1", [launch("n_c", "child")]), launched("n_c", "run_2")];
-  const child = {
-    id: "run_2",
-    status: "running",
-    agent_name: "Recherche",
-    sub_runs: { total: 7, active: 1, failed: 0 },
   };
 
   it("says what its row does: its agent's name, not its package's, and its sub-agents", async () => {
@@ -169,7 +170,7 @@ describe("a run the reply launched, as read", () => {
   });
 });
 
-describe("an agent's answer taking its run's line", () => {
+describe("an agent's answer under its run's line", () => {
   const call = assistantEntry("e_a", [
     toolCallPart("c_1", "continue_run", { agent: "digest", answer_to: "user" }),
   ]);
@@ -190,6 +191,19 @@ describe("an agent's answer taking its run's line", () => {
       withAttribute(child as Element, attribute, value),
     );
     return node.getAttribute?.(attribute) === value ? [node, ...inside] : inside;
+  }
+
+  /** The run's line, the first to unfold. */
+  const lineOf = (node: Element): Element | undefined =>
+    node.getAttribute?.("aria-expanded")
+      ? node
+      : [...node.childNodes].map((child) => lineOf(child as Element)).find(Boolean);
+  const expanded = (at: Element) => lineOf(at)?.getAttribute("aria-expanded");
+  /** The handler React holds for it, called as its click would. */
+  function toggle(at: Element) {
+    const line = lineOf(at) as unknown as Record<string, { onClick: (event: object) => void }>;
+    const key = Object.keys(line).find((name) => name.startsWith("__reactProps$"))!;
+    act(() => line[key]!.onClick({ preventDefault() {}, nativeEvent: {} }));
   }
 
   it("shows the run at work, then the answer, its end said once", async () => {
@@ -223,5 +237,40 @@ describe("an agent's answer taking its run's line", () => {
     again.redraw(settled, false);
     await untilSaid(() => again.at.textContent ?? "", "Digest");
     expect(again.at.textContent).toBe(during);
+  });
+
+  it("folds the work the reader followed as it comes", async () => {
+    setActivityAutoOpenEnabled(true);
+    const { at, redraw } = mountAt(
+      [call, record],
+      api({ run_1: { ...row, status: "running" } }, calls, []),
+    );
+    await untilSaid(() => at.textContent ?? "", "Digest");
+    expect(expanded(at)).toBe("true");
+    expect(withAttribute(at, "role", "group")).toHaveLength(0);
+
+    redraw([call, record, answer], true);
+    expect(expanded(at)).toBe("false");
+    expect(withAttribute(at, "aria-label", "run.answerFrom")).toHaveLength(1);
+  });
+
+  it("stays under the line the reader unfolds, its sub-runs within", async () => {
+    const lead = { ...row, sub_runs: { total: 1, active: 0, failed: 0 } };
+    const ended = { ...child, status: "success" };
+    const { at } = mountAt([call, record, answer], api({ run_1: lead }, calls, [ended]));
+    const drawn = () => at.textContent ?? "";
+    await untilSaid(drawn, "transcript.run.subAgents:1");
+    expect(expanded(at)).toBe("false");
+    expect(drawn()).not.toContain("Recherche");
+
+    toggle(at);
+    expect(expanded(at)).toBe("true");
+    await untilSaid(drawn, "Recherche");
+    expect(drawn()).toMatch(/Digest.*Recherche.*Tout est prêt\./s);
+    expect(withAttribute(at, "aria-label", "run.answerFrom")).toHaveLength(1);
+
+    toggle(at);
+    expect(expanded(at)).toBe("false");
+    expect(drawn()).toContain("Tout est prêt.");
   });
 });

@@ -18,7 +18,7 @@ A conversation and a run stay two objects. They share the entry format, the driv
 
 ## A run in a transcript
 
-A call that launched a run is drawn as that run (`nested-run.tsx`), in the thread, in the Journal and inside another run. In the thread, an answer shown to the person takes that line's place ("An agent that answers the person").
+A call that launched a run is drawn as that run (`nested-run.tsx`), in the thread, in the Journal and inside another run. In the thread, an answer shown to the person stands in a frame under that line ("An agent that answers the person").
 
 - **Its folded line speaks from its row, never from its transcript**: outcome, duration, tools and sub-agents once over; in flight, its sub-agents alone, since nothing reads the row again at each tool call. A part that is zero or was not recorded is left out. A failure below a run that succeeded is said on the line.
 - **The host hands those facts over by run id** (`NestedRunHost.runs`): the renderer reads nothing but transcripts. In the chat they are the rows its lines follow; in the Journal, the list of the runs the run launched.
@@ -41,7 +41,7 @@ The assistant reads every message and chooses the agent, but copies text in neit
 - **The loop ends the turn, not an instruction.** Told to write nothing more, a model still writes a sentence. A shown result carries Pi's `terminate`, and Pi stops only when every result of the step does, which is also the rule for several agents: all shown, the turn ends; otherwise the assistant goes on, told which answers were already read. It is an ordinary finished turn, and where the platform uses a turn's text (the title of a new conversation), it uses the agent's answer.
 - **The answer stays in the tool's result, with the fact that the person has read it.** It is not added again as a message of the assistant, which would take the agent's words for its own. Nothing is transformed when the history is rebuilt, so the next request still starts with the previous one, byte for byte, and the provider's prompt cache serves it.
 - **`shownToUser` is the only fact the screen reads.** It is stored on the call's response, beside its `content`. The thread neither looks at `answer_to` nor applies the rule again: a second copy could contradict what the model was told. The frame is therefore the same live and after a reload.
-- **A framed run is still that run**: counted, listed and found from the panel like any other. Its text is a text of the reply, so copying the reply copies it. No model signs a reply where only agents speak.
+- **The run keeps its line, the answer comes in addition.** The line says its state and duration, unfolds its work and its sub-runs, and links to its page, as for any run. The frame under it holds the run's files, then the answer, and repeats neither the agent's name nor the link. The answer is a text of the reply, so copying the reply copies it. No model signs a reply where only agents speak.
 
 ## The agents of a conversation, in its panel
 

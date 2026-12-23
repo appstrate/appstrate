@@ -386,26 +386,34 @@ describe("an agent's answer shown to the person", () => {
     );
   }
 
-  it("says who speaks and links to the run, then its files, then its text as markdown", () => {
-    const html = draw(alone);
-    expect(count(html, FRAME)).toBe(1);
-    const frame = html.slice(html.indexOf(FRAME));
-    const places = [
-      'run.answerFrom:@acme/digest"',
-      ">@acme/digest<",
-      'href="/o/acme/s/all/agents/@acme/digest/runs/run_1"',
-      "bilan.pdf",
-      "Trois points <strong>urgents</strong>.",
-    ].map((part) => frame.indexOf(part));
+  /** The parts of `html`, each found, in the order they are drawn. */
+  function expectInOrder(html: string, parts: string[]) {
+    const places = parts.map((part) => html.indexOf(part));
     expect(places).not.toContain(-1);
     expect(places).toEqual([...places].sort((a, b) => a - b));
-    expect(frame).toContain('aria-label="run.openPage"');
-    // Neither its status, but said once to a screen reader, nor anything to open.
-    expect(count(html, "transcript.run.ended")).toBe(1);
-    expect(disclosures(html)).toBe(0);
-    // The context panel finds it by its call and by its run.
+  }
+
+  it("stands under its run's line: the run's files, then its text as markdown", () => {
+    const html = draw(alone);
+    expect(count(html, FRAME)).toBe(1);
+    expectInOrder(html, [
+      'data-run-id="run_1"',
+      'aria-expanded="false"',
+      ">@acme/digest<",
+      "transcript.run.ended",
+      'href="/o/acme/s/all/agents/@acme/digest/runs/run_1"',
+      FRAME,
+      "bilan.pdf",
+      "Trois points <strong>urgents</strong>.",
+    ]);
+    // The line alone names the run, opens it and links to it.
+    expect(count(html, ">@acme/digest<")).toBe(1);
+    expect(count(html, 'aria-label="run.openPage"')).toBe(1);
+    expect(disclosures(html)).toBe(1);
+    // The files stand in the frame alone.
+    expect(count(html, ">bilan.pdf<")).toBe(1);
+    // The context panel finds it by its call.
     expect(html).toContain('data-tool-call-id="c_1"');
-    expect(html).toContain('data-run-id="run_1"');
   });
 
   it("is signed by no model, and is what the reply copies", () => {
@@ -429,16 +437,13 @@ describe("an agent's answer shown to the person", () => {
     ];
     const html = draw(mixed);
     expect(count(html, SIGNATURE)).toBe(1);
-    const places = ["Je demande à Digest.", FRAME, "Et voici la suite.", SIGNATURE].map((part) =>
-      html.indexOf(part),
-    );
-    expect(places).toEqual([...places].sort((a, b) => a - b));
+    expectInOrder(html, ["Je demande à Digest.", FRAME, "Et voici la suite.", SIGNATURE]);
     expect(copied(mixed)).toBe(
       "<pre>Je demande à Digest.\n\nTrois points **urgents**.\n\nEt voici la suite.</pre>",
     );
   });
 
-  it("stands beside another's, each in its own frame, both counted", () => {
+  it("stands beside another's, each under its own run's line, both counted", () => {
     const both = [
       assistantEntry("e_a", [continueCall("c_1", "digest"), continueCall("c_2", "@acme/veille")]),
       answer(),
@@ -454,14 +459,21 @@ describe("an agent's answer shown to the person", () => {
       turnEndEntry("e_end", OPUS),
     ];
     const html = draw(both);
-    expect(html).toContain(`${FRAME}@acme/digest"`);
-    expect(html).toContain(`${FRAME}@acme/veille"`);
+    expectInOrder(html, [
+      'data-run-id="run_1"',
+      `${FRAME}@acme/digest"`,
+      "Trois points <strong>urgents</strong>.",
+      'data-run-id="run_2"',
+      `${FRAME}@acme/veille"`,
+      "Rien de neuf.",
+    ]);
+    expect(disclosures(html)).toBe(2);
     expect(html).toContain("transcript.runs.finished:2");
     expect(html).not.toContain("model.answeredBy");
     expect(copied(both)).toBe("<pre>Trois points **urgents**.\n\nRien de neuf.</pre>");
   });
 
-  it("stands beside a run the assistant reads, whose line stays", () => {
+  it("stands beside a run the assistant reads, whose line stands alone", () => {
     const html = draw([
       assistantEntry("e_a", [continueCall("c_1", "digest"), runCall("c_2")]),
       answer(),
@@ -478,7 +490,7 @@ describe("an agent's answer shown to the person", () => {
     expect(count(html, SIGNATURE)).toBe(1);
   });
 
-  it("is the platform's to decide: without its word, the run keeps its line", () => {
+  it("is the platform's to decide: without its word, the run's line stands alone", () => {
     const html = draw([
       assistantEntry("e_a", [continueCall("c_1", "digest")]),
       answer(false),
@@ -504,7 +516,7 @@ describe("an agent's answer shown to the person", () => {
     expect(html).not.toContain("turn budget");
   });
 
-  it("frames nothing it cannot read: the run keeps its line and the reply its signature", () => {
+  it("frames nothing it cannot read: the run's line stands alone, the reply keeps its signature", () => {
     const { content } = runResponse(digest, { text: "Tout est prêt.", shown: true });
     const cut = `${content[0]!.text.slice(0, -40)}…(truncated, 90000 bytes)`;
     const html = draw([
