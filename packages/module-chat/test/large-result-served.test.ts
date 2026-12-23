@@ -107,16 +107,14 @@ describe("a conversation holding a 300 KiB tool result", () => {
     }
   });
 
-  it("leaves the texts around it as the thread shows them: the model's cut at 64 KiB, the person's whole", async () => {
+  it("leaves the texts around it whole, the model's and the person's", async () => {
     const asked = "q".repeat(200 * 1024);
     const answered = "a".repeat(200 * 1024);
     const entries = [userText(asked), assistantText(answered)];
     await h.seedTurn(SESSION, [h.ctx.defaultSpaceId], entries);
     for (const [user, assistant] of await served(entries.length)) {
       expect(user).toMatchObject({ parts: [{ type: "text", content: asked }] });
-      expect(assistant).toMatchObject({
-        parts: [{ content: `${"a".repeat(SERVED_LIMIT)}…(truncated, ${200 * 1024} bytes)` }],
-      });
+      expect(assistant).toMatchObject({ parts: [{ type: "text", content: answered }] });
     }
   });
 

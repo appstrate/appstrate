@@ -236,12 +236,11 @@ describe("Enriched run projection", () => {
       expect(await finalMessage()).toBe("Found 3 invoices.");
     });
 
-    it("is served within 64 KiB, however long the message the transcript holds", async () => {
+    it("is served whole, as the transcript holds it", async () => {
       await db.update(runs).set({ result: null }).where(eq(runs.id, runId));
-      await say("a".repeat(100_000));
-      const message = String(await finalMessage());
-      expect(message).toStartWith("a".repeat(64 * 1024));
-      expect(message).toEndWith("…(truncated, 100000 bytes)");
+      const message = "a".repeat(100_000);
+      await say(message);
+      expect((await finalMessage()) === message).toBe(true);
     });
 
     it("is null when the run gave an output, and while it is in flight", async () => {

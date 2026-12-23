@@ -230,6 +230,34 @@ describe("the Responses API", () => {
       });
     });
 
+    it("gives a long answer whole, in the pieces, at their end and in a later read", async () => {
+      // As long as a model writes in one message, and more than a reader is served of a tool result.
+      const pieces = ["Début. ", "é".repeat(60_000), "x".repeat(60_000), " Fin."];
+      const answer = gatedAnswer();
+      scriptModel(async () => answer.response);
+      const stream = await api.client.responses.create({
+        model: api.agent,
+        input: "Hi",
+        stream: true,
+      });
+      for (const piece of pieces) answer.write(piece);
+      answer.end();
+      const events = await collect(stream);
+
+      const whole = pieces.join("");
+      const sent = events.flatMap((event) =>
+        event.type === "response.output_text.delta" ? [event.delta] : [],
+      );
+      expect(sent.join("") === whole).toBe(true);
+      const done = events.find((event) => event.type === "response.output_text.done");
+      expect(done?.text === whole).toBe(true);
+      const last = events.at(-1)!;
+      if (last.type !== "response.completed") throw new Error(last.type);
+      expect(texts(last.response)[0] === whole).toBe(true);
+      const read = await api.client.responses.retrieve(last.response.id);
+      expect(read.output_text === whole).toBe(true);
+    });
+
     it("gives a request that joins it half way what was said before, once", async () => {
       const answer = gatedAnswer();
       scriptModel(async () => answer.response);

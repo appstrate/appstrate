@@ -10,7 +10,6 @@ import { db } from "@appstrate/db/client";
 import { chatSessions, packages, runs, transcriptEntries } from "@appstrate/db/schema";
 import { toPgSafe } from "@appstrate/db/pg-safe";
 import {
-  boundText,
   boundToolResult,
   DEFAULT_TOOL_RESULT_BYTE_LIMIT,
   isTruncationMarker,
@@ -19,6 +18,7 @@ import { isPlainObject } from "@appstrate/core/safe-json";
 import {
   boundTranscriptEntry,
   fitTranscriptEntry,
+  TRANSCRIPT_ENTRY_BYTE_LIMIT,
   type TranscriptEntry,
   type TranscriptEntryBody,
 } from "@appstrate/core/transcript";
@@ -271,7 +271,7 @@ export async function listTranscriptEntries(
   return rows.map((row) => ({ ...row.entry, id: String(row.id), turn_id: row.turnId }));
 }
 
-/** What a reader is served at most of a text, of a step's value, or of a conversation's tool result. */
+/** A reader is served at most this of a text the model was given, a step's value, a conversation's tool result. */
 const SERVED_PART_BYTE_LIMIT = 64 * 1024;
 
 /**
@@ -279,6 +279,8 @@ const SERVED_PART_BYTE_LIMIT = 64 * 1024;
  * API's page or the live stream. The store keeps what the model read, whole; a reader is served
  * less, so that a page of hundreds of calls stays light.
  *
+ * - What the model wrote, its texts and its reasoning, is served as it is stored: it is the answer,
+ *   the live stream has already sent it whole, and the model's own output limit bounds it.
  * - A conversation's tool results are cut inside their texts ({@link boundToolResult}): its thread
  *   draws a card from their other fields.
  * - A run's calls are cut at {@link DEFAULT_TOOL_RESULT_BYTE_LIMIT}, their arguments as their
@@ -295,9 +297,13 @@ export async function listServedEntries(
   const ofRun = "runId" in owner;
   if (ofRun && page.toolCallId !== undefined && withheld.size === 0) return entries;
   return entries.map((entry) => ({
-    ...(ofRun
-      ? boundTranscriptEntry(entry, SERVED_PART_BYTE_LIMIT, DEFAULT_TOOL_RESULT_BYTE_LIMIT)
-      : boundTranscriptEntry(withBoundedResults(entry), SERVED_PART_BYTE_LIMIT)),
+    ...boundTranscriptEntry(
+      ofRun ? entry : withBoundedResults(entry),
+      entry.kind === "message" && entry.role === "assistant"
+        ? TRANSCRIPT_ENTRY_BYTE_LIMIT
+        : SERVED_PART_BYTE_LIMIT,
+      ofRun ? DEFAULT_TOOL_RESULT_BYTE_LIMIT : SERVED_PART_BYTE_LIMIT,
+    ),
     id: entry.id,
     turn_id: entry.turn_id,
   }));
@@ -373,7 +379,7 @@ async function readLastAssistantText(scope: OrgScope, runId: string): Promise<st
       .flatMap((part) => (part.type === "text" ? [part.content] : []))
       .join("")
       .trim();
-    if (text) return boundText(text, SERVED_PART_BYTE_LIMIT);
+    if (text) return text;
   }
   return null;
 }
