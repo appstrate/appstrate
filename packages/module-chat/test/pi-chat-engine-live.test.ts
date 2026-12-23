@@ -64,6 +64,8 @@ import { TOOL_PRESENTATION_META_KEY } from "@appstrate/core/mcp-presentation";
 import { modernMcpHandler } from "@appstrate/mcp-transport/testing";
 import { requestOf } from "./turn-fixture.ts";
 import { holdTimers } from "../../runner-pi/test/helpers.ts";
+import { wireResponse } from "../../runner-pi/test/wire-answers.ts";
+import { GEMINI_4, GEMINI_API, type GeminiContent } from "./gemini-request.ts";
 
 const ANSWER = "Bonjour le monde";
 
@@ -448,6 +450,11 @@ const server = Bun.serve({
       const refusal = refused(capture.bodies.at(-1)!);
       if (refusal) return refusal;
       return anthropicSse(connectorCalls(capture.bodies.length));
+    }
+    if (path.endsWith(":streamGenerateContent")) {
+      capture.authHeaders.push(req.headers.get("authorization") ?? "");
+      capture.bodies.push(await req.text());
+      return wireResponse(GEMINI_API, { text: ANSWER });
     }
     if (path.startsWith("/api/mcp/")) return mcpResponse(req);
     return new Response("unexpected: " + path, { status: 404 });
@@ -862,10 +869,16 @@ describe("runPiChat against a stub provider", () => {
   const pdfBytes = new TextEncoder().encode("%PDF-1.7\nA native document");
   const pdfData = Buffer.from(pdfBytes).toString("base64");
   type WireItem = { role?: string; content?: unknown };
-  type Body = { input?: WireItem[]; messages?: WireItem[] };
+  type Body = { input?: WireItem[]; messages?: WireItem[]; contents?: GeminiContent[] };
   const lastUser = (items: WireItem[] | undefined) =>
     items!.findLast((item) => item.role === "user")!.content;
-  const PDF_WIRES = [
+  const PDF_WIRES: {
+    apiShape: OrgModel["apiShape"];
+    piProvider: string;
+    modelId?: string;
+    prompt: (body: Body) => unknown;
+    attached: object;
+  }[] = [
     {
       apiShape: "openai-responses",
       piProvider: "openai",
@@ -896,16 +909,30 @@ describe("runPiChat against a stub provider", () => {
         file: { filename: "contract.pdf", file_data: `data:application/pdf;base64,${pdfData}` },
       },
     },
-  ] as const;
+    {
+      apiShape: GEMINI_API,
+      piProvider: "google",
+      // Pi shapes this wire's request from the upstream id.
+      modelId: GEMINI_4,
+      prompt: (body: Body) => body.contents!.findLast(({ role }) => role === "user")!.parts,
+      attached: { inlineData: { mimeType: "application/pdf", data: pdfData } },
+    },
+  ];
 
   it.each(PDF_WIRES)(
     "sends a current PDF inside the $apiShape user message through the existing bearer",
-    async ({ apiShape, piProvider, prompt, attached }) => {
+    async ({ apiShape, piProvider, modelId, prompt, attached }) => {
       capture.bodies.length = 0;
       capture.authHeaders.length = 0;
       const readAttachment = mock(async () => ({ mime: "application/pdf", bytes: pdfBytes }));
       const { entries, usage } = await runTurn(() => "pdf-bearer", undefined, undefined, {
-        model: { ...orgModel(), apiShape, pi_provider: piProvider, input: ["text", "image"] },
+        model: {
+          ...orgModel(),
+          apiShape,
+          pi_provider: piProvider,
+          input: ["text", "image"],
+          ...(modelId ? { modelId } : {}),
+        },
         text: "Read this document",
         files: [fileOf("pdf")],
         readAttachment,

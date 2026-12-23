@@ -2,7 +2,7 @@
 
 /**
  * What a run that continues another sends its model: both runs launched through the route, their
- * loops in this process, the requests read as the provider receives them, on each of the four
+ * loops in this process, the requests read as the provider receives them, on each of the five
  * wire formats. A provider caches a request by its exact prefix, so what a turn sends again is
  * compared as bytes.
  */
@@ -77,6 +77,12 @@ const FORMATS = [
     provider: "mistral",
     model: "zai-glm-5-4",
     otherModel: "mistral-medium-2604",
+  },
+  {
+    format: "google-generative-ai",
+    provider: "google",
+    model: "gemini-4-hydrogen",
+    otherModel: "gemini-3.8-flash",
   },
 ] as const satisfies ReadonlyArray<{ format: WireFormat } & Record<string, string>>;
 
@@ -229,7 +235,9 @@ describe.each(FORMATS)("a continued run, on $format", ({ format, provider, model
     const body = new ReadableStream<Uint8Array>({
       async start(controller) {
         const text = await full.text();
-        const end = text.indexOf("\n\n", text.indexOf(last)) + 2;
+        const at = text.indexOf(last);
+        const frameEnd = /(?:\r?\n){2}/.exec(text.slice(at))!;
+        const end = at + frameEnd.index + frameEnd[0].length;
         controller.enqueue(new TextEncoder().encode(text.slice(0, end)));
         signal.addEventListener("abort", () => controller.error(signal.reason), { once: true });
       },
@@ -244,10 +252,14 @@ describe.each(FORMATS)("a continued run, on $format", ({ format, provider, model
     const users = sentMessages(body)
       .map(
         (message) =>
-          JSON.parse(message) as { role?: string; content: string | Array<{ text?: string }> },
+          JSON.parse(message) as {
+            role?: string;
+            content?: string | Array<{ text?: string }>;
+            parts?: Array<{ text?: string }>;
+          },
       )
       .filter(({ role }) => role === "user");
-    const { content } = users.at(-1)!;
+    const { parts = [], content = parts } = users.at(-1)!;
     return typeof content === "string" ? content : content.map(({ text }) => text).join("");
   };
 
@@ -290,20 +302,26 @@ describe.each(FORMATS)("a continued run, on $format", ({ format, provider, model
         }
         continue;
       }
-      const blocks: Item[] = Array.isArray(message.content) ? message.content : [];
+      const blocks: Item[] =
+        message.parts ?? (Array.isArray(message.content) ? message.content : []);
       const results =
         message.role === "tool"
           ? [message.tool_call_id]
-          : blocks.filter(({ type }) => type === "tool_result").map((block) => block.tool_use_id);
+          : blocks
+              .filter(({ type, functionResponse }) => type === "tool_result" || functionResponse)
+              .map((block) => block.tool_use_id ?? block.functionResponse.id);
       if (results.length > 0) settle(results);
       else expect(owed).toEqual([]);
       owed.push(
         ...(message.tool_calls ?? []).map(({ id }: Item) => id),
         ...blocks.filter(({ type }) => type === "tool_use").map(({ id }) => id),
+        ...blocks.flatMap(({ functionCall }) => (functionCall ? [functionCall.id] : [])),
       );
-      if (message.role === "assistant") {
-        expect(message.content?.length || message.tool_calls?.length).toBeTruthy();
-        const follows = message.tool_calls?.length || blocks.at(-1)?.type !== "thinking";
+      if (message.role === "assistant" || message.role === "model") {
+        expect(message.content?.length || message.tool_calls?.length || blocks.length).toBeTruthy();
+        const newest = blocks.at(-1);
+        const follows =
+          message.tool_calls?.length || !(newest?.type === "thinking" || newest?.thought);
         expect(follows).toBeTruthy();
       }
     }
@@ -366,23 +384,27 @@ describe.each(FORMATS)("a continued run, on $format", ({ format, provider, model
       expectAccepted(next);
     });
 
-    it("after a call the output limit cut, which the model made again", async () => {
-      serve(
-        play(
-          {
-            reasoning: "A long note.",
-            text: "Noting.",
-            calls: [call("c1", log, '{"message":"June had tw')],
-            cut: true,
-          },
-          { calls: [call("c2", log, { message: "June", level: "info" })] },
-        ),
-      );
-      const { last, next } = await acrossTurns();
-      expect(last).toContain("output token limit");
-      expectReused(last, next);
-      expectAccepted(next);
-    });
+    // Gemini sends a call's arguments as one object: the limit never cuts them.
+    it.skipIf(format === "google-generative-ai")(
+      "after a call the output limit cut, which the model made again",
+      async () => {
+        serve(
+          play(
+            {
+              reasoning: "A long note.",
+              text: "Noting.",
+              calls: [call("c1", log, '{"message":"June had tw')],
+              cut: true,
+            },
+            { calls: [call("c2", log, { message: "June", level: "info" })] },
+          ),
+        );
+        const { last, next } = await acrossTurns();
+        expect(last).toContain("output token limit");
+        expectReused(last, next);
+        expectAccepted(next);
+      },
+    );
 
     it.each([
       ["a file read by URI", 200],
@@ -596,7 +618,9 @@ describe.each(FORMATS)("a continued run, on $format", ({ format, provider, model
     expect(same).toContain("Private thought.");
     expectAccepted(switched);
     expect(switched).toContain("12 in June.");
-    expect(switched).not.toMatch(/Private thought\.|sig_1|enc_1/);
+    for (const own of ["Private thought.", "sig_1", "enc_1", btoa("sig_1")]) {
+      expect(switched).not.toContain(own);
+    }
   });
 
   it("gives the prompt back beside the summary a later turn makes, once", async () => {

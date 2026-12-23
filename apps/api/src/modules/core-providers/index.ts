@@ -31,8 +31,7 @@
  *
  * Routing: api_key flows fetch the provider's `defaultBaseUrl` (or the
  * per-credential override when `baseUrlOverridable: true`) directly.
- * Retries are handled by the Pi SDK natively for both OpenAI and
- * Anthropic SDKs (Retry-After honoring + jitter, `maxRetries: 2`).
+ * Retries are the Pi SDK's, on every wire format.
  */
 
 import type { AppstrateModule, ModelProviderDefinition } from "@appstrate/core/module";
@@ -93,6 +92,20 @@ const fireworksAi: ModelProviderDefinition = {
     "accounts/fireworks/models/glm-5p3-flash",
     "accounts/fireworks/models/kimi-k3",
   ],
+};
+
+const google: ModelProviderDefinition = {
+  providerId: "google",
+  displayName: "Google Gemini",
+  iconUrl: "google",
+  description: "Bring your own Gemini API key.",
+  docsUrl: "https://ai.google.dev/gemini-api/docs",
+  apiShape: "google-generative-ai",
+  defaultBaseUrl: "https://generativelanguage.googleapis.com/v1beta",
+  baseUrlOverridable: false,
+  authMode: "api_key",
+  featured: true,
+  featuredModels: ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-3.8-flash"],
 };
 
 const groq: ModelProviderDefinition = {
@@ -284,6 +297,7 @@ const coreProvidersModule: AppstrateModule = {
       cerebras,
       deepseek,
       fireworksAi,
+      google,
       groq,
       mistral,
       moonshot,

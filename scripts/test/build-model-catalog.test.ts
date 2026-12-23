@@ -144,6 +144,18 @@ describe("build-model-catalog", () => {
     ]);
   });
 
+  it("drops a Google model served outside generateContent, bundled by Pi or not", async () => {
+    const neon = getPiModel("google", "gemini-4-neon", "google-generative-ai")!;
+    const source = (id: string) =>
+      ({ ...neon, type: "chat", id }) as Parameters<typeof selectCatalogRecords>[0][0];
+    const ids = ["deep-research-next", "deep-research-preview-04-2026"];
+    const { records, dropped } = await selectCatalogRecords(["gemini-4-next", ...ids].map(source));
+
+    expect(records.map((r) => r.id)).toEqual(["gemini-4-next"]);
+    const reason = "served by an API the pinned code does not call";
+    expect(dropped).toEqual(ids.map((id) => ({ provider: "google", id, reason })));
+  });
+
   it("signs a file an instance accepts whole", async () => {
     const bytes = catalog([{ id: "claude-next" }]);
     const built = await build(bytes, { now: () => 1_800_000_000_000 });

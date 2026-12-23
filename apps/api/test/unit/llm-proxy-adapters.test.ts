@@ -23,7 +23,7 @@ import { mistralConversationsAdapter } from "../../src/services/llm-proxy/mistra
 import { openaiResponsesAdapter } from "../../src/services/llm-proxy/openai-responses.ts";
 import { googleGenerativeAiAdapter } from "../../src/services/llm-proxy/google.ts";
 import { parseProxyRequest } from "../../src/services/llm-proxy/helpers.ts";
-import { refusesApiKey } from "../../src/services/llm-proxy/refused-key.ts";
+import { refusesApiKey } from "../../src/services/model-providers/refused-key.ts";
 
 function rewriteModel(rawBody: Uint8Array, upstreamModelId: string): Uint8Array {
   return parseProxyRequest(rawBody, "openai-completions").rewriteModel(upstreamModelId);

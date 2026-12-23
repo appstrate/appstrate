@@ -48,6 +48,28 @@ fireworks-ai accounts/fireworks/routers/kimi-k3p1-pro-spot openai-completions ct
 fireworks-ai accounts/fireworks/routers/kimi-k3p1-pro-ultrafast openai-completions ctx=1048576 max=- $=5/25/0.5/0 caps=text,image,reasoning levels=low,high,max temp=supported temp+reasoning=supported
 fireworks-ai accounts/fireworks/routers/kimi-k3p1-pro-us openai-completions ctx=1048576 max=- $=2.5/12.5/0.25/0 caps=text,image,reasoning levels=low,high,max temp=supported temp+reasoning=supported
 fireworks-ai accounts/fireworks/routers/kimi-k3p1-pro-us-spot openai-completions ctx=1048576 max=- $=1.25/6.25/0.125/0 caps=text,image,reasoning levels=low,high,max temp=supported temp+reasoning=supported
+google gemini-2.5-flash google-generative-ai ctx=1048576 max=65536 $=0.3/2.5/0.03/0 caps=text,image,reasoning levels=off,minimal,low,medium,high off=disables temp=supported temp+reasoning=supported
+google gemini-2.5-flash-lite google-generative-ai ctx=1048576 max=65536 $=0.1/0.4/0.01/0 caps=text,image,reasoning levels=off,minimal,low,medium,high off=disables temp=supported temp+reasoning=supported
+google gemini-2.5-pro google-generative-ai ctx=1048576 max=65536 $=0.75/3.75/0.075/0 caps=text,image,reasoning levels=minimal,low,medium,high temp=supported temp+reasoning=supported
+google gemini-3-flash-preview google-generative-ai ctx=1048576 max=65536 $=0.5/3/0.05/0 caps=text,image,reasoning levels=minimal,low,medium,high temp=supported temp+reasoning=supported
+google gemini-3.1-flash-lite google-generative-ai ctx=1048576 max=65536 $=0.25/1.5/0.025/0 caps=text,image,reasoning levels=minimal,low,medium,high temp=supported temp+reasoning=supported
+google gemini-3.1-pro-preview google-generative-ai ctx=1048576 max=65536 $=2/12/0.2/0 >200000:4/18/0.4/0 caps=text,image,reasoning levels=low,medium,high temp=supported temp+reasoning=supported
+google gemini-3.1-pro-preview-customtools google-generative-ai ctx=1048576 max=65536 $=2/12/0.2/0 >200000:4/18/0.4/0 caps=text,image,reasoning levels=low,medium,high temp=supported temp+reasoning=supported
+google gemini-3.5-flash google-generative-ai ctx=1048576 max=65536 $=1.5/9/0.15/0 caps=text,image,reasoning levels=minimal,low,medium,high temp=supported temp+reasoning=supported
+google gemini-3.5-flash-lite google-generative-ai ctx=1048576 max=65536 $=0.3/2.5/0.03/0 caps=text,image,reasoning levels=minimal,low,medium,high temp=supported temp+reasoning=supported
+google gemini-3.6-flash google-generative-ai ctx=1048576 max=65536 $=0.75/3.75/0.075/0 caps=text,image,reasoning levels=minimal,low,medium,high temp=supported temp+reasoning=supported
+google gemini-3.7-flash google-generative-ai ctx=1048576 max=65536 $=0.75/3.75/0.075/0 caps=text,image,reasoning levels=low,medium,high temp=supported temp+reasoning=supported
+google gemini-3.8-flash google-generative-ai ctx=1048576 max=65536 $=0.75/3.75/0.075/0 caps=text,image,reasoning levels=low,medium,high temp=supported temp+reasoning=supported featured
+google gemini-4-argon google-generative-ai ctx=1048576 max=32768 $=4/20/0.2/0 caps=text,image,reasoning levels=low,medium,high temp=supported temp+reasoning=supported
+google gemini-4-carbon google-generative-ai ctx=1048576 max=32768 $=4/20/0.2/0 caps=text,image,reasoning levels=low,medium,high temp=supported temp+reasoning=supported featured
+google gemini-4-hydrogen google-generative-ai ctx=1048576 max=65536 $=1.5/7.5/0.075/0 caps=text,image,reasoning levels=low,medium,high,xhigh temp=supported temp+reasoning=supported featured
+google gemini-4-neon google-generative-ai ctx=1048576 max=65536 $=3/15/0.15/0 caps=text,image,reasoning levels=low,medium,high,xhigh temp=supported temp+reasoning=supported featured
+google gemini-flash-latest google-generative-ai ctx=1048576 max=65536 $=1.5/9/0.15/0 caps=text,image,reasoning levels=minimal,low,medium,high temp=supported temp+reasoning=supported
+google gemini-flash-lite-latest google-generative-ai ctx=1048576 max=65536 $=0.25/1.5/0.025/0 caps=text,image,reasoning levels=minimal,low,medium,high temp=supported temp+reasoning=supported
+google gemini-pro-latest google-generative-ai ctx=1048576 max=65536 $=2/12/0.2/0 >200000:4/18/0.4/0 caps=text,image,reasoning levels=low,medium,high temp=supported temp+reasoning=supported
+google gemini-robotics-er-2-preview google-generative-ai ctx=131072 max=65536 $=1/5/0.1/0 caps=text,image,reasoning levels=minimal,low,medium,high temp=supported temp+reasoning=supported
+google gemma-4-26b-a4b-it google-generative-ai ctx=262144 max=32768 $=unpriced caps=text,image,reasoning levels=minimal,high temp=supported temp+reasoning=supported
+google gemma-4-31b-it google-generative-ai ctx=262144 max=32768 $=unpriced caps=text,image,reasoning levels=minimal,high temp=supported temp+reasoning=supported
 groq openai/gpt-oss-120b openai-completions ctx=131072 max=65536 $=0.33/0.71/0.17/0 caps=text,reasoning levels=low,medium,high temp=supported temp+reasoning=supported
 groq openai/gpt-oss-20b openai-completions ctx=131072 max=65536 $=0.17/0.36/0.09/0 caps=text,reasoning levels=low,medium,high temp=supported temp+reasoning=supported
 groq openai/gpt-oss-safeguard-20b openai-completions ctx=131072 max=65536 $=0.17/0.36/0.09/0 caps=text,reasoning levels=low,medium,high temp=supported temp+reasoning=supported featured

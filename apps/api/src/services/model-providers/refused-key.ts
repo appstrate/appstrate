@@ -5,7 +5,7 @@
  * whose error details name `API_KEY_INVALID`. Any other 400 is about the request.
  */
 
-import { asRecord } from "./helpers.ts";
+import { asRecordOrNull } from "@appstrate/core/safe-json";
 
 /** Google's error is a few hundred bytes; a longer body is not one. */
 const MAX_ERROR_BYTES = 64 * 1024;
@@ -14,11 +14,11 @@ const MAX_ERROR_BYTES = 64 * 1024;
 export async function refusesApiKey(response: Response): Promise<boolean> {
   if (response.status !== 400) return response.status === 401;
   try {
-    const body = asRecord(JSON.parse(await readStart(response.clone())));
-    const details = asRecord(body?.["error"])?.["details"];
+    const body = asRecordOrNull(JSON.parse(await readStart(response.clone())));
+    const details = asRecordOrNull(body?.error)?.details;
     return (
       Array.isArray(details) &&
-      details.some((detail) => asRecord(detail)?.["reason"] === "API_KEY_INVALID")
+      details.some((detail) => asRecordOrNull(detail)?.reason === "API_KEY_INVALID")
     );
   } catch {
     return false;

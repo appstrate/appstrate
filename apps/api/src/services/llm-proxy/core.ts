@@ -35,7 +35,7 @@ import {
   parseProxyRequest,
 } from "./helpers.ts";
 import { DEFAULT_MAX_REQUEST_BYTES, forwardMeteredResponse, usageFrameBound } from "./metering.ts";
-import { refusesApiKey } from "./refused-key.ts";
+import { refusesApiKey } from "../model-providers/refused-key.ts";
 import type { LlmProxyAdapter, LlmProxyPrincipal } from "./types.ts";
 import { llmProxyUpstreamPath, type ProxiedApiShape } from "@appstrate/runner-pi/llm-proxy-routes";
 import { getErrorMessage } from "@appstrate/core/errors";

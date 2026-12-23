@@ -13,7 +13,12 @@ import { MODEL_REASONING_LEVELS } from "@appstrate/core/model-generation";
 import { modelCostSchema, modelInputModalitySchema } from "@appstrate/core/module";
 import type { Api, Model } from "@appstrate/runner-pi";
 import { PLATFORM_MODEL_COMPAT } from "@appstrate/runner-pi/model-compat";
-import { findPiModelsById, listPiModels, listPiModelsOfApi } from "@appstrate/runner-pi/pi-model";
+import {
+  findPiModelsById,
+  listPiModels,
+  listPiModelsOfApi,
+  piCanCall,
+} from "@appstrate/runner-pi/pi-model";
 import { PI_SDK_VERSION } from "@appstrate/runner-pi/provider-map";
 
 /** Base64 raw Ed25519 public key of the catalog's signing key: in source, never fetched. */
@@ -104,6 +109,7 @@ function catalogRecordRefusal(record: CatalogRecord): string | null {
   if (listPiModels(record.provider, record.api).length === 0) {
     return `no bundled record of "${record.provider}" speaks "${record.api}"`;
   }
+  if (!piCanCall(record)) return "served by an API the pinned code does not call";
   // Additive only: prices, limits and dialects of a bundled id change with the SDK bump.
   if (findPiModelsById(record.id).some((bundled) => bundled.provider === record.provider)) {
     return "already in the bundled registry";

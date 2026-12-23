@@ -7,9 +7,9 @@
  * catalog price.
  *
  * A provider definition's OFFER is the records of its Pi provider
- * (`catalogProviderId ?? providerId`) served over its `apiShape`. A
- * definition naming no Pi provider (the user-described gateways) offers
- * nothing — its ids are free-form.
+ * (`catalogProviderId ?? providerId`) served over its `apiShape`, less those
+ * Pi's code cannot call (`piCanCall`). A definition naming no Pi provider (the
+ * user-described gateways) offers nothing — its ids are free-form.
  *
  * The live catalog (`model-catalog-overlay.ts`) adds the records a later Pi
  * registry holds and the pinned code can serve, never replacing a bundled one.

@@ -15,6 +15,9 @@ import {
   type ParsedServedModels,
 } from "../../src/services/model-providers/model-listing.ts";
 
+/** A page on the layout every format but Google's shares. */
+const parse = (body: unknown) => parseServedModels("openai-completions", body);
+
 /** Ids only — the shape assertions below are about the container, not the hints. */
 function ids(parsed: ParsedServedModels | null): string[] | null {
   return parsed?.models.map((m) => m.id) ?? null;
@@ -23,17 +26,17 @@ function ids(parsed: ParsedServedModels | null): string[] | null {
 describe("parseServedModels", () => {
   it("reads ids from { data: [{ id }] } in response order", () => {
     expect(
-      ids(parseServedModels({ data: [{ id: "gpt-5" }, { id: "gpt-4o", display_name: "GPT-4o" }] })),
+      ids(parse({ data: [{ id: "gpt-5" }, { id: "gpt-4o", display_name: "GPT-4o" }] })),
     ).toEqual(["gpt-5", "gpt-4o"]);
   });
 
   it("ignores a body that lists under any other key", () => {
-    expect(parseServedModels({ models: [{ name: "m" }] })).toBeNull();
+    expect(parse({ models: [{ name: "m" }] })).toBeNull();
   });
 
   it("dedupes, keeping the first occurrence and its hints", () => {
     expect(
-      parseServedModels({
+      parse({
         data: [{ id: "a", max_model_len: 4096 }, { id: "b" }, { id: "a", max_model_len: 8192 }],
       })?.models,
     ).toEqual([
@@ -44,7 +47,7 @@ describe("parseServedModels", () => {
 
   it("caps a runaway listing at 1000 models and says it cut one", () => {
     const data = Array.from({ length: 1500 }, (_, i) => ({ id: `m-${i}` }));
-    const parsed = parseServedModels({ data });
+    const parsed = parse({ data });
     expect(parsed?.models).toHaveLength(1000);
     expect(parsed?.models[999]?.id).toBe("m-999");
     expect(parsed?.capped).toBe(true);
@@ -52,7 +55,7 @@ describe("parseServedModels", () => {
 
   it("a listing of exactly 1000 fills the cap without being cut", () => {
     const data = Array.from({ length: 1000 }, (_, i) => ({ id: `m-${i}` }));
-    const parsed = parseServedModels({ data });
+    const parsed = parse({ data });
     expect(parsed?.models).toHaveLength(1000);
     expect(parsed?.capped).toBe(false);
   });
@@ -63,30 +66,30 @@ describe("parseServedModels", () => {
       { id: "m-0" },
       { id: "m-1" },
     ];
-    const parsed = parseServedModels({ data });
+    const parsed = parse({ data });
     expect(parsed?.models).toHaveLength(1000);
     expect(parsed?.capped).toBe(false);
   });
 
   it("accepts an empty listing as an empty list, not an unreadable one", () => {
-    expect(parseServedModels({ data: [] })?.models).toEqual([]);
+    expect(parse({ data: [] })?.models).toEqual([]);
   });
 
   it("returns null for a body that is not an object", () => {
     for (const body of [null, undefined, "models", 42, [{ id: "a" }]]) {
-      expect(parseServedModels(body)).toBeNull();
+      expect(parse(body)).toBeNull();
     }
   });
 
   it("returns null when the array is missing or not an array", () => {
-    expect(parseServedModels({})).toBeNull();
-    expect(parseServedModels({ data: { id: "a" } })).toBeNull();
+    expect(parse({})).toBeNull();
+    expect(parse({ data: { id: "a" } })).toBeNull();
   });
 
   it("skips entries with no usable id and keeps the readable ones", () => {
     expect(
       ids(
-        parseServedModels({
+        parse({
           data: [{ id: "a" }, { id: 7 }, "b", null, { display_name: "no id" }, { id: "c" }],
         }),
       ),
@@ -94,15 +97,15 @@ describe("parseServedModels", () => {
   });
 
   it("skips an empty id", () => {
-    expect(parseServedModels({ data: [{ id: "" }] })?.models).toEqual([]);
-    expect(parseServedModels({ data: [{}] })?.models).toEqual([]);
+    expect(parse({ data: [{ id: "" }] })?.models).toEqual([]);
+    expect(parse({ data: [{}] })?.models).toEqual([]);
   });
 });
 
 describe("parseServedModels hints", () => {
   /** One entry through the parser — the sniffing is what is under test. */
   function hintsOf(entry: Record<string, unknown>): unknown {
-    return parseServedModels({ data: [entry] })?.models[0]?.hints;
+    return parse({ data: [entry] })?.models[0]?.hints;
   }
 
   it("plain OpenAI: an entry that publishes nothing carries no hint", () => {
@@ -187,6 +190,62 @@ describe("parseServedModels hints", () => {
       input: ["text"],
     });
     expect(hintsOf({ id: "m", architecture: { input_modalities: ["audio"] } })).toEqual({});
+  });
+});
+
+describe("parseServedModels on Google's listing", () => {
+  const google = (body: unknown) => parseServedModels("google-generative-ai", body);
+  const FLASH = {
+    name: "models/gemini-4-hydrogen",
+    displayName: "Gemini 4 Hydrogen",
+    inputTokenLimit: 1048576,
+    outputTokenLimit: 65536,
+    supportedGenerationMethods: ["generateContent", "countTokens"],
+    thinking: true,
+  };
+
+  it("reads the id out of the resource name, and what the entry says of the model", () => {
+    expect(google({ models: [FLASH] })).toEqual({
+      models: [
+        {
+          id: "gemini-4-hydrogen",
+          hints: { contextWindow: 1048576, maxTokens: 65536, reasoning: true },
+        },
+      ],
+      capped: false,
+      next: { more: false, query: null },
+    });
+  });
+
+  it("leaves out what generateContent does not serve, and unusable names", () => {
+    const methods = ["generateContent"];
+    expect(
+      ids(
+        google({
+          models: [
+            { name: "models/gemini-embedding-2", supportedGenerationMethods: ["embedContent"] },
+            { name: "models/gemini-live", supportedGenerationMethods: ["bidiGenerateContent"] },
+            { name: "models/undeclared" },
+            { name: "models/", supportedGenerationMethods: methods },
+            { name: 7, supportedGenerationMethods: methods },
+            FLASH,
+          ],
+        }),
+      ),
+    ).toEqual(["gemini-4-hydrogen"]);
+  });
+
+  it("asks for the next page with the token, and stops on an empty one", () => {
+    expect(google({ models: [], nextPageToken: "t/2=" })?.next).toEqual({
+      more: true,
+      query: { name: "pageToken", value: "t/2=" },
+    });
+    expect(google({ models: [], nextPageToken: "" })?.next).toEqual({ more: false, query: null });
+  });
+
+  it("is no other format's: each one reads its own container alone", () => {
+    expect(google({ data: [{ id: "gpt-5" }] })).toBeNull();
+    expect(parse({ models: [FLASH] })).toBeNull();
   });
 });
 
