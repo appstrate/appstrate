@@ -59,7 +59,7 @@ Excerpt of the agent manifest:
 
 `note`, `pin` and `recall_memory` are explained in [Memory](/features/memory). Files are covered in [Files](/features/files).
 
-On a run the platform hosts, the model's plain text is never delivered to the user. To reach them, an agent must call `output`, `log` or write a file. A run launched by another run ([child run](#child-runs)) or by a [chat conversation](/using-appstrate/chat) that calls no `output` returns its last message to what launched it (Preview). An application that calls the agent through the [Responses API](/api/responses-api) receives every message (Preview). A remote run started with `appstrate run` prints the model's messages in the terminal.
+On a run the platform hosts, an agent that declares no `output` answers with its last message (Preview): the user reads it in the run's **Results** tab, and a run launched by another run ([child run](#child-runs)) or by a [chat conversation](/using-appstrate/chat) returns it to what launched it. Anything else reaches the user through a tool: `output`, `log`, or a file. An application that calls the agent through the [Responses API](/api/responses-api) receives every message (Preview). A remote run started with `appstrate run` prints the model's messages in the terminal.
 
 ### Child runs
 

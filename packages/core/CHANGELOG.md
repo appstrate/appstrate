@@ -98,6 +98,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `shapeStartRun` (`@appstrate/core/start-run-client`) refuses `prompt` and `manifest` for `kind: "agent"` with `invalid_argument`, naming `input` as the place of what the run must work on. They were ignored.
 - **BREAKING** — `scopesContributedByTools`, `requiredScopesForAgent` and `missingScopesForConnection` (`@appstrate/core/integration`) require `blockedTools`, the tools blocked where the act happens: they contribute no scope, nor does a hidden tool or an `api_upload` blocked while its `api_call` is not selected. Pass `[]` when none applies.
 - **BREAKING** — `ConnectionCandidate` (`@appstrate/core/integration`) requires `refusedBroader`, and `ResolutionFieldError.candidate_connections[]` (`@appstrate/core/api-errors`) `refused_broader`: the integration refuses this connection as broader than the agent asks.
 - **BREAKING** — a tool of the sidecar's readiness report (`SidecarIntegrationReport.tools[]`, `sidecarIntegrationsReportSchema`) requires `listed_name`, the name its server lists it under: a platform refuses the report of an older sidecar.

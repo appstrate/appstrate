@@ -261,10 +261,7 @@ const LAUNCHERS: Record<RunLauncher, { by: string; receives: string }> = {
 
 /** How a run ends: one that is not told keeps calling tools to say that it is done. */
 function renderEnding(
-  opts: Pick<
-    PlatformPromptOptions,
-    "outputSchema" | "launchedBy" | "launchesRuns" | "hostedWorkspace"
-  >,
+  opts: Pick<PlatformPromptOptions, "outputSchema" | "launchedBy" | "launchesRuns">,
 ): string {
   const ends = opts.launchesRuns
     ? "**A turn without a tool call ends the run once no run you launched is still running.**"
@@ -276,11 +273,8 @@ function renderEnding(
       ? "Once the work is done, end your turn with your result as text and no tool call: this run " +
         `was launched by ${LAUNCHERS[opts.launchedBy].by}, and your last message is the result that ` +
         `${opts.launchedBy} receives. Put in it everything that ${opts.launchedBy} needs.`
-      : !opts.hostedWorkspace
-        ? "Once the work is done, end your turn with your result as text and no tool call: your " +
-          "last message is the result the user reads."
-        : "Once the work is done and everything the user needs went through a tool, end your turn " +
-          "with one short sentence and no tool call.";
+      : "Once the work is done, end your turn with your result as text and no tool call: your " +
+        "last message is the result the user reads.";
   const waiting = opts.launchesRuns
     ? "With nothing else to do while a run you launched is still running, end your turn with one " +
       "short sentence and no tool call: that does not end this run, it is how you wait. A message " +
@@ -291,9 +285,9 @@ function renderEnding(
 }
 
 /**
- * Who reads what the agent writes: in a hosted run, the user its tool calls and the run's launcher
- * the last message (an application all of them); in the terminal of `appstrate run`, the user
- * every message.
+ * Who reads what the agent writes: in a hosted run, whoever launched it the last message (an
+ * application all of them), or `output` alone when the agent declares one; in the terminal of
+ * `appstrate run`, the user every message.
  */
 function renderAudience(
   opts: Pick<PlatformPromptOptions, "outputSchema" | "launchedBy" | "hostedWorkspace">,
@@ -304,12 +298,16 @@ function renderAudience(
         "reply.** Tell them, as plain text, the findings and errors they need to know.\n",
     ];
   }
-  if (opts.launchedBy && !opts.outputSchema) {
+  if (!opts.outputSchema) {
     return [
-      LAUNCHERS[opts.launchedBy].receives,
-      `Every result, finding, question, or error that ${opts.launchedBy} needs MUST be in your last message. ` +
-        "What the user must receive from this run itself, such as a file, goes through a tool that " +
-        "conveys it.\n",
+      opts.launchedBy
+        ? LAUNCHERS[opts.launchedBy].receives
+        : "**Your last message, and only that one, is the answer the user reads.** The platform may " +
+          "retain what you write before it, outside a tool call, as a debug execution trace for run " +
+          "operators, but it is delivered to no one.\n",
+      `Every result, finding, question, or error ${opts.launchedBy ? `that ${opts.launchedBy}` : "the user"} ` +
+        "needs MUST be in your last message. What the user must receive from this run itself, such " +
+        "as a file, goes through a tool that conveys it.\n",
     ];
   }
   return [
@@ -377,9 +375,9 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
   };
 
   // --- Communication contract ---
-  // Weaker models default to "here are your results: …" free text, which no user of a hosted run
-  // reads: the section says who reads what. It names no tool that may be absent: each tool's
-  // description (`tools/list`) teaches its use.
+  // Weaker models default to "here are your results: …" free text, which nobody takes for the
+  // result of an agent that declares an `output`: the section says who reads what. It names no
+  // tool that may be absent: each tool's description (`tools/list`) teaches its use.
   sections.push("### Communication");
   sections.push(...renderAudience(opts), `${renderEnding(opts)}\n`);
   // Batching. Measured on a reference run: 1.24 tool calls per turn,

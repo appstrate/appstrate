@@ -350,6 +350,8 @@
   "run.sourceAgent": "Executed Agent",
   "run.resultsProduction": "Productions",
   "run.resultsProductionDescription": "Files and deliverables produced by this Run.",
+  "run.resultsAnswer": "Answer",
+  "run.resultsAnswerDescription": "The agent's last message, which ends this Run.",
   "run.resultsStructuredOutput": "Structured output",
   "run.resultsStructuredOutputDescription": "Data returned according to the Agent's output schema.",
   "run.resultsMemoryChanges": "Memory",
