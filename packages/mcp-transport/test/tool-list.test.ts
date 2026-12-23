@@ -55,7 +55,7 @@ describe("readToolListPage — the definitions a run can serve", () => {
     ["a null required", { inputSchema: { ...object, required: null } }, "inputSchema.required: "],
     [
       "an outputSchema no engine compiles",
-      { inputSchema: object, outputSchema: { type: "string", pattern: "(" } },
+      { inputSchema: object, outputSchema: { type: "nope" } },
       "outputSchema does not compile: ",
     ],
   ])("excludes %s, naming the member at fault on one bounded line", (_label, entry, reason) => {
@@ -71,7 +71,7 @@ describe("readToolListPage — the definitions a run can serve", () => {
   });
 
   it("keeps a tool whose outputSchema is over the bound to compile, unjudged", () => {
-    const broken = { type: "string", pattern: "(" };
+    const broken = { type: "nope" };
     const sized = (length: number) => ({ description: "d".repeat(length), ...broken });
     const judge = (outputs: Record<string, unknown>[]) => {
       const page = readToolListPage({
@@ -83,13 +83,21 @@ describe("readToolListPage — the definitions a run can serve", () => {
       });
       return { kept: page.tools.map(({ name }) => name), excluded: page.excluded.length };
     };
-    expect(judge([sized(50_000)])).toEqual({ kept: [], excluded: 1 });
-    expect(judge([sized(70_000)])).toEqual({ kept: ["t0"], excluded: 0 });
+    expect(judge([sized(25_000)])).toEqual({ kept: [], excluded: 1 });
+    expect(judge([sized(35_000)])).toEqual({ kept: ["t0"], excluded: 0 });
     // The bound of the page: the first two schemas leave no room for the third.
-    expect(judge([sized(60_000), sized(60_000), sized(60_000)])).toEqual({
+    expect(judge([sized(30_000), sized(30_000), sized(30_000)])).toEqual({
       kept: ["t2"],
       excluded: 2,
     });
+    // However small, each schema has an engine of its own.
+    expect(judge(Array(1_000).fill(broken)).excluded).toBe(512);
+  });
+
+  it("does not read a keyword that is never checked", () => {
+    const outputSchema = { type: "string", pattern: "(" };
+    const tools = [{ name: "patterned", inputSchema: object, outputSchema }];
+    expect(readToolListPage({ tools }) as unknown).toEqual({ tools, excluded: [] });
   });
 
   it("skips an entry it cannot report by name", () => {

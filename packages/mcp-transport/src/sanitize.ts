@@ -17,7 +17,7 @@
  * This module is the single defence applied to every third-party tool
  * before it reaches the agent's LLM. It is deliberately conservative:
  * we strip control characters, cap field lengths, drop the keywords whose
- * validation cost only the value bounds, and never trust upstream
+ * validation cost no count of the schema bounds, and never trust upstream
  * content beyond the limits documented here.
  *
  * Limits:
@@ -49,6 +49,7 @@ import {
   evaluationsPerNode,
   isSchemaObject,
   REFERENCE_KEYWORDS,
+  SLOW_KEYWORDS,
   type SchemaObject,
 } from "./schema-cost.ts";
 import type { AppstrateTool } from "./surface.ts";
@@ -205,27 +206,17 @@ export const TOOL_DESCRIPTOR_REDUCTIONS = [
 ] as const;
 export type ToolDescriptorReduction = (typeof TOOL_DESCRIPTOR_REDUCTIONS)[number];
 
-/**
- * Keywords whose value maps a name (a property's, a definition's, …) to a schema. Draft-07
- * `dependencies` also maps a name to a property-name array, kept as is like any non-schema value.
- */
+/** Keywords whose value maps a name (a property's, a definition's, …) to a schema. */
 const SCHEMA_MAP_KEYWORDS: ReadonlySet<string> = new Set([
   "properties",
   "patternProperties",
   "$defs",
   "definitions",
   "dependentSchemas",
-  "dependencies",
 ]);
 
 /** Keywords whose value is data, never a schema. */
-const DATA_KEYWORDS: ReadonlySet<string> = new Set([
-  "enum",
-  "const",
-  "default",
-  "examples",
-  "dependentRequired",
-]);
+const DATA_KEYWORDS: ReadonlySet<string> = new Set(["enum", "const", "default", "examples"]);
 
 /**
  * The value of `keyword` with `map` applied to each schema it can hold. A name under a
@@ -256,9 +247,13 @@ const DOCUMENTATION_KEYWORDS: ReadonlySet<string> = new Set([
   "writeOnly",
 ]);
 
+/** Keywords that make a property require others: their names, or, for `dependencies`, a schema. */
+const DEPENDENCY_KEYWORDS = ["dependentRequired", "dependencies"] as const;
+
 /**
- * Keywords no bound on the schema covers: what they cost depends on the value alone. A regular
- * expression can backtrack exponentially, and `uniqueItems` compares every pair of items. The
+ * Keywords {@link evaluationsPerNode} does not bound. What the first three cost depends on the
+ * value alone: a regular expression can backtrack exponentially, and `uniqueItems` compares every
+ * pair of items. {@link DEPENDENCY_KEYWORDS} compile in the square of the names they list. The
  * agent loop validates a tool call's arguments in the platform process, on the event loop every
  * run shares.
  */
@@ -266,6 +261,7 @@ export const UNBOUNDED_KEYWORDS: ReadonlySet<string> = new Set([
   "pattern",
   "patternProperties",
   "uniqueItems",
+  ...DEPENDENCY_KEYWORDS,
 ]);
 
 /**
@@ -287,8 +283,9 @@ function stripSchemaDocumentation(schema: unknown, depth = 0): unknown {
 
 /**
  * `schema` without the `dropped` keywords, at every schema position: it accepts every value it
- * accepted with them, and the server that declared them still enforces them. A dropped `pattern`,
- * `uniqueItems` or reference is restated in its schema's `description`, for the model to follow.
+ * accepted with them, and the server that declared them still enforces them. What a dropped keyword
+ * said, `patternProperties` aside, is restated in its schema's `description`, for the model to
+ * follow.
  * Past {@link MAX_SCHEMA_DEPTH} a subtree becomes `{}`: no dropped keyword reaches a validator
  * unwalked. A property named like a keyword stays ({@link mapSubschemas}).
  *
@@ -328,6 +325,12 @@ function withoutKeywords(root: unknown, dropped: ReadonlySet<string>): unknown {
       ...(dropped.has("uniqueItems") && schema.uniqueItems === true
         ? ["Items must be unique."]
         : []),
+      ...SLOW_KEYWORDS.filter((key) => dropped.has(key) && key in schema).map(
+        (key) => `${key}: ${JSON.stringify(schema[key])}`,
+      ),
+      ...DEPENDENCY_KEYWORDS.filter((key) => dropped.has(key) && isSchemaObject(schema[key])).map(
+        (key) => `Dependencies: ${JSON.stringify(schema[key])}`,
+      ),
     ];
     if (restated.length > 0) {
       out.description = sanitiseTextField(restated.join(" "), MAX_PARAMETER_DESCRIPTION_BYTES);
@@ -397,8 +400,9 @@ const INPUT_SCHEMA_WITHHELD_NOTE =
  *   2. `schema_documentation`: the input schema loses its documentation
  *      keywords. The tool's own description stays.
  *   3. `schema_references`: each reference of an input schema too costly to
- *      validate becomes words ("Defined by #/$defs/Filter"). The definitions
- *      stay for the model to read, and a validator evaluates none of them.
+ *      validate becomes words ("Defined by #/$defs/Filter"), then its `format`
+ *      and `multipleOf` if it still is. The definitions stay for the model to
+ *      read, and a validator evaluates none of them.
  *   4. `input_schema`: the input schema becomes `{ type: "object" }` and the
  *      description says it was withheld and that the server validates the
  *      arguments.
@@ -423,10 +427,12 @@ export function sanitiseToolDescriptor(tool: AppstrateTool): {
       ? undefined
       : (sanitiseSchema(tool.outputSchema) as AppstrateTool["outputSchema"]);
   const reduced: ToolDescriptorReduction[] = [];
-  const affordable = (schema: AppstrateTool["inputSchema"]) =>
-    fitsSchemaBudget(schema) && isTooCostly(schema)
-      ? (withoutKeywords(schema, new Set(REFERENCE_KEYWORDS)) as AppstrateTool["inputSchema"])
-      : schema;
+  const affordable = (schema: AppstrateTool["inputSchema"]) => {
+    if (!fitsSchemaBudget(schema) || !isTooCostly(schema)) return schema;
+    const worded = withoutKeywords(schema, new Set(REFERENCE_KEYWORDS)) as typeof schema;
+    if (!isTooCostly(worded)) return worded;
+    return withoutKeywords(worded, new Set(SLOW_KEYWORDS)) as typeof schema;
+  };
   let documented = inputSchema;
   inputSchema = affordable(documented);
   if (!fitsSchemaBudget(inputSchema)) {

@@ -36,12 +36,18 @@ export function boundedNodes(value: unknown, max: number): unknown[] | undefined
 
 export const REFERENCE_KEYWORDS = ["$ref", "$dynamicRef", "$recursiveRef"] as const;
 
+/** Keywords whose check can take several evaluations' time. */
+export const SLOW_KEYWORDS = ["format", "multipleOf"] as const;
+
 /**
  * What a reference names in `root`, for the one form every validator resolves alike: a plain JSON
- * pointer (`#`, `#/…`) in a schema that embeds no other resource (an `$id` below the root).
- * `undefined` for any other, and for a pointer that names nothing.
+ * pointer (`#`, `#/…`) in a schema that embeds no other resource (an `$id` below the root). Its
+ * `target` is `undefined` when the pointer names nothing; any other form answers `undefined`.
  */
-function pointerResolver(root: SchemaObject, nodes: unknown[]): (ref: unknown) => unknown {
+function pointerResolver(
+  root: SchemaObject,
+  nodes: unknown[],
+): (ref: unknown) => { target: unknown } | undefined {
   const embeds = nodes.some(
     (node) => node !== root && isSchemaObject(node) && typeof node.$id === "string",
   );
@@ -51,30 +57,55 @@ function pointerResolver(root: SchemaObject, nodes: unknown[]): (ref: unknown) =
     for (const part of ref.split("/").slice(1)) {
       const name = part.replace(/~1/g, "/").replace(/~0/g, "~");
       if (typeof target !== "object" || target === null || !Object.hasOwn(target, name)) {
-        return undefined;
+        return { target: undefined };
       }
       target = (target as SchemaObject)[name];
     }
-    return target;
+    return { target };
   };
 }
 
 /**
  * Evaluations one node of a value may receive: 1 000 nodes that all fail hold an Apple M-series
- * core for at most about 350 ms in the agent loop's validator, and 80 ms in Ajv.
+ * core for at most about 170 ms in the agent loop's validator, which reports every failure.
  */
 const MAX_EVALUATIONS_PER_NODE = 256;
 
-/** Entries of an `enum`, a `required`, … a validator goes through in the time of one evaluation. */
+/** Entries of an `enum`, a `type`, … a validator goes through in the time of one evaluation. */
 const ENTRIES_PER_EVALUATION = 4;
 
-/** What a schema, with all it applies to the same node, costs that node and the costliest below. */
+/** Characters of a schema an error message quotes in the time of one evaluation. */
+const QUOTED_PER_EVALUATION = 128;
+
+/** Evaluations that cost what one `multipleOf`, or one of {@link SLOW_FORMATS}, can. */
+const SLOW_KEYWORD_EVALUATIONS = 16;
+
+/** Formats whose expression takes several times longer per character than the others'. */
+const SLOW_FORMATS: ReadonlySet<unknown> = new Set([
+  "iri",
+  "iri-reference",
+  "url",
+  "uri-template",
+  "idn-hostname",
+]);
+
+/** Branches of a union a validator checks, without reporting, in the time of one evaluation. */
+const CHECKS_PER_EVALUATION = 64;
+
+/**
+ * What a schema, with all it applies to the same node, costs that node and the costliest below, the
+ * part of it that `format` takes, and the characters its property names add to the longest path an
+ * error reports.
+ */
 interface Cost {
   here: number;
   below: number;
+  formats: number;
+  path: number;
 }
-const NONE: Cost = { here: 0, below: 0 };
-const OVER: Cost = { here: Infinity, below: Infinity };
+const NONE: Cost = { here: 0, below: 0, formats: 0, path: 0 };
+const BOOLEAN: Cost = { here: 1, below: 0, formats: 0, path: 0 };
+const OVER: Cost = { here: Infinity, below: Infinity, formats: 0, path: 0 };
 const most = ({ here, below }: Cost) => Math.max(here, below);
 
 /**
@@ -93,7 +124,7 @@ export function evaluationsPerNode(schema: SchemaObject, removed: ReadonlySet<st
   const costs = new Map<SchemaObject, Cost>();
 
   const costOf = (sub: unknown): Cost => {
-    if (!isSchemaObject(sub)) return NONE;
+    if (!isSchemaObject(sub)) return sub === undefined ? NONE : BOOLEAN;
     const known = costs.get(sub);
     if (known !== undefined) return known;
     // Until it is known: what a schema that leads back to itself finds.
@@ -105,29 +136,45 @@ export function evaluationsPerNode(schema: SchemaObject, removed: ReadonlySet<st
       ...listOf(sub.allOf),
       ...[sub.not, sub.if, sub.then, sub.else],
       ...valuesOf(sub.dependentSchemas),
-      ...valuesOf(sub.dependencies),
     ];
     for (const keyword of REFERENCE_KEYWORDS) {
       if (!(keyword in sub)) continue;
-      const target = keyword === "$ref" ? resolve(sub.$ref) : undefined;
-      if (target === undefined) return OVER;
-      inPlace.push(target);
+      const found = keyword === "$ref" ? resolve(sub.$ref) : undefined;
+      if (found?.target === undefined) return OVER;
+      inPlace.push(found.target);
     }
     // A validator that coerces converts the children again for each branch that has its own.
     const conversions = 1 + branches.filter((branch) => costOf(branch).below > 0).length;
+    const formats = formatCost(sub);
     const cost = {
-      here: 1 + listedEntries(sub) / ENTRIES_PER_EVALUATION,
+      here: 1 + keywordCost(sub) + formats,
       below: worstChild(sub, (child) => most(costOf(child))) * conversions,
+      formats: Math.max(
+        formats,
+        worstChild(sub, (child) => costOf(child).formats),
+      ),
+      path: longestPath(sub, (child) => costOf(child).path),
     };
     for (const applied of inPlace.map(costOf)) {
       cost.here += applied.here;
       cost.below += applied.below;
+      cost.formats += applied.formats;
+      cost.path = Math.max(cost.path, applied.path);
     }
+    // One that coerces also checks the whole schema again for each branch it converts to: in less
+    // time, for it reports nothing, but a `format` takes the same.
+    const rechecks = 1 + branches.length / CHECKS_PER_EVALUATION;
+    const formatRechecks = cost.formats * branches.length;
+    cost.here = cost.here * rechecks + formatRechecks;
+    cost.below = cost.below * rechecks + formatRechecks;
+    cost.formats += formatRechecks;
     if (most(cost) > MAX_EVALUATIONS_PER_NODE) return OVER;
     costs.set(sub, cost);
     return cost;
   };
-  return most(costOf(schema));
+  const cost = costOf(schema);
+  const evaluations = most(cost) * Math.max(1, cost.path / QUOTED_PER_EVALUATION);
+  return evaluations > MAX_EVALUATIONS_PER_NODE ? Infinity : evaluations;
 }
 
 /**
@@ -135,20 +182,31 @@ export function evaluationsPerNode(schema: SchemaObject, removed: ReadonlySet<st
  * tuple positions, are different nodes; the other keywords can meet on one of them.
  */
 function worstChild(schema: SchemaObject, costOf: (child: unknown) => number): number {
-  const apart = [
-    ...valuesOf(schema.properties),
-    ...listOf(schema.prefixItems),
-    ...listOf(schema.items),
-  ];
-  const together = [
-    ...[schema.additionalProperties, schema.unevaluatedProperties, schema.propertyNames],
-    ...[schema.items, schema.additionalItems, schema.unevaluatedItems, schema.contains],
-  ];
+  const apart = [...valuesOf(schema.properties), ...tupleOf(schema)];
   return (
     apart.reduce((worst: number, child) => Math.max(worst, costOf(child)), 0) +
-    together.reduce((sum: number, child) => sum + costOf(child), 0)
+    meetingChildren(schema).reduce((sum: number, child) => sum + costOf(child), 0)
   );
 }
+
+/** The most characters property names add to the path of a node below, `pathOf` a child included. */
+function longestPath(schema: SchemaObject, pathOf: (child: unknown) => number): number {
+  const named = isSchemaObject(schema.properties) ? Object.entries(schema.properties) : [];
+  return Math.max(
+    0,
+    ...named.map(([name, child]) => name.length + pathOf(child)),
+    ...[...tupleOf(schema), ...meetingChildren(schema)].map(pathOf),
+  );
+}
+
+const tupleOf = (schema: SchemaObject) => [...listOf(schema.prefixItems), ...listOf(schema.items)];
+
+/** The subschemas of `schema` that can all apply to one child of a node. */
+const meetingChildren = (schema: SchemaObject) => [
+  ...[schema.additionalProperties, schema.unevaluatedProperties, schema.propertyNames],
+  ...[Array.isArray(schema.items) ? undefined : schema.items, schema.additionalItems],
+  ...[schema.unevaluatedItems, schema.contains],
+];
 
 function listOf(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
@@ -158,38 +216,66 @@ function valuesOf(value: unknown): unknown[] {
   return isSchemaObject(value) ? Object.values(value) : [];
 }
 
-/** The values `schema` lists to compare a node with, and the properties it names. */
-function listedEntries(schema: SchemaObject): number {
-  const { enum: values, const: value, required, properties } = schema;
-  const listed = [values, value, required].filter((list) => typeof list === "object");
-  return boundedNodes(listed, Infinity)!.length - 1 + valuesOf(properties).length;
+/** What the keywords of `schema` itself cost: what they list, what their errors quote, and more. */
+function keywordCost(schema: SchemaObject): number {
+  const { type, enum: values, const: value, required, properties } = schema;
+  const listed = [type, values, value].filter((list) => typeof list === "object");
+  const held = boundedNodes(listed, Infinity)!;
+  const entries =
+    held.length -
+    1 +
+    // A string is read as a number again for each number it is compared to.
+    held.filter((entry) => typeof entry === "number").length * (ENTRIES_PER_EVALUATION - 1) +
+    valuesOf(properties).length +
+    tupleOf(schema).length +
+    // Each missing name is an error of its own.
+    listOf(required).length * 3;
+  const quoted = JSON.stringify([type, values, value, required]).length;
+  return (
+    entries / ENTRIES_PER_EVALUATION +
+    Math.floor(quoted / QUOTED_PER_EVALUATION) +
+    (schema.multipleOf === undefined ? 0 : SLOW_KEYWORD_EVALUATIONS)
+  );
+}
+
+function formatCost({ format }: SchemaObject): number {
+  if (format === undefined) return 0;
+  return SLOW_FORMATS.has(format) ? SLOW_KEYWORD_EVALUATIONS : 1;
 }
 
 /** Bytes of one schema Ajv may compile, at 1 to 3 ms per KiB ({@link compiledBytes}). */
-const MAX_COMPILED_BYTES = 64 * 1024;
+const MAX_COMPILED_BYTES = 32 * 1024;
 
 /**
  * A bound on what compiling `schema` generates code for, in bytes; `Infinity` past
  * {@link MAX_COMPILED_BYTES} or the levels of {@link boundedNodes}. Ajv can inline the target of a
- * reference once per reference: at most the whole schema for one {@link pointerResolver} does not
- * follow.
+ * reference once per reference. It resolves one that leads back to itself, or some that
+ * {@link pointerResolver} does not follow, until the stack is full: `Infinity` too.
  */
 export function compiledBytes(schema: SchemaObject): number {
   const nodes = boundedNodes(schema, MAX_COMPILED_BYTES);
   if (nodes === undefined) return Infinity;
-  const size = JSON.stringify(schema).length;
   const resolve = pointerResolver(schema, nodes);
-  const sizes = new Map<unknown, number>([[undefined, size]]);
-  let bytes = size;
+  const sizes = new Map<unknown, number>([[undefined, 0]]);
+  const settled = new Set<unknown>();
+  let bytes = JSON.stringify(schema).length;
   for (const node of nodes) {
     if (bytes > MAX_COMPILED_BYTES) return Infinity;
     if (!isSchemaObject(node)) continue;
-    for (const keyword of REFERENCE_KEYWORDS) {
-      if (!(keyword in node)) continue;
-      const target = resolve(node[keyword]);
-      if (!sizes.has(target)) sizes.set(target, JSON.stringify(target).length);
-      bytes += sizes.get(target)!;
+    if ("$dynamicRef" in node || "$recursiveRef" in node) return Infinity;
+    const chain = new Set<unknown>();
+    let last: unknown = node;
+    while (isSchemaObject(last) && "$ref" in last && !settled.has(last)) {
+      const found = resolve(last.$ref);
+      if (found === undefined || chain.has(last)) return Infinity;
+      chain.add(last);
+      last = found.target;
     }
+    for (const link of chain) settled.add(link);
+    if (!("$ref" in node)) continue;
+    const { target } = resolve(node.$ref)!;
+    if (!sizes.has(target)) sizes.set(target, JSON.stringify(target).length);
+    bytes += sizes.get(target)!;
   }
   return bytes > MAX_COMPILED_BYTES ? Infinity : bytes;
 }

@@ -6,7 +6,7 @@
  * never proposes a tool a run then drops. In either era, an entry is kept only when a run can serve
  * it: a `Tool` as its 2026-07-28 client reads one, with an input schema the model can be given
  * ({@link RunToolSchema}), valid `x-mcp-header` declarations (SEP-2243: MUST exclude), and an
- * `outputSchema` that compiles, or is too large to compile here: sanitising drops it, or a call's
+ * `outputSchema` that compiles, or is over the bound to compile here: sanitising drops it, or a call's
  * result is accepted unvalidated. Any other is excluded with its reason.
  *
  * The header rule mirrors the v2 SDK's `scanXMcpHeaderDeclarations`, which its public entry
@@ -18,7 +18,7 @@
 import { ToolSchema } from "@modelcontextprotocol/core";
 import { isPlainObject } from "@appstrate/core/safe-json";
 import { z } from "zod";
-import { compileOutputSchema } from "./output-schema-compiler.ts";
+import { checkedSchema, compileOutputSchema } from "./output-schema-compiler.ts";
 import { sanitiseDetail } from "./sanitize.ts";
 import { compiledBytes } from "./schema-cost.ts";
 import type { AppstrateTool } from "./surface.ts";
@@ -51,7 +51,10 @@ const RunToolSchema = ToolSchema.omit({ execution: true, _meta: true }).extend({
  * Bytes of output schemas compiled per page, at 1 to 3 ms per KiB: a page is read without yielding
  * the event loop. The tools past it are kept, their output schema unjudged.
  */
-const MAX_PAGE_COMPILED_BYTES = 128 * 1024;
+const MAX_PAGE_COMPILED_BYTES = 64 * 1024;
+
+/** What compiling the smallest schema counts for: each has its own engine. */
+const MIN_COMPILED_BYTES = 128;
 
 /**
  * Read a raw `tools/list` result, each entry kept verbatim or excluded. An entry without a name
@@ -61,10 +64,10 @@ export function readToolListPage(result: { tools: unknown[]; nextCursor?: unknow
   const page: ToolListPage = { tools: [], excluded: [] };
   let bytesLeft = MAX_PAGE_COMPILED_BYTES;
   const compileFault = (schema: Record<string, unknown>): string | undefined => {
-    const bytes = compiledBytes(schema);
+    const bytes = Math.max(MIN_COMPILED_BYTES, compiledBytes(schema));
     if (bytes > bytesLeft) return undefined;
     bytesLeft -= bytes;
-    const compiled = compileOutputSchema(schema);
+    const compiled = compileOutputSchema(checkedSchema(schema));
     return compiled.ok ? undefined : `outputSchema does not compile: ${compiled.error}`;
   };
   for (const entry of result.tools) {

@@ -745,8 +745,9 @@ const integrationToolSchema = {
         "the steps applied, in order, so the schemas shown are partial. `output_schema`: dropped; " +
         "`schema_documentation`: documentation keywords (descriptions, titles, examples, " +
         "annotations) stripped from `input_schema`; " +
-        "`schema_references`: each `$ref` of `input_schema` written out in its `description`, the " +
-        "definitions staying readable and the server validating what they constrain; " +
+        "`schema_references`: each `$ref` of `input_schema`, then its `format` and `multipleOf` if " +
+        "need be, written out in its `description`, the definitions staying readable and the " +
+        "server validating what they constrain; " +
         "`input_schema`: replaced by an empty object schema, the server validating the arguments.",
     },
     catalog_unreadable: {

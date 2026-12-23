@@ -345,6 +345,18 @@ describe("sanitiseToolDescriptor — regular expressions", () => {
     });
   });
 
+  it("drops the property dependencies, restating them", () => {
+    const dependentRequired = { card: ["address"] };
+    const dependencies = { a: { required: ["b"] } };
+    expect(
+      inputOf({ type: "object", description: "Pays.", dependentRequired, dependencies }),
+    ).toEqual({
+      type: "object",
+      description:
+        'Pays. Dependencies: {"card":["address"]} Dependencies: {"a":{"required":["b"]}}',
+    });
+  });
+
   // Each: a value the declared schema accepts, which it would refuse without its `pattern` alone.
   it.each<[string, Record<string, unknown>, unknown]>([
     ["not", { not: { pattern: "^b" } }, "a"],
@@ -596,6 +608,49 @@ describe("sanitiseToolDescriptor — schema budget", () => {
     expect(reduced).toEqual(["schema_documentation", "schema_references"]);
   });
 
+  it("turns the formats of a schema into words when they alone make it too costly", () => {
+    const branch = { type: "string", format: "uri" };
+    const union = (count: number) => ({
+      type: "object" as const,
+      properties: { link: { anyOf: Array(count).fill(branch) } },
+    });
+    const reduce = (count: number) =>
+      sanitiseToolDescriptor({ name: "t", inputSchema: union(count) });
+    expect(reduce(10)).toMatchObject({ tool: { inputSchema: union(10) }, reduced: [] });
+    const worded = { type: "string", description: 'format: "uri"' };
+    expect(reduce(30)).toMatchObject({
+      tool: { inputSchema: { properties: { link: { anyOf: Array(30).fill(worded) } } } },
+      reduced: ["schema_references"],
+    });
+  });
+
+  it("leaves an ordinary schema as it is", () => {
+    const names = Array.from({ length: 40 }, (_, i) => `field_${i}`);
+    const block = (_: unknown, i: number) => ({
+      type: "object",
+      required: ["type", "id"],
+      properties: {
+        type: { const: `block_${i}` },
+        id: { type: "string", format: "uuid" },
+        url: { type: "string", format: "uri" },
+        at: { type: ["string", "null"], format: "date-time" },
+      },
+    });
+    const inputSchema = {
+      type: "object" as const,
+      required: names,
+      properties: {
+        ...Object.fromEntries(names.map((name) => [name, { type: "string" }])),
+        country: { type: "string", enum: Array.from({ length: 250 }, (_, i) => `C${i}`) },
+        price: { type: "number", multipleOf: 0.01 },
+        blocks: { type: "array", items: { oneOf: Array.from({ length: 10 }, block) } },
+      },
+    };
+    const { tool: out, reduced } = sanitiseToolDescriptor({ name: "ordinary", inputSchema });
+    expect(reduced).toEqual([]);
+    expect(out.inputSchema).toEqual(inputSchema);
+  });
+
   it("withholds an input schema still too costly without its references", () => {
     let level: Record<string, unknown> = { type: "object" };
     for (let i = 0; i < 12; i++) {
@@ -675,14 +730,10 @@ describe("sanitiseToolDescriptor — schema budget", () => {
     expect(budgetOf(out)).toBeLessThanOrEqual(MAX_SCHEMA_SERIALISED_BYTES);
   });
 
-  it("strips draft-07 dependencies' schemas, keeps their property lists, and walks additionalItems", () => {
+  it("strips the documentation of additionalItems and contentSchema", () => {
     const inputSchema = {
       type: "object" as const,
       "x-pad": "x".repeat(MAX_SCHEMA_SERIALISED_BYTES),
-      dependencies: {
-        a: ["b", "c"],
-        c: { type: "object", description: "d", properties: { x: { type: "string", title: "t" } } },
-      },
       properties: {
         list: {
           type: "array",
@@ -692,14 +743,10 @@ describe("sanitiseToolDescriptor — schema budget", () => {
         blob: { type: "string", contentSchema: { type: "object", title: "t" } },
       },
     };
-    const { tool: out, reduced } = sanitiseToolDescriptor({ name: "deps", inputSchema });
+    const { tool: out, reduced } = sanitiseToolDescriptor({ name: "nested", inputSchema });
     expect(reduced).toEqual(["schema_documentation"]);
     expect(out.inputSchema).toEqual({
       type: "object",
-      dependencies: {
-        a: ["b", "c"],
-        c: { type: "object", properties: { x: { type: "string" } } },
-      },
       properties: {
         list: { type: "array", items: [{ type: "string" }], additionalItems: { type: "number" } },
         blob: { type: "string", contentSchema: { type: "object" } },
