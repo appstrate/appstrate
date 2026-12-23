@@ -12,7 +12,7 @@ import {
 } from "../responses.ts";
 import {
   RUN_TOOLS_MCP_DESCRIPTION,
-  runToolsMcpGetResponses,
+  runToolsMcpMethodNotAllowed,
   runToolsMcpResponses,
 } from "./run-tools-mcp.ts";
 import { STD_RESPONSE_HEADERS, REQUEST_ID_ONLY_HEADERS } from "../headers.ts";
@@ -2159,7 +2159,7 @@ const canonicalRunsPaths = {
         "The GET channel of the run MCP server. The server is stateless and opens no standalone server-initiated SSE stream, so GET (and every verb but POST) answers 405.",
       parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
       security: [],
-      responses: runToolsMcpGetResponses,
+      responses: { "405": runToolsMcpMethodNotAllowed },
     },
   },
 } as const;

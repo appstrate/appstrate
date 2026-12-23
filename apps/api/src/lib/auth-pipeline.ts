@@ -124,11 +124,8 @@ function oauthRateLimitResponse(path: string, res: Response): Response {
 export function applyAuthPipeline(app: Hono<AppEnv>, opts: AuthPipelineOptions): void {
   const { publicPaths, authStrategies } = opts;
 
-  // MCP requires the `Origin` of every connection to be checked. Same patterns as the routes, so
-  // a path that reaches one cannot miss its guard.
-  const originGuard = mcpOriginGuard();
-  app.use(`${MCP_RESOURCE_PREFIX}/*`, originGuard);
-  app.use("/api/runs/:id/mcp", originGuard);
+  // Not on `/api/runs/:id/mcp`: a run's signature authenticates it, never the session cookie.
+  app.use(`${MCP_RESOURCE_PREFIX}/*`, mcpOriginGuard());
 
   // Ahead of auth, to add its `WWW-Authenticate` to the 401 auth answers.
   app.use("*", authChallengeResponder());

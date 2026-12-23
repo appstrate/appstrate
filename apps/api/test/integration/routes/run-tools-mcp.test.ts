@@ -11,7 +11,6 @@ import { Hono } from "hono";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { encrypt } from "@appstrate/connect";
-import { getEnv } from "@appstrate/env";
 import { createMcpHttpClient } from "@appstrate/mcp-transport";
 import { sign } from "@appstrate/afps-runtime/events";
 import {
@@ -47,8 +46,6 @@ import { verifyRunToken } from "../../../src/lib/verify-run-token.ts";
 import { serveRunMcp } from "../../../src/services/run-tools-mcp.ts";
 
 const app = getTestApp();
-
-const LOG_CALL = { name: "log", arguments: { level: "info", message: "from a page" } };
 
 /** The remote mount with a budget of 2 requests a minute, so a test reaches 429 on its third call. */
 function limitedApp(): Hono<AppEnv> {
@@ -860,59 +857,16 @@ describe("run MCP server", () => {
       });
     });
 
-    it("answers an untrusted Origin 403 before any tool runs, and serves a trusted one", async () => {
+    it("serves a signed request whatever its Origin, a cookie beside it included", async () => {
       const run = await seedRemoteRun();
-      const body = JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "tools/call",
-        params: LOG_CALL,
+      const headers = (body: string) => ({
+        ...signed(SECRET)(body),
+        Cookie: ctx.cookie,
+        Origin: "https://elsewhere.test",
       });
-      const send = (origin: string) =>
-        app.request(path(run.id), {
-          method: "POST",
-          headers: {
-            ...signed(SECRET)(body),
-            "content-type": "application/json",
-            Accept: MCP_ACCEPT,
-            Origin: origin,
-          },
-          body,
-        });
-
-      for (const origin of ["https://elsewhere.test", "null"]) {
-        const res = await send(origin);
-        expect(res.status).toBe(403);
-        expect(res.headers.get("WWW-Authenticate")).toBeNull();
-        expect(await res.json()).toEqual({
-          jsonrpc: "2.0",
-          error: { code: -32000, message: expect.any(String) },
-        });
-      }
-      expect(await runTranscript(run.id)).toEqual([]);
-
-      expect((await send(getEnv().APP_URL)).status).toBe(200);
+      const result = await callTool(path(run.id), headers, "log", { level: "info", message: "m" });
+      expect(result.isError).toBeUndefined();
       expect(await runTranscript(run.id)).toHaveLength(1);
-    });
-
-    it("answers an untrusted Origin 403 before the signature and the method are looked at", async () => {
-      const run = await seedRemoteRun();
-      for (const [method, refused] of [
-        ["POST", 401],
-        ["GET", 405],
-      ] as const) {
-        const from = (headers: Record<string, string>) =>
-          app.request(path(run.id), { method, headers });
-        const res = await from({ Origin: "https://elsewhere.test" });
-        expect(res.status).toBe(403);
-        expect(await res.json()).toEqual({
-          jsonrpc: "2.0",
-          error: { code: -32000, message: expect.any(String) },
-        });
-        for (const headers of [{}, { Origin: getEnv().APP_URL }] as Record<string, string>[]) {
-          expect((await from(headers)).status).toBe(refused);
-        }
-      }
     });
 
     it("answers 429 past the per-minute budget of one run", async () => {

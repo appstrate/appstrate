@@ -8,11 +8,9 @@
 import { RUN_ROUTE_RATE_PER_MIN } from "../../middleware/rate-limit.ts";
 import {
   MCP_TRANSPORT_400_DESCRIPTION,
-  MCP_UNTRUSTED_ORIGIN_DESCRIPTION,
   mcpTransport400Content,
   mcpTransportResponses,
   mcpUnknownMethod,
-  mcpUntrustedOriginContent,
   problemContent,
 } from "../responses.ts";
 
@@ -27,11 +25,6 @@ export const RUN_TOOLS_MCP_DESCRIPTION =
   `run. Rate-limited to ${RUN_ROUTE_RATE_PER_MIN} ` +
   "requests a minute per run, one JSON-RPC message per request: a batch (a JSON array) " +
   "is refused with 400 (`-32600`).";
-
-const untrustedOrigin = {
-  description: `\`application/json\`: ${MCP_UNTRUSTED_ORIGIN_DESCRIPTION}.`,
-  content: mcpUntrustedOriginContent,
-} as const;
 
 /** What the MCP transport and the platform's request pipeline answer. */
 export const runToolsMcpResponses = {
@@ -54,7 +47,6 @@ export const runToolsMcpResponses = {
       "request the platform refuses before the transport.",
     content: { ...mcpTransport400Content, ...problemContent },
   },
-  "403": untrustedOrigin,
   ...mcpTransportResponses,
   "404": {
     description:
@@ -66,11 +58,8 @@ export const runToolsMcpResponses = {
 } as const;
 
 /** The GET, as every other non-POST verb. */
-export const runToolsMcpGetResponses = {
-  "403": untrustedOrigin,
-  "405": {
-    description: "`method_not_allowed` — the stateless server has no GET stream; `Allow: POST`.",
-    headers: { Allow: { schema: { type: "string", example: "POST" } } },
-    content: problemContent,
-  },
+export const runToolsMcpMethodNotAllowed = {
+  description: "`method_not_allowed` — the stateless server has no GET stream; `Allow: POST`.",
+  headers: { Allow: { schema: { type: "string", example: "POST" } } },
+  content: problemContent,
 } as const;

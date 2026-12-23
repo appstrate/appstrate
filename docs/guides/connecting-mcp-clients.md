@@ -220,8 +220,8 @@ rarely meets this refusal. The server's instructions and the `read_only_reason`
 field of `get_me` therefore say that the token makes the connection read-only,
 whatever the role, and how to let it act within that role.
 
-Any other `403` comes from the role, the space or the origin, carries no
-challenge, and a new token would not change it.
+Any other `403` comes from the role or the space, carries no challenge, and a
+new token would not change it.
 
 API keys and dashboard sessions are not concerned: a key acts within its own
 scopes, a session within the user's role, and neither receives this challenge.
@@ -284,12 +284,17 @@ the client.
   scopes (never core action scopes), PKCE is required, and the registration
   endpoint is rate-limited per IP. The browser consent screen and the user's own
   permissions remain the real authorization gate.
-- **Browser origins:** a request that carries an `Origin` header is served only
-  when that origin is one of the platform's: `APP_URL`, or an entry of
-  `TRUSTED_ORIGINS`. Any other value, `null` included, gets a `403` before the
-  credentials are read. A client that is not a browser sends no `Origin` and is
-  not concerned. To call an MCP endpoint from a web page of your own, add its
-  origin to [`TRUSTED_ORIGINS`](../ENV.md).
+- **Browser origins:** a request that relies on the session cookie (a cookie and
+  no bearer token) and carries an `Origin` header is served only when that origin
+  is one of the platform's: `APP_URL`, or an entry of `TRUSTED_ORIGINS`. Any other
+  value, `null` included, gets a `403` before the credentials are read. A request
+  with an access token or an API key is judged by it alone, and one with no
+  credential gets the usual `401`, whatever their `Origin`. MCP asks for a `403`
+  on every invalid `Origin`; the platform limits it to the cookie, the only
+  credential a browser attaches by itself, because a hosted client may send an
+  origin of its own with its token. A web page of your own still needs its origin
+  in [`TRUSTED_ORIGINS`](../ENV.md), whatever its credential: CORS lets no other
+  page read an answer.
 
 ---
 

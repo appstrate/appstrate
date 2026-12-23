@@ -19,7 +19,7 @@
  * confirms a Bearer token is bound to THIS endpoint's resource, and the org-context
  * middleware membership-checks and pins the org — all before any tool runs. An
  * unauthenticated request is rejected with the standard platform 401. Ahead of it all, a
- * page of an untrusted origin is refused (`mcpOriginGuard`).
+ * request that relies on the session cookie is refused from an untrusted origin (`mcpOriginGuard`).
  * `requireModulePermission("mcp", "read")` then gates access, and an org guard
  * asserts the resolved org equals `:org` (defence in depth, and the
  * authoritative check for API-key callers whose org comes from the key, not the

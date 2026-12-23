@@ -2295,8 +2295,6 @@ const NON_PROBLEM_ERROR_BODIES: ErrorBodyExemptions = {
   // The 2026-07-28 leg answers an unknown method with HTTP 404 and its JSON-RPC `-32601`.
   "POST /api/mcp/o/{org} 404": "application/json",
   "POST /api/mcp/o/{org}/s/{space} 404": "application/json",
-  "POST /api/runs/{id}/mcp 403": "application/json",
-  "GET /api/runs/{id}/mcp 403": "application/json",
   "POST /api/runs/{id}/mcp 406": "application/json",
   "POST /api/runs/{id}/mcp 415": "application/json",
   // OpenAI's error envelope (`ResponseError`), which its clients read on these paths.
