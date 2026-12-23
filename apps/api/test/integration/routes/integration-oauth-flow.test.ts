@@ -1160,12 +1160,13 @@ describe("integration OAuth2 flow (conformant provider)", () => {
       server: StrictAuthorizationServer,
       metadata: Record<string, unknown> = {},
     ) {
-      const state = { down: false };
+      const state = { down: false, requests: 0 };
       issuerServer = Bun.serve({
         port: 0,
         hostname: "127.0.0.1",
-        fetch: (req) =>
-          state.down
+        fetch: (req) => {
+          state.requests += 1;
+          return state.down
             ? new Response("unavailable", { status: 503 })
             : Response.json({
                 issuer: new URL(req.url).origin,
@@ -1173,7 +1174,8 @@ describe("integration OAuth2 flow (conformant provider)", () => {
                 token_endpoint: server.tokenEndpoint,
                 code_challenge_methods_supported: ["S256"],
                 ...metadata,
-              }),
+              });
+        },
       });
       return { url: `http://127.0.0.1:${issuerServer.port}`, state };
     }
@@ -1227,6 +1229,66 @@ describe("integration OAuth2 flow (conformant provider)", () => {
       expect(await storedConnection()).not.toBeNull();
       expect(provider.tokenRequests).toHaveLength(0);
       expect(other.tokenRequests.map((r) => r.status)).toEqual([200]);
+    });
+
+    describe("what the client lists say", () => {
+      /** `server_changed` of the client on the space's list, then on the organization's. */
+      async function serverChanged(): Promise<boolean[]> {
+        return Promise.all(
+          ["integrations", "org-integrations"].map(async (level) => {
+            const res = await app.request(
+              `/api/${level}/${INTEGRATION}/auths/${AUTH_KEY}/clients`,
+              { headers: authHeaders(ctx) },
+            );
+            expect(res.status).toBe(200);
+            const { data } = (await res.json()) as { data: { server_changed: boolean }[] };
+            expect(data).toHaveLength(1);
+            return data[0]!.server_changed;
+          }),
+        );
+      }
+
+      it("names the change before any refresh, until the credentials are saved again", async () => {
+        expect(await serverChanged()).toEqual([false, false]);
+        await useServer(other);
+        expect((await clientRow()).lastRefreshError).toBeNull();
+        expect(await serverChanged()).toEqual([true, true]);
+        await editClient({ redirect_uri: null });
+        expect(await serverChanged()).toEqual([true, true]);
+        await editClient({ client_secret: "shh" });
+        expect(await serverChanged()).toEqual([false, false]);
+      });
+
+      it("reads the declaration alone: an issuer's metadata is not fetched", async () => {
+        const issuer = startIssuer(provider);
+        const declared = { authorization_endpoint: undefined, token_endpoint: undefined };
+        await editAuth({ issuer: issuer.url, ...declared });
+        await editClient({ client_secret: "shh" });
+        const fetched = issuer.state.requests;
+        expect(await serverChanged()).toEqual([false, false]);
+        await editAuth({ issuer: "https://other-issuer.example.com", ...declared });
+        expect(await serverChanged()).toEqual([true, true]);
+        expect(issuer.state.requests).toBe(fetched);
+      });
+
+      it("takes a stopped refresh's word for a change only the metadata shows", async () => {
+        await db
+          .update(integrationOauthClients)
+          .set({ lastRefreshError: "invalid_client", lastRefreshErrorAt: new Date() });
+        expect(await serverChanged()).toEqual([false, false]);
+        await db
+          .update(integrationOauthClients)
+          .set({ lastRefreshError: "oauth_client_server_changed", lastRefreshErrorAt: new Date() });
+        expect(await serverChanged()).toEqual([true, true]);
+      });
+
+      it("claims nothing for a client whose server was not recorded", async () => {
+        await db
+          .update(integrationOauthClients)
+          .set({ registeredIssuer: null, registeredTokenOrigin: null });
+        await useServer(other);
+        expect(await serverChanged()).toEqual([false, false]);
+      });
     });
 
     it("counts a public client's declaration as saving its credentials", async () => {

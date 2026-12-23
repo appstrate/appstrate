@@ -979,12 +979,38 @@ async function connectScopes(
 /**
  * The authorization-server refusals a hosted-connect page names, with the dashboard's sentence for
  * their code: the cause is safe and useful to name to the person on the page. Every other
- * refusal's detail names operator artefacts, so it stays generic.
+ * refusal's detail names operator artefacts, so it stays generic. `reopen`: an administrator can
+ * lift it, so a link it left unspent is worth opening again.
  */
-const NAMED_CONNECT_REFUSALS: ReadonlyMap<string, PopupKey> = new Map([
-  ["authorization_server_pkce_unsupported", "apiError.authorization_server_pkce_unsupported"],
-  ["authorization_server_unreachable", "apiError.authorization_server_unreachable"],
-]);
+const NAMED_CONNECT_REFUSALS: ReadonlyMap<string, { sentence: PopupKey; reopen: boolean }> =
+  new Map([
+    [
+      "authorization_server_pkce_unsupported",
+      { sentence: "apiError.authorization_server_pkce_unsupported", reopen: false },
+    ],
+    [
+      "authorization_server_unreachable",
+      { sentence: "apiError.authorization_server_unreachable", reopen: false },
+    ],
+    [
+      "oauth_client_server_changed",
+      { sentence: "apiError.oauth_client_server_changed", reopen: true },
+    ],
+  ]);
+
+/** What the page of a refused `/connect/start` says: the cause when it is named, then the link's fate. */
+function connectRefusalText(
+  say: (key: PopupKey) => string,
+  refused: ApiError,
+  reusable: boolean,
+): string {
+  const named = NAMED_CONNECT_REFUSALS.get(refused.code);
+  if (!named) return say(reusable ? "connectPopup.notReadyReusable" : "connectPopup.notReadyNew");
+  if (!reusable) return `${say(named.sentence)} ${say("connectPopup.spentLink")}`;
+  return named.reopen
+    ? `${say(named.sentence)} ${say("connectPopup.reopenLink")}`
+    : say(named.sentence);
+}
 
 type HostedOAuthBegin =
   | { redirectUrl: string }
@@ -1885,12 +1911,12 @@ export function createIntegrationsRouter() {
       if ("refused" in begun) {
         // Named when its cause is safe and useful to show, else generic; with the refusal's own status.
         if (begun.reusable) await releaseJti(claims.jti);
-        const named = NAMED_CONNECT_REFUSALS.get(begun.refused.code);
-        const message = named
-          ? `${say(named)}${begun.reusable ? "" : ` ${say("connectPopup.spentLink")}`}`
-          : say(begun.reusable ? "connectPopup.notReadyReusable" : "connectPopup.notReadyNew");
         return c.html(
-          popupHtmlError(language, message, completionDetail),
+          popupHtmlError(
+            language,
+            connectRefusalText(say, begun.refused, begun.reusable),
+            completionDetail,
+          ),
           begun.refused.status as ContentfulStatusCode,
         );
       }
@@ -2013,7 +2039,7 @@ export function createIntegrationsRouter() {
           const { code, title, status } = begun.refused;
           const named = NAMED_CONNECT_REFUSALS.get(code);
           const refusal = named
-            ? new ApiError({ status, code, title, detail: popupText("en", named) })
+            ? new ApiError({ status, code, title, detail: popupText("en", named.sentence) })
             : new ApiError({
                 status,
                 code: "connection_not_ready",

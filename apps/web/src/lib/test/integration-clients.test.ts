@@ -508,6 +508,21 @@ describe("oauthClientUpdateBody", () => {
       redirect_uri: CB,
     });
   });
+
+  it("saves a public client's credentials with any edit once its server changed", () => {
+    expect(
+      oauthClientUpdateBody(
+        { ...PUBLIC, server_changed: true },
+        { ...form, publicClient: true, redirectUri: CB },
+      ),
+    ).toEqual({ redirect_uri: CB, token_endpoint_auth_method: "none", client_secret: "" });
+  });
+
+  it("leaves a confidential client's redirect URI editable without its secret, server changed or not", () => {
+    expect(
+      oauthClientUpdateBody(client("a", { server_changed: true }), { ...form, redirectUri: CB }),
+    ).toEqual({ redirect_uri: CB });
+  });
 });
 
 describe("oauthClientCreateBody", () => {

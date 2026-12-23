@@ -11,7 +11,8 @@ import type { IntegrationManifestAuth } from "../../../hooks/use-integrations.ts
 
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
-const { OAuthClientRedirectFields } = await import("../clients-table.tsx");
+const { OAuthClientRedirectFields, OAuthClientServerNotice } = await import("../clients-table.tsx");
+const { integrationClient } = await import("../../../test/integration-client.ts");
 const { ClientOriginOptions } = await import("../client-origin-options.tsx");
 const { render } = await import("../../../test/render.tsx");
 const i18nModule = await import("../../../i18n.ts");
@@ -45,6 +46,35 @@ function redirectFields(authDecl: Record<string, unknown>, redirectUri = "") {
     />,
   );
 }
+
+describe("OAuth client modal notice of a changed server", () => {
+  const notice = (serverChanged: boolean, publicClient: boolean) =>
+    render(
+      <OAuthClientServerNotice
+        existing={integrationClient("icl_a", { server_changed: serverChanged })}
+        publicClient={publicClient}
+      />,
+    );
+
+  it("asks for the secret of a confidential client, and only a save of a public one", async () => {
+    for (const [lang, secret, save] of [
+      ["fr", "saisissez à nouveau le secret", "enregistrer suffit"],
+      ["en", "type the client secret again", "saving is enough"],
+    ] as const) {
+      await i18nModule.default.changeLanguage(lang);
+      expect(notice(true, false)).toContain(secret);
+      expect(notice(true, false)).not.toContain(save);
+      expect(notice(true, true)).toContain(save);
+      expect(notice(true, true)).not.toContain(secret);
+    }
+    await i18nModule.default.changeLanguage("fr");
+  });
+
+  it("says nothing of a client of the integration's own server, nor of a registration", () => {
+    expect(notice(false, false)).toBe("");
+    expect(render(<OAuthClientServerNotice existing={undefined} publicClient={false} />)).toBe("");
+  });
+});
 
 describe("OAuth client modal redirect URI", () => {
   it("is shown for a plain oauth2 auth, with the redirect_uri connect sends", () => {

@@ -4,7 +4,11 @@ import { useLocation } from "react-router";
 import { useTranslation } from "react-i18next";
 import { Layers, Plug, Wrench } from "lucide-react";
 import { HealthCard, HealthCardItem, HealthAction, HealthIssueBadge } from "../health-card";
-import type { IntegrationDetailWire, IntegrationAuthStatus } from "../../hooks/use-integrations";
+import {
+  useSpaceClientLists,
+  type IntegrationDetailWire,
+  type IntegrationAuthStatus,
+} from "../../hooks/use-integrations";
 import { useAgentsAmong } from "../../hooks/use-packages";
 import { useSpansSpaces, useWorkingSpaceWording } from "../../hooks/use-spans-spaces";
 import { useSpaceLink } from "../../hooks/use-current-space";
@@ -91,7 +95,16 @@ export function IntegrationOverview({
     authMethodLabel(auth, detail.auths, t(`integration.auth.type.${auth.type}`));
   const prepared = (auth: IntegrationAuthStatus) =>
     auth.type !== "oauth2" || isOauthAuthConnectable(auth);
-  // An OAuth client is set per space: across spaces the item names the space it is missing in.
+  // The lists the connect action reads for the same methods, from one cache.
+  const clientLists = useSpaceClientLists(
+    packageId,
+    detail.active
+      ? detail.auths
+          .filter((auth) => auth.type === "oauth2" && !auth.client_auto_provisioned)
+          .map((auth) => auth.auth_key)
+      : [],
+  );
+  // An OAuth client is set per space: across spaces the item names the space it was read in.
   const issues =
     detail.active || spanning
       ? detail.auths.flatMap((auth) => {
@@ -102,6 +115,17 @@ export function IntegrationOverview({
               title: spaceWording("integration.health.setup", "integration.health.setupIn", {
                 method: labelFor(auth),
               }),
+              onClick: onConfigureAuth ? () => onConfigureAuth(auth.auth_key) : undefined,
+              action: t("detail.diagnostics.fix", { ns: "agents" }),
+            });
+          if (clientLists.lists[auth.auth_key]?.clients.some((client) => client.server_changed))
+            items.push({
+              key: `server:${auth.auth_key}`,
+              title: spaceWording(
+                "integration.health.serverChanged",
+                "integration.health.serverChangedIn",
+                { method: labelFor(auth) },
+              ),
               onClick: onConfigureAuth ? () => onConfigureAuth(auth.auth_key) : undefined,
               action: t("detail.diagnostics.fix", { ns: "agents" }),
             });

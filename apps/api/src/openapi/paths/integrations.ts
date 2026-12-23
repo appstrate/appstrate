@@ -749,6 +749,7 @@ export const integrationClientsListSchema = {
           "default_in_use",
           "system_client_ref",
           "available",
+          "server_changed",
           "client_id",
           "client_id_fingerprint",
           "last_refresh_error",
@@ -772,6 +773,11 @@ export const integrationClientsListSchema = {
             type: "boolean",
             description:
               "False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise.",
+          },
+          server_changed: {
+            type: "boolean",
+            description:
+              "True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin), or when the last token refresh was stopped for that reason: they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration when listed, its `issuer` metadata not read: a token endpoint moved in that metadata alone shows once a refresh was stopped. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded.",
           },
           client_id: {
             type: ["string", "null"],
@@ -2949,7 +2955,7 @@ export const integrationsPaths = {
         },
         "409": {
           description:
-            "The space has no OAuth client usable for this auth: none registered (`oauth_client_not_registered`) or several reaching it and none its default (`oauth_client_default_missing`) (HTML error page). The page says the failure is permanent and to ask an administrator, while the operator-facing detail naming the exact remedy stays on the server log — this route carries no session. For an auth whose client is pre-registered the link stays reusable, so a retry after the administrator registers one needs no re-mint and the page says to open the link again. For an auth that auto-provisions its client at the authorization server (DCR) the link is burned — reaching this refusal means a registration was already attempted upstream, and a reusable link would replay it on every click — so the page says to request a new connection link instead.",
+            "The space has no OAuth client usable for this auth: none registered (`oauth_client_not_registered`) or several reaching it and none its default (`oauth_client_default_missing`) (HTML error page). The page says the failure is permanent and to ask an administrator, while the operator-facing detail naming the exact remedy stays on the server log — this route carries no session. For an auth whose client is pre-registered the link stays reusable, so a retry after the administrator registers one needs no re-mint and the page says to open the link again. For an auth that auto-provisions its client at the authorization server (DCR) the link is burned — reaching this refusal means a registration was already attempted upstream, and a reusable link would replay it on every click — so the page says to request a new connection link instead. A client whose credentials were saved for another authorization server than the integration's current one (`oauth_client_server_changed`) is named on the page: once an administrator has saved them again, the same link works.",
           content: htmlErrorPage,
         },
         "410": {

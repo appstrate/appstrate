@@ -88,6 +88,7 @@ import {
 import {
   CLIENT_SERVER_CHANGED,
   clientServerOf,
+  declaresAnotherServer,
   decryptCredentials,
   encryptCredentials,
   resolveOAuthEndpoints,
@@ -95,6 +96,7 @@ import {
 import type {
   AuthorizationServerBinding,
   ClientServer,
+  NamedServer,
   ResolvedOAuthClient,
 } from "@appstrate/connect";
 import { isVariableTemplate } from "@appstrate/afps-shared/connection-variables";
@@ -1089,28 +1091,32 @@ export async function assertClientAllowedByEnforcement(
 /** What a credentials save may wait for the declared issuer's metadata. */
 const SERVER_DISCOVERY_DEADLINE_MS = 5_000;
 
+/** The server `manifest` declares for an auth; `null` when it names none of its own. */
+function declaredServer(manifest: IntegrationManifest, authKey: string): NamedServer | null {
+  const auth = manifest.auths?.[authKey] as AfpsManifestAuth | undefined;
+  if (!auth || isVariableTemplate(auth.issuer)) return null;
+  if (auth.issuer === undefined && !auth.token_endpoint) return null;
+  return { issuer: auth.issuer, tokenEndpoint: auth.token_endpoint || undefined };
+}
+
 /**
- * The server credentials saved now are entered for: the one `manifest` declares, its token endpoint
+ * The server credentials saved now are entered for: the {@link declaredServer}, its token endpoint
  * discovered from an issuer-only declaration. A server that does not answer in time leaves the
- * origin unknown, never the save refused. `null`: the auth names no server of its own.
+ * origin unknown, never the save refused.
  */
 async function serverEnteredFor(
   manifest: IntegrationManifest,
   authKey: string,
 ): Promise<ClientServer | null> {
-  const auth = manifest.auths?.[authKey] as AfpsManifestAuth | undefined;
-  if (!auth || isVariableTemplate(auth.issuer)) return null;
-  const { issuer } = auth;
-  const { tokenEndpoint } = auth.token_endpoint
-    ? { tokenEndpoint: auth.token_endpoint }
-    : await resolveOAuthEndpoints({
-        issuer,
-        fetchImpl: fetchWithin(
-          egressFetchImpl(),
-          AbortSignal.timeout(SERVER_DISCOVERY_DEADLINE_MS),
-        ),
-      });
-  if (issuer === undefined && tokenEndpoint === undefined) return null;
+  const declared = declaredServer(manifest, authKey);
+  if (declared === null || declared.tokenEndpoint !== undefined) {
+    return declared && clientServerOf(declared);
+  }
+  const { issuer } = declared;
+  const { tokenEndpoint } = await resolveOAuthEndpoints({
+    issuer,
+    fetchImpl: fetchWithin(egressFetchImpl(), AbortSignal.timeout(SERVER_DISCOVERY_DEADLINE_MS)),
+  });
   return clientServerOf({ issuer, tokenEndpoint });
 }
 
@@ -2171,7 +2177,8 @@ export async function recordClientRefreshError(
 /**
  * A client that can connect an integration auth, as the UI lists it; never its secret. The public
  * wire client under its list handle (`client_ref`), its `access` as `PUT …/access` takes it, the
- * writes the caller may make on it, whether the adopted platform client is still provided, and the
+ * writes the caller may make on it, whether the adopted platform client is still provided, whether
+ * its credentials belong to another server than the integration's ({@link serverChanged}), and the
  * connections it minted.
  */
 type IntegrationClientDescriptor = Omit<
@@ -2180,6 +2187,7 @@ type IntegrationClientDescriptor = Omit<
 > & {
   client_ref: string;
   available: boolean;
+  server_changed: boolean;
   auto_provisioned: boolean;
   connection_count: number;
 };
@@ -2246,11 +2254,17 @@ export async function listIntegrationClients(
   const fullReach = new Set(
     manual.filter((c) => c.access.allTeamSpaces && !c.systemClientUnavailable).map((c) => c.id),
   );
+  // Only a recorded server is judged. An unreadable manifest declares none.
+  const connects = listed.some((c) => c.registeredAt !== null)
+    ? await readIntegrationManifestForConnect(scope, packageId)
+    : null;
+  const declared = connects?.ok ? declaredServer(connects.manifest, authKey) : null;
   const clients = listed.map((c) =>
     describeClient(
       c,
       clientActions(governedOf(c), governor),
       defaultInUse(c, fullReach),
+      serverChanged(c, declared),
       counts.get(c.id) ?? 0,
       spacesSeen,
     ),
@@ -2329,10 +2343,25 @@ async function countMintedConnections(
   return new Map(rows.flatMap((r) => (r.clientRef ? [[r.clientRef, r.count] as const] : [])));
 }
 
+/**
+ * Whether the client's credentials wait to be saved again: `declared` is not the server they were
+ * entered for, or the last refresh was stopped for that, which also tells a token endpoint moved in
+ * the issuer's metadata alone.
+ */
+function serverChanged(
+  client: IntegrationOAuthClientWithSecret,
+  declared: NamedServer | null,
+): boolean {
+  if (client.registeredAt === null) return false;
+  if (client.last_refresh_error === CLIENT_SERVER_CHANGED) return true;
+  return declared !== null && declaresAnotherServer(client.registeredAt, declared);
+}
+
 function describeClient(
   client: IntegrationOAuthClientWithSecret,
   allowedActions: ClientAction[],
   inUse: boolean,
+  changed: boolean,
   connectionCount: number,
   seen: ReadonlySet<string>,
 ): IntegrationClientDescriptor {
@@ -2347,6 +2376,7 @@ function describeClient(
     client_ref: id,
     ...wire,
     available: !client.systemClientUnavailable,
+    server_changed: changed,
     auto_provisioned: client.autoProvisioned,
     connection_count: connectionCount,
   };

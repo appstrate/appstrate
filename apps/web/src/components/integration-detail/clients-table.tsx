@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, KeyRound, Plus } from "lucide-react";
 import { acquiresByConnectLogin } from "@appstrate/core/integration";
+import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
 import { Input } from "@appstrate/ui/components/input";
 import { Label } from "@appstrate/ui/components/label";
@@ -160,6 +161,36 @@ export function OAuthClientRedirectFields({
   );
 }
 
+/** Why an edited client whose server changed awaits a save, and what that save needs. */
+export function OAuthClientServerNotice({
+  existing,
+  publicClient,
+}: {
+  existing: IntegrationClient | undefined;
+  publicClient: boolean;
+}) {
+  const { t } = useTranslation("settings");
+  if (!existing?.server_changed) return null;
+  return (
+    <Alert
+      variant="warning"
+      size="sm"
+      role="note"
+      className="sm:col-span-2"
+      data-testid={`oauth-client-server-notice-${existing.client_ref}`}
+    >
+      <AlertTitle>{t("integration.clients.serverChanged")}</AlertTitle>
+      <AlertDescription>
+        {t(
+          publicClient
+            ? "integration.oauthClient.serverChangedPublic"
+            : "integration.oauthClient.serverChangedSecret",
+        )}
+      </AlertDescription>
+    </Alert>
+  );
+}
+
 /** What the modal does: register a client, or edit one. */
 type OAuthClientTarget =
   | {
@@ -298,6 +329,7 @@ function OAuthClientModal({
       )}
       {!adopting && (
         <>
+          <OAuthClientServerNotice existing={existing} publicClient={publicClient} />
           <FormItem id={`cid-${authKey}`} label={t("oauthClients.clientIdColumn")}>
             <Input
               value={clientId}

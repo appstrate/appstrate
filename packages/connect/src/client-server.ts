@@ -47,13 +47,27 @@ export function servesClient(
   const current = clientServerOf(server);
   // No origin to send a secret to.
   if (current.tokenOrigin === null) return false;
-  const sameIssuer =
-    registeredAt.issuer === null || current.issuer === null
-      ? null
-      : sameUrlIdentifier(registeredAt.issuer, current.issuer);
+  const sameIssuer = sameIssuerOf(registeredAt, current);
   const sameOrigin =
     registeredAt.tokenOrigin === null ? null : registeredAt.tokenOrigin === current.tokenOrigin;
   return sameIssuer !== false && sameOrigin !== false && (sameIssuer ?? sameOrigin ?? false);
+}
+
+/**
+ * Whether an auth's declaration alone, its metadata not read, names another server than the one the
+ * credentials were entered for: {@link servesClient} when it declares its token endpoint, else the
+ * issuers, when both are known. `false` is no promise: a server only its metadata tells apart is
+ * found by {@link servesClient}, before a request.
+ */
+export function declaresAnotherServer(registeredAt: ClientServer, declared: NamedServer): boolean {
+  const { issuer, tokenEndpoint } = declared;
+  if (tokenEndpoint !== undefined) return !servesClient(registeredAt, { issuer, tokenEndpoint });
+  return sameIssuerOf(registeredAt, clientServerOf(declared)) === false;
+}
+
+/** `null` when either side has no known issuer. */
+function sameIssuerOf(a: ClientServer, b: ClientServer): boolean | null {
+  return a.issuer === null || b.issuer === null ? null : sameUrlIdentifier(a.issuer, b.issuer);
 }
 
 function originOf(url: string | undefined): string | null {

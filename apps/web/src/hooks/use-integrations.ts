@@ -109,6 +109,7 @@ export function invalidateIntegrationQueries(qc: QueryClient, written?: QueryKey
           path === ORG_PIN ||
           path === ORG_DEFAULT ||
           path === TOOL_SPACE_BLOCKS ||
+          path === ORG_CLIENTS ||
           path.startsWith("/api/me/connections") ||
           // A request's state is derived from its recipients' connections.
           path.startsWith("/api/connection-requests") ||
@@ -681,11 +682,10 @@ function useClientMutationSuccess() {
 
 /**
  * A write that moves OAuth clients' connections (a client's own, or its integration's move of
- * home): every integration read, the org list, the schedules.
+ * home): every integration read, the schedules.
  */
 export function invalidateClientConnections(qc: QueryClient): void {
   void invalidateIntegrationQueries(qc);
-  void invalidatePaths(qc, [ORG_CLIENTS]);
   invalidateSchedules(qc);
 }
 

@@ -641,6 +641,7 @@
   "connectPopup.integrationUnavailable": "Cette intégration n'est plus disponible.",
   "connectPopup.connectionGone": "La connexion que ce lien reconnecte n'existe plus. Demandez un nouveau lien de connexion.",
   "connectPopup.spentLink": "Ce lien est épuisé : demandez un nouveau lien de connexion depuis l'application ou la conversation.",
+  "connectPopup.reopenLink": "Vous pourrez ensuite rouvrir ce lien.",
   "connectPopup.notReadyReusable": "Cette intégration n'est pas prête à être connectée. Demandez à un administrateur de terminer sa configuration, puis rouvrez ce lien.",
   "connectPopup.notReadyNew": "Cette intégration n'est pas prête à être connectée. Demandez à un administrateur de terminer sa configuration, puis demandez un nouveau lien de connexion.",
   "connectPopup.startFailed": "La connexion n'a pas pu démarrer.",

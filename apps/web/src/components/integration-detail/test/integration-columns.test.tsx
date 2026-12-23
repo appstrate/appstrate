@@ -386,25 +386,6 @@ describe("an OAuth client whose last refresh the provider refused", () => {
     );
   });
 
-  it("says that the credentials await a save when their server changed, no provider having refused", async () => {
-    for (const [lang, label] of [
-      ["fr", "Serveur changé, identifiants à enregistrer à nouveau"],
-      ["en", "Server changed, save the credentials again"],
-    ] as const) {
-      await i18n.changeLanguage(lang);
-      const html = renderToStaticMarkup(
-        <>
-          {clientCell()(
-            clientRow({ ...REFUSED, last_refresh_error: "oauth_client_server_changed" }),
-          )}
-        </>,
-      );
-      expect(html).toContain("oauth-client-refresh-error-icl_a");
-      expect(html).toContain(label);
-      expect(html).not.toContain("oauth_client_server_changed");
-    }
-  });
-
   it("words the hint with the code and the date, in each language", async () => {
     for (const [lang, date] of [
       ["fr", "04/03/2026"],
@@ -426,5 +407,79 @@ describe("an OAuth client whose last refresh the provider refused", () => {
     expect(renderToStaticMarkup(<>{clientCell()(clientRow())}</>)).not.toContain(
       "oauth-client-refresh-error",
     );
+  });
+});
+
+describe("an OAuth client whose credentials belong to another server", () => {
+  const BADGE = "oauth-client-server-changed-icl_a";
+
+  it("says so before any refresh was stopped, in a short label", async () => {
+    for (const [lang, label] of [
+      ["fr", "Serveur changé"],
+      ["en", "Server changed"],
+    ] as const) {
+      await i18n.changeLanguage(lang);
+      const html = renderToStaticMarkup(<>{clientCell()(clientRow({ server_changed: true }))}</>);
+      expect(html).toContain(BADGE);
+      expect(html).toContain(`>${label}<`);
+    }
+  });
+
+  it("stands for the refresh stopped for it, whose code no provider answered", async () => {
+    await i18n.changeLanguage("fr");
+    const html = renderToStaticMarkup(
+      <>
+        {clientCell()(
+          clientRow({
+            server_changed: true,
+            last_refresh_error: "oauth_client_server_changed",
+            last_refresh_error_at: "2026-03-04T12:00:00Z",
+          }),
+        )}
+      </>,
+    );
+    expect(html).toContain(BADGE);
+    expect(html).not.toContain("oauth-client-refresh-error");
+    expect(html).not.toContain("oauth_client_server_changed");
+  });
+
+  it("CONTROL: says nothing for a client of the integration's own server", async () => {
+    expect(renderToStaticMarkup(<>{clientCell()(clientRow())}</>)).not.toContain(BADGE);
+  });
+});
+
+describe("the OAuth client's name and its badges", () => {
+  const BADGED = {
+    platform: ADOPTED,
+    unavailable: UNAVAILABLE,
+    refused: { last_refresh_error: "invalid_client", last_refresh_error_at: null },
+    "server changed": { server_changed: true },
+  } satisfies Record<string, ClientOverrides>;
+
+  it.each(Object.entries(BADGED))(
+    "gives the name a line of its own above a badge that shrinks (%s)",
+    async (_, over) => {
+      await i18n.changeLanguage("fr");
+      const html = renderToStaticMarkup(<>{clientCell()(clientRow(over))}</>);
+      const [name, badges, ...rest] = html.split('data-slot="client-badges"');
+      expect(rest).toEqual([]);
+      expect(name).toContain("truncate");
+      expect(name).not.toContain("rounded-full");
+      // The info button alone keeps its size: a long label ends in an ellipsis, whole on hover.
+      const labels = [
+        ...badges!.matchAll(/<div class="([^"]*rounded-full[^"]*)"[^>]*title="([^"]*)"/g),
+      ];
+      expect(labels.length).toBeGreaterThan(0);
+      for (const [, classes, title] of labels) {
+        expect(classes).toContain("min-w-0");
+        expect(classes).not.toContain("shrink-0");
+        expect(badges).toContain(`<span class="truncate">${title}</span>`);
+      }
+    },
+  );
+
+  it("keeps a client without a badge on one line", () => {
+    const html = renderToStaticMarkup(<>{clientCell()(clientRow())}</>);
+    expect(html).not.toContain('data-slot="client-badges"');
   });
 });

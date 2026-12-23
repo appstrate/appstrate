@@ -641,6 +641,7 @@
   "connectPopup.integrationUnavailable": "This integration is no longer available.",
   "connectPopup.connectionGone": "The connection this link reconnects no longer exists. Request a new connection link.",
   "connectPopup.spentLink": "This link is used up: request a new connection link from the app or the conversation.",
+  "connectPopup.reopenLink": "You can then open this link again.",
   "connectPopup.notReadyReusable": "This integration is not ready to be connected. Ask an administrator to finish setting it up, then open this link again.",
   "connectPopup.notReadyNew": "This integration is not ready to be connected. Ask an administrator to finish setting it up, then request a new connection link.",
   "connectPopup.startFailed": "Could not start the connection.",
