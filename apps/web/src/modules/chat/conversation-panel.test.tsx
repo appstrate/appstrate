@@ -17,8 +17,10 @@ installFakeStorage({
   location: { pathname: "/", origin: "http://localhost" },
 });
 
-const { renderInSpace, memberSpaceClient, testSpace } = await import("../../test/space-context.ts");
-const { makeRun, makeSubRuns } = await import("../../test/run-fixture.ts");
+const { failRead, renderInSpace, memberSpaceClient, testSpace } =
+  await import("../../test/space-context.ts");
+const { RUNS_SUMMARY_KEY, makeRun, makeRunsSummary, makeSubRuns } =
+  await import("../../test/run-fixture.ts");
 const { fileFixture } = await import("../../test/render.tsx");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { ConversationContext } = await import("./conversation-sidebar.tsx");
@@ -57,11 +59,6 @@ const runsKey: QueryKey = [
   "paged",
   { params: { path: orgPath, query: { chat_session_id: "chs_1", limit: 50 } } },
 ];
-const summaryKey: QueryKey = [
-  "get",
-  "/api/orgs/{orgId}/runs/summary",
-  { params: { path: orgPath, query: { context_chat_session_id: "chs_1" } } },
-];
 const filesKey: QueryKey = [
   "get",
   "/api/orgs/{orgId}/files",
@@ -84,16 +81,6 @@ const list = (data: unknown[], total = data.length) => ({
 const paged = (data: unknown[], total?: number) => ({
   pages: [list(data, total)],
   pageParams: [undefined],
-});
-const summary = (over: object = {}) => ({
-  object: "runs_summary",
-  total: 0,
-  active: 0,
-  failed: 0,
-  cost: null,
-  cost_pricing_status: null,
-  tool_call_count: 0,
-  ...over,
 });
 
 /** An agent's run as the list carries it, alone and priced unless told. */
@@ -126,18 +113,9 @@ const textOf = (html: string) =>
     .replace(/\u00a0|\u202f/g, " ");
 /** The same in one run, as it reads. */
 const sentenceOf = (html: string) => textOf(html).replace(/\n/g, "");
-
-/** A read that failed: `data` kept when the cache held some (a refetch that failed). */
-function failRead(queryClient: QueryClient, key: QueryKey, data?: unknown) {
-  if (data !== undefined) queryClient.setQueryData(key, data);
-  const query = queryClient.getQueryCache().build(queryClient, { queryKey: key });
-  query.setState({
-    ...query.state,
-    status: "error",
-    error: new Error("boom"),
-    fetchStatus: "idle",
-  });
-}
+/** Its headings: the groups of a large list, the sections of a page. */
+const headings = (html: string) =>
+  [...html.matchAll(/<h3[^>]*>([^<]*)/g)].map(([, heading]) => heading);
 
 /** The member's query client, recording the options every read of the tree is built with. */
 function recordingClient() {
@@ -194,7 +172,7 @@ const selected = (html: string) =>
 
 describe("the panel's tabs", () => {
   const counts = (agents: object, files: number): [QueryKey, unknown][] => [
-    [summaryKey, summary(agents)],
+    [RUNS_SUMMARY_KEY, makeRunsSummary(agents)],
     [filesKey, paged([], files)],
   ];
 
@@ -318,7 +296,7 @@ describe("the Agents and Files tabs, open", () => {
   it("keep the rows they hold when a refetch fails", () => {
     const queryClient = memberSpaceClient(spaces);
     failRead(queryClient, runsKey, paged([makeRun({ runNumber: 12 })]));
-    failRead(queryClient, summaryKey, summary({ total: 1 }));
+    failRead(queryClient, RUNS_SUMMARY_KEY, makeRunsSummary({ total: 1 }));
     failRead(queryClient, filesKey, paged([fileFixture({ name: "rapport.pdf" })]));
     const html = render(
       <>
@@ -344,7 +322,7 @@ describe("the Agents tab, open", () => {
   function agentsTab(runs: unknown[], { total = runs.length, sum = {} } = {}): string {
     const queryClient = memberSpaceClient(spaces);
     queryClient.setQueryData(runsKey, paged(runs, total));
-    queryClient.setQueryData(summaryKey, summary(sum));
+    queryClient.setQueryData(RUNS_SUMMARY_KEY, makeRunsSummary(sum));
     return render(
       <ConversationAgents conversationId="chs_1" active dispatch={noop} />,
       queryClient,
@@ -378,6 +356,7 @@ describe("the Agents tab, open", () => {
     const facts = "44 sur 48 terminés · 3 en cours · 1 échec";
     expect(factsOf({ status: "running", sub_runs: going })).toBe(facts);
     expect(factsOf({ sub_runs: going })).toBe(`terminé ${facts}`);
+    expect(factsOf({ status: "failed", sub_runs: going })).toBe(`échoué · ${facts}`);
     expect(factsOf({ status: "running" })).toStartWith("en cours · ");
   });
 
@@ -392,8 +371,6 @@ describe("the Agents tab, open", () => {
     expect(agentsTab([agentRun()])).not.toContain("size-6 shrink-0");
   });
 
-  const headings = (html: string) =>
-    [...html.matchAll(/<h3[^>]*>([^<]*)/g)].map(([, heading]) => heading);
   const SEARCH = `placeholder="${i18n.t("chat:context.agents.search")}"`;
 
   it("has its search and its dates past ten agents, whatever their level", () => {
@@ -403,6 +380,8 @@ describe("the Agents tab, open", () => {
     expect(headings(ten)).toEqual([]);
     const eleven = agentsTab([today], { sum: { total: 11 } });
     expect(eleven).toContain(SEARCH);
+    // The server refuses a longer one.
+    expect(eleven).toContain('maxLength="200"');
     expect(headings(eleven)).toEqual(["Aujourd’hui"]);
     expect(textOf(eleven)).toContain("\n1 lancement\n");
   });
@@ -428,7 +407,7 @@ describe("the Agents tab, open", () => {
     expect(linesOf(tab())).toEqual([]);
     expect(tab()).toContain('role="status"');
     queryClient.removeQueries({ queryKey: runsKey });
-    queryClient.setQueryData(summaryKey, summary({ total: 214 }));
+    queryClient.setQueryData(RUNS_SUMMARY_KEY, makeRunsSummary({ total: 214 }));
     // Known to be: its toolbar stands over the lines on their way.
     expect(tab()).toContain(SEARCH);
     expect(tab()).toContain('role="status"');
@@ -489,6 +468,15 @@ describe("an agent's page", () => {
     expect(agentPage({})).not.toContain("hors sous-agents");
   });
 
+  it("says how it stands itself while its sub-agents go", () => {
+    const sub_runs = makeSubRuns({ total: 48, active: 3, failed: 1 });
+    const facts = "44 sur 48 terminés · 3 en cours · 1 échec";
+    expect(sentenceOf(agentPage({ sub_runs }))).toContain(`terminé · 4,2 s · ${facts}`);
+    expect(sentenceOf(agentPage({ status: "running", sub_runs }))).toMatch(
+      new RegExp(`en cours · [^·]+ s · ${facts}`),
+    );
+  });
+
   it("leads to the thread and to its run, under the way back", () => {
     const html = agentPage({});
     expect(html).toContain(`aria-label="${i18n.t("chat:context.showInThread")}"`);
@@ -511,9 +499,6 @@ describe("an agent's page", () => {
     expect(said("cancelled")).toBe(false);
   });
 
-  const titles = (html: string) =>
-    [...html.matchAll(/<h3[^>]*>([^<]*)/g)].map(([, title]) => title);
-
   it("lists its files before its sub-agents, however many these are", () => {
     const queryClient = memberSpaceClient(spaces);
     const run = agentRun({ sub_runs: makeSubRuns({ total: 48 }), result: { output: { n: 3 } } });
@@ -522,19 +507,25 @@ describe("an agent's page", () => {
       [
         "get",
         "/api/orgs/{orgId}/files",
-        { params: { path: orgPath, query: { runId: run.id, limit: 100 } } },
+        "paged",
+        {
+          params: {
+            path: orgPath,
+            query: { runId: run.id, purpose: "agent_output", limit: 100 },
+          },
+        },
       ],
-      list([fileFixture({ name: "rapport.md", runId: run.id })]),
+      paged([fileFixture({ name: "rapport.md", runId: run.id })]),
     );
     const html = render(<ConversationAgentPage id={run.id} {...PAGE_PROPS} />, queryClient);
-    expect(titles(html)).toEqual(["Résultat", "Fichiers", "Sous-agents", "Outils"]);
+    expect(headings(html)).toEqual(["Résultat", "Fichiers", "Sous-agents", "Outils"]);
   });
 
   it("draws its result, and no section it has nothing for", () => {
     const html = agentPage({ result: { output: { total: 3 } } });
-    expect(titles(html)).toContain("Résultat");
+    expect(headings(html)).toContain("Résultat");
     // Its calls are on their way until its transcript answers.
-    expect(titles(agentPage({ result: { output: {} } }))).toEqual(["Outils"]);
+    expect(headings(agentPage({ result: { output: {} } }))).toEqual(["Outils"]);
   });
 
   it("lists all its sub-agents: those that go, those that failed, the others as launched", () => {

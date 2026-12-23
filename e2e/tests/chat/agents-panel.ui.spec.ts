@@ -134,6 +134,12 @@ test("the assistant's calls are a page of Conversation, and lead to the agents' 
   await expect(panel.getByText(/^10 appels faits par 5 agents/)).toBeVisible();
   await line("Voir dans Agents").click();
   await expect(line("Veille concurrentielle #42")).toBeVisible();
+
+  // A call of the thread opens over their list, and takes the focus.
+  const thread = page.getByRole("main");
+  await thread.getByRole("button", { name: "1 action", exact: true }).click();
+  await thread.getByRole("button", { name: /read_page/ }).click();
+  await expect(line("Retour : Appels de l’assistant")).toBeFocused();
 });
 
 test("an agent keeps its full name, long or beside its sub-agents failed and in flight", async ({

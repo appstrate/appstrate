@@ -8,7 +8,7 @@ import { cn } from "@appstrate/ui/cn";
 import { useNowTick } from "@appstrate/ui/use-now-tick";
 import { Input } from "@appstrate/ui/components/input";
 import { ToggleGroup, ToggleGroupItem } from "@appstrate/ui/components/toggle-group";
-import { KeysetListFooter } from "../../components/list-toolbar";
+import { KeysetListFooter, SEARCH_MAX_LENGTH } from "../../components/list-toolbar";
 
 /** Past this many rows a tab's list has its toolbar and its groups; under it, its rows alone. */
 export const LARGE_LIST = 10;
@@ -48,6 +48,7 @@ export function PanelListToolbar<F extends string>({
           value={search}
           placeholder={searchLabel}
           aria-label={searchLabel}
+          maxLength={SEARCH_MAX_LENGTH}
           onChange={(event) => onSearchChange(event.target.value)}
           onKeyDown={(event) => {
             if (event.key !== "Escape" || search === "") return;

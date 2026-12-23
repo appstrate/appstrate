@@ -19,7 +19,7 @@ import { TextSkeleton, Waiting } from "../../components/loading-skeletons";
 import { SkeletonLine } from "../../components/skeleton-line";
 import { TranscriptReadError } from "../../components/transcript-read-error";
 import type { components } from "../../api/client";
-import { useFiles } from "../../hooks/use-files";
+import { useFilesPaged } from "../../hooks/use-files";
 import { useCancelRun } from "../../hooks/use-mutations";
 import { useRowSpaceGrants } from "../../hooks/use-permissions";
 import { useRunPageHref } from "../../hooks/use-run-page-href";
@@ -37,6 +37,7 @@ import {
   PanelPageTitle,
   type PanelNav,
 } from "./conversation-panel-page";
+import { PanelListFooter } from "./panel-list-toolbar";
 import type {
   ConversationSidebarAction,
   PanelPage as Page,
@@ -108,7 +109,13 @@ function AgentFiles({
   onSelectFile: (file: StoredSidebarFile) => void;
 }) {
   const { t } = useTranslation("chat");
-  const query = useFiles({ spanning: true, runId, limit: 100, enabled: active });
+  const query = useFilesPaged({
+    spanning: true,
+    runId,
+    purpose: "agent_output",
+    limit: 100,
+    enabled: active,
+  });
   const read = readShown(query);
   if (read === "error") return <ErrorState error={query.error} compact />;
   // A read the reader may not make never starts: nothing waits for it.
@@ -116,15 +123,18 @@ function AgentFiles({
     return query.isFetching && expected ? <TextSkeleton lines={1} className="px-4" /> : null;
   }
   // A file chained in from an earlier run sits in the run's container too: only its own outputs.
-  const files = producedRunFiles(query.data?.data ?? [], runId);
-  if (files.length === 0) return null;
+  const files = producedRunFiles(query.data?.pages.flatMap((page) => page.data) ?? [], runId);
+  if (files.length === 0 && !query.hasNextPage) return null;
+  // Its run may count a file published since the list was read.
+  const total = query.hasNextPage ? expected : files.length;
   return (
-    <PanelPageSection title={t("common:nav.files")} count={expected}>
+    <PanelPageSection title={t("common:nav.files")} count={total}>
       <div className="divide-y">
         {files.map((file) => (
           <ConversationFileRow key={file.id} file={file} named={named} onSelect={onSelectFile} />
         ))}
       </div>
+      <PanelListFooter query={query} loaded={files.length} total={total} />
     </PanelPageSection>
   );
 }

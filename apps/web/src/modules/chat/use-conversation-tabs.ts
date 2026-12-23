@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { FilesIcon, LayersIcon, MessageSquareIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { ConversationContextViews } from "@appstrate/module-chat/ui";
+import { useSessionAwaitingCreation } from "@appstrate/module-chat/session-creation";
 import { useAdmittingSpaces } from "../../hooks/use-spans-spaces";
 import {
   firstTab,
@@ -64,8 +65,12 @@ export function useConversationTabs(
     /** The panel closed on it: it stays drawn on its way out, the next opening finds its own. */
     closed: boolean;
   } | null>(null);
-  // The first message saves the conversation the panel is open on: still the same one.
-  const same = opened && (opened.conversationId ?? conversationId) === conversationId;
+  // The first message saves the conversation the panel is open on: still the same one, where a
+  // conversation picked from the list is another.
+  const saving = useSessionAwaitingCreation(conversationId);
+  const same =
+    opened &&
+    (opened.conversationId === conversationId || (opened.conversationId === null && saving));
   const held =
     same && !(active && opened.closed) && tabs.some(({ id }) => id === opened.tab)
       ? opened.tab

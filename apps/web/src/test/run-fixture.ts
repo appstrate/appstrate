@@ -7,6 +7,7 @@
  * them makes "the table shows it, the card does not" impossible to trust.
  */
 
+import type { QueryKey } from "@tanstack/react-query";
 import type { EnrichedRun, SubRunsSummary } from "@appstrate/shared-types";
 
 export const STARTED_AT = "2026-07-01T10:00:00.000Z";
@@ -47,3 +48,16 @@ export function makeSubRuns(overrides: Partial<SubRunsSummary> = {}): SubRunsSum
     ...overrides,
   };
 }
+
+/** What a conversation's agents of every level come to: none unless told. */
+export const makeRunsSummary = (overrides: Partial<SubRunsSummary> = {}) => ({
+  object: "runs_summary",
+  ...makeSubRuns({ total: 0, tool_call_count: 0, ...overrides }),
+});
+
+/** Where that is read, for the conversation `chs_1` of the test organization. */
+export const RUNS_SUMMARY_KEY: QueryKey = [
+  "get",
+  "/api/orgs/{orgId}/runs/summary",
+  { params: { path: { orgId: "org_1" }, query: { context_chat_session_id: "chs_1" } } },
+];

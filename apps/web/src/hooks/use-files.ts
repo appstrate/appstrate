@@ -24,8 +24,6 @@ export type FileDto =
   paths["/api/files"]["get"]["responses"][200]["content"]["application/json"]["data"][number];
 
 export interface FileListFilters {
-  /** Every space the reader reaches (`GET /api/orgs/{orgId}/files`) instead of the current one. */
-  spanning?: boolean;
   search?: string;
   purpose?: "user_upload" | "agent_output";
   runId?: string;
@@ -33,42 +31,30 @@ export interface FileListFilters {
   enabled?: boolean;
 }
 
-/**
- * List files (gallery + run tab); scope headers ride in the query key. `spanning`: every space's
- * the reader reaches, each row granted by its own space.
- */
+/** The current space's files, one page; scope headers ride in the query key. */
 export function useFiles(filters: FileListFilters = {}) {
   const scope = useOrgScope();
   // A run shows its files incidentally: it does not imply `files:read`.
   const { can } = usePermissions();
-  const spanning = !!filters.spanning;
-  const across = useListScope(spanning, can("files:read"));
   const query = {
     purpose: filters.purpose,
     runId: filters.runId,
     q: filters.search,
     limit: filters.limit,
   };
-  const inSpace = $api.useQuery(
+  return $api.useQuery(
     "get",
     "/api/files",
     { params: { query, header: scope.header } },
-    { enabled: !spanning && can("files:read") && scope.enabled && filters.enabled !== false },
+    { enabled: can("files:read") && scope.enabled && filters.enabled !== false },
   );
-  const inOrg = $api.useQuery(
-    "get",
-    "/api/orgs/{orgId}/files",
-    { params: { path: { orgId: across.orgId ?? "" }, query } },
-    {
-      enabled: spanning && across.enabled && filters.enabled !== false,
-    },
-  );
-  return spanning ? inOrg : inSpace;
 }
 
 /** The gallery's (or one run's, or one conversation's) files, keyset-paged; `spanning`, every space's the reader reaches. The `[method, path]` prefix lets write invalidations reach it; the extra segment keeps it apart from `useFiles`. */
 export function useFilesPaged(
   filters: FileListFilters & {
+    /** Every space the reader reaches (`GET /api/orgs/{orgId}/files`) instead of the current one. */
+    spanning?: boolean;
     /** The files the runs of this agent (`@scope/name`) produced. */
     packageId?: string;
     /** The files of this conversation: those attached to it, those its runs read or produced. */

@@ -9,11 +9,6 @@
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { act, useEffect, useReducer, useState, type ReactNode } from "react";
-import { createRoot } from "react-dom/client";
-import { I18nextProvider } from "react-i18next";
-import { createMemoryRouter } from "react-router";
-import { RouterProvider } from "react-router/dom";
-import { QueryClientProvider } from "@tanstack/react-query";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { installPlainDocument } from "../../../../../packages/ui/test/plain-document.ts";
@@ -35,12 +30,14 @@ afterAll(() => {
 const { client } = await import("../../api/client.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { orgSlugStore } = await import("../../lib/request-scope.ts");
+const mounted = await import("../../test/mount-node.tsx");
 const { fileFixture } = await import("../../test/render.tsx");
-const { makeRun, makeSubRuns } = await import("../../test/run-fixture.ts");
-const { memberSpaceClient, testSpace } = await import("../../test/space-context.ts");
+const { makeRun, makeRunsSummary, makeSubRuns } = await import("../../test/run-fixture.ts");
+const { testSpace } = await import("../../test/space-context.ts");
 const { ConversationAgents } = await import("./conversation-agents-tab.tsx");
 const { ConversationAgentPage } = await import("./conversation-agent-page.tsx");
 const { useConversationTabs } = await import("./use-conversation-tabs.ts");
+const { setSessionAwaitingCreation } = await import("@appstrate/module-chat/session-creation");
 const { INITIAL_CONVERSATION_SIDEBAR_STATE, conversationSidebarReducer, shownPage } =
   await import("./conversation-sidebar-state.ts");
 
@@ -76,11 +73,11 @@ let api: {
 };
 const page = (data: PublicTranscriptEntry[]) => ({ data, hasMore: false });
 const list = (data: unknown[]) => ({ object: "list", data, total: data.length, hasMore: false });
-/** The page of `runs` a query asks for. */
-const runsPage = (runs: EnrichedRun[], { startingAfter, limit }: Query) => {
-  const from = runs.findIndex(({ id }) => id === startingAfter) + 1;
+/** The page of `rows` a query asks for. */
+const pageOf = (rows: { id: string }[], { startingAfter, limit }: Query) => {
+  const from = rows.findIndex(({ id }) => id === startingAfter) + 1;
   const to = from + Number(limit);
-  return { ...list(runs.slice(from, to)), total: runs.length, hasMore: to < runs.length };
+  return { ...list(rows.slice(from, to)), total: rows.length, hasMore: to < rows.length };
 };
 
 let get: ReturnType<typeof spyOn>;
@@ -94,15 +91,15 @@ beforeEach(() => {
   globalThis.fetch = (() => new Promise(() => {})) as unknown as typeof fetch;
   const answer = async (path: string, query: Query, id: string | undefined) => {
     if (path === "/api/runs/{id}/transcript") return api.transcript ? api.transcript() : page([]);
-    if (path === "/api/orgs/{orgId}/files") return list(api.files ?? []);
+    if (path === "/api/orgs/{orgId}/files") return pageOf(api.files ?? [], query);
     if (path === "/api/orgs/{orgId}/runs") {
       if (query.root_run_id) return list(api.tree ?? []);
-      return runsPage(query.chat_session_id ? api.runs : await api.matching!(query), query);
+      return pageOf(query.chat_session_id ? api.runs : await api.matching!(query), query);
     }
     if (path === "/api/orgs/{orgId}/runs/summary") {
       const { total = api.runs.length } = api;
       if (total === null) throw new Error("boom");
-      return { object: "runs_summary", total, active: 0, failed: 0, cost: null };
+      return makeRunsSummary({ total });
     }
     if (path === "/api/orgs/{orgId}/runs/{id}") {
       return [...api.runs, ...(api.tree ?? [])].find((run) => run.id === id);
@@ -133,77 +130,38 @@ const asked = () =>
       return JSON.parse(JSON.stringify(params.query)) as Query;
     });
 
-type Drawn = HTMLElement & Record<string, unknown> & { attributes: ReadonlyMap<string, string> };
-
-/** Every element under `at`. */
-function elementsOf(at: HTMLElement): Drawn[] {
-  return [...(at.childNodes as unknown as Drawn[])].flatMap((node) =>
-    node.nodeType === 1 ? [node, ...elementsOf(node)] : [],
-  );
-}
-
 const CONVERSATION: { id: string | null; active: boolean } = { id: "chs_1", active: true };
 
 /** Mounts `node`, answered: what it draws, and what the reader does with it. */
 async function mountNode(node: ReactNode) {
-  const at = container();
-  const root = createRoot(at);
-  const queryClient = memberSpaceClient([
-    testSpace("spc_a", ["chat:read", "runs:read", "files:read"]),
-  ]);
-  queryClient.setDefaultOptions({ queries: { retry: false, staleTime: Infinity } });
-  const router = createMemoryRouter([{ path: "*", element: node }], {
-    initialEntries: ["/o/acme/s/spc_a/chat/chs_1"],
-  });
-  await act(async () =>
-    root.render(
-      <QueryClientProvider client={queryClient}>
-        <I18nextProvider i18n={i18n}>
-          <RouterProvider router={router} />
-        </I18nextProvider>
-      </QueryClientProvider>,
-    ),
-  );
-  unmount = () => act(() => root.unmount());
+  const spaces = [testSpace("spc_a", ["chat:read", "runs:read", "files:read"])];
+  const tab = await mounted.mountNode(container(), node, spaces);
+  unmount = tab.unmount;
   const settled = async () => {
     for (let turn = 0, idle = 0; idle < 5 && turn < 500; turn += 1) {
       await act(() => Bun.sleep(1));
-      idle = queryClient.isFetching() ? 0 : idle + 1;
+      idle = tab.queryClient.isFetching() ? 0 : idle + 1;
     }
   };
   await settled();
-  const nameOf = (button: Drawn) => button.attributes.get("aria-label") ?? button.textContent ?? "";
-  const buttons = () => elementsOf(at).filter(({ tagName }) => tagName === "BUTTON");
-  /** What React runs: the document above dispatches nothing. */
-  const propsOf = (node: Drawn) =>
-    node[Object.keys(node).find((key) => key.startsWith("__reactProps$"))!] as Record<
-      "onClick" | "onChange",
-      (event: object) => void
-    >;
   return {
-    queryClient,
+    ...tab,
     settled,
-    waits: () => elementsOf(at).some(({ attributes }) => attributes.get("aria-busy") === "true"),
+    waits: () => tab.elements().some(({ attributes }) => attributes.get("aria-busy") === "true"),
     /** Types in the search field, and lets it pause. */
     search: async (value: string) => {
-      const field = elementsOf(at).find(({ tagName }) => tagName === "INPUT")!;
-      await act(async () => propsOf(field).onChange({ target: { value } }));
+      await tab.type(value);
       await act(() => Bun.sleep(320));
       await settled();
     },
-    text: () => at.textContent ?? "",
-    elements: () => elementsOf(at),
     /** The agents' lines, by name. */
     lines: () =>
-      buttons()
+      tab
+        .buttons()
         .filter(({ attributes }) => attributes.has("aria-describedby"))
-        .map(nameOf),
+        .map(mounted.nameOf),
     press: async (label: string) => {
-      const button = buttons().find((candidate) => nameOf(candidate).startsWith(label))!;
-      const event = { preventDefault() {}, stopPropagation() {} };
-      await act(async () =>
-        propsOf(button).onClick({ ...event, nativeEvent: event, currentTarget: button }),
-      );
+      await tab.press(label);
       await settled();
     },
   };
@@ -307,6 +265,19 @@ describe("an agent's files", () => {
     expect(text).toContain("Fichiers1");
     expect(text).toContain("rapport.md");
     expect(text).not.toContain("source.csv");
+  });
+
+  it("are all within reach, a page at a time", async () => {
+    const files = Array.from({ length: 130 }, (_, i) =>
+      fileFixture({ name: `fiche-${i}.md`, runId: "run_a" }),
+    );
+    api = { runs: [agentRun({ id: "run_a", file_counts: { input: 0, output: 130 } })], files };
+    const tab = await mountNode(<Panel agent="run_a" />);
+    expect(tab.text()).toContain("Fichiers130");
+    expect(tab.text()).toContain("100 chargés sur 130");
+    expect(tab.text()).not.toContain("fiche-129.md");
+    await tab.press(i18n.t("common:pagination.loadMore"));
+    expect(tab.text()).toContain("fiche-129.md");
   });
 });
 
@@ -472,6 +443,11 @@ describe("a large list of agents", () => {
     expect(tab.text()).toContain("Aucun agent ne correspond à cette recherche.");
     await tab.press(all);
     expect(tab.text()).toContain("Aucun agent ne correspond à cette recherche.");
+    // Of the next search, nothing is said before it answers.
+    api.matching = () => new Promise(() => {});
+    await tab.search("com");
+    expect(tab.text()).not.toContain("Aucun agent");
+    expect(tab.waits()).toBe(true);
   });
 
   it("keeps its rows while a search is on its way, as they were drawn, never while a filter is", async () => {
@@ -573,9 +549,15 @@ describe("the tab the panel opened on", () => {
     expect(tab.text()).toBe("agents");
     act(() => show({ id: null, active: true }));
     expect(tab.text()).toBe("conversation");
+    setSessionAwaitingCreation("chs_2", true);
     act(() => show({ id: "chs_2", active: true }));
+    act(() => setSessionAwaitingCreation("chs_2", false));
     await tab.settled();
     expect(tab.text()).toBe("conversation");
+    act(() => show({ id: "chs_1", active: true }));
+    expect(tab.text()).toBe("agents");
+    // Picked from the list, not saved by a first message.
+    act(() => show({ id: null, active: true }));
     act(() => show({ id: "chs_1", active: true }));
     expect(tab.text()).toBe("agents");
   });

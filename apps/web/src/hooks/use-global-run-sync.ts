@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useRef } from "react";
-import { useQueryClient, type InvalidateOptions, type QueryClient } from "@tanstack/react-query";
+import {
+  partialMatchKey,
+  useQueryClient,
+  type InvalidateOptions,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { useCanReach } from "./use-can-reach";
 import { useSpaces } from "./use-spaces";
 import { spacesWhere } from "../lib/space-lists";
@@ -171,15 +176,25 @@ function createKeyedThrottle<K>(
 /** Throttle (~2s) for the BROAD invalidations a `run_update` triggers: run caches are patched in place, a refetch fan-out per SSE message is not. */
 type BroadInvalidator = KeyedThrottle<readonly unknown[]>;
 
-/** Exported for its test. At most one invalidation per key per `delayMs` per tab. */
+/**
+ * Re-reads every query under one of `keys`. Frames keep coming while runs go: cancelling the read in
+ * flight at each would lose the page a reader asked for, and never let a slow list answer.
+ */
+function refreshUnder(qc: QueryClient, keys: readonly (readonly unknown[])[]) {
+  void applyCacheEffects(qc, [
+    { refresh: (queryKey) => keys.some((key) => partialMatchKey(queryKey, key)) },
+  ]);
+}
+
+/** Exported for its test. At most one refresh per key per `delayMs` per tab. */
 export function createBroadInvalidator(
   getQueryClient: () => QueryClient,
   delayMs = 2000,
 ): BroadInvalidator {
-  return createKeyedThrottle(
-    (key) => void getQueryClient().invalidateQueries({ queryKey: key as unknown[] }),
-    { delayMs, leading: false },
-  );
+  return createKeyedThrottle((key) => refreshUnder(getQueryClient(), [key]), {
+    delayMs,
+    leading: false,
+  });
 }
 
 /**
@@ -342,7 +357,10 @@ export function handleSSEMessage(
   if (TERMINAL_RUN_STATUSES.has(status)) {
     qc.invalidateQueries({ queryKey: runKeys.inSpace(orgId, spaceId) });
     // A terminal run has finished writing its output files and memory (pinned slots, notes).
-    void invalidatePaths(qc, ["/api/files", "/api/orgs/{orgId}/files"]);
+    refreshUnder(qc, [
+      ["get", "/api/files"],
+      ["get", "/api/orgs/{orgId}/files"],
+    ]);
     qc.invalidateQueries({ queryKey: persistenceKeys.all });
     void invalidatePaths(qc, ["/api/billing"]);
     // The integrations a conversation reached include its runs': no chat frame says a run ended.

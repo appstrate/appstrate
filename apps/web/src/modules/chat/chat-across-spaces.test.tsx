@@ -19,7 +19,7 @@ installFakeStorage({
 });
 
 const { renderInSpace, memberSpaceClient, testSpace } = await import("../../test/space-context.ts");
-const { makeRun } = await import("../../test/run-fixture.ts");
+const { RUNS_SUMMARY_KEY, makeRun, makeRunsSummary } = await import("../../test/run-fixture.ts");
 const { fileFixture } = await import("../../test/render.tsx");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { ChatModulePage } = await import("./chat-page.tsx");
@@ -243,12 +243,6 @@ describe("the conversation panel", () => {
     expect((query!.options as { refetchInterval?: unknown }).refetchInterval).toBeUndefined();
   });
 
-  const RUNS_SUM = [
-    "get",
-    "/api/orgs/{orgId}/runs/summary",
-    { params: { path: { orgId: "org_1" }, query: { context_chat_session_id: "chs_1" } } },
-  ];
-
   /** What the panel draws once the query of `path` answered with `data`, under `spaces`. */
   function answered(
     node: React.ReactElement,
@@ -257,7 +251,7 @@ describe("the conversation panel", () => {
     data: unknown,
   ): string {
     const { queryClient } = renderOverview(node, spaces);
-    queryClient.setQueryData(RUNS_SUM, { object: "runs_summary", total: 1, active: 0, failed: 0 });
+    queryClient.setQueryData(RUNS_SUMMARY_KEY, makeRunsSummary({ total: 1 }));
     const query = queryClient
       .getQueryCache()
       .getAll()

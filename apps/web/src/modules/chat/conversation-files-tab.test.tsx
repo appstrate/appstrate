@@ -8,11 +8,6 @@
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { Activity, act, useEffect, useState, type Dispatch, type SetStateAction } from "react";
-import { createRoot } from "react-dom/client";
-import { I18nextProvider } from "react-i18next";
-import { createMemoryRouter } from "react-router";
-import { RouterProvider } from "react-router/dom";
-import { QueryClientProvider } from "@tanstack/react-query";
 import { installPlainDocument } from "../../../../../packages/ui/test/plain-document.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 
@@ -25,6 +20,7 @@ const { formatBytes } = await import("../../lib/format-bytes.ts");
 const { formatDateField } = await import("../../lib/format-date.ts");
 const { orgSlugStore } = await import("../../lib/request-scope.ts");
 const { createChatSessionInvalidator } = await import("../../hooks/use-global-run-sync.ts");
+const { elementsOf, mountNode, nameOf } = await import("../../test/mount-node.tsx");
 const { fileFixture } = await import("../../test/render.tsx");
 const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
 const { ConversationFileRow } = await import("./conversation-file-row.tsx");
@@ -107,14 +103,6 @@ const asked = () =>
     });
 const WHOLE = { context_chat_session_id: "chs_1", limit: 100 };
 
-type Drawn = HTMLElement & Record<string, unknown> & { attributes: ReadonlyMap<string, string> };
-
-function elementsOf(at: HTMLElement): Drawn[] {
-  return [...(at.childNodes as unknown as Drawn[])].flatMap((node) =>
-    node.nodeType === 1 ? [node, ...elementsOf(node)] : [],
-  );
-}
-
 /** The tab beside what else reads the list: the replies and the tabs' counts. */
 function Panel({ onMount }: { onMount: (setView: Dispatch<SetStateAction<View>>) => void }) {
   const [view, setView] = useState<View>({ conversationId: "chs_1", active: true, covered: false });
@@ -144,59 +132,40 @@ interface View {
 }
 
 async function open({ spaces = ["spc_a"] } = {}) {
-  const at = container();
-  const root = createRoot(at);
-  const queryClient = memberSpaceClient(
-    spaces.map((id) => testSpace(id, ["chat:read", "files:read"])),
-  );
-  queryClient.setDefaultOptions({ queries: { retry: false, staleTime: Infinity } });
   let setView: Dispatch<SetStateAction<View>> = () => {};
   const onMount = (set: typeof setView) => void (setView = set);
-  const router = createMemoryRouter([{ path: "*", element: <Panel onMount={onMount} /> }], {
-    initialEntries: ["/o/acme/s/spc_a/chat/chs_1"],
-  });
-  const settle = (ms = 10) => act(() => Bun.sleep(ms));
-  await act(async () =>
-    root.render(
-      <QueryClientProvider client={queryClient}>
-        <I18nextProvider i18n={i18n}>
-          <RouterProvider router={router} />
-        </I18nextProvider>
-      </QueryClientProvider>,
-    ),
+  const tab = await mountNode(
+    container(),
+    <Panel onMount={onMount} />,
+    spaces.map((id) => testSpace(id, ["chat:read", "files:read"])),
   );
-  unmount = () => act(() => root.unmount());
+  unmount = tab.unmount;
+  // A while, not until idle: some tests hold a read open.
+  const settle = (ms = 10) => act(() => Bun.sleep(ms));
   await settle();
-  const all = () => elementsOf(at);
-  const main = () => all().find(({ tagName }) => tagName === "MAIN")!;
-  /** What React runs: the plain document dispatches nothing. */
-  const propsOf = (node: Drawn) =>
-    node[Object.keys(node).find((key) => key.startsWith("__reactProps$"))!] as Record<
-      string,
-      (event: object) => void
-    >;
-  const field = () =>
-    all().find((node) => node.tagName === "INPUT" && node.attributes.get("aria-label") === SEARCH);
+  const drawn = (tag: string) => tab.elements().find(({ tagName }) => tagName === tag)!;
   return {
-    queryClient,
+    ...tab,
     settle,
-    text: () => main().textContent ?? "",
-    readers: () => all().find(({ tagName }) => tagName === "OUTPUT")!.textContent,
-    waits: () => elementsOf(main()).some((node) => node.attributes.get("aria-busy") === "true"),
-    field,
+    text: () => drawn("MAIN").textContent ?? "",
+    readers: () => drawn("OUTPUT").textContent,
+    waits: () =>
+      elementsOf(drawn("MAIN")).some(({ attributes }) => attributes.get("aria-busy") === "true"),
+    /** The filter chosen in the toolbar. */
+    pressed: () =>
+      tab
+        .buttons()
+        .filter(({ attributes }) => attributes.get("aria-pressed") === "true")
+        .map(nameOf),
     /** Types in the search field and lets it pause. */
     type: async (value: string, ms = 350) => {
-      await act(async () => propsOf(field()!).onChange!({ target: { value } }));
+      await tab.type(value);
       await settle(ms);
       // The read the pause started answers.
       await settle();
     },
     press: async (label: string) => {
-      const button = all().find((node) => node.tagName === "BUTTON" && node.textContent === label)!;
-      const nativeEvent = { preventDefault() {}, stopPropagation() {} };
-      await act(async () =>
-        propsOf(button).onClick!({ nativeEvent, currentTarget: button, ...nativeEvent }),
-      );
+      await tab.press(label);
       await settle();
     },
     show: async (view: Partial<View>) => {
@@ -323,7 +292,7 @@ describe("a large list", () => {
     unmount();
     api = { chs_1: many(11) };
     const large = await open();
-    expect(large.field()).toBeDefined();
+    expect(nameOf(large.field()!)).toBe(SEARCH);
     expect(large.text()).toContain(TODAY);
     expect(large.text()).not.toContain(formatDateField(now, "date"));
     // One page: nothing to load, nothing to count.
@@ -341,6 +310,7 @@ describe("a large list", () => {
     expect(tab.text()).not.toContain("note-0.md");
     await tab.press("Joints");
     expect(asked()[2]).toEqual({ ...WHOLE, q: "releve", purpose: "user_upload" });
+    expect(tab.pressed()).toEqual(["Joints"]);
     // Neither moves what the replies and the count read.
     expect(tab.readers()).toBe("replies:11 count:11");
     await tab.type("", 10);

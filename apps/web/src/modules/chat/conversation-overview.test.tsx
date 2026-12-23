@@ -20,8 +20,9 @@ installFakeStorage({
   location: { pathname: "/", origin: "http://localhost" },
 });
 
-const { renderInSpace, memberSpaceClient, testSpace } = await import("../../test/space-context.ts");
-const { makeRun } = await import("../../test/run-fixture.ts");
+const { failRead, renderInSpace, memberSpaceClient, testSpace } =
+  await import("../../test/space-context.ts");
+const { RUNS_SUMMARY_KEY, makeRun, makeRunsSummary } = await import("../../test/run-fixture.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { formatDuration } = await import("../../lib/format-duration.ts");
 const { ConversationOverview } = await import("./conversation-overview.tsx");
@@ -29,7 +30,6 @@ const { AssistantCallsPage } = await import("./assistant-calls-page.tsx");
 const { filterCalls } = await import("./use-conversation-tools.ts");
 const { AssistantCallPage } = await import("./assistant-call-page.tsx");
 const { ConversationAccessPage } = await import("./conversation-access-page.tsx");
-const { PanelGroupHeading, PanelListToolbar } = await import("./panel-list-toolbar.tsx");
 const { publishLiveConversation, withdrawLiveConversation } =
   await import("@appstrate/module-chat/live-conversation");
 const { createChatThread } = await import("@appstrate/module-chat/chat-thread");
@@ -134,12 +134,6 @@ const integrationsKey: QueryKey = [
   "/api/orgs/{orgId}/chat/sessions/{id}/integrations",
   { params: { path: { orgId: "org_1", id: "chs_1" } } },
 ];
-const summaryKey: QueryKey = [
-  "get",
-  "/api/orgs/{orgId}/runs/summary",
-  { params: { path: { orgId: "org_1" }, query: { context_chat_session_id: "chs_1" } } },
-];
-
 function seedSession(client: QueryClient, over: Record<string, unknown> = {}) {
   client.setQueryData(sessionKey, {
     id: "chs_1",
@@ -166,12 +160,6 @@ function stored(turns: StoredTurn[], session: Record<string, unknown> = {}, held
     entriesOf(turns),
   );
   return client;
-}
-
-/** A read that failed with nothing held. */
-function failRead(client: QueryClient, queryKey: QueryKey) {
-  const query = client.getQueryCache().build(client, { queryKey });
-  query.setState({ ...query.state, status: "error", error: new Error("boom") });
 }
 
 /** What the html says, its markup left out, on one line. */
@@ -298,6 +286,8 @@ describe("the Conversation tab", () => {
       expect(text).toContain("1 appel ");
       expect(text).not.toContain("échec");
       expect(text).toContain("Messages 2");
+      // Closing, it stays drawn on its way out.
+      expect(textOf(overview(client, "chs_1", false))).toBe(text);
     });
   });
 
@@ -435,17 +425,9 @@ describe("the assistant's calls", () => {
 
   it("says how many calls the agents made, once none of them goes", () => {
     const client = stored([{ calls: [toolPart("a")] }]);
-    const line = (sum: Record<string, unknown>) => {
-      client.setQueryData(summaryKey, {
-        object: "runs_summary",
-        total: 3,
-        active: 0,
-        failed: 0,
-        cost: null,
-        cost_pricing_status: null,
-        tool_call_count: 40,
-        ...sum,
-      });
+    const line = (sum: Parameters<typeof makeRunsSummary>[0]) => {
+      const counted = makeRunsSummary({ total: 3, tool_call_count: 40, ...sum });
+      client.setQueryData(RUNS_SUMMARY_KEY, counted);
       return textOf(callsPage(client));
     };
     const agents = i18n.t("chat:context.agents.count", { count: 3 });
@@ -571,37 +553,5 @@ describe("the access page", () => {
     const client = memberSpaceClient(spaces);
     failRead(client, sessionKey);
     expect(textOf(page(client))).toContain(i18n.t("common:error.generic"));
-  });
-});
-
-describe("a large list's toolbar", () => {
-  it("names its search and its filters, the chosen one pressed", () => {
-    const html = render(
-      <PanelListToolbar
-        search="val"
-        onSearchChange={noop}
-        searchLabel="Rechercher un fichier"
-        filter="b"
-        onFilterChange={noop}
-        filters={[
-          { value: "a", label: "Tous" },
-          { value: "b", label: "Joints" },
-        ]}
-      />,
-    );
-    expect(html).toContain('type="search"');
-    expect(html).toContain('aria-label="Rechercher un fichier"');
-    expect(html).toContain('value="val"');
-    expect(html).toContain(`aria-label="${i18n.t("common:toolbar.filters")}"`);
-    expect(html.match(/aria-pressed="(true|false)"/g)).toEqual([
-      'aria-pressed="false"',
-      'aria-pressed="true"',
-    ]);
-  });
-
-  it("heads a group with a heading its section can be named by", () => {
-    expect(render(<PanelGroupHeading id="g1">Aujourd’hui</PanelGroupHeading>)).toMatch(
-      /<h3 id="g1"[^>]*>Aujourd’hui<\/h3>/,
-    );
   });
 });

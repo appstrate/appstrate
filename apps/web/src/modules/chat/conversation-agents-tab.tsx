@@ -59,8 +59,9 @@ const goes = (run: TreeRun) => isInFlight(run) || (run.sub_runs?.active ?? 0) > 
 
 /**
  * Where an agent stands: « 1 min 34 s · 6 sous-agents · 0,0330 $ » on its line, whose glyph says a
- * success, then the agent it is `inside` and its space, for a list that names them. `onPage`, its
- * status is said whatever it is, and its own part of its tree's cost.
+ * success, then the agent it is `inside` and its space, for a list that names them. While its tree
+ * goes, how far it is instead. `onPage`, its status and its duration are said whatever they are, and
+ * its own part of its tree's cost.
  */
 export function AgentFacts({
   run,
@@ -90,25 +91,28 @@ export function AgentFacts({
     </span>
   );
   const parts: [string, ReactNode][] = [];
-  if (below && goes(run)) {
+  const treeGoes = below && goes(run);
+  // On a line, sub-agents that go say it of the agent waiting for them.
+  const waits = isInFlight(run) && !!below?.active;
+  if (onPage || (status !== "success" && !waits)) parts.push(["status", word]);
+  if ((onPage || !treeGoes) && (isInFlight(run) ? run.started_at !== null : run.duration)) {
+    parts.push([
+      "duration",
+      <RunDuration
+        status={status}
+        startedAt={run.started_at}
+        duration={run.duration}
+        className="text-inherit"
+      />,
+    ]);
+  }
+  if (treeGoes) {
     const { active, failed: failures } = describeSubRuns(below, t);
     const over = below.total - below.active - below.failed;
     parts.push(["over", t("context.agents.finished", { count: over, total: below.total })]);
     if (active) parts.push(["active", active]);
     if (failures) parts.push(["failed", failures]);
   } else {
-    if (onPage || status !== "success") parts.push(["status", word]);
-    if (isInFlight(run) ? run.started_at !== null : run.duration) {
-      parts.push([
-        "duration",
-        <RunDuration
-          status={status}
-          startedAt={run.started_at}
-          duration={run.duration}
-          className="text-inherit"
-        />,
-      ]);
-    }
     if (!onPage && !failed && below) {
       parts.push(["below", t("transcript.run.subAgents", { count: below.total })]);
     }
@@ -482,11 +486,9 @@ function AgentRows({
 }) {
   const { t } = useTranslation("chat");
   if (runs.length === 0) {
-    // Rows kept from the search before this one are none for it, not for the filter.
-    const searched = search !== "" || query.isPlaceholderData;
     return (
       <EmptyState
-        message={t(searched ? "context.agents.noMatch" : NONE_KEPT[filter])}
+        message={t(search ? "context.agents.noMatch" : NONE_KEPT[filter])}
         icon={LayersIcon}
         compact
       />
@@ -554,6 +556,8 @@ function SavedConversationAgents({
     onOpen: ({ id }) => dispatch({ type: "open-page", page: { kind: "agent", id } }),
   };
   const shown = readShown(read.query);
+  // No row kept from the search before says nothing of this one.
+  const waiting = read.query.isPlaceholderData && read.runs.length === 0;
   return (
     <div>
       {large ? (
@@ -572,7 +576,7 @@ function SavedConversationAgents({
       ) : null}
       {shown === "error" ? (
         <ErrorState error={read.query.error} compact />
-      ) : shown === "pending" || readShown(summary) === "pending" ? (
+      ) : shown === "pending" || waiting || readShown(summary) === "pending" ? (
         // Not answered, held while the panel is closed, or not known to be a large list yet.
         <AgentsSkeleton launches={read.launches} large={large} />
       ) : (

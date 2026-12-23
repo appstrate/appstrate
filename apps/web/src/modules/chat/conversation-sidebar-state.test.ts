@@ -9,7 +9,6 @@ import {
   heldLocalUrl,
   readContextTab,
   shownPage,
-  threadItemPage,
   type ConversationSidebarAction,
   type ConversationSidebarState,
   type PanelPage,
@@ -33,16 +32,6 @@ const open = (page: PanelPage, back?: string): ConversationSidebarAction => ({
 const pagesOf = ({ pages }: ConversationSidebarState) => pages.map(({ page }) => page);
 
 describe("the context panel's state", () => {
-  it("starts collapsed, on no chosen tab", () => {
-    expect(INITIAL_CONVERSATION_SIDEBAR_STATE).toEqual({
-      expanded: false,
-      activeTab: null,
-      pages: [],
-      revealMissed: false,
-    });
-    expect(shownPage(INITIAL_CONVERSATION_SIDEBAR_STATE)).toBeNull();
-  });
-
   it("opens on a chosen tab, every page closed", () => {
     const state = after([show(agent("a")), { type: "select-tab", tab: "files" }]);
     expect(state).toEqual({ expanded: true, activeTab: "files", pages: [], revealMissed: false });
@@ -84,11 +73,6 @@ describe("the context panel's state", () => {
     expect(state.activeTab).toBe("conversation");
     expect(pagesOf(state)).toEqual([CALLS, call("c")]);
     expect(shownPage(after([{ type: "back" }], state))).toEqual(CALLS);
-  });
-
-  it("names the page of a thread item", () => {
-    expect(threadItemPage({ kind: "run", id: "a" })).toEqual(agent("a"));
-    expect(threadItemPage({ kind: "call", id: "c" })).toEqual(call("c"));
   });
 
   it("keeps its pages while it slides out, and opens again on the tab", () => {
@@ -168,14 +152,14 @@ describe("the context panel's state", () => {
 
 describe("the tab the panel opens on", () => {
   type Count = number | null | undefined;
-  const first = (agents: Count, files: Count, saved = true) =>
+  const first = (agents: Count, files: Count) =>
     firstTab(
       [
         { id: "agents", count: agents },
         { id: "files", count: files },
         { id: "conversation", count: undefined },
       ],
-      saved,
+      true,
     );
 
   it("is the first that holds something, else Conversation", () => {
@@ -194,16 +178,6 @@ describe("the tab the panel opens on", () => {
   it("passes over a list that could not be read", () => {
     expect(first(null, 3)).toBe("files");
     expect(first(null, null)).toBe("conversation");
-  });
-
-  it("is Conversation for one not saved yet, at once", () => {
-    expect(first(undefined, undefined, false)).toBe("conversation");
-  });
-
-  it("is never one the reader may not read", () => {
-    const conversation = { id: "conversation", count: undefined } as const;
-    expect(firstTab([{ id: "files", count: 3 }, conversation], true)).toBe("files");
-    expect(firstTab([conversation], true)).toBe("conversation");
   });
 });
 

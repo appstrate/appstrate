@@ -245,7 +245,8 @@ function PanelTabs({
 /**
  * The focus follows the pages: to a page's way back as it opens, and on the way back to the control
  * that opened it, scrolled to if the browser lost its place. A focus outside the panel stays there
- * when the pages close. `frame` holds one child per layer, the tabs first.
+ * when the pages close. `frame` holds one child per layer, the shown one last: React may not have
+ * drawn yet a hidden one opened with it.
  */
 function usePageFocus(frame: RefObject<HTMLDivElement | null>, pages: readonly StackedPage[]) {
   /** The control last used in each layer. */
@@ -254,7 +255,7 @@ function usePageFocus(frame: RefObject<HTMLDivElement | null>, pages: readonly S
   useEffect(() => {
     const previous = before.current;
     before.current = pages;
-    const layer = frame.current?.children[pages.length];
+    const layer = frame.current?.lastElementChild;
     if (previous === pages || !layer) return;
     const shown = pages[pages.length - 1];
     if (shown && !previous.includes(shown)) {
