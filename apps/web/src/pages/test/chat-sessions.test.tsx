@@ -69,6 +69,7 @@ function conversation(id: string, title: string, unread: boolean): SessionSummar
     title,
     unread,
     generating: false,
+    active_runs: 0,
     updatedAt: "2026-09-05T10:00:00Z",
     spaceId: "spc_a",
     restricted: false,

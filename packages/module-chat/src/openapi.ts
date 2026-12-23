@@ -97,6 +97,7 @@ export const chatComponentSchemas = {
       "object",
       "id",
       "generating",
+      "active_runs",
       "unread",
       "skill_discovery",
       "pins",
@@ -113,6 +114,12 @@ export const chatComponentSchemas = {
       generating: {
         type: "boolean",
         description: "Whether a turn is currently generating in this conversation.",
+      },
+      active_runs: {
+        type: "integer",
+        minimum: 0,
+        description:
+          "How many runs the conversation launched itself are pending or running, the runs below them not counted. They outlive the turn that launched them: `generating` can be false while some go. List them with `GET /api/orgs/{orgId}/runs?chat_session_id=`.",
       },
       unread: {
         type: "boolean",

@@ -140,6 +140,7 @@ function seedSession(client: QueryClient, over: Record<string, unknown> = {}) {
     id: "chs_1",
     title: "Rapport",
     generating: false,
+    active_runs: 0,
     unread: false,
     updatedAt: "2026-11-26T10:00:00.000Z",
     createdAt: "2026-11-26T09:00:00.000Z",

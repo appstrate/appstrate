@@ -27,6 +27,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   ChevronDownIcon,
   EllipsisIcon,
+  LayersIcon,
   MessagesSquareIcon,
   PencilIcon,
   PlusIcon,
@@ -437,7 +438,7 @@ function ConversationRow({
             {session.title ?? t("threads.new")}
           </span>
           {/* The right side, one block: the tiles of the spaces it touched, then its status when
-              it has one (generating, unread). Under a mouse the « … » takes the place of the whole
+              it has one (generating, else the agents that go; unread). Under a mouse the « … » takes the place of the whole
               block on hover, on focus and while its popup is open, so the block is at least as
               wide as the « … ». */}
           <span
@@ -456,14 +457,28 @@ function ConversationRow({
                 aria-label={t("threads.generating")}
               />
             ) : (
-              unread && (
-                <span
-                  data-testid="chat-session-status"
-                  className="bg-primary size-2 rounded-full"
-                  aria-label={t("threads.unread")}
-                  title={t("threads.unread")}
-                />
-              )
+              <>
+                {session.active_runs > 0 && (
+                  <span
+                    data-testid="chat-session-agents"
+                    role="img"
+                    className="text-primary flex items-center gap-0.5 text-xs font-medium tabular-nums"
+                    aria-label={t("agentsBand.running", { count: session.active_runs })}
+                    title={t("agentsBand.running", { count: session.active_runs })}
+                  >
+                    <LayersIcon aria-hidden className="size-3.5" />
+                    {session.active_runs}
+                  </span>
+                )}
+                {unread && (
+                  <span
+                    data-testid="chat-session-status"
+                    className="bg-primary size-2 rounded-full"
+                    aria-label={t("threads.unread")}
+                    title={t("threads.unread")}
+                  />
+                )}
+              </>
             )}
           </span>
         </span>

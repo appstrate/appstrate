@@ -86,6 +86,7 @@ const row = (id: string, title: string, spaceIds: string[]) => ({
   title,
   unread: false,
   generating: false,
+  active_runs: 0,
   updatedAt: "",
   spaceId: spaceIds[0] ?? null,
   restricted: false,

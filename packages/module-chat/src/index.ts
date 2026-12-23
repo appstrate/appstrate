@@ -39,6 +39,7 @@ import { chatLoopbackStrategy } from "./loopback-auth.ts";
 import { buildChatPlatformDeps, type ChatPlatformDeps } from "./platform-services.ts";
 import { drainTurns } from "./inflight.ts";
 import { sweepStaleActiveStreams } from "./turn-claim.ts";
+import { notifySessionUpdate } from "./realtime.ts";
 import { launchingSession } from "./run-reconcile.ts";
 import { startWakes, stopWakes, wakeConversation } from "./run-wake.ts";
 import { chatWakeStrategy } from "./wake-auth.ts";
@@ -175,9 +176,15 @@ const chatModule: AppstrateModule = {
 
   events: {
     onRunStatusChange: async (params) => {
-      if (params.status === "started" || !deps) return;
-      const sessionId = await launchingSession(params.orgId, params.runId);
-      if (sessionId) void wakeConversation(deps, { orgId: params.orgId, sessionId });
+      if (!deps) return;
+      const { orgId } = params;
+      const session = await launchingSession(orgId, params.runId);
+      if (!session) return;
+      // The list counts the runs that go (`active_runs`): one just started or ended.
+      notifySessionUpdate(session.id, orgId, session.userId);
+      if (params.status !== "started") {
+        void wakeConversation(deps, { orgId, sessionId: session.id });
+      }
     },
   },
 

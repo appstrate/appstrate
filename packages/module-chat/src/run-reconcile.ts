@@ -13,7 +13,7 @@
  * an exclusive container pair (`chk_files_single_container`).
  */
 
-import { and, asc, eq, inArray, isNotNull, lt, min, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, eq, inArray, isNotNull, lt, min, sql, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { chatSessions, files, runs } from "@appstrate/db/schema";
 import { activeRunStatusValues, terminalRunStatusValues } from "@appstrate/core/run-status";
@@ -47,12 +47,20 @@ const RUN_NAME_MAX_CHARS = 200;
 
 type Reader = Pick<typeof db, "select">;
 
-export async function launchingSession(orgId: string, runId: string): Promise<string | null> {
-  const [run] = await db
-    .select({ sessionId: runs.originChatSessionId })
+/** The conversation that launched a run itself, and its author; `null` for any other run. */
+export async function launchingSession(
+  orgId: string,
+  runId: string,
+): Promise<{ id: string; userId: string } | null> {
+  const [session] = await db
+    .select({ id: chatSessions.id, userId: chatSessions.userId })
     .from(runs)
+    .innerJoin(
+      chatSessions,
+      and(eq(chatSessions.id, runs.originChatSessionId), eq(chatSessions.orgId, runs.orgId)),
+    )
     .where(and(eq(runs.id, runId), eq(runs.orgId, orgId)));
-  return run?.sessionId ?? null;
+  return session ?? null;
 }
 
 function owed(endedBefore?: Date): SQL {
@@ -110,6 +118,26 @@ export function livingRuns({ orgId, sessionId }: ConversationRef): Promise<{ id:
       ),
     )
     .orderBy(asc(runs.startedAt));
+}
+
+/** How many runs each of `sessionIds` launched itself and are not over; one with none is absent. */
+export async function livingRunCounts(
+  orgId: string,
+  sessionIds: readonly string[],
+): Promise<Map<string, number>> {
+  if (sessionIds.length === 0) return new Map();
+  const rows = await db
+    .select({ sessionId: runs.originChatSessionId, living: count() })
+    .from(runs)
+    .where(
+      and(
+        eq(runs.orgId, orgId),
+        inArray(runs.originChatSessionId, [...sessionIds]),
+        inArray(runs.status, [...activeRunStatusValues]),
+      ),
+    )
+    .groupBy(runs.originChatSessionId);
+  return new Map(rows.map(({ sessionId, living }) => [sessionId!, living]));
 }
 
 async function runNotices(
