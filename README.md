@@ -242,7 +242,7 @@ The API is organized into 30+ route domains. The live endpoint count is whatever
 | **End-Users**           | External end-user management for headless API (cursor pagination via `startingAfter`/`endingBefore`)                            |
 | **Webhooks**            | Run event webhooks with HMAC signing (Standard Webhooks)                                                                        |
 | **Credential Proxy**    | Credential injection outside the sandbox: a remote run's calls, calls outside a run, the listing of what those reach            |
-| **LLM Proxy**           | Server-side LLM model injection — OpenAI + Anthropic protocol families                                                          |
+| **LLM Proxy**           | Server-side LLM model injection — OpenAI, Anthropic, Mistral and Google protocol families                                       |
 | **OAuth Clients**       | OIDC module — instance/end-user OAuth 2.1 client management                                                                     |
 | **Access grants**       | OIDC module — list and end CLI sessions and MCP client grants, per user and per org (`access-grants` RBAC resource)             |
 

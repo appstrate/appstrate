@@ -25,13 +25,32 @@ The providers available on your instance depend on the `MODULES` setting (see [E
 | Anthropic                                                                                       | `anthropic-messages`    |
 | OpenAI, xAI                                                                                     | `openai-responses`      |
 | Mistral                                                                                         | `mistral-conversations` |
+| Google Gemini (Preview)                                                                         | `google-generative-ai`  |
 | Cerebras, DeepSeek, Fireworks AI, Groq, Moonshot AI, OpenRouter, Together AI, Z.ai, OpenCode Go | `openai-completions`    |
 | OpenAI-compatible (custom endpoint)                                                             | `openai-completions`    |
 | Anthropic-compatible (custom endpoint)                                                          | `anthropic-messages`    |
 
-The two **custom endpoint** providers are the escape hatch: point a model configuration at a self-hosted or third-party server (Ollama, vLLM, LiteLLM and similar) with its `base_url`. The API-key providers all use one of the four wire formats the platform's LLM proxy serves, so inference reaches the vendor through the same path whichever one you pick.
+The two **custom endpoint** providers are the escape hatch: point a model configuration at a self-hosted or third-party server (Ollama, vLLM, LiteLLM and similar) with its `base_url`. The API-key providers all use one of the five wire formats the platform's LLM proxy serves, so inference reaches the vendor through the same path whichever one you pick.
 
-Google, Vertex, Azure OpenAI and AWS Bedrock are not native providers. To use a model served by one of them, put a gateway that exposes an OpenAI or Anthropic compatible API in front of it and connect that gateway through a custom endpoint provider.
+Google Vertex AI, Azure OpenAI and AWS Bedrock are not native providers. To use a model served by one of them, put a gateway that exposes an OpenAI or Anthropic compatible API in front of it and connect that gateway through a custom endpoint provider.
+
+### Google Gemini
+
+<Callout type="info" title="Preview">
+  The Google Gemini provider.
+</Callout>
+
+The `google` provider reaches the Gemini API with an API key. Create the key on the [API Keys page of Google AI Studio](https://aistudio.google.com/apikey). Google says a new key can take up to a minute to work, and that it rejects older standard keys left without restrictions ([Using Gemini API keys](https://aistudio.google.com/docs/api-key)).
+
+Read Google's terms before you connect a key, in particular the difference between its paid and unpaid services. As of their version effective March 23, 2026, the [Gemini API terms](https://aistudio.google.com/docs/terms) say that:
+
+- the Gemini API is a paid service only when it is accessed through a Cloud project associated with an active billing account;
+- only paid services may be used to make an application available to users in the European Economic Area, Switzerland or the United Kingdom;
+- content sent to the unpaid services, and the responses, are used to improve Google's products, and human reviewers may read them. Google does not use the content of paid services to improve its products, and in the European Economic Area, Switzerland and the United Kingdom it applies the data terms of the paid services to the unpaid ones too.
+
+Some models have no free tier: Google's [pricing page](https://aistudio.google.com/docs/pricing) says which. This is a summary, not legal advice: the linked pages are what applies.
+
+Two features of the Gemini API are not available through the platform, because Google bills them outside the tokens the platform meters: its built-in tools (Google Search, Google Maps, code execution and the others) and explicit context caches. An agent uses the platform's own [tools](/features/tools) instead, and the caching Google applies on its own still works.
 
 ### Subscription providers
 

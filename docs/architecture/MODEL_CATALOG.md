@@ -9,7 +9,9 @@ The model catalog is the registry bundled with the pinned
 catalog adds to it the records of the catalog pi.dev serves to the **pinned**
 version that the pinned Pi code can serve. It never replaces a bundled record:
 prices, limits and dialects of an existing id, removals and anything that needs
-new Pi code still arrive with the SDK bump.
+new Pi code still arrive with the SDK bump. Neither source offers a model the
+vendor serves only through an API that code does not call (`piCanCall` in
+`packages/runner-pi/src/pi-model.ts`: Google's `deep-research-*` agents).
 
 ```
 pi.dev/api/models?pi-version=<version> (JSON data only)
@@ -72,7 +74,8 @@ time in seconds and only ever grows.
    knows, mapped to an effort word a bundled record of that API shape uses;
    every `compat` key is used by a bundled record of that API shape, and so is
    every non-boolean `compat` value. The keys `PLATFORM_MODEL_COMPAT` overrides
-   are not weighed: their value is never read.
+   are not weighed: their value is never read. A model `piCanCall` rules out is
+   skipped too.
 5. **Additive only**: a record whose `(provider, id)` the bundled registry has
    is skipped.
 
