@@ -54,7 +54,6 @@ import {
 import { getRun } from "./state/runs.ts";
 import {
   resolveFilesAcrossSpaces,
-  streamFileContent,
   assertWithinFileLimits,
   type PendingUploadMaterialization,
   type ResolvedFile,
@@ -72,11 +71,21 @@ import { extensionForMime } from "@appstrate/core/naming";
 import { isValidDistTag, isProtectedTag } from "@appstrate/core/dist-tags";
 import { streamRunFile, writeRunFilesManifest, deleteRunFiles } from "./run-workspace-storage.ts";
 import { assignWorkspaceNames } from "./run-file-naming.ts";
+import { giveBackFiles } from "./conversation-files.ts";
+import type { RunContinuation } from "./run-continuation.ts";
+import {
+  copyFileToRun,
+  RUN_FILE_STREAM_CONCURRENCY,
+  strippedDataUri,
+  strippedDataUriName,
+} from "./run-input-files.ts";
+import type { LeftOutFile } from "@appstrate/afps-runtime/bundle";
 import { getEnv } from "@appstrate/env";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 
 export interface ParsedInput {
   input?: Record<string, unknown>;
+  /** The files placed for the run: those of its input, then those it is given back. */
   uploadedFiles?: FileReference[];
   /** Per-run model override (wire field `modelId` on the request body). */
   modelIdOverride?: string;
@@ -114,6 +123,13 @@ export interface ParsedInput {
    * doc's own container. Undefined when the run consumes no files.
    */
   consumedFiles?: { id: string; spaceId: string }[];
+  /**
+   * The files of earlier turns this run is given back, once each: linked to it like its inputs,
+   * which they are not. Undefined when it is given none.
+   */
+  givenBackFiles?: { id: string; spaceId: string }[];
+  /** The files of earlier turns it goes without. Undefined when there is none. */
+  leftOutFiles?: LeftOutFile[];
 }
 
 /**
@@ -394,33 +410,6 @@ function extFromMime(mime: string): string {
 }
 
 /**
- * Payload-stripped form of an inline data URI — what replaces the original
- * value in the run input before it is persisted (run record, prompt
- * templates). Keeps the run row small: the bytes live in the run workspace as
- * a file, referenced by `name`.
- */
-function strippedDataUri(mime: string, docName: string): string {
-  return `data:${mime};name=${encodeURIComponent(docName)};base64,`;
-}
-
-/**
- * Is this the payload-stripped marker {@link strippedDataUri} persisted in
- * place of an inline `data:` URI (empty payload + `name` parameter)? Used by
- * the `rerun_from` replay path to reject materialized inline inputs with a
- * dedicated 409 instead of letting `parseDataUri` surface a misleading
- * "payload is empty" 400. Pure — exported for unit tests.
- */
-export function isStrippedInlineMarker(uri: string): boolean {
-  if (!isDataUri(uri)) return false;
-  const comma = uri.indexOf(",");
-  // Marker shape: `data:<mime>;name=<doc>;base64,` — the comma is the last
-  // character (empty payload) and the mediatype carries a `name` parameter.
-  if (comma === -1 || comma !== uri.length - 1) return false;
-  const params = uri.slice("data:".length, comma).split(";");
-  return params.includes("base64") && params.some((p) => p.startsWith("name="));
-}
-
-/**
  * Reject when the combined size of a run's input files exceeds the
  * per-run ceiling. Pure so it can be unit-tested without a DB or request
  * context; callers pass `getEnv().WORKSPACE_MAX_FILES_BYTES` as the limit.
@@ -435,21 +424,6 @@ export function assertDocsWithinCap(files: { size: number }[], maxBytes: number)
     );
   }
 }
-
-/**
- * Cap on how many input files stream into the run workspace at once. Each
- * in-flight stream holds a storage-adapter buffer (~5 MiB for the S3 multipart
- * part), so an unbounded `Promise.all` over a large array-file field could pin
- * `files × 5 MiB`. Bounding it keeps the per-run streaming memory floor flat
- * regardless of file count.
- *
- * Module-private: its one consumer is the `mapWithConcurrency` fan-out below
- * that streams resolved uploads into the run workspace. The pool itself lives
- * in `@appstrate/core/map-with-concurrency` — on a rejection here the caller rolls back
- * the run workspace by doc name, so stragglers that finished are cleaned
- * regardless.
- */
-const DOC_STREAM_CONCURRENCY = 4;
 
 /** A run a launch replays: its input, and the run it was itself the continuation of, if any. */
 export interface ReplayedRun {
@@ -551,6 +525,8 @@ interface RunInputOptions {
   lockedFields?: readonly string[];
   /** The input of the run being replayed ({@link resolveReplayedRun}), in place of the body's. */
   replayed?: Record<string, unknown>;
+  /** The conversation the run joins: it is given its files back. */
+  continuation?: RunContinuation | undefined;
 }
 
 /**
@@ -667,7 +643,7 @@ export async function resolveRunInput(
         // input — see strippedDataUri). There is nothing to replay:
         // surface a dedicated 409 instead of parseDataUri's misleading
         // "payload is empty" 400.
-        if (isRerun && isStrippedInlineMarker(ref.uri)) {
+        if (isRerun && strippedDataUriName(ref.uri) !== null) {
           throw conflict(
             "rerun_inline_input_unavailable",
             `Field '${ref.fieldName}' was provided as an inline data: URI on the original run — ` +
@@ -820,7 +796,7 @@ export async function resolveRunInput(
         // streaming memory floor flat regardless of file count.
         const consumed = await mapWithConcurrency(
           resolved,
-          DOC_STREAM_CONCURRENCY,
+          RUN_FILE_STREAM_CONCURRENCY,
           async ({ ref, id }, i) => {
             const docName = uploadWorkspaceNames[i]!;
             const declaredSize = metas.get(id)!.size;
@@ -906,19 +882,11 @@ export async function resolveRunInput(
         // rollback path below is unchanged.
         const uriFiles: FileReference[] = await mapWithConcurrency(
           resolvedDocs,
-          DOC_STREAM_CONCURRENCY,
+          RUN_FILE_STREAM_CONCURRENCY,
           async ({ ref, doc }, j) => {
-            const docName = fileWorkspaceNames[j]!;
-            const src = await streamFileContent(doc.storageKey);
-            if (!src) throw notFound(`File '${doc.id}' content is missing`);
-            await streamRunFile(runId, docName, src);
-            return {
-              fieldName: ref.fieldName,
-              name: doc.name,
-              workspaceName: docName,
-              type: doc.mime,
-              size: doc.size,
-            };
+            const copy = await copyFileToRun(runId, doc, fileWorkspaceNames[j]!);
+            if (!copy) throw notFound(`File '${doc.id}' content is missing`);
+            return { fieldName: ref.fieldName, ...copy };
           },
         );
 
@@ -953,16 +921,7 @@ export async function resolveRunInput(
           return { uploadId: id, fileId };
         });
 
-        // Write the files manifest once every file has streamed — it
-        // doubles as the agent's enumeration index and the run-workspace
-        // deletion index on teardown.
-        const allFiles = [...consumed, ...inlined, ...uriFiles];
-        await writeRunFilesManifest(
-          runId,
-          allFiles.map((d) => ({ name: d.name, workspace_name: d.workspaceName, size: d.size })),
-        );
-
-        uploadedFiles = allFiles;
+        uploadedFiles = [...consumed, ...inlined, ...uriFiles];
       }
 
       // Validate the JSON input shape — once, whether or not the run carries
@@ -972,6 +931,26 @@ export async function resolveRunInput(
       if (fileNames.length > 0) await deleteRunFiles(runId, fileNames);
       throw err;
     }
+  }
+
+  let givenBack: Awaited<ReturnType<typeof giveBackFiles>> | undefined;
+  let stored = uploadedFiles.map(({ name, workspaceName, size }) => ({
+    name,
+    workspace_name: workspaceName,
+    size,
+  }));
+  try {
+    if (opts?.continuation) {
+      givenBack = await giveBackFiles(caller, runId, opts.continuation, uploadedFiles);
+      stored = [...stored, ...givenBack.stored];
+      uploadedFiles = [...uploadedFiles, ...givenBack.files];
+    }
+    // Once every file has streamed: it is what the run's teardown deletes.
+    if (stored.length > 0) await writeRunFilesManifest(runId, stored);
+  } catch (err) {
+    const names = stored.map((file) => file.workspace_name);
+    if (names.length > 0) await deleteRunFiles(runId, names);
+    throw err;
   }
 
   // `dependency_overrides` VALUE guard. Flat map:
@@ -1024,6 +1003,8 @@ export async function resolveRunInput(
     uploadedFiles: uploadedFiles.length > 0 ? uploadedFiles : undefined,
     pendingFiles: pendingFiles.length > 0 ? pendingFiles : undefined,
     consumedFiles: consumedFiles.length > 0 ? consumedFiles : undefined,
+    givenBackFiles: givenBack?.sources.length ? givenBack.sources : undefined,
+    leftOutFiles: givenBack?.leftOut.length ? givenBack.leftOut : undefined,
     // `?? undefined` normalises the inline surface's nullable form (`null` ==
     // "no override") onto the one representation every consumer reads.
     modelIdOverride: body.modelId ?? undefined,

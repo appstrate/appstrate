@@ -4,6 +4,7 @@ import type { ServedWithoutConnection } from "./integration-connection-resolver.
 import type { ModelPayer } from "@appstrate/core/model-payer";
 import type { AppstrateRunPlan, FileReference } from "./run-launcher/types.ts";
 import type { ExecutionContext } from "@appstrate/afps-runtime/types";
+import type { LeftOutFile } from "@appstrate/afps-runtime/bundle";
 import type { LoadedPackage } from "../types/index.ts";
 import { signRunToken } from "../lib/run-token.ts";
 import {
@@ -98,6 +99,8 @@ export async function buildRunContext(params: {
   actor: Actor | null;
   input?: Record<string, unknown>;
   files?: FileReference[];
+  /** The files of the conversation it continues that it goes without. */
+  leftOutFiles?: readonly LeftOutFile[];
   /** The models asked for, in order (`resolveModelCascade`'s candidates); defined with the caller's own settings. */
   modelIds?: readonly string[];
   /** The model resolved for `modelIds` and the payer, admitted by the caller's gate. */
@@ -352,6 +355,7 @@ export async function buildRunContext(params: {
     timeout: (agent.manifest.timeout as number | undefined) ?? DEFAULT_RUN_TIMEOUT_SECONDS,
     resources,
     files,
+    ...(params.leftOutFiles ? { leftOutFiles: params.leftOutFiles } : {}),
     ...(integrationSpawns.length > 0 ? { integrations: integrationSpawns } : {}),
     ...(droppedIntegrations.length > 0 ? { droppedIntegrations } : {}),
     ...(params.servedWithoutConnection?.length

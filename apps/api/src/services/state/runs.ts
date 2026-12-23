@@ -683,6 +683,11 @@ interface CreateRunParams {
    * created. A link protects a file of the run's own space only.
    */
   consumedFileIds?: string[];
+  /**
+   * The files of earlier turns the run is given back, linked as its inputs are. One deleted since
+   * it was copied is left unlinked: the run holds its copy, and was not asked for it by name.
+   */
+  givenBackFileIds?: string[];
   scheduleId?: string;
   versionLabel?: string;
   versionRef?: string;
@@ -979,16 +984,19 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
         throw notFound(`Version '${params.versionRef}' of '${packageId}' no longer exists`);
     }
 
-    const consumedFileIds = [...new Set(params.consumedFileIds ?? [])];
-    if (consumedFileIds.length > 0) {
+    const consumedFileIds = params.consumedFileIds ?? [];
+    const inputFileIds = [...new Set([...consumedFileIds, ...(params.givenBackFileIds ?? [])])];
+    let linkedFileIds: string[] = [];
+    if (inputFileIds.length > 0) {
       // Org-scoped, not space-scoped: an input resolves in its file's own space
       // (`resolveFilesAcrossSpaces`), which may be another than the run's.
-      const available = await tx
+      const rows = await tx
         .select({ id: files.id })
         .from(files)
-        .where(and(inArray(files.id, consumedFileIds), eq(files.orgId, scope.orgId)))
+        .where(and(inArray(files.id, inputFileIds), eq(files.orgId, scope.orgId)))
         .for("update");
-      if (available.length !== consumedFileIds.length) {
+      linkedFileIds = rows.map((row) => row.id);
+      if (!consumedFileIds.every((id) => linkedFileIds.includes(id))) {
         throw conflict(
           "file_unavailable",
           "One or more input files were deleted before the run could be created",
@@ -1078,11 +1086,11 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
         : {}),
     });
 
-    if (consumedFileIds.length > 0) {
+    if (linkedFileIds.length > 0) {
       await tx
         .insert(fileLinks)
         .values(
-          consumedFileIds.map((fileId) => ({
+          linkedFileIds.map((fileId) => ({
             fileId,
             consumerRunId: id,
             // Tenant column, enforced by the two composite FKs on

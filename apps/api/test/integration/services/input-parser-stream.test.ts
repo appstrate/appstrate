@@ -24,11 +24,8 @@ import {
   type TestContext,
 } from "../../helpers/auth.ts";
 import { seedPackage, seedSpace, seedSpaceMember, seedSpaceRole } from "../../helpers/seed.ts";
-import {
-  parseRequestInput,
-  resolveReplayedRun,
-  isStrippedInlineMarker,
-} from "../../../src/services/input-parser.ts";
+import { parseRequestInput, resolveReplayedRun } from "../../../src/services/input-parser.ts";
+import { strippedDataUriName } from "../../../src/services/run-input-files.ts";
 import { createFileFromUpload, createFileFromStream } from "../../../src/services/files.ts";
 import { _resetCacheForTesting } from "@appstrate/env";
 import { downloadRunFileStream } from "../../../src/services/run-workspace-storage.ts";
@@ -797,16 +794,17 @@ describe("parseRequestInput — colliding file names (workspace-name hardening)"
   });
 });
 
-describe("isStrippedInlineMarker", () => {
-  it("matches only the payload-stripped marker shape (empty payload + name param)", () => {
-    expect(isStrippedInlineMarker("data:application/pdf;name=report.pdf;base64,")).toBe(true);
-    expect(isStrippedInlineMarker("data:text/plain;name=a%20b.txt;base64,")).toBe(true);
+describe("strippedDataUriName", () => {
+  it("reads the name of the payload-stripped marker, and of nothing else", () => {
+    expect(strippedDataUriName("data:application/pdf;name=report.pdf;base64,")).toBe("report.pdf");
+    expect(strippedDataUriName("data:text/plain;name=a%20b.txt;base64,")).toBe("a b.txt");
+    expect(strippedDataUriName("data:text/plain;name=50%.txt;base64,")).toBe("50%.txt");
     // Payload present → a real inline file, not the marker.
-    expect(isStrippedInlineMarker("data:text/plain;name=a.txt;base64,aGk=")).toBe(false);
+    expect(strippedDataUriName("data:text/plain;name=a.txt;base64,aGk=")).toBeNull();
     // No name param → a (broken) plain empty data URI, not the marker.
-    expect(isStrippedInlineMarker("data:text/plain;base64,")).toBe(false);
+    expect(strippedDataUriName("data:text/plain;base64,")).toBeNull();
     // Not a data URI at all.
-    expect(isStrippedInlineMarker("upload://upl_x")).toBe(false);
-    expect(isStrippedInlineMarker("data:text/plain;name=a.txt;base64")).toBe(false);
+    expect(strippedDataUriName("upload://upl_x")).toBeNull();
+    expect(strippedDataUriName("data:text/plain;name=a.txt;base64")).toBeNull();
   });
 });

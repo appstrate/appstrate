@@ -29,6 +29,8 @@ export interface PromptViewUpload {
   type?: string;
   /** A run without a sandbox has no tool that reads it (a binary file): listed, not offered. */
   unreadable?: true;
+  /** A file of an earlier run of the conversation, not one this run was itself given. */
+  givenBack?: true;
 }
 
 export interface PromptView {

@@ -80,7 +80,15 @@ export function buildPlatformPrompt(
     ? plan.files?.flatMap((f) => {
         const path = inputFilePath(f.workspaceName, sharedRoot);
         return path
-          ? [{ name: f.name, path: `./${path}`, size: f.size, ...(f.type ? { type: f.type } : {}) }]
+          ? [
+              {
+                name: f.name,
+                path: `./${path}`,
+                size: f.size,
+                ...(f.type ? { type: f.type } : {}),
+                ...(f.givenBack ? { givenBack: f.givenBack } : {}),
+              },
+            ]
           : [];
       })
     : listRunInputFiles(plan.files ?? []);
@@ -104,7 +112,9 @@ export function buildPlatformPrompt(
     ...(launchedAt ? { launchedAt } : {}),
     ...(launchedBy ? { launchedBy } : {}),
     ...(launchesRuns ? { launchesRuns } : {}),
-    ...(facts.continues ? { continues: facts.continues } : {}),
+    ...(facts.continues
+      ? { continues: { ...facts.continues, leftOutFiles: plan.leftOutFiles ?? [] } }
+      : {}),
     ...(uploads && uploads.length > 0 ? { uploads } : {}),
     availableIntegrationIds: spawnedIds,
     ...(unavailableIntegrations.length > 0 ? { unavailableIntegrations } : {}),

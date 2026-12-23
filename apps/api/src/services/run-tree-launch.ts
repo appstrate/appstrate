@@ -48,6 +48,7 @@ import { getPackageSettingsInForce } from "./package-settings.ts";
 import { resolveRunInput, type ParsedInput, type RunInputCaller } from "./input-parser.ts";
 import { FILE_CONTENT_GRANT, resolveFilesAcrossSpaces } from "./files.ts";
 import { deleteRunWorkspace } from "./run-workspace-storage.ts";
+import { filesConsumedEvents } from "./run-input-files.ts";
 import { toLaunchOverrides } from "./integration-connection-resolver.ts";
 import type { IntegrationManifestCache } from "./integration-service.ts";
 import { prepareAndExecuteRun, resolveRunPreflight } from "./run-pipeline.ts";
@@ -429,7 +430,7 @@ async function launchNamedChild(
       { input: request.input },
       runId,
       inputSchema ? asJSONSchemaObject(inputSchema) : undefined,
-      { editorDefaults: settings.values, lockedFields: settings.locked },
+      { editorDefaults: settings.values, lockedFields: settings.locked, continuation },
     );
     // The parent stopped meanwhile: it launches no run nobody would wait for.
     signal.throwIfAborted();
@@ -444,6 +445,8 @@ async function launchNamedChild(
       files: input.uploadedFiles,
       pendingFiles: input.pendingFiles,
       consumedFileIds: input.consumedFiles?.map((file) => file.id),
+      givenBackFileIds: input.givenBackFiles?.map((file) => file.id),
+      leftOutFiles: input.leftOutFiles,
       modelIds: [...(request.modelId ? [request.modelId] : []), ...settings.modelIds],
       generationConfig: settings.generationConfig,
       generationConfigOverride: request.generation ?? null,
@@ -588,13 +591,7 @@ async function auditLaunch(
       resourceId: runId,
       after: { ...after, origin: "platform", parentRunId: caller.runId },
     },
-    ...(parsed.consumedFiles ?? []).map((file) => ({
-      ...by,
-      action: "file.consumed",
-      resourceType: "file",
-      resourceId: file.id,
-      after: { runId, fileSpaceId: file.spaceId },
-    })),
+    ...filesConsumedEvents(runId, parsed).map((event) => ({ ...by, ...event })),
   ]);
 }
 

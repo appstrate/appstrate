@@ -2,7 +2,7 @@
 
 import type { TokenUsage } from "@appstrate/shared-types";
 import type { ResourceEntry as ToolMeta } from "@appstrate/shared-types";
-import type { Bundle, RunLauncher } from "@appstrate/afps-runtime/bundle";
+import type { Bundle, LeftOutFile, RunLauncher } from "@appstrate/afps-runtime/bundle";
 import type { ResolvedModel } from "../org-models.ts";
 import type { ResolvedAgentResources } from "../run-limits.ts";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
@@ -23,11 +23,14 @@ export type { ToolMeta, TokenUsage };
  * and the files manifest are both keyed on it (see run-file-naming.ts).
  */
 export interface FileReference {
-  fieldName: string;
+  /** The input field that names it; absent for a file given back. */
+  fieldName?: string;
   name: string;
   workspaceName: string;
   type: string;
   size: number;
+  /** A file of an earlier turn of the conversation the run continues, not one of its input. */
+  givenBack?: true;
 }
 
 /**
@@ -77,6 +80,8 @@ export interface AppstrateRunPlan {
    * upload-consume — the plan carries only metadata, never the content.
    */
   files?: FileReference[];
+  /** The files of the conversation the run continues that it goes without: its message names them. */
+  leftOutFiles?: readonly LeftOutFile[];
 
   // --- Integrations ---
   /**

@@ -388,8 +388,7 @@ describe.each(FORMATS)("a continued run, on $format", ({ format, provider, model
       expect(last).toContain("June: 12 invoices.");
       expectReused(last, next);
       expectAccepted(next);
-      // The file is of the turn that brought it: the new one says nothing of it.
-      expect(newest(next)).not.toContain("facts.txt");
+      expect(newest(next)).toMatch(/\*\*facts\.txt\*\* .*, given back from an earlier run/);
     });
 
     it("after the end of the child runs it waited for", async () => {
@@ -694,11 +693,34 @@ describe.each(FORMATS)("a continued run, on $format", ({ format, provider, model
     expect(steps).toEqual(expect.arrayContaining(["log", "file_published", "reprompt", "output"]));
   });
 
-  it("tells the new turn of the files it brings", async () => {
-    serve(play({ text: "12 in June." }));
-    const first = await turn("How much in June?");
-    await turn("And in July?", { previous: first, attachment: await upload("July: 3.") });
-    expect(newest(bodies.at(-1)!)).toMatch(/## Files[\s\S]*facts\.txt/);
+  it("sends the same bytes again when each turn brings and publishes files", async () => {
+    serve(({ step }) =>
+      step % 2 === 1
+        ? {
+            calls: [
+              call(`p${step}`, "publish_file", { name: `${step}.md`, content: `Report ${step}` }),
+            ],
+          }
+        : { text: "Published." },
+    );
+    let previous: string | undefined;
+    for (const [at, listed] of [
+      ["facts.txt"],
+      ["facts.txt", "1.md"],
+      ["facts.txt", "3.md", "1.md"],
+    ].entries()) {
+      const last = bodies.at(-1);
+      previous = await turn(`Month ${at}?`, {
+        ...(previous ? { previous } : {}),
+        attachment: await upload(`Month ${at}: 12.`),
+      });
+      const next = bodies.at(-2)!;
+      expect(
+        [...newest(next).matchAll(/^- \*\*([\w.]+)\*\* .*→/gm)].map(([, name]) => name),
+      ).toEqual(listed);
+      if (last) expectReused(last, next);
+      expectAccepted(next);
+    }
   });
 
   it("fails, saying so, when the conversation is gone by the time its loop starts", async () => {

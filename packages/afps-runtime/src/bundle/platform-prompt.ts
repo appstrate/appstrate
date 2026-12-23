@@ -21,6 +21,7 @@ import type { PromptViewUpload } from "./prompt-renderer.ts";
 import { bundleSkillFileUri, type BundleSkill, type BundleSkills } from "./bundle-resources.ts";
 import { PI_SKILLS_DIR } from "./workspace-layout.ts";
 import { promptPart, stateParts, type KnownContext } from "./carried-state.ts";
+import { filesPart, type LeftOutFile } from "./files-part.ts";
 import type { SandboxEgress } from "@appstrate/core/sandbox-egress";
 import { jsonText } from "@appstrate/afps-shared/json-text";
 
@@ -46,12 +47,6 @@ const XML_ENTITIES: Record<string, string> = {
 
 function escapeXml(text: string): string {
   return text.replace(/[&<>"']/g, (ch) => XML_ENTITIES[ch]!);
-}
-
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 /**
@@ -199,6 +194,8 @@ export interface PlatformPromptOptions {
     known: KnownContext;
     /** How the run before this one ended, when it did not succeed. */
     previousEnd?: PreviousRunEnd;
+    /** The files of its runs this one is not given again. */
+    leftOutFiles?: readonly LeftOutFile[];
   };
 }
 
@@ -509,25 +506,13 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
   }
 
   // --- Input files ---
-  // Neutral wording on purpose: a file reaching a run is not necessarily an
-  // upload from a human — it can be a sibling run's deliverable mounted by
-  // reference (`context_files`). Saying "uploaded" would be wrong there.
-  if (opts.uploads && opts.uploads.length > 0) {
-    const lines = [
-      "## Files\n",
-      workspace === "none"
-        ? `The following files came with the run; read one with the ${readTool()} tool, by its URI:\n`
-        : "The following files are in your workspace:\n",
-    ];
-    for (const file of opts.uploads) {
-      const where = file.unreadable ? "not readable without a sandbox" : `→ \`${file.path}\``;
-      lines.push(
-        `- **${file.name}** (${file.type || "unknown"}, ${formatFileSize(file.size)}) ${where}`,
-      );
-    }
-    if (workspace !== "none") lines.push("\nPaths are relative to the workspace root.");
-    taskParts.push(lines.join("\n"));
-  }
+  const uploads = opts.uploads ?? [];
+  const files = filesPart(
+    uploads,
+    opts.continues?.leftOutFiles ?? [],
+    workspace === "none" && uploads.length > 0 ? readTool() : undefined,
+  );
+  if (files) taskParts.push(files);
 
   // --- Checkpoint, pinned slots, memories ---
   taskParts.push(...stateParts(context, opts.continues?.known));
@@ -623,7 +608,7 @@ const PREVIOUS_RUN_ENDED: Record<PreviousRunEnd, string> = {
 
 /** When the run starts, what it may spend, and, for one that continues another, from where. */
 function launchParagraphs(opts: PlatformPromptOptions): string[] {
-  const { launchedAt, timeoutSeconds, sharedWorkspaceRoot, continues } = opts;
+  const { launchedAt, timeoutSeconds, hostedWorkspace, sharedWorkspaceRoot, continues } = opts;
   const paragraphs: string[] = [];
   const terms = [
     ...(launchedAt
@@ -652,6 +637,13 @@ function launchParagraphs(opts: PlatformPromptOptions): string[] {
       paragraphs.push(
         `The previous run ${PREVIOUS_RUN_ENDED[continues.previousEnd]} before it ended: its last actions may be incomplete. ` +
           "Check what they did before you rely on it or do it again.",
+      );
+    }
+    if (hostedWorkspace === "sandbox") {
+      paragraphs.push(
+        sharedWorkspaceRoot
+          ? "What earlier runs of this conversation left in a workspace (drafts, downloads, installed packages) is here only if they worked in this shared one: check before you rely on it."
+          : "This run has a new workspace: the drafts, downloads, saved tool results, installed packages and running processes of the earlier runs are gone.",
       );
     }
   }

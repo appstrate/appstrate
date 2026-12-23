@@ -99,6 +99,7 @@ export function listRunInputFiles(files: readonly FileReference[]): PromptViewUp
     size: file.size,
     type: normalizeMime(file.type),
     ...(isReadable(file) ? {} : { unreadable: true as const }),
+    ...(file.givenBack ? { givenBack: file.givenBack } : {}),
   }));
 }
 

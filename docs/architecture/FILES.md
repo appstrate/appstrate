@@ -101,6 +101,17 @@ Because the delete branch decrements the counter and durably queues the object p
 
 **Scope boundary.** Only **run-input consumption** is protected — that is the sole relationship the ledger tracks. A chat message that merely _references_ a deleted run's file is not a consumer; once that run (and its file) is gone the reference degrades to a clean **404**, the same as a link to a deleted run. Tenant teardown (org / space / end-user delete) deliberately does not detach linked files: its finality wins over chaining. It still locks the parent before enumeration, accounts bytes synchronously, and enqueues every owned object before the FK cascade. End-user teardown is the exception for runs themselves: runs survive via `ON DELETE SET NULL`, so their workspaces are preserved.
 
+### Between two turns
+
+A run that continues another (`previous_response_id`, `RUN_TREES.md` "Continuing a run") is given back the files of every turn of its conversation: those a turn was given as input and those its own run published, not what its child runs published. `giveBackFiles` (`services/conversation-files.ts`), called by `resolveRunInput` for every door, decides it at launch:
+
+- **What a turn had is read from rows and links, never from text.** An input counts when the turn contains it (its upload) or is linked to it; an `appfile://` a message merely writes is not a file of the turn. A link that the turn's input does not name is a file it was itself given back: its origin is an earlier turn of the same chain.
+- **Access is judged for the caller of the new turn**, by the function its own `appfile://` inputs go through (`RunInputCaller.resolveFiles`, then `capabilities.download`), so continuing a run gives access to nothing more. The whole chain is read each time: a file refused to the caller of turn 2 can be given to the caller of turn 3.
+- **Places.** An input returns to the workspace name it had; a published file goes beside the inputs, under `files/`, since `outputs/` would publish it again. Each turn's names are assigned from that turn alone (`assignWorkspaceNames`), so another turn's file moves none. For one place the most recent file wins, a publication over an input of the same turn, and this turn's own inputs over everything earlier. That is decided before access: a refused or deleted file is not replaced by an older version.
+- **Caps** (`RUN_MAX_FILES`, `WORKSPACE_MAX_FILES_BYTES`) apply to the turn as a whole: its own inputs first, then the most recent files that fit.
+- **What is left out is named in the new message, with a reason, and never fails the launch**: deleted or purged, sent inline (its bytes are not kept), refused, or over a cap. The name of a deleted upload comes from the `## Files` list of its turn's message, that of a deleted publication from its `file_published` step.
+- **A file given back is linked to the run** (`givenBackFileIds` of `createRun`), so the ledger protects it as an input's; one deleted between the copy and the insert is only left unlinked. The run does not present it as an input: its page, its `runId` file list and `file_counts` read `runs.input`, where it is not. A chat's file list (`context_chat_session_id`) reads the links, so it holds the file, as one its runs used. Its audit is `file.consumed` with `givenBack: true`.
+
 ## Native primitive vs import/export integrations (D9)
 
 **Decision.** `appfile://` is a **native platform primitive** — the canonical store lives in the `files` table, addressed by the platform's own opaque URI. External repositories (Google Drive, S3, Dropbox, …) are **import/export integrations**, never the canonical store.
@@ -286,7 +297,7 @@ So the mitigation lives in who can read the run, not in a filename check. `publi
 Two distinct names per file:
 
 - **display name** (`files.name`) — the human name shown to the agent and the gallery. It may legitimately COLLIDE (two inputs both `report.pdf`); the platform never rejects a duplicate display name.
-- **workspace name** — the single filename actually written into the run's workspace at `files/<name>`, which MUST be unique within the run or one input silently overwrites another. `assignWorkspaceNames` (`run-file-naming.ts`) derives a unique, deterministic name per input by inserting a numeric suffix before the extension (`report.pdf`, `report-2.pdf`), so repeated manifest fetches are stable. `assertUniqueWorkspaceNames` is the invariant guard (400 `duplicate_file_name`) for a corrupted manifest.
+- **workspace name** — the single filename actually written into the run's workspace at `files/<name>`, which MUST be unique within the run or one input silently overwrites another. `assignWorkspaceNames` (`run-file-naming.ts`) derives a unique, deterministic name per input by inserting a numeric suffix before the extension (`report.pdf`, `report-2.pdf`), so repeated manifest fetches are stable. A file given back to a later turn keeps the name it had ("Between two turns"). `assertUniqueWorkspaceNames` is the invariant guard (400 `duplicate_file_name`) for a corrupted manifest.
 
 Agent OUTPUTS dedup on `(run_id, sha256, name)`: two outputs with the same name but different content are two distinct rows; the same name AND content dedups to one (idempotent republish).
 

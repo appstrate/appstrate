@@ -5,6 +5,7 @@
 import { describe, expect, it } from "bun:test";
 import type { TranscriptEntry, TranscriptEntryBody } from "@appstrate/core/transcript";
 import {
+  readGivenFileNames,
   readKnownContext,
   renderPlatformPrompt,
   type PlatformPromptOptions,
@@ -211,5 +212,86 @@ This run continues the conversation above: follow the instructions given there a
     );
     expect(after.task).not.toContain("Answer in verse.");
     expect(after.task).toContain("follow the instructions given there again");
+  });
+
+  describe("the files of earlier runs", () => {
+    const UPLOADS = [
+      { name: "july.csv", path: "./files/july.csv", size: 3, type: "text/csv" },
+      { name: "a ** (b).md", path: "./files/a____b_.md", size: 2048, type: "text/markdown" },
+      { name: "report.md", path: "./files/report.md", size: 9, givenBack: true as const },
+    ];
+    const message = (
+      over: Partial<PlatformPromptOptions>,
+      leftOutFiles: NonNullable<PlatformPromptOptions["continues"]>["leftOutFiles"] = [],
+    ) =>
+      render(
+        {},
+        {
+          continues: { known: readKnownContext([], PIN), leftOutFiles },
+          resourceReadTool: "read_resource",
+          ...over,
+        },
+      );
+
+    it("tells them apart from the run's own, and names those it goes without", () => {
+      const { task: text, taskParts } = message({ hostedWorkspace: "sandbox", uploads: UPLOADS }, [
+        { name: "old.pdf", reason: "gone" },
+        { name: "salaries.csv", reason: "refused" },
+        { name: "archive.zip", reason: "over_limit" },
+      ]);
+      expect(text).toContain(`## Files
+
+The following files are in your workspace:
+
+- **july.csv** (text/csv, 3 B) → \`./files/july.csv\`
+- **a ** (b).md** (text/markdown, 2.0 KB) → \`./files/a____b_.md\`
+- **report.md** (unknown, 9 B) → \`./files/report.md\`, given back from an earlier run
+
+Paths are relative to the workspace root.
+
+Files of earlier runs you no longer have:
+
+- **old.pdf**: no longer available
+- **salaries.csv**: not accessible to whoever launched this run
+- **archive.zip**: over the limit of files for one run`);
+      expect(readGivenFileNames(taskParts)).toEqual(["july.csv", "a ** (b).md"]);
+    });
+
+    it("names twenty of those left out, and counts the others", () => {
+      const names = Array.from({ length: 23 }, (_, at) => `f${at}.txt`);
+      const { task: text, taskParts } = message(
+        {},
+        names.map((name) => ({ name, reason: "gone" as const })),
+      );
+      expect(text).toContain("- **f19.txt**: no longer available\n- and 3 more");
+      expect(text).not.toContain("f20.txt");
+      expect(readGivenFileNames(taskParts)).toEqual([]);
+    });
+
+    it("says what became of the workspace, to a run that has one", () => {
+      expect(message({ hostedWorkspace: "sandbox" }).task).toContain(
+        "This run has a new workspace",
+      );
+      const shared = message({ hostedWorkspace: "sandbox", sharedWorkspaceRoot: ".runs/run_x/" });
+      expect(shared.task).toContain("only if they worked in this shared one");
+      expect(shared.task).not.toContain("new workspace");
+      for (const { task: text } of [
+        message({}),
+        render({}, { hostedWorkspace: "sandbox", resourceReadTool: "read_resource" }),
+      ]) {
+        expect(text).not.toContain("workspace");
+        expect(text).not.toContain("## Files");
+      }
+    });
+
+    it("leaves the system prompt as it is without files", () => {
+      for (const hostedWorkspace of ["none", "sandbox"] as const) {
+        const bare = message({ hostedWorkspace }).systemPrompt;
+        const full = message({ hostedWorkspace, uploads: UPLOADS }, [
+          { name: "old.pdf", reason: "refused" },
+        ]);
+        expect(full.systemPrompt).toBe(bare);
+      }
+    });
   });
 });

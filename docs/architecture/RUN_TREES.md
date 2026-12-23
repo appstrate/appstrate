@@ -117,6 +117,14 @@ changed since.
   is no longer known, so it is stated again.
 - **A previous turn that was cancelled, failed or ran out of time is named as such**, with the advice
   to check what its last actions did.
+- **The files of earlier turns are given back** (`FILES.md` "Between two turns"), in the same
+  `## Files` list as this turn's, after them and told apart; those left out are named below it with the
+  reason. A run without a sandbox reads them by URI, like its input files.
+- **The rest of a workspace is lost, and a run that has one is told so**: drafts, downloads, saved tool
+  results, installed packages, processes. A child in a shared workspace may still find what an
+  earlier run left there: it is told to check. A large result set aside
+  (`appstrate://tool-output/…`) lives as long as its run: reading one of an earlier turn answers to
+  call its tool again.
 
 ### After a summary
 

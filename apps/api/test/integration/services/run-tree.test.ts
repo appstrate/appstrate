@@ -664,6 +664,35 @@ describe("run trees", () => {
       expect(await refusal(others.id)).toEqual(missing);
     });
 
+    it("is given back the files its parent may hand it, and no other", async () => {
+      // Holds no `files:read`: the parent hands on what its own tree published, and that alone.
+      const member = await memberHolding(ctx, ["agents:run"]);
+      const by = { userId: member.user.id, endUserId: null };
+      const parent = await hostedParent(by);
+      const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+      for (const [origin, given] of [
+        [{ originRunId: parent.id, rootRunId: parent.id }, true],
+        [{}, false],
+      ] as const) {
+        const turn = await seedTurn(ctx, agentId, { ...by, ...origin });
+        const { row } = await createFileFromStream(scope, turn.id, by, agentId, {
+          name: "report.txt",
+          mime: "text/plain",
+          body: new Blob(["report"]).stream(),
+        });
+        const { runId } = await launch(parent.id, continuing(turn.id));
+        const links = await db.select().from(fileLinks).where(eq(fileLinks.consumerRunId, runId));
+        expect(links.map(({ fileId }) => fileId)).toEqual(given ? [row.id] : []);
+        const consumed = await db
+          .select({ after: auditEvents.after })
+          .from(auditEvents)
+          .where(and(eq(auditEvents.action, "file.consumed"), eq(auditEvents.resourceId, row.id)));
+        expect(consumed).toEqual(
+          given ? [{ after: { runId, fileSpaceId: ctx.defaultSpaceId, givenBack: true } }] : [],
+        );
+      }
+    });
+
     it("is refused as the launch route refuses it, before any row", async () => {
       const parent = await hostedParent();
       const otherAgent = `@${ctx.org.slug}/other`;

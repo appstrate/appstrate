@@ -40,6 +40,8 @@ export interface ConversationTurn {
   /** The connection that served it; `null` for a platform key or an alias. */
   modelCredentialId: string | null;
   checkpoint: unknown;
+  /** As the run was launched with it, its files named by `appfile://`. */
+  input: unknown;
 }
 
 /** The conversation a run joins. */
@@ -165,6 +167,7 @@ async function readTurns(
         modelLabel: runs.modelLabel,
         modelCredentialId: runs.modelCredentialId,
         checkpoint: runs.checkpoint,
+        input: runs.input,
       },
       previousRunId: runs.previousRunId,
       runOrigin: runs.runOrigin,

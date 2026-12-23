@@ -17,7 +17,7 @@ import { launchChildRun } from "./run-tree-launch.ts";
 import { sharedSandboxRefusal, type SharedSandbox } from "./run-loop/shared-sandbox.ts";
 import type { LaunchOrigin } from "@appstrate/core/module";
 import type { ModelPayer } from "@appstrate/core/model-payer";
-import type { RunLauncher } from "@appstrate/afps-runtime/bundle";
+import type { LeftOutFile, RunLauncher } from "@appstrate/afps-runtime/bundle";
 import { logger } from "../lib/logger.ts";
 import {
   buildRunContext,
@@ -111,6 +111,10 @@ interface RunPipelineParams {
    * Set by the run routes; unset for scheduler runs (no user input refs).
    */
   consumedFileIds?: string[];
+  /** The files of earlier turns among `files`: linked like the inputs, which they are not. */
+  givenBackFileIds?: string[];
+  /** The files of earlier turns the run goes without: its message names them. */
+  leftOutFiles?: readonly LeftOutFile[];
   /** The models asked for, in order: a per-run override, then the settings in force's (`modelIds`). */
   modelIds?: readonly string[];
   /** Persisted agent defaults resolved by preflight. */
@@ -512,6 +516,7 @@ export async function prepareAndExecuteRun(
         modelCascade,
         input: input ?? undefined,
         files,
+        leftOutFiles: params.leftOutFiles,
         modelIds,
         generationConfig: params.generationConfig,
         generationConfigOverride: params.generationConfigOverride,
@@ -654,6 +659,7 @@ export async function prepareAndExecuteRun(
         sandboxEgress: plan.sandboxEgress ?? null,
         payerUserId: plan.llmConfig.payerUserId ?? null,
         consumedFileIds: params.consumedFileIds,
+        givenBackFileIds: params.givenBackFileIds,
       },
     ),
   );

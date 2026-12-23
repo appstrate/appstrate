@@ -46,6 +46,7 @@ import {
 } from "./run-continuation.ts";
 import { prepareAndExecuteRun, resolveRunPreflight } from "./run-pipeline.ts";
 import { deleteRunWorkspace } from "./run-workspace-storage.ts";
+import { filesConsumedEvents } from "./run-input-files.ts";
 import { getRunFull } from "./state/runs.ts";
 
 /**
@@ -63,17 +64,9 @@ export function runTraceparent(c: Context<AppEnv>): string | undefined {
   return telemetryTrustsIncomingTrace() ? c.get("traceparent") : currentTraceparent();
 }
 
-/** One `file.consumed` per input file, attributed like `run.triggered`, in one insert. */
+/** The files a launch was given, attributed like `run.triggered`, in one insert. */
 export function recordFilesConsumed(c: Context<AppEnv>, runId: string, parsed: ParsedInput) {
-  return recordAuditsFromContext(
-    c,
-    (parsed.consumedFiles ?? []).map((file) => ({
-      action: "file.consumed",
-      resourceType: "file",
-      resourceId: file.id,
-      after: { runId, fileSpaceId: file.spaceId },
-    })),
-  );
+  return recordAuditsFromContext(c, filesConsumedEvents(runId, parsed));
 }
 
 /** Read back a launch, replay or cancellation in the space that authorized it. */
@@ -184,6 +177,7 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
         editorDefaults: packageSettings.values,
         lockedFields: packageSettings.locked,
         ...(replayed ? { replayed: replayed.input } : {}),
+        continuation,
       },
     );
 
@@ -192,6 +186,8 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
       uploadedFiles,
       pendingFiles,
       consumedFiles,
+      givenBackFiles,
+      leftOutFiles,
       modelIdOverride,
       generationConfigOverride,
       connectionOverrides,
@@ -268,6 +264,8 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
       pendingFiles,
       // `appfile://` inputs to protect via `file_links` (chaining).
       consumedFileIds: consumedFiles?.map((file) => file.id),
+      givenBackFileIds: givenBackFiles?.map((file) => file.id),
+      leftOutFiles,
       modelIds: [...(modelIdOverride ? [modelIdOverride] : []), ...packageSettings.modelIds],
       generationConfig: packageSettings.generationConfig,
       generationConfigOverride: generationConfigOverride ?? null,
