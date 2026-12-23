@@ -979,8 +979,8 @@ async function connectScopes(
 /**
  * The authorization-server refusals a hosted-connect page names, with the dashboard's sentence for
  * their code: the cause is safe and useful to name to the person on the page. Every other
- * refusal's detail names operator artefacts, so it stays generic. `reopen`: an administrator can
- * lift it, so a link it left unspent is worth opening again.
+ * refusal's detail names operator artefacts, so it stays generic. `reopen`: an administrator or
+ * time can lift it, so a link it left unspent is worth opening again.
  */
 const NAMED_CONNECT_REFUSALS: ReadonlyMap<string, { sentence: PopupKey; reopen: boolean }> =
   new Map([
@@ -990,7 +990,7 @@ const NAMED_CONNECT_REFUSALS: ReadonlyMap<string, { sentence: PopupKey; reopen: 
     ],
     [
       "authorization_server_unreachable",
-      { sentence: "apiError.authorization_server_unreachable", reopen: false },
+      { sentence: "apiError.authorization_server_unreachable", reopen: true },
     ],
     [
       "oauth_client_server_changed",

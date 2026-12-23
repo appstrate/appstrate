@@ -15,7 +15,7 @@ Every OAuth client has a level, fixed when it is created. The level decides who 
 | ---------- | ----------------------------------------------------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | `instance` | Platform users, through an app that lets them pick an organization afterwards | `actor_type` `user`, with no organization and no space               | Declared by the operator with `OIDC_INSTANCE_CLIENTS` at boot. Not in the web app, not through the admin API |
 | `org`      | Members of one organization, in your internal tools                           | `actor_type` `dashboard_user`, with `org_id` and `org_role`          | **Settings**, **Organization settings**, **Team SSO**                                                        |
-| `space`    | The end-users of your product, in one team space                              | `actor_type` `end_user`, with `org_id`, `space_id` and `end_user_id` | Studio sidebar, with the space selected: **Workspace**, **End users**, **SSO**                               |
+| `space`    | The end-users of your product, in one team space                              | `actor_type` `end_user`, with `org_id`, `space_id` and `end_user_id` | Studio sidebar, with the space selected: **Space**, **End users**, **SSO**                                   |
 
 The level, and the organization or space a client is pinned to, cannot be changed afterwards. The client name cannot be changed either. To embed sign-in in a product for your customers, you want a **space** client. The other two levels exist for people who already have a platform account.
 
@@ -23,7 +23,7 @@ The level, and the organization or space a client is pinned to, cannot be change
 
 You need a team space (a personal space takes no OAuth client and answers `409 personal_space_takes_no_oauth_clients`) and the `oauth-clients:write` permission, which owners and admins hold by default.
 
-1. In the dashboard, select that space in the organization switcher, then open **Workspace › End users** in the Studio sidebar, and the **SSO** tab.
+1. In the dashboard, select that space in the organization switcher, then open **Space › End users** in the Studio sidebar, and the **SSO** tab.
 2. Choose **New client**.
 3. Fill the form (the fields are described below) and choose **New client** again to save.
 4. Copy the **Client ID** and **Client Secret** from the dialog. The secret is shown once.
@@ -98,7 +98,7 @@ In the client list, each client has buttons for these actions:
 - **Disable** and **Enable** switch the client off without deleting it. A disabled client's hosted pages answer `404`.
 - **Delete** removes the client. Applications that use it stop working.
 
-Over the API these are `rotateOAuthClientSecret` (`POST /api/oauth/clients/{clientId}/rotate`), `updateOAuthClient` (`PATCH /api/oauth/clients/{clientId}`, with `disabled`) and `deleteOAuthClient`. Creating and updating need `oauth-clients:write`, deleting needs `oauth-clients:delete`, listing needs `oauth-clients:read`. These routes and the settings screens of the organization (**Settings › Organization settings › Team SSO**) and of the space (**Workspace › End users › SSO** in the Studio sidebar) are the only way to manage a client: the client endpoints of Better Auth (`/api/auth/oauth2/create-client`, `update-client`, `delete-client`, `client/rotate-secret`, `get-client`, `get-clients`) answer `401` to every session, and a signed-in user cannot create or read a client through them.
+Over the API these are `rotateOAuthClientSecret` (`POST /api/oauth/clients/{clientId}/rotate`), `updateOAuthClient` (`PATCH /api/oauth/clients/{clientId}`, with `disabled`) and `deleteOAuthClient`. Creating and updating need `oauth-clients:write`, deleting needs `oauth-clients:delete`, listing needs `oauth-clients:read`. These routes and the settings screens of the organization (**Settings › Organization settings › Team SSO**) and of the space (**Space › End users › SSO** in the Studio sidebar) are the only way to manage a client: the client endpoints of Better Auth (`/api/auth/oauth2/create-client`, `update-client`, `delete-client`, `client/rotate-secret`, `get-client`, `get-clients`) answer `401` to every session, and a signed-in user cannot create or read a client through them.
 
 ### Organization level: Team SSO
 
@@ -196,7 +196,7 @@ If the URI is registered on the client, the person is redirected there. Otherwis
 
 A space client signs people in on pages that Appstrate hosts, and those pages need two things your instance may not give them: a mail server and Google or GitHub apps. A space brings its own, so each tenant sends mail from its own domain and shows its own Google or GitHub consent screen.
 
-In the dashboard, select that space in the organization switcher, then open **Workspace › End users** in the Studio sidebar, and the **Sign-in methods** tab. You need `space-settings:write` in that space, which the space `admin` role holds. The page has three sections: **Email (SMTP)**, **Google** and **GitHub**, each with a **Configured** or **Not configured** badge.
+In the dashboard, select that space in the organization switcher, then open **Space › End users** in the Studio sidebar, and the **Sign-in methods** tab. You need `space-settings:write` in that space, which the space `admin` role holds. The page has three sections: **Email (SMTP)**, **Google** and **GitHub**, each with a **Configured** or **Not configured** badge.
 
 These settings apply to **space-level clients only**, and only to the pages Appstrate hosts for them.
 

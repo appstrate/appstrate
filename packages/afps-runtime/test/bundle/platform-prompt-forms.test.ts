@@ -163,12 +163,23 @@ describe("platform prompt forms", () => {
       );
     });
 
-    it("tells every other run that only its tools reach the user", () => {
+    it("tells a run launched directly or by a schedule that the user reads its last message", () => {
       const { contract } = communication({});
+      expect(contract).toBe(
+        "**Your last message, and only that one, is the answer the user reads.** The platform may " +
+          "retain what you write before it, outside a tool call, as a debug execution trace for run " +
+          "operators, but it is delivered to no one.\n\n" +
+          "Every result, finding, question, or error the user needs MUST be in your last message. " +
+          "What the user must receive from this run itself, such as a file, goes through a tool that " +
+          "conveys it.",
+      );
+      expect(communication({ launchesRuns: true }).contract).toBe(contract);
+    });
+
+    it("tells a run that declares an output that only its tools reach the user", () => {
+      const { contract } = communication({ outputSchema });
       expect(contract).toContain("The only way to communicate with the user is by calling a tool.");
       for (const machine of [
-        { outputSchema },
-        { launchesRuns: true },
         { launchesRuns: true, outputSchema },
         { launchedBy: "run", outputSchema },
         { launchedBy: "run", launchesRuns: true, outputSchema },
@@ -206,8 +217,8 @@ describe("platform prompt forms", () => {
       const endsOnceAlone =
         "**A turn without a tool call ends the run once no run you launched is still running.** ";
       const sentence =
-        "Once the work is done and everything the user needs went through a tool, end your turn " +
-        "with one short sentence and no tool call. ";
+        "Once the work is done, end your turn with your result as text and no tool call: your last " +
+        "message is the result the user reads. ";
       const result =
         "Once the work is done, end your turn with your result as text and no tool call: this run " +
         "was launched by another run, and your last message is the result that run receives. Put " +

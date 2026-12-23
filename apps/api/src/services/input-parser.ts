@@ -61,7 +61,8 @@ import {
 import { isUploadUri, isFileUri, parseFileUri, fileUri } from "@appstrate/core/file-uri";
 import { getActor, type Actor } from "../lib/actor.ts";
 import { requestFileAccess } from "../lib/file-access.ts";
-import { assertRunVisible } from "../lib/run-visibility.ts";
+import { callerPermissions } from "../lib/permissions.ts";
+import { continuesRun } from "../lib/run-visibility.ts";
 import { prefixedId } from "@appstrate/db/ids";
 import { mapWithConcurrency } from "@appstrate/core/map-with-concurrency";
 import { VERSION_SELECTOR_DRAFT } from "./agent-version-resolver.ts";
@@ -438,15 +439,11 @@ export interface ReplayedRun {
  * so a cancelled (or completed) run can be re-triggered with the same files and different overrides
  * (`modelId`, `?version`) in one call, no re-upload and no dependency on upload retention.
  *
- * Access control mirrors `GET /api/runs/:id`: the lookup is scoped to the
- * caller's org + space (cross-tenant ids surface as the same not-found
- * as a missing run), the prior run must be one the caller may READ — replaying
- * a run hands back its input, so `runs:read-all` gates a colleague's run here
- * exactly as it gates the detail route — and it must belong to the agent being
- * triggered (its input schema is the one the replayed input was validated
- * against). The returned input flows through
- * the exact same consume + validation pipeline as a fresh request and the JSON
- * is re-validated against the current schema.
+ * The new run is given what the prior one was, so the caller must be one who may continue that run
+ * (`continuesRun`); any other, another space's included, is answered as for a missing run. The run
+ * must also belong to the agent being triggered (its input schema is the one the replayed input was
+ * validated against). The returned input flows through the exact same consume + validation pipeline
+ * as a fresh request and the JSON is re-validated against the current schema.
  */
 export async function resolveReplayedRun(
   c: Context<AppEnv>,
@@ -465,10 +462,9 @@ export async function resolveReplayedRun(
     throw invalidRequest("`rerun_from` must be a run id", "rerun_from");
   }
   const prior = await getRun({ orgId: c.get("orgId"), spaceId: c.get("spaceId") }, rerunFrom);
-  if (!prior) {
-    throw notFound(`Run '${rerunFrom}' not found`);
+  if (!prior || !continuesRun(callerPermissions(c), getActor(c), prior)) {
+    throw notFound("Run not found");
   }
-  assertRunVisible(c, prior);
   if (prior.packageId !== agentPackageId) {
     throw conflict(
       "rerun_agent_mismatch",

@@ -3,11 +3,11 @@
 
 /**
  * One reading of a `tools/list` page, shared by every host and by the server sync, so the sync
- * never proposes a tool a run then drops. In either era, an entry is kept only when a run can serve
- * it: a `Tool` as its 2026-07-28 client reads one, with an input schema the model can be given
- * ({@link RunToolSchema}), and valid `x-mcp-header` declarations (SEP-2243: MUST exclude). Any
- * other is excluded with its reason. A client that validates results also excludes, in its
- * `listTools()`, a tool whose `outputSchema` does not compile.
+ * never proposes a tool a run on the platform then drops. In either era, an entry is kept only when
+ * a run can serve it: a `Tool` as its 2026-07-28 client reads one, with an input schema the model
+ * can be given ({@link RunToolSchema}), and valid `x-mcp-header` declarations (SEP-2243: MUST
+ * exclude). Any other is excluded with its reason. A client that validates results also excludes,
+ * in its `listTools()`, a tool whose `outputSchema` does not compile.
  *
  * The header rule mirrors the v2 SDK's `scanXMcpHeaderDeclarations`, which its public entry
  * points do not export. It is applied here rather than left to the SDK's `listTools()` because

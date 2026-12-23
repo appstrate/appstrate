@@ -215,11 +215,11 @@ stdio, HTTP+SSE and in-process one is), the page is read entry by entry, and
 such an entry is excluded alone.
 
 A cursor is opaque, the empty string included: the walk reads only whether a
-page names one. The list ends at a page without `nextCursor`, or at one that
-holds entries and brings no new name, which is left out: a server that writes
-`nextCursor: ""` on its last page answers the empty cursor with its first page
-again. `listSkills()` and `listPrompts()` follow the same walk, exported as
-`walkPages`.
+page names one. The list ends at a page without `nextCursor`, at one that
+holds entries and brings no new name, which is left out, or at an empty one that
+names the cursor it was read with: a server that writes `nextCursor: ""` on its
+last page answers the empty cursor with its first page again. `listSkills()` and
+`listPrompts()` follow the same walk, exported as `walkPages`.
 
 A modern call mirrors the parameters its tool declares with `x-mcp-header`
 (SEP-2243), so it needs that declaration. The session learns it from any
@@ -233,8 +233,8 @@ within the bounds above and resends the call once. On a legacy connection
 nothing is mirrored, and -32020 is the server's own error, never resent.
 
 From its first `listTools()`, a session also validates each result against the
-`outputSchema` its tool was listed with, through the SDK's own validator, in
-both eras. A session that only reads pages, or lists nothing, validates none.
+`outputSchema` its tool was listed with, through the SDK's own validator (one
+engine per schema: two tools may declare the same `$id`), in both eras. A session that only reads pages, or lists nothing, validates none.
 
 Credentials and egress belong to the injected `fetch` (the credential proxy):
 the SDK is never given an auth provider and leaves redirects to it. A fault

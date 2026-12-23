@@ -275,6 +275,7 @@ export function RunSnapshotInspector({
               icon={Trophy}
               bodyClassName="p-0"
               headerAction={
+                run.final_message ||
                 run.file_counts.output + structuredFieldCount + memoryChangeCount > 0
                   ? {
                       label: t("run.overview.openResults"),

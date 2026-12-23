@@ -646,7 +646,7 @@ const clientFingerprintAndRefreshErrorProps = {
   last_refresh_error: {
     type: ["string", "null"],
     description:
-      "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none.",
+      "The RFC 6749 `error` code of the last token-refresh failure the authorization server blamed on this client, cleared by the next refresh through it that succeeds. `null` when none.",
   },
   last_refresh_error_at: { type: ["string", "null"], format: "date-time" },
 } as const;
@@ -786,7 +786,7 @@ export const integrationClientsListSchema = {
           server_changed: {
             type: "boolean",
             description:
-              "True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin): they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration alone, its `issuer` metadata not read: a token endpoint moved in that metadata does not show here, but the connect is refused all the same. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded.",
+              "True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin): they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration alone, its `issuer` metadata not read: a token endpoint that only this metadata names does not show here, but the connect is refused all the same. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded.",
           },
           client_id: {
             type: ["string", "null"],
@@ -1428,7 +1428,7 @@ const problemJson = {
 } as const;
 const SAVE_CREDENTIALS_503 = {
   description:
-    "`authorization_server_unreachable`: the integration declares its authorization server by `issuer` alone, and that server's metadata (RFC 8414) gave no token endpoint within 5 seconds, so the server the credentials belong to is not known. Nothing was saved, and the same call may succeed later.",
+    "`authorization_server_unreachable`: the integration declares its authorization server by `issuer` alone, and that server's metadata (RFC 8414) did not answer within 5 seconds, so the server the credentials belong to is not known. Nothing was saved, and the same call may succeed later.",
   headers: STD_RESPONSE_HEADERS,
   content: problemJson,
 } as const;
@@ -2848,7 +2848,7 @@ export const integrationsPaths = {
         "429": { $ref: "#/components/responses/RateLimited" },
         "503": {
           description:
-            "`authorization_server_unreachable` — the metadata (RFC 8414) of an auto-provisioned client's authorization server did not answer (network failure, timeout, 5xx): nothing was registered, and the same request may succeed shortly. `encryption_key_unavailable` — a stored credential this operation needs is encrypted under a key id missing from the platform's keyring.",
+            "`authorization_server_unreachable` — the metadata (RFC 8414) of an auto-provisioned client's authorization server, or the remote MCP server whose `resource` the integration does not declare, did not answer (network failure, timeout, 5xx): nothing was registered, and the same request may succeed shortly. `encryption_key_unavailable` — a stored credential this operation needs is encrypted under a key id missing from the platform's keyring.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -2992,7 +2992,7 @@ export const integrationsPaths = {
         },
         "503": {
           description:
-            "The authorization server did not answer (`authorization_server_unreachable`), named on the HTML error page. This refusal only occurs on an auth whose client is auto-provisioned, so the link is used up and the page says so.",
+            "The authorization server, or the remote MCP server that names it, did not answer (`authorization_server_unreachable`), named on the HTML error page. The link is used up when the client is auto-provisioned; with a registered client it can be opened again. The page says which.",
           content: htmlErrorPage,
         },
       },
@@ -3165,7 +3165,7 @@ export const integrationsPaths = {
         "503": {
           ...connectRunResponses["503"],
           content: hostedSubmitProblemJson,
-          description: `oauth2: the authorization server did not answer (\`authorization_server_unreachable\`); it only occurs on an auth whose client is auto-provisioned, so the page session ends, with \`connect_session_ended: true\`. ${connectRunResponses["503"].description}`,
+          description: `oauth2: the authorization server, or the remote MCP server that names it, did not answer (\`authorization_server_unreachable\`). When the client is auto-provisioned the page session ends, with \`connect_session_ended: true\`; with a registered client the form can be submitted again. ${connectRunResponses["503"].description}`,
         },
       },
     },

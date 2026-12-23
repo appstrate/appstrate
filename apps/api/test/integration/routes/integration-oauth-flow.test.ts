@@ -1391,7 +1391,33 @@ describe("integration OAuth2 flow (conformant provider)", () => {
       expect((await startConnect()).status).toBe(409);
     });
 
-    it("saves nothing while the declared issuer names no token endpoint", async () => {
+    it("sends nobody to the token endpoint only another server's metadata names", async () => {
+      const issuer = startIssuer(other);
+      await editAuth({
+        issuer: issuer.url,
+        authorization_endpoint: undefined,
+        token_endpoint: undefined,
+      });
+      const refused = await startConnect();
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toMatchObject({ code: "oauth_client_server_changed" });
+    });
+
+    it("saves nothing when the declared issuer publishes no token endpoint", async () => {
+      const issuer = startIssuer(provider, { token_endpoint: undefined });
+      await editAuth({
+        issuer: issuer.url,
+        authorization_endpoint: undefined,
+        token_endpoint: undefined,
+      });
+      const before = await clientRow();
+      // Not an outage: the integration's manifest is what to correct.
+      const refused = await editClient({ client_secret: "other" }, 400);
+      expect(refused).toMatchObject({ detail: expect.stringContaining("token_endpoint") });
+      expect(await clientRow()).toEqual(before);
+    });
+
+    it("saves nothing while the declared issuer does not answer", async () => {
       const issuer = startIssuer(provider);
       issuer.state.down = true;
       await editAuth({

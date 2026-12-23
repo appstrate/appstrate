@@ -251,7 +251,7 @@ Validation happens at resolve time and never throws: a missing, malformed, or un
 
 ## Enabling OAuth for a space
 
-**Admin UI:** Studio sidebar, one space selected › Workspace › End users › SSO tab › "New client". Captures the name + redirect URIs; displays `clientId` + `clientSecret` exactly once. Subsequent operations (rotate secret, disable, delete, update URIs) happen through the same tab.
+**Admin UI:** Studio sidebar, one space selected › Settings › Space › End users › SSO tab › "New client". Captures the name + redirect URIs; displays `clientId` + `clientSecret` exactly once. Subsequent operations (rotate secret, disable, delete, update URIs) happen through the same tab.
 
 **Headless:** `POST /api/oauth/clients` with an admin API key carrying `oauth-clients:write` and the `X-Org-Id` header set. The body is a discriminated union on `level`:
 

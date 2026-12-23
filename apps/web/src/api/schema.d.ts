@@ -4613,7 +4613,7 @@ export interface paths {
         put?: never;
         /**
          * Create a user agent
-         * @description Create a new user agent from manifest and content. Creates an initial version automatically. An agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) unless its manifest declares that integration: declared with no `tools` selection it gets the integration's `default_tools`, `log` included; a selection without `log` leaves the agent unable to write its own progress entries, whatever the prompt asks: the journal of its runs shows only its messages and tool calls. An import of such an agent answers a warning.
+         * @description Create a new user agent from manifest and content. Creates an initial version automatically. An agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) unless its manifest declares that integration: declared with no `tools` selection it gets the integration's `default_tools`, `log` included; a selection without `log` leaves the agent unable to write its own progress entries, whatever the prompt asks: the journal of its runs shows only its messages and tool calls. An import of such an agent answers a warning. An agent people talk to, over several messages, answers one message per run: its `input.schema` requires a string `message`, what the user says, and it declares no `output`, so that the last message of the run, as text, is its reply. Each following message is a new run launched with `previous_response_id`, the id of the run before: it already holds the whole conversation, so neither the input nor the reply carries earlier answers or a progress state.
          */
         post: operations["createAgent"];
         delete?: never;
@@ -4645,7 +4645,7 @@ export interface paths {
         head?: never;
         /**
          * Update a user agent
-         * @description Update manifest and content of a user agent, under its `If-Match`. An agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) unless its manifest declares that integration: declared with no `tools` selection it gets the integration's `default_tools`, `log` included; a selection without `log` leaves the agent unable to write its own progress entries, whatever the prompt asks: the journal of its runs shows only its messages and tool calls. An import of such an agent answers a warning. **Authority is the package's HOME space** (`packages.home_space_id`, RBAC spec §6.9): this route requires the package type's `write` (`delete` for a delete) THERE and nowhere else — not in the space the request is made from, which merely consumes a placement and has no say over the draft, the versions or the identity. Every package of the organization has a home; one that belongs to no team is homed in the organization's default space, which owners and admins reach like any other. An id the caller cannot READ at all answers 404 rather than 403, so this is not an existence oracle. Move the home with `PUT /api/packages/{scope}/{name}/home`.
+         * @description Update manifest and content of a user agent, under its `If-Match`. An agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) unless its manifest declares that integration: declared with no `tools` selection it gets the integration's `default_tools`, `log` included; a selection without `log` leaves the agent unable to write its own progress entries, whatever the prompt asks: the journal of its runs shows only its messages and tool calls. An import of such an agent answers a warning. An agent people talk to, over several messages, answers one message per run: its `input.schema` requires a string `message`, what the user says, and it declares no `output`, so that the last message of the run, as text, is its reply. Each following message is a new run launched with `previous_response_id`, the id of the run before: it already holds the whole conversation, so neither the input nor the reply carries earlier answers or a progress state. **Authority is the package's HOME space** (`packages.home_space_id`, RBAC spec §6.9): this route requires the package type's `write` (`delete` for a delete) THERE and nowhere else — not in the space the request is made from, which merely consumes a placement and has no say over the draft, the versions or the identity. Every package of the organization has a home; one that belongs to no team is homed in the organization's default space, which owners and admins reach like any other. An id the caller cannot READ at all answers 404 rather than 403, so this is not an existence oracle. Move the home with `PUT /api/packages/{scope}/{name}/home`.
          */
         patch: operations["updateAgent"];
         trace?: never;
@@ -11891,7 +11891,7 @@ export interface operations {
                 "application/json": {
                     /** @description Run input values, validated against the agent's input schema. File fields take `upload://upl_xxx` references (from `createUpload`), `appfile://file_xxx` references (an existing file, under its container ACL. The file resolves in its own space, which may differ from `X-Space-Id`, when the request reaches it: a session or an organization-audience token every space where it holds a role, an API key or a space-audience token its own space, a credential bound to a set of spaces (a chat turn's) the one space the request entered, plus its own conversation's uploads (the credential matrix is in `docs/architecture/SPACES.md`). Anything else is indistinguishable from a missing file (404). Reading it needs `files:read` in the file's space.), or inline `data:<mime>;name=<filename>;base64,<payload>` URIs (≤4 MiB decoded). */
                     input?: Record<string, never>;
-                    /** @description Run id whose persisted `input` to replay on this run. Mutually exclusive with `input` (400 if both are sent). The referenced run must be visible in the caller's org + space scope (404 otherwise; end-users can only replay their own runs) and must belong to the agent being triggered (409 `rerun_agent_mismatch`). Staged `upload://` inputs are materialized on the original run and rewritten in its persisted input as durable `appfile://` references, so later reruns reuse the same files without depending on upload retention. Existing `appfile://` inputs remain unchanged. **Limitation:** inline `data:` inputs are NOT replayable — their bytes are materialized into the original run's workspace and stripped from the stored input (only a payload-less marker is persisted), so replaying a run whose input carried an inline file returns 409 `rerun_inline_input_unavailable`. Stage the file with `createUpload` when the input must be replayable. A run that continued another (`previous_response_id`) is replayed as a continuation of that same run, under the refusals of `previous_response_id`. */
+                    /** @description Run id whose persisted `input` to replay on this run. Mutually exclusive with `input` (400 if both are sent). The caller must be able to read that run and what it was given: 404 when the run is not one the caller may replay in this space (its own with a right to read runs, any other with `runs:read-all` and `agents:read`; an end-user replays its own runs only). It must belong to the agent being triggered (409 `rerun_agent_mismatch`). Staged `upload://` inputs are materialized on the original run and rewritten in its persisted input as durable `appfile://` references, so later reruns reuse the same files without depending on upload retention. Existing `appfile://` inputs remain unchanged. **Limitation:** inline `data:` inputs are NOT replayable — their bytes are materialized into the original run's workspace and stripped from the stored input (only a payload-less marker is persisted), so replaying a run whose input carried an inline file returns 409 `rerun_inline_input_unavailable`. Stage the file with `createUpload` when the input must be replayable. A run that continued another (`previous_response_id`) is replayed as a continuation of that same run, under the refusals of `previous_response_id`. */
                     rerun_from?: string;
                     /** @description Id of a finished run of this agent to continue, whatever its status: the new run joins its conversation (`conversation_id`). Mutually exclusive with `rerun_from` (400 if both are sent). Refused, in this order and before any run is created or file consumed: 404 when the run is not one the caller may continue in this space (its own with a right to read runs, any other with `runs:read-all` and `agents:read`); 409 `previous_run_agent_mismatch` when it is not a run of this agent; 409 `previous_run_not_finished`; 409 `previous_run_version_mismatch` when this launch resolves to another version than that run's `version_ref`, which the message says how to ask for; 409 `previous_run_context_unavailable` when that run or one it continues was deleted, holds no stored transcript, was executed outside the platform, or is one the caller may not continue. A run may be continued more than once: each continuation is its own branch. The files of its earlier turns are given back when the caller may read them; one that cannot be is left out and never fails the launch. */
                     previous_response_id?: string;
@@ -16958,7 +16958,7 @@ export interface operations {
                     "text/html": string;
                 };
             };
-            /** @description The authorization server did not answer (`authorization_server_unreachable`), named on the HTML error page. This refusal only occurs on an auth whose client is auto-provisioned, so the link is used up and the page says so. */
+            /** @description The authorization server, or the remote MCP server that names it, did not answer (`authorization_server_unreachable`), named on the HTML error page. The link is used up when the client is auto-provisioned; with a registered client it can be opened again. The page says which. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -17156,7 +17156,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description oauth2: the authorization server did not answer (`authorization_server_unreachable`); it only occurs on an auth whose client is auto-provisioned, so the page session ends, with `connect_session_ended: true`. `run_capacity_starting` — the platform is still starting its run capacity (orphan cleanup, runtime initialisation); retry after the `Retry-After` delay. */
+            /** @description oauth2: the authorization server, or the remote MCP server that names it, did not answer (`authorization_server_unreachable`). When the client is auto-provisioned the page session ends, with `connect_session_ended: true`; with a registered client the form can be submitted again. `run_capacity_starting` — the platform is still starting its run capacity (orphan cleanup, runtime initialisation); retry after the `Retry-After` delay. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -17633,13 +17633,13 @@ export interface operations {
                             system_client_ref: string | null;
                             /** @description False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise. */
                             available: boolean;
-                            /** @description True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin): they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration alone, its `issuer` metadata not read: a token endpoint moved in that metadata does not show here, but the connect is refused all the same. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded. */
+                            /** @description True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin): they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration alone, its `issuer` metadata not read: a token endpoint that only this metadata names does not show here, but the connect is refused all the same. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded. */
                             server_changed: boolean;
                             /** @description The registered OAuth client_id; `null` for a client that adopts a platform client (the real client_id is a deployment secret, see `client_id_fingerprint`). Display-only; the connect/refresh keyspace is `client_ref`. */
                             client_id: string | null;
                             /** @description For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint of its client_id; `null` otherwise, or when the platform no longer provides that client. */
                             client_id_fingerprint: string | null;
-                            /** @description The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none. */
+                            /** @description The RFC 6749 `error` code of the last token-refresh failure the authorization server blamed on this client, cleared by the next refresh through it that succeeds. `null` when none. */
                             last_refresh_error: string | null;
                             /** Format: date-time */
                             last_refresh_error_at: string | null;
@@ -17947,7 +17947,7 @@ export interface operations {
                 };
             };
             429: components["responses"]["RateLimited"];
-            /** @description `authorization_server_unreachable` — the metadata (RFC 8414) of an auto-provisioned client's authorization server did not answer (network failure, timeout, 5xx): nothing was registered, and the same request may succeed shortly. `encryption_key_unavailable` — a stored credential this operation needs is encrypted under a key id missing from the platform's keyring. */
+            /** @description `authorization_server_unreachable` — the metadata (RFC 8414) of an auto-provisioned client's authorization server, or the remote MCP server whose `resource` the integration does not declare, did not answer (network failure, timeout, 5xx): nothing was registered, and the same request may succeed shortly. `encryption_key_unavailable` — a stored credential this operation needs is encrypted under a key id missing from the platform's keyring. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -18120,13 +18120,13 @@ export interface operations {
                             system_client_ref: string | null;
                             /** @description False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise. */
                             available: boolean;
-                            /** @description True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin): they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration alone, its `issuer` metadata not read: a token endpoint moved in that metadata does not show here, but the connect is refused all the same. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded. */
+                            /** @description True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin): they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration alone, its `issuer` metadata not read: a token endpoint that only this metadata names does not show here, but the connect is refused all the same. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded. */
                             server_changed: boolean;
                             /** @description The registered OAuth client_id; `null` for a client that adopts a platform client (the real client_id is a deployment secret, see `client_id_fingerprint`). Display-only; the connect/refresh keyspace is `client_ref`. */
                             client_id: string | null;
                             /** @description For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint of its client_id; `null` otherwise, or when the platform no longer provides that client. */
                             client_id_fingerprint: string | null;
-                            /** @description The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none. */
+                            /** @description The RFC 6749 `error` code of the last token-refresh failure the authorization server blamed on this client, cleared by the next refresh through it that succeeds. `null` when none. */
                             last_refresh_error: string | null;
                             /** Format: date-time */
                             last_refresh_error_at: string | null;
@@ -18235,7 +18235,7 @@ export interface operations {
                         client_id: string | null;
                         /** @description For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint of its client_id; `null` otherwise, or when the platform no longer provides that client. */
                         client_id_fingerprint: string | null;
-                        /** @description The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none. */
+                        /** @description The RFC 6749 `error` code of the last token-refresh failure the authorization server blamed on this client, cleared by the next refresh through it that succeeds. `null` when none. */
                         last_refresh_error: string | null;
                         /** Format: date-time */
                         last_refresh_error_at: string | null;
@@ -18268,7 +18268,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description `authorization_server_unreachable`: the integration declares its authorization server by `issuer` alone, and that server's metadata (RFC 8414) gave no token endpoint within 5 seconds, so the server the credentials belong to is not known. Nothing was saved, and the same call may succeed later. */
+            /** @description `authorization_server_unreachable`: the integration declares its authorization server by `issuer` alone, and that server's metadata (RFC 8414) did not answer within 5 seconds, so the server the credentials belong to is not known. Nothing was saved, and the same call may succeed later. */
             503: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -19230,7 +19230,7 @@ export interface operations {
                         client_id: string | null;
                         /** @description For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint of its client_id; `null` otherwise, or when the platform no longer provides that client. */
                         client_id_fingerprint: string | null;
-                        /** @description The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none. */
+                        /** @description The RFC 6749 `error` code of the last token-refresh failure the authorization server blamed on this client, cleared by the next refresh through it that succeeds. `null` when none. */
                         last_refresh_error: string | null;
                         /** Format: date-time */
                         last_refresh_error_at: string | null;
@@ -19252,7 +19252,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `authorization_server_unreachable`: the integration declares its authorization server by `issuer` alone, and that server's metadata (RFC 8414) gave no token endpoint within 5 seconds, so the server the credentials belong to is not known. Nothing was saved, and the same call may succeed later. */
+            /** @description `authorization_server_unreachable`: the integration declares its authorization server by `issuer` alone, and that server's metadata (RFC 8414) did not answer within 5 seconds, so the server the credentials belong to is not known. Nothing was saved, and the same call may succeed later. */
             503: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -25785,13 +25785,13 @@ export interface operations {
                             system_client_ref: string | null;
                             /** @description False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise. */
                             available: boolean;
-                            /** @description True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin): they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration alone, its `issuer` metadata not read: a token endpoint moved in that metadata does not show here, but the connect is refused all the same. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded. */
+                            /** @description True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin): they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration alone, its `issuer` metadata not read: a token endpoint that only this metadata names does not show here, but the connect is refused all the same. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded. */
                             server_changed: boolean;
                             /** @description The registered OAuth client_id; `null` for a client that adopts a platform client (the real client_id is a deployment secret, see `client_id_fingerprint`). Display-only; the connect/refresh keyspace is `client_ref`. */
                             client_id: string | null;
                             /** @description For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint of its client_id; `null` otherwise, or when the platform no longer provides that client. */
                             client_id_fingerprint: string | null;
-                            /** @description The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none. */
+                            /** @description The RFC 6749 `error` code of the last token-refresh failure the authorization server blamed on this client, cleared by the next refresh through it that succeeds. `null` when none. */
                             last_refresh_error: string | null;
                             /** Format: date-time */
                             last_refresh_error_at: string | null;
@@ -25904,13 +25904,13 @@ export interface operations {
                             system_client_ref: string | null;
                             /** @description False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise. */
                             available: boolean;
-                            /** @description True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin): they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration alone, its `issuer` metadata not read: a token endpoint moved in that metadata does not show here, but the connect is refused all the same. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded. */
+                            /** @description True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin): they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration alone, its `issuer` metadata not read: a token endpoint that only this metadata names does not show here, but the connect is refused all the same. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded. */
                             server_changed: boolean;
                             /** @description The registered OAuth client_id; `null` for a client that adopts a platform client (the real client_id is a deployment secret, see `client_id_fingerprint`). Display-only; the connect/refresh keyspace is `client_ref`. */
                             client_id: string | null;
                             /** @description For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint of its client_id; `null` otherwise, or when the platform no longer provides that client. */
                             client_id_fingerprint: string | null;
-                            /** @description The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none. */
+                            /** @description The RFC 6749 `error` code of the last token-refresh failure the authorization server blamed on this client, cleared by the next refresh through it that succeeds. `null` when none. */
                             last_refresh_error: string | null;
                             /** Format: date-time */
                             last_refresh_error_at: string | null;
@@ -26031,13 +26031,13 @@ export interface operations {
                             system_client_ref: string | null;
                             /** @description False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise. */
                             available: boolean;
-                            /** @description True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin): they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration alone, its `issuer` metadata not read: a token endpoint moved in that metadata does not show here, but the connect is refused all the same. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded. */
+                            /** @description True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin): they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration alone, its `issuer` metadata not read: a token endpoint that only this metadata names does not show here, but the connect is refused all the same. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded. */
                             server_changed: boolean;
                             /** @description The registered OAuth client_id; `null` for a client that adopts a platform client (the real client_id is a deployment secret, see `client_id_fingerprint`). Display-only; the connect/refresh keyspace is `client_ref`. */
                             client_id: string | null;
                             /** @description For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint of its client_id; `null` otherwise, or when the platform no longer provides that client. */
                             client_id_fingerprint: string | null;
-                            /** @description The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none. */
+                            /** @description The RFC 6749 `error` code of the last token-refresh failure the authorization server blamed on this client, cleared by the next refresh through it that succeeds. `null` when none. */
                             last_refresh_error: string | null;
                             /** Format: date-time */
                             last_refresh_error_at: string | null;
@@ -26157,13 +26157,13 @@ export interface operations {
                             system_client_ref: string | null;
                             /** @description False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise. */
                             available: boolean;
-                            /** @description True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin): they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration alone, its `issuer` metadata not read: a token endpoint moved in that metadata does not show here, but the connect is refused all the same. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded. */
+                            /** @description True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin): they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration alone, its `issuer` metadata not read: a token endpoint that only this metadata names does not show here, but the connect is refused all the same. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded. */
                             server_changed: boolean;
                             /** @description The registered OAuth client_id; `null` for a client that adopts a platform client (the real client_id is a deployment secret, see `client_id_fingerprint`). Display-only; the connect/refresh keyspace is `client_ref`. */
                             client_id: string | null;
                             /** @description For a client that adopts a platform client, an opaque `sys_`-prefixed fingerprint of its client_id; `null` otherwise, or when the platform no longer provides that client. */
                             client_id_fingerprint: string | null;
-                            /** @description The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none. */
+                            /** @description The RFC 6749 `error` code of the last token-refresh failure the authorization server blamed on this client, cleared by the next refresh through it that succeeds. `null` when none. */
                             last_refresh_error: string | null;
                             /** Format: date-time */
                             last_refresh_error_at: string | null;

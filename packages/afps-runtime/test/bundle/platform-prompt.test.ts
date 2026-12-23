@@ -244,11 +244,12 @@ describe("renderPlatformPrompt", () => {
     });
   });
 
-  it("emits a Communication section forbidding free-text replies to the user of a hosted run", () => {
+  it("emits a Communication section forbidding free-text replies to a hosted run that declares an output", () => {
     const out = renderPlatformPrompt({
       template: "TEMPLATE",
       context: ctx(),
       hostedWorkspace: "none",
+      outputSchema: { type: "object", properties: { answer: { type: "string" } } },
     }).systemPrompt;
     expect(out).toContain("### Communication");
     expect(out).toContain("never delivered to the user");

@@ -634,31 +634,33 @@ describe("hosted connect portal — oauth2 dispatch without a client (issues #12
     }
   });
 
-  it("names a PKCE-less server on a reusable link without inviting a reopen", async () => {
-    await app.request("/api/integrations/@myorg/gsuite/auths/google/oauth-clients", {
-      method: "POST",
-      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-      body: JSON.stringify({ client_id: "abc", client_secret: "shh" }),
-    });
-    const begin = spyOn(OAuth2Strategy.prototype, "begin").mockImplementationOnce(async () => {
-      throw new ApiError({
-        status: 403,
-        code: "authorization_server_pkce_unsupported",
-        title: "Refused",
-        detail: "operator detail",
+  it.each([
+    ["not", 403, "authorization_server_pkce_unsupported", "does not advertise PKCE"],
+    ["and", 503, "authorization_server_unreachable", "is not answering right now"],
+  ] as const)(
+    "names the refusal of a reusable link, %s inviting a reopen (%i)",
+    async (...args) => {
+      const [invites, status, code, sentence] = args;
+      await app.request("/api/integrations/@myorg/gsuite/auths/google/oauth-clients", {
+        method: "POST",
+        headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+        body: JSON.stringify({ client_id: "abc", client_secret: "shh" }),
       });
-    });
-    try {
-      const res = await startConnect(await mintSession(ctx, "@myorg/gsuite", "google"));
-      expect(res.status).toBe(403);
-      const html = await res.text();
-      expect(html).toContain("does not advertise PKCE");
-      expect(html).not.toContain("open this link again");
-      expect(html).not.toContain("This link is used up");
-    } finally {
-      begin.mockRestore();
-    }
-  });
+      const begin = spyOn(OAuth2Strategy.prototype, "begin").mockImplementationOnce(async () => {
+        throw new ApiError({ status, code, title: "Refused", detail: "operator detail" });
+      });
+      try {
+        const res = await startConnect(await mintSession(ctx, "@myorg/gsuite", "google"));
+        expect(res.status).toBe(status);
+        const html = await res.text();
+        expect(html).toContain(sentence);
+        expect(html.includes("open this link again")).toBe(invites === "and");
+        expect(html).not.toContain("This link is used up");
+      } finally {
+        begin.mockRestore();
+      }
+    },
+  );
 
   it("names a changed authorization server, and the link works once the credentials are saved again", async () => {
     const registered = await app.request(

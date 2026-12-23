@@ -286,7 +286,11 @@ function OAuthClientModal({
       );
       create.mutate({ params: { path: { packageId, authKey } }, body }, { onSuccess: onClose });
     } else {
-      const body = oauthClientUpdateBody({ clientSecret, publicClient, redirectUri });
+      const body = oauthClientUpdateBody(target.existing, {
+        clientSecret,
+        publicClient,
+        redirectUri,
+      });
       update.mutate(
         { params: { path: { packageId, clientId: target.existing.client_ref } }, body },
         { onSuccess: onClose },

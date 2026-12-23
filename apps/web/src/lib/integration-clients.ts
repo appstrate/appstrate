@@ -280,15 +280,27 @@ export function oauthClientCreateBody(input: OAuthClientCreateInput, access?: Re
   return input.publicClient ? common : { ...common, client_secret: input.clientSecret };
 }
 
-/** An untouched secret is omitted (`""` clears it); a public client's declaration is what saves it. */
-export function oauthClientUpdateBody(input: {
-  clientSecret: string;
-  publicClient: boolean;
-  redirectUri: string;
-}) {
+/**
+ * An untouched secret is omitted (`""` clears it). A public client's declaration saves its
+ * credentials for the server the integration names now, so an edit of its redirect URI alone leaves
+ * it out, unless its server changed: the dialog then asks for that save.
+ */
+export function oauthClientUpdateBody(
+  existing: Pick<
+    IntegrationClient,
+    "token_endpoint_auth_method" | "redirect_uri" | "server_changed"
+  >,
+  input: { clientSecret: string; publicClient: boolean; redirectUri: string },
+) {
   const redirect_uri = input.redirectUri || null;
-  if (input.publicClient) {
-    return { redirect_uri, token_endpoint_auth_method: "none" as const, client_secret: "" };
+  if (!input.publicClient) {
+    return { redirect_uri, ...(input.clientSecret ? { client_secret: input.clientSecret } : {}) };
   }
-  return { redirect_uri, ...(input.clientSecret ? { client_secret: input.clientSecret } : {}) };
+  const redirectOnly =
+    existing.token_endpoint_auth_method === "none" &&
+    !existing.server_changed &&
+    redirect_uri !== existing.redirect_uri;
+  return redirectOnly
+    ? { redirect_uri }
+    : { redirect_uri, token_endpoint_auth_method: "none" as const, client_secret: "" };
 }

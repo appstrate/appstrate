@@ -163,17 +163,14 @@ const CHECKED_KEYWORDS = [
 ];
 
 /**
- * The part of a declared input schema the loop decides, in one pass over the arguments. It accepts
- * what the declared one accepts: the server validates the arguments (MCP: servers MUST validate all
- * tool inputs).
+ * The part of a declared input schema the loop decides. It accepts what the declared one accepts:
+ * the server validates the arguments (MCP: servers MUST validate all tool inputs).
  */
 function checkedSchema(declared: unknown): Record<string, unknown> {
   // Before 2020-12, a `$ref` replaces the keywords beside it.
   if (!isPlainObject(declared) || "$ref" in declared) return {};
-  const checked: Record<string, unknown> = {};
-  const { properties, items } = declared;
-  const type = unionTypes(declared.anyOf ?? declared.oneOf);
-  if (type) checked.type = type;
+  const checked = checkedUnion(declared.anyOf ?? declared.oneOf);
+  const { properties, items, additionalProperties: rest } = declared;
   for (const keyword of CHECKED_KEYWORDS) {
     if (keyword in declared) checked[keyword] = declared[keyword];
   }
@@ -182,16 +179,27 @@ function checkedSchema(declared: unknown): Record<string, unknown> {
       Object.entries(properties).map(([name, schema]) => [name, checkedSchema(schema)]),
     );
   }
+  // Beside `patternProperties`, `additionalProperties` describes only the keys they leave.
+  if (rest !== undefined && !("patternProperties" in declared)) {
+    checked.additionalProperties = rest === false ? false : checkedSchema(rest);
+  }
   // Beside `prefixItems`, `items` describes only the items after it.
   if (isPlainObject(items) && !("prefixItems" in declared)) checked.items = checkedSchema(items);
   return checked;
 }
 
-/** The types of a union whose every branch has one: an optional integer is often written so. */
-function unionTypes(branches: unknown): unknown[] | undefined {
-  if (!Array.isArray(branches)) return undefined;
+/**
+ * What is checked of a union: its branches when one alone is not `null` (an optional value is often
+ * written so), else their types when each has one. Converting by every branch would multiply the work
+ * at each nested union.
+ */
+function checkedUnion(branches: unknown): Record<string, unknown> {
+  if (!Array.isArray(branches)) return {};
   const types = branches.flatMap((branch) => (isPlainObject(branch) ? branch.type : undefined));
-  return types.includes(undefined) ? undefined : [...new Set(types)];
+  if (types.filter((type) => type !== "null").length === 1) {
+    return { anyOf: branches.map((branch) => checkedSchema(branch)) };
+  }
+  return types.includes(undefined) ? {} : { type: [...new Set(types)] };
 }
 
 /** A Pi tool forwarding each call to an MCP client. */
