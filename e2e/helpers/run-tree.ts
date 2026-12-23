@@ -7,6 +7,9 @@ import type { paths } from "../../apps/web/src/api/schema.d.ts";
 type RunRow =
   paths["/api/runs"]["get"]["responses"][200]["content"]["application/json"]["data"][number];
 
+type RunsSummary =
+  paths["/api/orgs/{orgId}/runs/summary"]["get"]["responses"][200]["content"]["application/json"];
+
 const row = (id: string, over: Partial<RunRow>): RunRow => ({
   id,
   packageId: `@acme/${id}`,
@@ -43,8 +46,8 @@ const summary = (total: number, failed: number, cost: number): RunRow["sub_runs"
  * Two roots, « Veille concurrentielle #42 » over « Rapport comparatif #16 » (itself over the inline
  * « Fiche fournisseur ») and « Recherche web #119 », which failed, then « Brouillon de réponse
  * #64 », which failed with nothing below it. A tree this shape needs a model that launches runs:
- * the run lists are answered here instead, by the filters they are asked with, and each run's own
- * read. Every conversation reads the two roots as the ones it launched. `lead` changes the first;
+ * the run lists and their sum are answered here instead, by the filters they are asked with, and
+ * each run's own read. Every conversation reads the two roots as the ones it launched. `lead` changes the first;
  * a run pushed on `runs` is answered too.
  */
 export async function stubRunTree(page: Page, spaceId: string, lead: Partial<RunRow> = {}) {
@@ -81,20 +84,41 @@ export async function stubRunTree(page: Page, spaceId: string, lead: Partial<Run
   ].map((run) => ({ ...run, spaceId }));
 
   const treeReads: string[] = [];
-  await page.route(/\/api\/(?:orgs\/[^/]+\/)?runs(?:\?|$)/, async (route) => {
-    const query = new URL(route.request().url()).searchParams;
+  /** The runs a list or its sum is asked for. */
+  const asked = (url: string) => {
+    const query = new URL(url).searchParams;
     const root = query.get("root_run_id");
-    if (root) treeReads.push(root);
     const level = query.get("chat_session_id") ? "root" : query.get("level");
     const statuses = query.getAll("status").flatMap((value) => value.split(","));
-    const data = runs.filter(
+    const search = query.get("q")?.toLowerCase() ?? "";
+    return runs.filter(
       (run) =>
         (!root || run.root_run_id === root) &&
         (!level || (level === "root") === (run.root_run_id === null)) &&
-        (statuses.length === 0 || statuses.includes(run.status!)),
+        (statuses.length === 0 || statuses.includes(run.status!)) &&
+        run.agent_name!.toLowerCase().includes(search),
     );
+  };
+  await page.route(/\/api\/(?:orgs\/[^/]+\/)?runs(?:\?|$)/, async (route) => {
+    const root = new URL(route.request().url()).searchParams.get("root_run_id");
+    if (root) treeReads.push(root);
+    const data = asked(route.request().url());
     await route.fulfill({
       json: { object: "list", data, total: data.length, hasMore: false },
+    });
+  });
+  await page.route(/\/api\/orgs\/[^/]+\/runs\/summary/, async (route) => {
+    const kept = asked(route.request().url());
+    await route.fulfill({
+      json: {
+        object: "runs_summary",
+        total: kept.length,
+        active: kept.filter((run) => run.status === "running").length,
+        failed: kept.filter((run) => run.status === "failed").length,
+        cost: kept.reduce((sum, run) => sum + run.cost!, 0),
+        cost_pricing_status: "priced",
+        tool_call_count: kept.reduce((sum, run) => sum + run.tool_call_count!, 0),
+      } satisfies RunsSummary,
     });
   });
   await page.route(/\/api\/(?:orgs\/[^/]+\/)?runs\/[a-z]+$/, async (route) => {
