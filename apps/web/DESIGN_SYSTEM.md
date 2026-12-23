@@ -108,21 +108,32 @@ they start with `packages/` or `e2e/`.
   each with the role offered and who sent it, joined or declined on a click
   (« Refuser » first and quieter, as on the onboarding screens), and a dot on
   the closed control says there is one. Products are tabs
-  (`components/product-tabs.tsx`), the foot is the profile (`components/nav-user.tsx`).
-  Navigation links are `SidebarMenuButton`s rendering a `Link`.
+  (`components/product-tabs.tsx`). Navigation links are `SidebarMenuButton`s rendering a `Link`.
+- **The foot holds no navigation**, in both products: the getting-started cards (desktop only), the
+  credit gauge when it matters, then the profile (`components/nav-user.tsx`). The gauge
+  (`components/sidebar-credits.tsx`) is drawn from `USAGE_WARN` (70 % of the quota,
+  `lib/usage-severity.ts`), for whoever can open the billing page it links to; nothing is drawn
+  below that, nor while billing loads.
+- **The profile's menu has a section headed by the organization's name**, before « Compte », in
+  both products (`hooks/use-organization-menu.ts`): Mon accès, Connecter une application,
+  Catalogue, Paramètres, each under its page's own access rule. It is the chat's way to these
+  pages. « Mes clés de modèles » stays in « Moi ici », the notifications behind the bell. The
+  Instance shell's `minimal` menu names no organization and has no such section.
 - The switcher's trigger shows the reader's role in the space after the space's name
   (`switcher.currentWithRole` names both to a screen reader); none in « Tous les espaces ».
-- **The sidebar's first two groups are split by what you do, not by object type**
+- **The Studio sidebar's three groups are split by what you do, not by object type**
   (`components/nav-org.tsx`). Activité is what happened: Tableau de bord, Fichiers,
   Runs. Construire is what you configure and assemble: Agents, Skills, Intégrations,
-  Planifications (last: a schedule is a trigger you set up, like an agent). The order
-  is declared once there; the desktop sidebar, the phone sheet and the active state
-  all read it.
-  A third group, « Espace », holds the one entry to the space's settings
-  (`components/nav-space-settings.tsx`), headed like the two others: « Réglages » in a space
-  (its tooltip, menu title and accessible name « Réglages de l'espace », as a group's heading is
-  no part of its links' names), « Réglages d'un espace » under « Tous les espaces »; a group
-  whose entries are all closed to the caller is not drawn.
+  Planifications (a schedule is a trigger you set up, like an agent), then Catalogue, where a
+  package is looked for; it opens the organization's catalogue, under its own access rule and
+  never marked active, as it leaves the Work shell. Réglages holds « Espace »
+  (`components/nav-space-settings.tsx`, the grid icon), then « Organisation » (the building),
+  which opens the organization's settings. The order is declared once there; the desktop sidebar
+  and the phone sheet both read it. A group whose entries are all closed to the caller is not drawn.
+- **A label that leans on its group's heading has a full accessible name**, as the heading is no
+  part of its links' names; the tooltip says it too. « Espace » is « Réglages de l'espace » in a
+  space (a link, its pages under a « ⋯ ») and « Réglages d'un espace » under « Tous les espaces »
+  (a button opening the menu of the spaces); « Organisation » is « Paramètres de l'organisation ».
 - The sidebar collapses completely (shadcn `offcanvas`, Cmd+B); the header then
   carries the burger. On a phone it is a `Sheet`. Navigation
   state is not duplicated: the header's trail is not drawn by the page, a
@@ -155,12 +166,12 @@ they start with `packages/` or `e2e/`.
   under it, closed by its X or by a tap elsewhere while empty, then the recent conversations (one
   line each: the title, then the tiles of its spaces, two at most then « +N », named for a screen
   reader; the names are in the "…" panel). A row keeps its « … » on touch: a phone user can act on
-  a conversation without opening it. Then the footer every drawer has: Catalogue, Settings
-  and the account.
+  a conversation without opening it. Then the foot, the same in both products: the credit gauge
+  when it is due and the profile, whose menu rises as a panel with the organization's section.
 - **Getting-started cards** (`components/sidebar-tips.tsx`, rules in `lib/sidebar-tips.ts`): on a
-  desktop at least 760 px tall, a stack of small cards above Catalogue, one first step each (title,
-  two lines of text, a small visual, one outline button to its page). The next card peeks above the
-  top one; they turn every 6 s, hold still under the pointer or the focus, and stop once turned by
+  desktop at least 760 px tall, a stack of small cards at the top of the foot, above the credit
+  gauge and the profile, one first step each (title, two lines of text, a small visual, one outline
+  button to its page). The next card peeks above the top one; they turn every 6 s, hold still under the pointer or the focus, and stop once turned by
   hand. A card leaves when its step is done (existing API only), on its own page, or dismissed.
 - **A phone's menus rise from the bottom**, and no screen decides it: `DropdownMenu` and `Popover`
   (`packages/ui`) draw their content below `md` as a panel from the bottom (`SheetMenuContent`,
@@ -223,10 +234,9 @@ they start with `packages/` or `e2e/`.
     `/account/devices`), linked from the page.
   - **Work** (`shells/work-shell.tsx`): Studio and the chat, one sidebar, one space selector
     (`OrgSwitcher`), every address under `/o/<org>/s/<space|all>/…`, the chat's
-    (`…/chat[/<conversation>]`). A space's settings live here, reached from the Studio sidebar's
-    group « Espace » (`components/nav-space-settings.tsx`: « Réglages », its pages under a « ⋯ »;
-    « Réglages d'un espace » under « Tous les espaces »; absent in the chat and when no page is
-    reachable). No rail of its own
+    (`…/chat[/<conversation>]`). A space's settings live here, reached from the entry « Espace » of
+    the Studio sidebar's group « Réglages » (`components/nav-space-settings.tsx`; absent in the chat
+    and when no page is reachable). No rail of its own
     (`pages/settings/space-layout.tsx`): in the settings column the page is titled « Réglages de
     l'espace » with the space's pill beside it (`SpaceSettingsHeading`), its entries a row of tabs
     under the title, an entry's own tabs a lighter pill row under that one; the entry is named by
