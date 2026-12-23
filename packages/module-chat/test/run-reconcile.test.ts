@@ -438,6 +438,7 @@ describe("a run an answer read ended", () => {
       kind: "inline",
       manifest: { display_name: "Demo" },
       prompt: "Do it.",
+      answer_to: "you",
       space_id: h.ctx.defaultSpaceId,
       ...(wait !== undefined && { wait }),
     },
@@ -563,6 +564,7 @@ describe("a run an answer read ended", () => {
 
   it("is told by the start_run call that waited for its end", async () => {
     await turn(start());
+    expect(await onlyRun()).toStartWith("run_");
     expect(await toldAgain()).toEqual([]);
   });
 

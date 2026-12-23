@@ -785,7 +785,10 @@ function runPlatform({
         ? Response.json(detailRefusal, { status: detailRefusal.status })
         : Response.json({ input: agentInput });
     }
-    const packageId = /^\/api\/agents\/(@[^/]+\/[^/]+)\/run$/.exec(pathname)?.[1];
+    const packageId =
+      pathname === "/api/runs/inline"
+        ? "@inline/demo"
+        : /^\/api\/agents\/(@[^/]+\/[^/]+)\/run$/.exec(pathname)?.[1];
     if (packageId) {
       launches.push({ url: pathname + search, space, body: await req.json().catch(() => null) });
       const id = `run_new_${launches.length}`;
@@ -3453,7 +3456,7 @@ describe("the run tools of a turn", () => {
     ]);
     expect(declared()[1]!.parameters).toMatchObject({
       properties: { answer_to: { enum: ["user", "you"] } },
-      required: ["kind"],
+      required: ["kind", "answer_to"],
     });
     expect(declared()[2]!.parameters).toMatchObject({ required: ["agent", "answer_to"] });
 
@@ -3464,7 +3467,7 @@ describe("the run tools of a turn", () => {
     const ANSWER_TO =
       "`user`: the user reads the agent's answer as it is and your turn ends there: you can write nothing more, and a question of theirs that you gave to no agent stays unanswered. It suits several agents called together too, and what must be explained (a failed run, a missing connection, a file the agent was not given) comes back to you all the same. `you`: the answer comes back to you and you go on. Never choose it only to present the answer: choose it when the user's message also asks you something, when another agent needs this answer, or when you are trying the agent yourself.";
     expect(declared()[2]!.parameters.properties.answer_to!.description).toBe(ANSWER_TO);
-    expect(declared()[1]!.parameters.properties.answer_to!.description).toEndWith(ANSWER_TO);
+    expect(declared()[1]!.parameters.properties.answer_to!.description).toBe(ANSWER_TO);
     // Every other client follows up with `start_run`; the chat does with `continue_run`.
     const previous = declared()[1]!.parameters.properties.previous_response_id!.description;
     expect(previous).toContain("when `continue_run` cannot");
@@ -3721,30 +3724,20 @@ describe("the run tools of a turn", () => {
   );
 
   it.each([
-    ["missing_argument", { kind: "agent", scope: "@acme", name: "brand" }],
-    [
-      "invalid_argument",
-      { kind: "inline", manifest: { display_name: "Demo" }, prompt: "Go", answer_to: "you" },
-    ],
+    { kind: "agent", scope: "@acme", name: "brand" },
+    { kind: "agent", scope: "@acme", name: "brand", answer_to: "me" },
+    { kind: "inline", manifest: { display_name: "Demo" }, prompt: "Go" },
   ])(
-    "refuses a start_run whose answer_to does not fit (%s): %j",
-    async (code, args) => {
+    "refuses a start_run that does not say who its answer is for: %j",
+    async (args) => {
       const { launches, touched, results } = await turnOf([
         ["start_run", { ...args, space_id: "spc_live" }],
       ]);
-      expect(results[0]).toMatchObject({ code, arguments: ["answer_to"] });
+      expect(results[0]!.refused).toStartWith('Validation failed for tool "start_run"');
       expect([launches, touched]).toEqual([[], []]);
     },
     30_000,
   );
-
-  it("refuses a start_run whose answer_to is neither value", async () => {
-    const { launches, results } = await turnOf([
-      ["start_run", { kind: "agent", scope: "@acme", name: "brand", answer_to: "me" }],
-    ]);
-    expect(results[0]!.refused).toStartWith('Validation failed for tool "start_run"');
-    expect(launches).toEqual([]);
-  }, 30_000);
 
   describe("the files of the user's message", () => {
     const fileField = (contentMediaType: string, more = {}) => ({
@@ -3987,6 +3980,16 @@ describe("the run tools of a turn", () => {
     const runs = [run("run_1"), run("run_2", { packageId: "@acme/legal" })];
     const NOTE = "The user has read this answer, as the agent wrote it.";
     const UNREAD = "The user has not read this answer: give it to them whole.";
+    const inline = (answer_to: "user" | "you", manifest = {}): Call => [
+      "start_run",
+      {
+        kind: "inline",
+        manifest: { display_name: "Demo", ...manifest },
+        prompt: "Go",
+        answer_to,
+        space_id: "spc_live",
+      },
+    ];
     const shown = ({ responses }: Awaited<ReturnType<typeof turnOf>>) =>
       responses.map(({ shownToUser }) => shownToUser === true);
 
@@ -3999,6 +4002,7 @@ describe("the run tools of a turn", () => {
           { kind: "agent", scope: "@acme", name: "brand", answer_to: "user", space_id: "spc_live" },
         ],
       ],
+      ["start_run of an inline run", inline("user")],
     ])(
       "ends the turn on the answer of a %s, asking the model nothing more",
       async (_tool, call) => {
@@ -4027,6 +4031,19 @@ describe("the run tools of a turn", () => {
       },
       30_000,
     );
+
+    it("asks an inline run for a text when the user reads it, for data when the model does", async () => {
+      const own = { output: { schema: { type: "object", properties: { n: { type: "number" } } } } };
+      const { launches } = await turnOf([inline("you"), inline("you", own), inline("user")]);
+      const outputs = launches.map(
+        ({ body }) => (body as { manifest: { output?: unknown } }).manifest.output,
+      );
+      expect(outputs).toEqual([
+        { schema: { type: "object", properties: {}, additionalProperties: true } },
+        own.output,
+        undefined,
+      ]);
+    }, 30_000);
 
     it("is shown under the warnings meant for the agent's author", async () => {
       const warnings = RUN_LAUNCH_WARNING_CODES.map((code) => ({ code, message: code }));

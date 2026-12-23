@@ -240,8 +240,12 @@ describe("buildPlatformMcpTools fetch seam", () => {
       const { pi, tools } = capturePi();
       for (const factory of built.extensionFactories) factory(pi);
       const startRun = tools.find((t) => t.name === "start_run")!;
-      for (const refused of [{ kind: "agent" }, { kind: "agent", answer_to: "you", wait: -1 }]) {
-        const result = await startRun.execute("call_1", { ...refused, space_id: "spc_1" });
+      for (const refused of [{ kind: "agent" }, { kind: "agent", wait: -1 }]) {
+        const result = await startRun.execute("call_1", {
+          ...refused,
+          answer_to: "you",
+          space_id: "spc_1",
+        });
         expect(JSON.parse(result.content[0]!.text)).toHaveProperty("error");
         expect(result.content[1]!.text).toStartWith("[turn budget]");
       }
@@ -265,6 +269,7 @@ describe("buildPlatformMcpTools fetch seam", () => {
         kind: "inline",
         manifest: { display_name: "Demo" },
         prompt: "do it",
+        answer_to: "you",
         space_id: "spc_1",
       });
       await startRun.execute("call_2", {

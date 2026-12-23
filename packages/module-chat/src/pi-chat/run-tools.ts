@@ -12,7 +12,6 @@ import {
   isStartRunTerminalStatus,
   START_RUN_CHAT_RESUME,
   type InlineRunModel,
-  type StartRunArgumentCode,
 } from "@appstrate/core/start-run-client";
 import { RUN_LAUNCH_WARNING_CODES } from "@appstrate/core/integration";
 import {
@@ -68,12 +67,12 @@ const ANSWER_TO_VALUES = ["user", "you"] as const;
 type AnswerTo = (typeof ANSWER_TO_VALUES)[number];
 
 /**
- * What a call launches, by the arguments of `start_run`, who its answer is for (an inline run has
- * none to say) and the files of the user's message it goes without, or why it launches nothing.
+ * What a call launches, by the arguments of `start_run`, who its answer is for and the files of the
+ * user's message it goes without, or why it launches nothing.
  */
 type RunPlan =
   | { refusal: Payload }
-  | { args: Payload; at: LaunchSpace; answerTo?: AnswerTo; filesNotSent?: FileNotSent[] };
+  | { args: Payload; at: LaunchSpace; answerTo: AnswerTo; filesNotSent?: FileNotSent[] };
 
 const ANSWER_TO_DESCRIPTION =
   "`user`: the user reads the agent's answer as it is and your turn ends there: you can write " +
@@ -83,6 +82,11 @@ const ANSWER_TO_DESCRIPTION =
   "comes back to you and you go on. Never choose it only to present the answer: choose it when the " +
   "user's message also asks you something, when another agent needs this answer, or when you are " +
   "trying the agent yourself.";
+const ANSWER_TO_PARAMETER = {
+  type: "string",
+  enum: ANSWER_TO_VALUES,
+  description: ANSWER_TO_DESCRIPTION,
+};
 
 /** `previous_response_id` in the chat, where following up on a run is `continue_run`'s to do. */
 const PREVIOUS_RUN_DESCRIPTION =
@@ -104,21 +108,11 @@ const CONTINUE_RUN_PARAMETERS = {
         "The text to send in place of the user's message, when the agent must receive something " +
         "else: part of it is for you or for another agent, or you are the one talking to the agent.",
     },
-    answer_to: { type: "string", enum: ANSWER_TO_VALUES, description: ANSWER_TO_DESCRIPTION },
+    answer_to: ANSWER_TO_PARAMETER,
   },
   required: ["agent", "answer_to"],
   additionalProperties: false,
 };
-
-/** The refusal of arguments, in the shape the shared launch gives its own. */
-function argumentRefusal(
-  code: StartRunArgumentCode,
-  error: string,
-  args: readonly string[],
-  accepted?: readonly string[],
-): Payload {
-  return { code, error, arguments: args, ...(accepted ? { accepted } : {}) };
-}
 
 /** Judge the space of a launch: one of the turn's, where the caller may launch and read a run. */
 function launchSpace(
@@ -162,31 +156,12 @@ function planStart(
   { space_id: explicit, answer_to: answerTo, ...args }: Payload,
 ): RunPlan {
   const inline = args.kind === "inline";
-  if (args.kind === "agent" && answerTo === undefined) {
-    return {
-      refusal: argumentRefusal(
-        "missing_argument",
-        '`answer_to` is required for `kind: "agent"`: say who the agent\'s answer is for, `user` or `you`.',
-        ["answer_to"],
-        ANSWER_TO_VALUES,
-      ),
-    };
-  }
-  if (inline && answerTo !== undefined) {
-    return {
-      refusal: argumentRefusal(
-        "invalid_argument",
-        '`answer_to` is not accepted for `kind: "inline"`: the result of an inline run always comes back to you. Leave it out.',
-        ["answer_to"],
-      ),
-    };
-  }
   const spaceId =
     explicit !== undefined
       ? explicit
       : defaultMcpSpaceId(organization.spaces, organization.originSpaceId, inline);
   const at = launchSpace(organization, spaceId, inline);
-  return "refusal" in at ? at : { args, at, answerTo: answerTo as AnswerTo | undefined };
+  return "refusal" in at ? at : { args, at, answerTo: answerTo as AnswerTo };
 }
 
 /**
@@ -285,11 +260,11 @@ async function planContinue(
   const message = written ?? sentText(ctx.userParts);
   if (message === undefined) {
     return {
-      refusal: argumentRefusal(
-        "missing_argument",
-        "The user wrote no text in the message this turn answers: write `message`.",
-        ["message"],
-      ),
+      refusal: {
+        code: "missing_argument",
+        error: "The user wrote no text in the message this turn answers: write `message`.",
+        arguments: ["message"],
+      },
     };
   }
   const read = await readAgentInput(ctx, run, signal);
@@ -333,10 +308,7 @@ const UNSHOWN_ANSWER_NOTE = "The user has not read this answer: give it to them 
  * agent was not given, or a warning about an integration. The warnings about the run itself are for
  * the agent's author.
  */
-function answerToUser(
-  answerTo: AnswerTo | undefined,
-  payload: Payload,
-): { text?: string } | undefined {
+function answerToUser(answerTo: AnswerTo, payload: Payload): { text?: string } | undefined {
   if (answerTo !== "user" || payload.done !== true || payload.status !== "success")
     return undefined;
   const { message, ...data } = (payload.result ?? {}) as Payload;
@@ -392,6 +364,7 @@ function runToolExtension(
           // card, never to the model. See `RUN_CONNECT_OFFERS_HEADER` in
           // `@appstrate/core/start-run-client`.
           connectOffers: true,
+          textAnswer: planned.answerTo === "user",
           ...(ctx.inlineRunModel ? { inlineRunModel: ctx.inlineRunModel } : {}),
           budget: {
             turnDeadlineAt: turnBudget.deadlineAt,
@@ -440,18 +413,16 @@ function runToolExtension(
 /** The platform's `start_run` as the chat declares it, beside its `continue_run`. */
 function chatStartRunSchema(schema: {
   properties?: Record<string, unknown>;
+  required?: string[];
 }): Record<string, unknown> {
   return {
     ...schema,
     properties: {
       ...schema.properties,
       previous_response_id: { type: "string", description: PREVIOUS_RUN_DESCRIPTION },
-      answer_to: {
-        type: "string",
-        enum: ANSWER_TO_VALUES,
-        description: `Required for \`kind: "agent"\`, not accepted for \`kind: "inline"\`. ${ANSWER_TO_DESCRIPTION}`,
-      },
+      answer_to: ANSWER_TO_PARAMETER,
     },
+    required: [...(schema.required ?? []), "answer_to"],
   };
 }
 
@@ -467,7 +438,7 @@ export function runToolExtensions(
         name: START_RUN_TOOL,
         description: startRun.description ?? "Launch an Appstrate run.",
         parameters: chatStartRunSchema(
-          startRun.inputSchema as { properties?: Record<string, unknown> },
+          startRun.inputSchema as Parameters<typeof chatStartRunSchema>[0],
         ),
       },
       (args) => planStart(ctx, args),

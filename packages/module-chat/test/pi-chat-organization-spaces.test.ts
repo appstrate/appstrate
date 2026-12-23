@@ -608,7 +608,7 @@ describe("the conversation's start_run", () => {
       spaces: SPACES.map((s) => ({ ...s, personal: s.id === "spc_runonly" })),
     });
     try {
-      const result = await tool("start_run").execute("c", { kind: "inline" });
+      const result = await tool("start_run").execute("c", { kind: "inline", answer_to: "you" });
       expect(JSON.parse(text(result)).code).toBe("not_granted");
       expect(transport.events).toEqual([]);
     } finally {
