@@ -99,7 +99,7 @@ export function fileFieldLimits(prop: JSONSchema7, constraint?: FileConstraint):
   return {
     ...(isMultipleFileField(prop) ? { multiple: true } : {}),
     ...(constraint?.accept ? { accept: constraint.accept } : {}),
-    ...(constraint?.max_size != null ? { maxSize: constraint.max_size } : {}),
+    ...(constraint?.max_size != null ? { maxSize: constraint.max_size } : {}), // canonical-casing-exempt: the file widget's own option name, never written to a manifest
     ...(prop.maxItems != null ? { maxFiles: prop.maxItems } : {}),
   };
 }
