@@ -2,19 +2,22 @@
 
 /**
  * The skills the model loaded in the part of a conversation a summary replaced, given back right
- * after it. Read off the stored entries up to the summary's own step, so every request sends the
- * same bytes while it stands. Pi's `context` event adds them to each request and to no session:
- * the next summary never reads them.
+ * after it (`givenBackExtension`). Read off the stored entries up to the summary's own step, so
+ * every request sends the same bytes while it stands.
  */
 
 import type { TranscriptEntry } from "@appstrate/core/transcript";
 import { parseSkillUri, type SkillAddress } from "@appstrate/core/skill-address";
-import type { ExtensionFactory, Message } from "@appstrate/runner-pi";
-import { cutText, skillBlock } from "../prompt.ts";
-import type { SummaryCheckpoint } from "@appstrate/runner-pi";
+import {
+  givenBackBudget,
+  startThatFits,
+  type GivenBack,
+  type Message,
+  type SummaryCheckpoint,
+} from "@appstrate/runner-pi";
+import { skillBlock } from "../prompt.ts";
 
 const MAX_TOKENS_PER_SKILL = 5_000;
-const MAX_TOKENS = 25_000;
 
 const GIVEN_LEAD =
   "You loaded these skills earlier in this conversation. They are shown as they were when you loaded them, and still apply: follow each whenever it applies. One loaded again further down replaces its text here.";
@@ -23,11 +26,6 @@ const leftOut = (uris: readonly string[]) =>
   `Loaded earlier in this conversation and left out for room: load one again when it applies, at ${uris
     .map((uri) => `\`${uri}\``)
     .join(", ")}.`;
-
-export interface SummarizedSkills {
-  text: string;
-  tokens: number;
-}
 
 interface SkillRead {
   uri: string;
@@ -81,22 +79,17 @@ function givenBlock(
     skillBlock({ packageId, uri, version: null, served: { definition }, content: text });
   const whole = block(content);
   if (tokensOf(whole) <= MAX_TOKENS_PER_SKILL) return whole;
-  const cut = (chars: number) =>
-    `${block(cutText(content, chars))}\nOnly the start of \`${packageId}\` is shown: read its \`uri\` with \`read_resource\` for the whole of it.`;
-  let low = 0;
-  let high = content.length;
-  while (low < high) {
-    const middle = Math.ceil((low + high) / 2);
-    if (tokensOf(cut(middle)) <= MAX_TOKENS_PER_SKILL) low = middle;
-    else high = middle - 1;
-  }
-  return cut(low);
+  const cut = (start: string) =>
+    `${block(start)}\nOnly the start of \`${packageId}\` is shown: read its \`uri\` with \`read_resource\` for the whole of it.`;
+  return cut(
+    startThatFits(content, (start) => tokensOf(cut(start)) <= MAX_TOKENS_PER_SKILL) ?? "…",
+  );
 }
 
 /**
  * The skills whose load `checkpoint` summarized away, most recently read first, except those its
- * kept history holds or the system prompt shows (`shown`). They take at most half of `room`, the
- * tokens left before the next summary: a summary always frees room for the conversation to go on.
+ * kept history holds or the system prompt shows (`shown`), within the share of `room`, the tokens
+ * left before the next summary, that may be given back.
  */
 export function summarizedSkills(
   entries: readonly TranscriptEntry[],
@@ -110,12 +103,12 @@ export function summarizedSkills(
     room: number;
     estimateTokens: (message: Message) => number;
   },
-): SummarizedSkills | undefined {
+): GivenBack | undefined {
   const tokensOf = (text: string) =>
     estimateTokens({ role: "user", content: [{ type: "text", text }], timestamp: 0 });
   const kept = skillReads(entries.slice(checkpoint.startIndex, checkpoint.stepIndex));
-  const budget = Math.min(MAX_TOKENS, Math.floor(room / 2));
-  let given: SummarizedSkills | undefined;
+  const budget = givenBackBudget(room);
+  let given: GivenBack | undefined;
   let blocks: string[] = [];
   let named: string[] = [];
   /** Takes the message these make when it fits the budget. */
@@ -139,25 +132,4 @@ export function summarizedSkills(
     if (!take(blocks, [...named, read.uri])) break;
   }
   return given;
-}
-
-/** Adds what `current` resolves to right after the summary of every request that carries one. */
-export function summarizedSkillsExtension(
-  current: () => Promise<SummarizedSkills | undefined>,
-): ExtensionFactory {
-  return (pi) => {
-    pi.on("context", async ({ messages }) => {
-      const at = messages.findIndex((message) => message.role === "compactionSummary");
-      const skills = at < 0 ? undefined : await current();
-      if (!skills) return undefined;
-      const { timestamp } = messages[at]!;
-      return {
-        messages: messages.toSpliced(at + 1, 0, {
-          role: "user",
-          content: [{ type: "text", text: skills.text }],
-          timestamp,
-        }),
-      };
-    });
-  };
 }

@@ -33,6 +33,7 @@ import {
   renderPlatformPrompt,
   UNAVAILABLE_INTEGRATION_REASONS,
   type PlatformPrompt,
+  type PlatformPromptOptions,
   type RunLauncher,
 } from "@appstrate/afps-runtime/bundle";
 import { providesWorkspace } from "@appstrate/core/integration";
@@ -51,7 +52,7 @@ import {
   specsProvideWorkspace,
 } from "../run-loop/sandbox-session.ts";
 
-interface PlatformPromptFacts {
+export interface PlatformPromptFacts {
   launchedAt?: Date;
   /** Set for a run sharing another's workspace: where its own files are placed in it. */
   sharedRoot?: string;
@@ -59,13 +60,19 @@ interface PlatformPromptFacts {
   launchedBy?: RunLauncher;
   /** It holds `start_run`. */
   launchesRuns?: boolean;
+  continues?: PlatformPromptOptions["continues"];
+}
+
+/** The two messages, and the agent's own prompt as the runner gives it back after a summary. */
+interface BuiltPlatformPrompt extends PlatformPrompt {
+  agentPrompt: string;
 }
 
 export function buildPlatformPrompt(
   context: ExecutionContext,
   plan: AppstrateRunPlan,
   { launchedAt, sharedRoot = "", launchesRuns = false, ...facts }: PlatformPromptFacts = {},
-): PlatformPrompt {
+): BuiltPlatformPrompt {
   const launchedBy = plan.launchedBy ?? facts.launchedBy;
   const sandbox = specsProvideWorkspace(plan.bundle, localSpecs(plan));
   // Where `placeRunFiles` (`@appstrate/runner-pi`) writes each input file in the workspace.
@@ -97,6 +104,7 @@ export function buildPlatformPrompt(
     ...(launchedAt ? { launchedAt } : {}),
     ...(launchedBy ? { launchedBy } : {}),
     ...(launchesRuns ? { launchesRuns } : {}),
+    ...(facts.continues ? { continues: facts.continues } : {}),
     ...(uploads && uploads.length > 0 ? { uploads } : {}),
     availableIntegrationIds: spawnedIds,
     ...(unavailableIntegrations.length > 0 ? { unavailableIntegrations } : {}),
@@ -111,7 +119,7 @@ export function buildPlatformPrompt(
   // it stays. This keeps a single source of truth for each tool's
   // signature and avoids a stale/partial in-prompt list that would
   // contradict the live tool set.
-  return renderPlatformPrompt(inputs);
+  return { ...renderPlatformPrompt(inputs), agentPrompt: inputs.template };
 }
 
 /**

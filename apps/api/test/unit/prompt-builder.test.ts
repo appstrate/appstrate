@@ -349,7 +349,7 @@ describe("buildEnrichedPrompt — core structure", () => {
   it("omits timeout when not specified", () => {
     const ctx = baseContext({ timeout: undefined });
     const prompt = buildEnrichedPrompt(ctx);
-    expect(prompt).not.toContain("**Timeout**");
+    expect(prompt).not.toMatch(/You have \d+ seconds/);
   });
 });
 

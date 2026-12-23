@@ -32,6 +32,7 @@ import {
   type KnownApi,
   type Model,
   type ModelRuntime,
+  type PiCodingAgentSdk,
   type Transport,
 } from "./pi-sdk.ts";
 import { routeModelRequests, type ModelRequestRoute } from "./model-requests.ts";
@@ -61,6 +62,16 @@ import {
 } from "./transcript/timing.ts";
 import { createModelRequestMeter } from "./transcript/usage.ts";
 import {
+  buildTranscriptHistory,
+  givenText,
+  piSummaryTokens,
+  resolveSummaryCheckpoint,
+  type TranscriptHost,
+} from "./transcript/history.ts";
+import { reconstructPiSession } from "./transcript/session.ts";
+import { createEntryAnchors, type EntryAnchors } from "./transcript/anchors.ts";
+import { createPromptReturn, type PromptReturn } from "./transcript/given-back.ts";
+import {
   createChildRunNotices,
   outputRefusal,
   type ChildRunNotices,
@@ -77,7 +88,8 @@ import { deriveResponseReserveTokens } from "@appstrate/core/token-budget";
 import { classifyModelError } from "@appstrate/core/model-error";
 import type { RunEvent, ExecutionContext } from "@appstrate/afps-runtime/types";
 import { transcriptEntryEvent } from "@appstrate/afps-runtime/events";
-import type { TranscriptEntryBody } from "@appstrate/core/transcript";
+import type { TranscriptEntry, TranscriptEntryBody } from "@appstrate/core/transcript";
+import type { EventReceipt } from "@appstrate/afps-runtime/interfaces";
 import {
   buildMetric,
   emptyRunResult,
@@ -221,9 +233,21 @@ export interface PiRunnerOptions {
    * The run's task: the first user message, which opens the run's one turn.
    * In Appstrate, the `task` of `renderPlatformPrompt` (the run's data, then
    * the agent's prompt). Minimal consumers can pass
-   * `renderPrompt({ template: bundle.prompt, context })`.
+   * `renderPrompt({ template: bundle.prompt, context })`. Given in parts, the
+   * model reads them a blank line apart, and the transcript holds one text part
+   * for each.
    */
-  task: string;
+  task: string | readonly string[];
+  /**
+   * The transcripts of the runs this one goes on from, oldest first, up to its own task: the
+   * conversation the session opens on. `host` says which model wrote each message.
+   */
+  history?: { entries: readonly TranscriptEntry[]; host: TranscriptHost };
+  /**
+   * The agent's prompt, as {@link task} or {@link history} holds it: once a summary replaced the
+   * message it was in, it is given back beside the summary. Omitted: nothing is.
+   */
+  agentPrompt?: string;
   /** Working directory for the Pi session. Defaults to `process.cwd()`. */
   cwd?: string;
   /** Directory Pi SDK uses for per-session scratch. Defaults to `/tmp/pi-agent`. */
@@ -276,7 +300,8 @@ export interface PiRunnerOptions {
   childRuns?: ChildRunPort;
   /**
    * The conversation this run is a turn of, as its provider is told it (`piSessionId`): the key of
-   * its prompt cache. No two runs at once may share one. Omitted: Pi draws one for the session.
+   * its prompt cache, and nothing else. Two runs that continue the same one may share it at once:
+   * each has a session of its own. Omitted: Pi draws one for the session.
    */
   sessionId?: string;
   /** Pi SDK retry on transient 429/5xx. Default `true`; off when an outer layer retries. */
@@ -477,9 +502,11 @@ export class PiRunner {
     const runId = context.runId;
     const output = emptyRunResult();
 
-    const emit = (event: RunEvent): Promise<void> => eventSink.handle(event);
+    const emit = async (event: RunEvent): Promise<void> => {
+      await eventSink.handle(event);
+    };
     const internalSink: InternalSink = {
-      emit,
+      emit: (event) => eventSink.handle(event),
       recordOutput: (data) => {
         output.output = data;
       },
@@ -655,7 +682,8 @@ export class PiRunner {
     signal: AbortSignal | undefined,
     onDriverReady?: (driver: TranscriptDriver) => void,
   ): Promise<void> {
-    const { model, apiKey, systemPrompt, task } = this.opts;
+    const { model, apiKey, systemPrompt, history, agentPrompt } = this.opts;
+    const taskParts = typeof this.opts.task === "string" ? [this.opts.task] : this.opts.task;
     // Session construction sits between "runtime ready" and the first model
     // call, where nothing else is measured. The marks below split it by step.
     const setupStart = performance.now();
@@ -702,6 +730,20 @@ export class PiRunner {
       enabled: this.opts.modelCompaction ?? true,
     });
 
+    const baseTokens = sdk.estimateTokens({
+      role: "user",
+      content: [{ type: "text", text: systemPrompt }],
+      timestamp: 0,
+    });
+    const promptReturn = agentPrompt
+      ? createPromptReturn(agentPrompt, sdk, { baseTokens, sizing: budget })
+      : undefined;
+    const { session: sessionManager, origins } = reconstructPiSession(
+      sdk.SessionManager,
+      openingHistory(history, sessionModel, { sdk, baseTokens, promptReturn }),
+      { cwd, ...(this.opts.sessionId ? { id: this.opts.sessionId } : {}) },
+    );
+
     // The driver exists before any prompt, so before any harness tool runs. An
     // accepted `output` is folded into the run's result unbounded: the step the
     // transcript keeps is bounded like every entry.
@@ -730,6 +772,7 @@ export class PiRunner {
         : []),
       ...(fileUploader ? [buildPublishFileExtension(fileUploader, recordHarnessStep)] : []),
       ...(hosted ? [workspacelessPrompt(systemPrompt)] : []),
+      ...(promptReturn ? [promptReturn.extension] : []),
     ];
     const requests = createModelRequestMeter();
     const session = await createPiSession({
@@ -747,10 +790,7 @@ export class PiRunner {
       extensionFactories: [...(this.opts.extensionFactories ?? []), ...harnessExtensions],
       toolBudget: this.opts.toolBudget,
       ...(this.opts.temperature !== undefined ? { temperature: this.opts.temperature } : {}),
-      sessionManager: sdk.SessionManager.inMemory(
-        cwd,
-        this.opts.sessionId ? { id: this.opts.sessionId } : undefined,
-      ),
+      sessionManager,
       compaction: budget.compaction,
       transport: this.opts.transport ?? "auto",
       // Pi SDK's built-in retry covers transient 429/5xx upstream — including
@@ -809,6 +849,8 @@ export class PiRunner {
           return presentation ? { presentation } : undefined;
         },
         ...(signal ? { stopSignal: signal } : {}),
+        anchors: createEntryAnchors(sessionManager, origins),
+        ...(promptReturn ? { onSummary: (summary) => void promptReturn.summarized(summary) } : {}),
         // Abort the SDK loop at the end of the turn in which `output` settled the run
         // (delivered, or refused too often). `session.abort()` resolves once the agent
         // is idle; detached because the driver callback is synchronous.
@@ -842,7 +884,7 @@ export class PiRunner {
       };
 
       // Mid-run wall-clock steering: the agent has no clock, the budget is stated
-      // once in the system prompt. The checkpoints count from here, after session
+      // once, in its task. The checkpoints count from here, after session
       // construction, a delta D after the watchdog's `runStart`: each nudge fires D
       // late and advertises D seconds more than the watchdog grants. Accepted: D is
       // sub-second to a few seconds against budgets of minutes. A checkpoint passing while the
@@ -881,7 +923,7 @@ export class PiRunner {
       await driver.emitEntry({
         kind: "message",
         role: "user",
-        parts: [{ type: "text", content: task }],
+        parts: taskParts.map((content) => ({ type: "text", content })),
       });
       void driver.emitStep("runtime_ready", "info", {
         ...(this.opts.launch
@@ -896,7 +938,7 @@ export class PiRunner {
         create_session_ms: setupTimings.createSessionMs,
       });
       try {
-        await prompt(task);
+        await prompt(taskParts.join("\n\n"));
         if (notices) {
           await abortRace.race(
             notices.settle({
@@ -1254,24 +1296,67 @@ export async function waitForCompactionToSettle(
  * transcript step does not carry whole (the accepted `output`, bounded in its step).
  */
 export interface InternalSink {
-  emit(event: RunEvent): Promise<void>;
+  emit(event: RunEvent): Promise<EventReceipt | void>;
   /** The run's `output`, as the `output` tool accepted it. */
   recordOutput(data: unknown): void;
 }
 
+/** The history a run's session opens on: that of the runs it continues, from its newest summary on. */
+function openingHistory(
+  history: PiRunnerOptions["history"],
+  model: PiModelConfig,
+  {
+    sdk,
+    baseTokens,
+    promptReturn,
+  }: {
+    sdk: Pick<PiCodingAgentSdk, "estimateTokens" | "convertToLlm">;
+    baseTokens: number;
+    promptReturn: PromptReturn | undefined;
+  },
+) {
+  if (!history) return { history: [], origins: [] };
+  const { entries, host } = history;
+  const found = resolveSummaryCheckpoint(entries);
+  const kept = found
+    ? entries.slice(found.startIndex).flatMap((entry) => givenText(entry) ?? [])
+    : [];
+  return buildTranscriptHistory(
+    entries,
+    { api: model.api, provider: model.provider, model: model.id },
+    {
+      estimateTokens: sdk.estimateTokens,
+      baseTokens,
+      host,
+      ...(found
+        ? {
+            checkpoint: {
+              ...found,
+              summaryTokens:
+                promptReturn?.summarized(found, kept) ?? piSummaryTokens(sdk, found.text),
+            },
+          }
+        : {}),
+    },
+  );
+}
+
 /**
- * A compaction step's `first_kept_entry_id` is an id of Pi's in-memory session: only the chat
- * resolves it (into `kept_from_entry_id`), and no reader of a run can.
+ * A compaction step's `first_kept_entry_id` is an id of Pi's in-memory session, which no reader
+ * resolves: the step names the transcript entry behind it instead. Without one, a later run that
+ * reads the step skips it and starts from the whole history.
  */
-function withoutPiEntryId(entry: TranscriptEntryBody): TranscriptEntryBody {
+function anchoredStep(entry: TranscriptEntryBody, anchors?: EntryAnchors): TranscriptEntryBody {
   if (entry.kind !== "step" || entry.type !== "compaction") return entry;
-  const { first_kept_entry_id: _piId, ...data } = entry.data;
-  return { ...entry, data };
+  const { first_kept_entry_id: piEntryId, ...data } = entry.data;
+  const keptFrom = anchors?.keptFrom(piEntryId);
+  return { ...entry, data: { ...data, ...(keptFrom ? { kept_from_entry_id: keptFrom } : {}) } };
 }
 
 /**
  * The transcript driver of a run: each entry goes to the sink as an `appstrate.transcript.entry`,
- * the usage as an `appstrate.metric`, and the run's `stopSignal` is its requested stop.
+ * the usage as an `appstrate.metric`, and the run's `stopSignal` is its requested stop. `anchors`
+ * is told the id the sink stored each entry under, `onSummary` each summary before the next request.
  *
  * @internal
  */
@@ -1281,14 +1366,25 @@ export function driveRunTranscript(
   runId: string,
   options: Omit<TranscriptDriverOptions, "onEntry" | "onUsage" | "stopRequested"> & {
     stopSignal?: AbortSignal;
+    anchors?: EntryAnchors;
+    onSummary?: (summary: { text: string; tokensAfter: number }) => void;
   } = {},
 ): TranscriptDriver {
-  const { stopSignal, ...driverOptions } = options;
+  const { stopSignal, anchors, onSummary, ...driverOptions } = options;
   return createTranscriptDriver(session, {
     ...driverOptions,
     stopRequested: () => stopSignal?.aborted === true,
-    onEntry: (entry) => sink.emit(transcriptEntryEvent(runId, withoutPiEntryId(entry))),
-    onUsage: ({ usage, cost }) =>
-      sink.emit(buildMetric({ timestamp: Date.now(), runId }, usage, cost)),
+    onEntry: async (entry, source) => {
+      if (entry.kind === "step" && entry.type === "compaction") {
+        const { summary, tokens_after: tokensAfter } = entry.data;
+        onSummary?.({ text: String(summary), tokensAfter: Number(tokensAfter ?? 0) });
+      }
+      const receipt = await sink.emit(transcriptEntryEvent(runId, anchoredStep(entry, anchors)));
+      const message = source ?? givenText(entry);
+      if (receipt && message !== undefined) anchors?.stored(message, receipt.entryId);
+    },
+    onUsage: async ({ usage, cost }) => {
+      await sink.emit(buildMetric({ timestamp: Date.now(), runId }, usage, cost));
+    },
   });
 }

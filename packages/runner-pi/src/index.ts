@@ -85,7 +85,6 @@ export {
 // A transcript read back into a Pi session: the next turn of a conversation, or of a chain of runs.
 export {
   buildTranscriptHistory,
-  piSummaryTokens,
   resolveSummaryCheckpoint,
   type HistoryModel,
   type SummaryCheckpoint,
@@ -94,6 +93,14 @@ export {
   type TranscriptHost,
 } from "./transcript/history.ts";
 export { piSessionId, reconstructPiSession } from "./transcript/session.ts";
+export { createEntryAnchors } from "./transcript/anchors.ts";
+export {
+  givenBackBudget,
+  givenBackExtension,
+  roomAfterSummary,
+  startThatFits,
+  type GivenBack,
+} from "./transcript/given-back.ts";
 export { createAbortRace, settledWithin } from "./transcript/timing.ts";
 export { createModelRequestMeter } from "./transcript/usage.ts";
 

@@ -78,6 +78,52 @@ another relation than the tree's: a turn may continue a run of any tree, or of n
   run is never created on a turn deleted since.
 - An inline launch and a remote run refuse it: they have no saved agent, or no platform loop.
 
+### What the loop starts from
+
+`loadRunHistory` (`run-launcher/run-history.ts`) reads the transcripts of the turns, and `PiRunner`
+opens its session on them with the projection the chat uses (`packages/runner-pi/src/transcript/`).
+A provider reads its prompt cache by the exact start of a request, so the rule is: same version,
+model, connections and door, no summary, and the first request of a turn starts with the last one of
+the turn before, byte for byte. `run-continued-context.test.ts` holds it on the three wire formats.
+
+- **Read from the newest summary on.** Turns are read from the newest back to the one that holds what
+  the newest usable summary kept (`kept_from_entry_id` of its `compaction` step); a step that names
+  no entry is skipped, and without any the whole conversation is read. A turn deleted or purged since
+  the launch fails the run, which never starts from less than it says.
+- **Reasoning goes back to its author alone**: the same model (`runs.model_id`), on the same connection
+  (`runs.model_credential_id`). Any other model reads the text, the calls and their results. A model
+  alias hides what serves it, so it is given no reasoning back.
+- **A turn that did not finish keeps what it finished.** A message cut short keeps its text; its open
+  reasoning and its calls, which never ran, are left out. A call whose result was never recorded is
+  answered as having none.
+- **The system prompt is built anew**, never replayed, and holds nothing that changes from one run to
+  the next: the launch instant, the time budget, the folder of a child in a shared workspace and the
+  files are stated in the task message.
+- **The session id is the conversation's** (`piSessionId`), so two runs that continue the same turn at
+  once share a cache key and nothing else.
+
+### What its message says
+
+`renderPlatformPrompt` with `continues` writes the new turn's task: the launch, this turn's input and
+files, and what the conversation does not already hold. The agent's prompt is not repeated (it is a
+text the run never fills in: input values are always listed under `## User Input`), unless the draft's
+changed since.
+
+- **The state (checkpoint, pinned slots, memories) is stated when it differs from what the model
+  knows** (`readKnownContext`, `afps-runtime/src/bundle/carried-state.ts`): for each value, the newest
+  of what a task message of the conversation stated and what a successful `pin` of it wrote. What
+  someone else changed since is stated again, what was deleted is said to be. What a summary replaced
+  is no longer known, so it is stated again.
+- **A previous turn that was cancelled, failed or ran out of time is named as such**, with the advice
+  to check what its last actions did.
+
+### After a summary
+
+A summary keeps no word of the agent's prompt, so every run, continued or not, is given it back right
+after the summary (`createPromptReturn`, `transcript/given-back.ts`, whose bound and budget the chat's
+skills share): in full when it fits, else its start, and never when the history kept still holds it.
+Like the chat's skills it is in no session and on no transcript.
+
 ## Launch
 
 `services/run-tree-launch.ts` launches through the services the REST doors call, never through
@@ -186,7 +232,7 @@ has one sandbox, the root's, and under a `separate` child the shared ones use th
   `/internal/integration-calls` with it, so the ingestion route judges the child as it judges any
   run. At its end only its own records are waited for. See `SIDECAR.md`, **Calling run**.
 - **Files.** What the platform places for a sharer (skills, input files, large results) goes under
-  `.runs/<runId>/`, in the usual layout; its prompt states those paths, and names the folder only
+  `.runs/<runId>/`, in the usual layout; its task states those paths, and names the folder only
   when its skills or input files are there. A sharer whose own
   integrations give it no workspace gets nothing placed. Who publishes `outputs/`:
   `FILES.md`, "`workspace/outputs/` sweep".

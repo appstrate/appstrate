@@ -83,6 +83,7 @@ import {
 } from "../run-loop/tool-sources/index.ts";
 import { createRunResourceResolver, describeRunResources } from "../run-loop/bundle-resources.ts";
 import { buildPlatformPrompt } from "./prompt-builder.ts";
+import { loadRunHistory } from "./run-history.ts";
 import { IN_PROCESS_PLATFORM_ORIGIN, inProcessRunTransport } from "./run-transport.ts";
 import { assertSandboxBackend, getSandboxBackend } from "../orchestrator/sandbox-backends.ts";
 import {
@@ -537,7 +538,9 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
           await owned?.end();
           if (loop.signal.aborted) return;
           const artifacts = publisher?.sweep
-            ? await publisher.sweep((step) => opened.handle(transcriptEntryEvent(runId, step)))
+            ? await publisher.sweep(async (step) => {
+                await opened.handle(transcriptEntryEvent(runId, step));
+              })
             : null;
           // Bounded, and it never rejects: a failed drain does not hold the terminal back.
           await openedSandbox?.flushCalls();
@@ -557,6 +560,9 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     if (!host && specs.length > 0) {
       throw new Error(`Run ${runId} has no row its integrations could act for`);
     }
+    // Before anything starts for the run: one whose conversation is gone fails here.
+    const conversation =
+      input.continuation && (await loadRunHistory({ orgId }, input.continuation, plan.llmConfig));
     const budget = largeResults.open(owner);
     const required = requiredIntegrationIds(plan);
     const locals = specs.filter((spec) => spec.sourceKind === "local");
@@ -718,11 +724,12 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
           }
         : {}),
     };
-    const { systemPrompt, task } = buildPlatformPrompt(input.context, plan, {
+    const { systemPrompt, taskParts, agentPrompt } = buildPlatformPrompt(input.context, plan, {
       ...(startedAt ? { launchedAt: startedAt } : {}),
       sharedRoot: placementRoot,
       ...(launchedBy ? { launchedBy } : {}),
       launchesRuns,
+      ...(conversation ? { continues: conversation.continues } : {}),
     });
     const bound = await bindModel(input, deps, fail);
     const outputSchema = readDeclaredOutputSchema(rootManifest(plan));
@@ -732,8 +739,10 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       ...(plan.llmConfig.cost ? {} : { unpriced: true }),
       ...(plan.llmConfig.contextWindow == null ? { contextWindowAssumed: true as const } : {}),
       systemPrompt,
-      task,
-      sessionId: piSessionId(orgId, runId),
+      task: taskParts,
+      ...(conversation ? { history: conversation.history } : {}),
+      agentPrompt,
+      sessionId: piSessionId(orgId, input.continuation?.conversationId ?? runId),
       ...(workspace ? { workspace: { port: workspace, readToolName } } : { noWorkspace: true }),
       fileUploader: publisher.uploader,
       ...(launchesRuns ? { childRuns: children } : {}),

@@ -171,6 +171,16 @@ describe("what the model read of a run", () => {
     },
   );
 
+  // A provider refuses a reasoning item with nothing after it, and refuses it on every later turn.
+  it("leaves out a message that holds nothing but reasoning", () => {
+    const built = project([
+      user("go"),
+      assistant([{ type: "reasoning", content: "hm", signature: "sig-1" }]),
+    ]);
+    expect(shape(built)).toEqual([["user", [text("go")]]]);
+    expect(built.origins).toEqual(["1"]);
+  });
+
   it("names a text to its provider only beside all of its reasoning", () => {
     const parts: AssistantParts = [
       { type: "reasoning", content: "hm", signature: "sig" },
@@ -215,6 +225,39 @@ describe("tool results", () => {
       ["e", "8"],
     ]);
     expect(built).toMatchObject({ toolCallCount: 5, toolResultCount: 5 });
+  });
+
+  // Some models number their calls from one again in each message.
+  it("orders the results of calls whose ids an earlier message used", () => {
+    const built = project([
+      calls("a", "b", "c"),
+      result("a", "A1"),
+      result("b", "B1"),
+      result("c", "C1"),
+      calls("a", "b"),
+      result("a", "A2"),
+      result("b", "B2"),
+    ]);
+    expect(built.history.slice(5).map((message) => message.content)).toEqual([
+      [text("A2")],
+      [text("B2")],
+    ]);
+  });
+
+  it("drops the result of a call cut short whose id an earlier message used", () => {
+    const built = project([
+      calls("a"),
+      result("a", "A1"),
+      assistant(
+        [
+          { type: "text", content: "Again" },
+          { type: "tool_call", id: "a", name: "tool_a", arguments: {} },
+        ],
+        { finish_reason: "length" },
+      ),
+      result("a", "not executed"),
+    ]);
+    expect(built.history.map(({ role }) => role)).toEqual(["assistant", "toolResult", "assistant"]);
   });
 
   it("keeps the blocks of a result in place, one that has no text as a pointer", () => {

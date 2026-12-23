@@ -72,9 +72,13 @@ export function deliveredText(event: unknown): string | undefined {
     message?: { role?: unknown; content?: unknown };
   };
   if (type !== "message_start" || message?.role !== "user") return undefined;
-  const { content } = message;
+  return contentText(message.content);
+}
+
+/** The text of a Pi message's content. */
+export function contentText(content: unknown): string {
   if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return undefined;
+  if (!Array.isArray(content)) return "";
   return content
     .map((part) =>
       part && typeof part === "object" && (part as { type?: unknown }).type === "text"

@@ -145,7 +145,13 @@ interface PiSessionOptions<S> {
 export async function createPiSession<S = PiAgentSession>(
   options: PiSessionOptions<S>,
 ): Promise<S> {
-  const { sdk, cwd, agentDir, model } = options;
+  const { sdk, cwd, agentDir } = options;
+  // A session rebuilt from a transcript holds no system message: folding them all into the
+  // leading prompt keeps that prompt in its place, on the conversation's every turn.
+  const model = {
+    ...options.model,
+    compat: { ...options.model.compat, supportsMidConvoSystemMessages: false },
+  };
   const step = options.step ?? (<T>(_step: PiSessionStep, work: Promise<T>) => work);
 
   const modelRuntime = await step(

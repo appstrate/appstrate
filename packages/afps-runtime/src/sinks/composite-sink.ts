@@ -36,7 +36,7 @@ export class CompositeSink implements EventSink {
     );
   }
 
-  private async runAll(promises: Promise<void>[], label: string): Promise<void> {
+  private async runAll(promises: Promise<unknown>[], label: string): Promise<void> {
     const results = await Promise.allSettled(promises);
     const failures = results.map((r, i) => ({ r, i })).filter(({ r }) => r.status === "rejected");
 

@@ -11,19 +11,22 @@
 
 import {
   createAbortRace,
+  createEntryAnchors,
   createModelRequestMeter,
   createPiSession,
   createTranscriptDriver,
   derivePiCompactionSettings,
+  givenBackExtension,
   loadPiCodingAgentSdk,
   piSessionId,
-  piSummaryTokens,
   PLATFORM_MODEL_TRANSPORT,
   prepareRequestedThinkingLevel,
   reconstructPiSession,
   resolveSummaryCheckpoint,
+  roomAfterSummary,
   routeModelRequests,
   settledWithin,
+  type GivenBack,
   type PiCodingAgentSdk,
   type PiSdkUsage,
   type TranscriptDriver,
@@ -71,11 +74,7 @@ import { presentedCalls } from "./call-presentation.ts";
 import { buildConversationHistory, userModelText } from "./transcript-session.ts";
 import { PI_CHAT_AGENT_DIR, PI_CHAT_CWD } from "./resource-loader.ts";
 import { openTurnLargeResults } from "./large-results.ts";
-import {
-  summarizedSkills,
-  summarizedSkillsExtension,
-  type SummarizedSkills,
-} from "./summarized-skills.ts";
+import { summarizedSkills } from "./summarized-skills.ts";
 
 type UserEntry = Extract<TranscriptEntry, { kind: "message"; role: "user" }>;
 
@@ -191,17 +190,6 @@ interface PiMessageLike {
   usage?: PiSdkUsage;
 }
 
-function firstText(message: PiMessageLike | undefined): string {
-  const content = message?.content;
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
-  const block = content.find(
-    (part): part is { type: "text"; text: string } =>
-      typeof part === "object" && part !== null && (part as { type?: unknown }).type === "text",
-  );
-  return block?.text ?? "";
-}
-
 /** Run one admitted chat turn to its end. Never rejects: a failure is recorded as entries. */
 export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
   const startedAt = Date.now();
@@ -308,13 +296,7 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
     const tools = toolsResult.value;
     const { estimateTokens, SessionManager } = sdk;
 
-    // The rebuilt session holds no system message: folding system messages into the leading
-    // prompt keeps the prompt in its place on every turn.
-    const piModel = {
-      ...model,
-      compat: { ...model.compat, supportsMidConvoSystemMessages: false },
-    };
-    const sizing = derivePiCompactionSettings(piModel);
+    const sizing = derivePiCompactionSettings(model);
     contextMeasure = {
       window: sizing.contextWindow,
       compactAt: sizing.contextWindow - sizing.compaction.reserveTokens,
@@ -326,7 +308,7 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
       thinkingLevel,
       thinkingBudgets,
     } = prepareRequestedThinkingLevel(
-      piModel,
+      model,
       input.generation.reasoning_level ?? DEFAULT_MODEL_REASONING_LEVEL,
     );
 
@@ -345,23 +327,17 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
       content: [{ type: "text", text: system }],
       timestamp: 0,
     });
-    const { compactAt } = contextMeasure;
     // The newest summary on the transcript, and the skills given back beside it.
     const summarized = () => {
       const found = resolveSummaryCheckpoint(transcript, (entryId) =>
         logger.warn("chat summary ignored: its kept history is not before it", { entryId }),
       );
       if (!found) return undefined;
-      const summaryTokens = piSummaryTokens(sdk, found.text);
-      // Pi counts no system prompt in a summary it makes before the turn's first request.
-      const carried = Math.max(
-        found.tokensAfter,
-        baseTokens + summaryTokens + sizing.compaction.keepRecentTokens,
-      );
+      const { summaryTokens, room } = roomAfterSummary(sdk, found, { baseTokens, sizing });
       const skills = input.readsSkills
         ? summarizedSkills(transcript, found, {
             shown: input.systemSkills,
-            room: compactAt - carried,
+            room,
             estimateTokens,
           })
         : undefined;
@@ -372,7 +348,7 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
     };
     const replayed = summarized();
     const checkpoint = replayed?.checkpoint;
-    let givenBack: Promise<SummarizedSkills | undefined> = Promise.resolve(replayed?.skills);
+    let givenBack: Promise<GivenBack | undefined> = Promise.resolve(replayed?.skills);
     const userEntries = [
       ...input.history
         .slice(checkpoint?.startIndex ?? 0)
@@ -440,7 +416,7 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
       extensionFactories: [
         ...tools.extensionFactories,
         ...(modelBinding.authMode === "proxy" ? [modelBinding.authExtension] : []),
-        summarizedSkillsExtension(() => givenBack),
+        givenBackExtension(() => givenBack),
       ],
       toolBudget: largeResults.tokenBudget,
       ...(input.generation.temperature != null
@@ -477,30 +453,14 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
     const typedSession = session as unknown as PiChatSession;
     piSession = typedSession;
 
-    // Each Pi message of this turn, by object, to the position its entry gets: a summary's kept
-    // history may start on one of them.
-    const positions = new WeakMap<object, Promise<number>>();
-    let repromptPosition: Promise<number> | undefined;
-    const keptFromPosition = async (piEntryId: unknown): Promise<number> => {
-      if (typeof piEntryId === "string") {
-        const stored = reconstruction.origins.get(piEntryId);
-        if (stored) return Number(stored);
-        const piEntry = (
-          sessionManager as unknown as {
-            getEntry(id: string): { type?: string; message?: PiMessageLike } | undefined;
-          }
-        ).getEntry(piEntryId);
-        const message = piEntry?.message;
-        if (message) {
-          const own = positions.get(message);
-          if (own) return own;
-          const reprompt =
-            message.role === "user" && firstText(message) === CHAT_FINAL_STEP_SYSTEM_PROMPT;
-          if (reprompt && repromptPosition) return repromptPosition;
-        }
-      }
-      return Number(prompt.id);
-    };
+    const anchors = createEntryAnchors(sessionManager, reconstruction.origins);
+    anchors.stored(promptText, prompt.id);
+    /** A failed store is reported where its entry is appended. */
+    const anchor = (message: object | string, stored: Promise<number>): void =>
+      void stored.then(
+        (position) => anchors.stored(message, String(position)),
+        () => {},
+      );
 
     const lookupTools = mcpTools?.lookupTools;
     const callPresentations = mcpTools?.callPresentations;
@@ -530,11 +490,8 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
             typeof entry.data.tokens_after === "number" && entry.data.tokens_after > 0
               ? entry.data.tokens_after
               : undefined;
-          // Handed as a promise: its place in the turn is taken now, whatever the anchor's wait.
-          body = keptFromPosition(entry.data.first_kept_entry_id).then((keptFrom) => ({
-            ...entry,
-            data: { ...entry.data, kept_from_entry_id: String(keptFrom) },
-          }));
+          const keptFrom = anchors.keptFrom(entry.data.first_kept_entry_id) ?? prompt.id;
+          body = { ...entry, data: { ...entry.data, kept_from_entry_id: keptFrom } };
         }
         const message = source as PiMessageLike | undefined;
         if (entry.kind === "message" && entry.role === "assistant" && message) {
@@ -555,7 +512,7 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
         const callId =
           entry.kind === "message" && entry.role === "tool" ? entry.parts[0]?.id : undefined;
         const stored = append(body, callId && endedRuns.get(callId));
-        if (source) positions.set(source, stored);
+        if (source) anchor(source, stored);
         if (entry.kind === "step" && entry.type === "compaction") {
           // Set before Pi's next request, which waits for it; a failed store is thrown below.
           givenBack = stored.then(
@@ -614,10 +571,13 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
           stepCount: turnDriver.modelCalls(),
           toolStepBudget: CHAT_TOOL_STEP_BUDGET,
         });
-        repromptPosition = recordStep("reprompt", "info", {
-          text: CHAT_FINAL_STEP_SYSTEM_PROMPT,
-          reason: "tool_step_budget",
-        });
+        anchor(
+          CHAT_FINAL_STEP_SYSTEM_PROMPT,
+          recordStep("reprompt", "info", {
+            text: CHAT_FINAL_STEP_SYSTEM_PROMPT,
+            reason: "tool_step_budget",
+          }),
+        );
         await abortRace.race(stepCap.runFinalStep(typedSession));
       }
     } catch (err) {

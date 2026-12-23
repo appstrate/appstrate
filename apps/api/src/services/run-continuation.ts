@@ -37,6 +37,8 @@ export interface ConversationTurn {
   versionRef: string;
   modelId: string | null;
   modelLabel: string | null;
+  /** The connection that served it; `null` for a platform key or an alias. */
+  modelCredentialId: string | null;
   checkpoint: unknown;
 }
 
@@ -161,6 +163,7 @@ async function readTurns(
         versionRef: runs.versionRef,
         modelId: runs.modelId,
         modelLabel: runs.modelLabel,
+        modelCredentialId: runs.modelCredentialId,
         checkpoint: runs.checkpoint,
       },
       previousRunId: runs.previousRunId,

@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/** What `loadRunHistory` reads of the turns a run continues, and whose reasoning it hands back. */
+
+import { beforeEach, describe, expect, it } from "bun:test";
+import { eq } from "drizzle-orm";
+import { transcriptEntries } from "@appstrate/db/schema";
+import type { TranscriptEntryBody } from "@appstrate/core/transcript";
+import type { ConversationTurn, RunContinuation } from "../../../src/services/run-continuation.ts";
+import { loadRunHistory } from "../../../src/services/run-launcher/run-history.ts";
+import type { AppstrateRunPlan } from "../../../src/services/run-launcher/types.ts";
+import { appendTranscriptEntry } from "../../../src/services/state/transcript.ts";
+import { createTestContext, type TestContext } from "../../helpers/auth.ts";
+import { seedTurn } from "../../helpers/conversation-fixtures.ts";
+import { db, truncateAll } from "../../helpers/db.ts";
+import { seedAgent, seedOrgModelProviderKey } from "../../helpers/seed.ts";
+
+const MODEL = {
+  providerId: "openai",
+  apiShape: "openai-responses",
+  baseUrl: "https://api.openai.com/v1",
+  modelId: "gpt-6-sol",
+  aliasId: "preset-1",
+  apiKey: "unused",
+  label: "GPT",
+} as unknown as AppstrateRunPlan["llmConfig"];
+
+const said = (content: string): TranscriptEntryBody => ({
+  kind: "message",
+  role: "assistant",
+  model: "gpt-6-sol",
+  parts: [{ type: "text", content }],
+});
+const summary = (keptFrom?: string): TranscriptEntryBody => ({
+  kind: "step",
+  type: "compaction",
+  level: "info",
+  data: { summary: "So far.", ...(keptFrom ? { kept_from_entry_id: keptFrom } : {}) },
+});
+
+describe("loadRunHistory", () => {
+  let ctx: TestContext;
+  let agentId: string;
+
+  beforeEach(async () => {
+    await truncateAll();
+    ctx = await createTestContext({ orgSlug: "history" });
+    agentId = `@${ctx.org.slug}/assistant`;
+    await seedAgent({ id: agentId, orgId: ctx.orgId });
+  });
+
+  /** Three turns, each its task then an answer; the turns, and the id of each answer. */
+  async function conversation(over: Partial<Parameters<typeof seedTurn>[2]> = {}) {
+    const answers: string[] = [];
+    const turns: ConversationTurn[] = [];
+    let previous: Awaited<ReturnType<typeof seedTurn>> | undefined;
+    for (const text of ["one", "two", "three"]) {
+      previous = await seedTurn(ctx, agentId, {
+        ...(previous ? { previous } : {}),
+        modelId: "preset-1",
+        ...over,
+      });
+      answers.push(await append(previous.id, said(text)));
+      turns.push({ ...previous, runId: previous.id });
+    }
+    return { answers, turns: turns as unknown as RunContinuation["turns"] };
+  }
+
+  const append = async (runId: string, entry: TranscriptEntryBody) =>
+    String(await appendTranscriptEntry({ orgId: ctx.orgId }, { runId }, entry));
+
+  const load = (turns: RunContinuation["turns"], model = MODEL) =>
+    loadRunHistory({ orgId: ctx.orgId }, { conversationId: turns[0].runId, turns }, model);
+
+  const textsOf = async (loading: ReturnType<typeof load>) =>
+    (await loading).history.entries.flatMap((entry) =>
+      entry.kind === "message" && entry.role === "assistant"
+        ? entry.parts.map((part) => (part.type === "text" ? part.content : ""))
+        : [],
+    );
+
+  it("reads no turn older than the one that holds what the newest summary kept", async () => {
+    const { answers, turns } = await conversation();
+    await append(turns[2]!.runId, summary(answers[1]));
+    // The first turn could not be read any more: nothing asks for it.
+    await db.delete(transcriptEntries).where(eq(transcriptEntries.runId, turns[0].runId));
+    expect(await textsOf(load(turns))).toEqual(["two", "three"]);
+  });
+
+  it("goes back past an older summary to what the newest kept", async () => {
+    const { answers, turns } = await conversation();
+    await append(turns[1]!.runId, summary(answers[1]));
+    await append(turns[2]!.runId, summary(answers[0]));
+    expect(await textsOf(load(turns))).toEqual(["one", "two", "three"]);
+  });
+
+  it("reads the whole conversation when a summary does not say what it kept", async () => {
+    const { turns } = await conversation();
+    await append(turns[2]!.runId, summary());
+    expect(await textsOf(load(turns))).toEqual(["one", "two", "three"]);
+  });
+
+  it("refuses a conversation one turn of which lost its transcript", async () => {
+    const { turns } = await conversation();
+    await db.delete(transcriptEntries).where(eq(transcriptEntries.runId, turns[1]!.runId));
+    await expect(load(turns)).rejects.toThrow(`run '${turns[1]!.runId}' has no transcript left`);
+  });
+
+  it("gives reasoning back to the model that wrote it, on the connection it was served by", async () => {
+    const key = await seedOrgModelProviderKey({ orgId: ctx.orgId, providerId: "openai" });
+    const { turns } = await conversation({ modelCredentialId: key.id });
+    const own = async (over: Partial<typeof MODEL>) => {
+      const { entries, host } = (await load(turns, { ...MODEL, credentialId: key.id, ...over }))
+        .history;
+      const answer = entries.find((entry) => entry.kind === "message" && entry.role !== "user");
+      return host.byRunningModel(answer as Parameters<typeof host.byRunningModel>[0]);
+    };
+    expect(await own({})).toBe(true);
+    expect(await own({ credentialId: crypto.randomUUID() })).toBe(false);
+    expect(await own({ aliasId: "preset-2" })).toBe(false);
+    expect(await own({ modelId: "gpt-5.6-sol" })).toBe(false);
+    expect(await own({ aliased: true })).toBe(false);
+  });
+});

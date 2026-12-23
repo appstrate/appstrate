@@ -1816,7 +1816,7 @@ describe("a run of a tree", () => {
     const asked = JSON.stringify(model.requests[0]!.body);
     expect(asked).toContain(CHILD_IS_TOLD);
     // Its own timeout is 60 seconds: it is told the time its parent leaves it.
-    expect(asked).toMatch(/You have [23]\d seconds to complete this task/);
+    expect(asked).toMatch(/You have [23]\d seconds to complete this run/);
     expect(asked).toContain("appstrate://run-result/");
     // It launches runs itself: ending its turn is how it waits for them.
     expect(asked).toContain("it is how you wait");

@@ -10,7 +10,7 @@ import { spyOn } from "bun:test";
 import type { InternalSink, PromptableSession, ToolWideningSession } from "../src/pi-runner.ts";
 import type { DrivableSession, TranscriptDriver } from "../src/transcript/driver.ts";
 import type { MeteredRequest, ModelRequestMeter, PiUsage } from "../src/transcript/usage.ts";
-import { readTranscriptEntryEvent } from "@appstrate/afps-runtime/events";
+import { readTranscriptEntryEvent, TRANSCRIPT_ENTRY_EVENT } from "@appstrate/afps-runtime/events";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -119,13 +119,13 @@ export function createFakeSession(
 
 /**
  * Capture-all {@link EventSink}. Records every handled event and the
- * finalize argument for assertion.
+ * finalize argument for assertion. A transcript entry is answered with its id,
+ * its position in the transcript from 1, as the platform's store answers it.
  */
 interface CaptureSink extends EventSink {
   events: RunEvent[];
   finalized: RunResult | null;
   finalizeCalls: number;
-  handle: (event: RunEvent) => Promise<void>;
   finalize: (result: RunResult) => Promise<void>;
 }
 
@@ -137,6 +137,8 @@ export function createCaptureSink(): CaptureSink {
     finalizeCalls: 0,
     handle: async (event: RunEvent) => {
       events.push(event);
+      if (event.type === TRANSCRIPT_ENTRY_EVENT)
+        return { entryId: String(entriesOf(events).length) };
     },
     finalize: async (result: RunResult) => {
       sink.finalized = result;

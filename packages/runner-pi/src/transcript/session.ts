@@ -30,15 +30,15 @@ interface SessionManagerFactory<T extends SessionManagerLike> {
 
 /**
  * The disposable Pi session of a projected history, and the transcript entry each Pi entry it
- * appended comes from. A summary goes right after the first kept message; Pi ignores an assistant
+ * appended comes from. Pi draws an id when none is given. A summary goes right after the first kept message; Pi ignores an assistant
  * stamped at or before its summary entry, so what follows is restamped past it.
  */
 export function reconstructPiSession<T extends SessionManagerLike>(
   SessionManager: SessionManagerFactory<T>,
   turn: Pick<TranscriptHistory, "history" | "origins" | "summary">,
-  { cwd, id }: { cwd: string; id: string },
+  { cwd, id }: { cwd: string; id?: string },
 ): { session: T; origins: Map<string, string> } {
-  const session = SessionManager.inMemory(cwd, { id });
+  const session = SessionManager.inMemory(cwd, id === undefined ? undefined : { id });
   const origins = new Map<string, string>();
   const append = (message: Message, index: number) => {
     origins.set(session.appendMessage(message), turn.origins[index]!);

@@ -107,7 +107,7 @@ export function cutToInlineCap(text: string, reason: string): string {
 }
 
 /** Never ends the head on the high half of a surrogate pair. */
-function headBoundary(text: string, index: number): number {
+export function headBoundary(text: string, index: number): number {
   return isLowSurrogate(text.charCodeAt(index)) ? index - 1 : index;
 }
 

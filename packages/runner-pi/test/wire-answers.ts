@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/** What a scripted model answers, in the wire format of the three providers a run may call. */
+
+export type WireFormat = "anthropic-messages" | "openai-responses" | "openai-completions";
+
+export interface WireCall {
+  id: string;
+  name: string;
+  /** As the model wrote them: an object is serialized, a string sent as it is. */
+  arguments: unknown;
+}
+
+export interface WireAnswer {
+  /** Signed as the format signs it: only the model that wrote it may be given it back. */
+  reasoning?: string;
+  text?: string;
+  calls?: readonly WireCall[];
+  /** What the usage says of the prompt. */
+  promptTokens?: number;
+  /** Tells this answer's own items from another's. */
+  id?: string;
+}
+
+const argumentsOf = (call: WireCall): string =>
+  typeof call.arguments === "string" ? call.arguments : JSON.stringify(call.arguments);
+
+function anthropicEvents({ reasoning, text, calls = [], promptTokens = 100, id }: WireAnswer) {
+  const blocks = [
+    ...(reasoning !== undefined
+      ? [
+          {
+            block: { type: "thinking", thinking: "", signature: "" },
+            deltas: [
+              { type: "thinking_delta", thinking: reasoning },
+              { type: "signature_delta", signature: `sig_${id}` },
+            ],
+          },
+        ]
+      : []),
+    ...(text !== undefined
+      ? [{ block: { type: "text", text: "" }, deltas: [{ type: "text_delta", text }] }]
+      : []),
+    ...calls.map((call) => ({
+      block: { type: "tool_use", id: call.id, name: call.name, input: {} },
+      deltas: [{ type: "input_json_delta", partial_json: argumentsOf(call) }],
+    })),
+  ];
+  return [
+    {
+      type: "message_start",
+      message: {
+        id: `msg_${id}`,
+        type: "message",
+        role: "assistant",
+        model: "m",
+        content: [],
+        usage: { input_tokens: promptTokens, output_tokens: 0 },
+      },
+    },
+    ...blocks.flatMap(({ block, deltas }, index) => [
+      { type: "content_block_start", index, content_block: block },
+      ...deltas.map((delta) => ({ type: "content_block_delta", index, delta })),
+      { type: "content_block_stop", index },
+    ]),
+    {
+      type: "message_delta",
+      delta: { stop_reason: calls.length > 0 ? "tool_use" : "end_turn" },
+      usage: { output_tokens: 5 },
+    },
+    { type: "message_stop" },
+  ];
+}
+
+function responsesEvents({ reasoning, text, calls = [], promptTokens = 100, id }: WireAnswer) {
+  const items: Array<Record<string, unknown>> = [
+    ...(reasoning !== undefined
+      ? [
+          {
+            type: "reasoning",
+            id: `rs_${id}`,
+            summary: [{ type: "summary_text", text: reasoning }],
+            encrypted_content: `enc_${id}`,
+          },
+        ]
+      : []),
+    ...(text !== undefined
+      ? [
+          {
+            type: "message",
+            id: `msg_${id}`,
+            role: "assistant",
+            status: "completed",
+            phase: calls.length > 0 ? "commentary" : "final_answer",
+            content: [{ type: "output_text", text, annotations: [] }],
+          },
+        ]
+      : []),
+    ...calls.map((call, at) => ({
+      type: "function_call",
+      id: `fc_${id}_${at}`,
+      call_id: call.id,
+      name: call.name,
+      arguments: argumentsOf(call),
+    })),
+  ];
+  return [
+    ...items.flatMap((item, output_index) => [
+      {
+        type: "response.output_item.added",
+        output_index,
+        item:
+          item.type === "function_call"
+            ? { ...item, arguments: "" }
+            : item.type === "message"
+              ? { ...item, content: [] }
+              : { ...item, summary: [] },
+      },
+      { type: "response.output_item.done", output_index, item },
+    ]),
+    {
+      type: "response.completed",
+      response: {
+        id: `resp_${id}`,
+        status: "completed",
+        output: items,
+        usage: { input_tokens: promptTokens, output_tokens: 5, total_tokens: promptTokens + 5 },
+      },
+    },
+  ];
+}
+
+function completionsChunks({ reasoning, text, calls = [], promptTokens = 100, id }: WireAnswer) {
+  const chunk = (delta: unknown, finish: string | null, usage?: unknown) => ({
+    id: `chatcmpl_${id}`,
+    object: "chat.completion.chunk",
+    created: 0,
+    model: "m",
+    choices: [{ index: 0, delta, finish_reason: finish }],
+    ...(usage ? { usage } : {}),
+  });
+  return [
+    ...(reasoning !== undefined
+      ? [chunk({ role: "assistant", reasoning_content: reasoning }, null)]
+      : []),
+    chunk(
+      {
+        role: "assistant",
+        ...(text !== undefined ? { content: text } : {}),
+        ...(calls.length > 0
+          ? {
+              tool_calls: calls.map((call, index) => ({
+                index,
+                id: call.id,
+                type: "function",
+                function: { name: call.name, arguments: argumentsOf(call) },
+              })),
+            }
+          : {}),
+      },
+      null,
+    ),
+    chunk({}, calls.length > 0 ? "tool_calls" : "stop", {
+      prompt_tokens: promptTokens,
+      completion_tokens: 5,
+      total_tokens: promptTokens + 5,
+    }),
+  ];
+}
+
+/** `answer` as the event stream of `format`. */
+export function wireResponse(format: WireFormat, answer: WireAnswer): Response {
+  const own = { id: "1", ...answer };
+  const events: Array<Record<string, unknown>> =
+    format === "anthropic-messages"
+      ? anthropicEvents(own)
+      : format === "openai-responses"
+        ? responsesEvents(own)
+        : completionsChunks(own);
+  const frames = events.map(
+    (event) =>
+      `${format === "anthropic-messages" ? `event: ${String(event.type)}\n` : ""}data: ${JSON.stringify(event)}\n\n`,
+  );
+  return new Response(
+    frames.join("") + (format === "openai-completions" ? "data: [DONE]\n\n" : ""),
+    { headers: { "Content-Type": "text/event-stream" } },
+  );
+}
+
+type Wire = Record<string, unknown>;
+
+/** The breakpoint moves to the newest message; it is no part of the cached text. */
+const bytes = (value: unknown): string =>
+  JSON.stringify(value, (key, inner: unknown) => (key === "cache_control" ? undefined : inner)) ??
+  "";
+
+const messagesOf = (body: string): Wire[] => {
+  const { messages, input } = JSON.parse(body) as { messages?: Wire[]; input?: Wire[] };
+  return messages ?? input ?? [];
+};
+
+/** The instructions open the conversation of the OpenAI formats; Anthropic's are beside it. */
+const opensWithInstructions = ([first]: Wire[]): boolean =>
+  first?.role === "system" || first?.role === "developer";
+
+/** A request's conversation, each message as the bytes sent, its instructions left out. */
+export function sentMessages(body: string): string[] {
+  const messages = messagesOf(body);
+  return messages.slice(opensWithInstructions(messages) ? 1 : 0).map(bytes);
+}
+
+/** What a provider caches ahead of the conversation: the tools, then the instructions. */
+export function sentOpening(body: string): { tools: string; instructions: string } {
+  const { tools, system, instructions } = JSON.parse(body) as Wire;
+  const messages = messagesOf(body);
+  return {
+    tools: bytes(tools),
+    instructions: bytes([system, instructions, opensWithInstructions(messages) && messages[0]]),
+  };
+}

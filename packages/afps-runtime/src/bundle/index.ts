@@ -91,6 +91,7 @@ export {
   type PlatformPromptSchema,
   type RunLauncher,
 } from "./platform-prompt.ts";
+export { readKnownContext } from "./carried-state.ts";
 export {
   buildPlatformPromptInputs,
   type BuildPlatformPromptInputsOverrides,

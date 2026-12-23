@@ -19,7 +19,7 @@
  * Those calls never ran: Pi executes a message's calls only once it completes.
  */
 
-import type { TranscriptEntry } from "@appstrate/core/transcript";
+import type { TranscriptEntry, TranscriptEntryBody } from "@appstrate/core/transcript";
 import { ZERO_MODEL_COST } from "../model-compat.ts";
 import type { Api, Message, PiCodingAgentSdk } from "../pi-sdk.ts";
 
@@ -218,7 +218,9 @@ function assistantContent(entry: AssistantEntry): AssistantMessage["content"] {
 }
 
 /** What the model was told through a step, as a user message; `undefined` for any other step. */
-function promptOf(step: StepEntry): string | undefined {
+function promptOf(
+  step: Pick<Extract<TranscriptEntryBody, { kind: "step" }>, "type" | "data">,
+): string | undefined {
   const { text, message } = step.data;
   switch (step.type) {
     case "reprompt":
@@ -231,6 +233,18 @@ function promptOf(step: StepEntry): string | undefined {
       return undefined;
   }
 }
+
+/** The user message `entry` gives the model, as one text; `undefined` when it gives none. */
+export function givenText(entry: TranscriptEntryBody): string | undefined {
+  if (entry.kind === "step") return promptOf(entry);
+  // One block, as the prompt was: Pi takes a prompt's text as one string.
+  return entry.role === "user" ? joinedTexts(textParts(entry.parts)) : undefined;
+}
+
+const textParts = (parts: UserEntry["parts"]): string[] =>
+  parts.flatMap((part) => (part.type === "text" ? [part.content] : []));
+
+const joinedTexts = (texts: readonly string[]): string => texts.join("\n\n");
 
 export interface TranscriptHistory {
   history: Message[];
@@ -261,8 +275,9 @@ export function buildTranscriptHistory(
   const nextTimestamp = () => clock++;
   const history: Message[] = [];
   const origins: string[] = [];
-  /** Every call handed back, by id, with its rank among them. */
+  /** The latest call handed back under each id, with its rank: some models use an id again. */
   const calls = new Map<string, { name: string; arguments: unknown; rank: number }>();
+  let toolCallCount = 0;
   let toolResultCount = 0;
   /** The last message, while it is news of child runs given in one prompt: the next ones join it. */
   let news: string | undefined;
@@ -323,10 +338,18 @@ export function buildTranscriptHistory(
 
   const pushAssistant = (entry: AssistantEntry): void => {
     const content = assistantContent(entry);
-    if (content.length === 0) return;
+    // A call left out is answered by a result that is left out too, not by an earlier call's.
+    for (const part of entry.parts) if (part.type === "tool_call") calls.delete(part.id);
+    // Reasoning alone goes too: a provider refuses it with nothing after it.
+    if (content.every((block) => block.type === "thinking")) return;
     for (const block of content) {
       if (block.type !== "toolCall") continue;
-      calls.set(block.id, { name: block.name, arguments: block.arguments, rank: calls.size });
+      calls.set(block.id, {
+        name: block.name,
+        arguments: block.arguments,
+        rank: toolCallCount,
+      });
+      toolCallCount += 1;
     }
     const own = host.byRunningModel(entry);
     const recorded = entry.model;
@@ -360,7 +383,9 @@ export function buildTranscriptHistory(
     let at = history.length;
     for (; at > 0; at -= 1) {
       const before = history[at - 1]!;
-      if (before.role !== "toolResult" || calls.get(before.toolCallId)!.rank < call.rank) break;
+      if (before.role !== "toolResult") break;
+      const beside = calls.get(before.toolCallId);
+      if (!beside || beside.rank < call.rank) break;
     }
     toolResultCount += 1;
     push(
@@ -381,11 +406,8 @@ export function buildTranscriptHistory(
   for (const entry of entries.slice(start)) {
     if (entry.kind === "step") pushStep(entry);
     else if (entry.role === "user") {
-      const { texts, images } = host.userContent?.(entry) ?? {
-        texts: entry.parts.flatMap((part) => (part.type === "text" ? [part.content] : [])),
-      };
-      // One block, as the prompt was: Pi takes a prompt's text as one string.
-      const text = texts.join("\n\n");
+      const { texts, images } = host.userContent?.(entry) ?? { texts: textParts(entry.parts) };
+      const text = joinedTexts(texts);
       if (text || images?.length) push(entry, userMessage(text, images));
     } else if (entry.role === "assistant") pushAssistant(entry);
     else if (entry.role === "tool") pushResult(entry);
@@ -406,7 +428,7 @@ export function buildTranscriptHistory(
       ? { summary: { text: checkpoint.text, tokensBefore: checkpoint.tokensBefore } }
       : {}),
     sourceEntryCount: entries.length - start,
-    toolCallCount: calls.size,
+    toolCallCount,
     toolResultCount,
     contextTokens,
   };
