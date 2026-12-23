@@ -186,6 +186,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Migration `0142` holds the reads and writes of `connection_calls` while it builds an index, without `CONCURRENTLY` (about 1 s per million rows on a laptop). It runs at boot, before the first sweep, so over the whole backlog.
 - Notifications are kept 90 days instead of forever (#2814): a daily sweep (04:23 UTC) deletes those created earlier, read or not, and logs `Notifications retention sweep finished` with the number deleted. The first sweep after the upgrade deletes the whole backlog, in batches of 5,000 rows, and what it deletes is gone: to keep more, set `NOTIFICATIONS_RETENTION_DAYS` (1 to 3650) **before** upgrading. The unread state of runs is not touched.
 - The billing module now uses Stripe API version `2026-12-16.endive` with stripe-node 23.4 (#2786). Recreate the billing webhook endpoint in Stripe at that version when you deploy: an endpoint keeps the version it was created with, and events are rendered at the endpoint's version.
+- A run that answers before its sandbox has started no longer logs `integration tool source failed to start` (#2808): its end stopped the start, nothing failed. An optional integration that fails to start is still logged.
 
 ### Dashboard
 
