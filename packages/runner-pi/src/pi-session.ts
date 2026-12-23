@@ -17,6 +17,8 @@ import type {
   Transport,
 } from "./pi-sdk.ts";
 import type { ModelReasoningLevel } from "@appstrate/core/model-generation";
+import { deriveResponseReserveTokens } from "@appstrate/core/token-budget";
+import type { TokenBudget } from "./large-result/token-budget.ts";
 import type { ModelRequestMeter } from "./transcript/usage.ts";
 
 type CreateSessionOptions = NonNullable<Parameters<PiCodingAgentSdk["createAgentSession"]>[0]>;
@@ -58,11 +60,43 @@ function temperatureExtension(temperature: number | undefined): ExtensionFactory
   ];
 }
 
+type SessionSdk = Pick<
+  PiCodingAgentSdk,
+  | "calculateContextTokens"
+  | "createAgentSession"
+  | "DefaultResourceLoader"
+  | "estimateTokens"
+  | "ModelRuntime"
+  | "SettingsManager"
+>;
+
+/**
+ * Report the context to `budget` at each assistant message, before its calls run: Pi awaits its
+ * `message_end` handlers. The context is what the message's usage says; with no usage, the size
+ * of the session's messages, by the estimate Pi then compacts on.
+ */
+function contextReportExtension(
+  budget: TokenBudget,
+  { contextWindow, maxTokens }: Model<Api>,
+  { calculateContextTokens, estimateTokens }: SessionSdk,
+): ExtensionFactory {
+  const reserveTokens = deriveResponseReserveTokens(contextWindow, maxTokens);
+  return (pi) => {
+    pi.on("message_end", ({ message }, { sessionManager }) => {
+      if (message.role !== "assistant") return;
+      const held =
+        calculateContextTokens(message.usage) ||
+        [...sessionManager.buildSessionProjection().messages, message].reduce(
+          (sum, each) => sum + estimateTokens(each),
+          0,
+        );
+      budget.startTurn(contextWindow - held, reserveTokens);
+    });
+  };
+}
+
 interface PiSessionOptions<S> {
-  sdk: Pick<
-    PiCodingAgentSdk,
-    "createAgentSession" | "DefaultResourceLoader" | "ModelRuntime" | "SettingsManager"
-  >;
+  sdk: SessionSdk;
   cwd: string;
   agentDir: string;
   /** The model as `prepareRequestedThinkingLevel` returned it, with its level and budgets. */
@@ -78,6 +112,8 @@ interface PiSessionOptions<S> {
   /** Registered under `model.provider`. Absent: none is registered. */
   apiKey?: string;
   extensionFactories: ExtensionFactory[];
+  /** The budget those tools' results go through, told what the context holds; `null`: none does. */
+  toolBudget: TokenBudget | null;
   /** Provider sampling temperature. Absent: the provider's own. */
   temperature?: number;
   /**
@@ -135,6 +171,7 @@ export async function createPiSession<S = PiAgentSession>(
       systemPrompt: options.systemPrompt,
       extensionFactories: [
         ...options.extensionFactories,
+        ...(options.toolBudget ? [contextReportExtension(options.toolBudget, model, sdk)] : []),
         ...temperatureExtension(options.temperature),
         ...(options.wireExtensionFactories ?? []),
       ],

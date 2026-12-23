@@ -121,10 +121,9 @@ function run(id: string) {
   });
   const store = createLargeResultStore({ maxBytesPerOwner: 1 << 27, maxTotalBytes: 1 << 27 });
   const port = memoryWorkspace();
-  const finish = largeResultFinisher(
-    store.open({ kind: "run", orgId: "org", spaceId: "spc", id }),
-    { workspace: { port } },
-  );
+  const budget = store.open({ kind: "run", orgId: "org", spaceId: "spc", id });
+  budget.tokenBudget.startTurn(900_000, 64_000);
+  const finish = largeResultFinisher(budget, { workspace: { port } });
   let calls = 0;
   const call = async (tool: string, args: Record<string, unknown>) => {
     const result = await attached.callTool(
@@ -152,7 +151,7 @@ describe("a local integration's large result", () => {
     }
     const parent = run("parent");
     expect(await parent.call("read", { size: 28_000 })).toBe("x".repeat(28_000));
-    // Each child's own budget is spent: its later results are files, never lost.
+    // What each child's turn may take is spent: its later results are files, never lost.
     expect(await children[0]!.call("read", { size: 28_000 })).toContain("resources/");
     expect(children[0]!.files().at(-1)).toBe("x".repeat(28_000));
   });

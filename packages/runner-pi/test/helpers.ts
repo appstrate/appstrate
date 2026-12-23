@@ -283,6 +283,7 @@ export class ScriptedPiRunner extends PiRunner {
       },
       systemPrompt: "you are a test",
       task: "do the test",
+      toolBudget: null,
       ...opts,
     });
   }

@@ -2509,6 +2509,31 @@ describe("runPiChat against a stub provider", () => {
       expect(chatLargeResultStore().bytesUsed()).toBe(0);
     }, 30_000);
 
+    it("follows the room the model's context has: a long turn, a full context, its summary", async () => {
+      capture.bodies.length = 0;
+      mcpSurface = { tools: [SEARCH] };
+      // 5 000 estimated tokens a result, 22 of them before the context is reported full.
+      mcpAnswer = () => ({ content: [{ type: "text", text: "r".repeat(17_500) }] });
+      const FULL = 23;
+      const SUMMARY = FULL + 1;
+      providerScript = (step) =>
+        step <= FULL || step === SUMMARY + 1 ? call(step, "search", { query: "rows" }) : undefined;
+      anthropicCompletion = (n) => ({ input: n === FULL ? 124_500 : 30_000, output: 4 });
+
+      const { entries } = await runTurn(() => "bearer-room", undefined, undefined, {
+        model: { ...orgModel(), apiShape: "anthropic-messages", pi_provider: "anthropic" },
+      });
+
+      expect(turnEnd(entries)).toMatchObject({ finish_reason: "stop" });
+      expect(stepsOf(entries, "compaction")).toHaveLength(1);
+      const KEPT = "Result too large to show inline";
+      expect(capture.bodies).toHaveLength(SUMMARY + 2);
+      expect(capture.bodies[FULL - 1]).not.toContain(KEPT);
+      expect(capture.bodies[SUMMARY]!.split(KEPT)).toHaveLength(2);
+      // The read after the summary is shown: still the one notice.
+      expect(capture.bodies[SUMMARY + 1]!.split(KEPT)).toHaveLength(2);
+    }, 30_000);
+
     it("releases a stopped turn's links", async () => {
       capture.bodies.length = 0;
       mcpSurface = { tools: [SEARCH] };

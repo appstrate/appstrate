@@ -53,6 +53,7 @@ class ScriptedEventRunner extends PiRunner {
       },
       systemPrompt: "conformance",
       task: "conformance",
+      toolBudget: null,
     });
   }
 

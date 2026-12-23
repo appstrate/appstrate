@@ -53,11 +53,11 @@ export function spillTextIfOverBudget(
   logger.debug("token-budget decision", {
     decision: inline ? "inline" : "spill",
     estimatedTokens,
-    consumedTokens: tokenBudget.consumedTokens(),
-    ceilingTokens: tokenBudget.ceilingTokens,
+    turnTokens: tokenBudget.turnTokens(),
+    roomTokens: tokenBudget.roomTokens(),
   });
   if (inline) return null;
-  // A spent budget must not turn "Clicked" into a pointer longer than itself.
+  // A full context must not turn "Clicked" into a pointer longer than itself.
   if (estimatedTokens <= ALWAYS_INLINE_TOKENS) {
     tokenBudget.record(estimatedTokens);
     return null;
@@ -75,7 +75,7 @@ export function spillTextIfOverBudget(
     logger.warn("token-budget: blob store full, cut to inline cap", {
       source: meta.source,
       estimatedTokens,
-      consumedTokens: tokenBudget.consumedTokens(),
+      turnTokens: tokenBudget.turnTokens(),
       error: getErrorMessage(err),
     });
     return { type: "text", text: cut };
@@ -83,7 +83,7 @@ export function spillTextIfOverBudget(
   logger.info("token-budget: spilled to blob store", {
     source: meta.source,
     estimatedTokens,
-    consumedTokens: tokenBudget.consumedTokens(),
+    turnTokens: tokenBudget.turnTokens(),
     uri: record.uri,
   });
   return {

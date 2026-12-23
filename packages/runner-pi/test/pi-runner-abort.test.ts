@@ -79,6 +79,7 @@ async function runAborted(
     noWorkspace: true,
     modelRetry: false,
     extensionFactories: opts.extensionFactories ?? [],
+    toolBudget: null,
     ...opts.runner,
   });
   await runner
@@ -176,6 +177,7 @@ describe("a run cancelled mid-message", () => {
       noWorkspace: true,
       modelRetry: false,
       extensionFactories: [],
+      toolBudget: null,
       onDelta: () => controller.abort(),
     });
     await runner

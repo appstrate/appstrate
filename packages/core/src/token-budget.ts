@@ -23,8 +23,9 @@
  * `(contextWindow, maxTokens)` pair, or the spill guard, the summary threshold
  * and what the chat shows drift apart:
  *
- *   - `packages/runner-pi/src/large-result/token-budget.ts` — spills tool output once
- *     `consumed + estimated > contextWindow - reserve`.
+ *   - `packages/runner-pi/src/pi-session.ts` `createPiSession` — reports the context to the
+ *     tool budget (`large-result/token-budget.ts`), which spills tool output once the context,
+ *     as of the last assistant message plus the results since, reaches `contextWindow - reserve`.
  *   - `packages/runner-pi/src/pi-runner.ts` `derivePiCompactionSettings` —
  *     feeds Pi SDK's `shouldCompact(tokens, contextWindow, { reserveTokens })`,
  *     which summarizes once `tokens > contextWindow - reserveTokens`. The run

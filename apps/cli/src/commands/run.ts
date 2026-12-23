@@ -545,6 +545,7 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
       cwd: workspaceDir,
       agentDir: path.join(workspaceDir, ".pi-agent"),
       extensionFactories: [...extensionFactories, ...integrationDocReader(bundle)],
+      toolBudget: null,
       // The process start: the boot time shown covers imports and the warm-up above.
       launch: { startedAt: Math.round(performance.timeOrigin), phases: {} },
       authStoragePath: path.join(workspaceDir, ".pi-auth.json"),
