@@ -179,9 +179,13 @@ export function startFakeMcpServer(opts: FakeMcpServerOptions = {}): FakeMcpServ
 export interface UnreadableToolAnswer {
   answer: string;
   code: string;
-  /** Under a call deadline of 300 ms when set. */
+  /** The call's deadline must end it when set, once `opened` said its event stream is open. */
   timesOut?: boolean;
-  start(tool: string, bearer?: string): { url: string; origin: string; stop(): void };
+  start(
+    tool: string,
+    bearer?: string,
+    opened?: () => void,
+  ): { url: string; origin: string; stop(): void };
 }
 
 /**
@@ -193,7 +197,8 @@ export const UNREADABLE_TOOL_ANSWERS: UnreadableToolAnswer[] = [
     answer: "an event stream past the deadline",
     code: "upstream_timeout",
     timesOut: true,
-    start: (tool, bearer) => relayed(tool, bearer, { afterMs: 3_000 }),
+    start: (tool, bearer, opened) =>
+      relayed(tool, bearer, { afterMs: 3_000, ...(opened ? { opened } : {}) }),
   },
   {
     answer: "an event stream broken before its result",
@@ -246,11 +251,11 @@ function relayed(
  * A loopback relay to `upstream` (raw HTTP/1.1, one small request per connection) whose answer to
  * `method` is a 200 event stream cut `afterMs` later, without its last chunk: before any event,
  * or, `afterResult`, after the event carrying the upstream's answer. Cut at the socket, so no
- * stream errors on this side.
+ * stream errors on this side. `opened` is called once the stream's headers are sent.
  */
 export function startBreakingEventStreamRelay(
   upstream: string,
-  opts: { method?: string; afterResult?: boolean; afterMs?: number } = {},
+  opts: { method?: string; afterResult?: boolean; afterMs?: number; opened?: () => void } = {},
 ) {
   const method = opts.method ?? "tools/call";
   const encoder = new TextEncoder();
@@ -290,6 +295,7 @@ export function startBreakingEventStreamRelay(
         // A comment sends the headers and opens the stream; the answer, when asked, follows.
         chunk(opts.afterResult ? `event: message\ndata: ${text}\n\n` : ": open\n\n"),
     );
+    opts.opened?.();
     setTimeout(() => socket.end(), opts.afterMs ?? 50);
   };
   const server = Bun.listen<{ received: string; handled: boolean }>({
