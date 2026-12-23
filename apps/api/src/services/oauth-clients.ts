@@ -124,6 +124,7 @@ import {
   usesAutoProvisionedClient,
   type AfpsManifestAuth,
 } from "./integration-manifest-helpers.ts";
+import { settleToolReviews } from "./integration-tool-review.ts";
 import {
   clientInOrg,
   integrationHomeSql,
@@ -2486,7 +2487,7 @@ export async function deleteIntegrationOAuthClient(
   seen: ReadonlySet<string>,
 ): Promise<ClientDeletion> {
   const read = await loadVisibleClientRow(orgId, packageId, clientId, governor, seen);
-  return db.transaction(async (tx) => {
+  const deletion = await db.transaction(async (tx) => {
     const home = await lockClientWriteScope(tx, orgId, packageId, read.authKey, "share");
     const client = await loadClientRow(orgId, packageId, clientId, tx, "update");
     assertClientAction({ ...client, integrationHomeSpaceId: home }, governor, "delete");
@@ -2571,6 +2572,8 @@ export async function deleteIntegrationOAuthClient(
       disabledScheduleIds,
     };
   });
+  await settleToolReviews({ orgId, packageId });
+  return deletion;
 }
 
 /** The audited view of a client: never the secret, only whether one is stored. */

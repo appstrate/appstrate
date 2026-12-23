@@ -50,6 +50,7 @@ import { enqueueStorageDeletion } from "./storage-deletion.ts";
 import { AGENT_PACKAGES_BUCKET, versionZipKey } from "./package-storage-keys.ts";
 import { lockPackageVersions, withPackageDraftLock } from "./package-locks.ts";
 import { lockIdleAgent } from "./state/runs.ts";
+import { settleToolReviews } from "./integration-tool-review.ts";
 import { toBundleApiError } from "./run-launcher/bundle-error-mapping.ts";
 
 // ─────────────────────────────────────────────
@@ -158,7 +159,7 @@ export async function createPackageVersion(
     return null;
   }
 
-  return await db.transaction(async (tx) => {
+  const created = await db.transaction(async (tx) => {
     await lockPackageVersions(tx, packageId);
 
     const outcome = await planVersionCreation(tx, packageId, version);
@@ -218,6 +219,10 @@ export async function createPackageVersion(
 
     return { id: row!.id, version: row!.version, outcome: "created" as const };
   });
+  if (created?.outcome === "created" && manifest.type === "integration") {
+    await settleToolReviews({ packageId });
+  }
+  return created;
 }
 
 // ─────────────────────────────────────────────
@@ -643,6 +648,7 @@ export async function deletePackageVersion(
 
   if (deleted) {
     logger.info("Deleted package version", { packageId, version });
+    if (pkg.type === "integration") await settleToolReviews({ packageId });
   }
 
   return deleted;
@@ -1097,6 +1103,7 @@ export async function replaceVersionContent(params: {
   }
 
   logger.info("Replaced version content", { packageId, version, integrity });
+  if (manifest.type === "integration") await settleToolReviews({ packageId });
 }
 
 // ─────────────────────────────────────────────

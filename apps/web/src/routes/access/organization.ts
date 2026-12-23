@@ -52,4 +52,8 @@ export const ORGANIZATION_ROUTES = {
     anyOf: ["model-provider-credentials:read", "model-provider-credentials:connect"],
     operations: ["listModelProviderCredentials"],
   },
+  // Every read is the recipient's own, over the spaces they hold a role in.
+  "/o/:org/me/notifications": {
+    open: "the caller's own notifications in this organization; no org or space permission",
+  },
 } as const satisfies Record<string, RouteAccess>;

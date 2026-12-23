@@ -10,6 +10,7 @@ import {
   DetailPageSkeleton,
   ListPageSkeleton,
   ModelsPageSkeleton,
+  NotificationHistorySkeleton,
   CataloguePageSkeleton,
   PackageDetailSkeleton,
   OrganizationShellSkeleton,
@@ -324,6 +325,19 @@ describe("integration and run results skeletons", () => {
       initialEntries: ["/o/acme/s/spc_a/agents/@acme/briefing/runs/run_1#results"],
     });
     expect(page).toContain(render(<RunResultsSkeleton />));
+  });
+});
+
+describe("notification history skeleton", () => {
+  it("draws its filter button and no search, then rows; the rows alone while the page loads them", () => {
+    const route = render(<NotificationHistorySkeleton />);
+    const loading = render(<NotificationHistorySkeleton toolbar={false} />);
+    for (const html of [route, loading]) {
+      expect(count(html, "size-8 rounded-lg")).toBe(5);
+      expect(count(html, "size-7")).toBe(5);
+    }
+    expect(route).not.toContain("sm:max-w-[280px]");
+    expect(route.length).toBeGreaterThan(loading.length);
   });
 });
 

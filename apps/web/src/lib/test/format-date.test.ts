@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterAll, describe, expect, it } from "bun:test";
 import i18n, { i18nReady } from "../../i18n";
-import { formatRelativeTime, formatScheduledAt, formatTimeUntil } from "../format-date";
+import { formatDay, formatRelativeTime, formatScheduledAt, formatTimeUntil } from "../format-date";
 
 await i18nReady;
 
@@ -27,6 +27,13 @@ describe("relative dates in the interface's language", () => {
     } finally {
       await i18n.changeLanguage("fr");
     }
+  });
+});
+
+describe("formatDay", () => {
+  it("names the weekday, and the year only when asked for it in full", () => {
+    expect(formatDay("2026-12-09", "long")).toBe("mercredi 9 décembre");
+    expect(formatDay("2026-12-09", "full")).toBe("mercredi 9 décembre 2026");
   });
 });
 

@@ -28,7 +28,8 @@ import {
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { MAX_REQUIRED_SCOPES, sanitiseRequiredScopes } from "@appstrate/core/www-authenticate";
-import { settleReconnectionNotices, settleScopeRequestNotices } from "./state/notifications.ts";
+import { settleToolReviews } from "./integration-tool-review.ts";
+import { settleConnectionNotices } from "./state/notifications.ts";
 import { settleRecipients } from "./connection-requests.ts";
 import { recordRunScopeRequest } from "./state/runs.ts";
 import {
@@ -1696,9 +1697,12 @@ export async function persistCredentialBundle(
         .returning();
       if (!updated) return undefined;
       // A reconnect revives the connection: the death notice it answered is over.
-      await settleReconnectionNotices(tx, target.scope.orgId, updated.id);
-      if (input.scopesGranted !== undefined && updated.requestedScopes.length === 0)
-        await settleScopeRequestNotices(tx, target.scope.orgId, updated.id);
+      const scopesSettled =
+        input.scopesGranted !== undefined && updated.requestedScopes.length === 0;
+      await settleConnectionNotices(tx, target.scope.orgId, updated.id, [
+        "credential_needs_reconnection",
+        ...(scopesSettled ? (["connection_scopes_requested"] as const) : []),
+      ]);
       const shares = (await loadConnectionShares(tx, [updated.id])).get(updated.id) ?? [];
       return { updated, shares };
     });
@@ -1739,7 +1743,9 @@ export async function persistCredentialBundle(
   });
   if (!row) return null;
   if (input.scopesGranted !== undefined && row.requestedScopes.length === 0)
-    await settleScopeRequestNotices(db, row.orgId, target.connectionId);
+    await settleConnectionNotices(db, row.orgId, target.connectionId, [
+      "connection_scopes_requested",
+    ]);
   return { credentialRevision: row.credentialRevision };
 }
 
@@ -2491,7 +2497,7 @@ export async function deleteOwnConnection(
   connectionId: string,
 ): Promise<{ orgId: string; disabledScheduleIds: string[] } | null> {
   const { actor } = principal;
-  return db.transaction(async (tx) => {
+  const deleted = await db.transaction(async (tx) => {
     const schedulesByPin = await schedulesByPinNaming(
       tx,
       [connectionId],
@@ -2500,8 +2506,8 @@ export async function deleteOwnConnection(
     const [row] = await tx
       .select({
         ...deletedConnectionOwner,
-        orgId: integrationConnections.orgId,
         spaceId: integrationConnections.spaceId,
+        integrationId: integrationConnections.integrationId,
       })
       .from(integrationConnections)
       .where(
@@ -2522,13 +2528,19 @@ export async function deleteOwnConnection(
     await tx.delete(integrationConnections).where(eq(integrationConnections.id, row.id));
     return {
       orgId: row.orgId,
+      integrationId: row.integrationId,
       disabledScheduleIds: await forgetDeletedConnection(tx, row, schedulesByPin),
     };
   });
+  if (!deleted) return null;
+  const { orgId, integrationId, disabledScheduleIds } = deleted;
+  await settleToolReviews({ orgId, packageId: integrationId });
+  return { orgId, disabledScheduleIds };
 }
 
 export const deletedConnectionOwner = {
   id: integrationConnections.id,
+  orgId: integrationConnections.orgId,
   userId: integrationConnections.userId,
   endUserId: integrationConnections.endUserId,
 };
@@ -2596,13 +2608,14 @@ export function schedulesIn(schedulesByPin: ReadonlyMap<string, PinNaming>): SQL
 }
 
 /**
- * Drop a deleted connection from its owner's member pins and schedule overrides, and disable the
- * schedules {@link planConnectionForget} and an emptied pin leave unnamed. Returns those schedules:
+ * Drop a deleted connection from its owner's member pins and schedule overrides, disable the
+ * schedules {@link planConnectionForget} and an emptied pin leave unnamed, and read the notices that
+ * asked its owner to repair it. Returns those schedules:
  * the caller removes their jobs once committed (importing the scheduler would close a cycle).
  */
 export async function forgetDeletedConnection(
   tx: Tx,
-  row: { id: string; userId: string | null; endUserId: string | null },
+  row: { id: string; orgId: string; userId: string | null; endUserId: string | null },
   schedulesByPin: ReadonlyMap<string, PinNaming>,
 ): Promise<string[]> {
   // `integration_connections` holds exactly one owner id.
@@ -2645,6 +2658,10 @@ export async function forgetDeletedConnection(
       .where(eq(schedules.id, schedule.id));
   }
   await disableSchedules(tx, plan.foreignScheduleIds, "connection_deleted");
+  await settleConnectionNotices(tx, row.orgId, row.id, [
+    "credential_needs_reconnection",
+    "connection_scopes_requested",
+  ]);
   return [
     ...plan.schedules.flatMap((s) => (s.disables ? [s.id] : [])),
     ...plan.foreignScheduleIds,

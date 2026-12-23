@@ -199,7 +199,10 @@ describe("notification freshness", () => {
   // write re-reads the bell itself (a second read of what the feed already re-reads).
   it("leaves the bell to the change feed", () => {
     expect(RESOURCE_READS.notification).toEqual(
-      expect.arrayContaining(["/api/notifications", "/api/notifications/unread-count"]),
+      expect.arrayContaining([
+        "/api/orgs/{orgId}/notifications",
+        "/api/orgs/{orgId}/notifications/unread-count",
+      ]),
     );
     const { keys, open } = recordingReconciler();
     const stream = open();

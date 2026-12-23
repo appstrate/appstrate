@@ -294,6 +294,9 @@ export const envSchema = z
     // sweep deletes it. The cap (ten years) keeps the cutoff a valid date.
     CONNECTION_CALLS_RETENTION_DAYS: z.coerce.number().int().positive().max(3650).default(90),
 
+    // Days a notification is kept, read or not, before the daily sweep deletes it. Same cap.
+    NOTIFICATIONS_RETENTION_DAYS: z.coerce.number().int().positive().max(3650).default(90),
+
     // LLM proxy limits — caps on `/api/llm-proxy/*` (per-call rate, body size).
     // Empty object means defaults apply. Validated strictly at boot via
     // `apps/api/src/services/proxy-limits.ts`; unknown keys fail-fast.

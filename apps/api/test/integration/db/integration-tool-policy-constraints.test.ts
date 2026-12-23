@@ -125,7 +125,7 @@ describe("integration tool policy constraints", () => {
       payload: { packageId, integration_name: "Remote" },
     });
 
-    it("keeps one unread notice per package, a second package having its own", async () => {
+    it("keeps one unread notice per package, a second package and a second organization having their own", async () => {
       await db.insert(notifications).values(review());
       expect(await violation(db.insert(notifications).values(review()))).toEqual({
         code: "23505",
@@ -140,6 +140,10 @@ describe("integration tool policy constraints", () => {
         ...review(),
         payload: { packageId: "@testorg/other", integration_name: "Other" },
       });
+      const other = await createTestContext({ email: "other@example.com", orgSlug: "other-org" });
+      await db
+        .insert(notifications)
+        .values({ ...review(), orgId: other.orgId, spaceId: other.defaultSpaceId });
     });
   });
 });
