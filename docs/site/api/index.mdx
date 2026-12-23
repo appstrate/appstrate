@@ -4,7 +4,7 @@ description: "The Appstrate REST API: base URL, OpenAPI document, MCP endpoint, 
 ---
 
 import { Cards, Card } from "fumadocs-ui/components/card";
-import { Rocket, Key, Webhook, AlertTriangle, List } from "lucide-react";
+import { Rocket, Key, MessagesSquare, Webhook, AlertTriangle, List } from "lucide-react";
 
 Everything the dashboard does is available over HTTP: agents, runs, schedules, packages, integration connections, models, spaces and roles, end-users, API keys, webhooks, files, and realtime streams. The dashboard and the [`appstrate` CLI](/using-appstrate/cli) are clients of this same API. An organization contains spaces, and a space holds agents, runs, schedules, end-users, files, and API keys (see [Multi-tenancy](/features/multi-tenancy)).
 
@@ -22,6 +22,12 @@ This page covers the conventions shared by every endpoint. Each operation's para
     title="Authentication"
     description="API keys, session cookies, OIDC tokens, and the context headers."
     href="/api/authentication"
+  />
+  <Card
+    icon={<MessagesSquare />}
+    title="Responses API (Preview)"
+    description="Call a saved agent with an official OpenAI client."
+    href="/api/responses-api"
   />
   <Card
     icon={<Webhook />}

@@ -63,7 +63,7 @@ It starts after the position you give: the `Last-Event-ID` header a reconnecting
 
 A run's stream ends: once the run reaches a terminal status, it sends the entries stored since the last one sent, then `end`, then closes, and it closes at once after them when the run was already over. Do not reconnect after `end`: an `EventSource` reconnects a closed stream on its own, so close it on that frame. A conversation's stream never ends.
 
-An `entry` that carries a `message` key retires the message in progress of that key, so you drop its pieces without waiting for `settled`. Only `entry` frames carry an id. A reasoning part never carries the provider's signature. A run executed by `appstrate run` on another machine reports its entries once stored, without `partial` or `delta` frames.
+An `entry` that carries a `message` key retires the message in progress of that key, so you drop its pieces without waiting for `settled`. Only `entry` frames carry an id. A reasoning part never carries the provider's signature. An `entry` holds the whole text the agent wrote, and the arguments and result of a run's tool call cut at 2 KiB (Preview). A run executed by `appstrate run` on another machine reports its entries once stored, without `partial` or `delta` frames.
 
 ### Organization stream
 

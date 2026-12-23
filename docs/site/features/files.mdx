@@ -75,6 +75,28 @@ Listing and downloading need `files:read`. A file read by id, or listed as the i
 
 An `appfile://` URI is stable for the file's life. Pass the output of run A as an input of run B and the platform records the dependency. Deleting run A, a chat session or an end-user **detaches** files that another run still needs instead of removing them, so a rerun of run B still resolves its inputs. Files nothing references are deleted with their container.
 
+## Files between two turns
+
+<Callout type="info" title="Preview">
+  Giving a run the files of the run it continues is not yet in the latest release.
+</Callout>
+
+A run that [continues another run](/features/runs#continuing-a-run) starts in a new sandbox. You do not pass the files again: the platform gives back those of every earlier turn that it stores.
+
+| In an earlier turn                                                                       | In the new run                                                                           |
+| ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Files given as input                                                                     | Given back at the same place                                                             |
+| Files published, with `publish_file` or from `./outputs/`                                | Given back beside the input files, and not in `./outputs/`: they are not published again |
+| Several files with the same name                                                         | The most recent one                                                                      |
+| Drafts left in the workspace, cloned repositories, installed packages, running processes | Lost                                                                                     |
+| [Large tool results](/using-appstrate/chat#large-tool-results) kept aside for the agent  | Lost. Reading one says so, and tells the agent to call the tool again                    |
+
+An agent whose run has no workspace reads these files with `read_resource`, like its input files.
+
+Each file is checked against the caller of the new run, like any input file. One that this caller may not read, that expired or was deleted, or that would exceed the [limits](#limits-and-retention) is left out, and the run starts without it. The new message tells the agent which files it was given back, and what was lost.
+
+To keep a draft for the next turn, have the agent publish it.
+
 ## Limits and retention
 
 All of these are operator settings, see [Environment Variables](/self-hosting/environment-variables).
