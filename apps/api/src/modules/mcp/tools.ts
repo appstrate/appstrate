@@ -179,6 +179,7 @@ import {
   withOperationTarget,
   isInlineRunSource,
   effectiveOperationScope,
+  READ_ONLY_TOKEN,
   TOOL_SPACE_RULES,
 } from "./call-space.ts";
 import { forbidden, notFound } from "../../lib/errors.ts";
@@ -262,6 +263,8 @@ export interface McpToolContext {
   permissions: ReadonlySet<string>;
   /** A delegated credential's scopes (`scopeCeiling`); `undefined` for a session. Caps ceiling guards. */
   ceiling: ReadonlySet<string> | undefined;
+  /** The access token bound to an MCP resource lacks `mcp:invoke`. */
+  readOnlyToken?: boolean;
   /**
    * The resolved caller identity (from the same forwarded auth the dispatched
    * requests carry). Lets the file resource provider call the files
@@ -2812,6 +2815,7 @@ function buildGetMeTool(ctx: McpToolContext, surface: McpSurface): AppstrateTool
           "listed is refused in that space. With no space designated, it returns `user`, `org` " +
           "and `spaces` alone: call it first without `space_id` to see which spaces you reach"
         : "") +
+      (ctx.readOnlyToken ? ". `read_only_reason` says why this connection cannot act" : "") +
       ". `connections` holds one entry per " +
       "integration with a connection the caller may bind in THIS space, its own or shared into it " +
       "(team-space sharing grants colleagues access only in team spaces; the owner can still use an " +
@@ -2902,7 +2906,11 @@ function buildGetMeTool(ctx: McpToolContext, surface: McpSurface): AppstrateTool
       personal: s.personal,
       can: mcpSpaceActs(s.surface),
     }));
-    return readResponse(response, spaces ? { spaces } : undefined);
+    // Beside the empty `can` it explains, where no client truncates it as it may a description.
+    return readResponse(response, {
+      ...(ctx.readOnlyToken ? { read_only_reason: READ_ONLY_TOKEN } : {}),
+      ...(spaces ? { spaces } : {}),
+    });
   };
 
   return { descriptor, handler };

@@ -4,7 +4,7 @@ import { defaultMcpSpaceId } from "@appstrate/core/mcp-spaces";
 import { parseSkillUri } from "@appstrate/core/skill-address";
 import { asRecord } from "@appstrate/core/safe-json";
 import { personalDefaultApplies, type PersonalPrecedence } from "../../lib/operation-space.ts";
-import type { McpScope } from "../../lib/audiences.ts";
+import { MCP_SCOPES, type McpScope } from "../../lib/audiences.ts";
 import { getCatalog, type CatalogOperation } from "./catalog.ts";
 import type { McpToolName, McpSurface } from "./tools.ts";
 import type { OrgWideSpaces } from "./spaces.ts";
@@ -62,6 +62,19 @@ export function scopesOfPost(payload: unknown): McpScope[] {
   }
   return [...needed];
 }
+
+/**
+ * How a person lifts a refusal for a missing scope. A client that only refreshes its token keeps
+ * the scopes it has, and may never open the consent page.
+ */
+export const REAUTHORIZE =
+  `authorize the client again with the scopes \`${MCP_SCOPES.join(" ")}\`; if it does not offer to, ` +
+  "remove this server from the client and add it back.";
+
+/** The acts absent from such a connection would otherwise look refused by the role. */
+export const READ_ONLY_TOKEN =
+  "This connection is read-only because of its access token, whatever your role: for it to act " +
+  `within your role, the user must ${REAUTHORIZE}`;
 
 /** Admission, the tool's guard, and its receipt use the same decision. An omitted id on a
  * space call means the caller must choose. A target can differ from the space a call enters. */

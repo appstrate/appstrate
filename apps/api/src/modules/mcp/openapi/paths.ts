@@ -90,8 +90,8 @@ const MCP_FORBIDDEN_DESCRIPTION =
 const MCP_FORBIDDEN_HEADERS = {
   "WWW-Authenticate": {
     description:
-      'On `insufficient_scope` only: `Bearer error="insufficient_scope"` with the `scope` the ' +
-      "request needs and the `resource_metadata` of the endpoint.",
+      'On `insufficient_scope` only: `Bearer error="insufficient_scope"` with every MCP `scope`, ' +
+      "whichever the token lacks, and the `resource_metadata` of the endpoint.",
     schema: {
       type: "string",
       example:
