@@ -5809,9 +5809,49 @@
           "method": "btree",
           "with": {}
         },
+        "uq_notifications_run_failed_unread": {
+          "name": "uq_notifications_run_failed_unread",
+          "columns": [
+            {
+              "expression": "recipient_type",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "recipient_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "space_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "(\"payload\"->>'packageId')",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"notifications\".\"type\" = 'run_failed' AND \"notifications\".\"read_at\" IS NULL AND \"notifications\".\"payload\"->>'failures' IS NOT NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "uq_notifications_tools_review_unread": {
           "name": "uq_notifications_tools_review_unread",
           "columns": [
+            {
+              "expression": "org_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
             {
               "expression": "recipient_type",
               "isExpression": false,

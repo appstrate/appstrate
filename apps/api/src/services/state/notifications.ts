@@ -25,7 +25,7 @@ import {
 } from "../../lib/package-helpers.ts";
 import type { SpaceScope, SpacesScope } from "../../lib/scope.ts";
 import { listResponse } from "@appstrate/core/list-query";
-import type { ListEnvelope } from "@appstrate/shared-types";
+import type { ListEnvelope, RunModelError } from "@appstrate/shared-types";
 
 // --- Notifications ---
 //
@@ -79,6 +79,14 @@ interface NotificationDto {
   createdAt: string;
 }
 
+/** The longest text of a failure a notice carries, in characters. */
+const FAILURE_TEXT_MAX = 300;
+
+/** Cut on a code point, never through a surrogate pair. */
+function cutFailureText(text: string | null): string | null {
+  return text && [...text.slice(0, FAILURE_TEXT_MAX * 2)].slice(0, FAILURE_TEXT_MAX).join("");
+}
+
 function needsAttention(status: RunStatus): status is RunAlertStatus {
   return (runAlertStatusValues as readonly RunStatus[]).includes(status);
 }
@@ -86,37 +94,68 @@ function needsAttention(status: RunStatus): status is RunAlertStatus {
 /**
  * Notify a finished run's recipients when it needs attention — the bell
  * decides here, when the notification is written, never when it is read.
- * Called by `recordRunFinished` (`run-reads.ts`) with the run's recipients;
- * the `(run, recipient, type)` unique index makes a re-fire a no-op.
+ * Called by `recordRunFinished` (`run-reads.ts`) with the recipients the run is
+ * new for, so that a run counts once.
+ *
+ * The failures of one agent in one space hold one unread notice per recipient:
+ * the next one makes it the notice of its own run and adds one to `failures`,
+ * in the statement itself, so that two runs finishing together count two. Raw SQL
+ * because Drizzle's `onConflictDoUpdate` takes no expression in its target.
  */
 export async function notifyRunFinished(
   scope: SpaceScope,
-  run: { id: string; packageId: string | null; agentName: string | null; status: RunStatus },
+  run: {
+    id: string;
+    packageId: string | null;
+    agentName: string | null;
+    status: RunStatus;
+    error: string | null;
+    modelError: RunModelError | null;
+  },
   recipients: Actor[],
   executor: DbOrTx,
 ): Promise<void> {
   const { status } = run;
   if (!needsAttention(status) || recipients.length === 0) return;
+  const now = new Date().toISOString();
   const payload: NotificationPayloads["run_failed"] = {
     packageId: run.packageId,
     agent_name: run.agentName,
     status,
+    error: cutFailureText(run.error),
+    model_error: run.modelError && {
+      ...run.modelError,
+      message: cutFailureText(run.modelError.message),
+    },
+    failures: 1,
+    first_failed_at: now,
   };
-  await executor
-    .insert(notifications)
-    .values(
-      recipients.map((r) => ({
-        orgId: scope.orgId,
-        spaceId: scope.spaceId,
-        recipientType: r.type,
-        recipientId: r.id,
-        type: "run_failed" as const,
-        runId: run.id,
-        payload,
-      })),
-    )
-    .onConflictDoNothing();
+  const rows = inLockOrder(recipients).map(
+    (r) =>
+      sql`(${scope.orgId}::uuid, ${scope.spaceId}, ${r.type}, ${r.id}, 'run_failed', ${run.id}, ${jsonbOf(payload)}, ${now}::timestamptz)`,
+  );
+  await executor.execute(sql`
+    INSERT INTO ${notifications}
+      (org_id, space_id, recipient_type, recipient_id, type, run_id, payload, created_at)
+    VALUES ${sql.join(rows, sql`, `)}
+    ON CONFLICT (recipient_type, recipient_id, space_id, (payload->>'packageId'))
+      WHERE type = 'run_failed' AND read_at IS NULL AND payload->>'failures' IS NOT NULL
+    DO UPDATE SET
+      run_id     = EXCLUDED.run_id,
+      created_at = EXCLUDED.created_at,
+      payload    = EXCLUDED.payload || jsonb_build_object(
+        'failures', (${notifications.payload}->>'failures')::int + 1,
+        'first_failed_at', ${notifications.payload}->'first_failed_at'
+      )`);
 }
+
+/** One order for every statement that updates several recipients' notices: two never deadlock. */
+function inLockOrder(recipients: readonly Actor[]): Actor[] {
+  return [...recipients].sort((a, b) => (a.id < b.id ? -1 : 1));
+}
+
+const jsonbOf = (payload: NotificationPayloads[NotificationType]): SQL =>
+  sql`${JSON.stringify(toPgSafe(payload))}::jsonb`;
 
 /**
  * Write the notification an agent sends from inside its run (`notify`, a tool
@@ -159,23 +198,46 @@ export async function createAgentMessageNotifications(
   return inserted.length;
 }
 
+interface UserNotices<K extends NotificationType> {
+  orgId: string;
+  spaceId: string;
+  recipientUserIds: readonly string[];
+  payload: NotificationPayloads[K];
+}
+
 /**
- * Writes one notice of `type` per recipient in `spaceId`; the partial unique index (one unread
- * notice per recipient and subject) absorbs a repeat. Who to ask, and whether to, is the
- * caller's judgement (`services/integration-tool-review.ts`, `services/connection-requests.ts`).
- * `executor` lets the caller write them in the transaction that holds the subject.
+ * Asks each of `recipientUserIds` to review an integration's tools: whom, and whether to, is the
+ * judgement of `services/integration-tool-review.ts`. A recipient whose notice is still unread has it
+ * refreshed: moved to now, with the current list. Raw SQL for the expression in the conflict
+ * target, as {@link notifyRunFinished}.
  */
-export async function insertUserNotifications<
-  K extends "integration_tools_review" | "connection_requested",
->(
-  type: K,
-  params: {
-    orgId: string;
-    spaceId: string;
-    recipientUserIds: readonly string[];
-    payload: NotificationPayloads[K];
-  },
-  executor: DbOrTx = db,
+export async function upsertToolReviewNotices(
+  params: UserNotices<"integration_tools_review">,
+): Promise<void> {
+  if (params.recipientUserIds.length === 0) return;
+  const recipients = params.recipientUserIds.map((id): Actor => ({ type: "user", id }));
+  const rows = inLockOrder(recipients).map(
+    (r) =>
+      sql`(${params.orgId}::uuid, ${params.spaceId}, ${r.type}, ${r.id}, 'integration_tools_review', ${jsonbOf(params.payload)})`,
+  );
+  await db.execute(sql`
+    INSERT INTO ${notifications} (org_id, space_id, recipient_type, recipient_id, type, payload)
+    VALUES ${sql.join(rows, sql`, `)}
+    ON CONFLICT (org_id, recipient_type, recipient_id, (payload->>'packageId'))
+      WHERE type = 'integration_tools_review' AND read_at IS NULL
+    DO UPDATE SET
+      space_id   = EXCLUDED.space_id,
+      created_at = EXCLUDED.created_at,
+      payload    = EXCLUDED.payload`);
+}
+
+/**
+ * Tells each of `recipientUserIds` about a connection request, in the transaction that holds it
+ * (`services/connection-requests.ts`); a repeat of an unread notice is absorbed.
+ */
+export async function insertConnectionRequestNotices(
+  params: UserNotices<"connection_requested">,
+  executor: DbOrTx,
 ): Promise<void> {
   if (params.recipientUserIds.length === 0) return;
   await executor
@@ -186,7 +248,7 @@ export async function insertUserNotifications<
         spaceId: params.spaceId,
         recipientType: "user" as const,
         recipientId: userId,
-        type,
+        type: "connection_requested" as const,
         payload: toPgSafe(params.payload),
       })),
     )
@@ -244,6 +306,32 @@ export async function settleScopeRequestNotices(
         sql`${notifications.payload}->>'connection_id' = ${connectionId}`,
       ),
     );
+}
+
+/** The unread `integration_tools_review` notices of an integration in one organization. */
+const unreadToolReviews = (orgId: string, packageId: string): SQL =>
+  and(
+    eq(notifications.orgId, orgId),
+    eq(notifications.type, "integration_tools_review"),
+    isNull(notifications.readAt),
+    sql`${notifications.payload}->>'packageId' = ${packageId}`,
+  )!;
+
+export async function hasUnreadToolReview(orgId: string, packageId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: notifications.id })
+    .from(notifications)
+    .where(unreadToolReviews(orgId, packageId))
+    .limit(1);
+  return row !== undefined;
+}
+
+/** Read every recipient's unread notice of an integration once it has no tool left to review. */
+export async function settleToolReviewNotices(orgId: string, packageId: string): Promise<void> {
+  await db
+    .update(notifications)
+    .set({ readAt: new Date() })
+    .where(unreadToolReviews(orgId, packageId));
 }
 
 /** Read the unread `credential_needs_reconnection` notice of a connection once it is reconnected. */

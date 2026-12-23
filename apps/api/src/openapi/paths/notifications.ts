@@ -4,7 +4,7 @@ import { notificationTypeValues, runAlertStatusValues } from "@appstrate/db/sche
 import { CREDENTIAL_DEATH_CAUSES } from "@appstrate/core/sidecar-types";
 import { STD_RESPONSE_HEADERS } from "../headers.ts";
 import { ORG_READ_REACH } from "../parameters.ts";
-import { APPEARANCE_PROPERTIES } from "../schemas.ts";
+import { APPEARANCE_PROPERTIES, MODEL_ERROR_SCHEMA } from "../schemas.ts";
 
 /** The package a notification is about, resolved when it is read. */
 const notificationSubject = {
@@ -82,6 +82,28 @@ const notificationObject = {
             "The agent's name as stamped on the run, for display when the agent is no longer listed (switched off in the space, deleted).",
         },
         status: { type: "string", enum: [...runAlertStatusValues] },
+        error: {
+          type: ["string", "null"],
+          maxLength: 300,
+          description:
+            "The run's `error`, cut to 300 characters. Absent, like every field below, from a notice written before it was recorded.",
+        },
+        model_error: {
+          description:
+            "The run's `model_error`, its `message` cut to 300 characters; null when the run did not fail on a model call.",
+          ...MODEL_ERROR_SCHEMA,
+        },
+        failures: {
+          type: "integer",
+          minimum: 1,
+          description:
+            "How many failures of this agent in this space the notice counts. While it is unread, the next failure adds one and makes it its own: `runId`, `createdAt` and the rest of the payload are the latest run's.",
+        },
+        first_failed_at: {
+          type: "string",
+          format: "date-time",
+          description: "When the first of those failures was notified.",
+        },
       },
     }),
     notificationOf("integration_tools_review", {
@@ -91,6 +113,18 @@ const notificationObject = {
         integration_name: {
           type: "string",
           description: "The integration's display name as stamped when the notice was written.",
+        },
+        tools: {
+          type: "array",
+          items: { type: "string" },
+          maxItems: 20,
+          description:
+            "The tools waiting for the organization's decision when the notice was last written, sorted, the first 20. A listing that brings one refreshes an unread notice; the notice is read for everyone once no tool waits. Absent, with `tools_count`, from a notice written before it was recorded.",
+        },
+        tools_count: {
+          type: "integer",
+          minimum: 1,
+          description: "How many tools were waiting, those `tools` leaves out included.",
         },
       },
     }),

@@ -251,6 +251,26 @@ export const CREDENTIAL_PROXY_OPEN_DESCRIPTION =
   "member who may launch an inline run from having an agent make the call inside that run; " +
   "that is governed by the inline-run permission of the member's role. Default `true`.";
 
+/** A model-call failure as a run and its failure notice carry it (`RunModelError`). */
+export const MODEL_ERROR_SCHEMA = {
+  oneOf: [
+    {
+      type: "object",
+      required: ["category", "retryable", "status", "message"],
+      properties: {
+        category: { type: "string", enum: [...MODEL_ERROR_CATEGORIES] },
+        reason: extensibleEnum(MODEL_ERROR_REASONS, {
+          description: "Known provider reason carried by the terminal refusal.",
+        }),
+        retryable: { type: "boolean" },
+        status: { type: ["integer", "null"], minimum: 100, maximum: 599 },
+        message: { type: ["string", "null"] },
+      },
+    },
+    { type: "null" },
+  ],
+};
+
 /**
  * The visual identity of an agent, a space or an organization — one `icon`
  * and one `color`, both always present, both nullable. The one definition every
@@ -2001,22 +2021,7 @@ export const schemas = {
       model_error: {
         description:
           "What a run that failed on a model call failed on, classified once when it finalized: `category` (one of `credential_unavailable`, `rate_limited`, `upstream_unavailable`, `invalid_request`, `unknown`), `retryable` (derived from it), the provider's HTTP `status` and its own `message`, each `null` when the failure text carried none. `null` on every other run, and on a run finalized before the platform recorded it. A `cancelled` run is always a member's cancellation (`POST /api/runs/{id}/cancel`).",
-        oneOf: [
-          {
-            type: "object",
-            required: ["category", "retryable", "status", "message"],
-            properties: {
-              category: { type: "string", enum: [...MODEL_ERROR_CATEGORIES] },
-              reason: extensibleEnum(MODEL_ERROR_REASONS, {
-                description: "Known provider reason carried by the terminal refusal.",
-              }),
-              retryable: { type: "boolean" },
-              status: { type: ["integer", "null"], minimum: 100, maximum: 599 },
-              message: { type: ["string", "null"] },
-            },
-          },
-          { type: "null" },
-        ],
+        ...MODEL_ERROR_SCHEMA,
       },
       token_usage: {
         description:

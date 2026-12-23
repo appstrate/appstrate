@@ -5841,7 +5841,7 @@ export interface paths {
         get?: never;
         /**
          * Mark a run read
-         * @description Marks one run read for the caller (read state is per recipient; the dashboard calls it when a finished run is opened), and its failure notice (`run_failed`) when the bell held one — never a message its agent sent (`agent_message`), which is read on its own page. Idempotent: a missing run or one the caller holds no read state for is a no-op, always 204.
+         * @description Marks one run read for the caller (read state is per recipient; the dashboard calls it when a finished run is opened), and the failure notice (`run_failed`) it is the latest run of: a notice that counts a later failure stays unread, as does a message its agent sent (`agent_message`), read with `PUT /api/notifications/{id}/read`. Idempotent: a missing run or one the caller holds no read state for is a no-op, always 204.
          */
         put: operations["markRunRead"];
         post?: never;
@@ -24140,6 +24140,25 @@ export interface operations {
                                 agent_name: string | null;
                                 /** @enum {string} */
                                 status: "failed" | "timeout";
+                                /** @description The run's `error`, cut to 300 characters. Absent, like every field below, from a notice written before it was recorded. */
+                                error?: string | null;
+                                /** @description The run's `model_error`, its `message` cut to 300 characters; null when the run did not fail on a model call. */
+                                model_error?: {
+                                    /** @enum {string} */
+                                    category: "credential_unavailable" | "rate_limited" | "upstream_unavailable" | "invalid_request" | "unknown";
+                                    /** @description Known provider reason carried by the terminal refusal. */
+                                    reason?: "runtime_version_too_old";
+                                    retryable: boolean;
+                                    status: number | null;
+                                    message: string | null;
+                                } | null;
+                                /** @description How many failures of this agent in this space the notice counts. While it is unread, the next failure adds one and makes it its own: `runId`, `createdAt` and the rest of the payload are the latest run's. */
+                                failures?: number;
+                                /**
+                                 * Format: date-time
+                                 * @description When the first of those failures was notified.
+                                 */
+                                first_failed_at?: string;
                             } | null;
                             /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists has no `icon` and no `color`, and an integration never has a `color`. */
                             subject: {
@@ -24179,6 +24198,10 @@ export interface operations {
                                 packageId: string;
                                 /** @description The integration's display name as stamped when the notice was written. */
                                 integration_name: string;
+                                /** @description The tools waiting for the organization's decision when the notice was last written, sorted, the first 20. A listing that brings one refreshes an unread notice; the notice is read for everyone once no tool waits. Absent, with `tools_count`, from a notice written before it was recorded. */
+                                tools?: string[];
+                                /** @description How many tools were waiting, those `tools` leaves out included. */
+                                tools_count?: number;
                             } | null;
                             /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists has no `icon` and no `color`, and an integration never has a `color`. */
                             subject: {
@@ -24533,6 +24556,25 @@ export interface operations {
                             agent_name: string | null;
                             /** @enum {string} */
                             status: "failed" | "timeout";
+                            /** @description The run's `error`, cut to 300 characters. Absent, like every field below, from a notice written before it was recorded. */
+                            error?: string | null;
+                            /** @description The run's `model_error`, its `message` cut to 300 characters; null when the run did not fail on a model call. */
+                            model_error?: {
+                                /** @enum {string} */
+                                category: "credential_unavailable" | "rate_limited" | "upstream_unavailable" | "invalid_request" | "unknown";
+                                /** @description Known provider reason carried by the terminal refusal. */
+                                reason?: "runtime_version_too_old";
+                                retryable: boolean;
+                                status: number | null;
+                                message: string | null;
+                            } | null;
+                            /** @description How many failures of this agent in this space the notice counts. While it is unread, the next failure adds one and makes it its own: `runId`, `createdAt` and the rest of the payload are the latest run's. */
+                            failures?: number;
+                            /**
+                             * Format: date-time
+                             * @description When the first of those failures was notified.
+                             */
+                            first_failed_at?: string;
                         } | null;
                         /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists has no `icon` and no `color`, and an integration never has a `color`. */
                         subject: {
@@ -24572,6 +24614,10 @@ export interface operations {
                             packageId: string;
                             /** @description The integration's display name as stamped when the notice was written. */
                             integration_name: string;
+                            /** @description The tools waiting for the organization's decision when the notice was last written, sorted, the first 20. A listing that brings one refreshes an unread notice; the notice is read for everyone once no tool waits. Absent, with `tools_count`, from a notice written before it was recorded. */
+                            tools?: string[];
+                            /** @description How many tools were waiting, those `tools` leaves out included. */
+                            tools_count?: number;
                         } | null;
                         /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists has no `icon` and no `color`, and an integration never has a `color`. */
                         subject: {
@@ -29536,6 +29582,25 @@ export interface operations {
                                 agent_name: string | null;
                                 /** @enum {string} */
                                 status: "failed" | "timeout";
+                                /** @description The run's `error`, cut to 300 characters. Absent, like every field below, from a notice written before it was recorded. */
+                                error?: string | null;
+                                /** @description The run's `model_error`, its `message` cut to 300 characters; null when the run did not fail on a model call. */
+                                model_error?: {
+                                    /** @enum {string} */
+                                    category: "credential_unavailable" | "rate_limited" | "upstream_unavailable" | "invalid_request" | "unknown";
+                                    /** @description Known provider reason carried by the terminal refusal. */
+                                    reason?: "runtime_version_too_old";
+                                    retryable: boolean;
+                                    status: number | null;
+                                    message: string | null;
+                                } | null;
+                                /** @description How many failures of this agent in this space the notice counts. While it is unread, the next failure adds one and makes it its own: `runId`, `createdAt` and the rest of the payload are the latest run's. */
+                                failures?: number;
+                                /**
+                                 * Format: date-time
+                                 * @description When the first of those failures was notified.
+                                 */
+                                first_failed_at?: string;
                             } | null;
                             /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists has no `icon` and no `color`, and an integration never has a `color`. */
                             subject: {
@@ -29575,6 +29640,10 @@ export interface operations {
                                 packageId: string;
                                 /** @description The integration's display name as stamped when the notice was written. */
                                 integration_name: string;
+                                /** @description The tools waiting for the organization's decision when the notice was last written, sorted, the first 20. A listing that brings one refreshes an unread notice; the notice is read for everyone once no tool waits. Absent, with `tools_count`, from a notice written before it was recorded. */
+                                tools?: string[];
+                                /** @description How many tools were waiting, those `tools` leaves out included. */
+                                tools_count?: number;
                             } | null;
                             /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists has no `icon` and no `color`, and an integration never has a `color`. */
                             subject: {
@@ -29889,6 +29958,25 @@ export interface operations {
                             agent_name: string | null;
                             /** @enum {string} */
                             status: "failed" | "timeout";
+                            /** @description The run's `error`, cut to 300 characters. Absent, like every field below, from a notice written before it was recorded. */
+                            error?: string | null;
+                            /** @description The run's `model_error`, its `message` cut to 300 characters; null when the run did not fail on a model call. */
+                            model_error?: {
+                                /** @enum {string} */
+                                category: "credential_unavailable" | "rate_limited" | "upstream_unavailable" | "invalid_request" | "unknown";
+                                /** @description Known provider reason carried by the terminal refusal. */
+                                reason?: "runtime_version_too_old";
+                                retryable: boolean;
+                                status: number | null;
+                                message: string | null;
+                            } | null;
+                            /** @description How many failures of this agent in this space the notice counts. While it is unread, the next failure adds one and makes it its own: `runId`, `createdAt` and the rest of the payload are the latest run's. */
+                            failures?: number;
+                            /**
+                             * Format: date-time
+                             * @description When the first of those failures was notified.
+                             */
+                            first_failed_at?: string;
                         } | null;
                         /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists has no `icon` and no `color`, and an integration never has a `color`. */
                         subject: {
@@ -29928,6 +30016,10 @@ export interface operations {
                             packageId: string;
                             /** @description The integration's display name as stamped when the notice was written. */
                             integration_name: string;
+                            /** @description The tools waiting for the organization's decision when the notice was last written, sorted, the first 20. A listing that brings one refreshes an unread notice; the notice is read for everyone once no tool waits. Absent, with `tools_count`, from a notice written before it was recorded. */
+                            tools?: string[];
+                            /** @description How many tools were waiting, those `tools` leaves out included. */
+                            tools_count?: number;
                         } | null;
                         /** @description The package the notification is about, as it is named and drawn today; null when it names none. A package that no longer exists has no `icon` and no `color`, and an integration never has a `color`. */
                         subject: {

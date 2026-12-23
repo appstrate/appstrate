@@ -384,7 +384,7 @@ const RUN_TOOLS: RunTool[] = [
     name: "notify",
     title: "Send a notification",
     description:
-      "Send an in-app notification about this run — it appears in the notification bell and opens its own page, which links to the run. " +
+      "Send an in-app notification about this run — it appears in the notification bell and opens the run, with your message at its top. " +
       "It reaches the run's recipients: the member or end-user who triggered the run, or the " +
       "organization's owners and admins for an unattended run. Each recipient receives ONE notification per run: a " +
       "second call is refused, so send it once, for what deserves attention (a result to review, a decision to make). " +

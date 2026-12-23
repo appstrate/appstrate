@@ -73,9 +73,9 @@ const spaceReach = (c: Context<AppEnv>) => spacesOf(getSpaceScope(c));
 
 /**
  * The recipient's notification feed — the dashboard bell: what needs their
- * attention (a failed run, an agent's message, a share). A notification is read
- * by the page it opens: a `run_failed` by its run (`PUT /api/runs/{id}/read`),
- * every other kind by its own page (`PUT /api/notifications/{id}/read`).
+ * attention (a failed run, an agent's message, tools to review). Opening the run
+ * of a `run_failed` reads it (`PUT /api/runs/{id}/read`); every kind is read
+ * with `PUT /api/notifications/{id}/read`.
  */
 export function createNotificationsRouter() {
   const router = new Hono<AppEnv>();

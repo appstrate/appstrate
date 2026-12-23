@@ -4321,7 +4321,7 @@
         "operationId": "markRunRead",
         "tags": ["Runs"],
         "summary": "Mark a run read",
-        "description": "Marks one run read for the caller (read state is per recipient; the dashboard calls it when a finished run is opened), and its failure notice (`run_failed`) when the bell held one — never a message its agent sent (`agent_message`), which is read on its own page. Idempotent: a missing run or one the caller holds no read state for is a no-op, always 204.",
+        "description": "Marks one run read for the caller (read state is per recipient; the dashboard calls it when a finished run is opened), and the failure notice (`run_failed`) it is the latest run of: a notice that counts a later failure stays unread, as does a message its agent sent (`agent_message`), read with `PUT /api/notifications/{id}/read`. Idempotent: a missing run or one the caller holds no read state for is a no-op, always 204.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -28138,6 +28138,61 @@
                                   "status": {
                                     "type": "string",
                                     "enum": ["failed", "timeout"]
+                                  },
+                                  "error": {
+                                    "type": ["string", "null"],
+                                    "maxLength": 300,
+                                    "description": "The run's `error`, cut to 300 characters. Absent, like every field below, from a notice written before it was recorded."
+                                  },
+                                  "model_error": {
+                                    "description": "The run's `model_error`, its `message` cut to 300 characters; null when the run did not fail on a model call.",
+                                    "oneOf": [
+                                      {
+                                        "type": "object",
+                                        "required": ["category", "retryable", "status", "message"],
+                                        "properties": {
+                                          "category": {
+                                            "type": "string",
+                                            "enum": [
+                                              "credential_unavailable",
+                                              "rate_limited",
+                                              "upstream_unavailable",
+                                              "invalid_request",
+                                              "unknown"
+                                            ]
+                                          },
+                                          "reason": {
+                                            "type": "string",
+                                            "x-extensible-enum": ["runtime_version_too_old"],
+                                            "description": "Known provider reason carried by the terminal refusal."
+                                          },
+                                          "retryable": {
+                                            "type": "boolean"
+                                          },
+                                          "status": {
+                                            "type": ["integer", "null"],
+                                            "minimum": 100,
+                                            "maximum": 599
+                                          },
+                                          "message": {
+                                            "type": ["string", "null"]
+                                          }
+                                        }
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "failures": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "description": "How many failures of this agent in this space the notice counts. While it is unread, the next failure adds one and makes it its own: `runId`, `createdAt` and the rest of the payload are the latest run's."
+                                  },
+                                  "first_failed_at": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "description": "When the first of those failures was notified."
                                   }
                                 }
                               },
@@ -28223,6 +28278,19 @@
                                   "integration_name": {
                                     "type": "string",
                                     "description": "The integration's display name as stamped when the notice was written."
+                                  },
+                                  "tools": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    },
+                                    "maxItems": 20,
+                                    "description": "The tools waiting for the organization's decision when the notice was last written, sorted, the first 20. A listing that brings one refreshes an unread notice; the notice is read for everyone once no tool waits. Absent, with `tools_count`, from a notice written before it was recorded."
+                                  },
+                                  "tools_count": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "description": "How many tools were waiting, those `tools` leaves out included."
                                   }
                                 }
                               },
@@ -28861,6 +28929,61 @@
                                   "status": {
                                     "type": "string",
                                     "enum": ["failed", "timeout"]
+                                  },
+                                  "error": {
+                                    "type": ["string", "null"],
+                                    "maxLength": 300,
+                                    "description": "The run's `error`, cut to 300 characters. Absent, like every field below, from a notice written before it was recorded."
+                                  },
+                                  "model_error": {
+                                    "description": "The run's `model_error`, its `message` cut to 300 characters; null when the run did not fail on a model call.",
+                                    "oneOf": [
+                                      {
+                                        "type": "object",
+                                        "required": ["category", "retryable", "status", "message"],
+                                        "properties": {
+                                          "category": {
+                                            "type": "string",
+                                            "enum": [
+                                              "credential_unavailable",
+                                              "rate_limited",
+                                              "upstream_unavailable",
+                                              "invalid_request",
+                                              "unknown"
+                                            ]
+                                          },
+                                          "reason": {
+                                            "type": "string",
+                                            "x-extensible-enum": ["runtime_version_too_old"],
+                                            "description": "Known provider reason carried by the terminal refusal."
+                                          },
+                                          "retryable": {
+                                            "type": "boolean"
+                                          },
+                                          "status": {
+                                            "type": ["integer", "null"],
+                                            "minimum": 100,
+                                            "maximum": 599
+                                          },
+                                          "message": {
+                                            "type": ["string", "null"]
+                                          }
+                                        }
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "failures": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "description": "How many failures of this agent in this space the notice counts. While it is unread, the next failure adds one and makes it its own: `runId`, `createdAt` and the rest of the payload are the latest run's."
+                                  },
+                                  "first_failed_at": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "description": "When the first of those failures was notified."
                                   }
                                 }
                               },
@@ -28946,6 +29069,19 @@
                                   "integration_name": {
                                     "type": "string",
                                     "description": "The integration's display name as stamped when the notice was written."
+                                  },
+                                  "tools": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    },
+                                    "maxItems": 20,
+                                    "description": "The tools waiting for the organization's decision when the notice was last written, sorted, the first 20. A listing that brings one refreshes an unread notice; the notice is read for everyone once no tool waits. Absent, with `tools_count`, from a notice written before it was recorded."
+                                  },
+                                  "tools_count": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "description": "How many tools were waiting, those `tools` leaves out included."
                                   }
                                 }
                               },
@@ -29642,6 +29778,61 @@
                             "status": {
                               "type": "string",
                               "enum": ["failed", "timeout"]
+                            },
+                            "error": {
+                              "type": ["string", "null"],
+                              "maxLength": 300,
+                              "description": "The run's `error`, cut to 300 characters. Absent, like every field below, from a notice written before it was recorded."
+                            },
+                            "model_error": {
+                              "description": "The run's `model_error`, its `message` cut to 300 characters; null when the run did not fail on a model call.",
+                              "oneOf": [
+                                {
+                                  "type": "object",
+                                  "required": ["category", "retryable", "status", "message"],
+                                  "properties": {
+                                    "category": {
+                                      "type": "string",
+                                      "enum": [
+                                        "credential_unavailable",
+                                        "rate_limited",
+                                        "upstream_unavailable",
+                                        "invalid_request",
+                                        "unknown"
+                                      ]
+                                    },
+                                    "reason": {
+                                      "type": "string",
+                                      "x-extensible-enum": ["runtime_version_too_old"],
+                                      "description": "Known provider reason carried by the terminal refusal."
+                                    },
+                                    "retryable": {
+                                      "type": "boolean"
+                                    },
+                                    "status": {
+                                      "type": ["integer", "null"],
+                                      "minimum": 100,
+                                      "maximum": 599
+                                    },
+                                    "message": {
+                                      "type": ["string", "null"]
+                                    }
+                                  }
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "failures": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "description": "How many failures of this agent in this space the notice counts. While it is unread, the next failure adds one and makes it its own: `runId`, `createdAt` and the rest of the payload are the latest run's."
+                            },
+                            "first_failed_at": {
+                              "type": "string",
+                              "format": "date-time",
+                              "description": "When the first of those failures was notified."
                             }
                           }
                         },
@@ -29727,6 +29918,19 @@
                             "integration_name": {
                               "type": "string",
                               "description": "The integration's display name as stamped when the notice was written."
+                            },
+                            "tools": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              },
+                              "maxItems": 20,
+                              "description": "The tools waiting for the organization's decision when the notice was last written, sorted, the first 20. A listing that brings one refreshes an unread notice; the notice is read for everyone once no tool waits. Absent, with `tools_count`, from a notice written before it was recorded."
+                            },
+                            "tools_count": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "description": "How many tools were waiting, those `tools` leaves out included."
                             }
                           }
                         },
@@ -30295,6 +30499,61 @@
                             "status": {
                               "type": "string",
                               "enum": ["failed", "timeout"]
+                            },
+                            "error": {
+                              "type": ["string", "null"],
+                              "maxLength": 300,
+                              "description": "The run's `error`, cut to 300 characters. Absent, like every field below, from a notice written before it was recorded."
+                            },
+                            "model_error": {
+                              "description": "The run's `model_error`, its `message` cut to 300 characters; null when the run did not fail on a model call.",
+                              "oneOf": [
+                                {
+                                  "type": "object",
+                                  "required": ["category", "retryable", "status", "message"],
+                                  "properties": {
+                                    "category": {
+                                      "type": "string",
+                                      "enum": [
+                                        "credential_unavailable",
+                                        "rate_limited",
+                                        "upstream_unavailable",
+                                        "invalid_request",
+                                        "unknown"
+                                      ]
+                                    },
+                                    "reason": {
+                                      "type": "string",
+                                      "x-extensible-enum": ["runtime_version_too_old"],
+                                      "description": "Known provider reason carried by the terminal refusal."
+                                    },
+                                    "retryable": {
+                                      "type": "boolean"
+                                    },
+                                    "status": {
+                                      "type": ["integer", "null"],
+                                      "minimum": 100,
+                                      "maximum": 599
+                                    },
+                                    "message": {
+                                      "type": ["string", "null"]
+                                    }
+                                  }
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "failures": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "description": "How many failures of this agent in this space the notice counts. While it is unread, the next failure adds one and makes it its own: `runId`, `createdAt` and the rest of the payload are the latest run's."
+                            },
+                            "first_failed_at": {
+                              "type": "string",
+                              "format": "date-time",
+                              "description": "When the first of those failures was notified."
                             }
                           }
                         },
@@ -30380,6 +30639,19 @@
                             "integration_name": {
                               "type": "string",
                               "description": "The integration's display name as stamped when the notice was written."
+                            },
+                            "tools": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              },
+                              "maxItems": 20,
+                              "description": "The tools waiting for the organization's decision when the notice was last written, sorted, the first 20. A listing that brings one refreshes an unread notice; the notice is read for everyone once no tool waits. Absent, with `tools_count`, from a notice written before it was recorded."
+                            },
+                            "tools_count": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "description": "How many tools were waiting, those `tools` leaves out included."
                             }
                           }
                         },

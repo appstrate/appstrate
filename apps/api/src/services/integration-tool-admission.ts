@@ -24,6 +24,7 @@ import {
   type ListedDefinition,
 } from "./integration-tool-catalog.ts";
 import { lockToolPolicy } from "./integration-tool-policy.ts";
+import { settleToolReview } from "./integration-tool-review.ts";
 import { readToolSnapshots } from "./integration-tool-snapshot-reads.ts";
 import { readToolAdmission } from "./org-package-settings.ts";
 import { lockPlaceablePackage } from "./space-packages.ts";
@@ -198,4 +199,5 @@ export async function setToolAdmission(
     after: { toolAdmission: admission },
   });
   await auditAdmitted(orgId, packageId, admitted);
+  await settleToolReview(orgId, packageId);
 }

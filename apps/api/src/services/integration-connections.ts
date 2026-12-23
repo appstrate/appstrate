@@ -28,6 +28,7 @@ import {
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { MAX_REQUIRED_SCOPES, sanitiseRequiredScopes } from "@appstrate/core/www-authenticate";
+import { settleToolReview } from "./integration-tool-review.ts";
 import { settleReconnectionNotices, settleScopeRequestNotices } from "./state/notifications.ts";
 import { settleRecipients } from "./connection-requests.ts";
 import { recordRunScopeRequest } from "./state/runs.ts";
@@ -2480,7 +2481,7 @@ export async function deleteOwnConnection(
   connectionId: string,
 ): Promise<{ orgId: string; disabledScheduleIds: string[] } | null> {
   const { actor } = principal;
-  return db.transaction(async (tx) => {
+  const deleted = await db.transaction(async (tx) => {
     const schedulesByPin = await schedulesByPinNaming(
       tx,
       [connectionId],
@@ -2491,6 +2492,7 @@ export async function deleteOwnConnection(
         ...deletedConnectionOwner,
         orgId: integrationConnections.orgId,
         spaceId: integrationConnections.spaceId,
+        integrationId: integrationConnections.integrationId,
       })
       .from(integrationConnections)
       .where(
@@ -2511,9 +2513,14 @@ export async function deleteOwnConnection(
     await tx.delete(integrationConnections).where(eq(integrationConnections.id, row.id));
     return {
       orgId: row.orgId,
+      integrationId: row.integrationId,
       disabledScheduleIds: await forgetDeletedConnection(tx, row, schedulesByPin),
     };
   });
+  if (!deleted) return null;
+  const { orgId, integrationId, disabledScheduleIds } = deleted;
+  await settleToolReview(orgId, integrationId);
+  return { orgId, disabledScheduleIds };
 }
 
 export const deletedConnectionOwner = {

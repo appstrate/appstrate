@@ -1021,7 +1021,7 @@
       "idx": 145,
       "version": "7",
       "when": 1798036662004,
-      "tag": "0145_notifications_feed_index",
+      "tag": "0145_notifications_inbox",
       "breakpoints": true
     }
   ]

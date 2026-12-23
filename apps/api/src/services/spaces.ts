@@ -27,6 +27,7 @@ import {
   recordClientsSweptHome,
   type ClientSweptHome,
 } from "./oauth-clients.ts";
+import { settleToolReview } from "./integration-tool-review.ts";
 import { isPlacedElsewhere, normalizeHomeRow } from "./package-placement.ts";
 import { countInProgressRuns } from "./state/runs.ts";
 import {
@@ -674,7 +675,7 @@ export async function emptyAndDeletePersonalSpace(
       .orderBy(asc(packages.id));
 
     let rehomedPackages = 0;
-    let deletedPackages = 0;
+    const deletedPackageIds: string[] = [];
     const clientsSwept: ClientSweptHome[] = [];
     for (const pkg of homed) {
       // PLACED elsewhere — the ONE placement rule, asked of every space but the
@@ -711,15 +712,22 @@ export async function emptyAndDeletePersonalSpace(
         .returning({ id: packages.id });
       if (deleted.length > 0) {
         await enqueueStorageDeletion(tx, jobs);
-        deletedPackages++;
+        deletedPackageIds.push(pkg.id);
       }
     }
 
     // Inside the same transaction, so the space and the packages it homed
     // commit or roll back together.
     const { removedShares } = await deleteLockedSpace(tx, orgId, current, "sweeper");
-    return { counts: { rehomedPackages, deletedPackages }, removedShares, clientsSwept };
+    return { rehomedPackages, deletedPackageIds, removedShares, clientsSwept };
   });
   await recordClientsSweptHome(orgId, swept.clientsSwept);
-  return { counts: swept.counts, removedShares: swept.removedShares };
+  for (const packageId of swept.deletedPackageIds) await settleToolReview(orgId, packageId);
+  return {
+    counts: {
+      rehomedPackages: swept.rehomedPackages,
+      deletedPackages: swept.deletedPackageIds.length,
+    },
+    removedShares: swept.removedShares,
+  };
 }

@@ -12,7 +12,11 @@ import {
 } from "./integration-service.ts";
 import { loadToolPolicy, resolveEffectiveToolCatalog } from "./integration-tool-catalog.ts";
 import { readToolSnapshots } from "./integration-tool-snapshot-reads.ts";
-import { insertUserNotifications } from "./state/notifications.ts";
+import {
+  hasUnreadToolReview,
+  settleToolReviewNotices,
+  upsertToolReviewNotices,
+} from "./state/notifications.ts";
 
 /**
  * The people `mayDecideTools` (`lib/package-access.ts`) admits, by its two sources: the home's
@@ -34,39 +38,74 @@ async function listToolDeciders(orgId: string, packageId: string) {
   return { home: homeSpaceId ? { spaceId: homeSpaceId, writers } : null, organization };
 }
 
+/** The most tool names a notice carries; its count says how many there are. */
+const NOTICE_TOOLS_MAX = 20;
+
 /**
- * Ask the people who decide an integration's tools (`integration_tools_review`) to review the
- * tools its server just offered or changed, after a snapshot recorded `names` as new or changed and
- * the organization's admission approved what its rule admits. Only when one of `names` is `pending`
- * for the organization: a tool holding an approval listed at no approved definition, or an
- * undeclared tool of a closed catalog not approved at its current one (an open catalog without a
- * pin asks nobody). One notice per decider ({@link listToolDeciders}): in the home for its writers,
- * in the organization's default space for the others; one unread notice per
- * (recipient, integration): the partial unique index absorbs the rest. Never throws: a snapshot
- * caller must not fail on it.
+ * Every tool of the integration waiting for the organization's decision, sorted; none once the
+ * integration is gone, `null` when its manifest cannot be read. Each stored listing is judged on its
+ * own: a tool whose definition changed for one connection waits there, whatever another connection
+ * still lists.
+ */
+async function pendingTools(orgId: string, packageId: string): Promise<string[] | null> {
+  const read = await readIntegrationManifestForConnect({ orgId }, packageId);
+  if (!read.ok) return read.reason === "not_found" ? [] : null;
+  const [snapshots, policy] = await Promise.all([
+    readToolSnapshots({ orgId, packageId }),
+    loadToolPolicy({ orgId, spaceId: null }, packageId, read.manifest),
+  ]);
+  const pending = snapshots.flatMap((snapshot) =>
+    resolveEffectiveToolCatalog({ integration: read.manifest, policy, snapshots: [snapshot] })
+      .filter((entry) => entry.status === "pending")
+      .map((entry) => entry.name),
+  );
+  return [...new Set(pending)].sort();
+}
+
+/**
+ * Read everyone's `integration_tools_review` notice of an integration once no tool of it waits for the
+ * organization. Called after every write that can leave none: a decision of the organization, a
+ * recorded listing, the deletion of a connection (its listing goes with it) or of the integration.
+ * Never throws: the write it follows is done.
+ */
+export async function settleToolReview(orgId: string, packageId: string): Promise<void> {
+  try {
+    // First, and cheap: a listing calls this on every run, and most have no notice to settle.
+    if (!(await hasUnreadToolReview(orgId, packageId))) return;
+    if ((await pendingTools(orgId, packageId))?.length === 0) {
+      await settleToolReviewNotices(orgId, packageId);
+    }
+  } catch (err) {
+    logger.warn("tool review notices not settled", {
+      orgId,
+      packageId,
+      error: getErrorMessage(err),
+    });
+  }
+}
+
+/**
+ * Ask the people who decide an integration's tools (`integration_tools_review`) to review them,
+ * after a snapshot recorded `names` as new or changed and the organization's admission approved what
+ * its rule admits. Only when one of `names` is `pending` for the organization: a tool holding an
+ * approval listed at no approved definition, or an undeclared one of a closed catalog. The notice
+ * lists every pending tool, and one still unread is refreshed. The home's writers are asked in the
+ * integration's home space, the other deciders in the organization's default space. Never throws: a
+ * snapshot caller must not fail on it.
  */
 export async function scheduleToolReviewNotifications(params: {
   orgId: string;
   packageId: string;
-  connectionId: string | null;
   names: readonly string[];
 }): Promise<void> {
   try {
-    const { orgId, packageId, connectionId, names } = params;
-    const [read, identity] = await Promise.all([
-      readIntegrationManifestForConnect({ orgId }, packageId),
+    const { orgId, packageId, names } = params;
+    const [pending, identity] = await Promise.all([
+      pendingTools(orgId, packageId),
       readIntegrationIdentity(orgId, packageId),
     ]);
-    if (!read.ok || !identity) return;
-
-    const [snapshots, policy] = await Promise.all([
-      readToolSnapshots({ orgId, packageId, connectionIds: [connectionId] }),
-      loadToolPolicy({ orgId, spaceId: null }, packageId, read.manifest),
-    ]);
-    const pending = resolveEffectiveToolCatalog({ integration: read.manifest, policy, snapshots })
-      .filter((entry) => entry.status === "pending" && names.includes(entry.name))
-      .map((entry) => entry.name);
-    if (pending.length === 0) return;
+    if (!pending || !identity) return;
+    if (!pending.some((name) => names.includes(name))) return;
 
     const [deciders, [defaultSpace]] = await Promise.all([
       listToolDeciders(orgId, packageId),
@@ -78,30 +117,28 @@ export async function scheduleToolReviewNotifications(params: {
     ]);
     const atHome = new Set(deciders.home?.writers);
     const elsewhere = deciders.organization.filter((id) => !atHome.has(id));
+    const tools = pending.slice(0, NOTICE_TOOLS_MAX);
     if (atHome.size === 0 && elsewhere.length === 0) {
-      logger.info("tool review reaches nobody", {
-        orgId,
-        packageId,
-        connectionId,
-        pendingTools: pending.slice(0, 20),
-      });
+      logger.info("tool review reaches nobody", { orgId, packageId, pendingTools: tools });
       return;
     }
 
     const payload: NotificationPayloads["integration_tools_review"] = {
       packageId,
       integration_name: identity.display_name,
+      tools,
+      tools_count: pending.length,
     };
-    if (deciders.home && atHome.size > 0) {
-      await insertUserNotifications("integration_tools_review", {
+    if (deciders.home) {
+      await upsertToolReviewNotices({
         orgId,
         spaceId: deciders.home.spaceId,
         recipientUserIds: [...atHome],
         payload,
       });
     }
-    if (defaultSpace && elsewhere.length > 0) {
-      await insertUserNotifications("integration_tools_review", {
+    if (defaultSpace) {
+      await upsertToolReviewNotices({
         orgId,
         spaceId: defaultSpace.id,
         recipientUserIds: elsewhere,

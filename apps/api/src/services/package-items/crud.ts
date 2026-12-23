@@ -29,6 +29,7 @@ import { toISORequired } from "../../lib/date-helpers.ts";
 import { scopedWhere, type DbOrTx } from "../../lib/db-helpers.ts";
 import { lockIdleAgent } from "../state/runs.ts";
 import { activeInSpaces, activeSpaceIds } from "../space-packages.ts";
+import { settleToolReview } from "../integration-tool-review.ts";
 
 export class PackageAlreadyExistsError extends Error {
   constructor(public packageId: string) {
@@ -452,6 +453,7 @@ export async function deleteOrgItem(
     // an object whose row is still live.
     if (deleted.length > 0) await enqueueStorageDeletion(tx, jobs);
   });
+  if (cfg.type === "integration") await settleToolReview(orgId, itemId);
 
   return { ok: true };
 }
