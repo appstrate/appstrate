@@ -150,10 +150,10 @@ function AgentToolCalls({ run, active }: { run: TreeRun; active: boolean }) {
   const transcript = useRunTranscriptIn(active ? run.id : null, run.spaceId);
   const calls = useMemo(
     () =>
-      transcriptItems(transcript.entries, transcript.live, { running }).filter(
+      transcriptItems(transcript.entries, [], { running }).filter(
         (item): item is ToolCallItem => item.kind === "tool",
       ),
-    [transcript.entries, transcript.live, running],
+    [transcript.entries, running],
   );
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [all, setAll] = useState(false);

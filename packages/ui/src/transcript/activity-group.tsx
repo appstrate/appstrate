@@ -20,8 +20,7 @@ import {
   activityFacts,
   activityStep,
   type ActivityBlock,
-  type ReasoningItem,
-  type ToolCallItem,
+  type ActivityItem,
 } from "./transcript-rows.ts";
 import { useTranscriptText } from "./transcript-text.ts";
 
@@ -29,8 +28,8 @@ export interface ActivityGroupProps {
   block: ActivityBlock;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Draws one of its steps (a reasoning, a call) on the rail. */
-  renderItem: (item: ReasoningItem | ToolCallItem) => React.ReactNode;
+  /** Draws one of its steps (a reasoning, a call, calls being written) on the rail. */
+  renderItem: (item: ActivityItem) => React.ReactNode;
   /** The activity is what the transcript is on now: its line names the step in progress. */
   running: boolean;
   /** Replaces the line's lead (the chat's status region while it runs; nothing once settled). */

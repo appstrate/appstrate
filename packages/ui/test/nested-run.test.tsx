@@ -77,7 +77,6 @@ function call(
       : {}),
     ...(launched ? { launched } : {}),
     state,
-    live: false,
   };
 }
 

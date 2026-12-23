@@ -99,6 +99,8 @@
   "tool.packageCreated.open": "Open the created package",
   "tool.search.count_one": "{{count}} result",
   "tool.search.count_other": "{{count}} results",
+  "tool.preparing_one": "Launching {{count}} tool…",
+  "tool.preparing_other": "Launching {{count}} tools…",
   "tool.requests_one": "{{count}} request",
   "tool.requests_other": "{{count}} requests",
   "tool.reads.done_one": "{{count}} lookup",

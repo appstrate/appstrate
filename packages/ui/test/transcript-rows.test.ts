@@ -5,6 +5,8 @@ import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import {
   activityCounts,
   activityFacts,
+  activityRunning,
+  activityStep,
   filterTranscriptItems,
   itemAsText,
   nestedRunItems,
@@ -187,7 +189,7 @@ describe("transcriptItems", () => {
     expect(items[0]!.kind === "message" && items[0]!.parts).toHaveLength(2);
   });
 
-  it("appends what the model is writing, once per call", () => {
+  it("appends what the model is writing, its calls counted on one line after it", () => {
     const items = transcriptItems(
       [call("1", "c1", "x")],
       [
@@ -200,6 +202,7 @@ describe("transcriptItems", () => {
             { index: 1, type: "tool_call", id: "c1", name: "x", content: "{}" },
             { index: 2, type: "tool_call", id: "c2", name: "y", content: '{"a":1' },
             { index: 3, type: "text", content: "Hello" },
+            { index: 4, type: "tool_call", id: "c3", name: "y", content: "" },
           ],
         },
       ],
@@ -208,11 +211,64 @@ describe("transcriptItems", () => {
     expect(items.map((item) => `${item.kind}:${item.id}`)).toEqual([
       "tool:tool:c1",
       "reasoning:live:m:0",
-      "tool:tool:c2",
       "message:live:m:3",
+      "preparing:tool:c2",
     ]);
-    expect((items[2] as ToolCallItem).arguments).toBe('{"a":1');
-    expect(items.every((item, index) => index === 0 || ("live" in item && item.live))).toBe(true);
+    expect(items[3]).toEqual({ kind: "preparing", id: "tool:c2", entryId: null, count: 2 });
+  });
+});
+
+describe("the calls a message in progress holds", () => {
+  const writing = (
+    ...parts: { type: "reasoning" | "tool_call"; id?: string; name?: string; content?: string }[]
+  ) => [
+    {
+      turn_id: "trn_1",
+      message: "m",
+      seq: 1,
+      parts: parts.map((part, index) => ({ index, content: "{", ...part })),
+    },
+  ];
+  const c = (id: string, name = "search") => ({ type: "tool_call" as const, id, name });
+
+  it("are a step of the activity in hand, which keeps its id once they are stored", () => {
+    const [before] = transcriptBlocks(
+      transcriptItems([], writing(c("c1"), c("c2")), { running: true }),
+      { fold: true },
+    ) as [ActivityBlock];
+    const [after] = transcriptBlocks(
+      transcriptItems([call("1", "c1", "search"), call("2", "c2", "search")], [], {
+        running: true,
+      }),
+      { fold: true },
+    ) as [ActivityBlock];
+    expect(before.items.map((item) => item.kind)).toEqual(["preparing"]);
+    expect(after.id).toBe(before.id);
+    expect(activityRunning(before.items)).toBe(true);
+    expect(activityStep(before.items, t)).toEqual({ label: "tool.preparing:2" });
+  });
+
+  it("count no call made, and leave the reasoning before them in reach", () => {
+    const facts = (...parts: Parameters<typeof writing>) =>
+      activityFacts(
+        transcriptItems([], writing(...parts), { running: true }) as ActivityBlock["items"],
+      );
+    expect(facts(c("c1"))).toMatchObject({ calls: 0, actions: 0, saysMore: false });
+    const thought = { type: "reasoning" as const, content: "One line" };
+    expect(facts(thought)).toMatchObject({ saysMore: false });
+    expect(facts(thought, c("c1"))).toMatchObject({ calls: 0, saysMore: true });
+  });
+
+  it("leave out the platform's log, and hold a run launched like any other call", () => {
+    const items = transcriptItems(
+      [],
+      writing(c("c1", "appstrate_platform__log"), c("c2", "start_run")),
+      { running: true },
+    );
+    expect(items).toEqual([{ kind: "preparing", id: "tool:c2", entryId: null, count: 1 }]);
+    expect(transcriptBlocks(items, { fold: true }).map((block) => block.kind)).toEqual([
+      "activity",
+    ]);
   });
 });
 

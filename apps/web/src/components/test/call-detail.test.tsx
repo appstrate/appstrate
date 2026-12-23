@@ -32,7 +32,6 @@ const FAILED: ToolCallItem = {
     is_error: true,
   },
   state: "error",
-  live: false,
 };
 
 const draw = (calls: IntegrationCall[], item?: ToolCallItem, spanning = false, more = false) =>

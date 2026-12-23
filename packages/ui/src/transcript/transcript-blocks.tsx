@@ -18,7 +18,7 @@ import { RunsTogether } from "./runs-together.tsx";
 import { StepRow, StepsGroup } from "./step-row.tsx";
 import type { AgentGlyph } from "./subject-glyph.tsx";
 import { SystemInstructionsBlock } from "./system-instructions-block.tsx";
-import { ToolCallLine, type ToolCallLineProps } from "./tool-call-line.tsx";
+import { PreparingCallsLine, ToolCallLine, type ToolCallLineProps } from "./tool-call-line.tsx";
 import {
   activityRunning,
   blockInHand,
@@ -157,6 +157,8 @@ export function blockRenderer(
         };
         return line(item, slots?.run ? slots.run(props, waitedOn) : <NestedRunBlock {...props} />);
       }
+      case "preparing":
+        return line(item, <PreparingCallsLine item={item} />);
       case "step":
         return line(item, isAgentLog(item) ? <LogBlock item={item} /> : <StepRow item={item} />);
     }
