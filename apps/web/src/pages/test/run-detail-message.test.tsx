@@ -8,6 +8,7 @@ import { installSpaStorage } from "../../test/fake-storage.ts";
 
 installSpaStorage({ location: { pathname: "/", origin: "http://localhost" } });
 
+const { ApiError } = await import("../../api/errors.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { RunDetailPage } = await import("../run-detail.tsx");
 const { runKeys } = await import("../../lib/query-keys.ts");
@@ -31,9 +32,9 @@ const KEY = [
 ];
 const MESSAGE = "12 factures attendent votre relecture.";
 
-/** The page of `run_1`; `answer`: the notification its address names, `refused`, or none yet. */
+/** The page of `run_1`; `answer`: the notification its address names, why it was not read, or none yet. */
 function page(
-  answer?: ReturnType<typeof makeNotification> | "refused",
+  answer?: ReturnType<typeof makeNotification> | Error,
   { search = "?notification=ntf_1", spanning = false } = {},
 ) {
   const queryClient = memberSpaceClient([testSpace("spc_a", ["runs:read", "agents:read"])]);
@@ -45,9 +46,11 @@ function page(
       run,
     );
   }
-  if (answer === "refused") {
+  if (answer instanceof Error) {
     queryClient.setQueryDefaults(KEY, { retryOnMount: false });
     failRead(queryClient, KEY);
+    const query = queryClient.getQueryCache().find({ queryKey: KEY })!;
+    query.setState({ ...query.state, error: answer });
   } else if (answer) {
     queryClient.setQueryData(KEY, answer);
   }
@@ -78,13 +81,24 @@ describe("the message of a run's agent", () => {
     expect(page(makeNotification("agent_message"), { search: "" })).not.toContain(MESSAGE);
   });
 
-  it("is absent while loading, for another kind, for another run's, and when the read is refused", () => {
+  it("has its place held above the content while it is read", () => {
+    const html = page();
+    expect(html.indexOf('aria-busy="true"')).toBeGreaterThan(-1);
+    expect(html.indexOf('aria-busy="true"')).toBeLessThan(html.indexOf("data-run-detail-surface"));
+  });
+
+  it("is said not to have loaded when the read fails, with a way to ask again", () => {
+    const html = page(new ApiError("internal_error", "boom", 500));
+    expect(html).toContain("Le message de l'agent n'a pas pu être chargé.");
+    expect(html).toContain("Réessayer");
+  });
+
+  it("is absent for another kind, for another run's, and for a colleague, who reads a 404", () => {
     const silent = page(undefined, { search: "" }).length;
     for (const answer of [
-      undefined,
       makeNotification("run_failed"),
       makeNotification("agent_message", { runId: "run_2" }),
-      "refused" as const,
+      new ApiError("not_found", "gone", 404),
     ]) {
       const html = page(answer);
       expect(html).not.toContain(MESSAGE);

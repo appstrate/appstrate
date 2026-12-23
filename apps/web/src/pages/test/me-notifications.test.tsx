@@ -31,6 +31,7 @@ const { client } = await import("../../api/client.ts");
 const { TableRowActions } = await import("../../components/table-row-actions.tsx");
 const { NotificationItem } = await import("../../components/notification-item.tsx");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
+const { queryClient: appClient } = await import("../../lib/query-client.ts");
 const { orgSlugStore } = await import("../../lib/request-scope.ts");
 const { mountNode } = await import("../../test/mount-node.tsx");
 const { makeNotification } = await import("../../test/notification-fixture.ts");
@@ -82,8 +83,10 @@ afterEach(() => {
 
 const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 5))));
 
-async function open(search = "") {
-  const page = await mountNode(container(), <MeNotificationsPage />, SPACES, `${PAGE}${search}`);
+/** `spacesKnown: false`: their listing has not answered yet. */
+async function open(search = "", { spacesKnown = true } = {}) {
+  const spaces = spacesKnown ? SPACES : (undefined as never);
+  const page = await mountNode(container(), <MeNotificationsPage />, spaces, `${PAGE}${search}`);
   unmount = page.unmount;
   await settle();
   return page;
@@ -97,6 +100,12 @@ const asked = (): Query[] =>
     );
 
 const lastAsked = () => asked().pop();
+
+const pressed = (page: Awaited<ReturnType<typeof open>>) =>
+  page
+    .buttons()
+    .filter(({ attributes }) => attributes.get("aria-pressed") === "true")
+    .map(({ textContent }) => textContent);
 
 /** Just after midnight, `days` ago on the reader's calendar. */
 function daysAgo(days: number): string {
@@ -132,7 +141,41 @@ describe("what the address asks for", () => {
   });
 });
 
+describe("the read switch", () => {
+  it("asks for the unread ones alone, then for every one again, the kind kept", async () => {
+    const page = await open("?kind=tools");
+    await page.press("Non lues");
+    await settle();
+    expect(lastAsked()).toEqual({ limit: 25, type: ["integration_tools_review"], unread: true });
+    await page.press("Toutes");
+    // The first list is still held: its rows need no second read.
+    expect(pressed(page)).toEqual(["Toutes"]);
+  });
+
+  it("stands on what the address says, apart from the filters", async () => {
+    const page = await open("?read=unread");
+    expect(pressed(page)).toEqual(["Non lues"]);
+    expect(page.text()).toContain("Aucune notification non lue");
+    // Not a filter ticked: their row stays shut.
+    expect(page.text()).not.toContain("Réinitialiser");
+    expect(page.buttons().some(({ textContent }) => textContent === "Type")).toBe(false);
+    await page.press("Filtres");
+    expect(page.buttons().some(({ textContent }) => textContent === "Type")).toBe(true);
+    expect(page.text()).not.toContain("État de lecture");
+  });
+});
+
 describe("the list", () => {
+  it("counts its notifications in their own words, « chargées » while more wait", async () => {
+    pages = [[makeNotification("run_failed")], [makeNotification("run_failed", { id: "ntf_2" })]];
+    const page = await open();
+    expect(page.text()).toContain("1 notification chargée");
+    await page.press("Charger plus");
+    await settle();
+    expect(page.text()).toContain("2 notifications");
+    expect(page.text()).not.toContain("chargée");
+  });
+
   it("heads each day once, a day the next page goes on with included", async () => {
     const on = (id: string, days: number) =>
       makeNotification("run_failed", { id, createdAt: daysAgo(days) });
@@ -155,6 +198,19 @@ describe("the list", () => {
     expect(headings()).toHaveLength(3);
     expect(headings()[2]).toContain(String(new Date(daysAgo(800)).getFullYear()));
     expect(page.elements().filter(({ tagName }) => tagName === "LI")).toHaveLength(4);
+  });
+
+  it("resets the kind alone from the filters, and the switch too from an empty list", async () => {
+    const page = await open("?kind=tools&read=unread");
+    await page.press("Réinitialiser");
+    await settle();
+    expect(lastAsked()).toEqual({ limit: 25, unread: true });
+    unmount();
+
+    const empty = await open("?kind=tools&read=unread");
+    await empty.press("Tout effacer");
+    await settle();
+    expect(lastAsked()).toEqual({ limit: 25 });
   });
 
   it("tells none at all from none matching, which it offers to reset", async () => {
@@ -195,6 +251,26 @@ describe("the list", () => {
   });
 });
 
+describe("« Tout marquer comme lu »", () => {
+  const button = (page: Awaited<ReturnType<typeof open>>) =>
+    page.buttons().find(({ textContent }) => textContent === "Tout marquer comme lu");
+
+  it("is not offered under a kind, whose list leaves out what it would read", async () => {
+    unreadCount = 2;
+    expect(button(await open("?kind=tools"))).toBeUndefined();
+    unmount();
+    expect(button(await open("?read=unread"))).toBeDefined();
+  });
+
+  it("waits for the spaces to be known", async () => {
+    unreadCount = 2;
+    expect(button(await open())!.attributes.has("disabled")).toBe(false);
+    unmount();
+    const early = await open("", { spacesKnown: false });
+    expect(button(early)!.attributes.has("disabled")).toBe(true);
+  });
+});
+
 describe("a row's menu", () => {
   type Actions = NonNullable<Parameters<typeof TableRowActions>[0]["actions"]>;
 
@@ -211,6 +287,8 @@ describe("a row's menu", () => {
     }
     const mounted = await mountNode(container(), <Probe />, spaces, PAGE);
     unmount = mounted.unmount;
+    // A failed write is reported as the app's own client reports it.
+    mounted.queryClient.getMutationCache().config = appClient.getMutationCache().config;
     // An integration's sheet opens on an organization grant.
     mounted.queryClient.setQueryData(
       ["orgs"],
@@ -287,5 +365,18 @@ describe("a row's menu", () => {
       makeNotification("run_failed", { read_at: "2026-09-10T11:00:00.000Z" }),
     );
     expect(read.has("mark-read")).toBe(false);
+  });
+
+  it("says a mark that failed", async () => {
+    const said = spyOn(toast, "error").mockReturnValue("toast");
+    put.mockRejectedValue(new Error("refused"));
+    try {
+      const actions = await menu(makeNotification("run_failed"));
+      await act(async () => actions.get("mark-read")!.onSelect!());
+      await settle();
+      expect(said).toHaveBeenCalledTimes(1);
+    } finally {
+      said.mockRestore();
+    }
   });
 });

@@ -19,7 +19,7 @@ const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test
 const { render } = await import("../../test/render.tsx");
 const { findElement } = await import("../../test/testid-walker.tsx");
 const { orgSlugStore } = await import("../../lib/request-scope.ts");
-const { i18nReady } = await import("../../i18n.ts");
+const { default: i18n, i18nReady } = await import("../../i18n.ts");
 await i18nReady;
 
 const SPACES = [
@@ -65,6 +65,39 @@ describe("the closed bell", () => {
       }
       expect(enabledReads(queryClient)).toEqual([COUNT]);
     }
+  });
+});
+
+describe("the bell's name", () => {
+  /** The trigger's name and its badge, for `count` unread. */
+  function trigger(count: number) {
+    const queryClient = memberSpaceClient(SPACES);
+    queryClient.setQueryData(COUNT, { count });
+    const html = renderInSpace(<NotificationBell />, { spanning: true, queryClient });
+    const button = html.match(/<button[^>]*>/)![0];
+    return {
+      name: button.match(/aria-label="([^"]*)"/)![1],
+      badge: html.match(/<span[^>]*>/)?.[0],
+    };
+  }
+
+  it("says how many wait, once: the badge is left out of the reading", async () => {
+    await i18n.changeLanguage("fr");
+    expect(trigger(17).name).toBe("Notifications, 17 non lues");
+    expect(trigger(1).name).toBe("Notifications, 1 non lue");
+    expect(trigger(17).badge).toContain('aria-hidden="true"');
+    expect(trigger(17).badge).not.toContain("aria-label");
+    await i18n.changeLanguage("en");
+    try {
+      expect(trigger(17).name).toBe("Notifications, 17 unread");
+      expect(trigger(1).name).toBe("Notifications, 1 unread");
+    } finally {
+      await i18n.changeLanguage("fr");
+    }
+  });
+
+  it("is the bare word when nothing waits", () => {
+    expect(trigger(0)).toEqual({ name: "Notifications", badge: undefined });
   });
 });
 

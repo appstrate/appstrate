@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Bell, Check } from "lucide-react";
 import { cn } from "@appstrate/ui/cn";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
+import { useNowTick } from "@appstrate/ui/use-now-tick";
 import { PackageIcon } from "./package-icon";
 import { RelativeTime } from "./relative-time";
 import { SkeletonLine } from "./skeleton-line";
@@ -33,10 +34,25 @@ const TONE = {
 /** The badge is cut out of what the tile stands on: a list's surface, a page's head. */
 const RING = { sm: "ring-card", md: "ring-background" } as const;
 const TILE = { sm: "size-8 rounded-lg", md: "size-10 rounded-[10px]" } as const;
-const TITLE_CLASS = "min-w-0 flex-1 text-sm leading-5 font-medium";
-const TIME_CLASS = "text-muted-foreground shrink-0 text-xs leading-5";
-const DETAIL_CLASS = "text-xs leading-4";
-const META_CLASS = "text-muted-foreground mt-1 flex min-w-0 items-center gap-1.5 text-xs leading-4";
+/**
+ * A row's text, on the width it has. Narrow (the bell's panel, a phone): the title and the dot, the
+ * detail, then the space, the date and the action. From `@md`: the date joins the title's line. The
+ * date is drawn once, the grid moves it.
+ */
+const TEXT_CLASS = "@container min-w-0 flex-1";
+const GRID_CLASS =
+  "grid grid-cols-[minmax(0,auto)_1fr_auto_0.5rem] gap-x-2 @md:grid-cols-[minmax(0,1fr)_auto_0.5rem]";
+const TITLE_CLASS = "col-span-3 row-start-1 min-w-0 text-sm leading-5 font-medium @md:col-span-1";
+const TIME_CLASS =
+  "text-muted-foreground col-start-2 row-start-3 mt-1 justify-self-start text-xs leading-4 whitespace-nowrap @md:row-start-1 @md:mt-0 @md:leading-5";
+const DOT_CLASS = "col-start-4 row-start-1 mt-1.5 size-2 rounded-full @md:col-start-3";
+const DETAIL_CLASS = "col-span-full row-start-2 min-w-0 text-xs leading-4";
+/** The space and the action: cells of the grid while the date stands between them, then a line. */
+const META_CLASS =
+  "text-muted-foreground contents text-xs leading-4 @md:col-span-full @md:row-start-3 @md:mt-1 @md:flex @md:min-w-0 @md:items-center @md:gap-1.5";
+const SPACE_CLASS = "col-start-1 row-start-3 mt-1 @md:mt-0";
+const ACTION_CLASS =
+  "col-span-2 col-start-3 row-start-3 mt-1 justify-self-end whitespace-nowrap @md:mt-0 @md:ml-auto @md:shrink-0";
 const ROW_CLASS = "flex gap-3 px-4 py-3";
 const MENU_CLASS = "shrink-0 py-3 pr-3";
 
@@ -106,7 +122,8 @@ export function NotificationItem({
   const { t } = useTranslation(["common", "agents"]);
   const scope = useStudioScope();
   const canReach = useCanReachInSpace();
-  const read = useReadNotification();
+  const read = useReadNotification({ background: true });
+  const now = useNowTick();
   // A list of notifications stands only where the address names an organization.
   if (!scope) return null;
   const row = notificationRow(
@@ -114,6 +131,7 @@ export function NotificationItem({
     (target) => canReach(target, notification.spaceId),
     t,
     scope,
+    now,
   );
   const unread = notification.read_at === null;
   return (
@@ -127,14 +145,14 @@ export function NotificationItem({
         )}
       >
         <NotificationTile subject={notification.subject} kind={row.kind} size="sm" />
-        <div className="min-w-0 flex-1">
+        <div className={TEXT_CLASS}>
           <span className="sr-only">
             {unread
               ? t("notifications.kindUnread", { kind: t(row.kind.label) })
               : t(row.kind.label)}
             .{" "}
           </span>
-          <div className="flex items-start gap-2">
+          <div className={GRID_CLASS}>
             <span
               className={cn(
                 TITLE_CLASS,
@@ -146,34 +164,26 @@ export function NotificationItem({
             </span>
             <RelativeTime value={notification.createdAt} className={TIME_CLASS} />
             {/* Its place is kept on a read row, so every date lines up. */}
-            <span
-              aria-hidden
-              className={cn("mt-1.5 size-2 shrink-0 rounded-full", unread && "bg-destructive")}
-            />
-          </div>
-          {row.detail && (
-            <p
-              className={cn(
-                DETAIL_CLASS,
-                "line-clamp-2 break-words",
-                !unread && "text-muted-foreground",
+            <span aria-hidden className={cn(DOT_CLASS, unread && "bg-destructive")} />
+            {row.detail && (
+              <p
+                className={cn(
+                  DETAIL_CLASS,
+                  "line-clamp-2 break-words",
+                  !unread && "text-muted-foreground",
+                )}
+              >
+                {row.detail}
+              </p>
+            )}
+            <div className={META_CLASS}>
+              <SpaceNameOf spaceId={notification.spaceId} className={SPACE_CLASS} />
+              {row.target && (
+                <span className={cn(ACTION_CLASS, "font-medium", unread && "text-foreground")}>
+                  {t(row.action)}
+                </span>
               )}
-            >
-              {row.detail}
-            </p>
-          )}
-          <div className={META_CLASS}>
-            <SpaceNameOf spaceId={notification.spaceId} />
-            {row.sender && (
-              <span className="min-w-0 truncate">
-                {t("notifications.agentMessageFrom", { agent: row.sender })}
-              </span>
-            )}
-            {row.target && (
-              <span className={cn("ml-auto shrink-0 font-medium", unread && "text-foreground")}>
-                {t(row.action)}
-              </span>
-            )}
+            </div>
           </div>
         </div>
       </Link>
@@ -192,7 +202,7 @@ function NotificationMenu({
   scope: StudioScope;
 }) {
   const { t } = useTranslation("common");
-  const read = useReadNotification();
+  const read = useReadNotification({ background: false });
   const copyLink = useCopyNotificationLink();
   return (
     <div className={MENU_CLASS}>
@@ -225,18 +235,17 @@ export function NotificationItemSkeleton({ menu = false }: { menu?: boolean }) {
     <div className="flex">
       <div className={cn(ROW_CLASS, "min-w-0 flex-1")}>
         <Skeleton className={cn("shrink-0", TILE.sm)} />
-        <div className="min-w-0 flex-1">
-          <div className="flex items-start gap-2">
+        <div className={TEXT_CLASS}>
+          <div className={GRID_CLASS}>
             <div className={TITLE_CLASS}>
               <SkeletonLine className="w-32" />
             </div>
             <SkeletonLine className={cn(TIME_CLASS, "w-12")} />
-            <span className="size-2 shrink-0" />
-          </div>
-          <SkeletonLine className={cn(DETAIL_CLASS, "w-full")} />
-          <div className={cn(META_CLASS, "justify-between")}>
-            <SkeletonLine className="w-24" />
-            <SkeletonLine className="w-20" />
+            <SkeletonLine className={cn(DETAIL_CLASS, "w-full")} />
+            <div className={META_CLASS}>
+              <SkeletonLine className={cn(SPACE_CLASS, "w-16")} />
+              <SkeletonLine className={cn(ACTION_CLASS, "w-20")} />
+            </div>
           </div>
         </div>
       </div>

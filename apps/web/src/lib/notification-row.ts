@@ -3,6 +3,7 @@
 import type { MouseEvent } from "react";
 import type { TFunction } from "i18next";
 import {
+  Bell,
   Clock,
   KeyRound,
   MessageSquare,
@@ -25,6 +26,9 @@ import {
 } from "./addresses";
 import { linkedSpacePath } from "./across-spaces";
 import { connectRequestParams } from "./connect-request-params";
+import { formatRelativeTime } from "./format-date";
+import { runErrorText } from "./run-error";
+import i18n from "../i18n";
 import type { paths } from "../api/client";
 
 /** One notification as returned by `GET /api/notifications`. */
@@ -33,6 +37,12 @@ export type NotificationItem =
 
 /** A run's page shows the agent's message this parameter names (`?notification=<id>`). */
 export const NOTIFICATION_PARAM = "notification";
+
+/** « Mes connexions » opens on the connection this parameter names (`?connection=<id>`). */
+export const CONNECTION_PARAM = "connection";
+
+/** The tools a row names before it counts the others; the notification's own page names all it was given. */
+const ROW_TOOLS = 2;
 
 /** What a notification is, whatever package it is about: its glyph, tone and name. */
 interface NotificationKind {
@@ -66,14 +76,17 @@ const KINDS = {
     tone: "warning",
     label: "notifications.kind.integrationToolsReview",
   },
-} as const satisfies Record<NotificationItem["type"] | "run_timeout", NotificationKind>;
+  unknown: { icon: Bell, tone: "info", label: "notifications.kind.unknown" },
+} as const satisfies Record<NotificationItem["type"] | "run_timeout" | "unknown", NotificationKind>;
 
 /** What a notification says and where it leads, drawn alike by a row and by its own page. */
 export interface NotificationRow {
   kind: NotificationKind;
   title: string;
   detail: string | null;
-  /** The agent that wrote it, for an agent's message. */
+  /** What its own page says instead, where a row shortens `detail`. */
+  fullDetail?: string | null;
+  /** The agent that wrote it, for an agent's message: a row's `detail` starts with it. */
   sender: string | null;
   /** Where it is answered; `null` when that page is closed to the reader. */
   target: string | null;
@@ -85,13 +98,15 @@ export interface NotificationRow {
 
 /**
  * One row per kind; each target is asked of `canReach` (the session's ceiling, not the space's
- * reads). A run stays in the page's scope; a package page opens in the notification's space.
+ * reads). A run stays in the page's scope; a package page opens in the notification's space. `now`:
+ * what a count of failures is dated from.
  */
 export function notificationRow(
   notification: NotificationItem,
   canReach: (target: string) => boolean,
-  t: TFunction<["common", "agents"]>,
+  t: Translate,
   scope: StudioScope,
+  now: number,
 ): NotificationRow {
   const reachable = (href: string | null) => (href && canReach(href) ? href : null);
   const about = notification.subject?.display_name;
@@ -110,7 +125,7 @@ export function notificationRow(
         detail: dead && joined(dead.label, t(`notifications.credentialCause.${dead.cause}`)),
         sender: null,
         // The owner's own connections: where a connection is reconnected.
-        target: reachable(accountPath("connections")),
+        target: reachable(connectionPath(dead?.connection_id)),
         action: "notifications.reconnect",
         link: null,
       };
@@ -127,7 +142,7 @@ export function notificationRow(
           t("notifications.connectionScopesRequestedHint"),
         ),
         sender: null,
-        target: reachable(accountPath("connections")),
+        target: reachable(connectionPath(notification.payload?.connection_id)),
         action: "notifications.grantScopes",
         link: null,
       };
@@ -164,7 +179,8 @@ export function notificationRow(
         title: about
           ? t("notifications.integrationToolsReview", { integration: about })
           : t(kind.label),
-        detail: null,
+        detail: toolNames(review, t, ROW_TOOLS),
+        fullDetail: toolNames(review, t),
         sender: null,
         // The organization decides on the tools on the integration's sheet, its « Outils » tab.
         target: sheet,
@@ -182,7 +198,8 @@ export function notificationRow(
       return {
         kind: KINDS.agent_message,
         title: sent?.title ?? agent,
-        detail: sent?.message ?? null,
+        detail: sent && joined(agent, sent.message),
+        fullDetail: sent?.message ?? null,
         sender: agent,
         // The run's page shows the message in full.
         target,
@@ -196,11 +213,28 @@ export function notificationRow(
       return {
         kind: timedOut ? KINDS.run_timeout : KINDS.run_failed,
         title: about ?? t("runs.deletedAgent", { ns: "agents" }),
-        detail: t(timedOut ? "notifications.runTimedOut" : "notifications.runFailed"),
+        detail: joined(
+          failureCount(notification.payload, t, now),
+          (notification.payload && runErrorText(notification.payload, t)) ||
+            t(timedOut ? "notifications.runTimedOut" : "notifications.runFailed"),
+        ),
         sender: null,
         target,
         action: "notifications.openRun",
         link: target && runPath(notification, ownScope),
+      };
+    }
+    default: {
+      // A kind newer than this tab, left open across a release; one the build knows fails here.
+      notification satisfies never;
+      return {
+        kind: KINDS.unknown,
+        title: t(KINDS.unknown.label),
+        detail: null,
+        sender: null,
+        target: null,
+        action: "notifications.openPage",
+        link: null,
       };
     }
   }
@@ -208,6 +242,48 @@ export function notificationRow(
 
 function joined(...parts: (string | undefined)[]): string {
   return parts.filter(Boolean).join(" · ");
+}
+
+function connectionPath(connectionId: string | undefined): string {
+  const path = accountPath("connections");
+  return connectionId
+    ? `${path}?${new URLSearchParams({ [CONNECTION_PARAM]: connectionId })}`
+    : path;
+}
+
+type Translate = TFunction<["common", "agents"]>;
+type PayloadOf<K extends NotificationItem["type"]> = Extract<
+  NotificationItem,
+  { type: K }
+>["payload"];
+
+/** « 3 échecs, le premier il y a 3 heures »: nothing for a single failure. */
+function failureCount(
+  payload: PayloadOf<"run_failed">,
+  t: Translate,
+  now: number,
+): string | undefined {
+  const count = payload?.failures ?? 1;
+  if (count < 2) return undefined;
+  const first = payload?.first_failed_at;
+  // Under a minute the relative date reads « maintenant », which says nothing of a first one.
+  return first && now - Date.parse(first) >= 60_000
+    ? t("notifications.failuresSince", { count, when: formatRelativeTime(first, now, "long") })
+    : t("notifications.failures", { count });
+}
+
+/** The first `max` tools, then how many others wait (« search, create_page et 4 autres »). */
+function toolNames(
+  payload: PayloadOf<"integration_tools_review">,
+  t: Translate,
+  max?: number,
+): string | null {
+  if (!payload?.tools?.length) return null;
+  const shown = payload.tools.slice(0, max);
+  const others = (payload.tools_count ?? payload.tools.length) - shown.length;
+  return new Intl.ListFormat(i18n.language, { style: "long", type: "conjunction" }).format(
+    others > 0 ? [...shown, t("notifications.otherTools", { count: others })] : shown,
+  );
 }
 
 function runPath(

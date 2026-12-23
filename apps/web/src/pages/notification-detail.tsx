@@ -8,6 +8,7 @@
 import { useParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import { ArrowUpRight } from "lucide-react";
+import { useNowTick } from "@appstrate/ui/use-now-tick";
 import { DetailBar } from "../components/detail-bar";
 import { DetailSectionCard } from "../components/detail-section-card";
 import { NotificationDetailSkeleton } from "../components/loading-skeletons";
@@ -47,6 +48,7 @@ function NotificationDetailBody({ id }: { id: string }) {
   const scope = useStudioScope();
   const spanning = useSpansSpaces();
   const copyLink = useCopyNotificationLink();
+  const now = useNowTick();
   const query = useNotification(id);
   const { data: notification, error } = query;
   useReadWhenShown(notification);
@@ -61,6 +63,7 @@ function NotificationDetailBody({ id }: { id: string }) {
     (target) => canReach(target, notification.spaceId),
     t,
     scope,
+    now,
   );
   const { target } = view;
   const date = formatDateField(notification.createdAt);
@@ -101,7 +104,9 @@ function NotificationDetailBody({ id }: { id: string }) {
         }
       />
       <DetailSectionCard title={t("notifications.message")} icon={view.kind.icon}>
-        <p className="text-sm break-words whitespace-pre-line">{view.detail ?? view.title}</p>
+        <p className="text-sm break-words whitespace-pre-line">
+          {view.fullDetail ?? view.detail ?? view.title}
+        </p>
       </DetailSectionCard>
     </div>
   );

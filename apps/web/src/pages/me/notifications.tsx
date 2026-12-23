@@ -2,7 +2,7 @@
 
 /**
  * Moi ici › Notifications: every notification of the reader in this organization, read or not, over
- * every space they reach, under a heading per day. The filters live in the address.
+ * every space they reach, under a heading per day. The switch and the filter live in the address.
  */
 
 import { useId, useMemo } from "react";
@@ -12,6 +12,7 @@ import { useNowTick } from "@appstrate/ui/use-now-tick";
 import { KeysetListFooter, ListToolbar, type FilterSpec } from "../../components/list-toolbar";
 import { NotificationHistorySkeleton } from "../../components/loading-skeletons";
 import { NotificationItem } from "../../components/notification-item";
+import { NotificationReadSwitch } from "../../components/notification-read-switch";
 import { EmptyState, ErrorState, NoMatchState } from "../../components/page-states";
 import { SettingsPageActions } from "../../components/settings/settings-page-actions";
 import {
@@ -44,12 +45,12 @@ export function MeNotificationsPage() {
   const { t } = useTranslation(["common", "agents"]);
   const list = useListParams(FILTER_PARAMS);
   const groups = list.values("kind", NOTIFICATION_GROUP_KEYS);
-  const readStates = list.values("read", READ_STATES);
+  const unread = list.values("read", READ_STATES).length > 0;
   const { data: unreadCount } = useUnreadCount();
   const markAllRead = useMarkAllRead();
   const query = useNotificationHistory({
     types: typesOf(groups),
-    unread: readStates.includes("unread"),
+    unread,
   });
   const { data, isPending, error } = query;
   const notifications = useMemo(() => data?.pages.flatMap((page) => page.data) ?? [], [data]);
@@ -62,16 +63,10 @@ export function MeNotificationsPage() {
       options: NOTIFICATION_GROUP_KEYS.map((value) => ({ value, label: t(GROUP_LABELS[value]) })),
       onChange: list.setValues("kind"),
     },
-    {
-      id: "read",
-      label: t("agents:runs.filterRead"),
-      values: readStates,
-      options: [{ value: "unread", label: t("notifications.filterUnread") }],
-      onChange: list.setValues("read"),
-    },
   ];
   // A failed background read keeps the rows it had.
   const failed = !!error && !data;
+  const count = notifications.length;
 
   return (
     <>
@@ -81,26 +76,48 @@ export function MeNotificationsPage() {
           label: t("notifications.markAllRead"),
           icon: CheckCheck,
           onSelect: () => markAllRead.mutate(),
-          disabled: markAllRead.isPending,
-          hidden: !unreadCount,
+          disabled: markAllRead.unavailable,
+          // It would also read the kinds the filter leaves out of sight, for good.
+          hidden: !unreadCount || groups.length > 0,
         }}
       />
 
-      <ListToolbar filters={filters} onReset={list.reset} />
+      <ListToolbar
+        lead={
+          <NotificationReadSwitch
+            value={unread ? "unread" : "all"}
+            onChange={(value) => list.setValues("read")(value === "unread" ? [value] : [])}
+          />
+        }
+        filters={filters}
+        // The switch is no filter of that row: it stays as it is.
+        onReset={() => list.setValues("kind")([])}
+      />
 
       {failed ? (
         <ErrorState error={error} compact />
       ) : isPending ? (
         <NotificationHistorySkeleton toolbar={false} />
-      ) : notifications.length > 0 ? (
+      ) : count > 0 ? (
         <NotificationDays notifications={notifications} />
       ) : readerFiltered(filters) ? (
         <NoMatchState message={t("notifications.emptyFiltered")} onReset={list.reset} />
+      ) : unread ? (
+        <EmptyState icon={CheckCheck} message={t("notifications.emptyUnread")} compact />
       ) : (
         <EmptyState icon={Bell} message={t("notifications.empty")} compact />
       )}
 
-      <KeysetListFooter query={query} loaded={notifications.length} ready={!isPending && !failed} />
+      <KeysetListFooter
+        query={query}
+        loaded={count}
+        count={
+          count > 0
+            ? t(query.hasNextPage ? "notifications.countLoaded" : "notifications.count", { count })
+            : undefined
+        }
+        ready={!isPending && !failed}
+      />
     </>
   );
 }

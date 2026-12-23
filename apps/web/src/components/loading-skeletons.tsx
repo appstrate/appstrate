@@ -663,6 +663,7 @@ function ViewedCollectionBlocks({ list, views }: { list: ViewedList; views: bool
 /** `ListToolbar`'s bar: an `h-8` search, the filter and columns buttons, the view switch. */
 function ToolbarBlocks({
   search = true,
+  lead,
   filters = true,
   columns = false,
   views = false,
@@ -671,6 +672,8 @@ function ToolbarBlocks({
 }: {
   /** The search bar: absent on a list its endpoint does not search. */
   search?: boolean;
+  /** The list's own switch (`ListToolbar`'s `lead`), its box. */
+  lead?: ReactNode;
   /** The filter button: absent on a list that only searches. */
   filters?: boolean;
   columns?: boolean;
@@ -684,6 +687,7 @@ function ToolbarBlocks({
     <div className="mb-3 flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
         {search && <Skeleton className="h-8 min-w-40 flex-1 sm:max-w-[280px]" />}
+        {lead}
         {filters && <Skeleton className="h-8 w-[5.5rem]" />}
         {columns && <Skeleton className="h-8 w-[6.5rem]" />}
         {views && <Skeleton className="ml-auto h-8 w-[5.25rem]" />}
@@ -1035,7 +1039,12 @@ export function AppsPageSkeleton() {
 export function NotificationHistorySkeleton({ toolbar = true }: { toolbar?: boolean }) {
   return (
     <Waiting>
-      {toolbar && <ToolbarBlocks search={false} />}
+      {toolbar && (
+        <ToolbarBlocks
+          search={false}
+          lead={<Skeleton className="desktop-pointer:h-8 h-11 w-36" />}
+        />
+      )}
       <SkeletonLine className="mb-2 w-28 text-sm" />
       <div className="bg-card divide-y overflow-hidden rounded-lg border">
         {Array.from({ length: 5 }, (_, i) => (

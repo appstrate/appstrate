@@ -52,16 +52,72 @@ const textOf = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, "
 const RUN = "agents/@acme/worker/runs/run_1";
 
 describe("a row of the bell", () => {
-  it("says its kind and that it is unread, then the message, its space, its sender and its action", () => {
+  it("says its kind and that it is unread, then its sender and message, its space and its action", () => {
     const html = draw({ notifications: [makeNotification("agent_message")] });
     const text = textOf(html);
     expect(text).toContain("Message d'un agent, non lue");
     expect(text).toContain("Factures prêtes");
-    expect(text).toContain("12 factures attendent votre relecture.");
+    expect(text).toContain("Worker · 12 factures attendent votre relecture.");
     expect(text).toContain("Studio");
-    expect(text).toContain("Message de Worker");
     expect(text).toContain("Lire le message");
     expect(html).toContain(`href="/o/acme/s/spc_a/${RUN}?notification=ntf_1"`);
+  });
+
+  it("reads every sentence in the reader's language, never a key", async () => {
+    const payload = { packageId: "@acme/worker", agent_name: null, status: "failed" } as const;
+    const refused = { retryable: false, status: 401, message: "no" } as const;
+    const failures = [
+      { ...refused, category: "credential_unavailable" },
+      { ...refused, category: "rate_limited" },
+      { ...refused, category: "invalid_request" },
+      { ...refused, category: "invalid_request", reason: "runtime_version_too_old" },
+    ] as const;
+    const notifications = [
+      ...failures.map((model_error) =>
+        makeNotification("run_failed", { payload: { ...payload, error: "raw", model_error } }),
+      ),
+      makeNotification("run_failed", { payload: { ...payload, failures: 3 } }),
+      makeNotification("run_failed", { payload: { ...payload, status: "timeout" } }),
+      makeNotification("run_failed", { subject: null, payload: null, runId: null }),
+      makeNotification("agent_message"),
+      makeNotification("credential_needs_reconnection"),
+      makeNotification("connection_scopes_requested"),
+      makeNotification("connection_requested"),
+      makeNotification("integration_tools_review", {
+        payload: {
+          packageId: "@acme/notes",
+          integration_name: "Notes",
+          tools: ["a", "b", "c"],
+          tools_count: 3,
+        },
+      }),
+    ].map((notification, i) => ({ ...notification, id: `ntf_${i}` }));
+    const read = () => textOf(draw({ notifications }));
+    const KEY = /\b(?:notifications|runs?|agents|common)[.:][a-zA-Z]+/;
+    expect(read()).toContain(i18n.t("agents:run.error.modelRefused"));
+    expect(read()).not.toMatch(KEY);
+    await i18n.changeLanguage("en");
+    try {
+      expect(read()).toContain(i18n.t("agents:run.error.modelRateLimited"));
+      expect(read()).not.toMatch(KEY);
+    } finally {
+      await i18n.changeLanguage("fr");
+    }
+  });
+
+  it("draws its date once, on the grid its skeleton waits on", () => {
+    const grid = (html: string) => html.match(/class="(grid [^"]*)"/)?.[1];
+    const html = draw({ notifications: [makeNotification("run_failed")] });
+    expect(html.match(/<time /g)).toHaveLength(1);
+    expect(grid(html)).toBeDefined();
+    expect(grid(draw({ loading: true }))).toBe(grid(html));
+  });
+
+  it("stands beside a kind this build does not know, whose row opens its own page", () => {
+    const newer = { ...makeNotification("run_failed"), id: "ntf_9", type: "newer_kind" } as never;
+    const html = draw({ notifications: [newer, makeNotification("agent_message")] });
+    expect(html).toContain('href="/o/acme/s/spc_a/notifications/ntf_9"');
+    expect(textOf(html)).toContain("Factures prêtes");
   });
 
   it("is one link, with nothing to press inside", () => {
@@ -77,9 +133,9 @@ describe("a row of the bell", () => {
     const html = draw({ unread: 0, notifications: [makeNotification("run_failed", read)] });
     expect(textOf(html)).toContain("Exécution échouée");
     expect(textOf(html)).not.toContain("non lue");
-    const dot = 'rounded-full bg-destructive"';
-    expect(unread).toContain(dot);
-    expect(html).not.toContain(dot);
+    const dot = /rounded-full[^"]* bg-destructive"/;
+    expect(unread).toMatch(dot);
+    expect(html).not.toMatch(dot);
   });
 
   it("leads to the notification's own page, promising no action, when the target is closed", () => {

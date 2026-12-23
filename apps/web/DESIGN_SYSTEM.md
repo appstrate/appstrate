@@ -200,7 +200,13 @@ they start with `packages/` or `e2e/`.
     owns across all their organizations, each row judged (its pins, its shares) in its own
     organization's space listing, the rows of one integration headed by organization when several
     share it; its link into the Studio opens the organization the home would (the last one
-    opened, in its last scope).
+    opened, in its last scope). `?connection=<id>` (a connection's notices lead there) unfolds that
+    connection's integration once, brings its row into view, focused and ringed until the focus
+    goes elsewhere in the page; one the list no longer holds is said gone in a notice above it. A connection to reconnect, or that a server asked more
+    scopes of, has that one action on the row as a button, not in its « … » menu; one that cannot
+    be renewed from there says so, without a cause (the server names none), with a link to connect
+    its account again on the integration's « Connexions » tab in the space it was connected from,
+    where the reader may connect there.
   - **Organization** (`shells/organization-shell.tsx`): every address of an organization outside a
     space, three layouts on one rail, the route picking one: the layout is declared on the tree
     (`handle.organizationLayout`, absent for the settings'), read with `useRouteHandle`. The **catalogue** (`/o/<org>/catalogue/…`,
@@ -416,7 +422,8 @@ only the open tab's panel.
    connection mid-run, files not saved) is never a band: it opens the run's
    overview as a `HealthCard` (`components/run-detail/run-warnings.tsx`). One exception: the message
    the run's agent sent the reader, which its notification opens (`?notification=<id>`), stands
-   there in full on every tab (`RunMessageNotice`, an `info` `Alert`), for its recipient alone.
+   there in full on every tab (`RunMessageNotice`, an `info` `Alert`), for its recipient alone: its
+   place is held while it is read, and a failed read says so with a retry (a 404 says nothing).
 4. **Tabs**: `HeaderTabBar` (`components/detail-tabs.tsx`, passed to `DetailBar`
    as `tabs`), underlined, an icon each, the tab kept in the URL hash
    (`useTabWithHash`, `hooks/use-tab-with-hash.ts`; it keeps the query string and pushes, so Back
@@ -886,20 +893,27 @@ surface that picks a model uses this component.
   recipient sees their request without the bell**: `ConnectionRequestInvites` draws each
   request of the integration as `ConnectionRequestNotice` above the connections list, with
   « Connecter » opening the connect dialog on it (`connectScopes=<auth>&connectionRequest=<id>`,
-  `lib/connect-request-params.ts`, the same address its notification leads to).
+  `lib/connect-request-params.ts`, the same address its notification leads to), which says a
+  request that no longer waits and stays usable.
 - **Notifications** (`components/notification-item.tsx`; what each kind says and where it leads:
   `notificationRow`, `lib/notification-row.ts`): the tile of the package it is about
   (`NotificationTile`, a neutral one for none) with the kind's glyph on its corner in the kind's
-  tone, a short title, two lines of detail, then the space, an agent message's sender and the name
-  of what the row opens. The whole row is one link to where the notification is answered (its own
-  page when that is closed to the reader), and following it reads it, a new tab included. An unread
+  tone, a short title, two lines of detail (a failed run's cause in the run page's words, led by
+  the count when the agent failed several times; an agent message's sender, then its text; two of
+  the tools to review, the others counted; its own page has it whole), then the space and the name
+  of what the row opens. The date ends the title's line on a wide row; on a narrow one (a container
+  query: the bell's panel, a phone) it follows the space, and the title has the line.
+  The whole row is one link to where the notification is answered (its own page when that is closed to the reader), and following it reads it, a new tab included. An unread
   row has a dot and the foreground colour, a read one `text-muted-foreground`; a screen reader
   hears the kind and « non lue ». The bell (`notification-bell.tsx`) lists the 20 latest of every
-  space the reader reaches, under a fixed head with « Toutes · Non lues » and over a fixed foot
-  leading to the history. The history (`pages/me/notifications.tsx`) lists them all under a heading
+  space the reader reaches, under a fixed head with « Toutes · Non lues »
+  (`NotificationReadSwitch`) and over a fixed foot leading to the history. The history
+  (`pages/me/notifications.tsx`) lists them all under a heading
   per local day (« Aujourd'hui », « Hier », then the date, with its year past this one:
-  `lib/day-groups.ts`), filtered in the address by kind (four groups,
-  `lib/notification-groups.ts`) and read state. Its rows carry the « … » menu beside the link,
+  `lib/day-groups.ts`), with the bell's own switch in its toolbar (`ListToolbar`'s `lead`) beside
+  « Filtres », which keeps the kind (four groups, `lib/notification-groups.ts`), both in the
+  address; the filter row resets the kind alone. « Tout marquer comme lu » is not offered under a
+  kind: it would read what the list leaves out. Its rows carry the « … » menu beside the link,
   never inside it: open the notification's own page, copy the link, mark as read. « Copier le
   lien » gives the target's address, in the notification's space, and only for a run or an
   integration's sheet: the rest is the recipient's own business.
@@ -913,7 +927,9 @@ surface that picks a model uses this component.
 - **A row has ONE way to act** (`TableRowActions`, `components/table-row-actions.tsx`):
   the « … » menu holds EVERY action of the row, and nothing else sits at the
   row's end. No pencil, download, reconnect or gear icon beside it, in any
-  table. Order, always: edit or rename first, the resource's own deeds next,
+  table. One exception, on a card row and not a table's: « Mes connexions » draws what repairs a
+  connection under its name, since a notification leads there for that alone. Order, always: edit
+  or rename first, the resource's own deeds next,
   delete last behind a separator. A click on the row opens what its main deed
   did: its detail through `rowHref` (a row link is never replaced), else its
   detail panel or its edit modal through `rowAction` (`rowActionable` leaves the rows it does not

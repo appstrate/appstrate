@@ -45,4 +45,20 @@ describe("useMarkAllRead", () => {
       put.mockRestore();
     }
   });
+
+  it("is unavailable until the spaces are known: it would send nothing", () => {
+    const unavailable = (queryClient: ReturnType<typeof memberSpaceClient>) => {
+      let said: boolean | undefined;
+      function Probe() {
+        said = useMarkAllRead().unavailable;
+        return null;
+      }
+      renderInSpace(createElement(Probe), { spanning: true, queryClient });
+      return said;
+    };
+    const unknown = memberSpaceClient([]);
+    unknown.removeQueries({ queryKey: ["get", "/api/spaces"] });
+    expect(unavailable(unknown)).toBe(true);
+    expect(unavailable(memberSpaceClient([testSpace("spc_a", [])]))).toBe(false);
+  });
 });

@@ -9,20 +9,12 @@ import { Button } from "@appstrate/ui/components/button";
 import { cn } from "@appstrate/ui/cn";
 import { Popover, PopoverContent, PopoverTrigger } from "@appstrate/ui/components/popover";
 import { Separator } from "@appstrate/ui/components/separator";
-import { ToggleGroup, ToggleGroupItem } from "@appstrate/ui/components/toggle-group";
 import { NotificationItem, NotificationItemSkeleton } from "./notification-item";
+import { NotificationReadSwitch, type NotificationReadFilter } from "./notification-read-switch";
 import { EmptyState, ErrorState } from "./page-states";
 import { useUnreadCount, useMarkAllRead, useNotifications } from "../hooks/use-notifications";
 import { useOrgPath } from "../hooks/use-scope";
 import type { NotificationItem as Notification } from "../lib/notification-row";
-
-const FILTERS = ["all", "unread"] as const;
-type NotificationFilter = (typeof FILTERS)[number];
-
-const FILTER_LABELS = {
-  all: "notifications.filterAll",
-  unread: "notifications.filterUnread",
-} as const satisfies Record<NotificationFilter, string>;
 
 /**
  * The bell's panel, exported for the rendering tests: a closed popover mounts
@@ -36,16 +28,18 @@ export function NotificationContent({
   onFilterChange,
   onLeave,
   markAllRead,
+  markAllReadDisabled = false,
   loading = false,
   failed = false,
 }: {
   unread: number;
   notifications: readonly Notification[];
-  filter: NotificationFilter;
-  onFilterChange: (filter: NotificationFilter) => void;
+  filter: NotificationReadFilter;
+  onFilterChange: (filter: NotificationReadFilter) => void;
   /** A row, or the way to the history, was followed in this tab. */
   onLeave: () => void;
   markAllRead: () => void;
+  markAllReadDisabled?: boolean;
   /** The list is still being read: the badge may already say N. */
   loading?: boolean;
   /** The list could not be read. */
@@ -67,28 +61,14 @@ export function NotificationContent({
               size="sm"
               className="text-muted-foreground hover:text-foreground h-auto px-2 py-1 text-xs"
               onClick={markAllRead}
+              disabled={markAllReadDisabled}
             >
               <CheckCheck className="mr-1.5" />
               {t("notifications.markAllRead")}
             </Button>
           )}
         </div>
-        <ToggleGroup<NotificationFilter>
-          aria-label={t("toolbar.filters")}
-          className="bg-muted desktop-pointer:h-8 h-11 gap-0 self-start rounded-md p-0.5"
-          value={[filter]}
-          onValueChange={([next]) => next && onFilterChange(next)}
-        >
-          {FILTERS.map((value) => (
-            <ToggleGroupItem
-              key={value}
-              value={value}
-              className="data-pressed:bg-background desktop-pointer:h-7 h-10 px-2.5 text-sm"
-            >
-              {t(FILTER_LABELS[value])}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
+        <NotificationReadSwitch value={filter} onChange={onFilterChange} />
       </div>
       <Separator />
 
@@ -108,7 +88,7 @@ export function NotificationContent({
         )
       ) : (
         // The list alone scrolls, between its fixed head and foot.
-        <ul className="max-h-[60dvh] divide-y overflow-y-auto sm:max-h-96">
+        <ul className="max-h-[60dvh] divide-y overflow-y-auto sm:max-h-[min(60dvh,36rem)]">
           {notifications.map((notification) => (
             <li key={notification.id}>
               <NotificationItem notification={notification} onLeave={onLeave} />
@@ -139,7 +119,7 @@ export function NotificationContent({
 export function NotificationBell({ className }: { className?: string }) {
   const { t } = useTranslation("common");
   const [open, setOpen] = useState(false);
-  const [filter, setFilter] = useState<NotificationFilter>("all");
+  const [filter, setFilter] = useState<NotificationReadFilter>("all");
   // Only the badge's count is read on every page; the rows are read while the panel is open.
   const { data: count } = useUnreadCount();
   const {
@@ -157,15 +137,14 @@ export function NotificationBell({ className }: { className?: string }) {
       variant="ghost"
       size="icon-sm"
       className={cn("text-muted-foreground relative shrink-0", className)}
-      aria-label={t("notifications.ariaLabel")}
+      aria-label={
+        unread > 0
+          ? t("notifications.ariaLabelUnread", { count: unread })
+          : t("notifications.ariaLabel")
+      }
     >
       <Bell size={18} />
-      <CountBadge
-        count={unread}
-        label={t("notifications.ariaLabel")}
-        tone="spark"
-        className="absolute -top-1 -right-1"
-      />
+      <CountBadge count={unread} tone="spark" className="absolute -top-1 -right-1" />
     </Button>
   );
 
@@ -173,7 +152,7 @@ export function NotificationBell({ className }: { className?: string }) {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger render={triggerButton} />
-      <PopoverContent align="end" className="w-96 p-0">
+      <PopoverContent align="end" className="w-[26rem] p-0">
         <NotificationContent
           unread={unread}
           notifications={notifications ?? []}
@@ -181,6 +160,7 @@ export function NotificationBell({ className }: { className?: string }) {
           onFilterChange={setFilter}
           onLeave={() => setOpen(false)}
           markAllRead={() => markAllRead.mutate()}
+          markAllReadDisabled={markAllRead.unavailable}
           // The other list's emptiness says nothing of the one on its way.
           loading={isPending || (isPlaceholderData && notifications?.length === 0)}
           failed={isError && notifications === undefined}

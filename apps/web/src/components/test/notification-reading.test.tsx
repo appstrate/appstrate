@@ -9,6 +9,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { act, useEffect, useState } from "react";
 import { Route, Routes, useNavigate } from "react-router";
+import { toast } from "sonner";
 import { installPlainDocument } from "../../../../../packages/ui/test/plain-document.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 
@@ -18,9 +19,11 @@ installSpaStorage({
 });
 
 const { client } = await import("../../api/client.ts");
+const { ApiError } = await import("../../api/errors.ts");
 const { useNotifications } = await import("../../hooks/use-notifications.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { orgSlugStore } = await import("../../lib/request-scope.ts");
+const { queryClient: appClient } = await import("../../lib/query-client.ts");
 const { mountNode } = await import("../../test/mount-node.tsx");
 const { makeNotification } = await import("../../test/notification-fixture.ts");
 const { testSpace } = await import("../../test/space-context.ts");
@@ -68,12 +71,31 @@ const readIn = (space: string) => [
   { header: { "X-Org-Id": "org_1", "X-Space-Id": space }, path: { id: "ntf_1" } },
 ];
 
+/** A read refused while `write` runs, on a client that reports as the app's does: what was toasted. */
+async function refusedRead(
+  write: (report: (page: Awaited<ReturnType<typeof mountNode>>) => void) => Promise<unknown>,
+) {
+  const said = spyOn(toast, "error").mockReturnValue("toast");
+  put.mockRejectedValue(new Error("refused"));
+  try {
+    await write(({ queryClient }) => {
+      queryClient.getMutationCache().config = appClient.getMutationCache().config;
+    });
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 5))));
+    expect(written()).toHaveLength(1);
+    return said.mock.calls.length;
+  } finally {
+    said.mockRestore();
+  }
+}
+
 describe("following a row", () => {
   /** Follows the row of `notification`; how often the panel was told this tab leaves. */
   async function follow(
     notification: ReturnType<typeof makeNotification>,
     handler: "onClick" | "onAuxClick",
     pressed: object,
+    mounted: (row: Awaited<ReturnType<typeof mountNode>>) => void = () => {},
   ) {
     let left = 0;
     const row = await mountNode(
@@ -82,6 +104,7 @@ describe("following a row", () => {
       SPACES,
     );
     unmount = row.unmount;
+    mounted(row);
     const link = row.elements().find(({ tagName }) => tagName === "A")!;
     const props = link[Object.keys(link).find((key) => key.startsWith("__reactProps$"))!] as Record<
       string,
@@ -116,6 +139,11 @@ describe("following a row", () => {
     expect(written()).toEqual([readIn("spc_a"), readIn("spc_a")]);
   });
 
+  it("says nothing of a read that failed: the reader asked to open the row", async () => {
+    const failed = makeNotification("run_failed");
+    expect(await refusedRead((report) => follow(failed, "onClick", {}, report))).toBe(0);
+  });
+
   it("writes nothing for one already read", async () => {
     const read = makeNotification("run_failed", { read_at: READ_AT });
     expect(await follow(read, "onClick", {})).toBe(1);
@@ -124,8 +152,10 @@ describe("following a row", () => {
 });
 
 describe("a run's page showing its agent's message", () => {
-  async function open(notification: ReturnType<typeof makeNotification>) {
-    answer = notification;
+  const settle = () =>
+    act(async () => void (await new Promise((resolve) => setTimeout(resolve, 5))));
+
+  async function mount() {
     const page = await mountNode(
       container(),
       <RunMessageNotice runId="run_1" />,
@@ -133,9 +163,46 @@ describe("a run's page showing its agent's message", () => {
       "/o/acme/s/spc_a/agents/@acme/worker/runs/run_1?notification=ntf_1",
     );
     unmount = page.unmount;
-    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 5))));
+    return page;
+  }
+
+  async function open(notification: ReturnType<typeof makeNotification>) {
+    answer = notification;
+    const page = await mount();
+    await settle();
     return page.text();
   }
+
+  it("holds the message's place while it is read, and gives it up on a 404", async () => {
+    let refuse = (_error: Error) => {};
+    get.mockImplementation(
+      () => new Promise((_, reject) => (refuse = reject)) as ReturnType<typeof client.GET>,
+    );
+    const page = await mount();
+    const busy = () =>
+      page.elements().filter(({ attributes }) => attributes.has("aria-busy")).length;
+    expect(busy()).toBe(1);
+    await act(async () => refuse(new ApiError("not_found", "gone", 404)));
+    await settle();
+    expect(page.elements().length).toBe(0);
+  });
+
+  it("says a message that could not be read, and reads it again when asked", async () => {
+    answer = makeNotification("agent_message");
+    const answering = get.getMockImplementation()!;
+    get.mockRejectedValue(new ApiError("internal_error", "boom", 500));
+    const page = await mount();
+    await settle();
+    expect(page.text()).toContain("Le message de l'agent n'a pas pu être chargé.");
+    expect(written()).toEqual([]);
+
+    get.mockImplementation(answering);
+    await page.press("Réessayer");
+    await settle();
+    expect(page.text()).toContain("Factures prêtes");
+    expect(page.text()).not.toContain("n'a pas pu");
+    expect(written()).toEqual([readIn("spc_a")]);
+  });
 
   it("reads it once shown", async () => {
     expect(await open(makeNotification("agent_message"))).toContain("Factures prêtes");
@@ -193,16 +260,32 @@ describe("a notification's own page", () => {
     const page = await open(makeNotification("credential_needs_reconnection"));
     expect(page.text()).toContain("Notes à reconnecter");
     expect(page.text()).toContain("sam@notes.test");
-    expect(action(page)).toEqual(["Reconnecter", "/account/connections"]);
+    expect(action(page)).toEqual(["Reconnecter", "/account/connections?connection=conn_1"]);
     // Its target is the reader's own: no link to give.
     expect(page.text()).not.toContain("Actions");
     expect(written()).toEqual([readIn("spc_a")]);
+  });
+
+  it("names every tool of a review it knows, where a row counts them", async () => {
+    const page = await open(
+      makeNotification("integration_tools_review", {
+        payload: {
+          packageId: "@acme/notes",
+          integration_name: "Notes",
+          tools: ["create_page", "delete_page", "search"],
+          tools_count: 3,
+        },
+      }),
+    );
+    expect(page.text()).toContain("create_page, delete_page et search");
   });
 
   it("shows an agent's message in full, its action being the run", async () => {
     const page = await open(makeNotification("agent_message", { read_at: READ_AT }));
     expect(page.text()).toContain("Message de Worker");
     expect(page.text()).toContain("12 factures attendent votre relecture.");
+    // Its subtitle names the sender: the card has the message alone.
+    expect(page.text()).not.toContain("Worker · 12 factures");
     expect(action(page)).toEqual(["Voir l'exécution", `${RUN}?notification=ntf_1`]);
     expect(page.text()).toContain("Actions");
     expect(written()).toEqual([]);
@@ -210,6 +293,47 @@ describe("a notification's own page", () => {
 });
 
 describe("the open panel", () => {
+  let setOpen = (_open: boolean) => {};
+  // The popover itself needs a layout: its panel is drawn in place, on the bell's own state.
+  function Bell() {
+    const bell = NotificationBell({});
+    const popover = findElement<{ onOpenChange: (open: boolean) => void }>(
+      bell,
+      ({ type }) => type === Popover,
+    );
+    useEffect(() => {
+      setOpen = popover!.props.onOpenChange;
+    });
+    return findElement(bell, ({ type }) => type === NotificationContent);
+  }
+  const settle = () =>
+    act(async () => void (await new Promise((resolve) => setTimeout(resolve, 5))));
+
+  it("offers to mark all read once the spaces are known, and not again while it runs", async () => {
+    get.mockImplementation(async () => ({ data: { count: 1 }, response: new Response() }));
+    put.mockImplementation(() => new Promise(() => {}));
+    const offered = (panel: Awaited<ReturnType<typeof mountNode>>) =>
+      !panel
+        .buttons()
+        .find(({ textContent }) => textContent === "Tout marquer comme lu")!
+        .attributes.has("disabled");
+    // Their listing has not answered yet.
+    const unknown = await mountNode(container(), <Bell />, undefined as never);
+    unmount = unknown.unmount;
+    await settle();
+    expect(offered(unknown)).toBe(false);
+    unmount();
+
+    const panel = await mountNode(container(), <Bell />, SPACES);
+    unmount = panel.unmount;
+    await settle();
+    expect(offered(panel)).toBe(true);
+    await panel.press("Tout marquer comme lu");
+    await settle();
+    expect(put.mock.calls).toHaveLength(2);
+    expect(offered(panel)).toBe(false);
+  });
+
   it("lists the latest, then the unread ones alone once « Non lues » is pressed", async () => {
     const LIST = "/api/orgs/{orgId}/notifications";
     get.mockImplementation(
@@ -220,23 +344,8 @@ describe("the open panel", () => {
         return { data, response: new Response() };
       },
     );
-    let setOpen = (_open: boolean) => {};
-    // The popover itself needs a layout: its panel is drawn in place, on the bell's own state.
-    function Bell() {
-      const bell = NotificationBell({});
-      const popover = findElement<{ onOpenChange: (open: boolean) => void }>(
-        bell,
-        ({ type }) => type === Popover,
-      );
-      useEffect(() => {
-        setOpen = popover!.props.onOpenChange;
-      });
-      return findElement(bell, ({ type }) => type === NotificationContent);
-    }
     const panel = await mountNode(container(), <Bell />, SPACES);
     unmount = panel.unmount;
-    const settle = () =>
-      act(async () => void (await new Promise((resolve) => setTimeout(resolve, 5))));
     const reads = () => get.mock.calls.filter(([path]: unknown[]) => path === LIST).length;
     await settle();
     expect(reads()).toBe(0);

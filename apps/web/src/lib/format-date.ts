@@ -47,8 +47,8 @@ const DAY_STYLES = {
 
 /**
  * A day in words: « 22 nov. », « mardi 9 décembre » when `long`, its year too when `full`. A
- * calendar date
- * (`YYYY-MM-DD`) parses as midnight UTC, so it is read in `UTC` or the day before would show.
+ * calendar date (`YYYY-MM-DD`) parses as midnight UTC, so it is read in `UTC` or the day before
+ * would show.
  */
 export function formatDay(
   day: string | Date,

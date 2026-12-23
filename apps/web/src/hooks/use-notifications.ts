@@ -17,10 +17,9 @@ import type { NotificationItem } from "../lib/notification-row";
  * organization the reader holds a role in, as the org routes read them. A run's read state rides
  * with the runs (`use-run-reads.ts`).
  *
- * Every write of a notification row, whoever makes it (a finished run, a share,
- * a read), is announced on the change feed (`lib/change-feed.ts`), which
- * re-reads the feed and its count; the poll is the backstop for a feed that is
- * down.
+ * Every write of a notification row, whoever makes it (a failed run, an agent's message, a read),
+ * is announced on the change feed (`lib/change-feed.ts`), which re-reads the feed and its count;
+ * the poll is the backstop for a feed that is down.
  */
 const NOTIFICATION_POLL_INTERVAL_MS = 300_000;
 
@@ -87,6 +86,7 @@ export function useNotificationHistory({
       return data!;
     },
     ...keysetPaging,
+    refetchInterval: NOTIFICATION_POLL_INTERVAL_MS,
     enabled: !!orgId,
   });
 }
@@ -122,11 +122,12 @@ type ReadableNotification = Pick<NotificationItem, "id" | "spaceId" | "read_at">
 /**
  * Marks a notification read, once, in its own space, which the page's address may not name. The
  * organization is named too: the request can leave once the row has led to an address without one.
+ * `background`: the reader asked for something else, a failure is not theirs to hear of.
  */
-export function useReadNotification() {
+export function useReadNotification({ background }: { background: boolean }) {
   const orgId = useCurrentOrgId();
   const { mutate } = $api.useMutation("put", "/api/notifications/{id}/read", {
-    meta: { errorHandledByCaller: true },
+    meta: background ? { errorHandledByCaller: true } : {},
   });
   return useCallback(
     ({ id, spaceId, read_at }: ReadableNotification) => {
@@ -139,21 +140,25 @@ export function useReadNotification() {
 
 /** Reads the notification a page shows, once per notification shown unread. */
 export function useReadWhenShown(notification: ReadableNotification | null | undefined) {
-  const read = useReadNotification();
+  const read = useReadNotification({ background: true });
   const { id, spaceId, read_at } = notification ?? {};
   useEffect(() => {
     if (id && spaceId && read_at === null) read({ id, spaceId, read_at });
   }, [id, spaceId, read_at, read]);
 }
 
-/** « Tout marquer comme lu »: in every space the reader enters (`markAllReadIn`). */
+/**
+ * « Tout marquer comme lu »: in every space the reader enters (`markAllReadIn`). `unavailable`
+ * while it runs, and until those spaces are known: it would read nothing and say it did.
+ */
 export function useMarkAllRead() {
   const { data: spaces } = useSpaces();
-  return useMutation({
+  const mutation = useMutation({
     mutationFn: () =>
       markAllReadIn(
         (spaces ?? []).filter(isSpaceEnterable).map((space) => space.id),
         (init) => client.PUT("/api/notifications/read-all", init),
       ),
   });
+  return { ...mutation, unavailable: mutation.isPending || spaces === undefined };
 }

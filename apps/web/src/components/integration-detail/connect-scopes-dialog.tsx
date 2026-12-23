@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router";
+import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { Modal } from "../modal";
@@ -42,6 +43,7 @@ import {
 /**
  * The request named in the URL when it is still waiting for the caller on this integration auth,
  * with its permission set once both reads are settled: the dialog opens on it, never after.
+ * `gone`: the list, read to its end, no longer holds it (answered elsewhere, or withdrawn).
  */
 function useRequestedConnection({ packageId, authKey }: ScopeTarget) {
   const [params] = useSearchParams();
@@ -57,7 +59,12 @@ function useRequestedConnection({ packageId, authKey }: ScopeTarget) {
   const pending =
     requestId !== null &&
     (isQueryInFlight(received) || (request !== undefined && isQueryInFlight(sets)));
-  return { pending, request, set: sets.data?.find((s) => s.id === request?.scope_set.id) };
+  const gone =
+    requestId !== null &&
+    received.isSuccess &&
+    !received.isFetching &&
+    !received.data.some((r) => r.id === requestId);
+  return { pending, gone, request, set: sets.data?.find((s) => s.id === request?.scope_set.id) };
 }
 
 /**
@@ -80,7 +87,7 @@ export function ConnectScopesModal({
   const modal = useUrlModal(CONNECT_SCOPES_PARAM, CONNECT_SCOPES_COMPANIONS);
   const { openPopup } = useHostedConnectPopup();
   const [pickedClient, setPickedClient] = useState<string | null>(null);
-  const { request, set, pending } = useRequestedConnection(target);
+  const { request, set, pending, gone } = useRequestedConnection(target);
   const decline = useDeclineConnectionRequest();
   const formId = `connect-scopes-${target.authKey}`;
 
@@ -132,6 +139,11 @@ export function ConnectScopesModal({
       ) : (
         <>
           {request && <ConnectionRequestNotice request={request} className="mb-4" />}
+          {gone && (
+            <Alert size="sm" className="mb-4">
+              <AlertDescription>{t("integration.connectionRequests.gone")}</AlertDescription>
+            </Alert>
+          )}
           {clientOptions && (
             <div className="mb-4">
               <OAuthClientChoiceField

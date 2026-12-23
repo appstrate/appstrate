@@ -34,7 +34,12 @@ const KINDS: { [K in Kind]: Pick<Of<K>, "subject" | "runId" | "payload"> } = {
   },
   credential_needs_reconnection: {
     ...about,
-    payload: { ...integrationNamed, label: "sam@notes.test", cause: "refresh_token_revoked" },
+    payload: {
+      ...integrationNamed,
+      connection_id: "conn_1",
+      label: "sam@notes.test",
+      cause: "refresh_token_revoked",
+    },
   },
   connection_scopes_requested: {
     ...about,

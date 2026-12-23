@@ -17,7 +17,8 @@ const { useRuns } = await import("../use-paginated-runs.ts");
 const { useAllSchedules } = await import("../use-schedules.ts");
 const { useFilesPaged } = await import("../use-files.ts");
 const { useAgents, usePackageList } = await import("../use-packages.ts");
-const { useNotifications, useUnreadCount } = await import("../use-notifications.ts");
+const { useNotificationHistory, useNotifications, useUnreadCount } =
+  await import("../use-notifications.ts");
 
 /** The `refetchInterval` the hook's query was built with, keyed under `prefix`. */
 function intervalOf(useHook: () => unknown, ...prefix: string[]): unknown {
@@ -45,13 +46,21 @@ describe("a list spanning spaces", () => {
     ).toBeUndefined();
   });
 
-  it("keeps polling the notification feed and its count at one pace", () => {
-    // The stream keeps both live, the poll is the backstop: a missed share would otherwise leave
-    // the badge and the bell disagreeing.
+  it("keeps polling the notification feed, its history and its count at one pace", () => {
+    // The stream keeps them live, the poll is the backstop: a missed share would otherwise leave
+    // the badge, the bell and the history disagreeing.
     const feed = "/api/orgs/{orgId}/notifications";
     expect(intervalOf(() => useNotifications({ unread: false, enabled: true }), "get", feed)).toBe(
       300_000,
     );
+    expect(
+      intervalOf(
+        () => useNotificationHistory({ types: undefined, unread: false }),
+        "get",
+        feed,
+        "paged",
+      ),
+    ).toBe(300_000);
     expect(intervalOf(() => useUnreadCount(), "get", `${feed}/unread-count`)).toBe(300_000);
   });
 });
