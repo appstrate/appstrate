@@ -32,6 +32,7 @@ import {
   type IntegrationToolCatalogEntry,
 } from "@appstrate/core/integration";
 import { ApiError } from "../lib/errors.ts";
+import { getAppConfig } from "../lib/app-config.ts";
 import { logger } from "../lib/logger.ts";
 import { actorFromIds } from "../lib/actor.ts";
 import {
@@ -589,6 +590,7 @@ export async function serveRunMcp(c: Context, run: RunToolsRun): Promise<Respons
       serverInfo: RUN_TOOLS_SERVER_INFO,
       options: {},
       request: c.req.raw,
+      trustedOrigins: getAppConfig().trustedOrigins,
       body,
       post,
     },

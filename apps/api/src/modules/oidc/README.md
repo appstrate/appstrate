@@ -382,9 +382,15 @@ Corollary: `markClientSelfService` writes `level` and `self_service` and nothing
 
 ### What the consent screen promises
 
-For `org` and `space` clients the listed scopes are a real ceiling — an `org` token's claim is intersected with the live role, a `space` token gets exactly the claim. For an `instance` client (which is what every self-service registrant is) the token carries `actor_type: "user"`, `scopesToPermissions` returns an empty set and the pipeline writes no `scopeCeiling`: the request is served with whatever the user's live org role allows, inside the one MCP resource the token is bound to. A token bound to a space resource (`/api/mcp/o/:org/s/:space`) is the exception: its ceiling is the API-key scope allowlist, the cap a space API key carries, so organization-only permissions stay out of its reach. The consent page says so explicitly for that level instead of letting the scope list imply a cap it does not have.
+What the listed scopes limit depends on the token:
 
-Making that a real ceiling — minting instance tokens with the consented scope claim as `scopeCeiling` — would also change the CLI and the dashboard SPA, which are instance clients too. That is a product decision, not a bug fix, and is deliberately not taken here.
+- **`org` and `space` clients**: the list is a ceiling. An `org` token's claim is intersected with the live role, a `space` token gets exactly the claim.
+- **A token bound to an MCP resource** (the only kind a self-registered client can obtain): its two scopes bind (`mcpTokenCeiling`, `auth/claims.ts`). `mcp:read` alone reads and acts on nothing; with `mcp:invoke` as well, the user's live role decides, as it does for their own session. A token that names neither serves no MCP request. The page says "lecture seule" for the first case and names the role for the second. A request the token's scopes do not cover is answered `403` with an `insufficient_scope` challenge naming the scopes to ask for. A token bound to a space resource (`/api/mcp/o/:org/s/:space`) is also held to the API-key scope allowlist, so organization-only permissions stay out of its reach.
+- **Any other `instance` token** (CLI, dashboard SPA, an operator's client): it carries `actor_type: "user"` and no `scopeCeiling`, so the request is served with whatever the user's live role allows. The page says that the list does not restrict it.
+
+A self-registered client chooses its own name, so the page also shows what it cannot choose freely: the host the authorization code goes to, the host serving its metadata document (CIMD), and a warning when the code goes to a program of the user's device (a loopback redirect or a private-use scheme). Hosts are shown in their ASCII form.
+
+Everything on the page is read from the query `/oauth2/authorize` validated and signed. `isSignedAuthorizationRequest` (`auth/api.ts`) checks the signature and its expiry before anything is rendered; any other query gets an error page.
 
 ## Security notes
 

@@ -19,11 +19,39 @@ async function challengeFor(verifier: string): Promise<string> {
   return base64url(new Uint8Array(digest));
 }
 
+/**
+ * The query the provider signs for its hosted pages when `clientId` asks for `scope`: what a
+ * visitor without a session is sent to the login page with.
+ */
+export async function signedAuthorizationQuery(
+  app: TestAppLike,
+  request: { clientId: string; redirectUri: string; scope: string; resource?: string },
+): Promise<string> {
+  const query = new URLSearchParams({
+    response_type: "code",
+    client_id: request.clientId,
+    redirect_uri: request.redirectUri,
+    scope: request.scope,
+    state: "signed-authorization-query",
+    code_challenge: "a".repeat(43),
+    code_challenge_method: "S256",
+    ...(request.resource ? { resource: request.resource } : {}),
+  });
+  const res = await app.request(`/api/auth/oauth2/authorize?${query}`, {
+    headers: { accept: "text/html" },
+  });
+  const location = new URL(res.headers.get("location")!, "http://localhost");
+  expect(location.pathname).toBe("/api/oauth/login");
+  expect(location.searchParams.get("sig")).toBeTruthy();
+  return location.search;
+}
+
 export interface AuthorizationCodeFlowInput {
   cookie: string;
   clientId: string;
   redirectUri: string;
-  scope: string;
+  /** Absent, the request names none and the server applies the client's own. */
+  scope?: string;
   /** The resource(s) authorized; the token request asks for the first. */
   resource: string | string[];
 }
@@ -59,7 +87,7 @@ export async function authorizeCode(
     response_type: "code",
     client_id: clientId,
     redirect_uri: redirectUri,
-    scope,
+    ...(scope === undefined ? {} : { scope }),
     state: "authorization-code-flow",
     code_challenge: await challengeFor(verifier),
     code_challenge_method: "S256",

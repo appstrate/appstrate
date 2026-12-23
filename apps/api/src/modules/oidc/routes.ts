@@ -93,7 +93,7 @@ import {
   type SocialProviderId,
 } from "./services/social.ts";
 import { isBlockedHost, resolveAndCheckHost } from "@appstrate/core/ssrf";
-import { getOidcAuthApi } from "./auth/api.ts";
+import { getOidcAuthApi, isSignedAuthorizationRequest } from "./auth/api.ts";
 import {
   BA_MAGIC_LINK_VERIFY_PATH,
   CREDENTIAL_CHANGE_REVOCATION_FAILED,
@@ -2130,11 +2130,43 @@ export function createOidcRouter() {
       "L'identifiant de l'espace est manquant. Veuillez relancer la connexion depuis l'espace.",
   };
 
+  /** The consent page of a request the server signed; an error page for any other. */
+  const consentPage = async (
+    c: Context<AppEnv>,
+    { url, ctx }: { url: URL; ctx: PageContext },
+    failure?: { error: string; status: 403 },
+  ): Promise<Response> => {
+    const { client } = ctx;
+    const redirectUri = url.searchParams.get("redirect_uri");
+    if (!redirectUri || !(await isSignedAuthorizationRequest(url.search.slice(1)))) {
+      return c.html(
+        renderErrorPage({
+          title: "Page d'autorisation invalide",
+          message:
+            "Cette demande d'autorisation est invalide ou a expiré. Veuillez relancer la connexion depuis l'application.",
+        }).value,
+        400,
+      );
+    }
+    const body = renderConsentPage({
+      clientName: client.name ?? client.clientId,
+      scopes: (url.searchParams.get("scope") ?? "openid").split(/\s+/).filter(Boolean),
+      clientLevel: client.level,
+      selfRegistered: (await isSelfServiceClient(client.clientId))
+        ? { clientId: client.clientId, redirectUri }
+        : null,
+      action: `/api/oauth/consent${url.search}`,
+      branding: ctx.branding,
+      csrfToken: ctx.csrfToken,
+      ...(failure ? { error: failure.error } : {}),
+    });
+    return c.html(body.value, failure?.status);
+  };
+
   router.get("/api/oauth/consent", rateLimitByIp(60), async (c) => {
     const page = await loadPageContext(c, { missingClientId: CONSENT_MISSING_CLIENT });
     if (page instanceof Response) return page;
     const { url, ctx } = page;
-    const scope = url.searchParams.get("scope") ?? "openid";
 
     // First-party clients skip the consent screen — the user already trusts
     // the platform SPA or an admin-designated first-party app.
@@ -2162,16 +2194,7 @@ export function createOidcRouter() {
       }
     }
 
-    const scopes = scope.split(/\s+/).filter(Boolean);
-    const body = renderConsentPage({
-      clientName: ctx.client.name ?? ctx.client.clientId,
-      scopes,
-      clientLevel: ctx.client.level,
-      action: `/api/oauth/consent${url.search}`,
-      branding: ctx.branding,
-      csrfToken: ctx.csrfToken,
-    });
-    return c.html(body.value);
+    return consentPage(c, page);
   });
 
   router.post("/api/oauth/consent", rateLimitByIp(60), async (c) => {
@@ -2183,17 +2206,10 @@ export function createOidcRouter() {
     if (!verifyCsrfToken(c, readFormString(form, "_csrf"))) {
       // Re-render the consent page instead of returning JSON — the user
       // submitted a form (browser context), not an API call.
-      const scope = url.searchParams.get("scope") ?? "openid";
-      const body = renderConsentPage({
-        clientName: ctx.client.name ?? ctx.client.clientId,
-        scopes: scope.split(/\s+/).filter(Boolean),
-        clientLevel: ctx.client.level,
-        action: `/api/oauth/consent${url.search}`,
-        branding: ctx.branding,
-        csrfToken: ctx.csrfToken,
+      return consentPage(c, page, {
         error: "Votre session a expiré. Veuillez réessayer.",
+        status: 403,
       });
-      return c.html(body.value, 403);
     }
 
     const accept = readFormString(form, "accept") === "true";

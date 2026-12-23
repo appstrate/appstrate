@@ -96,16 +96,42 @@ interface AuthenticatedPost {
   serverInfo: Implementation;
   options: McpServerOptions;
   request: Request;
+  /**
+   * The web origins whose pages may call the endpoint, as a browser sends them
+   * (`scheme://host[:port]`). Empty when no page calls it.
+   */
+  trustedOrigins: readonly string[];
   body: ArrayBuffer | Uint8Array<ArrayBuffer>;
   /** `parseMcpPost` of `body`. */
   post: McpPost | null;
 }
 
+/**
+ * The Origin rule of the Streamable HTTP transport: a present `Origin` that is not trusted is a
+ * 403, `null` included, in a JSON-RPC error that has no `id`. A client that is not a browser sends
+ * none. The whole origin is compared: the SDK's `originValidationResponse` compares the hostname
+ * alone, so every port and scheme of a trusted host would pass.
+ */
+function untrustedOriginRefusal({
+  request,
+  trustedOrigins,
+}: Pick<AuthenticatedPost, "request" | "trustedOrigins">): Response | undefined {
+  const origin = request.headers.get("origin");
+  if (origin === null || trustedOrigins.includes(origin)) return undefined;
+  return Response.json(
+    { jsonrpc: "2.0", error: { code: -32000, message: "Forbidden: untrusted Origin header" } },
+    { status: 403 },
+  );
+}
+
 /** One POST on 2026-07-28 alone (README, "serveModernPost / serveDualEraPost"). */
 export async function serveModernPost(
-  { tools, serverInfo, options, request, body, post }: AuthenticatedPost,
+  input: AuthenticatedPost,
   logger: Pick<Logger, "debug" | "warn">,
 ): Promise<Response> {
+  const refusal = untrustedOriginRefusal(input);
+  if (refusal) return refusal;
+  const { tools, serverInfo, options, request, body, post } = input;
   const server = createServer(tools, serverInfo, options);
   const report = (error: Error, status: number | undefined) =>
     status !== undefined && status >= 400 && status < 500
@@ -133,7 +159,10 @@ export async function serveDualEraPost(
 ): Promise<Response> {
   const { tools, serverInfo, options, request, body, post } = input;
   if (post === null || (await isLegacyRequest(request, post.payload))) {
-    return serveAuthenticatedPost(createServer(tools, serverInfo, options), request, body, post);
+    return (
+      untrustedOriginRefusal(input) ??
+      serveAuthenticatedPost(createServer(tools, serverInfo, options), request, body, post)
+    );
   }
   return serveModernPost(input, logger);
 }

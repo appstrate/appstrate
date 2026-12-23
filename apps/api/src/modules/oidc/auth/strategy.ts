@@ -42,7 +42,7 @@ import { lookupEndUser } from "../services/enduser-mapping.ts";
 import { getClientCached } from "../services/oauth-admin.ts";
 import { checkFamilyAndTouch } from "../services/cli-tokens.ts";
 import { checkMcpGrantAndTouch } from "../services/mcp-grants.ts";
-import { scopesToPermissions } from "./claims.ts";
+import { mcpTokenCeiling, scopesToPermissions } from "./claims.ts";
 import { getClientIpFromRequest } from "../../../lib/client-ip.ts";
 import { mcpBindingFromAudiences } from "../../../lib/audiences.ts";
 
@@ -229,9 +229,13 @@ async function resolveInstanceUser(claims: AccessTokenClaims): Promise<AuthResol
   //
   // No `orgRole` and no `scopeCeiling` is the session-equivalent shape: this
   // token IS the user (the CLI's device-flow login), so it gets the user's full
-  // authority in whichever org they select. A token bound to a space resource
-  // is capped in `authenticate` above, like a space API key.
+  // authority in whichever org they select. A token bound to an MCP resource
+  // loses the MCP scopes it was not granted, here and nowhere else: every reader
+  // of `mcp:read` and `mcp:invoke`, dispatched requests included, reads the
+  // permissions this ceiling narrows. A token bound to a space resource is
+  // capped in `authenticate` above, like a space API key.
   const binding = mcpBindingFromAudiences(claims.audiences ?? []);
+  const scopeCeiling = binding && mcpTokenCeiling(claims.scope);
   return {
     user: {
       id: authUserRow.id,
@@ -243,6 +247,7 @@ async function resolveInstanceUser(claims: AccessTokenClaims): Promise<AuthResol
     authMethod: "oauth2-instance",
     principalKind: "user",
     permissions: [],
+    ...(scopeCeiling ? { scopeCeiling } : {}),
     deferOrgResolution: true,
   };
 }

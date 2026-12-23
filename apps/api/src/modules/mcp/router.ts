@@ -64,13 +64,20 @@ import {
 } from "@appstrate/mcp-transport";
 import { CHAT_LOOPBACK_AUTH_METHOD, OPERATION_INDEX_HEADING } from "@appstrate/core/chat-contract";
 import { requireModulePermission } from "@appstrate/core/permissions";
-import { forbidden, invalidRequest, methodNotAllowed, notFound } from "../../lib/errors.ts";
+import {
+  ApiError,
+  forbidden,
+  invalidRequest,
+  methodNotAllowed,
+  notFound,
+} from "../../lib/errors.ts";
 import { getActor, issuingChatSessionId } from "../../lib/actor.ts";
 import { bearerCaller, isBearerOnlyCaller } from "../../lib/bearer-only.ts";
 import type { SpaceScope } from "../../lib/scope.ts";
 import { enterSpaceById } from "../../middleware/space-context.ts";
 import { rateLimitMcp } from "../../middleware/rate-limit.ts";
 import { logger } from "../../lib/logger.ts";
+import { getAppConfig } from "../../lib/app-config.ts";
 import { getPublicAppOrigin } from "../../lib/public-url.ts";
 import { registerAuthChallenge } from "../../lib/auth-challenges.ts";
 import { registerProtectedResourceFamily } from "../../lib/protected-resources.ts";
@@ -83,13 +90,16 @@ import { followRunTranscript } from "../../services/realtime-access.ts";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import {
   MCP_RESOURCE_PREFIX,
+  MCP_SCOPES,
   deriveMcpResourceUri,
   enclosingMcpResourceUris,
   getMcpOrgResourceUri,
   getMcpSpaceResourceUri,
+  mcpBindingFromAudiences,
   parseMcpResourceUri,
 } from "../../lib/audiences.ts";
 import { SPACE_ID_RE } from "@appstrate/db/ids";
+import { scopesOfPost } from "./call-space.ts";
 import { ensureMcpResourceMintable } from "./oauth-resources.ts";
 import { buildAgentPromptProvider } from "./agent-prompts.ts";
 import {
@@ -143,8 +153,6 @@ const MCP_SPACE_PATH = `${MCP_PATH}/s/:space`;
 const PRM_PATH_PREFIX = "/.well-known/oauth-protected-resource";
 const PRM_PATH = `${PRM_PATH_PREFIX}${MCP_PATH}`;
 const PRM_SPACE_PATH = `${PRM_PATH_PREFIX}${MCP_SPACE_PATH}`;
-/** Scopes this resource accepts — advertised in PRM + the 401/403 challenge. */
-const MCP_SCOPES = ["mcp:read", "mcp:invoke"] as const;
 
 // GUID-shaped (8-4-4-4-12 hex), NOT strict RFC version/variant — the security
 // property is "no character that re-encodes" (rejects `/`, `.`, `%2F`, …), not
@@ -426,7 +434,23 @@ function forwardAuthHeaders(src: Headers): Headers {
   return out;
 }
 
-/** Set by the space-entry middleware: the parsed body and, org-wide, the spaces. */
+/**
+ * The `WWW-Authenticate` value of `error` for `resource`. `createResourceServerChallenge` owns the
+ * serialization: the well-known segment inserted ahead of the resource path (RFC 9728 §3.1), every
+ * auth-param quoted (RFC 6750). An error naming its own scopes keeps them; a 401 names them all.
+ */
+function bearerChallenge(error: Error, resource: string): string | undefined {
+  const challenge = createResourceServerChallenge(error, resource, { challengeScopes: MCP_SCOPES });
+  return new Headers(challenge?.headers).get("WWW-Authenticate") ?? undefined;
+}
+
+/** Whether the caller presents an OAuth access token bound to an MCP resource. */
+function isResourceToken(c: Context<AppEnv>): boolean {
+  const audiences = c.get("authExtra")?.tokenAudiences;
+  return Array.isArray(audiences) && mcpBindingFromAudiences(audiences) !== undefined;
+}
+
+/** Set by the middlewares below: the parsed body and, org-wide, the spaces. */
 type McpEnv = AppEnv & { Variables: { mcpPost?: McpPost | null; mcpOrgSpaces?: OrgWideSpaces } };
 
 /** A tool or act is offered when one reachable space grants it; the guard decides each call. */
@@ -542,34 +566,22 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
   app.get(PRM_PATH, describeResource);
   app.get(PRM_SPACE_PATH, describeResource);
 
-  // RFC 9728 §5.1 challenge: on a 401 (no/invalid token) or 403 (insufficient
-  // scope) the generic responder attaches this so a spec-compliant client
-  // (Claude Code, …) discovers the PRM URL and starts/steps-up an OAuth flow.
-  // Registered for the family PREFIX so it fires on every org and space
-  // endpoint, while the resource is derived from the ACTUAL request path — the
-  // tokenless client is pointed at the requested endpoint's well-known and gets
-  // a token bound to that org or space. Anchored on the canonical APP_URL base
-  // for the same proxy-safety reason as the PRM `resource` above.
-  //
-  // `createResourceServerChallenge` owns the serialization: it inserts the
-  // well-known segment ahead of the resource path per RFC 9728 §3.1, quotes
-  // every auth-param per RFC 6750, and answers a DPoP failure with the RFC 9449
-  // `DPoP` challenge. The responder hands us a status, not the error the
-  // pipeline raised, so each status is expressed as the error upstream keys
-  // off: a bare 401 for "no or invalid token", and — because reaching this
-  // prefix at all is gated on `mcp:read` — an insufficient-scope error for the
-  // 403, which is the step-up signal an MCP client acts on.
-  registerAuthChallenge(MCP_RESOURCE_PREFIX, ({ status, path }) => {
+  // RFC 9728 §5.1 challenge of a 401: it points at the PRM URL, from which a client
+  // (Claude Code, …) starts an OAuth flow. Registered for the family PREFIX so it fires on
+  // every org and space endpoint, while the resource is derived from the ACTUAL request path —
+  // the tokenless client is pointed at the requested endpoint's well-known and gets a token
+  // bound to that org or space. Anchored on the canonical APP_URL base for the same
+  // proxy-safety reason as the PRM `resource` above.
+  registerAuthChallenge(MCP_RESOURCE_PREFIX, ({ credentialPresented, path }) => {
     const resource = deriveMcpResourceUri(path);
     if (!resource) return undefined;
-    const error =
-      status === 403
-        ? createInsufficientScopeError(MCP_SCOPES)
-        : new APIError("UNAUTHORIZED", { message: "invalid access token" });
-    const challenge = createResourceServerChallenge(error, resource, {
-      challengeScopes: MCP_SCOPES,
-    });
-    return new Headers(challenge?.headers).get("WWW-Authenticate") ?? undefined;
+    return bearerChallenge(
+      new APIError("UNAUTHORIZED", {
+        message: "invalid access token",
+        ...(credentialPresented ? { error: "invalid_token" } : {}),
+      }),
+      resource,
+    );
   });
 
   // Rate-limit before the permission check so repeated probing (including by a
@@ -580,6 +592,29 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
   for (const path of [MCP_PATH, MCP_SPACE_PATH]) {
     app.use(path, rateLimitMcp(MCP_RATE_LIMIT_PER_MIN));
   }
+
+  // The one 403 a wider token would lift, so the one carrying a step-up challenge. Judged on
+  // the token alone and before any space is entered: a role's refusal must not hide it, and a
+  // tool a token cannot call is not declared to it, so only here can the call be told apart
+  // from an unknown tool. A session or an API key has no OAuth scope to ask for.
+  const requireTokenScopes = async (c: Context<McpEnv>, next: () => Promise<void>) => {
+    // Hono caches the body: the handler serves this same parse.
+    const post = parseMcpPost(await c.req.arrayBuffer());
+    c.set("mcpPost", post);
+    const resource = deriveMcpResourceUri(c.req.path);
+    const ceiling = c.get("scopeCeiling");
+    if (!resource || !ceiling || !isResourceToken(c)) return next();
+    const needed = scopesOfPost(post?.payload);
+    if (needed.every((scope) => ceiling.has(scope))) return next();
+    const challenge = bearerChallenge(createInsufficientScopeError(needed), resource);
+    throw new ApiError({
+      status: 403,
+      code: "insufficient_scope",
+      title: "Insufficient Scope",
+      detail: `This request needs an access token with the scopes: ${needed.join(" ")}.`,
+      ...(challenge ? { headers: { "WWW-Authenticate": challenge } } : {}),
+    });
+  };
 
   // `mcp` is a SPACE-level resource, and `/api/mcp` is not in
   // `SPACE_SCOPED_PREFIXES` — this endpoint pins an org, not a space. So it
@@ -603,9 +638,6 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
     }
     const orgId = c.get("orgId");
     if (!orgId) return next();
-    // Hono caches the body: the handler serves this same parse.
-    const post = parseMcpPost(await c.req.arrayBuffer());
-    c.set("mcpPost", post);
     const pinned = pinnedSpaceIds(c);
     if (pinned.length > 0) {
       if (new Set(pinned).size > 1) {
@@ -638,7 +670,7 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
           ? (id: string) => Promise.resolve(beforeAct(id))
           : undefined,
     };
-    const requested = await requestedSpaceId(post?.payload, orgId, policy);
+    const requested = await requestedSpaceId(c.get("mcpPost")?.payload, orgId, policy);
     // Admission alone needs one live MCP role. Prefer one granting invoke so a truly
     // organization-wide invocation can recheck its own grant there after admission.
     const chosen =
@@ -670,6 +702,7 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
     return next();
   };
   for (const path of [MCP_PATH, MCP_SPACE_PATH]) {
+    app.use(path, requireTokenScopes);
     app.use(path, enterSpace);
     app.use(path, requireModulePermission("mcp", "read"));
   }
@@ -859,10 +892,8 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
       spaces: orgSpaces?.reachable ?? [{ id: scope.spaceId, name: c.get("space")!.name, surface }],
       namesSpace: orgSpaces !== undefined,
     });
-    // `/api/mcp/o/:org` requires platform auth (Bearer/API key, or a SameSite
-    // session cookie), so a cross-site page cannot drive it. Any audit insert
-    // the tool layer triggered is already tracked (see `observe` above) and
-    // flushed at shutdown, not here.
+    // Any audit insert the tool layer triggered is already tracked (see
+    // `observe` above) and flushed at shutdown, not here.
     return serveDualEraPost(
       {
         tools,
@@ -880,6 +911,7 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
           prompts,
         },
         request: c.req.raw,
+        trustedOrigins: getAppConfig().trustedOrigins,
         body: await c.req.arrayBuffer(),
         post: c.get("mcpPost") ?? null,
       },
