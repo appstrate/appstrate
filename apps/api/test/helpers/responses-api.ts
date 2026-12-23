@@ -5,7 +5,7 @@
  * client in front of it, and saved agents whose loops run in this process on a scripted model.
  */
 
-import { afterAll, afterEach, beforeAll, beforeEach } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, spyOn } from "bun:test";
 import OpenAI from "openai";
 import type { ClientOptions } from "openai";
 import type { Hono } from "hono";
@@ -21,6 +21,7 @@ import { initRealtime } from "../../src/services/realtime.ts";
 import { getTestApp } from "./app.ts";
 import { createTestContext, type TestContext } from "./auth.ts";
 import { truncateAll } from "./db.ts";
+import { registerTestPlatformApp } from "./platform-app.ts";
 import { waitForRunPipelineSettled } from "./run-connection-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "./runtime-bound-system-packages.ts";
 import { scriptModel, seedScriptedModel } from "./scripted-model.ts";
@@ -134,6 +135,7 @@ export function responsesSuite(): ResponsesSuite {
 
   beforeAll(async () => {
     await initRealtime();
+    await registerTestPlatformApp();
     suite.served = serveApp(getTestApp());
   });
   afterAll(() => suite.served.stop());
@@ -157,6 +159,25 @@ export function responsesSuite(): ResponsesSuite {
   });
 
   return suite;
+}
+
+/**
+ * The requests that judge the caller of a held answer again: they reach the app in process, never by
+ * the socket. `judge` may hold or fail one, and `count` says how many were answered.
+ */
+export function watchJudgings(
+  judge: (ask: () => Promise<Response>) => Promise<Response> = (ask) => ask(),
+) {
+  const app = getTestApp();
+  const { fetch } = app;
+  let count = 0;
+  const spy = spyOn(app, "fetch").mockImplementation((request, ...rest) => {
+    const ask = async () => fetch(request, ...rest);
+    const { pathname } = new URL(request.url);
+    if (request.method !== "GET" || !pathname.startsWith("/api/responses/")) return ask();
+    return judge(ask).finally(() => (count += 1));
+  });
+  return { count: () => count, [Symbol.dispose]: () => spy.mockRestore() };
 }
 
 interface GatedAnswer {

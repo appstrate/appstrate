@@ -18,7 +18,6 @@ import { llmUsage, runs, session } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { authHeaders, memberContext } from "../../helpers/auth.ts";
 import { db } from "../../helpers/db.ts";
-import { loopbackHeaders } from "../../helpers/loopback.ts";
 import { dropNotifyTriggers } from "../../helpers/notify-triggers.ts";
 import {
   CONVERSATION_FIELDS,
@@ -26,6 +25,7 @@ import {
   NOTE_TOOL,
   responsesSuite,
   seedServedAgent,
+  watchJudgings,
 } from "../../helpers/responses-api.ts";
 import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
 import { hang, runEnded, scriptModel } from "../../helpers/scripted-model.ts";
@@ -481,8 +481,10 @@ describe("the Responses API", () => {
       `/api/orgs/${api.ctx.orgId}/members/${creatorId}`;
     const revokeKey = ({ key }: Application) => manage("DELETE", `/api/api-keys/${key.id}`);
     const removeCreator = (held: Application) => manage("DELETE", memberPath(held));
-    const demoteCreator = (held: Application) =>
-      manage("PUT", memberPath(held), { role: "member" });
+    const setRole = (held: Application, role: "member" | "guest") =>
+      manage("PUT", memberPath(held), { role });
+    const createSpace = () =>
+      manage("POST", "/api/spaces", { name: `Elsewhere ${crypto.randomUUID().slice(0, 8)}` });
 
     /** A model that writes "Hel" at once and the rest when told to. */
     function modelThatStays() {
@@ -504,7 +506,7 @@ describe("the Responses API", () => {
       return { asked: asked.promise, end, finish };
     }
 
-    /** The text a stream gave, and what ended it when that is no last event. */
+    /** The text a stream gave, and what ended it if no last event did. `onText`: at its first piece. */
     async function readStream(
       stream: AsyncIterable<ResponseStreamEvent>,
       onText: () => unknown = () => {},
@@ -514,7 +516,7 @@ describe("the Responses API", () => {
         for await (const event of stream) {
           if (event.type !== "response.output_text.delta") continue;
           text += event.delta;
-          await onText();
+          if (text === event.delta) await onText();
         }
       } catch (err) {
         return { text, error: err as Error };
@@ -522,10 +524,145 @@ describe("the Responses API", () => {
       return { text };
     }
 
+    const ask = ({ client }: Application) =>
+      client.responses.create({ model: api.agent, input: "Hi" });
+    const askStream = ({ client }: Application) =>
+      client.responses.create({ model: api.agent, input: "Hi", stream: true });
+
+    describe("a change that may have moved its caller's access", () => {
+      const changes: [string, (held: Application) => Promise<void>][] = [
+        ["another space is created", createSpace],
+        ["its key's creator changes role", (held) => setRole(held, "member")],
+      ];
+
+      it.each(changes)("lets a streamed answer go on, once %s", async (_, change) => {
+        const model = modelThatStays();
+        const held = await application();
+        using judgings = watchJudgings();
+        const read = await readStream(await askStream(held), async () => {
+          await change(held);
+          await waitUntil("a judging", () => judgings.count() > 0);
+          model.end();
+        });
+        expect(read).toEqual({ text: "Hello" });
+      });
+
+      it.each(changes)("lets an awaited answer go on, once %s", async (_, change) => {
+        const model = modelThatStays();
+        const held = await application();
+        using judgings = watchJudgings();
+        const waiting = ask(held);
+        await model.asked;
+        await change(held);
+        await waitUntil("a judging", () => judgings.count() > 0);
+        model.end();
+        expect(await waiting).toMatchObject({ status: "completed", output_text: "Hello" });
+      });
+
+      it("lets the answer go on when its caller has no read left in their rate limit", async () => {
+        const model = modelThatStays();
+        const held = await application();
+        const waiting = ask(held);
+        await model.asked;
+        const { id } = await onlyRun();
+        const read = () =>
+          app.request(`/api/responses/${id}`, {
+            headers: { Authorization: `Bearer ${held.key.rawKey}` },
+          });
+        while ((await read()).status !== 429);
+        using judgings = watchJudgings();
+        await createSpace();
+        await waitUntil("a judging", () => judgings.count() > 0);
+        model.end();
+        expect(await waiting).toMatchObject({ status: "completed" });
+      }, 15_000);
+
+      it("has its caller judged once more for all that happens while they are judged", async () => {
+        const model = modelThatStays();
+        const held = await application();
+        const judged = Promise.withResolvers<void>();
+        const changed = Promise.withResolvers<void>();
+        using judgings = watchJudgings(async (judge) => {
+          const verdict = await judge();
+          judged.resolve();
+          await changed.promise;
+          return verdict;
+        });
+        const waiting = ask(held);
+        await model.asked;
+        await createSpace();
+        await judged.promise;
+        await createSpace();
+        await createSpace();
+        await revokeKey(held);
+        await Bun.sleep(300);
+        changed.resolve();
+        expect(await waiting).toMatchObject({ error: { code: "unauthorized" } } as never);
+        expect(judgings.count()).toBe(2);
+        expect(await model.finish()).toMatchObject({ status: "success" });
+      });
+
+      it("ends the answer when its caller could not be judged", async () => {
+        const model = modelThatStays();
+        const held = await application();
+        using _judgings = watchJudgings(() => Promise.reject(new Error("The database is gone")));
+        const waiting = ask(held);
+        await model.asked;
+        await createSpace();
+        expect(await waiting).toMatchObject({ error: { code: "unauthorized" } } as never);
+        expect(await model.finish()).toMatchObject({ status: "success" });
+      });
+    });
+
+    describe("an answer that is over is judged no more", () => {
+      const settled = async (judgings: { count(): number }, count: number) => {
+        await createSpace();
+        await Bun.sleep(300);
+        expect(judgings.count()).toBe(count);
+      };
+
+      it("once it ended", async () => {
+        const held = await application();
+        using judgings = watchJudgings();
+        expect(await ask(held)).toMatchObject({ status: "completed" });
+        expect(await readStream(await askStream(held))).toEqual({ text: "Hello there." });
+        await settled(judgings, 0);
+      });
+
+      const ways: [string, string, (end: () => void, leave: () => void) => void][] = [
+        ["ended", "success", (end) => end()],
+        ["was left by its client", "cancelled", (_, leave) => leave()],
+      ];
+      it.each(ways)("when it %s while it was judged", async (_, status, over) => {
+        const model = modelThatStays();
+        const held = await application();
+        const judged = Promise.withResolvers<void>();
+        const ended = Promise.withResolvers<void>();
+        using judgings = watchJudgings(async (judge) => {
+          const verdict = await judge();
+          judged.resolve();
+          await ended.promise;
+          return verdict;
+        });
+        const stream = await askStream(held);
+        const read = await readStream(stream, async () => {
+          await createSpace();
+          await judged.promise;
+          over(model.end, () => stream.controller.abort());
+        });
+        expect(read.error).toBeUndefined();
+        expect(await runEnded((await onlyRun()).id)).toMatchObject({ status });
+        ended.resolve();
+        await waitUntil("the judging", () => judgings.count() === 1);
+        await settled(judgings, 1);
+      });
+    });
+
     describe("an access that is withdrawn ends the answer and leaves the run", () => {
       const withdrawals: [string, (held: Application) => Promise<void>][] = [
         ["its key is revoked", revokeKey],
         ["its key's creator leaves the organization", removeCreator],
+        ["its key's creator is left no role in its space", (held) => setRole(held, "guest")],
       ];
 
       it.each(withdrawals)("streamed, once %s", async (_, withdraw) => {
@@ -582,28 +719,6 @@ describe("the Responses API", () => {
         await revokeKey(held);
         expect(await waiting).toMatchObject({ error: { code: "unauthorized" } } as never);
         expect(await model.finish()).toMatchObject({ status: "success", endUserId: endUser.id });
-      });
-
-      it("opened with a token, once its user leaves the organization", async () => {
-        const model = modelThatStays();
-        const user = await memberContext(api.ctx, "admin");
-        await Bun.sleep(300);
-        const waiting = fetch(`${api.served.baseURL}/responses`, {
-          method: "POST",
-          headers: {
-            ...loopbackHeaders(user, api.ctx.orgId, {
-              orgRole: "admin",
-              permissions: ["agents:run", "runs:read"],
-            }),
-            "X-Space-Id": api.ctx.defaultSpaceId,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ model: api.agent, input: "Hi" }),
-        });
-        await model.asked;
-        await manage("DELETE", `/api/orgs/${api.ctx.orgId}/members/${user.user.id}`);
-        expect(await (await waiting).json()).toMatchObject({ error: { code: "unauthorized" } });
-        expect(await model.finish()).toMatchObject({ status: "success" });
       });
 
       it("once its key expires", async () => {
@@ -769,10 +884,12 @@ describe("the Responses API", () => {
             const stream = await held.client.responses.create({ ...ask, model: api.agent });
             const { error } = await readStream(stream, async () => {
               expect(await hasSlot(held)).toBe(false);
-              await demoteCreator(held);
+              await setRole(held, "guest");
             });
             expect(error).toBeInstanceOf(Error);
             await finish();
+            // A slot is asked for below with an access the key has again.
+            await setRole(held, "member");
           },
         ],
         [

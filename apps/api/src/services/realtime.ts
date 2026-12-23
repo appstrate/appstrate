@@ -511,8 +511,8 @@ export const sessionCredential = (session: {
 /**
  * Who a stream answers for, as the signals that end streams judge it: the user whose grants it
  * carries (an API key's creator), the organization it reads (`null`: the change feed, which follows
- * every membership live), and the credential it was opened with. A stream is a realtime one or an
- * answer of the Responses API, which follows its run.
+ * every membership live), and the credential it was opened with. A stream is a realtime one, or an
+ * answer of the Responses API, which has its caller judged again where a realtime one ends.
  */
 export interface StreamIdentity {
   userId: string;

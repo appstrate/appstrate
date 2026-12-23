@@ -9,7 +9,7 @@ const authorizations = new WeakMap<Context, ReturnType<typeof beginStreamAuthori
 
 /**
  * Mounted ahead of the first read of the credential, for every request whose answer stays open: a
- * revocation committed while the request is judged ends the stream as soon as it opens. A request
+ * revocation committed while the request is judged is known as soon as the stream opens. A request
  * that opens none abandons it; once open, abandoning is a no-op.
  */
 export const beginAuthorization: MiddlewareHandler<AppEnv> = async (c, next) => {

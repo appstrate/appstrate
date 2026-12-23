@@ -83,14 +83,19 @@ A client that follows a run another request launched, with the same `Idempotency
 different: the first of them to leave cancels the run for all, unless it asked for the `background`.
 
 An answer that follows a run is a stream like those of `/api/realtime`, whether its text is sent as it
-comes or at the end, and two rules are theirs (`beginStreamAuthorization` and `acquireStreamSlot`,
+comes or at the end, and it registers as they do (`beginStreamAuthorization` and `acquireStreamSlot`,
 `services/realtime.ts`):
 
-- **It ends with the access it was opened with**: the key or the session revoked, the credential
-  expired, the caller's membership or grants changed. The last thing it says is an error,
+- **It ends once its caller may no longer read the run.** What closes a realtime stream (the key or
+  the session revoked, the credential expired, a change that may have moved the caller's grants, even
+  one that names every member) only says that the access may have changed: a realtime client reconnects
+  and is judged again, and so is the caller of an answer, by a request the platform dispatches to
+  itself with the same headers (`judgeAgain`, `routes/responses.ts`). It goes through every guard of
+  `GET /api/responses/{id}` but the rate limit, and takes no slot. Allowed, the answer goes on and its
+  client notices nothing; refused, or not judged for a failure, its last word is an error,
   `unauthorized`, which names the run. The run goes on, as one launched any other way: only a client
-  that leaves cancels it. A token of an OAuth client has no signal of its own: its answer ends when the
-  token expires, or when the grants of its user in the organization change.
+  that leaves cancels it. The revocation of an OAuth client's token raises no signal: its answer ends
+  when the token expires, or sooner if anything else has its caller judged again.
 - **It takes a slot** of the number of streams one user or one API key may hold open on a server
   (`MAX_STREAMS_PER_PRINCIPAL`). With none left the request is refused `429 too_many_streams` before
   the launch, its idempotency key unused. A `background` request without `stream` takes none.

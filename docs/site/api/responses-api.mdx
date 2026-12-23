@@ -209,7 +209,7 @@ A connection lost for any other reason counts too: a closed laptop, a proxy that
 
 A turn you stopped can be continued: pass its id in `previous_response_id`. The agent is told that the previous turn was cancelled.
 
-An answer also ends **when the access it was opened with is withdrawn**: the key is revoked or expires, the session signs out, the key's creator leaves the organization or has their role or space access changed. The answer then closes on an error with the code `unauthorized`, an `error` event in a stream, a body that holds `error` alone otherwise. This does not cancel the run: read it by its id with a valid key, or cancel it.
+An answer also ends **when the access it was opened with is withdrawn**: the key is revoked or expires, the session signs out, the key's creator leaves the organization or no longer has a role that reads the run. A change that leaves you that access, a new space or another role for instance, does not interrupt the answer. A withdrawn answer closes on an error with the code `unauthorized`, an `error` event in a stream, a body that holds `error` alone otherwise. This does not cancel the run: read it by its id with a valid key, or cancel it.
 
 ## Long answers
 

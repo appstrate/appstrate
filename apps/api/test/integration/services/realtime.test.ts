@@ -779,6 +779,14 @@ describe("realtime service (integration)", () => {
       expect(over.close).not.toHaveBeenCalled();
     });
 
+    it("keeps a stream whose credential expires past the longest timer there is", async () => {
+      const expiresAt = new Date(Date.now() + 90 * 86_400_000);
+      const lasting = stream({ credential: { kind: "token", expiresAt } });
+      lasting.open();
+      await wait();
+      expect(lasting.close).not.toHaveBeenCalled();
+    });
+
     it("keeps no signal for an abandoned authorization", async () => {
       const abandoned = stream({ userId: "user-a" });
       abandoned.abandon();

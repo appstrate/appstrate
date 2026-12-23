@@ -5522,7 +5522,7 @@ export interface paths {
          *
          *     **Leaving.** A client that closes its connection before the end cancels the run, unless `background` is true. The official clients give up after 10 minutes by default and send the request again: raise their `timeout`, stream, or work in the background for a longer run.
          *
-         *     **Access withdrawn.** The answer ends when the access it was opened with is withdrawn, for the reasons that end a realtime stream (Realtime tag): its last word is an error, `unauthorized`, which names the run. The run goes on.
+         *     **Access withdrawn.** The answer ends once its caller may no longer read the run: the credential revoked or expired, the membership or the role that read it lost. Its last word is an error, `unauthorized`, which names the run. The run goes on. A change that leaves the caller this access does not interrupt the answer.
          *
          *     **Other parameters.** One that the platform does not honour is refused by name (`400 unsupported_parameter`) unless it is null, empty, or what an agent does anyway (`parallel_tool_calls`: `true`, `service_tier`: `"auto"`, `store`: `true`, `stream_options`: `{"include_obfuscation":false}`, `text`: `{"format":{"type":"text"}}`, `tool_choice`: `"auto"`, `top_logprobs`: `0`, `truncation`: `"auto"`); it then changes nothing. A parameter this schema does not declare is refused whatever its value. The model settings, the tools and the instructions are the agent's.
          */

@@ -55,6 +55,7 @@ import {
 import { TOOL_PRESENTATION_META_KEY } from "@appstrate/core/mcp-presentation";
 import { modernMcpHandler } from "@appstrate/mcp-transport/testing";
 import { requestOf } from "./turn-fixture.ts";
+import { holdTimers } from "../../runner-pi/test/helpers.ts";
 
 const ANSWER = "Bonjour le monde";
 
@@ -2983,7 +2984,8 @@ describe("runPiChat against a stub provider", () => {
     }, 30_000);
   });
 
-  it("names the entry a summary keeps from when the store has yet to answer for it", async () => {
+  /** A turn whose first step is summarized, each of its entries answered for after `stored`. */
+  const summarizedTurn = (stored: () => Promise<void>, stop?: AbortSignal) => {
     capture.bodies.length = 0;
     mcpSurface = { tools: [{ name: "read", inputSchema: { type: "object", properties: {} } }] };
     // Alone more than the 20,000 tokens Pi keeps, and over the threshold: summarized up to it.
@@ -2992,22 +2994,46 @@ describe("runPiChat against a stub provider", () => {
         ? { text: "x".repeat(82_000), calls: [{ id: "call_1", name: "read", arguments: "{}" }] }
         : undefined;
     anthropicCompletion = (n) => ({ input: n === 1 ? 124_500 : 1_000, output: 4 });
-    const { stored } = await runTurn(() => "slow", undefined, undefined, {
+    return runTurn(() => "slow", stop, undefined, {
       model: { ...orgModel(), apiShape: "anthropic-messages", pi_provider: "anthropic" },
       sink: (base) => ({
         ...base,
         append: async (...entry) => {
           const position = await base.append(...entry);
-          await Bun.sleep(150);
+          await stored();
           return position;
         },
       }),
     });
+  };
+
+  it("names the entry a summary keeps from when the store has yet to answer for it", async () => {
+    const { stored } = await summarizedTurn(() => Bun.sleep(150));
     const [compaction] = stepsOf(stored, "compaction") as unknown as [
       { data: { kept_from_entry_id: string } },
     ];
     const kept = stored.filter(({ id }) => id === compaction.data.kept_from_entry_id);
     expect(toolCalls(kept)).toMatchObject([{ id: "call_1" }]);
+  }, 20_000);
+
+  it("ends a summary's wait for a silent store once the turn is stopped", async () => {
+    const RECEIPT_WAIT_MS = 10_000;
+    const stop = new AbortController();
+    const store = Promise.withResolvers<void>();
+    const timers = holdTimers();
+    try {
+      const turn = summarizedTurn(() => store.promise, stop.signal);
+      // The second request is the summary's: a timer of this length armed before it is another's.
+      while (capture.bodies.length < 2 || !timers.armed(RECEIPT_WAIT_MS)) await Bun.sleep(5);
+      stop.abort(new Error("stopped by user"));
+      await Bun.sleep(50);
+      expect(timers.armed(RECEIPT_WAIT_MS)).toBe(false);
+      store.resolve();
+      expect(turnEnd((await turn).entries)).toMatchObject({ finish_reason: "cancelled" });
+    } finally {
+      store.resolve();
+      timers.restore();
+    }
   }, 20_000);
 
   describe("the skills a summary took out of the context", () => {

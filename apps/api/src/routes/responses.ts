@@ -18,6 +18,7 @@ import { ApiError, invalidRequest, notFound } from "../lib/errors.ts";
 import { activeSpacesForAgentVersion } from "../lib/launch-spaces.ts";
 import { logger } from "../lib/logger.ts";
 import { callerPermissions } from "../lib/permissions.ts";
+import { dispatchInProcess } from "../lib/platform-app.ts";
 import { requireRunsRead, runVisibilityFilter } from "../lib/run-visibility.ts";
 import { getSpaceScope } from "../lib/scope.ts";
 import { requireActiveAgent, requireAgent } from "../middleware/guards.ts";
@@ -26,7 +27,12 @@ import { requirePermission } from "../middleware/require-permission.ts";
 import { isShuttingDown } from "../middleware/shutdown-gate.ts";
 import { authorizationOf } from "../middleware/stream-authorization.ts";
 import { launchAgentRun, readRunInRequestSpace } from "../services/agent-run-launch.ts";
-import { acquireStreamSlot, removeSubscriber, type StreamIdentity } from "../services/realtime.ts";
+import {
+  acquireStreamSlot,
+  beginStreamAuthorization,
+  removeSubscriber,
+  type StreamIdentity,
+} from "../services/realtime.ts";
 import {
   readResponse,
   runEnd,
@@ -71,6 +77,42 @@ function runReader(c: Context<AppEnv>, runId: string): RunReader {
   };
 }
 
+const callerOf = (c: Context<AppEnv>): StreamIdentity => ({
+  userId: c.get("user").id,
+  orgId: c.get("orgId"),
+  credential: c.get("credential"),
+});
+
+/** The requests of {@link judgeAgain}, each with the caller its guards let read the run. */
+const judgings = new WeakMap<Request, StreamIdentity | undefined>();
+
+/**
+ * Judges `c`'s caller as their new request to read the run would be: who they are now, the expiry of
+ * their credential included, or `undefined` when that request is refused or fails.
+ */
+async function judgeAgain(c: Context<AppEnv>, runId: string): Promise<StreamIdentity | undefined> {
+  const { href } = new URL(`/api/responses/${runId}`, c.req.url);
+  const request = new Request(href, { headers: c.req.raw.headers });
+  judgings.set(request, undefined);
+  try {
+    await dispatchInProcess(request);
+  } catch (err) {
+    logger.error("The caller of a held response could not be judged again", {
+      runId,
+      error: getErrorMessage(err),
+    });
+  }
+  return judgings.get(request);
+}
+
+/** Ahead of the rate limit, which a request the caller did not make does not count toward. */
+const answerJudging: MiddlewareHandler<AppEnv> = async (c, next) => {
+  if (!judgings.has(c.req.raw)) return next();
+  if (!(await runReader(c, c.req.param("id")!).readRun())) throw notFound("Run not found");
+  judgings.set(c.req.raw, callerOf(c));
+  return c.body(null, 204);
+};
+
 /** Stop the run of a client that left before its end. */
 async function cancelAbandonedRun(c: Context<AppEnv>, runId: string): Promise<void> {
   // A platform that stops closes its connections itself, and settles the runs it hosts.
@@ -94,7 +136,7 @@ const unreadable = (runId: string): ResponseError["error"] => ({
   code: "internal_error",
 });
 
-/** What is said to a caller whose access is to be judged again. */
+/** What is said to a caller who may no longer read the run, or whose access could not be judged. */
 const withdrawn = (runId: string): ResponseError["error"] => ({
   message: `The access this answer was opened with ended or may have changed. The run goes on: retrieve '${runId}'`,
   type: "invalid_request_error",
@@ -137,8 +179,28 @@ function holdAnswer(
     send({ type: "error", message, param: null, code });
   };
 
+  const id = `response-${crypto.randomUUID()}`;
+  /** Has the caller judged again by the first signal, since `authorization` began, that names them. */
+  const register = async (
+    authorization: ReturnType<typeof beginStreamAuthorization>,
+    allowed: StreamIdentity,
+  ) => {
+    if (!authorization.open(id, allowed, () => void judge())) await judge();
+  };
+  /** The run outlives the access it was launched with, as one launched any other way. */
+  const judge = async () => {
+    const authorization = beginStreamAuthorization();
+    const allowed = await judgeAgain(c, run.id);
+    if (allowed && !signal.aborted) return register(authorization, allowed);
+    authorization.abandon();
+    if (signal.aborted) return;
+    sendError(withdrawn(run.id));
+    stop();
+  };
+
   const reader = runReader(c, run.id);
   const answer = async () => {
+    await register(authorizationOf(c), caller);
     if (body.stream) {
       const { drained } = held;
       return streamResponse(reader, { run, background, send, drained, signal });
@@ -153,14 +215,6 @@ function holdAnswer(
 
   connection.addEventListener("abort", leave);
   if (connection.aborted) leave();
-  const id = `response-${crypto.randomUUID()}`;
-  // The run outlives the access it was launched with, as one launched any other way.
-  const withdraw = () => {
-    sendError(withdrawn(run.id));
-    stop();
-  };
-  if (!authorizationOf(c).open(id, caller, withdraw)) withdraw();
-
   c.res = c.body(held.readable, 200, {
     "Content-Type": body.stream ? "text/event-stream" : "application/json",
     "Cache-Control": "no-cache",
@@ -174,7 +228,7 @@ function holdAnswer(
     .finally(() => {
       connection.removeEventListener("abort", leave);
       removeSubscriber(id);
-      held.close();
+      stop();
     });
 }
 
@@ -187,11 +241,7 @@ const answerWithResponse: MiddlewareHandler<AppEnv> = async (c, next) => {
   // Before the launch: the idempotency replaces the request by one that no client can leave.
   const connection = c.req.raw.signal;
   const body = await readCreateRequest(c);
-  const caller: StreamIdentity = {
-    userId: c.get("user").id,
-    orgId: c.get("orgId"),
-    credential: c.get("credential"),
-  };
+  const caller = callerOf(c);
   const atOnce = body.background === true && !body.stream;
   const releaseSlot = atOnce ? () => {} : acquireStreamSlot(caller);
   let answer: Promise<void> | undefined;
@@ -248,7 +298,7 @@ export function createResponsesRouter() {
   );
 
   // GET /api/responses/:id: the run and its transcript, as their own routes give them.
-  router.get("/responses/:id", requireRunsRead, rateLimit(120), async (c) => {
+  router.get("/responses/:id", requireRunsRead, answerJudging, rateLimit(120), async (c) => {
     assertSupportedParameters(c.req.query(), RETRIEVE_PARAMETERS);
     const response = await readResponse(runReader(c, c.req.param("id")!));
     if (!response) throw notFound("Run not found");
