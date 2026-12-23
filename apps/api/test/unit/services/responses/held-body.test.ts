@@ -3,37 +3,47 @@
 import { describe, expect, it } from "bun:test";
 import { holdBody } from "../../../../src/services/responses/held-body.ts";
 
+const decoder = new TextDecoder();
+
 function open(keepAliveMs = 5) {
   let gone = 0;
   const body = holdBody({ keepAlive: "~", onGone: () => (gone += 1), keepAliveMs });
-  return { body, gone: () => gone };
+  /** Waits for the client to be taken for gone: how late a timer fires is the machine's to say. */
+  const left = async () => {
+    const deadline = Date.now() + 2_000;
+    while (gone === 0 && Date.now() < deadline) await Bun.sleep(5);
+    return gone;
+  };
+  return { body, gone: () => gone, left };
 }
 
 describe("the body held open for a run", () => {
   it("fills its silences until it is closed", async () => {
     const { body, gone } = open();
-    const text = new Response(body.readable).text();
+    const chunks = body.readable.getReader();
     body.write("a");
-    await Bun.sleep(40);
+    let text = "";
+    while (!text.endsWith("~")) text += decoder.decode((await chunks.read()).value);
     body.write("b");
     body.close();
     body.write("after");
-    expect(await text).toMatch(/^a~+b$/);
+    for (let next = await chunks.read(); !next.done; next = await chunks.read()) {
+      text += decoder.decode(next.value);
+    }
+    expect(text).toMatch(/^a~+b$/);
     expect(gone()).toBe(0);
   });
 
   it("reaches a client over a socket, whose departure it reports once", async () => {
-    const { body, gone } = open();
+    const { body, gone, left } = open();
     const server = Bun.serve({ port: 0, fetch: () => new Response(body.readable) });
     try {
       const leaving = new AbortController();
       const response = await fetch(server.url, { signal: leaving.signal });
       const reader = response.body!.getReader();
-      expect(new TextDecoder().decode((await reader.read()).value)).toStartWith("~");
+      expect(decoder.decode((await reader.read()).value)).toStartWith("~");
       leaving.abort();
-      const deadline = Date.now() + 2_000;
-      while (gone() === 0 && Date.now() < deadline) await Bun.sleep(5);
-      expect(gone()).toBe(1);
+      expect(await left()).toBe(1);
       body.write("after");
       await Bun.sleep(20);
       expect(gone()).toBe(1);
@@ -63,10 +73,9 @@ describe("the body held open for a run", () => {
   });
 
   it("gives up on a client that stops reading", async () => {
-    const { body, gone } = open();
+    const { body, left } = open();
     body.write("x");
-    await Bun.sleep(100);
-    expect(gone()).toBe(1);
+    expect(await left()).toBe(1);
     expect(await new Response(body.readable).text().catch(() => "cut")).toBe("cut");
   });
 });
