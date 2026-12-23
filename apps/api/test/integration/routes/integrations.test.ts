@@ -1704,12 +1704,18 @@ describe("GET /api/integrations/callback (public — no session required)", () =
     expect(body).toContain("window.close");
   });
 
-  it("renders an error HTML when the IdP returns ?error=access_denied (still unauthenticated)", async () => {
-    const res = await app.request("/api/integrations/callback?error=access_denied");
-    expect(res.status).toBe(200);
-    const body = await res.text();
-    expect(body).toContain("window.close");
-    expect(body).toContain("access_denied");
+  // `integration-oauth-flow.test.ts` covers an error answering a flow in progress.
+  it("attributes no error to a provider without the state of a flow in progress", async () => {
+    for (const query of ["error=access_denied", "error=access_denied&state=never-stored"]) {
+      const res = await app.request(`/api/integrations/callback?${query}`, {
+        headers: { "Accept-Language": "en" },
+      });
+      expect(res.status).toBe(200);
+      const body = await res.text();
+      expect(body).toContain("window.close");
+      expect(body).toContain("Could not complete the connection");
+      expect(body).not.toContain("access_denied");
+    }
   });
 
   it("rejects an unknown/forged state (CSRF guard — state never written to the store)", async () => {
@@ -1742,23 +1748,6 @@ describe("GET /api/integrations/callback (public — no session required)", () =
     expect(body).toContain("BroadcastChannel");
     expect(body).toContain("appstrate:integration_connection");
     expect(body).toContain("window.opener");
-  });
-
-  it("refuses a non-code-shaped ?error value instead of rendering it", async () => {
-    // The callback is public and unauthenticated, so the `error` query
-    // parameter is attacker-reachable: a crafted link could otherwise turn the
-    // platform's own origin into a page displaying arbitrary attacker prose.
-    // Anything outside the RFC 6749 error-code shape is dropped, not escaped
-    // and shown.
-    const res = await app.request(
-      `/api/integrations/callback?error=${encodeURIComponent("Your account is suspended, call 555-0100")}`,
-      { headers: { "Accept-Language": "en" } },
-    );
-    expect(res.status).toBe(200);
-    const body = await res.text();
-    expect(body).toContain("window.close");
-    expect(body).not.toContain("555-0100");
-    expect(body).toContain("refused the authorization request");
   });
 
   it("names the OAuth failure class on the error page (transient exchange failure)", async () => {

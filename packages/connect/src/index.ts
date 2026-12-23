@@ -87,12 +87,17 @@ export {
   sameUrlIdentifier,
 } from "./oauth-discovery.ts";
 
+// The authorization server a registered client's credentials belong to.
+export { CLIENT_SERVER_CHANGED, clientServerOf, servesClient } from "./client-server.ts";
+export type { ClientServer } from "./client-server.ts";
+
 // OAuth2 user-facing connect flow for integration auths (used by the
 // marketplace UI; parameterised by manifest endpoints + admin-registered
 // client credentials).
 export {
   initiateIntegrationOAuth,
   handleIntegrationOAuthCallback,
+  handleIntegrationOAuthError,
   CLIENT_METADATA_REDIRECT_TAG_PREFIX,
   OAUTH_STATE_TTL_SECONDS,
 } from "./integration-oauth.ts";

@@ -286,15 +286,13 @@ async function exchangeFailureVerdict(
       return new RefreshVerdictError("dead", "refresh_token_revoked", { cause: err });
     case "client_rejected":
     case "misconfigured": {
-      // A manifest or client defect (RFC 6749 §5.2): a reconnect cannot fix it, so never counted.
-      logger.error(
-        "Integration refresh refused — the token endpoint rejected the OAuth client or request",
-        {
-          ...log,
-          oauthError: err.oauthError,
-          error: err.message,
-        },
-      );
+      // A manifest or client defect (RFC 6749 §5.2), or a client whose credentials were entered for
+      // another server (nothing was sent): a reconnect cannot fix it, so never counted.
+      logger.error("Integration refresh refused — the OAuth client or request was rejected", {
+        ...log,
+        oauthError: err.oauthError,
+        error: err.message,
+      });
       if (err.oauthError !== undefined) {
         await recordClientRefreshError(log.orgId, log.clientRef, err.oauthError);
       }
@@ -568,10 +566,10 @@ export async function buildIntegrationOAuthRefreshContext(
   // The resolver returns the method already paired with the secret it hands
   // back — a public client comes back as `"none"` with no secret — so refresh
   // posts what it was given rather than re-deriving from the manifest.
-  const { issuer: _boundIssuer, ...credentials } = client;
   return {
+    ...client,
     tokenEndpoint,
-    ...credentials,
+    issuer,
     ...(oauthResource !== null ? { resource: oauthResource } : {}),
   };
 }

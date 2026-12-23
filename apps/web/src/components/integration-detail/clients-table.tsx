@@ -57,6 +57,7 @@ import {
   initialClientOrigin,
   oauthClientCreateBody,
   oauthClientFormState,
+  oauthClientUpdateBody,
   WHOLE_ORGANIZATION_ACCESS,
   type ClientOrigin,
   type ClientRow,
@@ -234,12 +235,6 @@ function OAuthClientModal({
     e.preventDefault();
     setAttempted(true);
     if (secretMissing) return;
-    // Declared, not inferred: the server records `none` instead of guessing
-    // from a blank secret. And on an edit an untouched secret field is OMITTED
-    // rather than sent as `""` — sending it would clear the stored credential
-    // and flip a confidential client public, for an edit that only meant to
-    // change the redirect URI.
-    const method = publicClient ? { token_endpoint_auth_method: "none" as const } : {};
     if (target.mode === "create") {
       const body = oauthClientCreateBody(
         adopting
@@ -249,17 +244,11 @@ function OAuthClientModal({
       );
       create.mutate({ params: { path: { packageId, authKey } }, body }, { onSuccess: onClose });
     } else {
-      // PATCH: `client_id` is immutable and never sent; a cleared redirect URI
-      // is `null`; an untouched secret field is OMITTED rather than sent as `""`.
-      const body = {
-        ...method,
-        redirect_uri: redirectUri || null,
-        ...(publicClient
-          ? { client_secret: "" }
-          : clientSecret
-            ? { client_secret: clientSecret }
-            : {}),
-      };
+      const body = oauthClientUpdateBody(target.existing, {
+        clientSecret,
+        publicClient,
+        redirectUri,
+      });
       update.mutate(
         { params: { path: { packageId, clientId: target.existing.client_ref } }, body },
         { onSuccess: onClose },

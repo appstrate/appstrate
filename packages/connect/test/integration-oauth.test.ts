@@ -4,6 +4,7 @@ import { describe, it, expect, beforeEach } from "bun:test";
 import {
   initiateIntegrationOAuth,
   handleIntegrationOAuthCallback,
+  handleIntegrationOAuthError,
   OAuthCallbackError,
   type OAuthClientResolver,
   type OAuthStateRecord,
@@ -1201,5 +1202,57 @@ describe("integration OAuth mix-up defence (RFC 9207, RFC 9700 §4.4)", () => {
       ),
     );
     expect(tokenStub.calls.length).toBe(before);
+  });
+
+  it("never presents credentials entered for another authorization server", async () => {
+    const before = tokenStub.calls.length;
+    const exchange = async (tokenOrigin: string) => {
+      const { state } = await initiate();
+      const outcome = await handleIntegrationOAuthCallback(
+        store,
+        resolverFor({ registeredAt: { issuer: ISSUER, tokenOrigin } }),
+        "CODE",
+        state,
+        tokenStub.impl,
+        { redirectTag: null },
+      ).catch((e: unknown) => e);
+      expect(await store.get(state)).toBeNull();
+      return outcome;
+    };
+    const err = await exchange("https://other.example.com");
+    expect(err).toBeInstanceOf(OAuthCallbackError);
+    expect((err as OAuthCallbackError).kind).toBe("client_server_changed");
+    expect(tokenStub.calls.length).toBe(before);
+
+    expect(await exchange(ISSUER)).toMatchObject({ accessToken: "AT" });
+  });
+
+  describe("an error response", () => {
+    it("is accepted from the server the request went to, and spends the state", async () => {
+      const { state } = await initiate({ issSupported: true });
+      await handleIntegrationOAuthError(store, state, { iss: ISSUER, redirectTag: null });
+      expect(await store.get(state)).toBeNull();
+    });
+
+    it("is held to the iss and redirect URI rules of a code response", async () => {
+      const responses = [
+        { iss: "https://gitlab.com", redirectTag: null },
+        { redirectTag: null },
+        { iss: ISSUER, redirectTag: "A".repeat(22) },
+      ];
+      for (const response of responses) {
+        const { state } = await initiate({ issSupported: true });
+        await refusal(handleIntegrationOAuthError(store, state, response));
+        expect(await store.get(state)).toBeNull();
+      }
+    });
+
+    it("answers no flow without its state", async () => {
+      const err = await handleIntegrationOAuthError(store, "never-stored", {
+        redirectTag: null,
+      }).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(OAuthCallbackError);
+      expect((err as OAuthCallbackError).kind).toBe("transient");
+    });
   });
 });

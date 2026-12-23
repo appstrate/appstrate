@@ -18,6 +18,7 @@
  * posture as `mcp-oauth-discovery.ts` — never raw global `fetch`.
  */
 
+import { isLoopbackHost } from "@appstrate/afps-shared/ssrf";
 import { guardedFetch } from "@appstrate/core/ssrf";
 import { MAX_METADATA_BODY_BYTES, readJsonUnder, readTextUnder } from "./bounded-body.ts";
 import type { TokenEndpointAuthMethod } from "./types.ts";
@@ -156,6 +157,15 @@ interface RawRegistrationResponse {
 }
 
 /**
+ * OIDC Dynamic Client Registration §2 `application_type`, which an MCP client states: the server
+ * holds the redirect URI to the rules of the type (`https` off localhost for `web`, a loopback
+ * address for `native`), and assumes `web` when it is omitted.
+ */
+function applicationType(redirectUri: string): "native" | "web" {
+  return isLoopbackHost(new URL(redirectUri).hostname) ? "native" : "web";
+}
+
+/**
  * Register a client with an RFC 7591 authorization server. Throws
  * {@link DynamicClientRegistrationError} on any failure. The caller refuses the
  * connect with its reason, and refuses a confidential registration too.
@@ -169,6 +179,7 @@ export async function registerDynamicClient(
   const body: Record<string, unknown> = {
     client_name: input.clientName,
     redirect_uris: [input.redirectUri],
+    application_type: applicationType(input.redirectUri),
     grant_types: input.grantTypes ?? ["authorization_code"],
     response_types: ["code"],
     token_endpoint_auth_method: tokenEndpointAuthMethod,

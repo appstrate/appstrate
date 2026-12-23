@@ -386,6 +386,25 @@ describe("an OAuth client whose last refresh the provider refused", () => {
     );
   });
 
+  it("says that the credentials await a save when their server changed, no provider having refused", async () => {
+    for (const [lang, label] of [
+      ["fr", "Serveur changé, identifiants à enregistrer à nouveau"],
+      ["en", "Server changed, save the credentials again"],
+    ] as const) {
+      await i18n.changeLanguage(lang);
+      const html = renderToStaticMarkup(
+        <>
+          {clientCell()(
+            clientRow({ ...REFUSED, last_refresh_error: "oauth_client_server_changed" }),
+          )}
+        </>,
+      );
+      expect(html).toContain("oauth-client-refresh-error-icl_a");
+      expect(html).toContain(label);
+      expect(html).not.toContain("oauth_client_server_changed");
+    }
+  });
+
   it("words the hint with the code and the date, in each language", async () => {
     for (const [lang, date] of [
       ["fr", "04/03/2026"],

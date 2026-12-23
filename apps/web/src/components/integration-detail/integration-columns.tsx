@@ -113,13 +113,23 @@ export function useIntegrationClientColumns({
                   className="shrink-0"
                   data-testid={`oauth-client-refresh-error-${client.client_ref}`}
                 >
-                  {t("integration.clients.refreshError", { code: client.last_refresh_error })}
+                  {t(
+                    client.last_refresh_error === "oauth_client_server_changed"
+                      ? "integration.clients.serverChanged"
+                      : "integration.clients.refreshError",
+                    { code: client.last_refresh_error },
+                  )}
                 </Badge>
                 <InfoTip>
-                  {t("integration.clients.refreshErrorHint", {
-                    code: client.last_refresh_error,
-                    date: formatDateField(client.last_refresh_error_at, "datetime"),
-                  })}
+                  {t(
+                    client.last_refresh_error === "oauth_client_server_changed"
+                      ? "integration.clients.serverChangedHint"
+                      : "integration.clients.refreshErrorHint",
+                    {
+                      code: client.last_refresh_error,
+                      date: formatDateField(client.last_refresh_error_at, "datetime"),
+                    },
+                  )}
                 </InfoTip>
               </>
             )}

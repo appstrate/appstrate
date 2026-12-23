@@ -18,6 +18,7 @@ import {
   integrationClientModalValue,
   oauthClientCreateBody,
   oauthClientFormState,
+  oauthClientUpdateBody,
   orgDefaultChoices,
   normalizeClientAccess,
   spaceDefaultBody,
@@ -475,6 +476,36 @@ describe("access", () => {
       expect(normalizeClientAccess(access({ space_ids: ["spc_a"] }), null)).toEqual(
         access({ space_ids: ["spc_a"] }),
       );
+    });
+  });
+});
+
+describe("oauthClientUpdateBody", () => {
+  const PUBLIC = client("pub", { token_endpoint_auth_method: "none", has_client_secret: false });
+  const form = { clientSecret: "", publicClient: false, redirectUri: "" };
+  const CB = "https://x.example.test/cb";
+
+  it("sends a confidential client's secret only once typed", () => {
+    expect(oauthClientUpdateBody(client("a"), { ...form, redirectUri: CB })).toEqual({
+      redirect_uri: CB,
+    });
+    expect(oauthClientUpdateBody(client("a"), { ...form, clientSecret: "shh" })).toEqual({
+      redirect_uri: null,
+      client_secret: "shh",
+    });
+  });
+
+  it("declares a client public when it becomes so, or when saved with nothing else changed", () => {
+    const declared = { token_endpoint_auth_method: "none", client_secret: "" } as const;
+    const saved = { ...form, publicClient: true };
+    expect(oauthClientUpdateBody(client("a"), { ...saved, redirectUri: CB })).toEqual({
+      redirect_uri: CB,
+      ...declared,
+    });
+    expect(oauthClientUpdateBody(PUBLIC, saved)).toEqual({ redirect_uri: null, ...declared });
+    // The redirect URI alone: the credentials are not saved again.
+    expect(oauthClientUpdateBody(PUBLIC, { ...saved, redirectUri: CB })).toEqual({
+      redirect_uri: CB,
     });
   });
 });

@@ -382,8 +382,18 @@ export const integrationOauthClients = pgTable(
     // Server an auto-provisioned client is registered at and bound to (AFPS §7.3, RFC 9700 §4.4).
     issuer: text("issuer"),
     /**
-     * The RFC 6749 §5.2 `error` of the last refresh refused because of this client or its request,
-     * cleared by the next successful refresh.
+     * The authorization server an administrator entered this client's credentials for: the issuer
+     * the manifest declared and the origin of its token endpoint. The client is refused at any
+     * other (`servesClient`, `@appstrate/connect`). Apart from `issuer`, which also replaces the
+     * manifest's endpoints. A NULL is unknown; both NULL, nothing is refused: a row saved before
+     * these columns, a client of a system integration, whose server the operator chooses.
+     */
+    registeredIssuer: text("registered_issuer"),
+    registeredTokenOrigin: text("registered_token_origin"),
+    /**
+     * Why the last refresh was refused because of this client or its request: the RFC 6749 §5.2
+     * `error`, or `oauth_client_server_changed` when the platform did not send it. Cleared by the
+     * next successful refresh.
      */
     lastRefreshError: text("last_refresh_error"),
     lastRefreshErrorAt: timestamp("last_refresh_error_at", { withTimezone: true }),
@@ -445,6 +455,11 @@ export const integrationOauthClients = pgTable(
     check(
       "ioc_issuer_is_auto",
       sql`${table.issuer} IS NULL OR (${table.autoProvisioned} AND ${table.issuer} <> '')`,
+    ),
+    // Only credentials an administrator typed in are entered for a server.
+    check(
+      "ioc_registered_server_is_manual",
+      sql`(${table.registeredIssuer} IS NULL AND ${table.registeredTokenOrigin} IS NULL) OR (${table.systemClientRef} IS NULL AND NOT ${table.autoProvisioned})`,
     ),
     index("idx_integration_oauth_clients_package").on(table.integrationId),
     index("idx_integration_oauth_clients_org_lookup").on(

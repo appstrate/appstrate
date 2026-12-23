@@ -16,13 +16,16 @@ import {
   getRemoteSource,
 } from "@appstrate/core/integration";
 import {
+  clientServerOf,
   initiateIntegrationOAuth,
   performTokenRequest,
   RefreshError,
   resolveOAuthEndpoints,
   oauthEgressFetch,
+  servesClient,
   SsrfBlockedError,
   withOfflineAccess,
+  type ClientServer,
   type RefreshExchangeResult,
 } from "@appstrate/connect";
 import { LoginError, renderTokenGrant, type LoginConfig } from "@appstrate/connect/connect";
@@ -57,6 +60,7 @@ import {
   resolveClientChoice,
   resolveConnectClient,
   type IntegrationOAuthClientWithSecret,
+  type ResolvedConnectClient,
   type ResolvedOAuthConnect,
 } from "../oauth-clients.ts";
 import {
@@ -300,6 +304,40 @@ function grantRefusal(err: unknown): unknown {
   return err;
 }
 
+/** The known facts of `server`: its issuer, and where its token endpoint is. */
+function serverLabel({ issuer, tokenOrigin }: ClientServer): string {
+  if (issuer === null) return `${tokenOrigin}`;
+  return tokenOrigin === null ? issuer : `${issuer} (token endpoint on ${tokenOrigin})`;
+}
+
+/**
+ * Refuse, before anyone is sent to a server, a client whose credentials were entered for another
+ * one. An endpoint discovery does not answer is left to the flow, which refuses it by itself.
+ */
+async function assertClientOfServer(
+  ctx: ConnectContext,
+  auth: AfpsManifestAuth,
+  { resolved, client }: { resolved: ResolvedOAuthConnect; client: ResolvedConnectClient },
+): Promise<void> {
+  if (!client.registeredAt) return;
+  const issuer = resolved.issuer ?? auth.issuer;
+  const { tokenEndpoint } = await resolveOAuthEndpoints({
+    issuer,
+    tokenEndpoint: resolved.tokenEndpoint ?? auth.token_endpoint,
+  });
+  if (!tokenEndpoint || servesClient(client.registeredAt, { issuer, tokenEndpoint })) return;
+  throw new ApiError({
+    status: 409,
+    code: "oauth_client_server_changed",
+    title: "OAuth Client Server Changed",
+    detail:
+      `The credentials of OAuth client '${client.clientRef}' were entered for the authorization server ` +
+      `${serverLabel(client.registeredAt)}, but '${ctx.integrationId}' auth '${ctx.authKey}' now uses ` +
+      `${serverLabel(clientServerOf({ issuer, tokenEndpoint }))}: they are not sent there. An administrator ` +
+      `checks the new server, then saves the client's credentials again.`,
+  });
+}
+
 /**
  * The OAuth client of a connect: the caller's choice, else the space's default. A reconnect the
  * default cannot serve (unresolvable, or refused by `assertReconnectClientReach`) goes through the
@@ -323,6 +361,7 @@ async function connectClientFor(
       choice,
     );
     const client = resolveConnectClient(ctx.integrationId, ctx.authKey, manifest, auth, resolved);
+    await assertClientOfServer(ctx, auth, { resolved, client });
     if (ctx.target) await assertReconnectClientReach(ctx.scope, ctx.target.id, client.clientRef);
     return { resolved, client };
   };

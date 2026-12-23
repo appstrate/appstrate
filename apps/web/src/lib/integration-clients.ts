@@ -279,3 +279,24 @@ export function oauthClientCreateBody(input: OAuthClientCreateInput, access?: Re
   };
   return input.publicClient ? common : { ...common, client_secret: input.clientSecret };
 }
+
+/**
+ * The body of an edit. The `client_id` is immutable and never sent, a cleared redirect URI is
+ * `null`, an untouched secret field is omitted (`""` would clear the stored secret). Sending the
+ * credentials records the integration's current server for them, so a client that stays public
+ * declares it again only when nothing else changed: that save can only be about its credentials.
+ */
+export function oauthClientUpdateBody(
+  existing: Pick<IntegrationClient, "token_endpoint_auth_method" | "redirect_uri">,
+  input: { clientSecret: string; publicClient: boolean; redirectUri: string },
+) {
+  const redirect_uri = input.redirectUri || null;
+  if (!input.publicClient) {
+    return { redirect_uri, ...(input.clientSecret ? { client_secret: input.clientSecret } : {}) };
+  }
+  const redirectOnly =
+    existing.token_endpoint_auth_method === "none" && redirect_uri !== existing.redirect_uri;
+  return redirectOnly
+    ? { redirect_uri }
+    : { redirect_uri, token_endpoint_auth_method: "none" as const, client_secret: "" };
+}

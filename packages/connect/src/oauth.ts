@@ -35,8 +35,12 @@ import { type TokenErrorKind } from "./token-utils.ts";
  * - `"issuer_mismatch"`: the authorization response does not provably come from the
  *   authorization server the request was sent to (RFC 9207 `iss`, or a per-server redirect URI —
  *   RFC 9700 §4.4 mix-up defence), so the code is never exchanged.
+ *
+ * - `"client_server_changed"`: the client's credentials were saved for another authorization
+ *   server since the flow started, so no exchange was attempted. A new flow uses the new server.
  */
-type OAuthCallbackErrorKind = TokenErrorKind | "client_unavailable" | "issuer_mismatch";
+type OAuthCallbackErrorKind =
+  TokenErrorKind | "client_unavailable" | "issuer_mismatch" | "client_server_changed";
 
 export class OAuthCallbackError extends Error {
   constructor(
