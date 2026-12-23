@@ -22,12 +22,12 @@ import { ConversationScopeProvider } from "../src/ui/conversation-scope.ts";
 import { ChatHostProvider } from "../src/ui/runtime-context.ts";
 import { useConversationRuntime } from "../src/ui/use-conversation-runtime.ts";
 import { useQueueFlush } from "../src/ui/use-queue-flush.ts";
-import { container, installDomShim } from "./dom-shim.ts";
+import { installPlainDocument } from "../../ui/test/plain-document.ts";
 import { transportOver } from "./fake-request.ts";
 import { conversationScope, testHost } from "./test-host.ts";
 import { assistantEntry, stepEntry, turnEndEntry, userEntry } from "./thread-fixture.tsx";
 
-installDomShim();
+const container = installPlainDocument();
 
 const SESSION = `chs_${"a".repeat(32)}`;
 const AGENT = serializeDirective({ type: AGENT_DIRECTIVE, label: "Rédacteur", id: "run-writer" });

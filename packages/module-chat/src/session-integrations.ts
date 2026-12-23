@@ -2,12 +2,13 @@
 
 /**
  * The integrations a conversation reached, off `connection_calls`: its own calls and those of the
- * runs it launched. A row names at most one of the two, so no call is counted twice.
+ * run trees it launched. A row names at most one of the two, so no call is counted twice.
  */
 
 import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { connectionCalls, packages, runs } from "@appstrate/db/schema";
+import { conversationRunIds } from "@appstrate/db/conversation-runs";
+import { connectionCalls, packages } from "@appstrate/db/schema";
 
 /** One integration the conversation reached, as the context panel names and draws it. */
 export interface SessionIntegration {
@@ -42,13 +43,7 @@ export async function listSessionIntegrations(
     .where(
       and(
         eq(connectionCalls.orgId, orgId),
-        inArray(
-          connectionCalls.runId,
-          db
-            .select({ id: runs.id })
-            .from(runs)
-            .where(and(eq(runs.orgId, orgId), eq(runs.originChatSessionId, sessionId))),
-        ),
+        inArray(connectionCalls.runId, conversationRunIds(orgId, sessionId)),
       ),
     )
     .groupBy(connectionCalls.integrationId);

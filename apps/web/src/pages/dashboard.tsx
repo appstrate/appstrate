@@ -23,8 +23,8 @@ export function DashboardPage() {
     data: runsData,
     isLoading: runsLoading,
     error: runsError,
-  } = useFirstRunsPage({ limit: 15, spanning });
-  const running = useFirstRunsPage({ status: ["running"], limit: 1, spanning });
+  } = useFirstRunsPage({ level: "root", limit: 15, spanning });
+  const running = useFirstRunsPage({ level: "root", status: ["running"], limit: 1, spanning });
   const { data: agents, isLoading: agentsLoading, error: agentsError } = useAgents({ spanning });
   // The same query as the agents above: no second request.
   const agentName = useRunAgentName({ spanning });

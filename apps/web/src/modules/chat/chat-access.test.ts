@@ -84,7 +84,7 @@ describe("the capability table", () => {
     // The reverse locale guard resolves string literals. A key built from `id`
     // would be invisible to it and could rot into an untranslated raw key.
     for (const capability of resolveChatCapabilities(context([]))) {
-      expect(capability.labelKey.startsWith("access.capability.")).toBe(true);
+      expect(capability.labelKey.startsWith("context.access.capability.")).toBe(true);
     }
   });
 
@@ -389,14 +389,14 @@ describe("the standing the access summary names", () => {
         }),
       ).toEqual({
         headline: "Lecteur",
-        line: { key: "access.roleLine", params: { org: "Membre", space: "Lecteur" } },
+        line: { key: "context.access.roleLine", params: { org: "Membre", space: "Lecteur" } },
       });
     }
     expect(
       accessStanding({ overview: false, orgRole: "Membre", workingRole: null, origin: null }),
     ).toEqual({
       headline: "Membre",
-      line: { key: "access.roleLine", params: { org: "Membre", space: "—" } },
+      line: { key: "context.access.roleLine", params: { org: "Membre", space: "—" } },
     });
   });
 
@@ -409,7 +409,7 @@ describe("the standing the access summary names", () => {
     });
     expect(standing).toEqual({
       headline: "Membre",
-      line: { key: "access.roleLineOrg", params: { org: "Membre" } },
+      line: { key: "context.access.roleLineOrg", params: { org: "Membre" } },
     });
   });
 
@@ -419,7 +419,7 @@ describe("the standing the access summary names", () => {
     ).toEqual({
       headline: "Membre",
       line: {
-        key: "access.roleLineIn",
+        key: "context.access.roleLineIn",
         params: { org: "Membre", name: "Atelier", space: "Opérateur" },
       },
     });

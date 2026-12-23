@@ -8,11 +8,17 @@
  * ordinary call. The renderer draws such a call as that run (`nested-run.tsx`).
  */
 
-import { terminalRunStatusValues, type TerminalRunStatus } from "@appstrate/core/run-status";
+import {
+  terminalRunStatusValues,
+  type RunStatus,
+  type TerminalRunStatus,
+} from "@appstrate/core/run-status";
+import { formatDuration } from "@appstrate/core/format";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import { unwrapMcpResult } from "@appstrate/core/mcp-result";
+import type { NestedRunHost, RunFacts } from "./nested-run-host.ts";
 import type { ToolCallItem } from "./transcript-rows.ts";
-import type { TranscriptTranslate } from "./transcript-text.ts";
+import type { TranscriptText, TranscriptTranslate } from "./transcript-text.ts";
 
 const RUN_LAUNCH_OPERATIONS: ReadonlySet<string> = new Set(["runAgent", "runInline"]);
 const TERMINAL: ReadonlySet<string> = new Set(terminalRunStatusValues);
@@ -46,6 +52,11 @@ export function isTerminalRunStatus(
   status: string | null | undefined,
 ): status is TerminalRunStatus {
   return typeof status === "string" && TERMINAL.has(status);
+}
+
+/** The run ended without doing its work: a cancellation is a choice, not a failure. */
+export function isFailedRunStatus(status: string | undefined): boolean {
+  return status === "failed" || status === "timeout";
 }
 
 export interface RunCall {
@@ -108,42 +119,100 @@ export function isRunCall(item: ToolCallItem): boolean {
   return runCallOf(item) !== null;
 }
 
+/** Where a run is at. A row read before the end is behind a response that tells it. */
+export function runCallStatus(
+  item: ToolCallItem,
+  call: RunCall,
+  facts: RunFacts | undefined,
+): string | undefined {
+  if (facts && (isTerminalRunStatus(facts.status) || !isTerminalRunStatus(call.status))) {
+    return facts.status;
+  }
+  return call.status ?? (item.state === "running" ? "running" : undefined);
+}
+
+/** The words for a launch over without a run known: refused, or cut before its answer. */
+export function launchEndKey(
+  item: ToolCallItem,
+  call: RunCall,
+): "run.launchFailed" | "run.launchInterrupted" | null {
+  if (call.launchFailed) return "run.launchFailed";
+  return call.runId === null && item.state === "interrupted" ? "run.launchInterrupted" : null;
+}
+
+/** `finished` is `null` while nothing says where one is at: a call's stored `pending` does not. */
+export function runsProgress(
+  items: readonly ToolCallItem[],
+  runs: NestedRunHost["runs"],
+): { finished: number | null; failed: number } {
+  let finished = 0;
+  let failed = 0;
+  let known = true;
+  for (const item of items) {
+    const call = runCallOf(item);
+    if (!call) continue;
+    const facts = call.runId ? runs?.get(call.runId) : undefined;
+    const status = runCallStatus(item, call, facts);
+    if (launchEndKey(item, call) || isTerminalRunStatus(status)) finished += 1;
+    else if (!facts && item.state !== "running") known = false;
+    if (call.launchFailed || isFailedRunStatus(status)) failed += 1;
+  }
+  return { finished: known ? finished : null, failed };
+}
+
+export function runStatusLabel(t: TranscriptTranslate, status: RunStatus): string {
+  return t(status === "success" ? "transcript.run.ended" : `common:status.${status}`);
+}
+
 /**
- * What a run's header says of it: « en cours · 12 étapes » while it is known to go, its outcome
- * once over (`ended`: its own transcript ended, whatever the outcome the call states).
- * `waiting`: the host reports it `pending`, which a call's stored `pending` does not prove.
- * `steps` is counted only once its transcript was read (the run was opened).
+ * What a run's header says of it, figure by figure; one that is zero or unknown is left out.
+ * `ended`: its own transcript ended, whatever the outcome the call states. `waiting`: the host
+ * reports it `pending`, which a call's stored `pending` does not prove. `heldTools`: the calls its
+ * open transcript holds, the only count of a run in flight.
  */
 export function runSummary(
-  t: TranscriptTranslate,
+  { t, locale, runsAs }: TranscriptText,
   {
     status,
     launching,
     running,
     waiting = false,
     ended,
-    steps,
+    facts,
+    heldTools = 0,
   }: {
-    status?: string;
+    status?: string | undefined;
     launching: boolean;
     running: boolean;
     waiting?: boolean;
     ended: boolean;
-    steps?: number;
+    facts?: RunFacts | undefined;
+    heldTools?: number | undefined;
   },
-): string {
+): string[] {
   // Neither a terminal status nor a run known to go: what is known is left unsaid.
   const head = launching
     ? t("run.starting")
     : isTerminalRunStatus(status)
-      ? t(`common:status.${status}`)
+      ? runStatusLabel(t, status)
       : running
-        ? t(waiting ? "common:status.pending" : "common:status.running")
+        ? runStatusLabel(t, waiting ? "pending" : "running")
         : ended
           ? t("transcript.run.ended")
           : null;
-  const count = steps === undefined ? null : t("transcript.run.steps", { count: steps });
-  return [head, count].filter((part) => part !== null).join(" · ");
+  const over = isTerminalRunStatus(status) || ended;
+  const tools = (over && facts?.toolCalls) || heldTools;
+  const subRuns = facts?.subRuns?.total ?? 0;
+  return [
+    head,
+    over && facts?.duration ? formatDuration(facts.duration, locale) : null,
+    tools > 0 ? t("transcript.run.tools", { count: tools }) : null,
+    subRuns > 0
+      ? t(runsAs === "runs" ? "transcript.run.subRuns" : "transcript.run.subAgents", {
+          count: subRuns,
+        })
+      : null,
+  ].filter((part) => part !== null);
 }
 
 function nonEmpty(value: unknown): string | undefined {

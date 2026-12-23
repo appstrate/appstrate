@@ -27,9 +27,8 @@ import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Circle, Filter, PlusCircle, SlidersHorizontal, X } from "lucide-react";
 import { cn } from "@appstrate/ui/cn";
-import { pickValue, toggleValue } from "../lib/toggle-value";
 import { formatNumber } from "../lib/format-number";
-import { filterRowOpen, readerFiltered } from "../lib/list-filters";
+import { filterRowOpen, narrowingCount, pickedValues, readerFiltered } from "../lib/list-filters";
 import { TOOLBAR_UTILITY } from "../lib/toolbar-button";
 import { Badge } from "@appstrate/ui/components/badge";
 import { Button } from "@appstrate/ui/components/button";
@@ -89,6 +88,8 @@ export interface FilterSpec {
    * be undone, and the values it holds (or none) never count as a filter the reader set.
    */
   defaultValues?: readonly string[];
+  /** The value that narrows nothing, for a dimension that always holds one: named, never counted. */
+  everything?: string;
   /** One value at most (the endpoint takes one): a radio list, a pick closes the menu. */
   single?: boolean;
 }
@@ -102,9 +103,9 @@ function FacetedFilter({ filter }: { filter: FilterSpec }) {
   const chosen = new Set(filter.values);
   const selected = filter.options.filter((option) => chosen.has(option.value));
   const pick = (value: string) => {
-    if (!filter.single) return filter.onChange(toggleValue(filter.values, value));
-    filter.onChange(pickValue(filter.values, value));
-    setOpen(false);
+    const next = pickedValues(filter, value);
+    if (next) filter.onChange(next);
+    if (filter.single) setOpen(false);
   };
 
   return (
@@ -190,7 +191,8 @@ function FacetedFilter({ filter }: { filter: FilterSpec }) {
                 );
               })}
             </CommandGroup>
-            {selected.length > 0 && (
+            {/* A single choice sitting on its default has nothing to clear. */}
+            {selected.length > 0 && (!filter.single || readerFiltered([filter])) && (
               <>
                 <CommandSeparator />
                 <CommandGroup>
@@ -261,6 +263,9 @@ function ColumnsMenu({ columns }: { columns: ColumnMenuSpec }) {
 
 const NO_FILTERS: FilterSpec[] = [];
 
+/** The longest `q` the lists take (`parseRunListFilters`, `lib/list-query.ts`): past it, a 400. */
+export const SEARCH_MAX_LENGTH = 200;
+
 export function ListToolbar({
   search,
   filters = NO_FILTERS,
@@ -288,7 +293,7 @@ export function ListToolbar({
 }) {
   const { t } = useTranslation("common");
   // Defaults count too: the badge and the open row are what explain a short list.
-  const activeCount = filters.reduce((total, filter) => total + filter.values.length, 0);
+  const activeCount = narrowingCount(filters);
 
   const [choice, setChoice] = useState<boolean | null>(null);
   const open = filterRowOpen(choice, filters);
@@ -303,6 +308,7 @@ export function ListToolbar({
             value={search.value}
             onChange={(event) => search.onChange(event.target.value)}
             placeholder={search.placeholder}
+            maxLength={SEARCH_MAX_LENGTH}
             className="[[data-slot=dialog-content]_&]:bg-background h-8 min-w-40 flex-1 sm:max-w-[280px]"
           />
         )}

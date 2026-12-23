@@ -24,8 +24,8 @@ import { useDocumentColumns } from "./document-columns";
 import { DocumentRowActions } from "./document-row-actions";
 import { ConfirmModal } from "./confirm-modal";
 import { useColumnVisibility } from "../stores/column-visibility-store";
-import { useStudioScope, useCurrentSpaceId, useCurrentOrgId } from "../hooks/use-scope";
-import { fileContextHeader, fileReaderPath, otherSpaceFileContext } from "../lib/file-link";
+import { useStudioScope, useCurrentOrgId } from "../hooks/use-scope";
+import { fileContextHeader, fileReaderPath, ownFileContext } from "../lib/file-link";
 
 export function DocumentListPanel({
   documents,
@@ -62,13 +62,12 @@ export function DocumentListPanel({
   const keepDoc = useKeepFile();
   const [pendingDelete, setPendingDelete] = useState<FileDto | null>(null);
   const orgId = useCurrentOrgId();
-  const currentSpaceId = useCurrentSpaceId();
   const scope = useStudioScope();
 
-  // A file of another space is kept and deleted in its own, named on the request, without
+  // A file is downloaded, kept and deleted in its own space, named on the request, without
   // switching. Its `capabilities` are already its space's: the server judges each row by the
   // grant of the row's space.
-  const contextOf = (doc: FileDto) => otherSpaceFileContext(doc.spaceId, orgId, currentSpaceId);
+  const contextOf = (doc: FileDto) => ownFileContext(doc.spaceId, orgId);
   // Every file opens on the reader, in the scope the list is read in (« Tous les espaces » finds
   // the file's own space).
   const readerHref = (doc: FileDto) =>

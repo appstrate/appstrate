@@ -115,7 +115,7 @@ const list = {
     <ListPageSkeleton list="integrations" titleKey="settings:integrations.title" deeds={2} views />
   ),
   schedules: <ListPageSkeleton titleKey="common:nav.schedules" deeds={1} />,
-  runs: <ListPageSkeleton titleKey="agents:runs.title" deeds={1} />,
+  runs: <ListPageSkeleton titleKey="agents:runs.title" deeds={1} runs />,
   files: <ListPageSkeleton list="documents" titleKey="common:nav.files" deeds={0} views />,
 };
 

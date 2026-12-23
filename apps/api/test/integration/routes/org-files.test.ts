@@ -43,6 +43,7 @@ import { truncateAll } from "../../helpers/db.ts";
 import {
   addOrgMember,
   createTestContext,
+  createTestUser,
   memberContext,
   type TestContext,
 } from "../../helpers/auth.ts";
@@ -55,12 +56,14 @@ interface ListedFile {
   id: string;
   spaceId: string;
   name: string;
+  agent_name: string | null;
   capabilities: { download: boolean; delete: boolean };
 }
 interface FilePage {
   object: string;
   data: ListedFile[];
   hasMore: boolean;
+  total: number;
 }
 
 describe("GET /api/orgs/{orgId}/files", () => {
@@ -88,6 +91,7 @@ describe("GET /api/orgs/{orgId}/files", () => {
       spaceId,
       userId,
       status: "success",
+      agentName: "Reporter",
       input: input ?? null,
       startedAt: new Date(),
     });
@@ -303,6 +307,62 @@ describe("GET /api/orgs/{orgId}/files", () => {
     expect(
       ids(await list(session(member), `?context_chat_session_id=${ownerChatSession}`)),
     ).toEqual([]);
+  });
+
+  it("counts every file the filters keep, whatever the page and the cursor", async () => {
+    const first = await list(session(member), "?limit=3");
+    expect(first.total).toBe(memberRows.length);
+    const next = await list(session(member), `?limit=3&startingAfter=${first.data.at(-1)!.id}`);
+    expect(next.total).toBe(memberRows.length);
+    for (const [query, total] of [
+      ["?limit=1&purpose=agent_output", memberRows.length - 1],
+      ["?limit=1&purpose=agent_output&q=REAL", memberRows.length - 1],
+      ["?limit=1&purpose=user_upload", 1],
+      ["?limit=1&q=missing", 0],
+      [`?limit=1&context_chat_session_id=${memberChatSession}`, 1],
+      [`?limit=1&context_chat_session_id=${ownerChatSession}`, 0],
+    ] as const) {
+      expect((await list(session(member), query)).total, query).toBe(total);
+    }
+    // One space, and no space at all.
+    const inUn = { "X-Org-Id": owner.orgId, "X-Space-Id": s.un };
+    const oneSpace = await app.request("/api/files?limit=1", { headers: session(member, inUn) });
+    expect(((await oneSpace.json()) as FilePage).total).toBe(4);
+    // A guest holds a role in no space.
+    const guest = await createTestUser();
+    await addOrgMember(owner.orgId, guest.id, "guest");
+    expect(await list({ Cookie: guest.cookie })).toEqual({
+      object: "list",
+      data: [],
+      hasMore: false,
+      total: 0,
+    });
+  });
+
+  it("names the agent that produced a file, on every read, and none for a file it was given", async () => {
+    const page = await list(session(owner), "?limit=100");
+    const named = page.data.filter((file) => file.agent_name !== null);
+    expect(named.every((file) => file.agent_name === "Reporter")).toBe(true);
+    const outputs = Object.keys(f).filter((name) => name.endsWith("Output"));
+    expect(named.map((file) => file.id).sort()).toEqual(pick(...outputs));
+
+    const inUn = session(owner, { "X-Org-Id": owner.orgId, "X-Space-Id": s.un });
+    for (const [name, agent] of [
+      ["unOwnerOutput", "Reporter"],
+      ["unOwnerUpload", null],
+      ["unOwnerChat", null],
+      ["unDetached", null],
+    ] as const) {
+      for (const [method, url] of [
+        ["GET", path(`/${f[name]}`)],
+        ["GET", `/api/files/${f[name]}`],
+        ["POST", `/api/files/${f[name]}/keep`],
+      ] as const) {
+        const res = await app.request(url, { method, headers: inUn });
+        expect(res.status, `${method} ${url}`).toBe(200);
+        expect(((await res.json()) as ListedFile).agent_name, `${name} ${method}`).toBe(agent);
+      }
+    }
   });
 
   it("looks a runId up in the listed spaces only", async () => {

@@ -10,7 +10,7 @@ import { describe, it, expect } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import type { EnrichedRun, RunUpdateEvent } from "@appstrate/shared-types";
 import { broadRunKeys, handleSSEMessage } from "../use-global-run-sync.ts";
-import { ACROSS_SPACES, runKeys, scheduleKeys } from "../../lib/query-keys.ts";
+import { ACROSS_SPACES, runKeys, runTreeKeys, scheduleKeys } from "../../lib/query-keys.ts";
 import { followRunUpdates } from "../../lib/run-updates.ts";
 
 const ORG = "org_1";
@@ -26,6 +26,7 @@ function frame(overrides: Partial<RunUpdateEvent>): string {
     orgId: ORG,
     spaceId: "spc_b",
     scheduleId: null,
+    rootRunId: null,
     error: null,
     modelError: null,
     startedAt: null,
@@ -82,7 +83,7 @@ describe("handleSSEMessage", () => {
 
     handleSSEMessage(qc, broad, ORG, frame({}));
 
-    expect(scheduled).toEqual([...broadRunKeys(ORG, "spc_b")]);
+    expect(scheduled).toEqual([...broadRunKeys(ORG, "spc_b"), runTreeKeys.of(ORG, "run_1")]);
     const keys = scheduled.map((key) => JSON.stringify(key));
     expect(keys).toContain(JSON.stringify(["paginated-runs", ORG, "spc_b"]));
     expect(keys).toContain(JSON.stringify(["paginated-runs", ORG, ACROSS_SPACES]));
@@ -92,6 +93,12 @@ describe("handleSSEMessage", () => {
     // No family is left as a bare prefix over every space's lists.
     expect(keys).not.toContain('["paginated-runs"]');
     expect(keys).not.toContain(JSON.stringify(["agents", ORG]));
+  });
+
+  it("refreshes what a conversation's panel reads of its runs, whatever the frame's space", () => {
+    for (const path of ["runs", "runs/summary", "runs/{id}"]) {
+      expect(broadRunKeys(ORG, "spc_b")).toContainEqual(["get", `/api/orgs/{orgId}/${path}`]);
+    }
   });
 
   it("refreshes a schedule's caches in the frame's space and across spaces", () => {

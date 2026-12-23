@@ -140,6 +140,7 @@ describe("toFileDto — capabilities + metadata degradation", () => {
     sha256: "a".repeat(64),
     expiresAt: null,
     createdAt: new Date("2026-01-01T00:00:00Z"),
+    agentName: null,
     ...over,
   });
 
@@ -192,6 +193,7 @@ describe("toFileDto — preview_url honours the download gate (S1)", () => {
     sha256: "0".repeat(64),
     expiresAt: null,
     createdAt: new Date("2026-01-01T00:00:00Z"),
+    agentName: null,
     ...over,
   });
 

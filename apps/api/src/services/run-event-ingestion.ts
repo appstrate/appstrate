@@ -51,6 +51,7 @@ import {
 } from "@appstrate/core/telemetry";
 import {
   persistRunEvent,
+  runToolCallCount,
   runUsageSnapshot,
   writeRunnerLedgerRow,
 } from "./run-launcher/appstrate-event-sink.ts";
@@ -911,7 +912,10 @@ async function persistEventAndAdvance(
   // changes there. Postgres re-checks every foreign key of a row its own transaction already
   // wrote: a second UPDATE would wait, holding the run, for a row the run references (its
   // launcher, its model credential), whose deletion waits for the run to clear the reference.
-  const claim = (write: (tx: Tx) => Promise<unknown>, usage: TokenUsage | null = null) =>
+  const claim = (
+    write: (tx: Tx) => Promise<unknown>,
+    { usage = null, toolCalls = 0 }: { usage?: TokenUsage | null; toolCalls?: number } = {},
+  ) =>
     db.transaction(async (tx) => {
       const rows = await tx
         .update(runs)
@@ -934,6 +938,7 @@ async function persistEventAndAdvance(
               }
             : {}),
           ...(usage ? { tokenUsage: usage } : {}),
+          ...(toolCalls ? { toolCallCount: sql`${runs.toolCallCount} + ${toolCalls}` } : {}),
         })
         .where(and(eq(runs.id, run.id), isNull(runs.sinkClosedAt), predicate))
         .returning({ id: runs.id });
@@ -955,7 +960,7 @@ async function persistEventAndAdvance(
           inferenceRoute: run.inferenceRoute,
           modelCost: run.modelCost,
         }),
-      runUsageSnapshot(event),
+      { usage: runUsageSnapshot(event), toolCalls: runToolCallCount(event) },
     );
   } catch (err) {
     // A row-value failure (22xxx/23514) replays identically and would wedge the stream:

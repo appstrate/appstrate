@@ -172,20 +172,11 @@ function seedRuns(
     pageParams: [undefined],
   });
   const key = (status: string | undefined, limit: number) =>
-    paginatedRunsKeys.list(
-      "org_1",
-      ACROSS_SPACES,
-      `/agents/${PACKAGE_ID}/runs`,
-      undefined,
-      undefined,
+    paginatedRunsKeys.list("org_1", ACROSS_SPACES, {
+      endpoint: `/agents/${PACKAGE_ID}/runs`,
       status,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
       limit,
-    );
+    });
   qc.setQueryData(key(undefined, 1), page(latest));
   qc.setQueryData(key("pending,running", 25), page(inFlight));
 }

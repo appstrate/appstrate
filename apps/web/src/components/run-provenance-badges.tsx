@@ -8,7 +8,11 @@ import { MetaBadge } from "./status-badge";
  * Where a run came from, when that is not an ordinary agent run: inline, its
  * agent deleted, or run remotely — each explains an action the run lacks.
  */
-export function RunProvenanceBadges({ run }: { run: EnrichedRun }) {
+export function RunProvenanceBadges({
+  run,
+}: {
+  run: Pick<EnrichedRun, "package_ephemeral" | "packageId" | "runOrigin">;
+}) {
   const { t } = useTranslation(["agents"]);
   return (
     <>

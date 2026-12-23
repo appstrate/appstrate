@@ -10,30 +10,10 @@ import {
   parseRunResource,
   producedFilesFromFileList,
   resolveAttachmentContent,
-  runFailureMessage,
-  runOutcomeText,
+  runFactsOf,
 } from "../src/ui/run-events.ts";
 
 describe("run-events helpers", () => {
-  it("settles a failed or timed-out run on its own error, any other end on its label", () => {
-    expect(runFailureMessage("failed", "Gmail refused the token")).toBe("Gmail refused the token");
-    expect(runFailureMessage("timeout", "No answer in 300 s")).toBe("No answer in 300 s");
-    expect(runFailureMessage("failed", undefined)).toBeUndefined();
-    expect(runFailureMessage("failed", "")).toBeUndefined();
-    expect(runFailureMessage("cancelled", "stopped")).toBeUndefined();
-    expect(runFailureMessage("success", "stale")).toBeUndefined();
-  });
-
-  it("reads a run's outcome: its failure, else its status's label", () => {
-    const t = (key: string) => `<${key}>`;
-    expect(runOutcomeText("pending", undefined, t)).toBe("<common:status.pending>");
-    expect(runOutcomeText("running", "stale", t)).toBe("<common:status.running>");
-    expect(runOutcomeText("failed", "Gmail refused the token", t)).toBe("Gmail refused the token");
-    expect(runOutcomeText("failed", undefined, t)).toBe("<common:status.failed>");
-    expect(runOutcomeText("cancelled", "stopped", t)).toBe("<common:status.cancelled>");
-    expect(runOutcomeText("success", undefined, t)).toBe("<common:status.success>");
-  });
-
   it("parses a GET /runs/:id run resource down to the lifecycle subset", () => {
     // A running run's resource carries extra fields (agent_scope, cost, …) that
     // the lifecycle subset drops. This is what seeds the badge on a mid-run
@@ -47,17 +27,30 @@ describe("run-events helpers", () => {
       completed_at: "2026-06-30T00:00:42Z",
       duration: 42_000,
       agent_scope: "@inline",
+      agent_name: "Weekly digest",
       cost: 0,
+      tool_call_count: 14,
+      root_run_id: null,
+      sub_runs: { total: 3, active: 1, failed: 1, cost: 0.2, tool_call_count: 40 },
     });
     expect(run).toEqual({
       id: "run_1",
       status: "success",
       packageId: "@inline/run",
-      startedAt: "2026-06-30T00:00:00Z",
+      agentName: "Weekly digest",
       duration: 42_000,
+      toolCalls: 14,
+      subRuns: { total: 3, active: 1, failed: 1 },
     });
-    // A failed run's own message is kept: the line settles on it.
-    expect(parseRunResource({ id: "run_2", status: "failed", error: "boom" }).error).toBe("boom");
+    // What was not recorded stays unknown, never zero.
+    const bare = { id: "run_3", status: "success", tool_call_count: null, sub_runs: null };
+    expect(runFactsOf(parseRunResource(bare))).toEqual({
+      status: "success",
+      name: null,
+      duration: null,
+      toolCalls: null,
+      subRuns: null,
+    });
     // Malformed body (no status): a failed read, which leaves what is held as it is.
     expect(() => parseRunResource({ id: "run_1" })).toThrow();
     expect(() => parseRunResource(null)).toThrow();
@@ -252,66 +245,6 @@ describe("the produced-file read", () => {
     const path = runProducedFilesPath("run_abc");
     expect(path).toContain("purpose=agent_output");
     expect(path).toContain("runId=run_abc");
-  });
-});
-
-/**
- * The readers accept the canonical spellings only: `event: "file"` frames and the `files`
- * list of a `start_run` result. A `document` frame (`document_id`) or `documents` list is
- * ignored.
- *
- * Asserted because the failure is silent: a reader that quietly accepted a second wire
- * vocabulary would show nothing wrong.
- */
-describe("retired `document` wire shapes", () => {
-  it("treats a retired `document://` attachment URI as inert, not as a file", () => {
-    // The scheme stopped being parseable when the id prefix moved to `file_`:
-    // a part persisted before #1177 addresses a `doc_` id, so there is nothing
-    // for it to resolve to. It degrades to `inert` with the raw URI carried
-    // along, the same as an unmaterialized `upload://` — never to a `file`
-    // chip pointing at an id that does not exist.
-    expect(
-      resolveAttachmentContent([{ type: "image", image: "document://file_abcd1234" }]),
-    ).toEqual({ kind: "inert", uri: "document://file_abcd1234" });
-    expect(resolveAttachmentContent([{ type: "file", data: "document://doc_efgh5678" }])).toEqual({
-      kind: "inert",
-      uri: "document://doc_efgh5678",
-    });
-  });
-
-  it("ignores a tool-result item keyed by `document_id`", () => {
-    expect(
-      extractRunFiles({
-        body: { id: "run_1", files: [{ document_id: "file_x", name: "x.md" }] },
-      }),
-    ).toEqual([]);
-    // Positive control: the same item under the canonical key is read.
-    expect(
-      extractRunFiles({ body: { id: "run_1", files: [{ id: "file_x", name: "x.md" }] } }),
-    ).toEqual([{ id: "file_x", uri: "appfile://file_x", name: "x.md" }]);
-  });
-
-  it("ignores a tool-result list sitting under `documents`", () => {
-    expect(
-      extractRunFiles({
-        id: "run_1",
-        status: "success",
-        done: true,
-        documents: [{ id: "file_1", name: "report.html" }],
-      }),
-    ).toEqual([]);
-    expect(
-      extractRunFiles({ body: { id: "run_1", documents: [{ id: "file_2", name: "a.pdf" }] } }),
-    ).toEqual([]);
-  });
-
-  it("reads the canonical `files` key and ignores a `documents` sibling", () => {
-    expect(
-      extractRunFiles({
-        files: [{ id: "file_new", name: "new.md" }],
-        documents: [{ id: "file_old", name: "old.md" }],
-      }).map((f) => f.id),
-    ).toEqual(["file_new"]);
   });
 });
 

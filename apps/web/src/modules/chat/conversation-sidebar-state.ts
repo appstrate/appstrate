@@ -2,7 +2,7 @@
 
 import type { ThreadItem } from "@appstrate/module-chat/ui";
 
-const CONVERSATION_SIDEBAR_TABS = ["summary", "runs", "files", "tools", "info"] as const;
+const CONVERSATION_SIDEBAR_TABS = ["agents", "files", "conversation"] as const;
 
 export type ConversationSidebarTab = (typeof CONVERSATION_SIDEBAR_TABS)[number];
 
@@ -42,67 +42,99 @@ export interface LocalSidebarFile {
 
 export type SidebarFile = StoredSidebarFile | LocalSidebarFile;
 
-/**
- * Where a file shown over the Files tab was opened from, so closing it goes back there: the thread
- * (closing the file closes the panel), the tab's list, the summary, or a run open in the Runs tab.
- */
-export type SidebarOrigin = "thread" | "list" | "summary" | "runs";
+/** A page over a tab. */
+export type PanelPage =
+  /** A run, of any level. */
+  | { kind: "agent"; id: string }
+  | { kind: "file"; file: SidebarFile }
+  /** The assistant's calls. */
+  | { kind: "calls" }
+  | { kind: "call"; id: string }
+  | { kind: "access" };
+
+/** A page of the stack; `back` names what is under it (absent: the tab's name). */
+export interface StackedPage {
+  page: PanelPage;
+  back?: string | undefined;
+}
 
 export interface ConversationSidebarState {
   expanded: boolean;
-  activeTab: ConversationSidebarTab;
-  /** The file shown over the Files tab, null when the tab shows its list. */
-  selectedFile: SidebarFile | null;
-  fileFrom: SidebarOrigin;
-  /** The call (Tools list) or the run (Runs list) held open, null when every line is folded. */
-  selectedItem: ThreadItem | null;
-  /** "See in the thread" looked for the open item in the thread and did not find it. */
+  /** Null: nobody chose, the panel opens on the first tab that holds something. */
+  activeTab: ConversationSidebarTab | null;
+  /** The pages open over the tab, the shown one last. */
+  pages: readonly StackedPage[];
+  /** "See in the thread" looked for the shown page's item in the thread and did not find it. */
   revealMissed: boolean;
-  /** The Tools tab lists the lookups beside the actions. */
-  showLookups: boolean;
 }
 
 export type ConversationSidebarAction =
   | { type: "toggle" }
   | { type: "select-tab"; tab: ConversationSidebarTab }
-  | { type: "show-file"; file: SidebarFile; from?: SidebarOrigin }
-  | { type: "close-file" }
-  | { type: "show-item"; item: ThreadItem }
-  | { type: "close-item" }
+  /** From inside the panel: over what it shows, whose title is `back`. */
+  | ({ type: "open-page" } & StackedPage)
+  /** From the thread: over its own tab. */
+  | { type: "show-page"; page: PanelPage }
+  | { type: "back" }
   | { type: "revealed"; item: ThreadItem; found: boolean }
-  | { type: "show-lookups"; show: boolean }
   | { type: "conversation-change" };
 
 export const INITIAL_CONVERSATION_SIDEBAR_STATE: ConversationSidebarState = {
   expanded: false,
-  activeTab: "summary",
-  selectedFile: null,
-  fileFrom: "thread",
-  selectedItem: null,
+  activeTab: null,
+  pages: [],
   revealMissed: false,
-  showLookups: false,
 };
 
-/** Every line folded, no reveal pending: what opening the panel or a tab starts from. */
-const FOLDED = { selectedItem: null, revealMissed: false } as const;
+/** No page open: the tab shows. */
+const ON_TAB = { pages: [], revealMissed: false } as const;
 
-/** The tab whose list holds an item: a call's in the Tools tab, a run's in the Runs tab. */
-const TAB_OF: Record<ThreadItem["kind"], ConversationSidebarTab> = { call: "tools", run: "runs" };
+const TAB_OF: Record<PanelPage["kind"], ConversationSidebarTab> = {
+  agent: "agents",
+  file: "files",
+  calls: "conversation",
+  call: "conversation",
+  access: "conversation",
+};
 
-function showItem(state: ConversationSidebarState, item: ThreadItem): ConversationSidebarState {
+/**
+ * The tab the panel opens on when nobody chose: the first that holds something, else Conversation,
+ * which an unsaved conversation has alone. Null while a `count` that decides is not known
+ * (undefined; null: it could not be read, and decides nothing).
+ */
+export function firstTab(
+  tabs: readonly { id: ConversationSidebarTab; count: number | null | undefined }[],
+  saved: boolean,
+): ConversationSidebarTab | null {
+  if (!saved) return "conversation";
+  for (const { id, count } of tabs) {
+    if (id === "conversation") break;
+    if (count === undefined) return null;
+    if (count) return id;
+  }
+  return "conversation";
+}
+
+/** The page of something the thread draws. */
+export function threadItemPage({ kind, id }: ThreadItem): PanelPage {
+  return { kind: kind === "run" ? "agent" : "call", id };
+}
+
+/** The panel open on `page` alone, a call over the list of calls. */
+function showPage(state: ConversationSidebarState, page: PanelPage): ConversationSidebarState {
   return {
     ...state,
     expanded: true,
-    activeTab: TAB_OF[item.kind],
-    selectedItem: item,
+    activeTab: TAB_OF[page.kind],
+    pages: page.kind === "call" ? [{ page: { kind: "calls" } }, { page }] : [{ page }],
     revealMissed: false,
   };
 }
 
 /**
- * State behind the chat's context panel. Collapsing keeps the shown file, so it stays drawn while
- * the panel slides out; the next opening drops it. A reveal that missed (the phone's sheet closed
- * for it) opens the panel again on the item, saying so.
+ * State behind the chat's context panel. Collapsing keeps the pages, so they stay drawn while the
+ * panel slides out; the next opening drops them. A reveal that missed (the phone's sheet closed for
+ * it) opens the panel again where it was, saying so.
  */
 export function conversationSidebarReducer(
   state: ConversationSidebarState,
@@ -112,101 +144,46 @@ export function conversationSidebarReducer(
     case "toggle":
       return state.expanded
         ? { ...state, expanded: false }
-        : { ...state, ...FOLDED, expanded: true, selectedFile: null };
+        : { ...state, ...ON_TAB, expanded: true };
     case "select-tab":
-      return { ...state, ...FOLDED, expanded: true, activeTab: action.tab, selectedFile: null };
-    case "show-file":
+      return { ...state, ...ON_TAB, expanded: true, activeTab: action.tab };
+    case "open-page":
       return {
         ...state,
-        expanded: true,
-        activeTab: "files",
-        selectedFile: action.file,
-        fileFrom: action.from ?? "thread",
+        pages: [...state.pages, { page: action.page, back: action.back }],
+        revealMissed: false,
       };
-    case "close-file":
+    case "show-page":
+      return showPage(state, action.page);
+    case "back":
+      return { ...state, pages: state.pages.slice(0, -1), revealMissed: false };
+    case "revealed": {
+      if (action.found) return { ...state, revealMissed: false };
+      const page = threadItemPage(action.item);
+      const shown = shownPage(state);
+      const same = shown?.kind === page.kind && "id" in shown && shown.id === action.item.id;
       return {
-        ...state,
-        selectedFile: null,
-        ...(state.fileFrom === "thread" ? { expanded: false } : {}),
-        ...(state.fileFrom === "summary" || state.fileFrom === "runs"
-          ? { activeTab: state.fileFrom }
-          : {}),
+        ...(same ? { ...state, expanded: true } : showPage(state, page)),
+        revealMissed: true,
       };
-    case "show-item":
-      return showItem(state, action.item);
-    case "close-item":
-      return { ...state, ...FOLDED };
-    case "revealed":
-      return action.found
-        ? { ...state, revealMissed: false }
-        : { ...showItem(state, action.item), revealMissed: true };
-    case "show-lookups":
-      return { ...state, showLookups: action.show };
+    }
     case "conversation-change":
-      return { ...state, ...FOLDED, selectedFile: null };
+      return { ...state, ...ON_TAB };
   }
 }
 
-/** The file the panel shows over the Files tab, null while it shows a tab's content. */
-export function shownFile(state: ConversationSidebarState): SidebarFile | null {
-  return state.activeTab === "files" ? state.selectedFile : null;
-}
-
-/** The item its tab's list holds open, null while another tab shows or every line is folded. */
-function openItem(state: ConversationSidebarState): ThreadItem | null {
-  const item = state.selectedItem;
-  return item && state.activeTab === TAB_OF[item.kind] ? item : null;
-}
-
-/** The call the Tools list holds open, null while another tab shows or every line is folded. */
-export function openToolCallId(state: ConversationSidebarState): string | null {
-  const item = openItem(state);
-  return item?.kind === "call" ? item.id : null;
-}
-
-/** The run the Runs list holds open, null while another tab shows or every line is folded. */
-export function openRunId(state: ConversationSidebarState): string | null {
-  const item = openItem(state);
-  return item?.kind === "run" ? item.id : null;
+/** The page the panel shows, null while it shows a tab. */
+export function shownPage({ pages }: ConversationSidebarState): PanelPage | null {
+  return pages[pages.length - 1]?.page ?? null;
 }
 
 /**
- * The open run the list must be read again for: one it does not hold (launched since its last
- * read), unless it was already read again for it (`asked`), so a run that is not the
- * conversation's is not read for forever.
+ * The object URL of the picked file a page of the stack draws, revoked once none does. A collapsed
+ * panel still holds it: it stays drawn while the panel slides out.
  */
-export function openRunToRefetch(
-  runId: string | null,
-  runs: readonly { id: string }[],
-  asked: string | null,
-): string | null {
-  if (!runId || runId === asked || runs.some((run) => run.id === runId)) return null;
-  return runId;
-}
-
-/** The open run is still absent from the list once it was read again for it (`refetchedFor`). */
-export function openRunUnlisted(
-  runId: string | null,
-  runs: readonly { id: string }[] | undefined,
-  refetchedFor: string | null,
-): boolean {
-  return (
-    runId !== null &&
-    runId === refetchedFor &&
-    runs !== undefined &&
-    !runs.some((run) => run.id === runId)
-  );
-}
-
-/** Whether "See in the thread" missed the call's line or the run's line its list holds open. */
-export function revealMissed(state: ConversationSidebarState): boolean {
-  return openItem(state) !== null && state.revealMissed;
-}
-
-/**
- * The object URL of the picked file the panel holds, revoked once it holds another or none. A
- * collapsed panel still holds it: it stays drawn while the panel slides out.
- */
-export function heldLocalUrl(state: ConversationSidebarState): string | null {
-  return state.selectedFile && "local" in state.selectedFile ? state.selectedFile.url : null;
+export function heldLocalUrl({ pages }: ConversationSidebarState): string | null {
+  for (const { page } of pages) {
+    if (page.kind === "file" && "local" in page.file) return page.file.url;
+  }
+  return null;
 }

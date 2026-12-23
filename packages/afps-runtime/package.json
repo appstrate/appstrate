@@ -65,7 +65,7 @@
     "@afps-spec/schema": "^0.15.0",
     "@afps-spec/types": "^0.1.0",
     "@appstrate/afps-shared": "workspace:*",
-    "file-type": "^22.3.0",
+    "file-type": "^22.4.0",
     "fflate": "^0.8.4",
     "mustache": "^4.2.0",
     "semver": "^7.8.4",

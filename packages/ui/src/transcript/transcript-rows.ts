@@ -7,7 +7,9 @@
  * Journal share:
  *
  * - reasoning and tool calls that follow one another are one activity ({@link ActivityBlock}),
- *   which a text, a user message or a step ends; a call naming a run is that run's own block;
+ *   which a text, a user message or a step ends;
+ * - the calls of one assistant message that launched runs are one block ({@link RunsBlock}), where
+ *   the first stands: runs launched together, never a step of an activity;
  * - two or more consecutive steps of level info or debug are one group (« 3 étapes système »); a
  *   warning or an error stays in view, a line of its own;
  * - per-turn token counts are not items: the `turn_end` step closing a chat turn is the chat's
@@ -80,6 +82,8 @@ export interface ToolCallItem {
   kind: "tool";
   /** `tool:<call id>`, the same while the model writes the call and once it is stored. */
   id: string;
+  /** The assistant message making the call, the same once it is stored. */
+  message?: string | undefined;
   entryId: string | null;
   /** The tool message holding its response. */
   responseEntryId: string | null;
@@ -112,17 +116,25 @@ export type TranscriptItem = MessageItem | ReasoningItem | ToolCallItem | StepIt
 export interface ActivityBlock {
   kind: "activity";
   id: string;
-  items: readonly (ReasoningItem | ToolCallItem)[];
+  items: (ReasoningItem | ToolCallItem)[];
 }
 
 /** Consecutive steps of level info or debug. */
 export interface StepsBlock {
   kind: "steps";
   id: string;
-  items: readonly StepItem[];
+  items: StepItem[];
 }
 
-export type TranscriptBlock = TranscriptItem | ActivityBlock | StepsBlock;
+/** The runs one assistant message launched, one or several (`runs-together.tsx`). */
+export interface RunsBlock {
+  kind: "runs";
+  /** Its first run's: the message launching another does not change it. */
+  id: string;
+  items: ToolCallItem[];
+}
+
+export type TranscriptBlock = TranscriptItem | ActivityBlock | StepsBlock | RunsBlock;
 
 /**
  * Whether a stored response says its call failed, read once per stored part: the items are rebuilt
@@ -204,6 +216,7 @@ export function transcriptItems(
   const toolItem = (
     call: Pick<ToolCallPart, "id" | "name" | "arguments" | "presentation" | "lookup">,
     entryId: string | null,
+    message: string | undefined,
     isLive: boolean,
   ): ToolCallItem => {
     const answered = responses.get(call.id);
@@ -213,6 +226,7 @@ export function transcriptItems(
     return {
       kind: "tool",
       id: `tool:${call.id}`,
+      message,
       entryId,
       responseEntryId: answered?.entryId ?? null,
       callId: call.id,
@@ -282,9 +296,13 @@ export function transcriptItems(
                 live: false,
               });
               return;
-            case "tool_call":
-              items.push(toolItem(part, entry.id, false));
+            case "tool_call": {
+              const item = toolItem(part, entry.id, entry.message ?? entry.id, false);
+              // An error cut its message short: the call was never made, nothing will answer it.
+              const cut = entry.finish_reason === "error" && !item.response;
+              items.push(cut ? { ...item, state: "interrupted" } : item);
               return;
+            }
           }
         });
         break;
@@ -294,7 +312,12 @@ export function transcriptItems(
         for (const part of entry.parts) {
           if (calls.has(part.id)) continue;
           items.push(
-            toolItem({ id: part.id, name: part.id, arguments: undefined }, entry.id, false),
+            toolItem(
+              { id: part.id, name: part.id, arguments: undefined },
+              entry.id,
+              undefined,
+              false,
+            ),
           );
         }
         break;
@@ -336,6 +359,7 @@ export function transcriptItems(
               arguments: partialArguments(part.content),
             },
             null,
+            message.message,
             true,
           );
           items.push({ ...item, id: part.id ? item.id : id, state: "running" });
@@ -379,11 +403,6 @@ function foldable(item: TranscriptItem): item is StepItem {
   );
 }
 
-/** A call naming a run is the run's own block (`nested-run.tsx`), never a step of an activity. */
-function inActivity(item: TranscriptItem): item is ReasoningItem | ToolCallItem {
-  return item.kind === "reasoning" || (item.kind === "tool" && !isRunCall(item));
-}
-
 /** `items` folded into activities and step groups (the module's rule); `fold: false` keeps them flat. */
 export function transcriptBlocks(
   items: readonly TranscriptItem[],
@@ -391,37 +410,53 @@ export function transcriptBlocks(
 ): TranscriptBlock[] {
   if (!fold) return [...items];
   const blocks: TranscriptBlock[] = [];
-  let index = 0;
-  while (index < items.length) {
-    const item = items[index]!;
-    if (inActivity(item)) {
-      const run: (ReasoningItem | ToolCallItem)[] = [];
-      while (index < items.length && inActivity(items[index]!)) {
-        run.push(items[index] as ReasoningItem | ToolCallItem);
-        index += 1;
+  const runsByMessage = new Map<string, RunsBlock>();
+  for (const item of items) {
+    const last = blocks[blocks.length - 1];
+    if (item.kind === "tool" && isRunCall(item)) {
+      const message = item.message ?? item.id;
+      const together = runsByMessage.get(message);
+      if (together) {
+        together.items.push(item);
+      } else {
+        const block: RunsBlock = { kind: "runs", id: item.id, items: [item] };
+        runsByMessage.set(message, block);
+        blocks.push(block);
       }
-      blocks.push({ kind: "activity", id: `activity:${run[0]!.id}`, items: run });
-      continue;
+    } else if (item.kind === "reasoning" || item.kind === "tool") {
+      if (last?.kind === "activity") last.items.push(item);
+      else blocks.push({ kind: "activity", id: `activity:${item.id}`, items: [item] });
+    } else if (foldable(item) && last?.kind === "steps") {
+      last.items.push(item);
+    } else if (foldable(item) && last?.kind === "step" && foldable(last)) {
+      blocks[blocks.length - 1] = { kind: "steps", id: `steps:${last.id}`, items: [last, item] };
+    } else {
+      blocks.push(item);
     }
-    if (foldable(item)) {
-      const run: StepItem[] = [];
-      while (index < items.length && foldable(items[index]!)) {
-        run.push(items[index] as StepItem);
-        index += 1;
-      }
-      if (run.length >= 2) blocks.push({ kind: "steps", id: `steps:${run[0]!.id}`, items: run });
-      else blocks.push(...run);
-      continue;
-    }
-    blocks.push(item);
-    index += 1;
   }
   return blocks;
 }
 
 /** The items a block holds: itself for an item. */
 function blockItems(block: TranscriptBlock): readonly TranscriptItem[] {
-  return block.kind === "activity" || block.kind === "steps" ? block.items : [block];
+  return "items" in block ? block.items : [block];
+}
+
+/**
+ * What a transcript still growing is on: the last block holding a call without its answer, and that
+ * call; without one, its last block. Another may follow the runs it waits on ({@link RunsBlock}).
+ */
+export function blockInHand(blocks: readonly TranscriptBlock[]): {
+  block: TranscriptBlock | undefined;
+  call: ToolCallItem | undefined;
+} {
+  let held: { block: TranscriptBlock; call: ToolCallItem } | undefined;
+  for (const block of blocks) {
+    for (const item of blockItems(block)) {
+      if (item.kind === "tool" && item.state === "running") held = { block, call: item };
+    }
+  }
+  return held ?? { block: blocks[blocks.length - 1], call: undefined };
 }
 
 /** The item stands for entry `entryId`: its own, or a call's response. */
@@ -438,8 +473,8 @@ export function blockIndexOfEntry(blocks: readonly TranscriptBlock[], entryId: s
 
 /**
  * The blocks drawn open. A block is as the reader set it (`open`); left alone, it is open while it
- * is the last block of a transcript still growing, for a reader who follows the work (`autoOpen`,
- * `activity-auto-open.ts`), and while it holds the entry a link names.
+ * is the one a transcript still growing is on ({@link blockInHand}), for a reader who follows the
+ * work (`autoOpen`, `activity-auto-open.ts`), and while it holds the entry a link names.
  */
 export function openBlocks(
   blocks: readonly TranscriptBlock[],
@@ -450,13 +485,13 @@ export function openBlocks(
     focusEntryId?: string | null | undefined;
   },
 ): Set<string> {
-  const tail = blocks[blocks.length - 1];
+  const inHand = state.autoOpen && state.running ? blockInHand(blocks).block : undefined;
   const ids = new Set<string>();
   for (const block of blocks) {
     if (block.kind !== "activity" && block.kind !== "steps") continue;
     const open =
       state.open[block.id] ??
-      ((state.autoOpen && state.running && block === tail) ||
+      (block === inHand ||
         (!!state.focusEntryId &&
           block.items.some((item) => itemHoldsEntry(item, state.focusEntryId!))));
     if (open) ids.add(block.id);

@@ -9,10 +9,11 @@
  */
 
 import { describe, it, expect } from "bun:test";
-import type { EnrichedRun } from "@appstrate/shared-types";
+import type { EnrichedRun, OriginRun } from "@appstrate/shared-types";
 import agentsFr from "../../locales/fr/agents.json";
 import { RunsTable } from "../runs-table.tsx";
 import { useRunColumns } from "../run-columns.tsx";
+import { RunTrigger } from "../run-trigger.tsx";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 import { render } from "../../test/render.tsx";
@@ -83,7 +84,7 @@ describe("the runs column set", () => {
     expect(html).toContain('aria-label="Run #42 (Rapport trimestriel)"');
   });
 
-  it("holds which run, how it ended, its timing and its launch — not its outcome", () => {
+  it("holds which run, how it ended, its timing, its cost and its launch — not its outcome", () => {
     // The outcome (error, output, files) lives on the run's own page: a list
     // cell can only truncate it.
     function Probe() {
@@ -91,7 +92,7 @@ describe("the runs column set", () => {
         .map((column) => column.id)
         .join(",");
     }
-    expect(render(<Probe />)).toBe("status,run,trigger");
+    expect(render(<Probe />)).toBe("status,run,cost,trigger");
   });
 });
 
@@ -105,6 +106,47 @@ describe("the trigger column", () => {
     expect(child.replace(/<[^>]*>/g, "")).toBe("Alice · Run parent");
     expect(trigger({ origin_run_id: "run_p", user_name: null })).toContain("Run parent");
     expect(trigger({})).not.toContain("lucide-git-branch");
+  });
+
+  const ORIGIN: OriginRun = {
+    id: "run_p",
+    runNumber: 42,
+    spaceId: "spc_a",
+    packageId: "@acme/watch",
+    agent_name: "Veille concurrentielle",
+    package_ephemeral: false,
+  };
+  const launchedBy = (origin: Partial<OriginRun>, grants?: string[]) => {
+    const child = makeRun({ origin_run_id: "run_p", origin_run: { ...ORIGIN, ...origin } });
+    const html = renderInSpace(
+      <RunTrigger run={child} agentName={(run) => run.agent_name ?? "?"} />,
+      {
+        spanning: false,
+        queryClient: memberSpaceClient([
+          testSpace("spc_a", grants ?? ["agents:read", "runs:read"]),
+        ]),
+        rest: "runs",
+      },
+    );
+    return { html, text: html.replace(/<[^>]*>/g, "") };
+  };
+
+  it("names the run that launched it and links there, the person still said", () => {
+    const { html, text } = launchedBy({});
+    expect(html).toContain('href="/o/acme/s/spc_a/agents/@acme/watch/runs/run_p"');
+    expect(html).toContain('title="Run parent · Veille concurrentielle #42 · Alice"');
+    expect(text).toBe("Veille concurrentielle #42 · Run parent · Alice");
+  });
+
+  it("names an inline parent alone: its number is always 1", () => {
+    expect(launchedBy({ package_ephemeral: true, runNumber: 1 }).text).toBe(
+      "Veille concurrentielle · Run parent · Alice",
+    );
+  });
+
+  it("names it without a link where its page does not open", () => {
+    expect(launchedBy({}, []).html).not.toContain("<a ");
+    expect(launchedBy({ packageId: null }).html).not.toContain("<a ");
   });
 
   it("says the kind of launch when nothing names who made it", () => {

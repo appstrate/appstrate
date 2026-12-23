@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The reads spanning the spaces of one organization — runs, schedules, files,
+ * The reads spanning the spaces of one organization — runs and their summary, schedules, files,
  * the package indexes, an agent's memory, the integrations' calls and the
  * caller's notifications, and one run, schedule, file or notification found in
  * whichever space holds it: read-only. Each is its single-space twin with one grant per space it admits.
@@ -25,7 +25,7 @@ import { notFound } from "../lib/errors.ts";
 import { parseEmptyQuery } from "../lib/list-query.ts";
 import { fileAccessWithGrants } from "../lib/file-access.ts";
 import type { SpacesScope } from "../lib/scope.ts";
-import { respondRun, respondRunList } from "./runs.ts";
+import { respondRun, respondRunList, respondRunsSummary } from "./runs.ts";
 import { respondSchedule, respondScheduleList } from "./schedules.ts";
 import { respondFile, respondFileList } from "./files.ts";
 import { respondAgentIndex, respondAgentPersistence } from "./agents.ts";
@@ -132,6 +132,10 @@ export function createCrossSpaceReadsRouter() {
   const router = new Hono<AppEnv>();
 
   router.get("/:orgId/runs", ...readAcrossSpaces(RUNS_READ_PERMISSIONS, respondRunList));
+  router.get(
+    "/:orgId/runs/summary",
+    ...readAcrossSpaces(RUNS_READ_PERMISSIONS, respondRunsSummary),
+  );
   router.get("/:orgId/runs/:id", ...readAcrossSpaces(RUNS_READ_PERMISSIONS, respondRun));
   router.get("/:orgId/schedules", ...readAcrossSpaces(["schedules:read"], respondScheduleList));
   router.get("/:orgId/schedules/:id", ...readAcrossSpaces(["schedules:read"], respondSchedule));
