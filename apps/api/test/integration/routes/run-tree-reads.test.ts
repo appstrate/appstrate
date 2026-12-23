@@ -20,7 +20,7 @@
 import { describe, it, expect, beforeEach } from "bun:test";
 import { eq, inArray } from "drizzle-orm";
 import { prefixedId } from "@appstrate/db/ids";
-import { chatSessions, fileLinks, files, runs } from "@appstrate/db/schema";
+import { chatSessions, fileLinks, files, packages, runs } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import {
@@ -33,6 +33,7 @@ import {
   seedAgent,
   seedApiKey,
   seedEndUser,
+  seedPackage,
   seedRun,
   seedSchedule,
   seedSpace,
@@ -245,15 +246,6 @@ describe("run tree reads", () => {
 
   describe("context_chat_session_id", () => {
     const CONVERSATION = ["root", ...MEMBERS].sort();
-    const EMPTY_SUMMARY = {
-      object: "runs_summary",
-      total: 0,
-      active: 0,
-      failed: 0,
-      cost: null,
-      cost_pricing_status: null,
-      tool_call_count: 0,
-    };
     const summaryPath = (query: string) => `/api/orgs/${owner.orgId}/runs/summary${query}`;
 
     async function summary(ctx: TestContext, query: string): Promise<Record<string, unknown>> {
@@ -331,18 +323,29 @@ describe("run tree reads", () => {
         tool_call_count: 28,
       });
       await db.update(runs).set({ toolCallCount: null }).where(eq(runs.id, ids.failed));
+      // A run outlives its agent, and still counts as one of a package.
+      const gone = await seedAgent({ id: "@runtree/gone", orgId: owner.orgId });
+      await db.update(runs).set({ packageId: gone.id }).where(eq(runs.id, ids.middle));
+      await db.delete(packages).where(eq(packages.id, gone.id));
+      const inline = await seedPackage({
+        id: "@runtree/inline",
+        orgId: owner.orgId,
+        ephemeral: true,
+      });
+      await db.update(runs).set({ packageId: inline.id }).where(eq(runs.id, ids.deepest));
       for (const [ctx, query] of [
         [launcher, conversation],
         [launcher, `${conversation}&status=failed,timeout`],
         [launcher, `${conversation}&status=running`],
         [launcher, `${conversation}&level=root`],
         [launcher, "?kind=package"],
+        [launcher, "?kind=inline"],
         [owner, "?level=sub"],
         [owner, "?user=me"],
         [owner, conversation],
       ] as const) {
         const rows = await everyPage(ctx, query);
-        expect(await summary(ctx, query), query).toEqual(rows.length ? sumOf(rows) : EMPTY_SUMMARY);
+        expect(await summary(ctx, query), query).toEqual(sumOf(rows));
       }
     });
 
@@ -365,7 +368,7 @@ describe("run tree reads", () => {
       for (const path of bothLists(query)) {
         expect(await list(ctx, path)).toMatchObject({ data: [], total: 0, hasMore: false });
       }
-      expect(await summary(ctx, query)).toEqual(EMPTY_SUMMARY);
+      expect(await summary(ctx, query)).toEqual(sumOf([]));
     };
 
     it("answers nothing for a session that is not the caller's", async () => {

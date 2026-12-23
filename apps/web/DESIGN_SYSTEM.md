@@ -1303,9 +1303,8 @@ the header, muted, on the column's edge: the run's files, as they are published 
 The model picker is `model-select.tsx`, whose list is the shared `ModelPickerList` (section 5). The thread sits on the
 canvas, surfaces on it are white cards, and heights hold across states (no jump).
 The context panel (`modules/chat/conversation-sidebar.tsx`) is transparent on that
-canvas and floats beside the thread: its cards and its previewed file are `Card` /
-`FileArtifact` with `FLOATING_FRAME` (`rounded-2xl shadow-xs`), the one place a card
-takes a shadow outside what floats over the page. It has three tabs, each named by its text and
+canvas and floats beside the thread as ONE block (`rounded-2xl shadow-xs`), whatever it shows, the
+one place a card takes a shadow outside what floats over the page. It has three tabs, each named by its text and
 followed by how many it holds: Agents (and how many of them go), Files, Conversation. Nobody having
 chosen, it opens on the first that holds something; what happens while it is open never moves the
 reader to another tab. Past the panel's width the tabs scroll sideways.

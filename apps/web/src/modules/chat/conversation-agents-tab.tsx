@@ -541,11 +541,13 @@ function SavedConversationAgents({
   const { t } = useTranslation("chat");
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<AgentsFilter>("all");
-  const settled = useDebouncedValue(search).trim();
+  const typed = search.trim();
+  // The search asks once the typing pauses; clearing it asks at once.
+  const settled = useDebouncedValue(typed);
   const summary = useConversationRunsSummary(conversationId, active);
   const large = (summary.data?.total ?? 0) > LARGE_LIST;
   // Without its toolbar, nothing would show or undo a search.
-  const asked = large ? { search: settled, filter } : EVERY_LAUNCH;
+  const asked = large ? { search: typed && settled, filter } : EVERY_LAUNCH;
   const read = useConversationRuns(conversationId, active, asked);
   const lines: AgentLines = {
     ...useConversationAgentLines(active),

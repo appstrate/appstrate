@@ -63,6 +63,7 @@ const MEMORY_AGENT = `${SCOPE}/memory`;
 /** Each read, with the permission its key is scoped to. */
 const READS = [
   { list: "runs", read: "runs:read-all" },
+  { list: "runs/summary", read: "runs:read-all" },
   { list: "schedules", read: "schedules:read" },
   { list: "files", read: "files:read" },
   { list: "agents", read: "agents:read" },
@@ -245,6 +246,15 @@ describe("lists spanning the organization's spaces: the shared reach", () => {
     if (read === "runs/{id}") {
       const rows = new Map([...runIn].map(([spaceId, id]) => [spaceId, [id]]));
       return spacesFound(rows, (id) => `${org}/runs/${id}`, headers);
+    }
+    if (read === "runs/summary") {
+      const counted: string[] = [];
+      for (const spaceId of runIn.keys()) {
+        const res = await app.request(path(read, `?spaceId=${spaceId}`), { headers });
+        expect(res.status, await res.clone().text()).toBe(200);
+        if (((await res.json()) as { total: number }).total > 0) counted.push(spaceId);
+      }
+      return counted.sort();
     }
     if (read === "notifications/{id}") {
       return spacesFound(notificationsIn, (id) => `${org}/notifications/${id}`, headers);

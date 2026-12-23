@@ -54,12 +54,6 @@ const CONVERSATION_CONTEXT_PANEL_ID = "conversation-context-panel";
 /** The room left at the area's right edge for the thread's scrollbar, beside the floating panel. */
 const SCROLLBAR_GUTTER = "1rem";
 
-/**
- * The panel's own frame, ONE block whatever it shows (a tab, or a page over it): it floats over the
- * thread, so it is rounder than a page's card and lifted by a light shadow.
- */
-const FLOATING_FRAME = "overflow-hidden rounded-2xl shadow-xs";
-
 /** What the panel shows, a tab or a page: as tall as its content, up to the room it has. */
 const LAYER_CLASS = "flex min-h-0 flex-1 flex-col";
 
@@ -318,9 +312,13 @@ export function ConversationContext({
 
   return (
     <div className={cn("flex min-h-0 flex-col p-3", shownPage(state)?.kind === "file" && "flex-1")}>
+      {/* ONE block whatever it shows. It floats over the thread: rounder than a page's card, and lifted. */}
       <div
         ref={frame}
-        className={cn("bg-card text-card-foreground border", LAYER_CLASS, FLOATING_FRAME)}
+        className={cn(
+          "bg-card text-card-foreground overflow-hidden rounded-2xl border shadow-xs",
+          LAYER_CLASS,
+        )}
       >
         <Activity mode={pages.length === 0 ? "visible" : "hidden"}>
           <Tabs
