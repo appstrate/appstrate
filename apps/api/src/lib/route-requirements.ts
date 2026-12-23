@@ -80,7 +80,7 @@ export function markFallback<T extends object>(handler: T): T {
 
 /** Hono's convention, not its dispatch: a handler declaring `next` is
  *  middleware (`isMiddleware` reads `length > 1`). So a middleware written with
- *  rest args or a defaulted `next` reads as serving, and `app.mount()`, whose
+ *  rest args or a defaulted `next` reads as serving, and `mount()`, whose
  *  handler declares `next`, never serves. Read on the target, since
  *  `app.route()` wraps a sub-app's handlers in a `(c, next)` shim when it has
  *  an `onError`. */

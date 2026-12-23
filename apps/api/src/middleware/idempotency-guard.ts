@@ -55,14 +55,14 @@
  * stops matching the mounts — matching the parameter by *name*, so an inline
  * declaration is caught as well as a `$ref` to the shared component.
  *
- * ## Why not `c.req.routePath`
+ * ## Why not `routePath(c)`
  *
  * Hono resolves the route *before* running any handler, but `routePath(c)`
  * returns the path the *current* handler was registered under — `"/*"` for a
  * globally-mounted middleware like this one. `routePath(c, -1)` returns the
  * last matched route, which is the `/api/*` 404 fallback, not the real
  * endpoint. `matchedRoutes(c)` is the accurate view, and it is populated from
- * the first middleware onward — verified against hono 4.12.
+ * the first middleware onward — verified against hono 5.
  */
 
 import type { Context, Next } from "hono";

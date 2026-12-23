@@ -14,6 +14,7 @@
 
 import { describe, it, expect } from "bun:test";
 import { Hono, type Context, type Next } from "hono";
+import { mount } from "hono/mount";
 import { PERMISSION_REQUIREMENT_MARKER, withAuthorizedRow } from "@appstrate/core/permissions";
 import {
   deriveRouteRequirements,
@@ -351,10 +352,10 @@ describe("lookup — a terminal handler serves, middleware never does", () => {
     expect((await app.request("/api/things/42")).status).toBe(200);
   });
 
-  it("does not serve a sub-app attached with `mount()` — its handler declares `next`", async () => {
+  it("does not serve a sub-app attached with `mount()`: its handler declares `next`", async () => {
     const external = (request: Request) => new Response(new URL(request.url).pathname);
     const app = new Hono<AppEnv>();
-    app.mount("/api/ext", external);
+    app.all("/api/ext/*", mount(external));
     expect(deriveRouteRequirements(app.routes)("GET", "/api/ext/{path}")).toBeUndefined();
     // Hono does answer it: the table refuses on purpose, so boot names the gap.
     expect((await app.request("/api/ext/a")).status).toBe(200);

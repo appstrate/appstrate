@@ -10,11 +10,10 @@
  * the full handler chain. When observability is disabled the middleware is a
  * straight pass-through (`next()`), adding nothing to the hot path.
  *
- * Route template resolution happens AFTER `await next()`: while the global
- * `app.use("*")` frame is still on the stack the only route in scope is the
- * wildcard `*`, so reading the template up front collapses every span to
- * `GET /*`. After the chain runs, `routePath(c)` returns the actual matched
- * template (e.g. `/api/agents/:scope/:name/run`).
+ * The route template (e.g. `/api/agents/:scope/:name/run`) is the path of the
+ * first matched handler that is not middleware. `routePath(c)` would name this
+ * middleware's own wildcard, before and after `next()`, and collapse every
+ * span to `GET /*`.
  *
  * Inbound `traceparent` trust is gated behind `OTEL_TRUST_INCOMING_TRACE`
  * (default off): a public-facing API must not let an unauthenticated caller
@@ -24,7 +23,8 @@
  */
 
 import type { Context, Next } from "hono";
-import { routePath } from "hono/route";
+import { matchedRoutes } from "hono/route";
+import { findTargetHandler, isMiddleware } from "hono/utils/handler";
 import { SpanKind, SpanStatusCode } from "@opentelemetry/api";
 import { readOtelEnv } from "./env.ts";
 import { isObservabilityEnabled, runWithSpan, currentSpan } from "./otel.ts";
@@ -41,7 +41,8 @@ interface ObservabilityMiddlewareDeps {
 /** Resolve the matched route template, defensively — never throw post-response. */
 function resolveRouteTemplate(c: Context): string {
   try {
-    return routePath(c);
+    const routes = matchedRoutes(c);
+    return routes.find((route) => !isMiddleware(findTargetHandler(route.handler)))?.path ?? "";
   } catch {
     return "";
   }

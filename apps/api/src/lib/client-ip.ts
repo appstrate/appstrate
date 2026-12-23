@@ -2,7 +2,7 @@
 
 import { isIP } from "node:net";
 import type { Context } from "hono";
-import { getConnInfo } from "hono/bun";
+import { getConnInfo } from "@hono/bun";
 import { getEnv } from "@appstrate/env";
 
 // Per-Request IP store. The Hono `clientIpMiddleware` populates this map

@@ -32,7 +32,7 @@ export function markHandler<T extends object>(
  *
  * The marker is read *through* Hono's own handler wrapping. `app.route(path,
  * sub)` re-wraps every handler of `sub` when the sub-app installed its own
- * `onError()` (hono 4.12 `hono-base.js` `route()`), keeping the original only
+ * `onError()` (hono 5 `hono-base.js` `route()`), keeping the original only
  * under the `COMPOSED_HANDLER` property. A naive property read on the wrapper
  * returns `undefined`, so every marker mounted on a sub-router with an
  * `onError()` would silently read as absent. `findTargetHandler` is Hono's own
