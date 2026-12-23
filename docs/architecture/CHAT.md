@@ -18,7 +18,7 @@ A conversation and a run stay two objects. They share the entry format, the driv
 
 ## A run in a transcript
 
-A call that launched a run is drawn as that run (`nested-run.tsx`), in the thread, in the Journal and inside another run.
+A call that launched a run is drawn as that run (`nested-run.tsx`), in the thread, in the Journal and inside another run. In the thread, an answer shown to the person takes that line's place ("An agent that answers the person").
 
 - **Its folded line speaks from its row, never from its transcript**: outcome, duration, tools and sub-agents once over; in flight, its sub-agents alone, since nothing reads the row again at each tool call. A part that is zero or was not recorded is left out. A failure below a run that succeeded is said on the line.
 - **The host hands those facts over by run id** (`NestedRunHost.runs`): the renderer reads nothing but transcripts. In the chat they are the rows its lines follow; in the Journal, the list of the runs the run launched.
@@ -27,6 +27,21 @@ A call that launched a run is drawn as that run (`nested-run.tsx`), in the threa
 - **The rows asked for together are one read of the organization's run list** (`id=run_a,run_b`), and the files of the runs that ended one read of its file list (`runId=run_a,run_b`), up to 100 runs each (`run-reads.ts`): a thread that shows forty runs does not open with eighty requests. A run the reader does not read is missing from the answer, and nothing is said of it.
 - **An open run's sub-runs are one read of its tree**, whatever their number and depth. A folded one costs its own row alone.
 - **The page names the runs a transcript launched** (`TranscriptText.runsAs`): agents and sub-agents in a conversation, runs and sub-runs on a run's page, as its tree does.
+
+## An agent that answers the person
+
+The assistant reads every message and chooses the agent, but copies text in neither direction: a message or an answer it writes again is paid for twice and may no longer say the same thing. There is no mode, and nothing is stored about "the agent we are talking to", since any message may go to another one.
+
+- **Two tools, one launch** (`src/pi-chat/run-tools.ts`). `start_run` is for an agent the conversation has not used yet, or for a new task. `continue_run` names an agent and nothing else: the platform finds the last run of it this conversation launched, and takes the space and the version from that run, so publishing a version in the middle of a conversation does not break it. It is the launch with `previous_response_id`, under the same rights, limits and refusals, and the model never handles a run id to continue.
+- **What reaches the agent is what the person sent**, unless the model writes a `message`: their text word for word, and their files in the agent's file field when it has exactly one and that field accepts them. A file that does not fit refuses the call when no `message` is given. With one, the run starts without the file, and its answer goes back to the assistant.
+- **A call that cannot be served launches nothing**, and its refusal says what to do. When the same run can still be continued through `start_run`, the refusal holds the arguments to do it with.
+- **`answer_to` says who the answer is for**: `user`, or `you`, the assistant. It is required on `continue_run` and on a `start_run` of a saved agent, because a model forgets an optional setting. An inline run refuses it: the assistant wrote its task, so it reads the result.
+- **Both belong to the built-in chat.** The MCP server and the `start_run` of a run declare neither `continue_run` nor `answer_to`: nobody reads their answers on a screen the platform controls.
+- **One rule decides that an answer is shown, when the run ends**, whatever the model asked for: `answer_to` is `user`, the run succeeded, its answer is a text a tool result holds whole, no launch warning names an integration, and `continue_run` left out no file of the message. Anything else goes back to the assistant, since someone has to explain it. The warnings meant for the agent's author do not count: they would keep some agents from ever answering directly.
+- **The loop ends the turn, not an instruction.** Told to write nothing more, a model still writes a sentence. A shown result carries Pi's `terminate`, and Pi stops only when every result of the step does, which is also the rule for several agents: all shown, the turn ends; otherwise the assistant goes on, told which answers were already read. It is an ordinary finished turn, and where the platform uses a turn's text (the title of a new conversation), it uses the agent's answer.
+- **The answer stays in the tool's result, with the fact that the person has read it.** It is not added again as a message of the assistant, which would take the agent's words for its own. Nothing is transformed when the history is rebuilt, so the next request still starts with the previous one, byte for byte, and the provider's prompt cache serves it.
+- **`shownToUser` is the only fact the screen reads.** It is stored on the call's response, beside its `content`. The thread neither looks at `answer_to` nor applies the rule again: a second copy could contradict what the model was told. The frame is therefore the same live and after a reload.
+- **A framed run is still that run**: counted, listed and found from the panel like any other. Its text is a text of the reply, so copying the reply copies it. No model signs a reply where only agents speak.
 
 ## The agents of a conversation, in its panel
 
