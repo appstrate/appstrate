@@ -4,56 +4,81 @@
 
 import { readKnownContext } from "@appstrate/afps-runtime/bundle";
 import { platformToolName } from "@appstrate/core/integration";
-import type { TranscriptEntry } from "@appstrate/core/transcript";
+import { TRANSCRIPT_ENTRY_BYTE_LIMIT, type TranscriptEntry } from "@appstrate/core/transcript";
 import { resolveSummaryCheckpoint, type PiRunnerOptions } from "@appstrate/runner-pi";
 import type { OrgScope } from "../../lib/scope.ts";
 import type { ConversationTurn, RunContinuation } from "../run-continuation.ts";
-import { listTranscriptEntries } from "../state/transcript.ts";
+import { listEntriesBefore } from "../state/transcript.ts";
 import type { PlatformPromptFacts } from "./prompt-builder.ts";
 import type { AppstrateRunPlan } from "./types.ts";
 
-const PAGE_SIZE = 500;
+/**
+ * What a run holds of its conversation at most, in stored bytes: more than any model's window. A
+ * conversation only grows past it when no summary of it could be made.
+ */
+const HISTORY_MIB = 16;
+const HISTORY_BYTE_LIMIT = HISTORY_MIB * 1024 * 1024;
 
-/** A turn deleted or purged since the launch checked it: the run fails rather than forget it. */
+/** A page of the largest entries weighs the limit, and no more. */
+const PAGE_SIZE = HISTORY_BYTE_LIMIT / TRANSCRIPT_ENTRY_BYTE_LIMIT;
+
+/** The run fails rather than start from less than the conversation it continues. */
 class ConversationUnreadableError extends Error {
-  constructor(runId: string) {
-    super(
-      `The conversation this run continues can no longer be read: run '${runId}' has no transcript ` +
-        "left. Launch the agent without `previous_response_id`, or continue an earlier run.",
-    );
-    this.name = "ConversationUnreadableError";
-  }
+  override name = "ConversationUnreadableError";
 }
 
-async function readTurn(scope: OrgScope, runId: string): Promise<TranscriptEntry[]> {
-  const entries: TranscriptEntry[] = [];
-  for (let page: TranscriptEntry[]; ;) {
-    page = await listTranscriptEntries(
-      scope,
-      { runId },
-      { afterId: entries.length > 0 ? Number(entries.at(-1)!.id) : undefined, limit: PAGE_SIZE },
-    );
-    entries.push(...page);
-    if (page.length < PAGE_SIZE) break;
-  }
-  if (!entries.some((entry) => entry.kind === "message" && entry.role === "user")) {
-    throw new ConversationUnreadableError(runId);
-  }
-  return entries;
-}
+/** A turn deleted or purged since the launch checked it. */
+const transcriptGone = (runId: string) =>
+  new ConversationUnreadableError(
+    `The conversation this run continues can no longer be read: run '${runId}' has no transcript ` +
+      "left. Launch the agent without `previous_response_id`, or continue an earlier run.",
+  );
 
-/** The turns' entries, oldest first, back to the one that holds what the newest summary kept. */
-async function readTurns(scope: OrgScope, turns: RunContinuation["turns"]) {
+const conversationTooLong = () =>
+  new ConversationUnreadableError(
+    `The conversation this run continues holds more than ${HISTORY_MIB} MiB that no summary ` +
+      "replaces, more than a model can read. Continue an earlier run of it, or start a new " +
+      "conversation: launch the agent without `previous_response_id`.",
+  );
+
+/**
+ * What the run starts from, oldest first: the turns' entries from the first one the newest summary
+ * kept, or all of them without a summary. Read backwards, so that nothing older is loaded.
+ */
+async function readTurns(
+  scope: OrgScope,
+  turns: RunContinuation["turns"],
+): Promise<TranscriptEntry[]> {
   let entries: TranscriptEntry[] = [];
-  for (const { runId } of turns.toReversed()) {
-    entries = [...(await readTurn(scope, runId)), ...entries];
-    // A newer summary may have kept entries of a turn not read yet.
+  let bytes = 0;
+  const fromSummary = () => {
+    // The newest summary may have kept entries not read yet.
     let newerSkipped = false;
     const summary = resolveSummaryCheckpoint(entries, () => (newerSkipped = true));
-    if (summary && !newerSkipped) return { entries, readable: entries.slice(summary.startIndex) };
+    return summary && { kept: entries.slice(summary.startIndex), newest: !newerSkipped };
+  };
+  for (const { runId } of turns.toReversed()) {
+    let taskRead = false;
+    for (let page: TranscriptEntry[] | undefined; !page || page.length === PAGE_SIZE;) {
+      page = await listEntriesBefore(
+        scope,
+        { runId },
+        { beforeId: page && Number(page[0]!.id), limit: PAGE_SIZE },
+      );
+      entries = [...page, ...entries];
+      taskRead ||= page.some((entry) => entry.kind === "message" && entry.role === "user");
+      const summarized = fromSummary();
+      if (summarized?.newest) return summarized.kept;
+      bytes += page.reduce((sum, entry) => sum + Buffer.byteLength(JSON.stringify(entry)), 0);
+      if (bytes > HISTORY_BYTE_LIMIT) {
+        // What the newest summary kept is nowhere within the limit: an older one serves.
+        if (summarized) return summarized.kept;
+        throw conversationTooLong();
+      }
+    }
+    if (!taskRead) throw transcriptGone(runId);
   }
-  const summary = resolveSummaryCheckpoint(entries);
-  return { entries, readable: entries.slice(summary?.startIndex ?? 0) };
+  return fromSummary()?.kept ?? entries;
 }
 
 /** How `turn` ended, when it did not succeed. */
@@ -74,7 +99,7 @@ export async function loadRunHistory(
   history: NonNullable<PiRunnerOptions["history"]>;
   continues: NonNullable<PlatformPromptFacts["continues"]>;
 }> {
-  const { entries, readable } = await readTurns(scope, turns);
+  const entries = await readTurns(scope, turns);
   const sameModel = new Set(
     turns
       .filter(
@@ -94,7 +119,7 @@ export async function loadRunHistory(
       },
     },
     continues: {
-      known: readKnownContext(readable, platformToolName("pin")),
+      known: readKnownContext(entries, platformToolName("pin")),
       ...(previousEnd ? { previousEnd } : {}),
     },
   };

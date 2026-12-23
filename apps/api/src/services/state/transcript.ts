@@ -5,7 +5,7 @@
  * run or a conversation. A run is one turn, whose id is the run id.
  */
 
-import { and, desc, eq, gt, inArray, not, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gt, lt, inArray, not, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { chatSessions, packages, runs, transcriptEntries } from "@appstrate/db/schema";
 import { toPgSafe } from "@appstrate/db/pg-safe";
@@ -258,7 +258,28 @@ export async function listTranscriptEntries(
   const filters: (SQL | undefined)[] = [...ownedBy(scope, owner), withheldFilter(withheld)];
   if (page.afterId !== undefined) filters.push(gt(transcriptEntries.id, page.afterId));
   if (page.toolCallId !== undefined) filters.push(holdsToolCall(page.toolCallId));
-  const rows = await db
+  const rows = await selectEntries(filters, transcriptEntries.id, page.limit);
+  return rows.map(toEntry);
+}
+
+/** The last `limit` entries of `owner` before position `beforeId`, or of all, in order. */
+export async function listEntriesBefore(
+  scope: OrgScope,
+  owner: TranscriptReadOwner,
+  { beforeId, limit }: { beforeId: number | undefined; limit: number },
+): Promise<TranscriptEntry[]> {
+  const filters = ownedBy(scope, owner);
+  if (beforeId !== undefined) filters.push(lt(transcriptEntries.id, beforeId));
+  const rows = await selectEntries(filters, desc(transcriptEntries.id), limit);
+  return rows.map(toEntry).reverse();
+}
+
+function selectEntries(
+  filters: readonly (SQL | undefined)[],
+  order: SQL | typeof transcriptEntries.id,
+  limit: number,
+) {
+  return db
     .select({
       id: transcriptEntries.id,
       turnId: transcriptEntries.turnId,
@@ -266,9 +287,12 @@ export async function listTranscriptEntries(
     })
     .from(transcriptEntries)
     .where(and(...filters))
-    .orderBy(transcriptEntries.id)
-    .limit(page.limit);
-  return rows.map((row) => ({ ...row.entry, id: String(row.id), turn_id: row.turnId }));
+    .orderBy(order)
+    .limit(limit);
+}
+
+function toEntry(row: Awaited<ReturnType<typeof selectEntries>>[number]): TranscriptEntry {
+  return { ...row.entry, id: String(row.id), turn_id: row.turnId };
 }
 
 /** A reader is served at most this of a text the model was given, a step's value, a conversation's tool result. */

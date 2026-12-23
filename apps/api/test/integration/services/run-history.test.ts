@@ -9,7 +9,10 @@ import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import type { ConversationTurn, RunContinuation } from "../../../src/services/run-continuation.ts";
 import { loadRunHistory } from "../../../src/services/run-launcher/run-history.ts";
 import type { AppstrateRunPlan } from "../../../src/services/run-launcher/types.ts";
-import { appendTranscriptEntry } from "../../../src/services/state/transcript.ts";
+import {
+  appendTranscriptEntries,
+  appendTranscriptEntry,
+} from "../../../src/services/state/transcript.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedTurn } from "../../helpers/conversation-fixtures.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
@@ -94,10 +97,49 @@ describe("loadRunHistory", () => {
     expect(await textsOf(load(turns))).toEqual(["one", "two", "three"]);
   });
 
+  it("holds nothing older than what the newest summary kept", async () => {
+    const { answers, turns } = await conversation();
+    await append(turns[2]!.runId, summary(answers[2]));
+    const { entries } = (await load(turns)).history;
+    expect(entries[0]!.id).toBe(answers[2]!);
+    expect(entries).toHaveLength(2);
+  });
+
+  it("stops at 16 MiB since the newest summary, and says what to do", async () => {
+    const { answers, turns } = await conversation();
+    const fill = (runId: string) =>
+      appendTranscriptEntries(
+        { orgId: ctx.orgId },
+        { runId },
+        Array.from({ length: 20 }, () => said("x".repeat(500_000))),
+      );
+    await fill(turns[0].runId);
+    await fill(turns[2]!.runId);
+    await expect(load(turns)).rejects.toThrow(
+      /more than 16 MiB[\s\S]*Continue an earlier run[\s\S]*without `previous_response_id`/,
+    );
+    // Its anchor is nowhere: the summary before it is the newest one that can be used.
+    await append(turns[1]!.runId, summary(answers[1]));
+    await append(turns[2]!.runId, summary("999999999"));
+    expect((await textsOf(load(turns)))[0]).toBe("two");
+    // What a summary replaced does not count, in its own turn either.
+    await fill(turns[2]!.runId);
+    const kept = await append(turns[2]!.runId, said("four"));
+    await append(turns[2]!.runId, summary(kept));
+    expect(await textsOf(load(turns))).toEqual(["four"]);
+  });
+
   it("reads the whole conversation when a summary does not say what it kept", async () => {
     const { turns } = await conversation();
     await append(turns[2]!.runId, summary());
     expect(await textsOf(load(turns))).toEqual(["one", "two", "three"]);
+  });
+
+  it("reads a turn of many entries whole, in order", async () => {
+    const { turns } = await conversation();
+    const many = Array.from({ length: 70 }, (_, at) => `line ${at}`);
+    await appendTranscriptEntries({ orgId: ctx.orgId }, { runId: turns[1]!.runId }, many.map(said));
+    expect(await textsOf(load(turns))).toEqual(["one", "two", ...many, "three"]);
   });
 
   it("refuses a conversation one turn of which lost its transcript", async () => {
