@@ -337,7 +337,7 @@ describe("pi chat turn teardown", () => {
           },
           live: {
             delta: () => {},
-            endMessage: () => undefined,
+            endMessage: () => "live_1",
             settled: () => {},
             close: async () => {
               order.push("close");

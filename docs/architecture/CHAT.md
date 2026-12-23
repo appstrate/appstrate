@@ -8,7 +8,7 @@ A conversation and a run stay two objects. They share the entry format, the driv
 
 - **The format is ours**, shaped on Pi messages. It borrows the OpenTelemetry GenAI names, whose conventions are not stable, so a change there moves nothing here.
 - **Reasoning is visible** to whoever may read the run or the conversation, with no permission of its own.
-- **Live deltas are never stored.** A subscriber gets the stored entries after the last id it holds, then the message in progress, then the deltas. A run executed by the CLI sends settled entries only, so it is followed message by message.
+- **Live deltas are never stored.** A subscriber gets the stored entries after the last id it holds, then the message in progress, then the deltas. The host of a turn sends nothing of a message before the previous one is settled (stored, or lost), so no subscriber sees them out of order (`services/transcript-live.ts`). A run executed by the CLI sends settled entries only, so it is followed message by message.
 - **Every step follows one rule in the thread**, in the chat and in the Journal. Per-turn token counts stay out of the thread.
 - **The step cap is the chat's alone**: a run is bounded by its deadline and its cost.
 - **A tool call's arguments reach the model in one key order** (`packages/runner-pi/src/tool-call-key-order.ts`), in the running turn as in the replayed ones, in a conversation as in a run. `jsonb` does not keep the order the model wrote them in, and a provider's prompt cache matches the exact prefix: without it, each turn would pay again for all the previous turn's tool exchanges.
