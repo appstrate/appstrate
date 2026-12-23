@@ -464,8 +464,7 @@ export class OAuth2Strategy implements IntegrationConnectStrategy {
       scopes: withOfflineAccess(opts.scopes ?? [], resolved.serverMetadata?.scopesSupported),
       ...(oauthMeta?.scope_separator ? { scopeSeparator: oauthMeta.scope_separator } : {}),
       ...(resource ? { resource } : {}),
-      // MCP authorization 2026-07-28: S256 whatever the manifest declares; the metadata that must
-      // advertise it was checked with the client.
+      // MCP authorization 2026-07-28: S256 whatever the manifest declares.
       ...(getRemoteSource(manifest) !== null
         ? { codeChallengeMethodsSupported: ["S256"] }
         : auth.code_challenge_methods_supported

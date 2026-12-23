@@ -324,8 +324,8 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
       authorizationPath?: string;
       /** The auth's declared `resource`. */
       resource?: string;
-      /** The auth's declared `code_challenge_methods_supported` (default `["S256"]`). */
-      pkceMethods?: string[];
+      /** The auth's `code_challenge_methods_supported` (default `["S256"]`; `null` omits it). */
+      pkceMethods?: string[] | null;
       /** The path of `source.remote.url` (default `/mcp`). */
       path?: string;
     } = {},
@@ -349,7 +349,9 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
           type: "oauth2",
           tokenEndpointAuthMethod: opts.method ?? "none",
           requiredScopes: ["read"],
-          codeChallengeMethodsSupported: opts.pkceMethods ?? ["S256"],
+          ...(opts.pkceMethods === null
+            ? {}
+            : { codeChallengeMethodsSupported: opts.pkceMethods ?? ["S256"] }),
           ...(opts.declaresIssuer ? { issuer: meta.base } : {}),
           ...(opts.declaresEndpoints
             ? {
@@ -421,11 +423,11 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
   }
 
   /** POST …/connect/oauth2, the raw response. */
-  const postConnect = () =>
+  const postConnect = (body: { connection_id?: string } = {}) =>
     app.request(`/api/integrations/${INTEGRATION}/auths/${AUTH_KEY}/connect/oauth2`, {
       method: "POST",
       headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-      body: JSON.stringify({}),
+      body: JSON.stringify(body),
     });
 
   /** The browser's consent hop: the URL the authorization server sends it back to. */
@@ -686,7 +688,10 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
     "refuses to connect to an MCP authorization server that %s (#2078)",
     async (_case, pkce) => {
       // MCP 2026-07-28: absent from the metadata, PKCE is unsupported, whatever the manifest says.
-      await install({ cimd: false, registration: true, iss: false, pkce: pkce && [...pkce] });
+      await install(
+        { cimd: false, registration: true, iss: false, pkce: pkce && [...pkce] },
+        { pkceMethods: ["S256"] },
+      );
       const res = await app.request(
         `/api/integrations/${INTEGRATION}/auths/${AUTH_KEY}/connect/oauth2`,
         {
@@ -696,15 +701,33 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
         },
       );
       expect(res.status).toBe(403);
-      expect(((await res.json()) as { code: string }).code).toBe(
-        "authorization_server_pkce_unsupported",
-      );
+      const refused = (await res.json()) as { code: string; detail: string };
+      expect(refused.code).toBe("authorization_server_pkce_unsupported");
+      // The manifest changes nothing here: its declaration is not named.
+      expect(refused.detail).not.toContain(PKCE_DECLARATION);
       expect(meta.provider!.authorizeRequests).toHaveLength(0);
       // Refused before any client is provisioned upstream or stored.
       expect(meta.registrations).toBe(0);
       expect(await db.select().from(integrationOauthClients)).toEqual([]);
     },
   );
+
+  /** What a manifest declares for a server that supports PKCE without listing it (AFPS §7.3). */
+  const PKCE_DECLARATION = `"code_challenge_methods_supported": ["S256"]`;
+
+  /** Connect, then reconnect the connection made, each to the end and with PKCE S256. */
+  async function connectsTwiceWithS256(): Promise<void> {
+    for (const attempt of [1, 2]) {
+      const [made] = await db.select().from(integrationConnections);
+      const authUrl = await begin(made ? { connection_id: made.id } : {});
+      expect(authUrl.searchParams.get("code_challenge_method")).toBe("S256");
+      const state = await oauthStateStore.get(authUrl.searchParams.get("state")!);
+      expect(state!.integration!.issuer).toBe(meta.base);
+      expect(await callbackText(await consent(authUrl))).not.toContain("error");
+      expect(meta.provider!.tokenRequests).toHaveLength(attempt);
+    }
+    expect(await db.select().from(integrationConnections)).toHaveLength(1);
+  }
 
   const adminClient = {
     method: "client_secret_post",
@@ -731,19 +754,41 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
       expect(authUrl.searchParams.get("code_challenge_method")).toBe("S256");
     });
 
-    it("refuses a server without PKCE S256, before any authorize request", async () => {
+    it.each([[null], [[]], [["plain"]]])(
+      "refuses a server that lists no PKCE S256 when the manifest declares %j",
+      async (pkceMethods) => {
+        const advertise: Advertise = { cimd: false, registration: false };
+        await install(advertise, { ...preRegistered, pkceMethods });
+        await registerAdminClient();
+        expect(await callbackText(await consent(await begin()))).not.toContain("error");
+        const [connection] = await db.select().from(integrationConnections);
+        const authorized = meta.provider!.authorizeRequests.length;
+
+        advertise.pkce = null;
+        clearAllCachesLocally();
+        for (const body of [{}, { connection_id: connection!.id }]) {
+          const res = await postConnect(body);
+          expect(res.status).toBe(403);
+          expect(await res.json()).toMatchObject({
+            code: "authorization_server_pkce_unsupported",
+            detail: expect.stringContaining(PKCE_DECLARATION),
+          });
+        }
+        expect(meta.provider!.authorizeRequests).toHaveLength(authorized);
+      },
+    );
+
+    it("connects a server that lists no PKCE S256 when the manifest declares it", async () => {
       await install({ cimd: false, registration: false, pkce: null }, preRegistered);
       await registerAdminClient();
-      const res = await postConnect();
-      expect(res.status).toBe(403);
-      expect(((await res.json()) as { code: string }).code).toBe(
-        "authorization_server_pkce_unsupported",
-      );
-      expect(meta.provider!.authorizeRequests).toHaveLength(0);
+      await connectsTwiceWithS256();
     });
 
     it("refuses the server's missing PKCE S256 before asking for a client to be registered", async () => {
-      await install({ cimd: false, registration: false, pkce: null }, preRegistered);
+      await install(
+        { cimd: false, registration: false, pkce: null },
+        { ...preRegistered, pkceMethods: null },
+      );
       const res = await postConnect();
       expect(res.status).toBe(403);
       expect(((await res.json()) as { code: string }).code).toBe(
@@ -820,21 +865,24 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
       expect(meta.provider!.tokenRequests).toHaveLength(1);
     });
 
-    it("refuses that server when it does not advertise PKCE S256", async () => {
-      await install({ cimd: false, registration: false, pkce: ["plain"] }, preRegistered);
-      await registerAdminClient();
-      const res = await postConnect();
-      expect(res.status).toBe(403);
-      expect(((await res.json()) as { code: string }).code).toBe(
-        "authorization_server_pkce_unsupported",
-      );
-      expect(meta.provider!.authorizeRequests).toHaveLength(0);
-    });
+    it.each([[null], [["plain"]]])(
+      "connects that server, bound to it, when its metadata lists %j as PKCE methods",
+      async (pkce) => {
+        await install(
+          { cimd: false, registration: false, pkce },
+          { ...preRegistered, pkceMethods: null },
+        );
+        await registerAdminClient();
+        await connectsTwiceWithS256();
+        expect(await answeredWith("https://elsewhere.example.com")).toContain(
+          "did not come from the authorization server",
+        );
+      },
+    );
 
     it("takes no server on another origin for that one, whatever endpoints it names", async () => {
-      // PKCE-less too: a document that copied the provider's endpoints refuses nothing.
       await install(
-        { cimd: false, registration: false, pkce: null, copiesProviderEndpoints: true },
+        { cimd: false, registration: false, copiesProviderEndpoints: true },
         preRegistered,
       );
       await registerAdminClient();
@@ -892,9 +940,8 @@ describe("auto-provisioned client: CIMD first, DCR as fallback", () => {
     ] as const)(
       "stays connectable by its declaration when the server %s",
       async (_case, advertise, declared) => {
-        // PKCE-less where it answers: the metadata of another server refuses nothing.
         await install(
-          { cimd: false, registration: false, pkce: null, ...advertise },
+          { cimd: false, registration: false, ...advertise },
           { ...preRegistered, ...declared },
         );
         await registerAdminClient();

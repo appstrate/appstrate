@@ -124,18 +124,22 @@ async function readRemoteResourceMetadata(
   return metadata;
 }
 
-/** Refuse the authorization server of an MCP server when its metadata lacks PKCE S256. */
+/**
+ * Refuse the authorization server of an MCP server when its metadata lacks PKCE S256; `remedy` ends
+ * the detail with what the integration's author can do about it.
+ */
 function assertAdvertisesPkceS256(
   packageId: string,
   authKey: string,
   metadata: Pick<ServerMetadata, "issuer" | "codeChallengeMethodsSupported">,
+  remedy = "",
 ): void {
   if (advertisesPkceS256(metadata)) return;
   throw new ApiError({
     status: 403,
     code: "authorization_server_pkce_unsupported",
     title: "Authorization Server Without PKCE",
-    detail: `The authorization server ${metadata.issuer} of '${packageId}' auth '${authKey}' does not advertise PKCE S256 in its metadata (code_challenge_methods_supported), which an MCP connection requires.`,
+    detail: `The authorization server ${metadata.issuer} of '${packageId}' auth '${authKey}' does not advertise PKCE S256 in its metadata (code_challenge_methods_supported), which an MCP connection requires.${remedy}`,
   });
 }
 
@@ -162,7 +166,8 @@ function serverBinding(metadata: ServerMetadata): AuthorizationServerBinding | u
  * What a registered client of a remote source connects with, beside its manifest's endpoints: the
  * `resource`, and the authorization server the flow is bound to, when one is identified (AFPS §7.3:
  * a failed discovery blocks nothing the manifest declares, so a silent MCP server counts as one
- * that publishes nothing).
+ * that publishes nothing). The metadata of the declared `issuer` must list PKCE S256, unless the
+ * manifest does (AFPS §7.3: a manual override for a provider that supports it without saying so).
  */
 async function registeredClientServer(
   packageId: string,
@@ -187,7 +192,14 @@ async function registeredClientServer(
     (await metadataOfDeclaredEndpoints(auth, published?.authorizationServers ?? [], fetchImpl));
   assertEndpointsMatchMetadata(packageId, authKey, auth, metadata);
   const authorizationServer = serverBinding(metadata);
-  if (authorizationServer) assertAdvertisesPkceS256(packageId, authKey, metadata);
+  if (declared?.issuer && !auth.code_challenge_methods_supported?.includes("S256")) {
+    assertAdvertisesPkceS256(
+      packageId,
+      authKey,
+      declared,
+      ` If it supports S256 without listing it, declare "code_challenge_methods_supported": ["S256"] on the auth.`,
+    );
+  }
   return {
     resource: resourceOf(auth, published, remote.url),
     ...(authorizationServer ? { authorizationServer } : {}),
