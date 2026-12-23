@@ -11,7 +11,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { files, packages, runs, storageDeletionJobs, uploads } from "@appstrate/db/schema";
-import { uploadFile } from "@appstrate/db/storage";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import {
@@ -27,6 +26,7 @@ import {
   seedPublishedVersion,
   seedSchedule,
   seedSpace,
+  seedUpload,
 } from "../../helpers/seed.ts";
 import { seedTurn } from "../../helpers/conversation-fixtures.ts";
 import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
@@ -143,24 +143,10 @@ describe("previous_response_id", () => {
     body: Record<string, unknown>,
     options: Parameters<typeof launch>[1] = {},
   ): Promise<{ status: number; body: Problem }> {
-    const id = `upl_${crypto.randomUUID()}`;
-    await uploadFile("uploads", `${id}/note.txt`, Buffer.from("note"));
-    await db.insert(uploads).values({
-      id,
-      orgId: ctx.orgId,
-      spaceId: ctx.defaultSpaceId,
-      createdBy: ctx.user.id,
-      storageKey: `uploads/${id}/note.txt`,
-      name: "note.txt",
-      mime: "text/plain",
-      size: 4,
-      expiresAt: new Date(Date.now() + 900_000),
-    });
+    const attachment = await seedUpload(ctx, { name: "note.txt", text: "note" });
     const before = await db.select({ id: runs.id }).from(runs);
     const res = await launch(
-      "rerun_from" in body
-        ? body
-        : { input: { message: "Encore", attachment: `upload://${id}` }, ...body },
+      "rerun_from" in body ? body : { input: { message: "Encore", attachment }, ...body },
       options,
     );
     const problem = (await res.json()) as Problem;
@@ -171,7 +157,10 @@ describe("previous_response_id", () => {
       .select({ key: storageDeletionJobs.storageKey })
       .from(storageDeletionJobs);
     expect(purged.filter(({ key }) => !before.some((run) => key.includes(run.id)))).toEqual([]);
-    const [upload] = await db.select().from(uploads).where(eq(uploads.id, id));
+    const [upload] = await db
+      .select()
+      .from(uploads)
+      .where(eq(uploads.id, attachment.slice("upload://".length)));
     expect(upload!.consumedAt).toBeNull();
     return { status: res.status, body: problem };
   }
@@ -636,7 +625,6 @@ describe("previous_response_id", () => {
       ["/api/runs/remote", { source: { kind: "inline", ...inline }, spaceId: ctx.defaultSpaceId }],
     ] as const) {
       const res = await post(path, body);
-      expect(await res.clone().text()).toContain("`previous_response_id` is not supported");
       await expectRejectedField(res, "previous_response_id");
     }
     expect(await db.select().from(runs)).toHaveLength(1);

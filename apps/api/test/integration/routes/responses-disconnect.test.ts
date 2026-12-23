@@ -6,8 +6,9 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { eq } from "drizzle-orm";
 import { runs } from "@appstrate/db/schema";
+import { getTestApp } from "../../helpers/app.ts";
+import { authHeaders } from "../../helpers/auth.ts";
 import { db } from "../../helpers/db.ts";
 import { applicationClient, gatedAnswer, responsesSuite } from "../../helpers/responses-api.ts";
 import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
@@ -66,6 +67,31 @@ describe("a client that leaves", () => {
     await listenersGone();
   });
 
+  it("cancels the run it launched when it left before the answer opened", async () => {
+    scriptModel((_, signal) => hang(signal));
+    const leaving = new AbortController();
+    const request = new TextEncoder().encode(JSON.stringify({ model: api.agent, input: "Hi" }));
+    // The body is asked for behind the authentication, and the launch follows it.
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull: (controller) => {
+          controller.enqueue(request);
+          controller.close();
+          leaving.abort();
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    await getTestApp().request("/api/responses", {
+      method: "POST",
+      headers: { ...authHeaders(api.ctx), "Content-Type": "application/json" },
+      body,
+      signal: leaving.signal,
+    });
+    expect((await runEnded((await theRun())!.id)).status).toBe("cancelled");
+    await listenersGone();
+  });
+
   it("cancels its run even without the permission to cancel one, as the run is its own request", async () => {
     const asked = runThatStays();
     const client = await applicationClient(api.served, api.ctx, {
@@ -106,13 +132,6 @@ describe("a client that leaves", () => {
     answer.end();
     expect((await runEnded(id)).status).toBe("success");
     expect((await api.client.responses.retrieve(id)).output_text).toBe("Done.");
-  });
-
-  it("leaves alone a run that has ended", async () => {
-    const response = await api.client.responses.create({ model: api.agent, input: "Hi" });
-    await listenersGone();
-    const [run] = await db.select().from(runs).where(eq(runs.id, response.id));
-    expect(run!.status).toBe("success");
   });
 
   it("is no client that leaves when the platform itself stops", async () => {

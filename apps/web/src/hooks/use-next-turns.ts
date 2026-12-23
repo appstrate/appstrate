@@ -18,7 +18,7 @@ const TURN_FIELDS = [
 /**
  * The runs that continue `run` directly, newest first, and how many there are; no read for a run the
  * API lets none continue. The organization's route, whose lists every run's event reads again
- * (`use-global-run-sync`): a turn launched while the page is open shows at once.
+ * (`use-global-run-sync`): a turn launched while the page is open shows without polling.
  */
 export function useNextTurns(
   run: Pick<EnrichedRun, "id" | "status" | "package_ephemeral" | "runOrigin">,

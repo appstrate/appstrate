@@ -69,7 +69,7 @@ export function RunRow({
 
 /**
  * The space of a row in a list spanning spaces, between its identity and its status: the runs
- * table's « Espace » cell, given at most a third of the row so the identity keeps the rest. Its
+ * table's « Espace » cell, given at most a third of the row's link so the identity keeps the rest. Its
  * tile alone in a container under 32rem.
  */
 export function RowSpaceName({ spaceId }: { spaceId: string | undefined }) {

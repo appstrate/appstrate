@@ -10,8 +10,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { and, eq, gt } from "drizzle-orm";
 import { _resetCacheForTesting as resetEnvCache } from "@appstrate/env";
-import { uploadFile } from "@appstrate/db/storage";
-import { orgModels, runs, transcriptEntries, uploads } from "@appstrate/db/schema";
+import { orgModels, runs, transcriptEntries } from "@appstrate/db/schema";
 import { platformToolName } from "@appstrate/core/integration";
 import {
   inProcessRunTransport,
@@ -27,6 +26,7 @@ import {
 import { getTestApp } from "../../helpers/app.ts";
 import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
+import { withEnv } from "../../helpers/env.ts";
 import { waitForRunPipelineSettled } from "../../helpers/run-connection-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { hang, runEnded, scriptModel } from "../../helpers/scripted-model.ts";
@@ -35,6 +35,7 @@ import {
   seedOrgModel,
   seedOrgModelProviderKey,
   seedPublishedVersion,
+  seedUpload,
 } from "../../helpers/seed.ts";
 import { runTranscriptRows } from "../../helpers/transcript.ts";
 import {
@@ -236,22 +237,7 @@ describe.each(FORMATS)("a continued run, on $format", ({ format, provider, model
     return new Response(body, { headers: full.headers });
   }
 
-  async function upload(text: string): Promise<string> {
-    const id = `upl_${crypto.randomUUID()}`;
-    await uploadFile("uploads", `${id}/facts.txt`, Buffer.from(text));
-    await db.insert(uploads).values({
-      id,
-      orgId: ctx.orgId,
-      spaceId: ctx.defaultSpaceId,
-      createdBy: ctx.user.id,
-      storageKey: `uploads/${id}/facts.txt`,
-      name: "facts.txt",
-      mime: "text/plain",
-      size: text.length,
-      expiresAt: new Date(Date.now() + 900_000),
-    });
-    return `upload://${id}`;
-  }
+  const upload = (text: string) => seedUpload(ctx, { name: "facts.txt", text });
 
   /** The new turn's message, as the model reads it. */
   const newest = (body: string): string => {
@@ -749,9 +735,7 @@ describe.each(FORMATS)("a continued run, on $format", ({ format, provider, model
   });
 
   it("fails, saying so, when the conversation is gone by the time its loop starts", async () => {
-    process.env.RUN_LOOP_MAX_CONCURRENCY = "1";
-    resetEnvCache();
-    try {
+    const refused = async () => {
       const over = Promise.withResolvers<void>();
       const holding = Promise.withResolvers<void>();
       serve(async ({ step }) => {
@@ -771,9 +755,7 @@ describe.each(FORMATS)("a continued run, on $format", ({ format, provider, model
       expect(row.status).toBe("failed");
       expect(row.error).toContain("The conversation this run continues can no longer be read");
       expect(bodies).toHaveLength(2);
-    } finally {
-      delete process.env.RUN_LOOP_MAX_CONCURRENCY;
-      resetEnvCache();
-    }
+    };
+    await withEnv({ RUN_LOOP_MAX_CONCURRENCY: "1" }, refused, resetEnvCache);
   });
 });

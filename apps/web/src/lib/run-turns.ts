@@ -43,7 +43,7 @@ export function turnReplayRefusal(
 ) {
   if (lostPreviousTurn(run)) return "run.rerunPreviousDeleted";
   if (!run.previous_response_id) return null;
-  // The launch reads the previous run by the rule that names it here.
+  // The launch reads the previous run, and asks more than the right to name it.
   if (!run.previous_run) return "run.rerunPreviousUnreadable";
   // Who cannot edit the agent replays its published version (`replayVersion`), and a run continues
   // one of its own version only. A system agent has one definition, whatever the version asked.

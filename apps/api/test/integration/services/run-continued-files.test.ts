@@ -8,8 +8,8 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { and, asc, eq } from "drizzle-orm";
-import { fileLinks, files, runs, uploads } from "@appstrate/db/schema";
-import { deleteFile as deleteStoredObject, uploadFile } from "@appstrate/db/storage";
+import { fileLinks, files, runs } from "@appstrate/db/schema";
+import { deleteFile as deleteStoredObject } from "@appstrate/db/storage";
 import { fileUri } from "@appstrate/core/file-uri";
 import type { Tool } from "@appstrate/mcp-transport";
 import {
@@ -39,6 +39,7 @@ import {
   seedEndUser,
   seedPublishedVersion,
   seedRun,
+  seedUpload,
 } from "../../helpers/seed.ts";
 import type { CompletionAnswer } from "../../../../../e2e/helpers/completion-stream.ts";
 import sandboxManifest from "../../../../../scripts/system-packages/integration-sandbox-1.0.2/manifest.json";
@@ -131,23 +132,8 @@ describe("the files of a continued run", () => {
     return id;
   }
 
-  async function upload(name: string, text: string, mime = "text/plain"): Promise<string> {
-    const id = `upl_${crypto.randomUUID()}`;
-    const body = Buffer.from(text);
-    await uploadFile("uploads", `${id}/${name}`, body);
-    await db.insert(uploads).values({
-      id,
-      orgId: ctx.orgId,
-      spaceId: ctx.defaultSpaceId,
-      createdBy: ctx.user.id,
-      storageKey: `uploads/${id}/${name}`,
-      name,
-      mime,
-      size: body.byteLength,
-      expiresAt: new Date(Date.now() + 900_000),
-    });
-    return `upload://${id}`;
-  }
+  const upload = (name: string, text: string, mime?: string) =>
+    seedUpload(ctx, { name, text, mime });
 
   interface TurnOptions {
     previous?: string;

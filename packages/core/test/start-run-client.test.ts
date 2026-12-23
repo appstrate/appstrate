@@ -1111,9 +1111,6 @@ describe("launchStartRun launch body", () => {
     expect(captured()).toBeUndefined();
   });
 
-  // `connection_overrides` is the documented retry for a 409
-  // `must_choose_connection`. Dropped anywhere along the way, every retry hits
-  // the same 409 with nothing saying why, and the model has no way out.
   it("kind:agent continues the run previous_response_id names", async () => {
     const { fetchImpl, captured } = captureLaunch();
     const result = await launchStartRun(
@@ -1156,6 +1153,9 @@ describe("launchStartRun launch body", () => {
     expect(captured()).toBeUndefined();
   });
 
+  // `connection_overrides` is the documented retry for a 409
+  // `must_choose_connection`. Dropped anywhere along the way, every retry hits
+  // the same 409 with nothing saying why, and the model has no way out.
   it("kind:inline forwards connection_overrides", async () => {
     const { fetchImpl, captured } = captureLaunch();
 
