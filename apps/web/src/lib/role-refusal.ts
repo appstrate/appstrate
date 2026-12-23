@@ -26,6 +26,8 @@ export function myAccessPath(org: string, spaceId: string | null): string {
 
 /** What listing files asks of the role. */
 export const FILES_READ = ["files:read"] as const;
+/** What reading the input values of a saved agent's run asks of the role. */
+export const RUN_INPUT_READ = ["agents:read"] as const;
 /** What connecting an account asks of the role. */
 export const INTEGRATIONS_CONNECT = ["integrations:connect"] as const;
 
