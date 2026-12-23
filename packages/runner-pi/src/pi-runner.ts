@@ -915,14 +915,15 @@ export class PiRunner {
       markSetup("createSessionMs");
       // The system instructions first, once (a model request carries them apart from the
       // conversation), then the task, which opens the run's one turn; Pi's echo of it is no entry.
+      // Recorded in this order, and not waited for: the model is asked meanwhile.
       if (systemPrompt) {
-        await driver.emitEntry({
+        void driver.emitEntry({
           kind: "message",
           role: "system",
           parts: [{ type: "text", content: systemPrompt }],
         });
       }
-      await driver.emitEntry({
+      void driver.emitEntry({
         kind: "message",
         role: "user",
         parts: taskParts.map((content) => ({ type: "text", content })),

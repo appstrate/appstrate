@@ -95,7 +95,7 @@ export interface TranscriptDriverOptions {
   onEntry: (entry: TranscriptEntryBody, source?: object) => void | Promise<void>;
   /** Each live delta. Absent: none is built. */
   onDelta?: (delta: TranscriptDelta) => void;
-  /** The loop's usage, after each model request that reported tokens and each `agent_end`. */
+  /** The loop's usage, after each model request that reported tokens; at `agent_end`, if not yet. */
   onUsage?: (snapshot: UsageSnapshot) => void | Promise<void>;
   /** A stop was requested (a cancel, a deadline): an aborted message that follows is no failure. */
   stopRequested?: () => boolean;
@@ -344,7 +344,9 @@ export function createTranscriptDriver(
     level: TranscriptStepLevel,
     data: Record<string, unknown>,
   ): Promise<void> => emitEntry(transcriptStep(type, level, data));
+  let usageReported = false;
   const reportUsage = (): void => {
+    usageReported = true;
     const onUsage = options.onUsage;
     if (onUsage) void track(() => onUsage({ usage: usage.total(), cost: usage.cost() }));
   };
@@ -360,6 +362,7 @@ export function createTranscriptDriver(
     countedRequests.add(request);
     if (!request.usage) return;
     usage.add(request.usage);
+    usageReported = false;
     if ((request.usage.input ?? 0) > 0 || (request.usage.output ?? 0) > 0) reportUsage();
   };
   options.requests?.subscribe(countRequest);
@@ -572,7 +575,7 @@ export function createTranscriptDriver(
       case "agent_end": {
         const last = event.messages?.findLast((message) => message.role === "assistant");
         if (last) latch(last);
-        reportUsage();
+        if (!usageReported) reportUsage();
         return;
       }
       // A tool's own nested calls (`ctx.executeTool`) are not calls of the model's message.

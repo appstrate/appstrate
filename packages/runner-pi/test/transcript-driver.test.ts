@@ -691,9 +691,8 @@ describe("transcript driver — usage", () => {
       cache_read_input_tokens: 0,
     });
     expect(driver.cost()).toBeCloseTo(0.001, 9);
-    // One report for the request, one for agent_end.
-    expect(usages).toHaveLength(2);
-    expect(usages[1]).toEqual(usages[0]!);
+    // Reported for the request: the end of the loop has nothing to add.
+    expect(usages).toHaveLength(1);
   });
 
   it("reports no usage for a request that reported no tokens", () => {
@@ -1091,7 +1090,6 @@ describe("driveRunTranscript", () => {
 
     expect(sink.events.map((e) => e.type)).toEqual([
       "appstrate.transcript.entry",
-      "appstrate.metric",
       "appstrate.metric",
     ]);
     expect(sink.events.every((e) => e.runId === RUN_ID && typeof e.timestamp === "number")).toBe(

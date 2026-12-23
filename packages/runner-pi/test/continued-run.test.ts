@@ -140,6 +140,25 @@ describe("a run's task", () => {
   });
 });
 
+describe("a run's first request", () => {
+  it("does not wait for the store to answer for the messages before it", async () => {
+    const answering = Promise.withResolvers<void>();
+    const { sink } = await run(
+      [],
+      { onDelta: () => answering.resolve() },
+      {
+        sink: createCaptureSink(async (entryId) => {
+          await answering.promise;
+          return { entryId };
+        }),
+      },
+    );
+    expect(
+      entriesOf(sink.events).map((entry) => (entry.kind === "step" ? entry.type : entry.role)),
+    ).toEqual(["system", "user", "runtime_ready", "assistant"]);
+  });
+});
+
 describe("a run that continues a conversation", () => {
   it("sends the requests of the turns before it, then its own message", async () => {
     const first = await run([{ call: { id: "call_a", size: 3 } }, { text: "First answer." }]);
