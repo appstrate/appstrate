@@ -81,6 +81,44 @@ const assistant = (
   parts: Extract<PublicTranscriptEntry, { role: "assistant" }>["parts"],
 ): PublicTranscriptEntry => ({ id, turn_id: "trn_1", kind: "message", role: "assistant", parts });
 
+describe("a call of the platform's log tool", () => {
+  const LOG = "appstrate_platform__log";
+  const said = step("2", "log", "info", { message: "Reading" });
+  const drawn = (items: ReturnType<typeof transcriptItems>, fold = true) =>
+    transcriptBlocks(items, { fold }).map((block) => block.id);
+
+  it("is no line: the step it writes holds its words", () => {
+    const items = transcriptItems(
+      [call("1", "c1", LOG), said, response("3", "c1"), call("4", "c2", "search")],
+      [],
+      { running: true },
+    );
+    expect(drawn(items)).toEqual(["2", "activity:tool:c2"]);
+    // Counted, filtered or searched, it is a call like another.
+    expect(transcriptCounts(items).tools).toBe(2);
+    expect(drawn(items, false)).toEqual(["tool:c1", "2", "tool:c2"]);
+  });
+
+  it("is no line while it streams or runs", () => {
+    const live = {
+      turn_id: "trn_1",
+      message: "m1",
+      seq: 1,
+      parts: [{ index: 0, type: "tool_call" as const, id: "c9", name: LOG, content: "{" }],
+    };
+    expect(drawn(transcriptItems([call("1", "c1", LOG)], [live], { running: true }))).toEqual([]);
+  });
+
+  it("is drawn when it wrote no step: failed, or cut short", () => {
+    const items = transcriptItems(
+      [call("1", "c1", LOG), response("2", "c1", true), user("3", "go"), call("4", "c2", LOG)],
+      [],
+      { running: false },
+    );
+    expect(drawn(items)).toEqual(["activity:tool:c1", "3", "activity:tool:c2"]);
+  });
+});
+
 describe("transcriptItems", () => {
   it("draws a call with its response, and a call left unanswered as running or interrupted", () => {
     const entries = [
