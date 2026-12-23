@@ -6561,6 +6561,9 @@
               "Appstrate-Version": {
                 "$ref": "#/components/headers/AppstrateVersion"
               },
+              "x-request-id": {
+                "$ref": "#/components/headers/RequestId"
+              },
               "Idempotent-Replayed": {
                 "$ref": "#/components/headers/IdempotentReplayed"
               },
@@ -6697,6 +6700,9 @@
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
               },
+              "x-request-id": {
+                "$ref": "#/components/headers/RequestId"
+              },
               "x-should-retry": {
                 "description": "`false` on a refusal that stays what it is, which the official clients read before they send a request again.",
                 "schema": {
@@ -6717,6 +6723,9 @@
             "description": "No valid credential.",
             "headers": {
               "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "x-request-id": {
                 "$ref": "#/components/headers/RequestId"
               },
               "x-should-retry": {
@@ -6741,6 +6750,9 @@
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
               },
+              "x-request-id": {
+                "$ref": "#/components/headers/RequestId"
+              },
               "x-should-retry": {
                 "description": "`false` on a refusal that stays what it is, which the official clients read before they send a request again.",
                 "schema": {
@@ -6761,6 +6773,9 @@
             "description": "Insufficient permissions, as on `runAgent`, or no `runs:read`.",
             "headers": {
               "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "x-request-id": {
                 "$ref": "#/components/headers/RequestId"
               },
               "x-should-retry": {
@@ -6785,6 +6800,9 @@
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
               },
+              "x-request-id": {
+                "$ref": "#/components/headers/RequestId"
+              },
               "x-should-retry": {
                 "description": "`false` on a refusal that stays what it is, which the official clients read before they send a request again.",
                 "schema": {
@@ -6805,6 +6823,9 @@
             "description": "The conflicts of `runAgent`, among them those of `previous_response_id`. Only `idempotency_in_progress` passes by itself.",
             "headers": {
               "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "x-request-id": {
                 "$ref": "#/components/headers/RequestId"
               },
               "x-should-retry": {
@@ -6829,6 +6850,9 @@
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
               },
+              "x-request-id": {
+                "$ref": "#/components/headers/RequestId"
+              },
               "x-should-retry": {
                 "description": "`false` on a refusal that stays what it is, which the official clients read before they send a request again.",
                 "schema": {
@@ -6851,6 +6875,9 @@
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
               },
+              "x-request-id": {
+                "$ref": "#/components/headers/RequestId"
+              },
               "x-should-retry": {
                 "description": "`false` on a refusal that stays what it is, which the official clients read before they send a request again.",
                 "schema": {
@@ -6871,6 +6898,9 @@
             "description": "The refusals of `runAgent` with this status.",
             "headers": {
               "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "x-request-id": {
                 "$ref": "#/components/headers/RequestId"
               },
               "x-should-retry": {
@@ -6902,6 +6932,9 @@
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
               },
+              "x-request-id": {
+                "$ref": "#/components/headers/RequestId"
+              },
               "x-should-retry": {
                 "description": "`false` on a refusal that stays what it is, which the official clients read before they send a request again.",
                 "schema": {
@@ -6918,6 +6951,9 @@
             "description": "Unexpected server error. The run may have been launched, so no client is asked to retry.",
             "headers": {
               "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "x-request-id": {
                 "$ref": "#/components/headers/RequestId"
               },
               "x-should-retry": {
@@ -6947,6 +6983,9 @@
             },
             "headers": {
               "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "x-request-id": {
                 "$ref": "#/components/headers/RequestId"
               },
               "x-should-retry": {
@@ -7002,6 +7041,9 @@
               },
               "Appstrate-Version": {
                 "$ref": "#/components/headers/AppstrateVersion"
+              },
+              "x-request-id": {
+                "$ref": "#/components/headers/RequestId"
               }
             },
             "content": {
@@ -7072,6 +7114,9 @@
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
               },
+              "x-request-id": {
+                "$ref": "#/components/headers/RequestId"
+              },
               "x-should-retry": {
                 "description": "`false` on a refusal that stays what it is, which the official clients read before they send a request again.",
                 "schema": {
@@ -7092,6 +7137,9 @@
             "description": "No valid credential.",
             "headers": {
               "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "x-request-id": {
                 "$ref": "#/components/headers/RequestId"
               },
               "x-should-retry": {
@@ -7116,6 +7164,9 @@
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
               },
+              "x-request-id": {
+                "$ref": "#/components/headers/RequestId"
+              },
               "x-should-retry": {
                 "description": "`false` on a refusal that stays what it is, which the official clients read before they send a request again.",
                 "schema": {
@@ -7136,6 +7187,9 @@
             "description": "No such run, or one the caller cannot read.",
             "headers": {
               "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "x-request-id": {
                 "$ref": "#/components/headers/RequestId"
               },
               "x-should-retry": {
@@ -7167,6 +7221,9 @@
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
               },
+              "x-request-id": {
+                "$ref": "#/components/headers/RequestId"
+              },
               "x-should-retry": {
                 "description": "`false` on a refusal that stays what it is, which the official clients read before they send a request again.",
                 "schema": {
@@ -7183,6 +7240,9 @@
             "description": "Unexpected server error (`internal_error`).",
             "headers": {
               "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "x-request-id": {
                 "$ref": "#/components/headers/RequestId"
               },
               "x-should-retry": {
@@ -7242,6 +7302,9 @@
               },
               "Appstrate-Version": {
                 "$ref": "#/components/headers/AppstrateVersion"
+              },
+              "x-request-id": {
+                "$ref": "#/components/headers/RequestId"
               }
             },
             "content": {
@@ -7287,6 +7350,9 @@
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
               },
+              "x-request-id": {
+                "$ref": "#/components/headers/RequestId"
+              },
               "x-should-retry": {
                 "description": "`false` on a refusal that stays what it is, which the official clients read before they send a request again.",
                 "schema": {
@@ -7307,6 +7373,9 @@
             "description": "No valid credential.",
             "headers": {
               "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "x-request-id": {
                 "$ref": "#/components/headers/RequestId"
               },
               "x-should-retry": {
@@ -7331,6 +7400,9 @@
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
               },
+              "x-request-id": {
+                "$ref": "#/components/headers/RequestId"
+              },
               "x-should-retry": {
                 "description": "`false` on a refusal that stays what it is, which the official clients read before they send a request again.",
                 "schema": {
@@ -7351,6 +7423,9 @@
             "description": "No such run, or one the caller cannot read.",
             "headers": {
               "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "x-request-id": {
                 "$ref": "#/components/headers/RequestId"
               },
               "x-should-retry": {
@@ -7375,6 +7450,9 @@
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
               },
+              "x-request-id": {
+                "$ref": "#/components/headers/RequestId"
+              },
               "x-should-retry": {
                 "description": "`false` on a refusal that stays what it is, which the official clients read before they send a request again.",
                 "schema": {
@@ -7395,6 +7473,9 @@
             "description": "Unexpected server error (`internal_error`).",
             "headers": {
               "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "x-request-id": {
                 "$ref": "#/components/headers/RequestId"
               },
               "x-should-retry": {
@@ -7424,6 +7505,9 @@
             },
             "headers": {
               "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "x-request-id": {
                 "$ref": "#/components/headers/RequestId"
               },
               "x-should-retry": {

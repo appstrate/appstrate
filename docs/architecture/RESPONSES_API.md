@@ -56,8 +56,8 @@ format is refused until somebody decides what it means here.
 | `output`               | what the caller may read of its transcript                                                                                             |
 
 An output item is a text the agent wrote (`message`) or a tool call (`mcp_call`, whose `server_label`
-is the integration's namespace). The system prompt, the task, reasoning, the platform's steps and what
-`runTranscriptWithheld` withholds are no items. What the run delivered with `output` is the last
+is the integration's namespace). The system prompt, the task, reasoning and the platform's
+steps are no items. What the run delivered with `output` is the last
 message, as JSON text. An item has the same id and content in the stream, in the final response and in
 a later read: `projectOutput` makes all three.
 

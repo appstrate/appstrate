@@ -7,12 +7,16 @@ import { responseStreamSchema } from "../sse-events.ts";
 
 const RESPONSE = { $ref: "#/components/schemas/Response" };
 const ERROR = { $ref: "#/components/schemas/ResponseError" };
+/** The request's id again, where the official clients read it. */
+const CLIENT_REQUEST_ID = { "x-request-id": { $ref: "#/components/headers/RequestId" } };
+const ANSWER_HEADERS = { ...STD_RESPONSE_HEADERS, ...CLIENT_REQUEST_ID };
 
 function refusal(description: string) {
   return {
     description,
     headers: {
       ...REQUEST_ID_ONLY_HEADERS,
+      ...CLIENT_REQUEST_ID,
       "x-should-retry": {
         description:
           "`false` on a refusal that stays what it is, which the official clients read before they send a request again.",
@@ -165,7 +169,7 @@ export const responsesPaths = {
           description:
             "The response, or its events with `stream: true`. One that has not ended and holds an `error`, as the `error` event of a stream, says that the run was launched and was not followed to its end: retrieve it.",
           headers: {
-            ...STD_RESPONSE_HEADERS,
+            ...ANSWER_HEADERS,
             "Idempotent-Replayed": { $ref: "#/components/headers/IdempotentReplayed" },
             RateLimit: { $ref: "#/components/headers/RateLimit" },
             "RateLimit-Policy": { $ref: "#/components/headers/RateLimitPolicy" },
@@ -217,7 +221,7 @@ export const responsesPaths = {
       responses: {
         "200": {
           description: "The response.",
-          headers: STD_RESPONSE_HEADERS,
+          headers: ANSWER_HEADERS,
           content: { "application/json": { schema: RESPONSE, example: EXAMPLE } },
         },
         "400": refusal(
@@ -248,7 +252,7 @@ export const responsesPaths = {
       responses: {
         "200": {
           description: "The response: cancelled, or as it had ended.",
-          headers: STD_RESPONSE_HEADERS,
+          headers: ANSWER_HEADERS,
           content: {
             "application/json": {
               schema: RESPONSE,

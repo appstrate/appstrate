@@ -33878,6 +33878,7 @@ export interface operations {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
                     "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    "x-request-id": components["headers"]["RequestId"];
                     "Idempotent-Replayed": components["headers"]["IdempotentReplayed"];
                     RateLimit: components["headers"]["RateLimit"];
                     "RateLimit-Policy": components["headers"]["RateLimitPolicy"];
@@ -33948,6 +33949,7 @@ export interface operations {
             400: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
                     /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
                     "x-should-retry"?: "false";
                     [name: string]: unknown;
@@ -33960,6 +33962,7 @@ export interface operations {
             401: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
                     /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
                     "x-should-retry"?: "false";
                     [name: string]: unknown;
@@ -33972,6 +33975,7 @@ export interface operations {
             402: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
                     /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
                     "x-should-retry"?: "false";
                     [name: string]: unknown;
@@ -33984,6 +33988,7 @@ export interface operations {
             403: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
                     /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
                     "x-should-retry"?: "false";
                     [name: string]: unknown;
@@ -33996,6 +34001,7 @@ export interface operations {
             404: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
                     /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
                     "x-should-retry"?: "false";
                     [name: string]: unknown;
@@ -34008,6 +34014,7 @@ export interface operations {
             409: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
                     /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
                     "x-should-retry"?: "false";
                     [name: string]: unknown;
@@ -34020,6 +34027,7 @@ export interface operations {
             410: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
                     /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
                     "x-should-retry"?: "false";
                     [name: string]: unknown;
@@ -34032,6 +34040,7 @@ export interface operations {
             413: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
                     /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
                     "x-should-retry"?: "false";
                     [name: string]: unknown;
@@ -34044,6 +34053,7 @@ export interface operations {
             422: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
                     /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
                     "x-should-retry"?: "false";
                     [name: string]: unknown;
@@ -34056,6 +34066,7 @@ export interface operations {
             429: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
                     /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
                     "x-should-retry"?: "false";
                     "Retry-After": components["headers"]["RetryAfter"];
@@ -34069,6 +34080,7 @@ export interface operations {
             500: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
                     /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
                     "x-should-retry"?: "false";
                     [name: string]: unknown;
@@ -34081,6 +34093,7 @@ export interface operations {
             503: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
                     /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
                     "x-should-retry"?: "false";
                     "Retry-After": components["headers"]["RetryAfter"];
@@ -34118,6 +34131,7 @@ export interface operations {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
                     "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    "x-request-id": components["headers"]["RequestId"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -34184,6 +34198,7 @@ export interface operations {
             400: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
                     /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
                     "x-should-retry"?: "false";
                     [name: string]: unknown;
@@ -34196,6 +34211,7 @@ export interface operations {
             401: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
                     /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
                     "x-should-retry"?: "false";
                     [name: string]: unknown;
@@ -34208,6 +34224,7 @@ export interface operations {
             403: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
                     /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
                     "x-should-retry"?: "false";
                     [name: string]: unknown;
@@ -34220,6 +34237,7 @@ export interface operations {
             404: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
                     /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
                     "x-should-retry"?: "false";
                     [name: string]: unknown;
@@ -34232,6 +34250,7 @@ export interface operations {
             429: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
                     /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
                     "x-should-retry"?: "false";
                     "Retry-After": components["headers"]["RetryAfter"];
@@ -34245,6 +34264,7 @@ export interface operations {
             500: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
                     /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
                     "x-should-retry"?: "false";
                     [name: string]: unknown;
@@ -34281,6 +34301,7 @@ export interface operations {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
                     "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    "x-request-id": components["headers"]["RequestId"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -34322,6 +34343,7 @@ export interface operations {
             400: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
                     /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
                     "x-should-retry"?: "false";
                     [name: string]: unknown;
@@ -34334,6 +34356,7 @@ export interface operations {
             401: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
                     /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
                     "x-should-retry"?: "false";
                     [name: string]: unknown;
@@ -34346,6 +34369,7 @@ export interface operations {
             403: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
                     /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
                     "x-should-retry"?: "false";
                     [name: string]: unknown;
@@ -34358,6 +34382,7 @@ export interface operations {
             404: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
                     /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
                     "x-should-retry"?: "false";
                     [name: string]: unknown;
@@ -34370,6 +34395,7 @@ export interface operations {
             409: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
                     /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
                     "x-should-retry"?: "false";
                     [name: string]: unknown;
@@ -34382,6 +34408,7 @@ export interface operations {
             500: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
                     /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
                     "x-should-retry"?: "false";
                     [name: string]: unknown;
@@ -34394,6 +34421,7 @@ export interface operations {
             503: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
                     /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
                     "x-should-retry"?: "false";
                     "Retry-After": components["headers"]["RetryAfter"];
