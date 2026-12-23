@@ -5,7 +5,7 @@ import { cn } from "@appstrate/ui/cn";
 import { MimeIcon } from "@appstrate/ui/components/mime-icon";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { SkeletonLine } from "../../components/skeleton-line";
-import { SpaceNameOf } from "../../components/space-name";
+import { RowSpaceTile } from "../../components/run-row";
 import type { FileDto } from "../../hooks/use-files";
 import type { useRunAgentName } from "../../hooks/use-run-agent-name";
 import { formatBytes } from "../../lib/format-bytes";
@@ -66,10 +66,9 @@ export function ConversationFileRow({
       </span>
       <span className="min-w-0 flex-1">
         <span className="text-foreground block truncate text-sm font-medium">{file.name}</span>
-        {/* The space goes under the facts where both do not fit, rather than cut them. */}
-        <span className="text-muted-foreground flex flex-wrap items-center gap-x-2 text-xs">
-          <span className="max-w-full min-w-0 truncate">{facts.filter(Boolean).join(" · ")}</span>
-          {named && <SpaceNameOf spaceId={file.spaceId} className="max-w-full" />}
+        <span className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-xs">
+          <span className="truncate">{facts.filter(Boolean).join(" · ")}</span>
+          {named && <RowSpaceTile spaceId={file.spaceId} />}
         </span>
       </span>
     </button>

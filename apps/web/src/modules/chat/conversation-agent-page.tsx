@@ -308,7 +308,7 @@ export function ConversationAgentPage({
             lead={<AgentTile run={run} names={names} className="size-10" />}
             title={title}
           >
-            <AgentFacts run={run} onPage />
+            <AgentFacts run={run} onPage spaced={names.spanning} />
           </PanelPageTitle>
         </div>
         {whole ? <AgentOutcome run={whole} /> : null}

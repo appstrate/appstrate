@@ -18,14 +18,14 @@ import type { TreeRun } from "../hooks/use-run-tree";
 import type { RunUnfolding } from "../hooks/use-unfolded-runs";
 import { runReference } from "../lib/run-title";
 import type { DataColumn } from "./data-table";
-import { RunIdentitySkeleton } from "./loading-skeletons";
-import { RunIdentity } from "./run-identity";
+import { RUN_ROW_MEDIA, RunIdentity } from "./run-identity";
 import { RunTotalCost } from "./run-total-cost";
 import { RunStatusBadge } from "./status-badge";
 import { RunTrigger } from "./run-trigger";
 import { useSpaceColumn } from "./space-column";
 import { UnfoldLead } from "./unfold-lead";
 import { SkeletonLine } from "./skeleton-line";
+import { CellPlaceholder } from "./table-cells";
 
 /** A listed run, or a sub-run unfolded under it (`level` from 1). */
 export type RunTableRow =
@@ -84,7 +84,7 @@ export function useRunColumns({
       // The row's name, though the status comes first: it carries the row's
       // link, stays in place when the table scrolls, and cannot be hidden.
       identity: true,
-      // A name of some twenty characters whole down to level 3.
+      // A name of some twenty characters whole down to level 2.
       width: 320,
       narrowWidth: 240,
       elastic: true,
@@ -112,7 +112,7 @@ export function useRunColumns({
           }
         />
       ),
-      placeholder: <RunIdentitySkeleton tile={!oneAgent} />,
+      placeholder: <CellPlaceholder icon={oneAgent ? undefined : RUN_ROW_MEDIA} twoLines />,
     },
     ...spaceColumn.map(({ id, header, cell }) => ({
       id,

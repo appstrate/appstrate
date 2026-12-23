@@ -60,6 +60,7 @@ import { useAgentReach } from "../hooks/use-agent-reach";
 import { CardGridSkeleton } from "./card-grid";
 import { FILE_ROW_MEDIA, FileTileSkeleton } from "./file-tile";
 import { CellPlaceholder } from "./table-cells";
+import { RUN_ROW_MEDIA } from "./run-identity";
 import { buttonVariants } from "@appstrate/ui/components/button";
 import { ShellHeaderActions } from "./shell-header-slots";
 import { ShellPageHeading } from "./shell-page-heading";
@@ -611,32 +612,17 @@ export function ListPageSkeleton({
   );
 }
 
-/** `RunIdentity`'s two lines, after the agent's tile unless the list is one agent's. */
-export function RunIdentitySkeleton({ tile = true }: { tile?: boolean }) {
-  return (
-    <div className="flex min-w-0 flex-1 items-center gap-3">
-      {tile && <Skeleton className="size-8 shrink-0 rounded-lg" />}
-      <div className="min-w-0 flex-1">
-        <SkeletonLine className="w-40 max-w-full text-sm font-medium" />
-        <SkeletonLine className="mt-0.5 w-28 max-w-full text-xs" />
-      </div>
-    </div>
-  );
-}
-
 /** A table row that leads with its object's identity (`CellIdentity`). */
 interface IdentityRow {
   /** The media tile's size and radius, as the column's `placeholder` draws it; none without. */
   media?: string;
   /** The row ends with the agent's run button, taller than the two lines on a touch screen. */
   run?: boolean;
-  /** Drawn instead of `CellPlaceholder`'s lines, by a column that has its own block. */
-  block?: ReactNode;
 }
 
 /** The runs table's rows, and how many filters its toolbar shows open (an agent's tab: no agent, no kind). */
-const RUN_ROW: IdentityRow = { block: <RunIdentitySkeleton /> };
-const ONE_AGENT_RUN_ROW: IdentityRow = { block: <RunIdentitySkeleton tile={false} /> };
+const RUN_ROW: IdentityRow = { media: RUN_ROW_MEDIA };
+const ONE_AGENT_RUN_ROW: IdentityRow = {};
 const RUN_FILTERS = 7;
 const ONE_AGENT_RUN_FILTERS = 5;
 
@@ -743,7 +729,7 @@ function TableBlocks({
         >
           {identity ? (
             <>
-              {identity.block ?? <CellPlaceholder icon={identity.media} twoLines />}
+              <CellPlaceholder icon={identity.media} twoLines />
               {identity.run && (
                 // The run button's box (`size="icon-sm"`), held but not drawn.
                 <span
@@ -761,7 +747,7 @@ function TableBlocks({
       ))}
     </>
   );
-  return framed ? <Card className="overflow-hidden">{body}</Card> : body;
+  return framed ? <Card className="@container/table overflow-hidden">{body}</Card> : body;
 }
 
 /** A collection under its title: `ListToolbar`, then `DataTable`'s frame, head and rows — or its cards. */
@@ -1162,27 +1148,26 @@ function MetricCardSkeleton() {
   );
 }
 
-/** `RowSpaceName`: a space's small tile and its name, in a row spanning spaces. */
+/** `RowSpaceName`: a space's small tile and its name, the tile alone in a narrow row. */
 function RowSpaceNameSkeleton() {
   return (
     <span className="flex shrink-0 items-center gap-1.5">
       <Skeleton className="size-4 shrink-0 rounded-[4px]" />
-      <SkeletonLine className="w-16 text-xs" />
+      <SkeletonLine className="w-16 text-xs @max-lg:hidden" />
     </span>
   );
 }
 
-/** `RunRow`: icon, agent and date, its space when `spanning`, status badge, duration. */
+/** `RunRow`: its identity, its space when `spanning`, its status: a glyph in a narrow row. */
 function RunRowSkeleton({ spanning = false }: { spanning?: boolean }) {
   return (
-    <div className="flex min-h-16 items-center gap-3 px-4 py-3">
-      <RunIdentitySkeleton />
+    <div className="@container flex min-h-16 items-center gap-3 px-4 py-3">
+      <CellPlaceholder icon={RUN_ROW_MEDIA} twoLines />
       {spanning && <RowSpaceNameSkeleton />}
       {/* `RunStatusBadge`'s own wrapper: its line box makes the row's badge column taller than the badge. */}
       <span className="relative shrink-0">
-        <SkeletonBadge className="w-16" />
+        <SkeletonBadge className="w-16 @max-lg:w-4" />
       </span>
-      <SkeletonLine className="w-14 text-xs" />
     </div>
   );
 }

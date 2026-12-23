@@ -32,6 +32,13 @@ describe("SubRunsPill", () => {
     expect(pill({ total: 1 }).spoken).toBe("1 sous-run");
   });
 
+  it("keeps the figures alone in a narrow container when compact", () => {
+    const html = render(<SubRunsPill subRuns={makeSubRuns({ total: 5, failed: 1 })} compact />);
+    expect(html).toContain('<span class="@xs:hidden"> · 1</span>');
+    expect(html).toContain('<span class="hidden @xs:inline"> · 1 échec</span>');
+    expect(html).toContain('<span class="sr-only">5 sous-runs, 1 échec</span>');
+  });
+
   it("draws nothing for a run with none below it", () => {
     expect(render(<SubRunsPill subRuns={null} />)).toBe("");
   });

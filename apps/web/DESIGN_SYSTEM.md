@@ -816,8 +816,10 @@ surface that picks a model uses this component.
   output, files) lives on the run's own page. A list is on one « Niveau »: « Racines » (the runs
   page's default) unfolds each run's sub-runs in place, « Tous » (an agent's tab's) is flat. When
   the filters also match sub-runs, or their count failed, a strip above the roots says so and leads
-  to « Tous ». The badges and the pill wrap under the name before it is cut, at every width; it is
-  whole for some twenty characters down to level 3.
+  to « Tous ». A run takes two lines at every width (`RunIdentity`), wherever it is listed: what
+  does not fit is cut, whole on hover, its duration never. On a line under 20rem the pill keeps its
+  figures alone and « Inline » leaves its room to the name; in a table under 32rem the tile does
+  too. A name of some twenty characters is whole down to level 2.
   `SubRunsPill` says how many runs are below one, how many failed or still go. An inline run has a
   name and no number. Déclencheur names what launched it, the parent run first (linked), then who,
   and a dash when nothing is recorded; only a sub-run unfolded under its parent leaves it blank.
@@ -1319,10 +1321,11 @@ its close button; on the desktop the header's toggle closes it.
 On a line the chevron (`UnfoldLead`) only ever unfolds, the rest of the line only ever opens its page.
 Agents (`conversation-agents-tab.tsx`) lists the runs the conversation launched, five sub-agents
 under a line once unfolded, then a link to its page, which lists them all: those that go, those that
-failed, the others. A line's facts say what matters at its stage: what is over and what is left
-while its sub-agents go, its duration and its tree's cost once done, its failure in red. Its name
-takes two lines at most; its facts wrap rather than be cut. Files (`conversation-files-tab.tsx`)
-says of each file its size and the agent that produced it, or that it was attached.
+failed, the others. A line's facts say what matters at its stage: what failed, is over and is left
+while its sub-agents go, its duration and its tree's cost once done, its failure in red. A line is
+its name and its facts, one line of text each, cut at the end: what matters least comes last. Its
+space is the tile alone, which its page names. Files (`conversation-files-tab.tsx`) says of each
+file, on the same two lines, its size and the agent that produced it, or that it was attached.
 Past ten rows both lists have the same tools (`panel-list-toolbar.tsx`): a search and filters stuck
 at the top, asked of the server, and groups by date with the conversation list's own headings (Agents
 puts those that go in a group before them). A search or a filter over Agents is a flat list of every

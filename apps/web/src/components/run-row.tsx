@@ -6,7 +6,7 @@ import { cn } from "@appstrate/ui/cn";
 import { RunStatusBadge } from "./status-badge";
 import { RunIdentity } from "./run-identity";
 import { useRunPageHref } from "../hooks/use-run-page-href";
-import { SpaceNameOf } from "./space-name";
+import { SpaceNameOf, SpaceTilesOf } from "./space-name";
 
 /**
  * A run as a dense list row on the dashboard, where runs are listed outside a table: its identity
@@ -29,12 +29,12 @@ export function RunRow({
   spanning?: boolean;
 }) {
   const href = useRunPageHref(run);
-  const className = "flex min-h-16 items-center gap-3 px-4 py-3";
+  const className = "@container flex min-h-16 items-center gap-3 px-4 py-3";
   const content = (
     <>
       <RunIdentity run={run} agent={{ name: agentName, identity: agent }} />
       {spanning && <RowSpaceName spaceId={run.spaceId} />}
-      <RunStatusBadge status={run.status} unread={run.unread} />
+      <RunStatusBadge status={run.status} compact unread={run.unread} />
     </>
   );
   return href ? (
@@ -52,8 +52,35 @@ export function RunRow({
 
 /**
  * The space of a row in a list spanning spaces, between its identity and its status: the runs
- * table's « Espace » cell, given at most a third of the row so the identity keeps the rest.
+ * table's « Espace » cell, given at most a third of the row so the identity keeps the rest. Its
+ * tile alone in a container under 32rem.
  */
 export function RowSpaceName({ spaceId }: { spaceId: string | undefined }) {
-  return <SpaceNameOf spaceId={spaceId} className="text-muted-foreground max-w-[33%] shrink" />;
+  return (
+    <>
+      <SpaceNameOf
+        spaceId={spaceId}
+        className="text-muted-foreground max-w-[33%] shrink @max-lg:hidden"
+      />
+      <RowSpaceTile spaceId={spaceId} className="hidden @max-lg:flex" />
+    </>
+  );
+}
+
+/** The space of a row with no room for its name: its tile, named on hover and to a screen reader. */
+export function RowSpaceTile({
+  spaceId,
+  className,
+}: {
+  spaceId: string | undefined;
+  className?: string;
+}) {
+  return (
+    <SpaceTilesOf
+      spaceIds={spaceId ? [spaceId] : []}
+      tilesOnly
+      interactive={false}
+      className={cn("shrink-0", className)}
+    />
+  );
 }

@@ -5,7 +5,8 @@ import { useTranslation } from "react-i18next";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { DataTable, type DataColumn, type RowBelow } from "./data-table";
 import type { RunTableRow } from "./run-columns";
-import { RunIdentitySkeleton } from "./loading-skeletons";
+import { RUN_ROW_MEDIA } from "./run-identity";
+import { CellPlaceholder } from "./table-cells";
 import { RunsReadError } from "./runs-read-error";
 import { UnfoldLead } from "./unfold-lead";
 import type { NamedRun } from "../hooks/use-run-agent-name";
@@ -59,7 +60,7 @@ export function RunsTable({
         muted: true,
         placeholders: loading,
         lead: <UnfoldLead level={1} />,
-        cells: { run: <RunIdentitySkeleton />, trigger: null },
+        cells: { run: <CellPlaceholder icon={RUN_ROW_MEDIA} twoLines />, trigger: null },
       };
     }
     if (!failure) return undefined;
