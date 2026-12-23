@@ -122,7 +122,7 @@ function run(id: string) {
   const store = createLargeResultStore({ maxBytesPerOwner: 1 << 27, maxTotalBytes: 1 << 27 });
   const port = memoryWorkspace();
   const budget = store.open({ kind: "run", orgId: "org", spaceId: "spc", id });
-  budget.tokenBudget.startTurn(900_000, 64_000);
+  budget.tokenBudget.startTurn(836_000);
   const finish = largeResultFinisher(budget, { workspace: { port } });
   let calls = 0;
   const call = async (tool: string, args: Record<string, unknown>) => {

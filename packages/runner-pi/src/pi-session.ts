@@ -72,15 +72,15 @@ type SessionSdk = Pick<
 
 /**
  * Report the context to `budget` at each assistant message, before its calls run: Pi awaits its
- * `message_end` handlers. The context is what the message's usage says; with no usage, the size
- * of the session's messages, by the estimate Pi then compacts on.
+ * `message_end` handlers. The context is what the message's usage says; when it states none, the
+ * sum of Pi's own estimates of the session's messages, this one included.
  */
 function contextReportExtension(
   budget: TokenBudget,
   { contextWindow, maxTokens }: Model<Api>,
   { calculateContextTokens, estimateTokens }: SessionSdk,
 ): ExtensionFactory {
-  const reserveTokens = deriveResponseReserveTokens(contextWindow, maxTokens);
+  const limit = contextWindow - deriveResponseReserveTokens(contextWindow, maxTokens);
   return (pi) => {
     pi.on("message_end", ({ message }, { sessionManager }) => {
       if (message.role !== "assistant") return;
@@ -90,7 +90,7 @@ function contextReportExtension(
           (sum, each) => sum + estimateTokens(each),
           0,
         );
-      budget.startTurn(contextWindow - held, reserveTokens);
+      budget.startTurn(limit - held);
     });
   };
 }
@@ -112,7 +112,7 @@ interface PiSessionOptions<S> {
   /** Registered under `model.provider`. Absent: none is registered. */
   apiKey?: string;
   extensionFactories: ExtensionFactory[];
-  /** The budget those tools' results go through, told what the context holds; `null`: none does. */
+  /** The budget those tools' results go through, told the room the context has; `null`: none does. */
   toolBudget: TokenBudget | null;
   /** Provider sampling temperature. Absent: the provider's own. */
   temperature?: number;

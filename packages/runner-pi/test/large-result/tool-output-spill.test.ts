@@ -29,7 +29,7 @@ describe("budgetMcpToolResult", () => {
   /** The budget of a turn whose context is far from full. */
   const roomyBudget = () => {
     const budget = new TokenBudget();
-    budget.startTurn(900_000, 64_000);
+    budget.startTurn(836_000);
     return budget;
   };
 

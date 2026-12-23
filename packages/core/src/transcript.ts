@@ -247,8 +247,10 @@ function entrySchema<R extends z.ZodType, X extends z.ZodRawShape>(reasoningPart
          */
         time_to_first_token_ms: z.number().int().nonnegative().optional(),
         /**
-         * From the opening of the response to its end; absent when unobserved. The response may
-         * open before the first token: the two durations then overlap.
+         * From the start of the response, as the loop sees it, to its end; absent when unobserved.
+         * That start is the opening of the response, which may precede the first token (the two
+         * durations then overlap), or the first token itself on a route that holds the opening
+         * back, as a subscription's does.
          */
         latency_ms: z.number().int().nonnegative().optional(),
         /**

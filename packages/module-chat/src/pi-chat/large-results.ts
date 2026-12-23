@@ -61,7 +61,7 @@ export interface LinkedToolResult {
 export interface TurnLargeResults {
   /** The turn's id: the owner segment of its links. */
   readonly id: string;
-  /** The budget of {@link link}: the turn's session reports to it what its context holds. */
+  /** What {@link link} spends, and `read_resource`: the turn's session reports its room to it. */
   readonly tokenBudget: ReturnType<LargeResultStore["open"]>["tokenBudget"];
   /**
    * The budget-and-link step of one tool result: text over the budget is kept and

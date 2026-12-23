@@ -7,13 +7,14 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import { CHARS_PER_TOKEN } from "@appstrate/core/token-budget";
 import { createLargeResultStore } from "../src/large-result/store.ts";
 import { unsafeSchema, type ExtensionFactory } from "../src/pi-sdk.ts";
+import { INLINE_CAP_TOKENS } from "../src/large-result/token-budget.ts";
 import { largeResultFinisher } from "../src/read-resource-tool.ts";
 import { runAgainstStub, stepsOf, stubGatewayModel, type StubRequest } from "./helpers.ts";
 
-/** 5 000 estimated tokens: under the inline cap. */
-const PART = "x".repeat(17_500);
+/** Under the inline cap. */
 const PART_TOKENS = 5_000;
 const KEPT = "Result too large to show inline";
 
@@ -31,18 +32,20 @@ function answer(delta: unknown, finish: string, usage: unknown): Response {
 
 /**
  * Runs an agent that makes `calls` calls of `read` in each of `turns` messages, each answered
- * {@link PART}, and answers for each turn how many of its results were kept aside.
+ * `partTokens` of text, and answers for each turn how many of its results were kept aside.
  */
 async function readingRun(options: {
   contextWindow?: number;
   maxTokens?: number;
   turns: number;
   calls?: number;
+  partTokens?: number;
   usage?: "absent";
 }) {
   const store = createLargeResultStore({ maxBytesPerOwner: 1 << 26, maxTotalBytes: 1 << 26 });
   const budget = store.open({ kind: "run", orgId: "org_1", spaceId: "spc_1", id: "run_1" });
   const finish = largeResultFinisher(budget);
+  const text = "x".repeat((options.partTokens ?? PART_TOKENS) * CHARS_PER_TOKEN);
   const kept: number[] = [];
   const read: ExtensionFactory = (pi) => {
     pi.registerTool({
@@ -52,7 +55,7 @@ async function readingRun(options: {
       parameters: unsafeSchema<Record<string, never>>({ type: "object", properties: {} }),
       execute: async (toolCallId) => {
         const result = await finish(
-          { content: [{ type: "text", text: PART }] },
+          { content: [{ type: "text", text }] },
           { toolCallId, integrationId: "files" },
         );
         if (JSON.stringify(result.content).includes(KEPT)) kept[kept.length - 1]!++;
@@ -119,7 +122,14 @@ describe("the tool budget of a Pi session", () => {
 
   it.each([
     ["the assumed window", {}],
-    ["a reserve smaller than one result", { contextWindow: 100_000, maxTokens: 4_096 }],
+    [
+      "a reserve smaller than one result",
+      { contextWindow: 128_000, maxTokens: 4_096, partTokens: INLINE_CAP_TOKENS },
+    ],
+    [
+      "a reserve far smaller than one result",
+      { contextWindow: 200_000, maxTokens: 2_048, partTokens: INLINE_CAP_TOKENS },
+    ],
     ["a provider that reports no usage", { usage: "absent" as const }],
   ])(
     "is given its room back by each compaction: %s",

@@ -131,6 +131,11 @@ describe("a chat turn's large tool results", () => {
       const byRange = text(await read.execute("call_3", { uri, offset: 0, limit: 100 }));
       expect(byRange).toContain("row 0000");
       expect(byRange).not.toContain(NEEDLE);
+
+      // Each read counts in what the turn's results may take.
+      const spent = largeResults.tokenBudget.turnTokens();
+      await read.execute("call_4", { uri, offset: 0, limit: 28_000 });
+      expect(largeResults.tokenBudget.turnTokens()).toBeGreaterThan(spent + 7_000);
     } finally {
       largeResults.release();
       await tools.close();

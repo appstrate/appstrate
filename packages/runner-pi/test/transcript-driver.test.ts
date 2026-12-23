@@ -132,7 +132,7 @@ describe("transcript driver — assistant messages", () => {
     });
   });
 
-  it("stamps each request's latency, from its first streamed event, and the window it ran against", () => {
+  it("stamps each request's latency, from its response's start, and the window it ran against", () => {
     let now = 0;
     const { session, messages } = drive({
       now: () => now,

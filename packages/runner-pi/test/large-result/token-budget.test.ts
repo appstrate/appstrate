@@ -8,12 +8,10 @@ import {
   TokenBudget,
 } from "../../src/large-result/token-budget.ts";
 
-const RESERVE = 16_000;
-
 /** A budget whose turn starts with `room` tokens left before the reserve. */
-function budgetWithRoom(room: number, reserve = RESERVE): TokenBudget {
+function budgetWithRoom(room: number): TokenBudget {
   const budget = new TokenBudget();
-  budget.startTurn(room + reserve, reserve);
+  budget.startTurn(room);
   return budget;
 }
 
@@ -54,7 +52,7 @@ describe("TokenBudget", () => {
     const budget = new TokenBudget();
     let held = 10_000;
     for (let turn = 0; turn < 150; turn++) {
-      budget.startTurn(1_000_000 - held, 64_000);
+      budget.startTurn(936_000 - held);
       expect(budget.tryReserve(5_000)).toBe(true);
       held += 5_000;
     }
@@ -66,19 +64,18 @@ describe("TokenBudget", () => {
     expect(budget.roomTokens()).toBe(-2_500);
 
     // The next message still holds it all: no room at all.
-    budget.startTurn(RESERVE - 2_600, RESERVE);
+    budget.startTurn(-2_600);
     expect(budget.tryReserve(1_000)).toBe(false);
 
     // Compacted.
-    budget.startTurn(90_000, RESERVE);
+    budget.startTurn(74_000);
     expect(fill(budget, 7_500)).toBe(10);
   });
 
-  it("never lets the result that uses up the room run past the window", () => {
-    // A reserve smaller than one result: 1 000 tokens of room, 5 000 in the window.
-    const budget = budgetWithRoom(1_000, 4_000);
-    expect(budget.tryReserve(5_001)).toBe(false);
-    expect(budget.tryReserve(5_000)).toBe(true);
+  it("takes the result that uses up the room whole, and nothing after it", () => {
+    const budget = budgetWithRoom(1);
+    expect(budget.tryReserve(INLINE_CAP_TOKENS)).toBe(true);
+    expect(budget.tryReserve(1)).toBe(false);
   });
 
   it("has no room before the session reported its context", () => {

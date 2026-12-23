@@ -738,6 +738,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
         readResourceToolFactory({
           description: describeRunResources(resources),
           resolve: createRunResourceResolver(resources, largeResults, owner),
+          toolBudget: budget.tokenBudget,
           hasWorkspace: workspace !== null,
         }),
         ...bound.extensions,

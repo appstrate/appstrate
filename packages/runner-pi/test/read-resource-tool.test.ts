@@ -37,6 +37,7 @@ describe("readResourceToolFactory with a resolver", () => {
   const tool = register({
     description: "Read a skill's file.",
     resolve: async (uri) => (uri === "skill://doc" ? { text, mimeType: "text/markdown" } : null),
+    toolBudget: null,
     hasWorkspace: false,
   });
 
@@ -70,7 +71,7 @@ describe("readResourceToolFactory with a resolver", () => {
 
   it("tells, on an unknown URI, what it reads and how the loop's other files are read", async () => {
     const refusal = (hasWorkspace: boolean) =>
-      register({ description: "Read.", resolve: async () => null, hasWorkspace })
+      register({ description: "Read.", resolve: async () => null, toolBudget: null, hasWorkspace })
         .execute("c", { uri: "notes.txt" })
         .then(
           () => "",
@@ -88,7 +89,12 @@ describe("readResourceToolFactory with a resolver", () => {
 
   it("tells, on a large-result link the loop does not hold, to call the tool again", async () => {
     for (const hasWorkspace of [false, true]) {
-      const reader = register({ description: "Read.", resolve: async () => null, hasWorkspace });
+      const reader = register({
+        description: "Read.",
+        resolve: async () => null,
+        toolBudget: null,
+        hasWorkspace,
+      });
       for (const id of ["run_0/01HZX0Q3ABCDEFGHJKMNPQRSTV", `run_1/${crypto.randomUUID()}`, ""]) {
         const uri = `appstrate://tool-output/${id}`;
         const read = reader.execute("c", { uri });
@@ -116,9 +122,10 @@ describe("readResourceToolFactory with a resolver and a renderer", () => {
   const turn: LargeResultOwner = { kind: "chat", orgId: "org_1", userId: "usr_1", id: "turn_1" };
   const lines = Array.from({ length: 4000 }, (_, i) => `row ${i}`).join("\n");
   const store = createLargeResultStore({ maxBytesPerOwner: 1 << 20, maxTotalBytes: 1 << 20 });
+  const budget = store.open(turn);
   const linked = linkLargeToolResult(
     { content: [{ type: "text", text: lines }] },
-    store.open(turn),
+    budget,
     "@acme/api",
   );
   const notice = (linked.content[0] as { text: string }).text;
@@ -128,6 +135,7 @@ describe("readResourceToolFactory with a resolver and a renderer", () => {
     description: "Read it.",
     uriDescription: "The URI.",
     resolve: async (asked) => store.read(turn, asked),
+    toolBudget: budget.tokenBudget,
     render: async (asked) => {
       rendered.push(asked);
       return { content: [{ type: "text", text: `rendered ${asked}` }], details: { uri: asked } };
@@ -156,6 +164,19 @@ describe("readResourceToolFactory with a resolver and a renderer", () => {
       "rendered skill://doc/SKILL.md",
     ]);
     expect(rendered).toEqual(["skill://doc/SKILL.md"]);
+  });
+
+  it("records the text of every read on the loop's budget, the last one never refused", async () => {
+    budget.tokenBudget.startTurn(10);
+    let read = 0;
+    for (const asked of [uri, uri, "skill://doc/SKILL.md"]) {
+      for (const text of texts(await tool.execute("c5", { uri: asked }))) {
+        read += estimateTokens(text);
+      }
+    }
+    expect(read).toBeGreaterThan(2 * INLINE_CAP_TOKENS);
+    expect(budget.tokenBudget.turnTokens()).toBe(read);
+    rendered.length = 0;
   });
 
   it("refuses a range or a pattern on a URI it renders, without rendering it", async () => {
@@ -264,6 +285,7 @@ describe("largeResultFinisher", () => {
     const tool = register({
       description: "Read a large tool result.",
       resolve: async (u) => store.read(owner, u),
+      toolBudget: null,
       hasWorkspace: false,
     });
     const first = (await tool.execute("c", { uri })) as { content: Array<{ text: string }> };

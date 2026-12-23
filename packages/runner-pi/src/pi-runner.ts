@@ -238,7 +238,7 @@ export interface PiRunnerOptions {
   extensionFactories?: ExtensionFactory[];
   /**
    * The budget the results of {@link extensionFactories}' tools go through (`largeResultFinisher`):
-   * the session reports to it what its context holds. `null`: no result is budgeted.
+   * the session reports to it the room its context has. `null`: no result is budgeted.
    */
   toolBudget: TokenBudget | null;
   /** Path where the credential store persists. Defaults to `/tmp/pi-auth/auth.json`. */

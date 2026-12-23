@@ -283,8 +283,8 @@ export function createTranscriptDriver(
   const verdict = createTurnVerdict();
   // User and tool-result messages are framed by `message_start` too: only an assistant's opens a response.
   let responseStartedAt: number | undefined;
-  // The first `message_update` of the message in progress: `message_start` only marks the
-  // response's headers.
+  // The first `message_update` of the message in progress. `message_start` marks the response's
+  // headers, or comes with that update on a route that holds it (`routeModelRequests`).
   let firstTokenAt: number | undefined;
   const sizing = options.contextWindow;
   const windowStamp =
