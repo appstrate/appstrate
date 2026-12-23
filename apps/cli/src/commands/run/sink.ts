@@ -51,7 +51,7 @@ import type { RunEvent } from "@appstrate/afps-runtime/types";
 import type { RunResult } from "@appstrate/afps-runtime/runner";
 import { readRunMetric, readTranscriptEntryEvent } from "@appstrate/afps-runtime/events";
 import { formatBytes } from "@appstrate/core/format";
-import { withoutReasoningSignatures, type TranscriptEntryBody } from "@appstrate/core/transcript";
+import { withoutProviderState, type TranscriptEntryBody } from "@appstrate/core/transcript";
 import { isTruncationMarker } from "@appstrate/core/bounded-content";
 import {
   formatToolArgsCompact,
@@ -286,11 +286,11 @@ function renderStep(
 function createJsonlSink(opts: SinkOptions, writeStdout: Writer): EventSink {
   return {
     async handle(event: RunEvent): Promise<void> {
-      // A reasoning signature proves the text to its model only: it never leaves the run. An
-      // entry that fails validation cannot be stripped, so it is not printed at all.
+      // A provider's state serves its model only: it never leaves the run. An entry that fails
+      // validation cannot be stripped, so it is not printed at all.
       const read = readTranscriptEntryEvent(event);
       let line: object = event;
-      if (read?.ok) line = { ...event, entry: withoutReasoningSignatures(read.entry) };
+      if (read?.ok) line = { ...event, entry: withoutProviderState(read.entry) };
       else if (read) {
         const { entry: _unreadable, ...rest } = event;
         line = { ...rest, entry_error: read.error };

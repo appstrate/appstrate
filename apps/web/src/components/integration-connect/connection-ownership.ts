@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { GovernanceLevel } from "@appstrate/shared-types";
+import type {
+  GovernanceLevel,
+  IntegrationConnection,
+  MeConnectionEntry,
+} from "@appstrate/shared-types";
 
 interface ConnectionOwnerFields {
   owner_type: "user" | "end_user";
@@ -42,4 +46,18 @@ export function connectionLockHintKey(
   return canConfigure
     ? "integration.connection.lock.spaceDefault"
     : "integration.connection.lock.spaceDefaultAsk";
+}
+
+type ReconnectBlock =
+  MeConnectionEntry["reconnect_blocked_by"] | IntegrationConnection["reconnect_blocked_by"];
+
+const RECONNECT_BLOCKED_KEY = {
+  unidentified_account: "connections.reconnectBlocked.unidentified_account",
+  no_space: "connections.reconnectBlocked.no_space",
+  this_space: "connections.reconnectBlocked.this_space",
+} as const satisfies Record<NonNullable<ReconnectBlock>, string>;
+
+/** `settings` key for why the owner cannot renew a connection where it is listed; null when it can. */
+export function reconnectBlockedKey(blockedBy: ReconnectBlock) {
+  return blockedBy ? RECONNECT_BLOCKED_KEY[blockedBy] : null;
 }

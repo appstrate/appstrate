@@ -65,7 +65,12 @@ import { extractFileIds } from "@appstrate/core/file-uri";
 import { getEnv } from "@appstrate/env";
 import { logger } from "../../lib/logger.ts";
 import { listResponse } from "@appstrate/core/list-query";
-import { olderThanTimestampCursor, scopedWhere, type DbOrTx } from "../../lib/db-helpers.ts";
+import {
+  olderThanTimestampCursor,
+  runNamed,
+  scopedWhere,
+  type DbOrTx,
+} from "../../lib/db-helpers.ts";
 import { orgOrSystemFilter } from "../../lib/package-helpers.ts";
 import { type Actor, actorFilter } from "../../lib/actor.ts";
 import { ownConversation } from "../../lib/own-conversation.ts";
@@ -80,6 +85,11 @@ import { enqueueStorageDeletion } from "../storage-deletion.ts";
 import { runWorkspaceDeletionJobs } from "../run-workspace-storage.ts";
 import { normalizeScope } from "@appstrate/core/naming";
 import { VERSION_SELECTOR_DRAFT } from "../agent-version-resolver.ts";
+import {
+  continuedRunId,
+  previousContextUnavailable,
+  type RunContinuation,
+} from "../run-continuation.ts";
 import type { LlmUsageLedgerRow, ModelCost } from "@appstrate/core/module";
 import type { ModelPayer } from "@appstrate/core/model-payer";
 import {
@@ -105,7 +115,7 @@ import type {
   SubRunsSummary,
   ListEnvelope,
 } from "@appstrate/shared-types";
-import { readOriginRuns } from "./origin-runs.ts";
+import { readRelatedRuns } from "./related-runs.ts";
 import { readSubRuns, runSums, summedRunColumns } from "./sub-runs.ts";
 
 export const RUN_HISTORY_FIELDS = ["checkpoint", "result"] as const;
@@ -218,6 +228,8 @@ const enrichedRunColumns = {
   originChatSessionId: runs.originChatSessionId,
   originToolCallId: runs.originToolCallId,
   rootRunId: runs.rootRunId,
+  previousRunId: runs.previousRunId,
+  conversationId: runs.conversationId,
   toolCallCount: runs.toolCallCount,
 } as const;
 
@@ -359,6 +371,8 @@ function runRowToWireDto(row: RunProjection): RunWireDto {
     origin_chat_session_id: row.originChatSessionId,
     origin_tool_call_id: row.originToolCallId,
     root_run_id: row.rootRunId,
+    previous_response_id: row.previousRunId,
+    conversation_id: row.conversationId,
     tool_call_count: row.toolCallCount,
   };
 }
@@ -468,10 +482,11 @@ function mapEnrichedRun(
   };
 }
 
-type RunRelatives = Pick<EnrichedRun, "origin_run" | "sub_runs">;
+type RunRelatives = Pick<EnrichedRun, "origin_run" | "previous_run" | "sub_runs">;
 
 /**
- * What the rows of a page say of other runs, one read each and only when `fields` selects it.
+ * What the rows of a page say of other runs, only when `fields` selects it: one read for the runs
+ * they name, one for those below them.
  * `readable` = the runs the caller may read, whatever the list is filtered on.
  */
 async function readRunRelatives(
@@ -481,12 +496,17 @@ async function readRunRelatives(
   fields: ReadonlySet<string> | null,
 ): Promise<(row: RunProjection) => RunRelatives> {
   const rowsFor = (field: keyof RunRelatives) => (!fields || fields.has(field) ? rows : []);
-  const [originRuns, subRuns] = await Promise.all([
-    readOriginRuns(readable, rowsFor("origin_run")),
+  const [relatedRuns, subRuns] = await Promise.all([
+    readRelatedRuns(readable, [
+      ...rowsFor("origin_run").map((row) => row.originRunId),
+      ...rowsFor("previous_run").map((row) => row.previousRunId),
+    ]),
     readSubRuns(orgId, rowsFor("sub_runs")),
   ]);
+  const named = (id: string | null) => (id && relatedRuns.get(id)) || null;
   return (row) => ({
-    origin_run: (row.originRunId && originRuns.get(row.originRunId)) || null,
+    origin_run: named(row.originRunId),
+    previous_run: named(row.previousRunId),
     sub_runs: subRuns.get(row.id) ?? null,
   });
 }
@@ -668,6 +688,11 @@ interface CreateRunParams {
    * created. A link protects a file of the run's own space only.
    */
   consumedFileIds?: string[];
+  /**
+   * The files of earlier turns the run is given back, linked as its inputs are. One deleted since
+   * it was copied is left unlinked: the run holds its copy, and was not asked for it by name.
+   */
+  givenBackFileIds?: string[];
   scheduleId?: string;
   versionLabel?: string;
   versionRef?: string;
@@ -761,6 +786,8 @@ interface CreateRunParams {
   launchOrigin?: LaunchOrigin | undefined;
   /** The run that launched this one with `start_run`: it joins its tree, under the tree's cap. */
   treeParentRunId?: string | undefined;
+  /** The conversation the run joins by continuing its last turn (`resolveRunContinuation`). */
+  continuation?: RunContinuation | undefined;
 }
 
 /** A tree root's living (`pending`/`running`) descendants, at most; its depth is unbounded. */
@@ -812,6 +839,35 @@ function launchOriginColumns(origin: LaunchOrigin | undefined) {
     originToolCallId: origin?.toolCallId ?? null,
     chatEndOwed: chatSessionId !== null,
   };
+}
+
+/**
+ * The turns judged before preflight, checked in the run's transaction: the admission key it holds is
+ * the one a deletion of runs takes, so none can go between this check and the INSERT.
+ */
+async function assertTurnsStored(
+  tx: DbTx,
+  scope: SpaceScope,
+  continuation: RunContinuation,
+): Promise<void> {
+  const [stored] = await tx
+    .select({ n: count() })
+    .from(runs)
+    .where(
+      scopedWhere(runs, {
+        orgId: scope.orgId,
+        spaceId: scope.spaceId,
+        extra: [
+          inArray(
+            runs.id,
+            continuation.turns.map((turn) => turn.runId),
+          ),
+        ],
+      }),
+    );
+  if (stored?.n !== continuation.turns.length) {
+    throw previousContextUnavailable(continuedRunId(continuation));
+  }
 }
 
 /** What a launch's origin names that still exists, as `createRun` resolves it under lock. */
@@ -933,22 +989,27 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
         throw notFound(`Version '${params.versionRef}' of '${packageId}' no longer exists`);
     }
 
-    const consumedFileIds = [...new Set(params.consumedFileIds ?? [])];
-    if (consumedFileIds.length > 0) {
+    const consumedFileIds = params.consumedFileIds ?? [];
+    const inputFileIds = [...new Set([...consumedFileIds, ...(params.givenBackFileIds ?? [])])];
+    let linkedFileIds: string[] = [];
+    if (inputFileIds.length > 0) {
       // Org-scoped, not space-scoped: an input resolves in its file's own space
       // (`resolveFilesAcrossSpaces`), which may be another than the run's.
-      const available = await tx
+      const rows = await tx
         .select({ id: files.id })
         .from(files)
-        .where(and(inArray(files.id, consumedFileIds), eq(files.orgId, scope.orgId)))
+        .where(and(inArray(files.id, inputFileIds), eq(files.orgId, scope.orgId)))
         .for("update");
-      if (available.length !== consumedFileIds.length) {
+      linkedFileIds = rows.map((row) => row.id);
+      if (!consumedFileIds.every((id) => linkedFileIds.includes(id))) {
         throw conflict(
           "file_unavailable",
           "One or more input files were deleted before the run could be created",
         );
       }
     }
+
+    if (params.continuation) await assertTurnsStored(tx, scope, params.continuation);
 
     const origin = await resolveLaunchOrigin(tx, scope, params.launchOrigin);
     const rootRunId = params.treeParentRunId
@@ -1014,6 +1075,8 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
       payerUserId: params.payerUserId ?? null,
       ...launchOriginColumns(origin.stored),
       rootRunId,
+      previousRunId: params.continuation ? continuedRunId(params.continuation) : null,
+      conversationId: params.continuation?.conversationId ?? null,
       ...(params.connectionOverrides !== undefined
         ? { connectionOverrides: params.connectionOverrides }
         : {}),
@@ -1028,11 +1091,11 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
         : {}),
     });
 
-    if (consumedFileIds.length > 0) {
+    if (linkedFileIds.length > 0) {
       await tx
         .insert(fileLinks)
         .values(
-          consumedFileIds.map((fileId) => ({
+          linkedFileIds.map((fileId) => ({
             fileId,
             consumerRunId: id,
             // Tenant column, enforced by the two composite FKs on
@@ -1843,12 +1906,6 @@ export async function readRunStatus(scope: OrgScope, runId: string): Promise<Run
 }
 
 export async function getRun(scope: SpaceScope, id: string) {
-  const conditions = [
-    eq(runs.id, id),
-    eq(runs.orgId, scope.orgId),
-    eq(runs.spaceId, scope.spaceId),
-  ];
-
   const [row] = await db
     .select({
       id: runs.id,
@@ -1861,9 +1918,12 @@ export async function getRun(scope: SpaceScope, id: string) {
       // Raw input snapshot (file fields keep their `upload://` URIs) — read
       // by the `rerun_from` path to replay the same input on a new run.
       input: runs.input,
+      // Same path: a replayed turn continues the run it continued.
+      previousRunId: runs.previousRunId,
+      conversationId: runs.conversationId,
     })
     .from(runs)
-    .where(and(...conditions))
+    .where(runNamed(scope, id))
     .limit(1);
   return row ?? null;
 }
@@ -2043,6 +2103,8 @@ interface ScopedRunListOptions {
   actor?: Actor | null;
   status?: RunStatus[];
   search?: string;
+  /** Only the runs that continue this one. */
+  previousRunId?: string;
   /** Caller's run-read predicate (`runVisibilityFilter`); absent = no narrowing. */
   visibility?: SQL;
   canReadAgentInput?: boolean;
@@ -2055,10 +2117,12 @@ function listScopedRuns(scope: SpaceScope, target: SQL, options: ScopedRunListOp
     eq(runs.spaceId, scope.spaceId),
     options.visibility,
   )!;
+  const { previousRunId } = options;
+  const continuing = previousRunId ? eq(runs.previousRunId, previousRunId) : undefined;
   return listRunsWithFilter(
     scope.orgId,
     reach,
-    and(reach, target, ...runListConditions(options))!,
+    and(reach, target, continuing, ...runListConditions(options))!,
     { limit: options.limit ?? 20, startingAfter: options.startingAfter },
     options.actor ?? null,
     () => options.canReadAgentInput ?? false,
@@ -2104,6 +2168,7 @@ function globalRunConditions(
     originRunId,
     level,
     rootRunId,
+    previousRunId,
     packageId,
     search,
     unread = false,
@@ -2120,9 +2185,10 @@ function globalRunConditions(
   if (startDate) conditions.push(gte(runs.startedAt, startDate));
   if (endDate) conditions.push(lte(runs.startedAt, endDate));
   if (packageId) conditions.push(eq(runs.packageId, packageId));
-  if (originRunId) conditions.push(eq(runs.originRunId, originRunId));
+  if (originRunId) conditions.push(eq(runs.originRunId, toPgSafe(originRunId)));
   if (level) conditions.push(level === "root" ? isNull(runs.rootRunId) : isNotNull(runs.rootRunId));
-  if (rootRunId) conditions.push(eq(runs.rootRunId, rootRunId));
+  if (rootRunId) conditions.push(eq(runs.rootRunId, toPgSafe(rootRunId)));
+  if (previousRunId) conditions.push(eq(runs.previousRunId, toPgSafe(previousRunId)));
   if (spaceKind) {
     // One more AND on top of the reach: it can only narrow. A personal space has an owner.
     const kindOfSpace = db

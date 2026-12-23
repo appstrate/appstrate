@@ -28,6 +28,9 @@ import { API_KEY_PREFIX, validateApiKey } from "../services/api-keys.ts";
 import { requireOrgContext } from "../middleware/org-context.ts";
 import { mcpOriginGuard } from "../middleware/mcp-origin.ts";
 import { requirePlatformRealm } from "../middleware/realm-guard.ts";
+import { beginAuthorization } from "../middleware/stream-authorization.ts";
+import { apiKeyCredential, sessionCredential } from "../services/realtime.ts";
+import { RESPONSES_PATH } from "../services/responses/error.ts";
 import { isEndUserInSpace } from "../services/end-users.ts";
 import { ApiError, unauthorized } from "./errors.ts";
 import {
@@ -154,6 +157,9 @@ export function applyAuthPipeline(app: Hono<AppEnv>, opts: AuthPipelineOptions):
     return oauthRateLimitResponse(c.req.path, res);
   });
 
+  // A response is answered for as long as its run lasts.
+  app.on("POST", RESPONSES_PATH, beginAuthorization);
+
   // Auth middleware: module strategies → Bearer API key → session cookie.
   app.use("*", async (c, next) => {
     if (skipAuth(c.req.path, publicPaths(), c.req.raw.headers)) return next();
@@ -234,6 +240,7 @@ export function applyAuthPipeline(app: Hono<AppEnv>, opts: AuthPipelineOptions):
         // token (CLI as the full user) picks its org via `X-Org-Id` like a
         // cookie session. A strategy meaning "nothing" must not defer.
         c.set("authMethod", resolution.authMethod);
+        c.set("credential", { kind: "token", expiresAt: resolution.expiresAt ?? null });
         if (resolution.spaceId !== undefined) {
           c.set("spaceId", resolution.spaceId);
           c.set("credentialSpaceId", resolution.spaceId);
@@ -284,6 +291,7 @@ export function applyAuthPipeline(app: Hono<AppEnv>, opts: AuthPipelineOptions):
       c.set("authMethod", "api_key");
       c.set("principalKind", "delegate");
       c.set("apiKeyId", keyInfo.keyId);
+      c.set("credential", apiKeyCredential(keyInfo));
       c.set("spaceId", keyInfo.spaceId);
       c.set("credentialSpaceId", keyInfo.spaceId);
 
@@ -352,6 +360,7 @@ export function applyAuthPipeline(app: Hono<AppEnv>, opts: AuthPipelineOptions):
     });
     c.set("authMethod", "session");
     c.set("principalKind", "user");
+    c.set("credential", sessionCredential(session.session));
     // Resolve the user's realm so the realm guard middleware below can
     // reject cookie sessions minted for a non-platform audience (OIDC
     // end-users) from hitting platform routes. The realm is denormalized

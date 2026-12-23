@@ -32,6 +32,7 @@ import { resolveSpaceRole, spacePermissions } from "../lib/space-role.ts";
 import { actorRunSpaces, loadSpaceAccess } from "../lib/space-lookup.ts";
 import { effectivePermissions, orgPermissions, toScopeCeiling } from "../lib/permissions.ts";
 import { agentExecutionBlock } from "../lib/package-access.ts";
+import { continuesRun } from "../lib/run-visibility.ts";
 import {
   assertConnectionOverridesAllowed,
   connectionOverridesSchema,
@@ -47,9 +48,11 @@ import { getPackageSettingsInForce } from "./package-settings.ts";
 import { resolveRunInput, type ParsedInput, type RunInputCaller } from "./input-parser.ts";
 import { FILE_CONTENT_GRANT, resolveFilesAcrossSpaces } from "./files.ts";
 import { deleteRunWorkspace } from "./run-workspace-storage.ts";
+import { filesConsumedEvents } from "./run-input-files.ts";
 import { toLaunchOverrides } from "./integration-connection-resolver.ts";
 import type { IntegrationManifestCache } from "./integration-service.ts";
 import { prepareAndExecuteRun, resolveRunPreflight } from "./run-pipeline.ts";
+import { resolveRunContinuation } from "./run-continuation.ts";
 import { runInlinePreflight } from "./inline-run-preflight.ts";
 import {
   assertContextFilesFieldAvailable,
@@ -156,8 +159,8 @@ async function actorPermissions(
     const member = await actorRunSpaces(actor, orgId, [spaceId]);
     if (!member.has(spaceId)) return none;
     // An end-user runs agents of a space it belongs to (as a schedule it created does) and reads
-    // its own files there. One a key names holds what the key holds.
-    if (!key) return new Set(["agents:run", FILE_CONTENT_GRANT]);
+    // its own runs and files there. One a key names holds what the key holds.
+    if (!key) return new Set(["agents:run", "runs:read", FILE_CONTENT_GRANT]);
   }
   const userId = key?.userId ?? actor.id;
   const snapshot = await loadSpaceAccess(spaceId, orgId, userId);
@@ -389,6 +392,20 @@ async function launchNamedChild(
     agent,
     request.version,
   );
+  const continuation =
+    request.previousResponseId === undefined
+      ? undefined
+      : await resolveRunContinuation(
+          { orgId, spaceId },
+          {
+            agent: effective,
+            overrideVersionLabel,
+            previousRunId: request.previousResponseId,
+            // Beside what its actor may continue: the runs it launched itself.
+            mayContinue: (run) =>
+              run.originRunId === caller.runId || continuesRun(held, actor, run),
+          },
+        );
   const settings = await getPackageSettingsInForce({ orgId, spaceId }, agent.id);
   assertConnectionOverridesAllowed(
     effective.manifest as unknown as Record<string, unknown>,
@@ -414,7 +431,7 @@ async function launchNamedChild(
       { input: request.input },
       runId,
       inputSchema ? asJSONSchemaObject(inputSchema) : undefined,
-      { editorDefaults: settings.values, lockedFields: settings.locked },
+      { editorDefaults: settings.values, lockedFields: settings.locked, continuation },
     );
     // The parent stopped meanwhile: it launches no run nobody would wait for.
     signal.throwIfAborted();
@@ -429,6 +446,8 @@ async function launchNamedChild(
       files: input.uploadedFiles,
       pendingFiles: input.pendingFiles,
       consumedFileIds: input.consumedFiles?.map((file) => file.id),
+      givenBackFileIds: input.givenBackFiles?.map((file) => file.id),
+      leftOutFiles: input.leftOutFiles,
       modelIds: [...(request.modelId ? [request.modelId] : []), ...settings.modelIds],
       generationConfig: settings.generationConfig,
       generationConfigOverride: request.generation ?? null,
@@ -436,6 +455,7 @@ async function launchNamedChild(
       overrideVersionLabel,
       spaceId,
       runTree: treeLaunch(launch, request, null),
+      continuation,
       launchOverrides,
       manifestCache,
     });
@@ -572,13 +592,7 @@ async function auditLaunch(
       resourceId: runId,
       after: { ...after, origin: "platform", parentRunId: caller.runId },
     },
-    ...(parsed.consumedFiles ?? []).map((file) => ({
-      ...by,
-      action: "file.consumed",
-      resourceType: "file",
-      resourceId: file.id,
-      after: { runId, fileSpaceId: file.spaceId },
-    })),
+    ...filesConsumedEvents(runId, parsed).map((event) => ({ ...by, ...event })),
   ]);
 }
 

@@ -27,7 +27,10 @@ import { ConnectionVariablesLine } from "../integration-connect/connection-varia
 import { reconnectWithScopesAction } from "../integration-connect/reconnect-with-scopes";
 import { useHostedConnectPopup } from "../integration-connect/use-hosted-connect-popup";
 import { ConnectionDeleteConfirm } from "../integration-connect/connection-delete-confirm";
-import { connectionLockHintKey } from "../integration-connect/connection-ownership";
+import {
+  connectionLockHintKey,
+  reconnectBlockedKey,
+} from "../integration-connect/connection-ownership";
 import {
   useRenameIntegrationConnection,
   useConnectionShare,
@@ -331,7 +334,8 @@ export function SharingCell({
 
 /**
  * Every deed of the row sits in its « … » menu: rename, reconnect, then delete. Reconnecting is
- * offered whatever the row's health; a dead row that cannot be renewed offers a replacement.
+ * offered whatever the row's health, greyed with the reason when the server refuses it to the
+ * owner; a dead row that cannot be renewed offers a replacement.
  */
 export function ConnectionActionsCell({
   connection,
@@ -396,6 +400,7 @@ export function ConnectionActionsCell({
     lockKey,
   );
   const canReach = useCanReach();
+  const blockedKey = reconnectBlockedKey(connection.reconnect_blocked_by);
   const needsRepair = isOwn && connection.needs_reconnection;
   return (
     <>
@@ -430,8 +435,13 @@ export function ConnectionActionsCell({
               });
             },
             disabled: awaitingClients || noClientServes,
-            reason: noClientServes ? t("integration.connection.reconnectNoClient") : undefined,
-            hidden: !canRenew,
+            reason: noClientServes
+              ? t("integration.connection.reconnectNoClient")
+              : blockedKey
+                ? t(blockedKey)
+                : undefined,
+            // Refused to its owner, it stays to say why; a colleague's row never offers it.
+            hidden: !canRenew && !blockedKey,
             testId: `connection-reconnect-${connection.id}`,
           },
           reconnectWithScopesAction({

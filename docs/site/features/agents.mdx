@@ -14,7 +14,7 @@ An agent is an [AFPS package](/features/packages) of type `agent`. It is made of
 
 At run time Appstrate assembles the agent, its [skills](/features/skills), its [integrations](/integrations/how-integrations-work) and the [tools](/features/tools) they bring, starts a sandbox when one of its integrations runs locally (see [Sandbox and Sidecar](/features/sandbox-and-sidecar)), and lets the model loop until it calls the `output` tool, finishes, fails, or hits the timeout.
 
-On a run the platform hosts, plain text the model writes outside a tool call is never delivered to the user; only a run launched by a [run](/features/tools#child-runs) or by a [chat conversation](/using-appstrate/chat) that calls no `output` returns its last message, to what launched it (Preview). In a [remote run](/features/runs#remote-runs) started with `appstrate run`, the user reads the model's messages in the terminal. On a hosted run, results leave through tools: `output` for structured data, `log` for progress, and `publish_file` for files, plus, when the run has a workspace, files written under `./outputs/` (see [Files](/features/files)).
+On a run the platform hosts, plain text the model writes outside a tool call is never delivered to the user; only a run launched by a [run](/features/tools#child-runs) or by a [chat conversation](/using-appstrate/chat) that calls no `output` returns its last message, to what launched it (Preview). An application that calls the agent through the [Responses API](/api/responses-api) receives every message, and takes the last one for the answer (Preview). In a [remote run](/features/runs#remote-runs) started with `appstrate run`, the user reads the model's messages in the terminal. On a hosted run, results leave through tools: `output` for structured data, `log` for progress, and `publish_file` for files, plus, when the run has a workspace, files written under `./outputs/` (see [Files](/features/files)).
 
 ## Drafts, versions and where an agent lives
 
@@ -166,6 +166,15 @@ curl -X PUT https://your-instance/api/agents/@acme/support-triage/input-settings
 
 Without `agents:read`, run responses return `input: null` for registered agents, so editor-imposed values stay private.
 
+#### An agent people talk to
+
+Two field names have a meaning by convention (Preview):
+
+- **`message`**, a string: what the user says. The [Responses API](/api/responses-api) fills it, and refuses an agent that does not declare it. It is also the natural field for the new message when you [continue a run](/features/runs#continuing-a-run).
+- **`history`**, an array of `{ role, text }` objects, `role` being `user` or `assistant`: what was said before, for an application that keeps the conversation itself. Declare it only if your application needs it: the Responses API refuses earlier messages for an agent without it, and continuing the previous run also gives the agent back what its tools read.
+
+They are ordinary fields everywhere else: the launch form shows them, a schedule can fill them, and the agent reads them in its **User Input**. A manifest with both is in [Prepare the agent](/api/responses-api#prepare-the-agent). Tell the agent in its prompt how to use `history`, if you declare it.
+
 ### Output
 
 The `output` tool takes one argument, `data`, the object to return. When `output.schema` is declared, it is the schema of `data`, and the model sees it in the tool definition. The call is validated in the sandbox and again on the server. A mismatch marks the run `failed`. The payload is still stored, never dropped.
@@ -212,7 +221,7 @@ The same per-space settings are also available through `PATCH /api/spaces/{id}/p
 
 ## Running an agent
 
-An agent can be launched from the web app, the API, the CLI, a [schedule](/features/scheduling), the [chat](/using-appstrate/chat) assistant or an [MCP client](/using-appstrate/mcp-clients). See [Runs](/features/runs).
+An agent can be launched from the web app, the API, an OpenAI client through the [Responses API](/api/responses-api) (Preview), the CLI, a [schedule](/features/scheduling), the [chat](/using-appstrate/chat) assistant or an [MCP client](/using-appstrate/mcp-clients). See [Runs](/features/runs). A run that has ended can be [continued](/features/runs#continuing-a-run) with a new message (Preview).
 
 An agent must be **active** in the space to be launched there. A space that has it switched off answers `404 agent_not_active_in_space`, while reads keep working.
 

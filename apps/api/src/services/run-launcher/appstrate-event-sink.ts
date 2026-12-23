@@ -14,6 +14,7 @@
  * This module is the single writer of the `llm_usage` runner rows.
  */
 
+import type { EventReceipt } from "@appstrate/afps-runtime/interfaces";
 import type { RunEvent } from "@appstrate/afps-runtime/types";
 import { readRunMetric, readTranscriptEntryEvent } from "@appstrate/afps-runtime/events";
 import type { Db } from "@appstrate/db/client";
@@ -52,7 +53,8 @@ export function runToolCallCount(event: RunEvent): number {
 /**
  * Dispatch one {@link RunEvent} through the platform write-through table: a transcript entry is
  * appended (an invalid one is replaced by an `event_rejected` warning step), a metric feeds the
- * run's ledger, any other event writes nothing. `executor` is a parameter so the
+ * run's ledger, any other event writes nothing. Resolves with the id of the event's own entry,
+ * `undefined` when none was stored. `executor` is a parameter so the
  * ingestion path can pass its transaction: the `runs.last_event_sequence` CAS and the write
  * commit together.
  */
@@ -71,7 +73,7 @@ export async function persistRunEvent(
         inferenceRoute: InferenceRoute | null;
         modelCost?: ModelCost | null;
       } = {},
-): Promise<void> {
+): Promise<EventReceipt | undefined> {
   const transcript = readTranscriptEntryEvent(event);
   if (transcript) {
     // A `run_launched` step is the platform's record of a launch (`createRun`): a runner's is forged.
@@ -81,8 +83,8 @@ export async function persistRunEvent(
         ? "a run_launched step is recorded by the platform, never by a runner"
         : null;
     if (transcript.ok && error === null) {
-      await appendTranscriptEntry(scope, { runId }, transcript.entry, executor);
-      return;
+      const id = await appendTranscriptEntry(scope, { runId }, transcript.entry, executor);
+      return { entryId: String(id) };
     }
     logger.warn("run event rejected: invalid transcript entry", {
       runId,
@@ -95,11 +97,11 @@ export async function persistRunEvent(
       eventRejectedStep(event.type, `Event "${event.type}" was rejected: ${error}`),
       executor,
     );
-    return;
+    return undefined;
   }
 
   const metric = readRunMetric(event);
-  if (!metric) return;
+  if (!metric) return undefined;
   const { usage, cost } = metric;
   if (metric.invalidUsage) logger.warn("appstrate.metric: malformed usage dropped", { runId });
   if (metric.tiersDropped)
@@ -128,6 +130,7 @@ export async function persistRunEvent(
     // ingestion hot path nor fails it.
     scheduleRunMetricBroadcast(runId);
   }
+  return undefined;
 }
 
 /**

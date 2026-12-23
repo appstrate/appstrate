@@ -58,12 +58,11 @@ import {
 } from "@appstrate/core/chat-turn-metadata";
 import {
   boundTranscriptEntry,
-  TRANSCRIPT_PART_BYTE_LIMIT,
+  fitTranscriptEntry,
   transcriptEntryBodySchema,
   type TranscriptEntryBody,
 } from "@appstrate/core/transcript";
 import { transcriptStep } from "@appstrate/afps-runtime/events";
-import { fitTranscriptEntry } from "../../apps/api/src/services/state/transcript-fit.ts";
 import { describeDatabaseTarget, exitUnlessDatabaseNamed } from "./lib/database-target.ts";
 import { table } from "./lib/report-table.ts";
 import { rewriteFileReads } from "./0055-chat-file-read-receipts.ts";
@@ -72,6 +71,9 @@ import { rewriteChatContent } from "./0067-chat-resume-metadata.ts";
 import { rewriteRunNotice } from "./0072-chat-run-notice-links.ts";
 
 const SCRIPT = "scripts/migration/0074-unified-transcript.ts";
+
+/** Byte budget of one part of a converted entry. */
+const PART_BYTE_LIMIT = 64 * 1024;
 
 /** The conversation id the chat API accepts (`SESSION_ID_PATTERN`, `packages/module-chat/src/session-id.ts`). */
 const SESSION_ID_PATTERN = /^chs_[0-9a-f]{32}$/;
@@ -523,9 +525,9 @@ export function convertConversation(
   entries.forEach((planned, index) => {
     const parsed = transcriptEntryBodySchema.safeParse(planned.entry);
     if (parsed.success) {
-      // Bounded as the chat bounds it, then fitted as the store will (it refits nothing more).
+      // Bounded per part, then fitted as the store will (it refits nothing more).
       const safe = toPgSafe(parsed.data);
-      const bounded = boundTranscriptEntry(safe, TRANSCRIPT_PART_BYTE_LIMIT);
+      const bounded = boundTranscriptEntry(safe, PART_BYTE_LIMIT);
       const fitted = fitTranscriptEntry(bounded).entry;
       truncatedParts += countBoundedParts(safe, bounded);
       entryBoundedParts += countBoundedParts(bounded, fitted);

@@ -14,7 +14,7 @@
 import { describe, it, expect, beforeEach } from "bun:test";
 import type { Context } from "hono";
 import { db } from "@appstrate/db/client";
-import { uploads, runs, spaceRoles } from "@appstrate/db/schema";
+import { packages, uploads, runs, spaceRoles } from "@appstrate/db/schema";
 import { eq } from "drizzle-orm";
 import { truncateAll } from "../../helpers/db.ts";
 import {
@@ -23,8 +23,9 @@ import {
   addOrgMember,
   type TestContext,
 } from "../../helpers/auth.ts";
-import { seedSpace, seedSpaceMember, seedSpaceRole } from "../../helpers/seed.ts";
-import { parseRequestInput, isStrippedInlineMarker } from "../../../src/services/input-parser.ts";
+import { seedPackage, seedSpace, seedSpaceMember, seedSpaceRole } from "../../helpers/seed.ts";
+import { parseRequestInput, resolveReplayedRun } from "../../../src/services/input-parser.ts";
+import { strippedDataUriName } from "../../../src/services/run-input-files.ts";
 import { createFileFromUpload, createFileFromStream } from "../../../src/services/files.ts";
 import { _resetCacheForTesting } from "@appstrate/env";
 import { downloadRunFileStream } from "../../../src/services/run-workspace-storage.ts";
@@ -33,6 +34,7 @@ import { processStorageDeletionJobs } from "../../../src/services/storage-deleti
 import { uploadFile as storagePut, fileExists as storageExists } from "@appstrate/db/storage";
 import { ApiError } from "../../../src/lib/errors.ts";
 import type { JSONSchemaObject } from "@appstrate/core/form";
+import type { AppEnv } from "../../../src/types/index.ts";
 
 const UPLOAD_BUCKET = "uploads";
 const PDF_BYTES = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a]); // %PDF-1.4\n
@@ -109,8 +111,10 @@ function fakeCtx(ctx: {
 const READS_FILES: ReadonlySet<string> = new Set(["files:read"]);
 const READS_EVERY_RUN: ReadonlySet<string> = new Set(["files:read", "runs:read-all"]);
 
+const AGENT = "@acme/agent";
+
 /**
- * Insert a minimal prior-run row the rerun_from path can resolve. `userId` is
+ * Insert a minimal prior run of `AGENT` the rerun_from path can resolve. `userId` is
  * the principal that launched it: replaying a run is a run READ, so only its
  * launcher (or a `runs:read-all` holder) gets its input back.
  */
@@ -118,15 +122,30 @@ async function seedRun(
   scope: { orgId: string; spaceId: string },
   opts: { id: string; input: Record<string, unknown> | null; userId?: string },
 ): Promise<void> {
+  if ((await db.$count(packages, eq(packages.id, AGENT))) === 0) {
+    await seedPackage({ id: AGENT, orgId: scope.orgId });
+  }
   await db.insert(runs).values({
     id: opts.id,
     orgId: scope.orgId,
     spaceId: scope.spaceId,
-    packageId: null,
+    packageId: AGENT,
     status: "cancelled",
     input: opts.input,
     userId: opts.userId ?? null,
   });
+}
+
+/** What the launch does with `rerun_from`: resolve the run, then parse its input as a fresh one. */
+async function parseReplay(
+  c: Context<AppEnv>,
+  rerunFrom: string,
+  runId: string,
+  schema: JSONSchemaObject,
+  agentPackageId = AGENT,
+) {
+  const replayed = await resolveReplayedRun(c, { rerun_from: rerunFrom }, agentPackageId);
+  return parseRequestInput(c, {}, runId, schema, { replayed: replayed!.input });
 }
 
 describe("parseRequestInput — streamed file consume", () => {
@@ -382,9 +401,9 @@ describe("parseRequestInput — rerun_from (#634)", () => {
     await seedRun(scope, { id: priorRunId, input: { doc: `upload://${id}` }, userId: ctx.user.id });
 
     const newRunId = `run_${crypto.randomUUID()}`;
-    const result = await parseRequestInput(
+    const result = await parseReplay(
       fakeCtx({ ...scope, user: ctx.user }),
-      { rerun_from: priorRunId },
+      priorRunId,
       newRunId,
       fileSchema,
     );
@@ -508,12 +527,7 @@ describe("parseRequestInput — rerun_from (#634)", () => {
     const ctx = await createTestContext({ orgSlug: "org-rerun-both" });
     const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
     await expect(
-      parseRequestInput(
-        fakeCtx(scope),
-        { input: {}, rerun_from: "run_x" },
-        `run_${crypto.randomUUID()}`,
-        fileSchema,
-      ),
+      resolveReplayedRun(fakeCtx(scope), { input: {}, rerun_from: "run_x" }, AGENT),
     ).rejects.toMatchObject({ status: 400 });
   });
 
@@ -527,9 +541,9 @@ describe("parseRequestInput — rerun_from (#634)", () => {
     );
 
     await expect(
-      parseRequestInput(
+      parseReplay(
         fakeCtx({ orgId: other.orgId, spaceId: other.defaultSpaceId }),
-        { rerun_from: priorRunId },
+        priorRunId,
         `run_${crypto.randomUUID()}`,
         fileSchema,
       ),
@@ -540,18 +554,15 @@ describe("parseRequestInput — rerun_from (#634)", () => {
     const ctx = await createTestContext({ orgSlug: "org-rerun-agent" });
     const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
     const priorRunId = `run_${crypto.randomUUID()}`;
-    // seedRun stamps packageId NULL — any concrete agent id mismatches.
     await seedRun(scope, { id: priorRunId, input: {}, userId: ctx.user.id });
 
     await expect(
-      parseRequestInput(
+      parseReplay(
         fakeCtx({ ...scope, user: ctx.user }),
-        { rerun_from: priorRunId },
+        priorRunId,
         `run_${crypto.randomUUID()}`,
         fileSchema,
-        {
-          agentPackageId: "@acme/agent",
-        },
+        "@acme/another-agent",
       ),
     ).rejects.toMatchObject({ status: 409, code: "rerun_agent_mismatch" });
   });
@@ -564,9 +575,9 @@ describe("parseRequestInput — rerun_from (#634)", () => {
     await seedRun(scope, { id: priorRunId, input: {} });
 
     await expect(
-      parseRequestInput(
+      parseReplay(
         fakeCtx({ ...scope, endUser: { id: "eu_someone" } }),
-        { rerun_from: priorRunId },
+        priorRunId,
         `run_${crypto.randomUUID()}`,
         fileSchema,
       ),
@@ -587,9 +598,9 @@ describe("parseRequestInput — rerun_from (#634)", () => {
       .where(eq(uploads.id, id));
 
     await expect(
-      parseRequestInput(
+      parseReplay(
         fakeCtx({ ...scope, user: ctx.user }),
-        { rerun_from: priorRunId },
+        priorRunId,
         `run_${crypto.randomUUID()}`,
         fileSchema,
       ),
@@ -612,9 +623,9 @@ describe("parseRequestInput — rerun_from (#634)", () => {
     });
 
     await expect(
-      parseRequestInput(
+      parseReplay(
         fakeCtx({ ...scope, user: ctx.user }),
-        { rerun_from: priorRunId },
+        priorRunId,
         `run_${crypto.randomUUID()}`,
         fileSchema,
       ),
@@ -643,9 +654,9 @@ describe("parseRequestInput — rerun_from (#634)", () => {
     const priorRunId = `run_${crypto.randomUUID()}`;
     await seedRun(scope, { id: priorRunId, input: null, userId: ctx.user.id });
 
-    const result = await parseRequestInput(
+    const result = await parseReplay(
       fakeCtx({ ...scope, user: ctx.user }),
-      { rerun_from: priorRunId },
+      priorRunId,
       `run_${crypto.randomUUID()}`,
       // No file fields required — empty input passes an empty schema.
       { type: "object", properties: {} },
@@ -679,9 +690,9 @@ describe("parseRequestInput — rerun_from (#634)", () => {
       userId: member.id,
     });
     const rerun = () =>
-      parseRequestInput(
+      parseReplay(
         fakeCtx({ ...spaceB, user: { id: member.id }, orgRole: "member" }),
-        { rerun_from: priorRunId },
+        priorRunId,
         `run_${crypto.randomUUID()}`,
         fileSchema,
       );
@@ -783,16 +794,17 @@ describe("parseRequestInput — colliding file names (workspace-name hardening)"
   });
 });
 
-describe("isStrippedInlineMarker", () => {
-  it("matches only the payload-stripped marker shape (empty payload + name param)", () => {
-    expect(isStrippedInlineMarker("data:application/pdf;name=report.pdf;base64,")).toBe(true);
-    expect(isStrippedInlineMarker("data:text/plain;name=a%20b.txt;base64,")).toBe(true);
+describe("strippedDataUriName", () => {
+  it("reads the name of the payload-stripped marker, and of nothing else", () => {
+    expect(strippedDataUriName("data:application/pdf;name=report.pdf;base64,")).toBe("report.pdf");
+    expect(strippedDataUriName("data:text/plain;name=a%20b.txt;base64,")).toBe("a b.txt");
+    expect(strippedDataUriName("data:text/plain;name=50%.txt;base64,")).toBe("50%.txt");
     // Payload present → a real inline file, not the marker.
-    expect(isStrippedInlineMarker("data:text/plain;name=a.txt;base64,aGk=")).toBe(false);
+    expect(strippedDataUriName("data:text/plain;name=a.txt;base64,aGk=")).toBeNull();
     // No name param → a (broken) plain empty data URI, not the marker.
-    expect(isStrippedInlineMarker("data:text/plain;base64,")).toBe(false);
+    expect(strippedDataUriName("data:text/plain;base64,")).toBeNull();
     // Not a data URI at all.
-    expect(isStrippedInlineMarker("upload://upl_x")).toBe(false);
-    expect(isStrippedInlineMarker("data:text/plain;name=a.txt;base64")).toBe(false);
+    expect(strippedDataUriName("upload://upl_x")).toBeNull();
+    expect(strippedDataUriName("data:text/plain;name=a.txt;base64")).toBeNull();
   });
 });

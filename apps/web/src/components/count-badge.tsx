@@ -11,7 +11,8 @@ const TONE = {
 /**
  * A small count bubble (unread runs, notifications), capped at
  * « 99+ ». Nothing at zero, so a caller never guards it. `label` is what a
- * screen reader hears instead of the bare number.
+ * screen reader hears instead of the bare number; without one it hears nothing of the badge,
+ * whose control says the count itself.
  */
 export function CountBadge({
   count,
@@ -20,7 +21,7 @@ export function CountBadge({
   className,
 }: {
   count: number;
-  label: string;
+  label?: string;
   tone?: keyof typeof TONE;
   className?: string;
 }) {
@@ -28,6 +29,7 @@ export function CountBadge({
   return (
     <span
       aria-label={label}
+      aria-hidden={label === undefined || undefined}
       title={label}
       className={cn(
         "flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[0.6rem] leading-none font-medium",

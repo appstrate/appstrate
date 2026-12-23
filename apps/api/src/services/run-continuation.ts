@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Which run a launch may continue (`previous_response_id`), and the conversation it then joins. The
+ * one judgment of every door: the launch route, a run's own `start_run`, a replayed continuation.
+ */
+
+import { and, eq, inArray, sql } from "drizzle-orm";
+import { db } from "@appstrate/db/client";
+import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
+import { runs, transcriptEntries } from "@appstrate/db/schema";
+import { runNamed } from "../lib/db-helpers.ts";
+import { conflict, notFound } from "../lib/errors.ts";
+import type { SpaceScope } from "../lib/scope.ts";
+import type { LoadedPackage } from "../types/index.ts";
+import { draftVersionRef, versionRefOf } from "./agent-version-resolver.ts";
+import { getLatestVersionInfo } from "./package-versions.ts";
+
+/** What of a run says who may continue it. */
+const launcherColumns = {
+  userId: runs.userId,
+  endUserId: runs.endUserId,
+  originRunId: runs.originRunId,
+};
+
+/** Whether the caller of a launch may continue a run of its space (`continuesRun`). */
+type MayContinue = (run: {
+  userId: string | null;
+  endUserId: string | null;
+  originRunId: string | null;
+}) => boolean;
+
+/** One finished run of the conversation, as the run that continues it needs it. */
+export interface ConversationTurn {
+  runId: string;
+  status: (typeof runs.$inferSelect)["status"];
+  modelId: string | null;
+  /** The connection that served it; `null` for a platform key or an alias. */
+  modelCredentialId: string | null;
+  /** The values of its input that name a file: by its `appfile://` URI, or sent inline. */
+  fileValues: string[];
+}
+
+export interface RunContinuation {
+  conversationId: string;
+  /** From the run that opened the conversation to the one continued, never empty. */
+  turns: readonly [ConversationTurn, ...ConversationTurn[]];
+}
+
+export function continuedRunId({ turns }: RunContinuation): string {
+  return turns[turns.length - 1]!.runId;
+}
+
+/** A run of the chain is gone, purged, unreadable, or was executed outside the platform. */
+export function previousContextUnavailable(runId: string) {
+  return conflict(
+    "previous_run_context_unavailable",
+    `The context of run '${runId}' is no longer whole: it, or a run it continues, was deleted, has ` +
+      "no stored transcript, was executed outside the platform, or is not yours to continue. Launch " +
+      "the agent without `previous_response_id`, or continue an earlier run.",
+  );
+}
+
+/**
+ * The conversation a launch of `agent` joins by continuing `previousRunId`. Throws the refusal of the
+ * first rule the run breaks, a run the caller may not continue being a missing one; writes nothing.
+ */
+export async function resolveRunContinuation(
+  scope: SpaceScope,
+  launch: {
+    /** The agent the launch resolved, and the published version it runs (absent: the draft). */
+    agent: LoadedPackage;
+    overrideVersionLabel: string | undefined;
+    previousRunId: string;
+    mayContinue: MayContinue;
+  },
+): Promise<RunContinuation> {
+  const { agent, previousRunId, mayContinue } = launch;
+  const [previous] = await db
+    .select({
+      status: runs.status,
+      packageId: runs.packageId,
+      versionRef: runs.versionRef,
+      conversationId: runs.conversationId,
+      ...launcherColumns,
+    })
+    .from(runs)
+    .where(runNamed(scope, previousRunId))
+    .limit(1);
+  if (!previous || !mayContinue(previous)) throw notFound("Run not found");
+  if (previous.packageId !== agent.id) {
+    throw conflict(
+      "previous_run_agent_mismatch",
+      `Run '${previousRunId}' is not a run of '${agent.id}': an agent continues its own runs only`,
+    );
+  }
+  if (!TERMINAL_RUN_STATUSES.has(previous.status)) {
+    throw conflict(
+      "previous_run_not_finished",
+      `Run '${previousRunId}' has not finished (${previous.status}): it can be continued once it has ended`,
+    );
+  }
+  if (!(await launchesVersion(agent, launch.overrideVersionLabel, previous.versionRef))) {
+    throw conflict(
+      "previous_run_version_mismatch",
+      `Run '${previousRunId}' ran another version of '${agent.id}' than this launch: launch it with ` +
+        `version=${previous.versionRef} to continue that run`,
+    );
+  }
+
+  const conversationId = previous.conversationId ?? previousRunId;
+  const turns = await readTurns(scope, previousRunId, mayContinue);
+  // Complete when the walk reaches the run that opened the conversation.
+  if (turns?.[0].runId !== conversationId) throw previousContextUnavailable(previousRunId);
+  return { conversationId, turns };
+}
+
+/**
+ * Whether the launch runs what a run recorded as `versionRef` ran. A run of a draft that is its
+ * latest published version to the letter is recorded under that version (`draftVersionRef`), so a
+ * draft matches both.
+ */
+async function launchesVersion(
+  agent: LoadedPackage,
+  overrideVersionLabel: string | undefined,
+  versionRef: string,
+): Promise<boolean> {
+  if (versionRefOf(overrideVersionLabel) === versionRef) return true;
+  if (overrideVersionLabel !== undefined || agent.source === "system") return false;
+  return draftVersionRef(agent, await getLatestVersionInfo(agent.id)) === versionRef;
+}
+
+/**
+ * The run and those it continues, oldest first, in one query: the walk follows primary keys, so it
+ * costs the length of the chain and not the conversation's other forks. `null` when one of them
+ * cannot give its context back. A run deleted from the chain ends the walk early.
+ */
+async function readTurns(
+  { orgId, spaceId }: SpaceScope,
+  runId: string,
+  mayContinue: MayContinue,
+): Promise<[ConversationTurn, ...ConversationTurn[]] | null> {
+  const chain = sql`(
+    WITH RECURSIVE chain AS (
+      SELECT id, previous_run_id FROM ${runs}
+      WHERE id = ${runId} AND org_id = ${orgId} AND space_id = ${spaceId}
+      UNION
+      SELECT turn.id, turn.previous_run_id FROM ${runs} turn JOIN chain ON turn.id = chain.previous_run_id
+      WHERE turn.org_id = ${orgId} AND turn.space_id = ${spaceId}
+    ) SELECT id FROM chain
+  )`;
+  const rows = await db
+    .select({
+      turn: {
+        runId: runs.id,
+        status: runs.status,
+        modelId: runs.modelId,
+        modelCredentialId: runs.modelCredentialId,
+        // Not the whole input, of up to 10 MiB, of every turn.
+        fileValues: sql<string[]>`COALESCE(jsonb_path_query_array(${runs.input},
+          '$.* ? (@ starts with "appfile://" || @ starts with "data:")'), '[]'::jsonb)`,
+      },
+      previousRunId: runs.previousRunId,
+      runOrigin: runs.runOrigin,
+      launcher: launcherColumns,
+      // Not an EXISTS: the planner may answer that one with a scan of every run's entries.
+      taskStored: sql<boolean | null>`(${db
+        .select({ stored: sql`true` })
+        .from(transcriptEntries)
+        .where(
+          and(
+            eq(transcriptEntries.runId, runs.id),
+            eq(transcriptEntries.orgId, orgId),
+            eq(transcriptEntries.kind, "message"),
+            sql`${transcriptEntries.entry} ->> 'role' = 'user'`,
+          ),
+        )
+        .limit(1)})`,
+    })
+    .from(runs)
+    .where(and(eq(runs.orgId, orgId), eq(runs.spaceId, spaceId), inArray(runs.id, chain)));
+
+  const byId = new Map(rows.map((row) => [row.turn.runId, row]));
+  const turns: ConversationTurn[] = [];
+  for (let next: string | null = runId; next !== null;) {
+    const row = byId.get(next);
+    if (!row || row.runOrigin !== "platform" || !row.taskStored || !mayContinue(row.launcher)) {
+      return null;
+    }
+    turns.push(row.turn);
+    next = row.previousRunId;
+  }
+  return turns.reverse() as [ConversationTurn, ...ConversationTurn[]];
+}

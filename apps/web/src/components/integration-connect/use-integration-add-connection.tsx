@@ -31,21 +31,25 @@ export function useIntegrationAddConnection({
   detail,
   onConfigure,
   enabled,
+  pending = false,
 }: {
   packageId: string;
   /** The working space's detail, where the connection is made; unread, nothing is offered. */
   detail: IntegrationDetailWire | undefined;
   onConfigure: (authKey?: string) => void;
   enabled: boolean;
+  /** `detail` and `enabled` are still being read. */
+  pending?: boolean;
 }) {
   const { t } = useTranslation("settings");
-  const { can } = usePermissions();
+  const { can, ready } = usePermissions();
   const canConfigure = can("integrations:configure");
   const canConnect = can("integrations:connect");
   // A connect would answer 403 `connection_blocked_by_admin`.
   const blockedByAdmin = !!detail?.user_connections_blocked;
   return useAddConnection({
     enabled: enabled && (canConfigure || canConnect),
+    pending: pending || !ready,
     packageId,
     detail,
     onConfigure,
@@ -64,22 +68,27 @@ export function useIntegrationAddConnection({
  * with two or more to pick from, is asked which client: in that modal when it opens, else in a
  * dialog of its own; any other connects through the space's default, and an auth whose default
  * does not resolve is refused with the reason. Without a `detail` or not `enabled`, `flow` is null
- * and no dialog opens.
+ * and no dialog opens; the modal's address is refused then, but kept while that is `pending`.
  */
 export function useAddConnection({
   enabled,
+  pending = false,
   detail,
   ...props
 }: Omit<AddProps, "detail"> & {
   detail: IntegrationDetailWire | undefined;
   enabled: boolean;
+  pending?: boolean;
 }): { flow: AddConnectionFlow | null; dialogs: ReactNode } {
   const { packageId } = props;
   const target = enabled ? detail : undefined;
   const auths = target?.auths ?? [];
-  const modal = useUrlModalTarget(CONNECT_SCOPES_PARAM, auths, (auth) => auth.auth_key, {
-    companions: CONNECT_SCOPES_COMPANIONS,
-  });
+  const modal = useUrlModalTarget(
+    CONNECT_SCOPES_PARAM,
+    pending ? undefined : auths,
+    (auth) => auth.auth_key,
+    { companions: CONNECT_SCOPES_COMPANIONS },
+  );
   const { openPopup, isPending } = useHostedConnectPopup();
   const mayChooseClient = usePermissions().can("integrations:configure");
   // Someone who may choose picks from the list; anyone else connects through its `default`.

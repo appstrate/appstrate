@@ -25,7 +25,10 @@ const row = (id: string, over: Partial<RunRow>): RunRow => ({
   tool_call_count: 2,
   origin_run_id: null,
   root_run_id: null,
+  previous_response_id: null,
+  conversation_id: null,
   origin_run: null,
+  previous_run: null,
   sub_runs: null,
   unread: false,
   user_name: "Camille R.",
@@ -88,12 +91,14 @@ export async function stubRunTree(page: Page, spaceId: string, lead: Partial<Run
   const asked = (url: string) => {
     const query = new URL(url).searchParams;
     const root = query.get("root_run_id");
+    const previous = query.get("previous_response_id");
     const level = query.get("chat_session_id") ? "root" : query.get("level");
     const statuses = query.getAll("status").flatMap((value) => value.split(","));
     const search = query.get("q")?.toLowerCase() ?? "";
     return runs.filter(
       (run) =>
         (!root || run.root_run_id === root) &&
+        (!previous || run.previous_response_id === previous) &&
         (!level || (level === "root") === (run.root_run_id === null)) &&
         (statuses.length === 0 || statuses.includes(run.status!)) &&
         run.agent_name!.toLowerCase().includes(search),

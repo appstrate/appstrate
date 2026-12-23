@@ -29,6 +29,7 @@ import { db } from "@appstrate/db/client";
 import { runs, type RunResultPayload } from "@appstrate/db/schema";
 import { TERMINAL_RUN_EVENT_TYPES } from "@appstrate/db/run-status";
 import { runEventFromEnvelope, type CloudEventEnvelope } from "@appstrate/afps-runtime/events";
+import type { EventReceipt } from "@appstrate/afps-runtime/interfaces";
 import type { RunEvent } from "@appstrate/afps-runtime/types";
 import {
   emptyRunResult,
@@ -95,7 +96,7 @@ import type { TokenUsage } from "@appstrate/shared-types";
 import type { RunSinkContext } from "../types/run-sink.ts";
 
 type IngestOutcome =
-  | { status: "persisted"; sequence: number }
+  | { status: "persisted"; sequence: number; receipt?: EventReceipt }
   | { status: "replay" }
   | { status: "buffered"; sequence: number };
 
@@ -265,7 +266,8 @@ async function ingestInner(
       throw gone("run_sink_closed", `run ${run.id} sink was closed while the event was in flight`);
     }
     await drainBufferedEvents(run);
-    return { status: "persisted", sequence };
+    const receipt = outcome === "lost_race" ? undefined : outcome.claimed;
+    return { status: "persisted", sequence, ...(receipt ? { receipt } : {}) };
   }
 
   // Already-seen sequence → idempotent ack, no-op.
@@ -866,7 +868,8 @@ async function readLastKnownUsage(runId: string): Promise<TokenUsage | null> {
 
 /**
  * Result of a sequence-claim attempt:
- *   - `claimed`     — this caller won the CAS and dispatched the event.
+ *   - `claimed`     — this caller won the CAS and dispatched the event; the
+ *                     id of its transcript entry, when it stored one.
  *   - `lost_race`   — another concurrent ingestion path claimed the
  *                     sequence; the in-memory snapshot was refreshed.
  *   - `sink_closed` — the run's sink closed (finalize won) between the
@@ -874,7 +877,7 @@ async function readLastKnownUsage(runId: string): Promise<TokenUsage | null> {
  *                     written. Callers must not treat this as retryable
  *                     ordering noise — the run is terminal.
  */
-type AdvanceOutcome = "claimed" | "lost_race" | "sink_closed";
+type AdvanceOutcome = { claimed: EventReceipt | undefined } | "lost_race" | "sink_closed";
 
 async function persistEventAndAdvance(
   run: RunSinkContext,
@@ -913,10 +916,10 @@ async function persistEventAndAdvance(
   // wrote: a second UPDATE would wait, holding the run, for a row the run references (its
   // launcher, its model credential), whose deletion waits for the run to clear the reference.
   const claim = (
-    write: (tx: Tx) => Promise<unknown>,
+    write: (tx: Tx) => Promise<EventReceipt | undefined>,
     { usage = null, toolCalls = 0 }: { usage?: TokenUsage | null; toolCalls?: number } = {},
   ) =>
-    db.transaction(async (tx) => {
+    db.transaction(async (tx): Promise<Exclude<AdvanceOutcome, string> | null> => {
       const rows = await tx
         .update(runs)
         // `isNull(sinkClosedAt)` is load-bearing (CRIT-12): the middleware's
@@ -942,13 +945,12 @@ async function persistEventAndAdvance(
         })
         .where(and(eq(runs.id, run.id), isNull(runs.sinkClosedAt), predicate))
         .returning({ id: runs.id });
-      if (rows.length === 0) return false;
+      if (rows.length === 0) return null;
 
-      await write(tx);
-      return true;
+      return { claimed: await write(tx) };
     });
 
-  let claimed: boolean;
+  let claimed: Awaited<ReturnType<typeof claim>>;
   try {
     claimed = await claim(
       (tx) =>
@@ -969,9 +971,15 @@ async function persistEventAndAdvance(
     const sqlState = rowValueErrorCode(err);
     if (sqlState === null) throw err;
     const message = `Event "${event.type}" #${sequence} could not be stored (SQLSTATE ${sqlState}) and was dropped`;
-    claimed = await claim((tx) =>
-      appendTranscriptEntry(scope, { runId: run.id }, eventRejectedStep(event.type, message), tx),
-    );
+    claimed = await claim(async (tx) => {
+      await appendTranscriptEntry(
+        scope,
+        { runId: run.id },
+        eventRejectedStep(event.type, message),
+        tx,
+      );
+      return undefined;
+    });
     if (claimed) {
       logger.error("run event could not be stored and was dropped", {
         runId: run.id,
@@ -1022,7 +1030,7 @@ async function persistEventAndAdvance(
     });
   }
 
-  return "claimed";
+  return claimed;
 }
 
 async function bufferEvent(runId: string, sequence: number, event: RunEvent): Promise<void> {

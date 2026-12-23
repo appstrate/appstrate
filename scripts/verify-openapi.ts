@@ -2299,6 +2299,10 @@ const NON_PROBLEM_ERROR_BODIES: ErrorBodyExemptions = {
   "GET /api/runs/{id}/mcp 403": "application/json",
   "POST /api/runs/{id}/mcp 406": "application/json",
   "POST /api/runs/{id}/mcp 415": "application/json",
+  // OpenAI's error envelope (`ResponseError`), which its clients read on these paths.
+  "POST /api/responses": "application/json",
+  "GET /api/responses/{id}": "application/json",
+  "POST /api/responses/{id}/cancel": "application/json",
   // The health report: the 503 is the 200's document with `status: unhealthy`.
   "GET /health 503": "application/json",
   // Upstream responses the proxies relay verbatim; their own refusals stay ProblemDetail.

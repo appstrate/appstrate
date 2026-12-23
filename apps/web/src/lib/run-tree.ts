@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { EnrichedRun, OriginRun } from "@appstrate/shared-types";
+import type { EnrichedRun, RelatedRun } from "@appstrate/shared-types";
 
 type RunTreeRow = Pick<EnrichedRun, "id" | "origin_run_id" | "started_at">;
 
@@ -63,18 +63,18 @@ export function unfoldedRows<T extends { id: string }>(
   ]);
 }
 
-type SubRunRow = OriginRun & Pick<EnrichedRun, "origin_run_id" | "root_run_id" | "origin_run">;
+type SubRunRow = RelatedRun & Pick<EnrichedRun, "origin_run_id" | "root_run_id" | "origin_run">;
 
 /**
  * The runs above the sub-run `run`, from the root of its tree to its parent, as far as they are
  * known: from `rows` (as {@link buildRunTree} takes them; none until they are read), and from the
  * launcher each row names. A run that was deleted is left out.
  */
-export function runAncestors(run: SubRunRow, rows: readonly SubRunRow[]): OriginRun[] {
+export function runAncestors(run: SubRunRow, rows: readonly SubRunRow[]): RelatedRun[] {
   const rootId = run.root_run_id;
   if (rootId === null) return [];
   const byId = new Map(rows.map((row) => [row.id, row]));
-  const above: OriginRun[] = [];
+  const above: RelatedRun[] = [];
   let below: SubRunRow = run;
   for (;;) {
     const parent = below.origin_run_id === null ? undefined : byId.get(below.origin_run_id);

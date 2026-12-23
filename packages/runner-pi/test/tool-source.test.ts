@@ -387,6 +387,16 @@ describe("toolSourceFactories", () => {
     ]);
   });
 
+  it("logs nothing of an optional source the end of the loop stopped before it started", async () => {
+    const loop = new AbortController();
+    const { source, ready } = fakeSource([def("docs__search")]);
+    const { tools, warnings } = host([source], { signal: loop.signal });
+    loop.abort();
+    ready.reject(loop.signal.reason);
+    await expect(tools.get("docs__search")!.execute("c1", {})).rejects.toThrow("failed to start");
+    expect(warnings).toEqual([]);
+  });
+
   it("keeps a name for its first holder and logs the collision", () => {
     const first = fakeSource([def("docs__search")]);
     const second = fakeSource([def("docs__search")], { integrationId: "@acme/other" });

@@ -578,9 +578,8 @@ export function activityCounts(
 }
 
 /**
- * What a call's detail shows: its output (`toolOutputOf`), and what its failure says. A flagged failure is
- * text in a chat's transcript and an MCP result in a run's, both read through `outcomePayloadOf`;
- * its output is left out once its message says it.
+ * What a call's detail shows: its output (`toolOutputOf`), and what its failure says, read through
+ * `outcomePayloadOf`; a flagged failure's output is left out once its message says it.
  */
 export function toolCallOutcome(item: ToolCallItem): { output: unknown; error?: string } {
   const response = item.response;

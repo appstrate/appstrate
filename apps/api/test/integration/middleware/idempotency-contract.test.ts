@@ -135,6 +135,7 @@ describe("Idempotency-Key contract (drift guard)", () => {
       "post /api/agents/{scope}/{name}/run",
       "post /api/end-users",
       "post /api/models/apply",
+      "post /api/responses",
       "post /api/runs/inline",
       "post /api/runs/remote",
     ]);
@@ -142,6 +143,7 @@ describe("Idempotency-Key contract (drift guard)", () => {
       "post /api/agents/{scope}/{name}/run",
       "post /api/end-users",
       "post /api/models/apply",
+      "post /api/responses",
       "post /api/runs/inline",
       "post /api/runs/remote",
     ]);

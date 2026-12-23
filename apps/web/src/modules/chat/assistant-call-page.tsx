@@ -103,8 +103,8 @@ export function AssistantCallPage({
             <AgentLineOf
               runId={runId}
               active={active}
-              onOpen={() =>
-                dispatch({ type: "open-page", page: { kind: "agent", id: runId }, back: title })
+              onOpen={({ id }) =>
+                dispatch({ type: "open-page", page: { kind: "agent", id }, back: title })
               }
             />
           </PanelPageSection>

@@ -52,7 +52,7 @@ import {
 import { hasFullAccess, type Permission } from "../lib/permissions.ts";
 import { clientReachesSpaceSql } from "./oauth-client-reach.ts";
 import { reachesSpaceSql } from "./space-reach.ts";
-import { userConnectionsBlocked } from "./package-settings.ts";
+import { userConnectionsBlocked, type BlockLifts } from "./package-settings.ts";
 import { activeHereSql } from "./package-activation.ts";
 
 /** The minting client, aliased: inside `sql` an alias renders as its name only, so `FROM` names both. */
@@ -292,6 +292,24 @@ interface ShareTargets {
 }
 
 /**
+ * A connection replacing the row may be made in `spaceId` (a column): the row is not scoped to
+ * another space, and a new personal connection of its integration is blocked there at no level the
+ * owner does not lift. The row's own client bounds nothing: the replacement has its own.
+ */
+export function replaceableIn(
+  spaceId: SQLWrapper,
+  t: Pick<ShareTargets, "configures" | "configuresOrg">,
+): SQL {
+  const blockedAt = (lifts: BlockLifts) => userConnectionsBlocked(spaceId, c.integrationId, lifts);
+  return and(
+    eq(c.orgId, orgOf(spaceId)),
+    or(isNull(c.spaceId), eq(c.spaceId, spaceId)),
+    or(inArray(spaceId, [...t.configures]), not(blockedAt({ space: false, organization: true }))),
+    not(blockedAt({ space: true, organization: t.configuresOrg })),
+  )!;
+}
+
+/**
  * Of `t.spaceIds`, those the row may be shared into: it reaches the space, and personal connections
  * of its integration are not blocked there at a level the owner does not lift.
  */
@@ -310,6 +328,44 @@ export function shareableIn(t: ShareTargets): SQL<string[]> {
   );
 }
 
+/** A row the actions below judge. */
+interface ActionRow {
+  orgId: string;
+  userId: string | null;
+  endUserId: string | null;
+  spaceId: string | null;
+  accountId: string;
+}
+
+/** The owner writes its row; a credential bound to spaces, only a row scoped to one of them. */
+function writesOwnRow(row: ActionRow, caller: ConnectionCaller): boolean {
+  const bound = boundSpacesOf(caller.principal);
+  return bound === null || (row.spaceId !== null && bound.includes(row.spaceId));
+}
+
+/** The caller holds every right to renew `row`, whether or not the account behind it is identified. */
+export function mayRenew(row: ActionRow, caller: ConnectionCaller): boolean {
+  return (
+    caller.canConnect &&
+    actorOwns(caller.principal.actor, row) &&
+    writesOwnRow(row, caller) &&
+    reconnectScopeAllows(writesDelegated(caller.principal), row.spaceId, caller.spaceId)
+  );
+}
+
+/**
+ * Why the owner may not renew `row` where it is listed: the account behind it is not identified,
+ * which no right lifts, else the surface's own reason. `null` when it may (`allowed`).
+ */
+export function reconnectBlockedBy<Reason extends string>(
+  row: Pick<ActionRow, "accountId">,
+  allowed: boolean,
+  otherwise: Reason,
+): "unidentified_account" | Reason | null {
+  if (allowed) return null;
+  return displayAccountId(row.accountId) === null ? "unidentified_account" : otherwise;
+}
+
 /**
  * The write actions `caller` holds on `row`: what the lists offer and the edit services enforce. The
  * owner renames (a credential bound to spaces: rows scoped to one of them only, never a row serving
@@ -323,13 +379,7 @@ export function shareableIn(t: ShareTargets): SQL<string[]> {
  * (`listMeConnections`).
  */
 export function connectionActions(
-  row: {
-    orgId: string;
-    userId: string | null;
-    endUserId: string | null;
-    spaceId: string | null;
-    accountId: string;
-  },
+  row: ActionRow,
   caller: ConnectionCaller,
   sharedHere: boolean,
   orgRole?: OrgRole | null,
@@ -337,14 +387,8 @@ export function connectionActions(
   if (!caller.canConnect) return [];
   const actions: ConnectionAction[] = [];
   if (actorOwns(caller.principal.actor, row)) {
-    const bound = boundSpacesOf(caller.principal);
-    const writesRow = bound === null || (row.spaceId !== null && bound.includes(row.spaceId));
-    if (writesRow) actions.push("rename");
-    if (
-      writesRow &&
-      displayAccountId(row.accountId) !== null &&
-      reconnectScopeAllows(writesDelegated(caller.principal), row.spaceId, caller.spaceId)
-    ) {
+    if (writesOwnRow(row, caller)) actions.push("rename");
+    if (displayAccountId(row.accountId) !== null && mayRenew(row, caller)) {
       actions.push("reconnect");
     }
     if (row.userId !== null) {

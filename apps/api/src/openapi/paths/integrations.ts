@@ -453,6 +453,10 @@ export const connectionActionsSchema = {
     "What the caller may do with this connection: `rename`, `reconnect` (its owner renews it in place, whether or not it is flagged `needs_reconnection`; absent when the stored upstream account is not identified, since a renewal could not be verified against it), `share` (into a space it reaches), `share_all_team_spaces` (all current and future team spaces, organization owners and admins only) or `unshare_here` (withdraw it from the current space).",
 } as const;
 
+/** The `reconnect_blocked_by` value no change of rights lifts, on every list carrying the field. */
+export const unidentifiedAccountDescription =
+  "`unidentified_account`: the service gave no account id when it was connected, so a renewal could not be checked against the same account; no change of rights lifts it.";
+
 export const spaceIdSchema = {
   type: ["string", "null"],
   description: "The one space a space-scoped connection lives in; `null` for an org-scoped one.",
@@ -620,6 +624,11 @@ const listedIntegrationConnectionSchema = {
   ...integrationConnectionSchema,
   properties: {
     ...integrationConnectionSchema.properties,
+    reconnect_blocked_by: {
+      type: ["string", "null"],
+      enum: ["unidentified_account", "this_space", null],
+      description: `Why \`allowed_actions\` lacks \`reconnect\`; \`null\` when it holds it. ${unidentifiedAccountDescription} \`this_space\`: the renewal cannot start from the request space: the caller lacks \`integrations:connect\` there, the integration no longer declares the connection's auth, or no OAuth client available there serves it (another space may, see \`reconnect_space_id\` of \`GET /api/me/connections\`). Present only on a row the caller owns.`,
+    },
     lastUsedAt: {
       type: ["string", "null"],
       format: "date-time",
@@ -1123,13 +1132,13 @@ const toolCatalogEntrySchema = {
       type: "string",
       enum: ["available", "missing", "pending", "blocked"],
       description:
-        "What the organization's decisions alone make of the tool, judged against the same listings: `status`, except for a tool only this space blocks, where it is what every space that does not block it reads. `blocked`: the organization blocks it.",
+        "What the organization's decisions alone make of the tool, judged against the same listings, a block of this space aside. `pending`: a listed definition waits for the organization's decision. When two connections list the tool at two definitions and the organization approved one, it is `pending` while `status` stays `available`: a call through the connection listing the approved definition passes, one through the other is refused. `blocked`: the organization blocks it.",
     },
     unblocked_status: {
       type: "string",
       enum: ["available", "missing", "pending"],
       description:
-        "What the tool is with every block lifted; `status` when nothing blocks it. `pending` on a blocked tool: lifting its block only sends it to review.",
+        "What `status` is with every block lifted; `status` when nothing blocks it. `pending` on a blocked tool: lifting its block only sends it to review.",
     },
     block_level: {
       type: "string",
@@ -1532,7 +1541,7 @@ export const toolPolicyViewSchema = {
     tools: {
       type: "array",
       description:
-        "Each tool of the catalog `listed` makes, judged by the level's decisions as `GET /api/integrations/{packageId}` judges its `tool_catalog`: for the organization, its approvals and its own blocks (`status` is then `organization_status`); for a space, those and the space's blocks. Declared tools first.",
+        "Each tool of the catalog `listed` makes, judged by the level's decisions as `GET /api/integrations/{packageId}` judges its `tool_catalog`: for the organization, its approvals and its own blocks, against every connection's listing (`organization_status` says whether the tool waits for a decision); for a space, those and the space's blocks. Declared tools first.",
       items: toolPolicyToolSchema,
     },
   },

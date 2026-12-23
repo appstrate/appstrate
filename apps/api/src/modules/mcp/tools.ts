@@ -51,6 +51,7 @@ import {
   enrichTerminalStartRunStep,
   launchStartRun,
   waitForStartRunCompletion,
+  CONTINUE_RUN_RULE,
   INLINE_MANIFEST_RULE,
   START_RUN_MAX_MS,
   START_RUN_CHAT_RESUME,
@@ -2114,6 +2115,10 @@ function buildStartRunTool(ctx: McpToolContext, inline: boolean): AppstrateToolD
             "pass an attached file's `appfile://` URI verbatim and the file is streamed " +
             "into the run's workspace.",
           additionalProperties: true,
+        },
+        previous_response_id: {
+          type: "string",
+          description: `${inline ? "kind:agent ONLY. " : ""}${CONTINUE_RUN_RULE}`,
         },
         ...(inline ? INLINE_ONLY_START_RUN_PROPERTIES : {}),
         wait: {

@@ -673,10 +673,10 @@ export function createAgentsRouter() {
   // (multi-package archive with pinned versions of every transitive dep).
   //
   // An EXECUTION door despite the verb: the bundle is what the CLI runs, so it
-  // mounts `requireActiveAgent()` like the other two. That middleware is what
+  // mounts `requireActiveAgent()` like the others. That middleware is what
   // tells "not placed here" from "placed but switched off", which is the
   // distinction the CLI's run-by-id flow needs to prompt for an activation
-  // rather than suggest a typo — and it lives there, once, so the three doors
+  // rather than suggest a typo — and it lives there, once, so the doors
   // answer this agent the same way.
   // Past `agents:read` the handler refuses on the package
   // itself — the org's copy restriction (`assertPackageCopyAllowed`), draft

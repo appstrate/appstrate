@@ -21,6 +21,7 @@ import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { seedApiKey, seedPackage } from "../../helpers/seed.ts";
 import { flushRedis } from "../../helpers/redis.ts";
+import { holdDeadline } from "../../helpers/held-deadline.ts";
 import {
   authHeaders,
   createTestContext,
@@ -657,16 +658,19 @@ describe("the typed tools of an unauthenticated remote integration", () => {
 
   for (const { answer, code, timesOut, start } of UNREADABLE_TOOL_ANSWERS) {
     it(`journals a call answered with ${answer} as its caller gets it: ${code}`, async () => {
-      const other = start("read_media_file");
+      const deadline = holdDeadline();
+      // Once the stream is open, and long enough for the platform to have read its status.
+      const other = start("read_media_file", undefined, () => void setTimeout(deadline.pass, 300));
       try {
         await seedProxyIntegration(ctx, unauthenticated(other.url));
-        await withTimeouts({ callMs: timesOut ? 300 : 20_000 }, async () => {
+        await withTimeouts({ callMs: timesOut ? deadline.ms : 20_000 }, async () => {
           expect((await call({ name: "read_media_file" })).body.code).toBe(code);
         });
         expect(
           (await journal()).map((row) => [row.outcome, row.mcpMethod, row.toolName, row.toolError]),
         ).toEqual([[code, "tools/call", "read_media_file", null]]);
       } finally {
+        deadline.restore();
         other.stop();
       }
     });
@@ -690,19 +694,20 @@ describe("the typed tools of an unauthenticated remote integration", () => {
   });
 
   it("answers a server that does not answer in time with 504 upstream_timeout, journaled", async () => {
+    const deadline = holdDeadline();
     const slow = startFakeMcpServer({
       tools: ["read_media_file"],
-      delayMs: 2_000,
-      delayedMethod: "tools/call",
+      hold: { method: "tools/call", arrived: deadline.pass, until: new Promise(() => {}) },
     });
     try {
       await seedProxyIntegration(ctx, unauthenticated(slow.url));
-      await withTimeouts({ callMs: 300 }, async () => {
+      await withTimeouts({ callMs: deadline.ms }, async () => {
         const called = await call({ name: "read_media_file" });
         expect([called.status, called.body.code]).toEqual([504, "upstream_timeout"]);
       });
       expect((await journal()).map((row) => row.outcome)).toEqual(["upstream_timeout"]);
     } finally {
+      deadline.restore();
       slow.stop();
     }
   });

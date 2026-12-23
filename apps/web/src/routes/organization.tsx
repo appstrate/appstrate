@@ -23,6 +23,7 @@ import {
   MyAccessSkeleton,
   CataloguePageSkeleton,
   HeadingFormSkeleton,
+  NotificationHistorySkeleton,
   OrganizationShellSkeleton,
   SettingsSkeleton,
   SettingsTableSkeleton,
@@ -76,6 +77,10 @@ const OrgSettingsMyAccessPage = lazyPage(
 );
 const MeAppsPage = lazyPage(() => import("../pages/me/apps"), "MeAppsPage");
 const MeModelsPage = lazyPage(() => import("../pages/me/models"), "MeModelsPage");
+const MeNotificationsPage = lazyPage(
+  () => import("../pages/me/notifications"),
+  "MeNotificationsPage",
+);
 const OnboardingPlanStep = lazyPage(
   () => import("../pages/onboarding/plan-step"),
   "OnboardingPlanStep",
@@ -128,6 +133,10 @@ const ME: Record<MePath, PageEntry> = {
   "/o/:org/me/models": {
     page: <MeModelsPage />,
     skeleton: <ModelsPageSkeleton withDefault={false} />,
+  },
+  "/o/:org/me/notifications": {
+    page: <MeNotificationsPage />,
+    skeleton: <NotificationHistorySkeleton />,
   },
 };
 

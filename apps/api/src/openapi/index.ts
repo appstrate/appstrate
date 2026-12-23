@@ -22,6 +22,7 @@ import { healthPaths } from "./paths/health.ts";
 import { authPaths } from "./paths/auth.ts";
 import { agentsPaths } from "./paths/agents.ts";
 import { runsPaths } from "./paths/runs.ts";
+import { responsesPaths } from "./paths/responses.ts";
 import { realtimePaths } from "./paths/realtime.ts";
 import { schedulesPaths } from "./paths/schedules.ts";
 import { integrationsPaths } from "./paths/integrations.ts";
@@ -59,6 +60,7 @@ const corePaths = {
   ...authPaths,
   ...agentsPaths,
   ...runsPaths,
+  ...responsesPaths,
   ...realtimePaths,
   ...schedulesPaths,
   ...integrationsPaths,

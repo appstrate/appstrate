@@ -69,6 +69,8 @@ curl https://your-instance/api/agents \
 | End-user impersonation     | Refused (`400 header_not_allowed`)       | `Appstrate-User`                 |
 | Role preview (`X-View-As`) | Owners and admins                        | Not supported                    |
 
+A key is also the API key of an OpenAI client that calls your agents through the [Responses API](/api/responses-api#first-call) (Preview): give it `agents:run` and `runs:read`, and `runs:cancel` to cancel a response by its id.
+
 ## Revoking a key
 
 ```bash

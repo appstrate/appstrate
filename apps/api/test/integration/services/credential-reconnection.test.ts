@@ -3,7 +3,7 @@
 /** Every path flipping `needs_reconnection` announces once, never against a flagged row; the bell goes to an integration owner only. */
 
 import { describe, it, expect, beforeEach, afterEach, afterAll } from "bun:test";
-import { eq } from "drizzle-orm";
+import { eq, isNull } from "drizzle-orm";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { expectDbViolation } from "../../helpers/assertions.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
@@ -31,6 +31,7 @@ import {
   notifications,
 } from "@appstrate/db/schema";
 import {
+  deleteOwnConnection,
   markIntegrationConnectionNeedsReconnection,
   recordIntegrationRefreshFailure,
   recordUnrefreshableRejection,
@@ -41,6 +42,7 @@ import {
   recordModelCredentialRefreshFailure,
   recordModelCredentialRejection,
 } from "../../../src/services/model-providers/credentials.ts";
+import { deleteIntegrationOAuthClient } from "../../../src/services/oauth-clients.ts";
 import { createConnectionNotice } from "../../../src/services/state/notifications.ts";
 import { getEnv } from "@appstrate/env";
 
@@ -344,6 +346,66 @@ describe("integration connection death", () => {
       const rows = await bellRows();
       expect(rows).toHaveLength(1);
       expect(rows[0]!.readAt).toBeInstanceOf(Date);
+    });
+
+    describe("once its connection is deleted", () => {
+      /** Both notices of a connection; answers its id. */
+      const seedWithNotices = async (clientRef?: null) => {
+        const connection_id = await seedConnection({ clientRef, label: crypto.randomUUID() });
+        const notice = {
+          orgId: ctx.orgId,
+          spaceId: ctx.defaultSpaceId,
+          recipient: { type: "user", id: ctx.user.id },
+        } as const;
+        const payload = {
+          packageId: GMAIL_PACKAGE_ID,
+          integration_name: "Gmail",
+          label: "Pierre Gmail",
+          connection_id,
+        };
+        await createConnectionNotice("credential_needs_reconnection", {
+          ...notice,
+          payload: { ...payload, cause: "refresh_token_revoked" },
+        });
+        await createConnectionNotice("connection_scopes_requested", { ...notice, payload });
+        return connection_id;
+      };
+      /** `connection: type` of what the bell still counts. */
+      const unread = async () => {
+        const rows = await db.select().from(notifications).where(isNull(notifications.readAt));
+        return rows
+          .map((r) => `${(r.payload as { connection_id: string }).connection_id}: ${r.type}`)
+          .sort();
+      };
+      const both = (id: string) => [
+        `${id}: connection_scopes_requested`,
+        `${id}: credential_needs_reconnection`,
+      ];
+
+      it("is read by its owner's delete, another connection's kept", async () => {
+        const deleted = await seedWithNotices();
+        const kept = await seedWithNotices();
+        await deleteOwnConnection(
+          { kind: "person", actor: { type: "user", id: ctx.user.id }, binding: null },
+          deleted,
+        );
+        expect(await unread()).toEqual(both(kept));
+      });
+
+      it("is read by the delete of the OAuth client, for each connection it takes along", async () => {
+        await seedWithNotices();
+        await seedWithNotices();
+        const kept = await seedWithNotices(null);
+        const { deletedConnections } = await deleteIntegrationOAuthClient(
+          ctx.orgId,
+          GMAIL_PACKAGE_ID,
+          clientId,
+          { configuresOrg: true, configuresSpace: () => true },
+          new Set([ctx.defaultSpaceId]),
+        );
+        expect(deletedConnections).toBe(2);
+        expect(await unread()).toEqual(both(kept));
+      });
     });
 
     it("a second death notice for the same connection is absorbed while the first is unread", async () => {

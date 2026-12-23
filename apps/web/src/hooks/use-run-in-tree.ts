@@ -4,7 +4,7 @@
 
 import { useMemo } from "react";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
-import type { EnrichedRun, OriginRun } from "@appstrate/shared-types";
+import type { EnrichedRun, RelatedRun } from "@appstrate/shared-types";
 import type { RunFacts } from "@appstrate/ui/transcript/nested-run-host";
 import { summarizeSubRuns } from "../components/run-cost";
 import { isInFlight } from "../lib/run-timeline";
@@ -33,7 +33,7 @@ export interface RunInTree {
   /** Every run below it, unfolded; `null` when none is. */
   below: RunsBelow | null;
   /** From the root to its parent, as far as they are known; none for a root. */
-  ancestors: OriginRun[];
+  ancestors: RelatedRun[];
 }
 
 /**

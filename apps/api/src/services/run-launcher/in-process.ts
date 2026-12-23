@@ -35,6 +35,7 @@ import { getErrorMessage } from "@appstrate/core/errors";
 import { parseManifestIntegrations } from "@appstrate/core/dependencies";
 import { REMOTE_INTEGRATION_CONNECT_DEADLINE_MS } from "@appstrate/core/sidecar-types";
 import { asRecord } from "@appstrate/core/safe-json";
+import { TRANSCRIPT_ENTRY_BYTE_LIMIT } from "@appstrate/core/transcript";
 import { readDeclaredOutputSchema } from "@appstrate/afps-shared/output-schema";
 import { readToolIntegration } from "@appstrate/mcp-transport";
 import type { ExecutionContext } from "@appstrate/afps-runtime/types";
@@ -49,6 +50,7 @@ import {
   type PiRunnerOptions,
   type RunInputFile,
   type WorkspacePort,
+  piSessionId,
 } from "@appstrate/runner-pi";
 import {
   createPiOAuthModelBinding,
@@ -81,6 +83,7 @@ import {
 } from "../run-loop/tool-sources/index.ts";
 import { createRunResourceResolver, describeRunResources } from "../run-loop/bundle-resources.ts";
 import { buildPlatformPrompt } from "./prompt-builder.ts";
+import { loadRunHistory } from "./run-history.ts";
 import { IN_PROCESS_PLATFORM_ORIGIN, inProcessRunTransport } from "./run-transport.ts";
 import { assertSandboxBackend, getSandboxBackend } from "../orchestrator/sandbox-backends.ts";
 import {
@@ -100,6 +103,7 @@ import { runFilePublisher, type RunFilePublisher } from "../run-loop/run-file-pu
 import { PLATFORM_INTEGRATION_ID, providesWorkspace } from "@appstrate/core/integration";
 import { assertOauthRunNotAliased, resolveCredentialDelivery } from "./subscription-run-policy.ts";
 import type { AppstrateRunPlan } from "./types.ts";
+import type { RunContinuation } from "../run-continuation.ts";
 import type { RunSize } from "@appstrate/db/schema";
 
 /**
@@ -231,6 +235,8 @@ interface InProcessRunInput {
   sharedSandbox?: SharedSandbox;
   /** The launch's `warning` steps: stored right after the message that launches the run. */
   launchSteps?: readonly TranscriptStep[];
+  /** The conversation the run continues: the turns its loop starts from. */
+  continuation?: RunContinuation;
   deps?: InProcessRunDeps;
 }
 
@@ -532,7 +538,9 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
           await owned?.end();
           if (loop.signal.aborted) return;
           const artifacts = publisher?.sweep
-            ? await publisher.sweep((step) => opened.handle(transcriptEntryEvent(runId, step)))
+            ? await publisher.sweep(async (step) => {
+                await opened.handle(transcriptEntryEvent(runId, step));
+              })
             : null;
           // Bounded, and it never rejects: a failed drain does not hold the terminal back.
           await openedSandbox?.flushCalls();
@@ -548,7 +556,11 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     safetyNet = setTimeout(() => expire(plan.timeout), plan.timeout * 1000 + bootGraceMs);
 
     const specs = plan.integrations ?? [];
-    const { host, startedAt, runSize, launchedBy } = await loadRunHost(input);
+    // Before anything starts for the run: one whose conversation is gone fails here.
+    const [{ host, startedAt, runSize, launchedBy }, conversation] = await Promise.all([
+      loadRunHost(input),
+      input.continuation && loadRunHistory({ orgId }, input.continuation, plan.llmConfig),
+    ]);
     if (!host && specs.length > 0) {
       throw new Error(`Run ${runId} has no row its integrations could act for`);
     }
@@ -700,12 +712,11 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
             readToolIntegration(definition.descriptor)?.tool === SANDBOX_READ_TOOL,
         )?.definition.descriptor.name ?? null)
       : null;
-    // A run with a workspace has its input files there, not by URI.
     const launchesRuns = holdsTool(tools, PLATFORM_INTEGRATION_ID, "start_run");
     const resources = {
       runId,
       bundle: plan.bundle,
-      files: workspace ? [] : (plan.files ?? []),
+      ...(workspace ? {} : { files: plan.files ?? [] }),
       ...(launchesRuns
         ? {
             readChildResult: (childId: string) => readChildResultText(orgId, runId, childId),
@@ -714,11 +725,12 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
           }
         : {}),
     };
-    const { systemPrompt, task } = buildPlatformPrompt(input.context, plan, {
+    const { systemPrompt, taskParts, agentPrompt } = buildPlatformPrompt(input.context, plan, {
       ...(startedAt ? { launchedAt: startedAt } : {}),
       sharedRoot: placementRoot,
       ...(launchedBy ? { launchedBy } : {}),
       launchesRuns,
+      ...(conversation ? { continues: conversation.continues } : {}),
     });
     const bound = await bindModel(input, deps, fail);
     const outputSchema = readDeclaredOutputSchema(rootManifest(plan));
@@ -728,7 +740,10 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       ...(plan.llmConfig.cost ? {} : { unpriced: true }),
       ...(plan.llmConfig.contextWindow == null ? { contextWindowAssumed: true as const } : {}),
       systemPrompt,
-      task,
+      task: taskParts,
+      ...(conversation ? { history: conversation.history } : {}),
+      agentPrompt,
+      sessionId: piSessionId(orgId, input.continuation?.conversationId ?? runId),
       ...(workspace ? { workspace: { port: workspace, readToolName } } : { noWorkspace: true }),
       fileUploader: publisher.uploader,
       ...(launchesRuns ? { childRuns: children } : {}),
@@ -755,7 +770,8 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
         : {}),
       modelRetry: getEnv().MODEL_RETRY_ENABLED,
       modelCompaction: getEnv().MODEL_COMPACTION_ENABLED,
-      toolResultByteLimit: getEnv().TOOL_RESULT_BYTE_LIMIT,
+      // What the model reads is stored whole: a later turn starts from it.
+      toolResultByteLimit: TRANSCRIPT_ENTRY_BYTE_LIMIT,
       onDelta: live.delta,
     };
     const runner = deps.createRunner ? deps.createRunner(options) : new PiRunner(options);

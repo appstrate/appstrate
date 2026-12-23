@@ -188,6 +188,7 @@ export const oidcAuthStrategy: AuthStrategy = {
     if (resolution) {
       resolution = {
         ...resolution,
+        expiresAt: claims.expiresAt,
         extra: {
           ...(resolution.extra ?? {}),
           tokenAudiences: claims.audiences,

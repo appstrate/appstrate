@@ -40,7 +40,7 @@ export const transcriptPageQuerySchema = z.strictObject({
 
 /**
  * The page after `?after=` (the last entry id the caller holds), at most `?limit=`, as the API
- * serves entries (no reasoning signature), in the list envelope; a `Link: rel="next"` rooted on
+ * serves entries (no provider state), in the list envelope; a `Link: rel="next"` rooted on
  * `publicOrigin` when more follow. `list` reads the stored entries after a position, in order.
  */
 export async function respondTranscriptPage(

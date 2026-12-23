@@ -152,7 +152,7 @@ describe("parseRequestInput — reserved context-files field", () => {
    * file with ANOTHER file's workspace name, and the run would read the
    * wrong bytes under the name the prompt announces.
    *
-   * Deliberately more files than `DOC_STREAM_CONCURRENCY` (4), and every
+   * Deliberately more files than `RUN_FILE_STREAM_CONCURRENCY` (4), and every
    * file holds its own index in its bytes so a swap is detectable.
    */
   it("materializes more files than the concurrency limit, each under its own name", async () => {

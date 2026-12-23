@@ -35,7 +35,7 @@ export type AccountSection = "general" | "appearance" | "security" | "connection
  * An arm of `OrgRest`, built by inference (`knip.config.ts`).
  * @typeContract
  */
-export type OrgMeSection = "access" | "apps" | "models";
+export type OrgMeSection = "access" | "apps" | "models" | "notifications";
 
 /**
  * An arm of `StudioRest`, built by inference (`knip.config.ts`).

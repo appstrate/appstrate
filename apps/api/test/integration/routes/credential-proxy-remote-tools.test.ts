@@ -48,6 +48,7 @@ import { CHAT_LOOPBACK_AUTH_METHOD } from "@appstrate/core/chat-contract";
 import { seedShares } from "../../helpers/connection-shares.ts";
 import { requestedScopesOf } from "../../helpers/connection-calls.ts";
 import { until } from "../../helpers/credential-death-spy.ts";
+import { holdDeadline } from "../../helpers/held-deadline.ts";
 import { flushRedis } from "../../helpers/redis.ts";
 import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
 import { allowLoopbackOAuthEgress } from "../../helpers/strict-authorization-server.ts";
@@ -1821,7 +1822,16 @@ describe("the typed tools of a remote MCP integration", () => {
   });
 
   describe("deadlines and bounds", () => {
-    afterEach(() => _setRemoteToolTimeoutsForTesting());
+    const never = new Promise<never>(() => {});
+    /** Passed on what the server saw: a clock would also count what the machine takes to get there. */
+    let deadline: ReturnType<typeof holdDeadline>;
+    beforeEach(() => {
+      deadline = holdDeadline();
+    });
+    afterEach(() => {
+      deadline.restore();
+      _setRemoteToolTimeoutsForTesting();
+    });
 
     it("resolves a name within the resolution deadline, a cold catalog left to its declared names", async () => {
       _setRemoteToolTimeoutsForTesting({ resolveMs: 50 });
@@ -1846,10 +1856,13 @@ describe("the typed tools of a remote MCP integration", () => {
     });
 
     it("registers a listing outliving its request with the audit drain before it ends", async () => {
-      _setRemoteToolTimeoutsForTesting({ listingMs: 20 });
+      _setRemoteToolTimeoutsForTesting({ listingMs: deadline.ms });
       const answer = Promise.withResolvers<void>();
       await withServer(
-        { tools: ["search"], hold: { method: "tools/list", until: answer.promise } },
+        {
+          tools: ["search"],
+          hold: { method: "tools/list", arrived: deadline.pass, until: answer.promise },
+        },
         async (other) => {
           await seedProxyIntegration(ctx, on(other, { tools_policy: { search: {} } }));
           const connectionId = await seedProxyConnection(ctx, ID, "api_key", { token: TOKEN });
@@ -1858,33 +1871,43 @@ describe("the typed tools of a remote MCP integration", () => {
 
           const { remote: tools } = await list();
           expect(tools.map((tool) => tool.catalog_unreadable)).toEqual([true]);
-          // The answer left; the listing still runs, and shutdown would wait for its row.
-          expect(pendingAuditCount()).toBe(before + 1);
+          // The answer left; the listing still runs, and shutdown would wait for its journal row
+          // and for the listing itself, which writes its snapshot after that row.
+          expect(pendingAuditCount()).toBe(before + 2);
           answer.resolve();
           expect(await journaled(connectionId)).toEqual(["200"]);
+          expect(await db.select().from(integrationToolSnapshots)).toHaveLength(1);
         },
       );
     });
 
     it("journals a handshake that never answers once, with its timeout", async () => {
-      _setRemoteToolTimeoutsForTesting({ listMs: 50 });
-      await withServer({ tools: ["search"], delayMs: 250 }, async (other) => {
-        await seedProxyIntegration(ctx, on(other, { tools_policy: { search: {} } }));
-        const connectionId = await seedProxyConnection(ctx, ID, "api_key", { token: TOKEN });
+      _setRemoteToolTimeoutsForTesting({ listMs: deadline.ms });
+      await withServer(
+        {
+          tools: ["search"],
+          hold: { method: "server/discover", arrived: deadline.pass, until: never },
+        },
+        async (other) => {
+          await seedProxyIntegration(ctx, on(other, { tools_policy: { search: {} } }));
+          const connectionId = await seedProxyConnection(ctx, ID, "api_key", { token: TOKEN });
 
-        const { remote: tools } = await list();
-        expect(tools.map((tool) => [tool.remote_name, tool.catalog_unreadable])).toEqual([
-          ["search", true],
-        ]);
-        expect(await journaled(connectionId)).toEqual(["upstream_timeout"]);
-      });
+          const { remote: tools } = await list();
+          expect(tools.map((tool) => [tool.remote_name, tool.catalog_unreadable])).toEqual([
+            ["search", true],
+          ]);
+          expect(await journaled(connectionId)).toEqual(["upstream_timeout"]);
+        },
+      );
     });
 
     it("answers 504 upstream_timeout for a tool call past its deadline, journaling the tools/call", async () => {
-      // Wide enough for the handshake, which the deadline covers too, on a busy machine.
-      _setRemoteToolTimeoutsForTesting({ callMs: 500 });
+      _setRemoteToolTimeoutsForTesting({ callMs: deadline.ms });
       await withServer(
-        { tools: ["search"], delayMs: 1_000, delayedMethod: "tools/call" },
+        {
+          tools: ["search"],
+          hold: { method: "tools/call", arrived: deadline.pass, until: never },
+        },
         async (other) => {
           await seedProxyIntegration(ctx, on(other, { tools_policy: { search: {} } }));
           const connectionId = await seedProxyConnection(ctx, ID, "api_key", { token: TOKEN });
@@ -1902,9 +1925,16 @@ describe("the typed tools of a remote MCP integration", () => {
     });
 
     it("contacts no further server once the listing's wait is over", async () => {
-      // Each listing in flight gives up before the server answers it.
-      _setRemoteToolTimeoutsForTesting({ listMs: 100, listingMs: 20 });
-      await withServer({ tools: ["search"], delayMs: 150 }, async (other) => {
+      _setRemoteToolTimeoutsForTesting({ listingMs: deadline.ms });
+      const answer = Promise.withResolvers<void>();
+      let opened = 0;
+      const arrived = () => {
+        opened += 1;
+        // As many as are listed at once (`LIST_CONCURRENCY`): the other three wait for a turn.
+        if (opened === 3) deadline.pass();
+      };
+      const hold = { method: "server/discover", arrived, until: answer.promise };
+      await withServer({ tools: ["search"], hold }, async (other) => {
         const ids = ["@acme/s1", "@acme/s2", "@acme/s3", "@acme/s4", "@acme/s5", "@acme/s6"];
         for (const id of ids) {
           await seedProxyIntegration(ctx, {
@@ -1929,11 +1959,10 @@ describe("the typed tools of a remote MCP integration", () => {
 
         const listing = await listIntegrationTools(caller, {});
         expect(listing.tools).toHaveLength(ids.length);
-        await Bun.sleep(50);
-        // Each listing in flight sent its first request and waits on it; no other started.
-        expect(other.requests.length).toBeLessThanOrEqual(3);
-        // Let the listings left running end before the server stops.
-        await Bun.sleep(150);
+        // Once every listing started has ended, no other opened a session.
+        answer.resolve();
+        await drainAudits(5_000);
+        expect(opened).toBe(3);
       });
     });
 
@@ -1953,6 +1982,7 @@ describe("the typed tools of a remote MCP integration", () => {
           port: 0,
           async fetch() {
             refreshes += 1;
+            deadline.pass();
             await held.promise;
             return Response.json({
               access_token: "still-wrong",
@@ -2013,8 +2043,7 @@ describe("the typed tools of a remote MCP integration", () => {
                 expiresAt: new Date(Date.now() + 3_600_000),
               })
               .returning({ id: integrationConnections.id });
-            // Long enough for the 401 to reach the refresh on a loaded machine.
-            _setRemoteToolTimeoutsForTesting({ callMs: 1_000 });
+            _setRemoteToolTimeoutsForTesting({ callMs: deadline.ms });
 
             // The answer arrives while the refresh is held: at the deadline, not once the exchange ends.
             const res = await post("call", { integration_package_id: ID, name: "search" });
@@ -2086,8 +2115,9 @@ describe("the typed tools of a remote MCP integration", () => {
 
     for (const { answer, code, timesOut, start } of UNREADABLE_TOOL_ANSWERS) {
       it(`journals a call answered with ${answer} as its caller gets it: ${code}`, async () => {
-        _setRemoteToolTimeoutsForTesting({ callMs: timesOut ? 300 : 20_000 });
-        const other = start("search", TOKEN);
+        _setRemoteToolTimeoutsForTesting({ callMs: timesOut ? deadline.ms : 20_000 });
+        // Once the stream is open, and long enough for the platform to have read its status.
+        const other = start("search", TOKEN, () => void setTimeout(deadline.pass, 300));
         try {
           await seedProxyIntegration(
             ctx,

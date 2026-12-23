@@ -160,7 +160,12 @@ describe("routeVerdict", () => {
   });
 
   it("opens an ungated route to a caller holding nothing", () => {
-    const open: RoutePath[] = ["/o/:org/settings", "/account/general", "/o/:org/me/access"];
+    const open: RoutePath[] = [
+      "/o/:org/settings",
+      "/account/general",
+      "/o/:org/me/access",
+      "/o/:org/me/notifications",
+    ];
     for (const path of open) expect(routeVerdict(path, none, true, {}, false)).toBe("granted");
   });
 });

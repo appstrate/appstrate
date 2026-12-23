@@ -172,6 +172,35 @@ describe("RunSnapshotInspector — the run's facts", () => {
     expect(html).toContain("187\u00a0k / 200\u00a0k");
   });
 
+  it("says the input is out of the role's reach only where the API withholds it", () => {
+    const read = (run: EnrichedRun, permissions: string[], preset: string) =>
+      renderInSpace(inspector(run), {
+        spanning: false,
+        queryClient: memberSpaceClient([
+          {
+            ...testSpace("spc_a", ["runs:read", ...permissions]),
+            role: { preset_role: preset, name: preset },
+          },
+        ]),
+      });
+    const refused = "ne donne pas accès aux valeurs d’entrée de ce run";
+    const none = agentsFr["run.snapshotNoInput"];
+    const bare = { input: null, file_counts: { input: 0, output: 0 } };
+
+    const runner = read(published(bare), [], "runner");
+    expect(runner).toContain(refused);
+    expect(runner).not.toContain(none);
+
+    const viewer = read(published(bare), ["agents:read"], "viewer");
+    expect(viewer).toContain(none);
+    expect(viewer).not.toContain(refused);
+
+    // An inline run's input is the caller's own: it is never withheld.
+    const inline = read(makeRun({ ...bare, package_ephemeral: true }), [], "runner");
+    expect(inline).toContain(none);
+    expect(inline).not.toContain(refused);
+  });
+
   it("says a child run was cancelled by its parent run, unless a member cancelled it", () => {
     const child = { status: "cancelled", root_run_id: "run_root" } as const;
     const byParent = overview(makeRun({ ...child, error: "Cancelled by its ancestor run run_x" }));

@@ -18,6 +18,7 @@ import { prefixedId } from "@appstrate/db/ids";
 import { buildUpdateSet, isUniqueViolation, olderThanTimestampCursor } from "../lib/db-helpers.ts";
 import { toISORequired } from "../lib/date-helpers.ts";
 import type { SpaceScope } from "../lib/scope.ts";
+import { settleToolReviews } from "./integration-tool-review.ts";
 import { assertSpaceInScope } from "./space-lookup.ts";
 import { enqueueStorageDeletion, type StorageDeletionJobInput } from "./storage-deletion.ts";
 import { detachOrDeleteContainedFiles, storageKeyToDeletionJob } from "./files.ts";
@@ -351,6 +352,7 @@ export async function deleteEndUser(scope: SpaceScope, endUserId: string): Promi
       .returning({ id: endUsers.id });
     if (deleted.length === 0) throw notFound("End-user not found");
   });
+  await settleToolReviews({ orgId: scope.orgId });
 
   logger.info("End-user deleted via API", {
     endUserId,

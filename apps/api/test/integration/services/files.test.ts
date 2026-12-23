@@ -2544,6 +2544,23 @@ describe("files service + routes", () => {
     expect((await db.select().from(runs).where(eq(runs.id, consumerRun))).length).toBe(0);
   });
 
+  it("createRun goes without a file given back that was deleted meanwhile", async () => {
+    const { row: kept } = await publishStream(scope, await seedRunRow(scope), "kept.txt", "kept");
+    const pkg = await seedPackage({ id: "@chain/continued", orgId: ctx.orgId });
+    const consumerRun = `run_${crypto.randomUUID()}`;
+    await createRunState(scope, {
+      id: consumerRun,
+      packageId: pkg.id,
+      actor: userActor,
+      input: {},
+      modelId: null,
+      inferenceRoute: null,
+      givenBackFileIds: [kept.id, `file_${crypto.randomUUID()}`],
+    });
+    const links = await db.select().from(fileLinks).where(eq(fileLinks.consumerRunId, consumerRun));
+    expect(links.map((link) => link.fileId)).toEqual([kept.id]);
+  });
+
   it("reconciles a drifted org byte counter from authoritative file rows", async () => {
     const runId = await seedRunRow(scope);
     const { row: doc } = await publishStream(scope, runId, "counted.txt", "123456");

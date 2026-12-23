@@ -294,6 +294,9 @@ export const envSchema = z
     // sweep deletes it. The cap (ten years) keeps the cutoff a valid date.
     CONNECTION_CALLS_RETENTION_DAYS: z.coerce.number().int().positive().max(3650).default(90),
 
+    // Days a notification is kept, read or not, before the daily sweep deletes it. Same cap.
+    NOTIFICATIONS_RETENTION_DAYS: z.coerce.number().int().positive().max(3650).default(90),
+
     // LLM proxy limits — caps on `/api/llm-proxy/*` (per-call rate, body size).
     // Empty object means defaults apply. Validated strictly at boot via
     // `apps/api/src/services/proxy-limits.ts`; unknown keys fail-fast.
@@ -540,10 +543,9 @@ export const envSchema = z
     SIDECAR_IMAGE: z.string().default("appstrate-sidecar:latest"),
     RUNNER_IMAGE_PI: z.string().default("appstrate-mcp-runner-pi:latest"),
 
-    // The run loops this process hosts (unset byte limit = the runner's 2048 default).
+    // The run loops this process hosts.
     MODEL_RETRY_ENABLED: boolEnv("true"),
     MODEL_COMPACTION_ENABLED: boolEnv("true"),
-    TOOL_RESULT_BYTE_LIMIT: z.coerce.number().int().positive().optional(),
 
     // Runtime-image warm-keeping sweep (Docker sandbox backend only). Every
     // tick: re-pull SIDECAR_IMAGE/RUNNER_IMAGE_PI if they went missing, and

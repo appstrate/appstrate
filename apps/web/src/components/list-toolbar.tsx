@@ -268,6 +268,7 @@ export const SEARCH_MAX_LENGTH = 200;
 
 export function ListToolbar({
   search,
+  lead,
   filters = NO_FILTERS,
   onReset,
   columns,
@@ -279,6 +280,8 @@ export function ListToolbar({
    * box would search the fifteen rows on screen.
    */
   search?: SearchSpec;
+  /** The list's own switch, always in view beside the filters' button. */
+  lead?: ReactNode;
   /** Absent on a list that only searches. */
   filters?: FilterSpec[];
   /**
@@ -312,6 +315,7 @@ export function ListToolbar({
             className="[[data-slot=dialog-content]_&]:bg-background h-8 min-w-40 flex-1 sm:max-w-[280px]"
           />
         )}
+        {lead}
         {filters.length > 0 && (
           <Button
             variant="outline"

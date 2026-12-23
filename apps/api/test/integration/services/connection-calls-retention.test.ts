@@ -11,10 +11,8 @@ import { connectionCalls } from "@appstrate/db/schema";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext } from "../../helpers/auth.ts";
 import { withEnv } from "../../helpers/env.ts";
-import {
-  SWEEP_BATCH_SIZE,
-  sweepExpiredConnectionCalls,
-} from "../../../src/services/connection-calls-retention.ts";
+import { SWEEP_BATCH_SIZE } from "../../../src/lib/retention-sweep.ts";
+import { sweepExpiredConnectionCalls } from "../../../src/services/connection-calls-retention.ts";
 import { deleteOrganization } from "../../../src/services/organizations.ts";
 
 // Ages either side of the default window, 90 days.

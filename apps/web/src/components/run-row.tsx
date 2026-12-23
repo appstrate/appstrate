@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { useId } from "react";
 import { Link } from "react-router";
 import type { AgentListItem, EnrichedRun } from "@appstrate/shared-types";
 import { cn } from "@appstrate/ui/cn";
 import { RunStatusBadge } from "./status-badge";
+import { PreviousTurnLine } from "./previous-turn-line";
 import { RunIdentity } from "./run-identity";
 import { useRunPageHref } from "../hooks/use-run-page-href";
+import { runReference } from "../lib/run-title";
 import { SpaceNameOf, SpaceTilesOf } from "./space-name";
 
 /**
  * A run as a dense list row on the dashboard, where runs are listed outside a table: its identity
  * (`RunIdentity`, the runs table's « Run » column), then the run's space in a list spanning spaces
- * (the runs table's « Espace » cell), then its status.
- * The row is the run's link when the run still has an agent to live under and its page opens
- * for the reader.
+ * (the runs table's « Espace » cell), the run it continues, then its status.
+ * The whole row opens the run when it still has an agent to live under and its page opens for the
+ * reader: its link covers the row, under the one to the run it continues.
  */
 export function RunRow({
   run,
@@ -29,30 +32,44 @@ export function RunRow({
   spanning?: boolean;
 }) {
   const href = useRunPageHref(run);
-  const className = "@container flex min-h-16 items-center gap-3 px-4 py-3";
-  const content = (
+  const statusId = useId();
+  const named = (
     <>
       <RunIdentity run={run} agent={{ name: agentName, identity: agent }} />
       {spanning && <RowSpaceName spaceId={run.spaceId} />}
-      <RunStatusBadge status={run.status} compact unread={run.unread} />
     </>
   );
-  return href ? (
-    <Link
-      to={href}
-      state={{ runNumber: run.runNumber }}
-      className={cn(className, "hover:bg-muted/50 transition-colors")}
+  return (
+    <div
+      className={cn(
+        "@container relative flex min-h-16 items-center gap-3 px-4 py-3",
+        href && "hover:bg-muted/50 transition-colors",
+      )}
     >
-      {content}
-    </Link>
-  ) : (
-    <div className={className}>{content}</div>
+      {href ? (
+        <Link
+          to={href}
+          state={{ runNumber: run.runNumber }}
+          aria-describedby={statusId}
+          className="focus-visible:after:ring-ring flex min-w-0 flex-1 items-center gap-3 outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-inset"
+        >
+          {named}
+        </Link>
+      ) : (
+        named
+      )}
+      <PreviousTurnLine run={run} name={runReference(agentName, run)} compact />
+      {/* Over the link's cover, whose click it would take. */}
+      <span id={statusId} className="pointer-events-none contents">
+        <RunStatusBadge status={run.status} compact unread={run.unread} />
+      </span>
+    </div>
   );
 }
 
 /**
  * The space of a row in a list spanning spaces, between its identity and its status: the runs
- * table's « Espace » cell, given at most a third of the row so the identity keeps the rest. Its
+ * table's « Espace » cell, given at most a third of the row's link so the identity keeps the rest. Its
  * tile alone in a container under 32rem.
  */
 export function RowSpaceName({ spaceId }: { spaceId: string | undefined }) {
