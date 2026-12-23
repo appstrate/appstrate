@@ -35,7 +35,7 @@
  */
 
 import { z } from "zod";
-import { boundContent, boundText } from "./bounded-content.ts";
+import { boundContent, boundText, isCutText } from "./bounded-content.ts";
 import { isAttachmentUri } from "./file-uri.ts";
 import { toolPresentationSchema } from "./mcp-presentation.ts";
 import { tokenUsageSchema } from "./token-usage.ts";
@@ -54,6 +54,12 @@ export const TRANSCRIPT_ENTRY_BYTE_LIMIT = 512 * 1024;
 
 /** Smallest part budget an entry over the limit is bounded at. */
 const MIN_PART_BYTES = 256;
+
+/** The part budgets of an entry over the limit, in the order they are tried. */
+const PART_BUDGETS: number[] = [];
+for (let bytes = TRANSCRIPT_ENTRY_BYTE_LIMIT / 2; bytes >= MIN_PART_BYTES; bytes /= 2) {
+  PART_BUDGETS.push(bytes);
+}
 
 const textPartSchema = z.strictObject({ type: z.literal("text"), content: z.string() });
 /** An assistant's text; `signature`: what names it to the provider that wrote it. */
@@ -356,16 +362,19 @@ function entryBytes(entry: TranscriptEntryBody): number {
  */
 export function fitTranscriptEntry(entry: TranscriptEntryBody): FittedTranscriptEntry {
   const bytes = entryBytes(entry);
-  if (bytes <= TRANSCRIPT_ENTRY_BYTE_LIMIT) return { entry, bytes, storedBytes: bytes };
-  let partBudgetBytes = TRANSCRIPT_ENTRY_BYTE_LIMIT;
-  let bounded = entry;
-  let storedBytes = bytes;
-  while (storedBytes > TRANSCRIPT_ENTRY_BYTE_LIMIT && partBudgetBytes > MIN_PART_BYTES) {
-    partBudgetBytes /= 2;
-    bounded = boundTranscriptEntry(entry, partBudgetBytes);
-    storedBytes = entryBytes(bounded);
+  let fitted: FittedTranscriptEntry = { entry, bytes, storedBytes: bytes };
+  if (bytes <= TRANSCRIPT_ENTRY_BYTE_LIMIT) return fitted;
+  for (const partBudgetBytes of PART_BUDGETS) {
+    const bounded = boundTranscriptEntry(entry, partBudgetBytes);
+    fitted = { entry: bounded, bytes, storedBytes: entryBytes(bounded), partBudgetBytes };
+    if (fitted.storedBytes <= TRANSCRIPT_ENTRY_BYTE_LIMIT) break;
   }
-  return { entry: bounded, bytes, storedBytes, partBudgetBytes };
+  return fitted;
+}
+
+/** Whether `content`, of a text or a reasoning part, is what {@link fitTranscriptEntry} left of it. */
+export function isCutPart(content: string): boolean {
+  return PART_BUDGETS.some((bytes) => isCutText(content, bytes));
 }
 
 /**

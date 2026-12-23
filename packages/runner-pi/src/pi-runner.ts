@@ -743,6 +743,7 @@ export class PiRunner {
       openingHistory(history, sessionModel, { sdk, baseTokens, promptReturn }),
       { cwd, ...(this.opts.sessionId ? { id: this.opts.sessionId } : {}) },
     );
+    const anchors = createEntryAnchors(sessionManager, origins, signal);
 
     // The driver exists before any prompt, so before any harness tool runs. An
     // accepted `output` is folded into the run's result unbounded: the step the
@@ -773,6 +774,7 @@ export class PiRunner {
       ...(fileUploader ? [buildPublishFileExtension(fileUploader, recordHarnessStep)] : []),
       ...(hosted ? [workspacelessPrompt(systemPrompt)] : []),
       ...(promptReturn ? [promptReturn.extension] : []),
+      anchors.extension,
     ];
     const requests = createModelRequestMeter();
     const session = await createPiSession({
@@ -849,7 +851,7 @@ export class PiRunner {
           return presentation ? { presentation } : undefined;
         },
         ...(signal ? { stopSignal: signal } : {}),
-        anchors: createEntryAnchors(sessionManager, origins),
+        anchors,
         ...(promptReturn ? { onSummary: (summary) => void promptReturn.summarized(summary) } : {}),
         // Abort the SDK loop at the end of the turn in which `output` settled the run
         // (delivered, or refused too often). `session.abort()` resolves once the agent
@@ -1379,9 +1381,15 @@ export function driveRunTranscript(
         const { summary, tokens_after: tokensAfter } = entry.data;
         onSummary?.({ text: String(summary), tokensAfter: Number(tokensAfter ?? 0) });
       }
-      const receipt = await sink.emit(transcriptEntryEvent(runId, anchoredStep(entry, anchors)));
+      const receipt = sink.emit(transcriptEntryEvent(runId, anchoredStep(entry, anchors)));
       const message = source ?? givenText(entry);
-      if (receipt && message !== undefined) anchors?.stored(message, receipt.entryId);
+      if (message !== undefined) {
+        anchors?.stored(
+          message,
+          receipt.then((stored) => stored?.entryId),
+        );
+      }
+      await receipt;
     },
     onUsage: async ({ usage, cost }) => {
       await sink.emit(buildMetric({ timestamp: Date.now(), runId }, usage, cost));

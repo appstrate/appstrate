@@ -13,13 +13,16 @@
  * and reasoning from another model are Pi's job (`pi-ai/dist/api/transform-messages.js`).
  * Pi keeps a message's reasoning only when its model is the one answering, so a historical message
  * is stamped as the session's own model only when the running model wrote it. A message the model
- * did not finish (cancelled, cut short) keeps its text alone: its reasoning was never closed, and a
- * tool call replayed without the reasoning it was paired with is refused by the provider (OpenAI's
- * `function_call` without its `reasoning` item, Anthropic's `tool_use` without its `thinking`).
- * Those calls never ran: Pi executes a message's calls only once it completes.
+ * did not finish keeps its text alone: its reasoning was never closed, and a tool call replayed
+ * without the reasoning it was paired with is refused by the provider (OpenAI's `function_call`
+ * without its `reasoning` item, Anthropic's `tool_use` without its `thinking`).
  */
 
-import type { TranscriptEntry, TranscriptEntryBody } from "@appstrate/core/transcript";
+import {
+  isCutPart,
+  type TranscriptEntry,
+  type TranscriptEntryBody,
+} from "@appstrate/core/transcript";
 import { ZERO_MODEL_COST } from "../model-compat.ts";
 import type { Api, Message, PiCodingAgentSdk } from "../pi-sdk.ts";
 
@@ -164,15 +167,19 @@ function resultContent(response: unknown): ToolResultMessage["content"] {
   return texts.map((text) => ({ type: "text", text }));
 }
 
-/** A message that ended before the model finished it: only its text is handed back. */
-function interrupted(finishReason: string | undefined): boolean {
-  return finishReason === "cancelled" || finishReason === "length";
+/**
+ * A message that ended before the model finished it: only its text is handed back. At the output
+ * limit, Pi answers each call with an error and goes on: the model read that message whole.
+ */
+function interrupted({ finish_reason, parts }: AssistantEntry): boolean {
+  if (finish_reason === "length") return parts.every((part) => part.type !== "tool_call");
+  return finish_reason === "cancelled";
 }
 
 /**
- * Pi's stop reason for a stored finish reason. A stopped message keeps what it said; one cut at the
- * token limit is a stop too: Pi reads a last `length` message of its own model as an answer to
- * recover, drops it and compacts before the prompt.
+ * Pi's stop reason for a stored finish reason. A stopped message keeps what it said; an answer cut
+ * at the output limit is a stop too: Pi reads a last `length` message of its own model as an answer
+ * to recover, drops it and compacts before the prompt.
  */
 function stopReasonOf(
   finishReason: string | undefined,
@@ -182,10 +189,15 @@ function stopReasonOf(
   return hasToolCall ? "toolUse" : "stop";
 }
 
-function assistantContent(entry: AssistantEntry): AssistantMessage["content"] {
-  const cut = interrupted(entry.finish_reason);
+/** `own`: the running model wrote it. */
+function assistantContent(entry: AssistantEntry, own: boolean): AssistantMessage["content"] {
+  const cut = interrupted(entry);
+  // Unsigned, it goes back to its model alone, as Pi sent it. What the store cut lost its
+  // signature: some providers would be sent it as visible text.
+  const handedBack = (part: Extract<AssistantEntry["parts"][number], { type: "reasoning" }>) =>
+    !cut && (part.signature !== undefined || (own && !isCutPart(part.content)));
   // A provider refuses an item it named without the reasoning item it came with.
-  const named = !cut && entry.parts.every((part) => part.type !== "reasoning" || part.signature);
+  const named = !cut && entry.parts.every((part) => part.type !== "reasoning" || handedBack(part));
   return entry.parts.flatMap((part): AssistantMessage["content"] => {
     switch (part.type) {
       case "text":
@@ -198,13 +210,12 @@ function assistantContent(entry: AssistantEntry): AssistantMessage["content"] {
           },
         ];
       case "reasoning":
-        // Never without its signature: Pi would hand it to the provider as visible text.
-        if (!part.signature || cut) return [];
+        if (!handedBack(part)) return [];
         return [
           {
             type: "thinking",
             thinking: part.content,
-            thinkingSignature: part.signature,
+            ...(part.signature ? { thinkingSignature: part.signature } : {}),
             ...(part.redacted ? { redacted: true } : {}),
           },
         ];
@@ -337,7 +348,8 @@ export function buildTranscriptHistory(
   };
 
   const pushAssistant = (entry: AssistantEntry): void => {
-    const content = assistantContent(entry);
+    const own = host.byRunningModel(entry);
+    const content = assistantContent(entry, own);
     // A call left out is answered by a result that is left out too, not by an earlier call's.
     for (const part of entry.parts) if (part.type === "tool_call") calls.delete(part.id);
     // Reasoning alone goes too: a provider refuses it with nothing after it.
@@ -351,7 +363,6 @@ export function buildTranscriptHistory(
       });
       toolCallCount += 1;
     }
-    const own = host.byRunningModel(entry);
     const recorded = entry.model;
     push(
       entry,
@@ -374,7 +385,7 @@ export function buildTranscriptHistory(
   /** Each response is stored as its call ends; Pi sent them in the order of the calls. */
   const pushResult = (entry: Extract<TranscriptEntry, { role: "tool" }>): void => {
     const [part] = entry.parts;
-    // Unknown for a message cut short, whose call Pi never ran and answered with an error.
+    // Unknown for a message the model did not finish, whose calls were left out.
     const call = part && calls.get(part.id);
     if (!part || !call) return;
     const response = host.toolResponse

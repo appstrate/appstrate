@@ -2118,10 +2118,11 @@ describe("runPiChat against a stub provider", () => {
     },
   );
 
-  // A message cut short keeps its text alone on replay: its reasoning was never closed, and a call
-  // replayed without the reasoning it came with is refused on every later turn (OpenAI: a
-  // `function_call` whose `fc_` id was paired with a `reasoning` item; Anthropic: a `tool_use`
-  // without its `thinking` block). A finished message of the running preset replays whole.
+  // An answer cut short keeps its text alone on replay: its reasoning was never closed. A message of
+  // the running preset the model went on from replays whole, one whose call the output limit cut
+  // included: a call replayed without the reasoning it came with is refused on every later turn
+  // (OpenAI: a `function_call` whose `fc_` id was paired with a `reasoning` item; Anthropic: a
+  // `tool_use` without its `thinking` block).
   const REPLAY_WIRES = [
     {
       apiShape: "openai-responses",
@@ -2144,13 +2145,14 @@ describe("runPiChat against a stub provider", () => {
   ] as const;
 
   it.each(REPLAY_WIRES)(
-    "replays a cut-short $apiShape message as its text alone, a finished one with its reasoning",
+    "replays a cut-short $apiShape answer as its text alone, a message with calls with its reasoning",
     async ({ apiShape, piProvider, signature, callId }) => {
       capture.bodies.length = 0;
       const assistant = (
         id: string,
         finish: "tool_call" | "length",
         n: string,
+        calls = true,
       ): TranscriptEntry => ({
         id,
         turn_id: "trn_1",
@@ -2161,7 +2163,9 @@ describe("runPiChat against a stub provider", () => {
         parts: [
           { type: "reasoning", content: `pensée ${n}`, signature: signature(n) },
           { type: "text", content: `Texte ${n}` },
-          { type: "tool_call", id: callId(n), name: "search", arguments: { q: n } },
+          ...(calls
+            ? [{ type: "tool_call" as const, id: callId(n), name: "search", arguments: { q: n } }]
+            : []),
         ],
       });
       const result = (id: string, n: string, isError: boolean): TranscriptEntry => ({
@@ -2182,11 +2186,12 @@ describe("runPiChat against a stub provider", () => {
         userEntry("1", "cherche"),
         assistant("2", "tool_call", "done"),
         result("3", "done", false),
-        // Cut at the token limit: Pi answered its call with an error and never ran it.
-        assistant("4", "length", "cut"),
-        result("5", "cut", true),
+        // Cut at the token limit: Pi answered its call with an error, and the model went on.
+        assistant("4", "length", "limited"),
+        result("5", "limited", true),
+        assistant("6", "length", "cut", false),
         {
-          id: "6",
+          id: "7",
           turn_id: "trn_1",
           kind: "step",
           type: "turn_end",
@@ -2204,28 +2209,32 @@ describe("runPiChat against a stub provider", () => {
       expect(capture.bodies).toHaveLength(1);
       const body = capture.bodies[0]!;
       expect(body).toContain("Texte cut");
-      for (const trace of ["pensée cut", "_cut|", "fc_cut", "toolu_cut", "réponse cut"]) {
+      for (const trace of ["pensée cut", "enc_cut", "sig_cut"]) {
         expect(body).not.toContain(trace);
       }
+      expect(body).toContain("réponse limited");
       if (apiShape === "openai-responses") {
         const input = (JSON.parse(body) as { input: Array<Record<string, unknown>> }).input;
         const calls = input.flatMap((item, at) => (item.type === "function_call" ? [at] : []));
-        expect(calls.map((at) => input[at]!.id)).toEqual(["fc_done"]);
-        // Its reasoning item goes before it, as the provider paired them.
-        const reasoning = input.findIndex((item) => item.id === "rs_done");
-        expect(reasoning).toBeGreaterThanOrEqual(0);
-        expect(reasoning).toBeLessThan(calls[0]!);
+        expect(calls.map((at) => input[at]!.id)).toEqual(["fc_done", "fc_limited"]);
+        // Each one's reasoning item goes before it, as the provider paired them.
+        const reasoning = input.flatMap((item, at) => (item.type === "reasoning" ? [at] : []));
+        expect(reasoning.map((at) => input[at]!.id)).toEqual(["rs_done", "rs_limited"]);
+        for (const [n, at] of calls.entries()) expect(reasoning[n]!).toBeLessThan(at);
+        expect(reasoning[1]!).toBeGreaterThan(calls[0]!);
       } else {
         const messages = (JSON.parse(body) as { messages: Array<{ content: unknown }> }).messages;
         const blocks = messages.flatMap((message) =>
           Array.isArray(message.content) ? (message.content as Array<Record<string, unknown>>) : [],
         );
-        expect(
-          blocks.filter((block) => block.type === "tool_use").map((block) => block.id),
-        ).toEqual(["toolu_done"]);
-        const thinking = blocks.findIndex((block) => block.signature === "sig_done");
-        expect(thinking).toBeGreaterThanOrEqual(0);
-        expect(thinking).toBeLessThan(blocks.findIndex((block) => block.id === "toolu_done"));
+        const paired = blocks.flatMap((block) =>
+          block.type === "thinking"
+            ? [block.signature]
+            : block.type === "tool_use"
+              ? [block.id]
+              : [],
+        );
+        expect(paired).toEqual(["sig_done", "toolu_done", "sig_limited", "toolu_limited"]);
       }
     },
     30_000,
@@ -2973,6 +2982,33 @@ describe("runPiChat against a stub provider", () => {
       expect(mcpToolLists).toBe(1);
     }, 30_000);
   });
+
+  it("names the entry a summary keeps from when the store has yet to answer for it", async () => {
+    capture.bodies.length = 0;
+    mcpSurface = { tools: [{ name: "read", inputSchema: { type: "object", properties: {} } }] };
+    // Alone more than the 20,000 tokens Pi keeps, and over the threshold: summarized up to it.
+    providerScript = (step) =>
+      step === 1
+        ? { text: "x".repeat(82_000), calls: [{ id: "call_1", name: "read", arguments: "{}" }] }
+        : undefined;
+    anthropicCompletion = (n) => ({ input: n === 1 ? 124_500 : 1_000, output: 4 });
+    const { stored } = await runTurn(() => "slow", undefined, undefined, {
+      model: { ...orgModel(), apiShape: "anthropic-messages", pi_provider: "anthropic" },
+      sink: (base) => ({
+        ...base,
+        append: async (...entry) => {
+          const position = await base.append(...entry);
+          await Bun.sleep(150);
+          return position;
+        },
+      }),
+    });
+    const [compaction] = stepsOf(stored, "compaction") as unknown as [
+      { data: { kept_from_entry_id: string } },
+    ];
+    const kept = stored.filter(({ id }) => id === compaction.data.kept_from_entry_id);
+    expect(toolCalls(kept)).toMatchObject([{ id: "call_1" }]);
+  }, 20_000);
 
   describe("the skills a summary took out of the context", () => {
     const URI = "skill://spc_live/acme/tone/tone/SKILL.md";

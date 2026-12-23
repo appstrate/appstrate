@@ -391,6 +391,8 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
       id: piSessionId(input.orgId, input.chatSessionId),
     });
     const sessionManager = reconstruction.session;
+    const anchors = createEntryAnchors(sessionManager, reconstruction.origins, turnAbort.signal);
+    anchors.stored(promptText, prompt.id);
     timings.projectionMs = Date.now() - projectionStartedAt;
     logger.info("Pi chat session reconstructed", {
       chatSessionId: input.chatSessionId,
@@ -417,6 +419,7 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
         ...tools.extensionFactories,
         ...(modelBinding.authMode === "proxy" ? [modelBinding.authExtension] : []),
         givenBackExtension(() => givenBack),
+        anchors.extension,
       ],
       toolBudget: largeResults.tokenBudget,
       ...(input.generation.temperature != null
@@ -452,15 +455,6 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
     });
     const typedSession = session as unknown as PiChatSession;
     piSession = typedSession;
-
-    const anchors = createEntryAnchors(sessionManager, reconstruction.origins);
-    anchors.stored(promptText, prompt.id);
-    /** A failed store is reported where its entry is appended. */
-    const anchor = (message: object | string, stored: Promise<number>): void =>
-      void stored.then(
-        (position) => anchors.stored(message, String(position)),
-        () => {},
-      );
 
     const lookupTools = mcpTools?.lookupTools;
     const callPresentations = mcpTools?.callPresentations;
@@ -512,7 +506,8 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
         const callId =
           entry.kind === "message" && entry.role === "tool" ? entry.parts[0]?.id : undefined;
         const stored = append(body, callId && endedRuns.get(callId));
-        if (source) anchor(source, stored);
+        // A failed store is reported where its entry is appended.
+        if (source) anchors.stored(source, stored.then(String));
         if (entry.kind === "step" && entry.type === "compaction") {
           // Set before Pi's next request, which waits for it; a failed store is thrown below.
           givenBack = stored.then(
@@ -571,12 +566,12 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
           stepCount: turnDriver.modelCalls(),
           toolStepBudget: CHAT_TOOL_STEP_BUDGET,
         });
-        anchor(
+        anchors.stored(
           CHAT_FINAL_STEP_SYSTEM_PROMPT,
           recordStep("reprompt", "info", {
             text: CHAT_FINAL_STEP_SYSTEM_PROMPT,
             reason: "tool_step_budget",
-          }),
+          }).then(String),
         );
         await abortRace.race(stepCap.runFinalStep(typedSession));
       }

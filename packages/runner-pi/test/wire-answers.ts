@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** What a scripted model answers, in the wire format of the three providers a run may call. */
+/** What a scripted model answers, in each wire format a run may call its provider in. */
 
-export type WireFormat = "anthropic-messages" | "openai-responses" | "openai-completions";
+export type WireFormat =
+  "anthropic-messages" | "openai-responses" | "openai-completions" | "mistral-conversations";
 
 export interface WireCall {
   id: string;
@@ -12,12 +13,14 @@ export interface WireCall {
 }
 
 export interface WireAnswer {
-  /** Signed as the format signs it: only the model that wrote it may be given it back. */
+  /** Signed where the format signs it: only the model that wrote it may be given it back. */
   reasoning?: string;
   text?: string;
   calls?: readonly WireCall[];
   /** What the usage says of the prompt. */
   promptTokens?: number;
+  /** Stopped at the output limit. */
+  cut?: boolean;
   /** Tells this answer's own items from another's. */
   id?: string;
 }
@@ -25,7 +28,7 @@ export interface WireAnswer {
 const argumentsOf = (call: WireCall): string =>
   typeof call.arguments === "string" ? call.arguments : JSON.stringify(call.arguments);
 
-function anthropicEvents({ reasoning, text, calls = [], promptTokens = 100, id }: WireAnswer) {
+function anthropicEvents({ reasoning, text, calls = [], promptTokens = 100, cut, id }: WireAnswer) {
   const blocks = [
     ...(reasoning !== undefined
       ? [
@@ -65,14 +68,14 @@ function anthropicEvents({ reasoning, text, calls = [], promptTokens = 100, id }
     ]),
     {
       type: "message_delta",
-      delta: { stop_reason: calls.length > 0 ? "tool_use" : "end_turn" },
+      delta: { stop_reason: cut ? "max_tokens" : calls.length > 0 ? "tool_use" : "end_turn" },
       usage: { output_tokens: 5 },
     },
     { type: "message_stop" },
   ];
 }
 
-function responsesEvents({ reasoning, text, calls = [], promptTokens = 100, id }: WireAnswer) {
+function responsesEvents({ reasoning, text, calls = [], promptTokens = 100, cut, id }: WireAnswer) {
   const items: Array<Record<string, unknown>> = [
     ...(reasoning !== undefined
       ? [
@@ -119,10 +122,11 @@ function responsesEvents({ reasoning, text, calls = [], promptTokens = 100, id }
       { type: "response.output_item.done", output_index, item },
     ]),
     {
-      type: "response.completed",
+      type: cut ? "response.incomplete" : "response.completed",
       response: {
         id: `resp_${id}`,
-        status: "completed",
+        status: cut ? "incomplete" : "completed",
+        ...(cut ? { incomplete_details: { reason: "max_output_tokens" } } : {}),
         output: items,
         usage: { input_tokens: promptTokens, output_tokens: 5, total_tokens: promptTokens + 5 },
       },
@@ -130,7 +134,10 @@ function responsesEvents({ reasoning, text, calls = [], promptTokens = 100, id }
   ];
 }
 
-function completionsChunks({ reasoning, text, calls = [], promptTokens = 100, id }: WireAnswer) {
+function completionsChunks(
+  { reasoning, text, calls = [], promptTokens = 100, cut, id }: WireAnswer,
+  reasoningDelta: (reasoning: string) => Record<string, unknown>,
+) {
   const chunk = (delta: unknown, finish: string | null, usage?: unknown) => ({
     id: `chatcmpl_${id}`,
     object: "chat.completion.chunk",
@@ -141,7 +148,7 @@ function completionsChunks({ reasoning, text, calls = [], promptTokens = 100, id
   });
   return [
     ...(reasoning !== undefined
-      ? [chunk({ role: "assistant", reasoning_content: reasoning }, null)]
+      ? [chunk({ role: "assistant", ...reasoningDelta(reasoning) }, null)]
       : []),
     chunk(
       {
@@ -160,7 +167,7 @@ function completionsChunks({ reasoning, text, calls = [], promptTokens = 100, id
       },
       null,
     ),
-    chunk({}, calls.length > 0 ? "tool_calls" : "stop", {
+    chunk({}, cut ? "length" : calls.length > 0 ? "tool_calls" : "stop", {
       prompt_tokens: promptTokens,
       completion_tokens: 5,
       total_tokens: promptTokens + 5,
@@ -176,15 +183,18 @@ export function wireResponse(format: WireFormat, answer: WireAnswer): Response {
       ? anthropicEvents(own)
       : format === "openai-responses"
         ? responsesEvents(own)
-        : completionsChunks(own);
+        : completionsChunks(own, (reasoning) =>
+            format === "mistral-conversations"
+              ? { content: [{ type: "thinking", thinking: [{ type: "text", text: reasoning }] }] }
+              : { reasoning_content: reasoning },
+          );
   const frames = events.map(
     (event) =>
       `${format === "anthropic-messages" ? `event: ${String(event.type)}\n` : ""}data: ${JSON.stringify(event)}\n\n`,
   );
-  return new Response(
-    frames.join("") + (format === "openai-completions" ? "data: [DONE]\n\n" : ""),
-    { headers: { "Content-Type": "text/event-stream" } },
-  );
+  return new Response(frames.join("") + ("choices" in events[0]! ? "data: [DONE]\n\n" : ""), {
+    headers: { "Content-Type": "text/event-stream" },
+  });
 }
 
 type Wire = Record<string, unknown>;
@@ -199,7 +209,7 @@ const messagesOf = (body: string): Wire[] => {
   return messages ?? input ?? [];
 };
 
-/** The instructions open the conversation of the OpenAI formats; Anthropic's are beside it. */
+/** The instructions open the conversation of every format but Anthropic's, where they are beside it. */
 const opensWithInstructions = ([first]: Wire[]): boolean =>
   first?.role === "system" || first?.role === "developer";
 

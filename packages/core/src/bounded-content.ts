@@ -121,7 +121,7 @@ export function boundContent(
 export function boundText(text: string, limitBytes: number): string {
   const byteLength = Buffer.byteLength(text, "utf8");
   if (byteLength <= limitBytes) return text;
-  if (cutSize(text, limitBytes) !== undefined) return text;
+  if (isCutText(text, limitBytes)) return text;
   const buf = Buffer.from(text, "utf8");
   let cut = limitBytes;
   // Back off continuation bytes (10xxxxxx) so the slice ends on a leading byte.
@@ -184,6 +184,11 @@ function headBytesWithin(text: string, limitBytes: number): number {
 /** The suffix of a cut text, read off its tail: a cut's suffix is far shorter than that. */
 const CUT_SUFFIX = /…\(truncated, (\d{1,16}) bytes\)$/;
 const CUT_SUFFIX_TAIL = 64;
+
+/** Whether `text` is exactly a cut by {@link boundText} at `limitBytes`. */
+export function isCutText(text: string, limitBytes: number): boolean {
+  return cutSize(text, limitBytes) !== undefined;
+}
 
 /**
  * The original size of `text` when it is exactly a cut by {@link boundText} at `limitBytes`, else

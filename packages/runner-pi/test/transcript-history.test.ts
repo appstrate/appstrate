@@ -7,7 +7,12 @@
  */
 
 import { describe, it, expect } from "bun:test";
-import type { TranscriptEntry, TranscriptEntryBody } from "@appstrate/core/transcript";
+import {
+  fitTranscriptEntry,
+  TRANSCRIPT_ENTRY_BYTE_LIMIT,
+  type TranscriptEntry,
+  type TranscriptEntryBody,
+} from "@appstrate/core/transcript";
 import {
   buildTranscriptHistory,
   resolveSummaryCheckpoint,
@@ -128,48 +133,97 @@ describe("what the model read of a run", () => {
     expect(others).not.toHaveProperty("providerThinkingLevel");
   });
 
-  it("hands reasoning back with its signature, and never without one", () => {
-    const built = project([
-      assistant([
-        { type: "reasoning", content: "first", signature: "sig-1" },
-        { type: "reasoning", content: "", redacted: true, signature: "enc-2" },
-        { type: "reasoning", content: "unsigned" },
-        { type: "text", content: "Hello" },
-      ]),
-    ]);
-    expect(built.history[0]!.content).toMatchObject([
+  it("hands the running model its reasoning back as it had it, signed or not", () => {
+    const parts: AssistantParts = [
+      { type: "reasoning", content: "first", signature: "sig-1" },
+      { type: "reasoning", content: "", redacted: true, signature: "enc-2" },
+      { type: "reasoning", content: "unsigned" },
+      { type: "text", content: "Hello" },
+    ];
+    expect(project([assistant(parts)]).history[0]!.content).toEqual([
       { type: "thinking", thinking: "first", thinkingSignature: "sig-1" },
-      { type: "thinking", thinkingSignature: "enc-2", redacted: true },
-      { type: "text", text: "Hello" },
+      { type: "thinking", thinking: "", thinkingSignature: "enc-2", redacted: true },
+      { type: "thinking", thinking: "unsigned" },
+      text("Hello"),
     ]);
+    const another = project([assistant(parts)], { byRunningModel: () => false });
+    expect(JSON.stringify(another.history)).not.toContain("unsigned");
   });
 
-  it.each(["cancelled", "length"] as const)(
-    "keeps only the text of a %s message: no reasoning, no tool call, no result for it",
-    (finish_reason) => {
-      const built = project([
-        user("go"),
-        assistant(
-          [
-            { type: "reasoning", content: "hm", signature: "sig-1" },
-            { type: "text", content: "The start of an answer" },
-            { type: "tool_call", id: "a", name: "search", arguments: {} },
-          ],
-          { finish_reason },
-        ),
-        // What Pi records for a call of a message cut at the token limit: never executed.
-        result("a", "not executed"),
-        assistant([{ type: "reasoning", content: "hm", signature: "sig-2" }], { finish_reason }),
-      ]);
-      expect(shape(built)).toEqual([
-        ["user", [text("go")]],
-        ["assistant", [text("The start of an answer")]],
-      ]);
-      expect(built).toMatchObject({ origins: ["1", "2"], toolCallCount: 0, toolResultCount: 0 });
-      // Never `length`, which Pi reads on its own model's last message as an answer to recover.
-      expect(built.history[1]).toMatchObject({ stopReason: "stop" });
-    },
-  );
+  it("leaves out reasoning the store cut, which its provider could read as an answer", () => {
+    const { entry } = fitTranscriptEntry(
+      assistant([
+        { type: "reasoning", content: "r".repeat(TRANSCRIPT_ENTRY_BYTE_LIMIT), signature: "sig" },
+        { type: "text", content: "Hello", signature: "msg_1" },
+      ]),
+    );
+    // A provider refuses an item it named without the reasoning item it came with.
+    expect(shape(project([entry]))).toEqual([["assistant", [text("Hello")]]]);
+  });
+
+  it("keeps only the text of a cancelled message: no reasoning, no tool call, no result for it", () => {
+    const built = project([
+      user("go"),
+      assistant(
+        [
+          { type: "reasoning", content: "hm", signature: "sig-1" },
+          { type: "text", content: "The start of an answer" },
+          { type: "tool_call", id: "a", name: "search", arguments: {} },
+        ],
+        { finish_reason: "cancelled" },
+      ),
+      result("a", "not executed"),
+      assistant([{ type: "reasoning", content: "hm", signature: "sig-2" }], {
+        finish_reason: "cancelled",
+      }),
+    ]);
+    expect(shape(built)).toEqual([
+      ["user", [text("go")]],
+      ["assistant", [text("The start of an answer")]],
+    ]);
+    expect(built).toMatchObject({ origins: ["1", "2"], toolCallCount: 0, toolResultCount: 0 });
+  });
+
+  it("keeps only the text of an answer cut at the output limit", () => {
+    const built = project([
+      assistant(
+        [
+          { type: "reasoning", content: "hm", signature: "sig-1" },
+          { type: "text", content: "The start of an answer" },
+        ],
+        { finish_reason: "length" },
+      ),
+    ]);
+    expect(shape(built)).toEqual([["assistant", [text("The start of an answer")]]]);
+    // Never `length`, which Pi reads on its own model's last message as an answer to recover.
+    expect(built.history[0]).toMatchObject({ stopReason: "stop" });
+  });
+
+  it("keeps whole a message whose calls the output limit cut, and the refusals they got", () => {
+    const built = project([
+      assistant(
+        [
+          { type: "reasoning", content: "hm", signature: "sig-1" },
+          { type: "text", content: "Searching.", signature: "msg_1" },
+          { type: "tool_call", id: "a", name: "search", arguments: { query: "the sta" } },
+        ],
+        { finish_reason: "length" },
+      ),
+      result("a", "not executed"),
+    ]);
+    expect(built.history).toMatchObject([
+      {
+        role: "assistant",
+        content: [
+          { type: "thinking", thinking: "hm", thinkingSignature: "sig-1" },
+          { type: "text", text: "Searching.", textSignature: "msg_1" },
+          { type: "toolCall", id: "a", name: "search", arguments: { query: "the sta" } },
+        ],
+        stopReason: "toolUse",
+      },
+      { role: "toolResult", toolCallId: "a", content: [text("not executed")] },
+    ]);
+  });
 
   // A provider refuses a reasoning item with nothing after it, and refuses it on every later turn.
   it("leaves out a message that holds nothing but reasoning", () => {
@@ -191,9 +245,9 @@ describe("what the model read of a run", () => {
       (project([entry]).history[0] as { content: unknown[] }).content;
     expect(contentOf(assistant(parts)).at(-1)).toEqual(signed);
     expect(contentOf(assistant(parts, { finish_reason: "cancelled" }))).toEqual([text("Hello")]);
-    // A provider refuses an item it named without the reasoning item it came with.
     expect(contentOf(assistant([{ type: "reasoning", content: "hm" }, parts[1]!]))).toEqual([
-      text("Hello"),
+      { type: "thinking", thinking: "hm" },
+      signed,
     ]);
   });
 });
@@ -244,7 +298,7 @@ describe("tool results", () => {
     ]);
   });
 
-  it("drops the result of a call cut short whose id an earlier message used", () => {
+  it("drops the result of a cancelled call whose id an earlier message used", () => {
     const built = project([
       calls("a"),
       result("a", "A1"),
@@ -253,7 +307,7 @@ describe("tool results", () => {
           { type: "text", content: "Again" },
           { type: "tool_call", id: "a", name: "tool_a", arguments: {} },
         ],
-        { finish_reason: "length" },
+        { finish_reason: "cancelled" },
       ),
       result("a", "not executed"),
     ]);

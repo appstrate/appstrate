@@ -2,7 +2,7 @@
 
 /**
  * What a run that continues another sends its model: both runs launched through the route, their
- * loops in this process, the requests read as the provider receives them, on each of the three
+ * loops in this process, the requests read as the provider receives them, on each of the four
  * wire formats. A provider caches a request by its exact prefix, so what a turn sends again is
  * compared as bytes.
  */
@@ -70,6 +70,12 @@ const FORMATS = [
     provider: "deepseek",
     model: "deepseek-flash",
     otherModel: "deepseek-v4-pro",
+  },
+  {
+    format: "mistral-conversations",
+    provider: "mistral",
+    model: "zai-glm-5-4",
+    otherModel: "mistral-medium-2604",
   },
 ] as const satisfies ReadonlyArray<{ format: WireFormat } & Record<string, string>>;
 
@@ -311,7 +317,8 @@ describe.each(FORMATS)("a continued run, on $format", ({ format, provider, model
       );
       if (message.role === "assistant") {
         expect(message.content?.length || message.tool_calls?.length).toBeTruthy();
-        if (blocks.length > 0) expect(blocks.at(-1)!.type).not.toBe("thinking");
+        const follows = message.tool_calls?.length || blocks.at(-1)?.type !== "thinking";
+        expect(follows).toBeTruthy();
       }
     }
     expect(owed).toEqual([]);
@@ -369,6 +376,24 @@ describe.each(FORMATS)("a continued run, on $format", ({ format, provider, model
       );
       const { last, next } = await acrossTurns();
       expect(last).toContain("42 invoices.");
+      expectReused(last, next);
+      expectAccepted(next);
+    });
+
+    it("after a call the output limit cut, which the model made again", async () => {
+      serve(
+        play(
+          {
+            reasoning: "A long note.",
+            text: "Noting.",
+            calls: [call("c1", log, '{"message":"June had tw')],
+            cut: true,
+          },
+          { calls: [call("c2", log, { message: "June", level: "info" })] },
+        ),
+      );
+      const { last, next } = await acrossTurns();
+      expect(last).toContain("output token limit");
       expectReused(last, next);
       expectAccepted(next);
     });

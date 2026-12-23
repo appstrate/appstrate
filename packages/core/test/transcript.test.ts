@@ -5,6 +5,7 @@ import { CHAT_MESSAGE_MAX_BYTES } from "../src/chat-message.ts";
 import {
   boundTranscriptEntry,
   fitTranscriptEntry,
+  isCutPart,
   publicTranscriptEntrySchema,
   runLaunchedStepDataSchema,
   toPublicTranscriptEntry,
@@ -467,6 +468,18 @@ describe("fitTranscriptEntry", () => {
   it("changes nothing on an entry already fitted", () => {
     const { entry } = fitTranscriptEntry(response(600 * KIB));
     expect(fitTranscriptEntry(entry).entry).toBe(entry);
+  });
+
+  it("leaves a text that can be told from one kept whole, at any budget", () => {
+    const contents = ({ entry }: { entry: TranscriptEntryBody }) =>
+      entry.kind === "message"
+        ? entry.parts.map((part) => (part.type === "text" ? part.content : ""))
+        : [];
+    const [long, short] = contents(fitTranscriptEntry(user("m".repeat(600 * KIB), "short")));
+    expect([long!, short!].map(isCutPart)).toEqual([true, false]);
+    const many = Array.from({ length: 4000 }, () => "p".repeat(2000));
+    expect(contents(fitTranscriptEntry(user(...many))).every(isCutPart)).toBe(true);
+    expect(isCutPart("It said …(truncated, 9 bytes)")).toBe(false);
   });
 
   it("keeps an entry no budget fits, at the smallest", () => {

@@ -4,12 +4,15 @@
 
 import { describe, expect, it } from "bun:test";
 import type { TranscriptEntry, TranscriptEntryBody } from "@appstrate/core/transcript";
+import type { EventReceipt } from "@appstrate/afps-runtime/interfaces";
 import type { RunEvent } from "@appstrate/afps-runtime/types";
 import type { PiRunnerOptions } from "../src/pi-runner.ts";
 import { unsafeSchema, type ExtensionFactory } from "../src/pi-sdk.ts";
 import { sentMessages, wireResponse } from "./wire-answers.ts";
 import {
+  createCaptureSink,
   entriesOf,
+  holdTimers,
   runAgainstStub,
   stepsOf,
   stubGatewayModel,
@@ -74,9 +77,14 @@ const smallWindow = (origin: string) => ({
   maxTokens: 4_096,
 });
 
-async function run(answers: Answer[], runner: Partial<Omit<PiRunnerOptions, "model">> = {}) {
+async function run(
+  answers: Answer[],
+  runner: Partial<Omit<PiRunnerOptions, "model">> = {},
+  stub: Pick<Parameters<typeof runAgainstStub>[0], "sink" | "signal"> = {},
+) {
   const queue = [...answers];
   return runAgainstStub({
+    ...stub,
     model: smallWindow,
     respond: () => streamed(queue.shift() ?? { text: "Done." }),
     runner: {
@@ -97,6 +105,22 @@ const SUMMARIZED: Answer[] = [
   { text: "Goal: rain." },
   { text: "First answer.", promptTokens: 23_000 },
 ];
+
+/** The entry the run's summary says its kept history starts at. */
+const keptEntry = (events: readonly RunEvent[]): TranscriptEntry | undefined => {
+  const [step] = stepsOf(events, "compaction");
+  return stored(events, "run_1").find(({ id }) => id === step?.data.kept_from_entry_id);
+};
+
+/** What a summary of {@link SUMMARIZED} keeps from: after the instructions, the task, the start, `call_a` and its result. */
+const KEPT_ENTRY = "6";
+const RECEIPT_WAIT_MS = 10_000;
+
+/** A store that answers at once, but for the entry the summary keeps from. */
+const answeringForKept = (answer: (receipt: EventReceipt) => Promise<EventReceipt>) =>
+  createCaptureSink(async (entryId) =>
+    entryId === KEPT_ENTRY ? answer({ entryId }) : { entryId },
+  );
 
 const host = { byRunningModel: () => true };
 
@@ -153,11 +177,75 @@ describe("a summary", () => {
 
   it("names on the transcript the entry its kept history starts at", async () => {
     const { sink } = await run(SUMMARIZED);
-    const entries = stored(sink.events, "run_1");
+    expect(keptEntry(sink.events)).toMatchObject({
+      role: "assistant",
+      parts: [{ type: "tool_call", id: "call_b" }],
+    });
     const [step] = stepsOf(sink.events, "compaction");
-    const kept = entries.find(({ id }) => id === step?.data.kept_from_entry_id);
-    expect(kept).toMatchObject({ role: "assistant", parts: [{ type: "tool_call", id: "call_b" }] });
     expect(step?.data).not.toHaveProperty("first_kept_entry_id");
+  });
+
+  describe("while the store has yet to answer for that entry", () => {
+    const callOf = (events: readonly RunEvent[]) => {
+      const kept = keptEntry(events);
+      if (kept?.kind !== "message" || kept.role !== "assistant") return undefined;
+      return kept.parts.find((part) => part.type === "tool_call")?.id;
+    };
+    /** The summary's own step, and the entry after it: neither lost, nor out of order. */
+    const lastEntries = (events: readonly RunEvent[]) =>
+      entriesOf(events)
+        .slice(-2)
+        .map((entry) => (entry.kind === "step" ? entry.type : entry.role));
+
+    it("waits for it", async () => {
+      const sink = answeringForKept((receipt) => Bun.sleep(150).then(() => receipt));
+      const { requests } = await run(SUMMARIZED, {}, { sink });
+      expect(callOf(sink.events)).toBe("call_b");
+      expect(requests).toHaveLength(4);
+      expect(lastEntries(sink.events)).toEqual(["compaction", "assistant"]);
+    });
+
+    it("names the entry before it once the store has failed", async () => {
+      const sink = answeringForKept(async () => Promise.reject(new Error("store down")));
+      await run(SUMMARIZED, {}, { sink });
+      expect(callOf(sink.events)).toBe("call_a");
+      expect(sink.finalized?.status).toBe("success");
+    });
+
+    it("goes on without a store that stalls", async () => {
+      const stalled = Promise.withResolvers<void>();
+      const sink = answeringForKept((receipt) => stalled.promise.then(() => receipt));
+      const timers = holdTimers();
+      try {
+        const running = run(SUMMARIZED, {}, { sink });
+        while (!timers.armed(RECEIPT_WAIT_MS)) await Bun.sleep(5);
+        expect(stepsOf(sink.events, "compaction")).toEqual([]);
+        timers.fire(RECEIPT_WAIT_MS);
+        while (lastEntries(sink.events)[1] !== "assistant") await Bun.sleep(5);
+        expect(callOf(sink.events)).toBe("call_a");
+        stalled.resolve();
+        await running;
+        expect(sink.finalized?.status).toBe("success");
+      } finally {
+        timers.restore();
+      }
+    });
+
+    it("keeps the summary of a run cancelled meanwhile", async () => {
+      const cancel = new AbortController();
+      const sink = answeringForKept(() => new Promise(() => {}));
+      const timers = holdTimers();
+      try {
+        const running = run(SUMMARIZED, {}, { sink, signal: cancel.signal });
+        while (!timers.armed(RECEIPT_WAIT_MS)) await Bun.sleep(5);
+        cancel.abort(new Error("cancelled"));
+        await expect(running).rejects.toThrow("cancelled");
+        expect(callOf(sink.events)).toBe("call_a");
+        expect(sink.finalizeCalls).toBe(0);
+      } finally {
+        timers.restore();
+      }
+    });
   });
 
   it("goes on in the next run as this one left it, the prompt beside it", async () => {
