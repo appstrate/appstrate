@@ -115,9 +115,10 @@ takes its default, the public channel.
 ## The producer
 
 `scripts/build-model-catalog.ts`, run by
-`.github/workflows/publish-model-catalog.yml` from the checkout that pins the
+`.github/workflows/publish-model-catalog.yml` in the checkout that pins the
 Pi version the file is for, so the code that weighs a record is the code that
-will serve it.
+will serve it. The script itself comes from the workflow's own commit, on
+`main`: the workflow and the script it calls change together.
 
 1. The workflow fetches the catalog pi.dev serves to the pinned version,
    `https://pi.dev/api/models?pi-version=<version>&types=chat,image,classifier`:
@@ -144,10 +145,12 @@ will serve it.
 
 Every six hours and on dispatch, for the two newest release tags and `main`,
 one build per Pi version (a tag before `main`). The job summary lists what was
-published and what was dropped, with the reason. A release's files are built
-by that release's producer: a rule added on `main` reaches them with the next
-release. Without the secret the
-workflow warns and publishes nothing.
+published and what was dropped, with the reason. A rule added to the producer
+on `main` reaches every release's file at the next run; what an instance
+accepts, and how it builds a request, stay the release's own. A producer that
+imports what a release does not export fails that release's build: its
+published file stays. Without the secret the workflow warns and publishes
+nothing.
 
 ## Operating it
 
