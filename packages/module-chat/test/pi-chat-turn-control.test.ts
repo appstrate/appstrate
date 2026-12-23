@@ -31,14 +31,10 @@ function fakeSession(inner?: PiChatToolLoopSession["agent"]["finishTurn"]) {
 /** No result asks the loop to end: what one that does changes is in the live engine suite. */
 const asksToEnd = () => false;
 
-/** A completed model call: one asking for a tool, or a plain answer. */
-function modelCall(stopReason: "toolUse" | "stop" | "error" | "aborted" = "toolUse"): FinishedTurn {
-  const text = { type: "text" };
-  return {
-    message: { stopReason, content: stopReason === "stop" ? [text] : [text, { type: "toolCall" }] },
-    toolResults: stopReason === "toolUse" ? [{ toolCallId: "call_1" }] : [],
-  };
-}
+/** A completed model call that asked for a tool. */
+const TOOL_CALL: FinishedTurn = { toolResults: [{ toolCallId: "call_1" }] };
+/** One the loop follows with no other: a plain answer, or a call that failed or was stopped. */
+const LAST_CALL: FinishedTurn = { toolResults: [] };
 
 /**
  * Drive a synthetic run of a model that asks for a tool on every call: each
@@ -50,7 +46,7 @@ async function runToolLoop(session: PiChatToolLoopSession, onModelCall: () => vo
   for (let i = 0; i < max; i++) {
     onModelCall();
     modelCalls += 1;
-    const decision = await session.agent.finishTurn?.(modelCall(), undefined);
+    const decision = await session.agent.finishTurn?.(TOOL_CALL, undefined);
     if (decision?.action === "end") break;
   }
   return modelCalls;
@@ -93,17 +89,14 @@ describe("createStepCapController", () => {
     expect(calls.prompts).toEqual([]);
   });
 
-  it.each(["stop", "error", "aborted"] as const)(
-    "does not fire on a call that ends the run by itself at the budget (%s)",
-    async (stopReason) => {
-      const { session } = fakeSession();
-      const cap = createStepCapController({ modelCallCount: () => 2, budget: 2, asksToEnd });
-      cap.attach(session);
+  it("does not fire on a call that ends the run by itself at the budget", async () => {
+    const { session } = fakeSession();
+    const cap = createStepCapController({ modelCallCount: () => 2, budget: 2, asksToEnd });
+    cap.attach(session);
 
-      expect(await session.agent.finishTurn?.(modelCall(stopReason), undefined)).toBeUndefined();
-      expect(cap.fired()).toBe(false);
-    },
-  );
+    expect(await session.agent.finishTurn?.(LAST_CALL, undefined)).toBeUndefined();
+    expect(cap.fired()).toBe(false);
+  });
 
   it("preserves the hook it wraps (extension turn_end boundary)", async () => {
     let modelCalls = 0;
@@ -115,7 +108,7 @@ describe("createStepCapController", () => {
     const { session } = fakeSession(inner);
     const cap = createStepCapController({ modelCallCount: () => modelCalls, budget: 2, asksToEnd });
     cap.attach(session);
-    const [first, second] = [modelCall(), modelCall()];
+    const [first, second] = [{ ...TOOL_CALL }, { ...TOOL_CALL }];
 
     modelCalls = 1;
     expect(await session.agent.finishTurn?.(first, undefined)).toEqual({ action: "continue" });

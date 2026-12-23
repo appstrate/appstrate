@@ -19,7 +19,7 @@ export type TurnDecision = { action: "continue" } | { action: "end" };
 
 /** The slice of a completed model call (`AgentTurnContext`) the step cap reads. */
 export interface FinishedTurn {
-  message: { stopReason?: string; content: readonly { type: string }[] };
+  /** One per tool call the model made; none for a call that failed or was stopped. */
   toolResults: readonly { toolCallId: string }[];
 }
 
@@ -77,14 +77,9 @@ export function createStepCapController(options: {
         const decision = await inner?.(turn, signal);
         // The closing call is the turn's last, whatever the model answered.
         if (closing) return { action: "end" };
-        const { stopReason, content } = turn.message;
-        // The loop exits on a failed call whatever the decision: it is not the cap.
-        if (stopReason === "error" || stopReason === "aborted") return decision;
-        // The cap fires only on a call the loop would follow with another.
-        const asksForTools = content.some((block) => block.type === "toolCall");
-        const ends =
-          !asksForTools ||
-          turn.toolResults.every(({ toolCallId }) => options.asksToEnd(toolCallId));
+        // The cap fires only on a call the loop would follow with another: one that called tools,
+        // unless every result asked to end.
+        const ends = turn.toolResults.every(({ toolCallId }) => options.asksToEnd(toolCallId));
         if (ends || options.modelCallCount() < budget) return decision;
         fired = true;
         return { action: "end" };

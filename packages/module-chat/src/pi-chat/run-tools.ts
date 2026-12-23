@@ -325,33 +325,28 @@ const SHOWN_ANSWER_NOTE = "The user has read this answer, as the agent wrote it.
 /** What an answer meant for the user and not shown tells the model, which else believes it was read. */
 const UNSHOWN_ANSWER_NOTE = "The user has not read this answer: give it to them whole.";
 
-/** Whether a run succeeded and answered something, to a call that meant its answer for the user. */
-function answersUser(answerTo: AnswerTo | undefined, payload: Payload): boolean {
-  if (answerTo !== "user" || payload.done !== true || payload.status !== "success") return false;
-  const { message, ...data } = (payload.result ?? {}) as Payload;
-  // A payload that was cut has the head of its answer in place of its `result`.
-  return (
-    payload.truncated === true ||
-    Object.keys(data).length > 0 ||
-    String(message ?? "").trim() !== ""
-  );
-}
-
 /**
- * The agent's answer when the user reads it as it is, `undefined` when it goes back to the model:
- * the one place that decides. Only a text the run succeeded in giving whole is shown (a payload that
+ * What the user reads of an answer meant for them: its `text` as it is, none when it goes back to
+ * the model instead; `undefined` when the call meant the answer for the model, or the run gave none.
+ * The one place that decides. Only a text the run succeeded in giving whole is shown (a payload that
  * was cut has no `result`), and never when the user must be told more: a file of their message the
  * agent was not given, or a warning about an integration. The warnings about the run itself are for
  * the agent's author.
  */
-function answerShown(answerTo: AnswerTo | undefined, payload: Payload): string | undefined {
-  if (!answersUser(answerTo, payload)) return undefined;
-  if (payload.files_not_sent !== undefined) return undefined;
+function answerToUser(
+  answerTo: AnswerTo | undefined,
+  payload: Payload,
+): { text?: string } | undefined {
+  if (answerTo !== "user" || payload.done !== true || payload.status !== "success")
+    return undefined;
+  const { message, ...data } = (payload.result ?? {}) as Payload;
+  const onlyText = payload.truncated !== true && Object.keys(data).length === 0;
+  if (onlyText && String(message ?? "").trim() === "") return undefined;
   const warnings = (payload.warnings ?? []) as { code?: string }[];
   const aboutRun: readonly (string | undefined)[] = RUN_LAUNCH_WARNING_CODES;
-  if (!warnings.every(({ code }) => aboutRun.includes(code))) return undefined;
-  const { message, ...data } = (payload.result ?? {}) as Payload;
-  return typeof message === "string" && Object.keys(data).length === 0 ? message : undefined;
+  const saysItAll =
+    payload.files_not_sent === undefined && warnings.every(({ code }) => aboutRun.includes(code));
+  return onlyText && saysItAll && typeof message === "string" ? { text: message } : {};
 }
 
 /**
@@ -422,10 +417,10 @@ function runToolExtension(
         const { id, done } = finalPayload;
         const result = toPiToolResult(finalPayload, scope);
         // Read off the redacted payload: the text the reader is drawn.
-        const shownAnswer = answerShown(planned.answerTo, result.details as Payload);
+        const answer = answerToUser(planned.answerTo, result.details as Payload);
+        const shownAnswer = answer?.text;
         let nextStep: string | undefined;
-        if (shownAnswer !== undefined) nextStep = SHOWN_ANSWER_NOTE;
-        else if (answersUser(planned.answerTo, finalPayload)) nextStep = UNSHOWN_ANSWER_NOTE;
+        if (answer) nextStep = shownAnswer === undefined ? UNSHOWN_ANSWER_NOTE : SHOWN_ANSWER_NOTE;
         else if (done === false) nextStep = START_RUN_CHAT_RESUME;
         return withTurnBudgetNote(
           {

@@ -806,11 +806,10 @@ function runPlatform({
       const last = new Map<string, AgentRun>();
       for (const one of held) {
         if (one.packageId === agent || one.packageId.endsWith(`/${agent}`)) {
-          last.delete(one.packageId);
           last.set(one.packageId, one);
         }
       }
-      return [...last.values()].reverse();
+      return [...last.values()];
     },
   };
   return { fetch: platformFetch, organization, launches, details, touched };
@@ -3559,7 +3558,7 @@ describe("the run tools of a turn", () => {
     );
     expect(results[0]).toMatchObject({
       code: "ambiguous_agent_name",
-      accepted: ["@other/brand", "@acme/brand"],
+      accepted: ["@acme/brand", "@other/brand"],
     });
     expect(launches).toHaveLength(1);
     expect(launches[0]!.body).toMatchObject({ previous_response_id: "run_1" });

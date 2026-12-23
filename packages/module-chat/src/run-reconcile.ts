@@ -147,20 +147,19 @@ export interface AgentRun {
 
 /**
  * The last run the conversation launched of each saved agent named `agent`, by its package name or
- * its full id, the newest first: several only when agents of two scopes share the name.
+ * its full id: several only when agents of two scopes share the name.
  */
-export async function lastAgentRuns(
+export function lastAgentRuns(
   { orgId, sessionId }: ConversationRef,
   agent: string,
 ): Promise<AgentRun[]> {
-  const rows = await db
+  return db
     .selectDistinctOn([runs.packageId], {
       id: runs.id,
       packageId: sql<string>`${runs.packageId}`,
       spaceId: runs.spaceId,
       versionRef: runs.versionRef,
       status: runs.status,
-      startedAt: runs.startedAt,
     })
     .from(runs)
     .where(
@@ -174,9 +173,6 @@ export async function lastAgentRuns(
       ),
     )
     .orderBy(runs.packageId, desc(runs.startedAt), desc(runs.id));
-  return rows
-    .sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime())
-    .map(({ startedAt: _startedAt, ...run }) => run);
 }
 
 /** How many runs each of `sessionIds` launched itself and are not over; one with none is absent. */

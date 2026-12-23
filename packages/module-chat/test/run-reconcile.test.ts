@@ -232,16 +232,13 @@ describe("runs owed to a conversation", () => {
     }
   });
 
-  it("finds one run of each agent sharing a name, the newest first", async () => {
+  it("finds one run of each agent sharing a name", async () => {
     const sessionId = await createSession();
     const twin = await seedPackage({ orgId: ctx.orgId, id: "@another/writer" });
-    const older = await createRun(sessionId, {
-      packageId: twin.id,
-      startedAt: new Date("2026-01-01T12:00:00Z"),
-    });
-    const newer = await createRun(sessionId, { startedAt: new Date("2026-01-01T12:01:00Z") });
+    const its = await createRun(sessionId, { packageId: twin.id });
+    const ours = await createRun(sessionId);
     const found = await lastAgentRuns({ orgId: ctx.orgId, sessionId }, "writer");
-    expect(found.map(({ id }) => id)).toEqual([newer, older]);
+    expect(found.map(({ id }) => id)).toEqual([its, ours]);
   });
 
   it("finds no inline run, and none of another conversation or organization", async () => {
