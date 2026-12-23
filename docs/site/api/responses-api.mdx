@@ -41,6 +41,8 @@ What the user says reaches the agent in an input field named `message`. Declare 
 }
 ```
 
+Declare no `output.schema`: the client receives the agent's last message, as text. With one, it receives the JSON of the `output` tool instead.
+
 Both are ordinary input fields: the agent reads them in the **User Input** of its run, and any other way of launching it fills them too. An agent without `message` cannot be called this way, which leaves the choice to its author. Any other field of the schema takes its [stored value or its default](/features/agents#input), and a required one that has neither refuses the call.
 
 Publish the agent, and make sure it is active in the space of your key.

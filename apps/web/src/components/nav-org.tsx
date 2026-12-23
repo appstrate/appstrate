@@ -4,7 +4,7 @@ import { Link } from "react-router";
 import { useStore } from "zustand";
 import { readAddress, type StudioRest } from "../lib/addresses";
 import { isUnder } from "../lib/route-access";
-import { useAddress, useStudioPath } from "../hooks/use-scope";
+import { useAddress, useOrgPath, useStudioPath } from "../hooks/use-scope";
 import { breadcrumbStore } from "../stores/breadcrumb-store";
 import { useTranslation } from "react-i18next";
 import { activeRunStatusValues } from "@appstrate/core/run-status";
@@ -16,6 +16,8 @@ import {
   Wrench,
   Boxes,
   FileText,
+  Building,
+  LibraryBig,
   type LucideIcon,
 } from "lucide-react";
 import { Spinner } from "@appstrate/ui/components/spinner";
@@ -57,11 +59,11 @@ type NavItem = {
   icon: LucideIcon;
 };
 
-// Three groups: two split by what you are DOING rather than by object type, then the space's
-// settings. Activité is what happened (dashboard, files, then Runs, rendered specially with its
-// running spinner and unread badge), Construire is what you configure and assemble (agents, skills,
-// integrations, schedules). A schedule is a trigger you set up, like an agent, so it ends
-// Construire. Espace holds the one entry to the space's settings (`NavSpaceSettings`).
+// Three groups, split by what you are DOING rather than by object type. Activité is what happened
+// (dashboard, files, then Runs, rendered specially with its running spinner and unread badge).
+// Construire is what you configure and assemble (agents, skills, integrations, schedules, then the
+// organization's catalogue). Réglages holds the space's settings (`NavSpaceSettings`), then the
+// organization's.
 const ACTIVITY_ITEMS: readonly NavItem[] = [
   { rest: "dashboard", labelKey: "nav.dashboard", icon: LayoutDashboard },
   { rest: "files", labelKey: "nav.files", icon: FileText },
@@ -76,24 +78,30 @@ const BUILD_ITEMS: readonly NavItem[] = [
   { rest: "schedules", labelKey: "nav.schedules", icon: Calendar },
 ];
 
-/** One entry of a group: the page it opens, marked where the reader stands. */
+/**
+ * One entry of a group: the page it opens, marked where the reader stands. `name` says it in full
+ * where the label leans on the group's heading, which is no part of the link's accessible name.
+ */
 function NavEntry({
   to,
   label,
+  name,
   icon: Icon,
-  active,
+  active = false,
 }: {
   to: string;
   label: string;
+  name?: string;
   icon: LucideIcon;
-  active: boolean;
+  /** Never for a page outside the Work shell, where this navigation is not drawn. */
+  active?: boolean;
 }) {
   return (
     <SidebarMenuItem>
       <SidebarMenuButton
         isActive={active}
-        tooltip={label}
-        render={<Link to={to} aria-current={active ? "page" : undefined} />}
+        tooltip={name ?? label}
+        render={<Link to={to} aria-label={name} aria-current={active ? "page" : undefined} />}
       >
         <Icon />
         <span>{label}</span>
@@ -107,6 +115,7 @@ export function NavOrg() {
   // The entry the header trail roots the page under, so the two never disagree; else the page's own address.
   const address = useAddress();
   const studioPath = useStudioPath();
+  const orgPath = useOrgPath();
   const trailRootHref = useStore(breadcrumbStore, (s) => s.entries[0]?.href);
   const trailRoot = trailRootHref ? readAddress(trailRootHref.split(/[?#]/)[0] ?? "") : null;
   const location =
@@ -146,14 +155,15 @@ export function NavOrg() {
     ));
 
   const canReachRuns = canReach("/o/:org/s/:space/runs");
+  const canReachCatalogue = canReach("/o/:org/catalogue");
 
   // `canReach` answers false until the permission sets land, so the groups would
   // assemble entry by entry. Draw their frame and every row they may hold meanwhile.
   if (!ready) {
     const groups = [
       { id: "activity", rows: ACTIVITY_ITEMS.length + 1 },
-      { id: "build", rows: BUILD_ITEMS.length },
-      { id: "space", rows: 1 },
+      { id: "build", rows: BUILD_ITEMS.length + 1 },
+      { id: "settings", rows: 2 },
     ];
     return (
       <>
@@ -216,14 +226,30 @@ export function NavOrg() {
         </SidebarGroup>
       )}
 
-      {buildItems.length > 0 && (
+      {(buildItems.length > 0 || canReachCatalogue) && (
         <SidebarGroup>
           <SidebarGroupLabel>{t("nav.section.build")}</SidebarGroupLabel>
-          <SidebarMenu>{renderItems(buildItems)}</SidebarMenu>
+          <SidebarMenu>
+            {renderItems(buildItems)}
+            {canReachCatalogue && (
+              <NavEntry to={orgPath("catalogue")} label={t("nav.catalogue")} icon={LibraryBig} />
+            )}
+          </SidebarMenu>
         </SidebarGroup>
       )}
 
-      <NavSpaceSettings />
+      <SidebarGroup>
+        <SidebarGroupLabel>{t("nav.section.settings")}</SidebarGroupLabel>
+        <SidebarMenu>
+          <NavSpaceSettings />
+          <NavEntry
+            to={orgPath("settings")}
+            label={t("nav.organization")}
+            name={t("unifiedSettings.orgSettings", { ns: "settings" })}
+            icon={Building}
+          />
+        </SidebarMenu>
+      </SidebarGroup>
     </>
   );
 }

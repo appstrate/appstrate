@@ -14,7 +14,7 @@ An agent is an [AFPS package](/features/packages) of type `agent`. It is made of
 
 At run time Appstrate assembles the agent, its [skills](/features/skills), its [integrations](/integrations/how-integrations-work) and the [tools](/features/tools) they bring, starts a sandbox when one of its integrations runs locally (see [Sandbox and Sidecar](/features/sandbox-and-sidecar)), and lets the model loop until it calls the `output` tool, finishes, fails, or hits the timeout.
 
-On a run the platform hosts, plain text the model writes outside a tool call is never delivered to the user; only a run launched by a [run](/features/tools#child-runs) or by a [chat conversation](/using-appstrate/chat) that calls no `output` returns its last message, to what launched it (Preview). An application that calls the agent through the [Responses API](/api/responses-api) receives every message, and takes the last one for the answer (Preview). In a [remote run](/features/runs#remote-runs) started with `appstrate run`, the user reads the model's messages in the terminal. On a hosted run, results leave through tools: `output` for structured data, `log` for progress, and `publish_file` for files, plus, when the run has a workspace, files written under `./outputs/` (see [Files](/features/files)).
+On a run the platform hosts, the model's last message is the run's answer when the agent declares no `output` (Preview): the run's **Results** tab shows it, the API returns it as `final_message`, and a run launched by another [run](/features/tools#child-runs) or by a [chat conversation](/using-appstrate/chat) returns it to what launched it. What the model writes before that message, outside a tool call, stays in the run's journal. An application that calls the agent through the [Responses API](/api/responses-api) receives every message, and takes the last one for the answer (Preview). In a [remote run](/features/runs#remote-runs) started with `appstrate run`, the user reads the model's messages in the terminal. Everything else leaves a hosted run through tools: `output` for structured data, `log` for progress, and `publish_file` for files, plus, when the run has a workspace, files written under `./outputs/` (see [Files](/features/files)).
 
 ## Drafts, versions and where an agent lives
 
@@ -168,7 +168,9 @@ Without `agents:read`, run responses return `input: null` for registered agents,
 
 #### An agent people talk to
 
-Two field names have a meaning by convention (Preview):
+An agent people talk to answers one message per run (Preview). Declare no `output.schema`: the last message of the run is its reply, as text. Launch each following message as a run that [continues the previous one](/features/runs#continuing-a-run): it already holds the whole conversation, so the agent needs no field for the earlier answers or for its progress.
+
+Two input field names have a meaning by convention (Preview):
 
 - **`message`**, a string: what the user says. The [Responses API](/api/responses-api) fills it, and refuses an agent that does not declare it. It is also the natural field for the new message when you [continue a run](/features/runs#continuing-a-run).
 - **`history`**, an array of `{ role, text }` objects, `role` being `user` or `assistant`: what was said before, for an application that keeps the conversation itself. Declare it only if your application needs it: the Responses API refuses earlier messages for an agent without it, and continuing the previous run also gives the agent back what its tools read.

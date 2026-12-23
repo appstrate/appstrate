@@ -3,38 +3,28 @@
 import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
 import { Coins } from "lucide-react";
-import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { SidebarGroup } from "@appstrate/ui/components/sidebar";
 import { useCanReach } from "../hooks/use-can-reach";
 import { useBilling } from "../hooks/use-billing";
 import { UsageBar } from "./usage-bar";
 import { formatNumber } from "../lib/format-number";
+import { USAGE_WARN } from "../lib/usage-severity";
 import { useOrgPath } from "../hooks/use-scope";
 
-/** The organization's credit gauge, at the foot of the navigation. */
+/** The organization's credit gauge, above the profile once usage reaches the warning threshold. */
 export function SidebarCredits() {
   const { t } = useTranslation();
   // The gauge links to the billing tab: fetched and drawn only where that tab
   // opens (the billing module loaded and `billing:read` granted).
   const billingHref = useOrgPath()("settings/billing");
   const shown = useCanReach()(billingHref);
-  const { data: billing, isPending } = useBilling({ enabled: shown });
+  const { data: billing } = useBilling({ enabled: shown });
 
-  // The gauge's own box while billing is read, so the foot of the column holds still.
-  if (!billing) {
-    if (!(shown && isPending)) return null;
-    return (
-      <SidebarGroup className="mt-auto" aria-hidden>
-        <div className="px-2 py-2">
-          <Skeleton className="mb-1.5 h-3 w-full" />
-          <Skeleton className="h-1.5 w-full rounded-full" />
-        </div>
-      </SidebarGroup>
-    );
-  }
+  // No placeholder while billing is read: most of the time the gauge would not follow it.
+  if (!billing || billing.usage_percent < USAGE_WARN) return null;
 
   return (
-    <SidebarGroup className="mt-auto">
+    <SidebarGroup>
       <Link to={billingHref} className="block rounded-md px-2 py-2">
         <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
           <span className="text-sidebar-foreground/70 flex items-center gap-1.5">

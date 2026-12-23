@@ -21,6 +21,7 @@ const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { HeaderSlotOutlet, ShellFrameProvider } =
   await import("../../components/shell-header-slots.tsx");
 const { orgSlugStore } = await import("../../lib/request-scope.ts");
+const { authStore } = await import("../../stores/auth-store.ts");
 const { mountNode, nameOf } = await import("../../test/mount-node.tsx");
 const { continuing, makeRun } = await import("../../test/run-fixture.ts");
 const { testSpace } = await import("../../test/space-context.ts");
@@ -44,6 +45,7 @@ const run = (over: Partial<EnrichedRun> = {}) =>
   makeRun({
     id: "run_2",
     spaceId: "spc_a",
+    userId: "usr_me",
     runOrigin: "platform",
     version_ref: "1.0.0",
     origin_run_id: null,
@@ -59,9 +61,16 @@ const list = (data: unknown[]) => ({ object: "list", data, total: data.length, h
 let post: ReturnType<typeof spyOn>;
 let leave = () => {};
 const slugs = orgSlugStore.getState();
+const auth = authStore.getState();
 const realFetch = globalThis.fetch;
-beforeAll(() => orgSlugStore.setState({ ids: { acme: "org_1" } }));
-afterAll(() => orgSlugStore.setState(slugs, true));
+beforeAll(() => {
+  orgSlugStore.setState({ ids: { acme: "org_1" } });
+  authStore.setState({ user: { id: "usr_me", email: "me@acme.test", emailVerified: true } });
+});
+afterAll(() => {
+  orgSlugStore.setState(slugs, true);
+  authStore.setState(auth, true);
+});
 beforeEach(() => {
   // The transcript's stream stays open, silent.
   globalThis.fetch = (() => new Promise(() => {})) as unknown as typeof fetch;
@@ -148,6 +157,26 @@ describe("the head of a run's page", () => {
   it("says nothing of a conversation for a run alone in its own", async () => {
     const mounted = await page(run({ id: "run_9" }));
     expect(mounted.text()).not.toContain("Pours");
+  });
+});
+
+describe("« Relancer » on a run someone else launched", () => {
+  const theirs = (over: Partial<EnrichedRun> = {}) => run({ userId: "usr_other", ...over });
+
+  it("is refused before the press to who may not read its input, and says why", async () => {
+    // An end-user's run names no user.
+    for (const shown of [theirs(), theirs(TURN), theirs({ userId: null, endUserId: "eu_1" })]) {
+      const mounted = await page(shown, ["runs:read-all", "agents:run"]);
+      expect(rerun(mounted).hasAttribute("disabled")).toBe(true);
+      expect(mounted.text()).toContain(
+        "Ce run a été lancé par quelqu'un d'autre et vous n'avez pas accès à son entrée : vous ne pouvez pas le relancer. Lancez un nouveau run.",
+      );
+    }
+  });
+
+  it("stays open to who reads the agent", async () => {
+    const mounted = await page(theirs(), ["runs:read-all", "agents:read", "agents:run"]);
+    expect(rerun(mounted).hasAttribute("disabled")).toBe(false);
   });
 });
 

@@ -7,6 +7,7 @@
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import type { Page } from "@playwright/test";
 import { ALL_SPACES, addressesOf, atPath, underPath } from "../../helpers/addresses.ts";
+import { Sidebar } from "../../pages/sidebar.ts";
 
 const back = (page: Page) => page.getByRole("link", { name: "Retour", exact: true }).first();
 
@@ -19,7 +20,7 @@ test("« Retour » from the settings returns to the Studio page the reader came 
   await page.goto(from);
   await expect(page.getByTestId("org-switcher-button")).toBeVisible();
 
-  await page.getByRole("link", { name: "Paramètres", exact: true }).click();
+  await page.getByRole("link", { name: "Paramètres de l'organisation", exact: true }).click();
   await expect(page).toHaveURL(underPath(at.settings()));
   // The Organization shell: the Work shell's switcher is not drawn.
   await expect(page.getByTestId("org-switcher-button")).toHaveCount(0);
@@ -37,7 +38,8 @@ test("« Retour » from the catalogue returns to the chat address the reader cam
   await page.goto(at.chat(ALL_SPACES));
   await expect(page.getByTestId("org-switcher-button")).toBeVisible();
 
-  await page.getByRole("link", { name: "Catalogue", exact: true }).click();
+  // The chat's sidebar has no entry for it: the profile's menu leads there.
+  await new Sidebar(page).followProfileEntry("Catalogue");
   await expect(page).toHaveURL(underPath(at.catalogue()));
 
   await back(page).click();

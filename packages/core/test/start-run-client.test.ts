@@ -1115,6 +1115,37 @@ describe("launchStartRun launch body", () => {
     expect(captured()).toBeUndefined();
   });
 
+  it("kind:agent refuses what defines an inline run, and says where the message goes", async () => {
+    for (const [args, named] of [
+      [{ prompt: "I need two days off" }, ["prompt"]],
+      [{ manifest: { name: "tmp" } }, ["manifest"]],
+      [{ manifest: { name: "tmp" }, prompt: "Hi" }, ["manifest", "prompt"]],
+    ] as const) {
+      const { fetchImpl, captured } = captureLaunch();
+
+      const result = await launchStartRun(
+        { kind: "agent", scope: "@acme", name: "writer", ...args },
+        { origin: "https://test.local", headers: {}, fetch: fetchImpl },
+      );
+
+      expect(result.ok).toBe(false);
+      const { payload } = (result as { step: { payload: Record<string, unknown> } }).step;
+      expect(payload).toMatchObject({ code: "invalid_argument", arguments: named });
+      expect(String(payload.error)).toContain("Pass what this run must work on in `input`");
+      expect(captured()).toBeUndefined();
+    }
+  });
+
+  it("kind:agent launches when a model fills the inline arguments with nothing", async () => {
+    const { fetchImpl, captured } = captureLaunch();
+    const result = await launchStartRun(
+      { kind: "agent", scope: "@acme", name: "writer", input: { message: "Hi" }, prompt: "" },
+      { origin: "https://test.local", headers: {}, fetch: fetchImpl },
+    );
+    expect(result.ok).toBe(true);
+    expect(captured()).toBeDefined();
+  });
+
   it("kind:agent continues the run previous_response_id names", async () => {
     const { fetchImpl, captured } = captureLaunch();
     const result = await launchStartRun(
