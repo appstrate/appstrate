@@ -148,6 +148,8 @@ describe("a run the reply launched, as read", () => {
     setActivityAutoOpenEnabled(true);
     const drawn = mount(reply, api({ run_1: lead }, calls, [child]));
     await untilSaid(drawn, "transcript.run.tools:1");
+    // The row has a read of its own, which may land after the transcript.
+    await untilSaid(drawn, "Lead");
     act(() => setActivityAutoOpenEnabled(false));
     expect(drawn()).toContain("Lead");
     expect(drawn()).not.toContain("transcript.run.tools");
