@@ -603,6 +603,7 @@ describe("oauthClientFormState", () => {
     clientId: "",
     clientSecret: "",
     publicClient: false,
+    serverChanged: false,
   };
 
   it("starts on the platform when a ref is offered, on own credentials otherwise", () => {
@@ -648,5 +649,18 @@ describe("oauthClientFormState", () => {
   it("never offers the platform on an edit and keeps an untouched secret", () => {
     const state = oauthClientFormState({ ...base, mode: "edit", origin: "own", clientId: "id" });
     expect(state).toMatchObject({ offered: false, adopting: false, secretMissing: false });
+  });
+
+  it("requires the secret again on an edit once the server changed, unless the client is public", () => {
+    const edit = {
+      ...base,
+      mode: "edit" as const,
+      origin: "own" as const,
+      clientId: "id",
+      serverChanged: true,
+    };
+    expect(oauthClientFormState(edit).secretMissing).toBe(true);
+    expect(oauthClientFormState({ ...edit, clientSecret: "shh" }).secretMissing).toBe(false);
+    expect(oauthClientFormState({ ...edit, publicClient: true }).secretMissing).toBe(false);
   });
 });
