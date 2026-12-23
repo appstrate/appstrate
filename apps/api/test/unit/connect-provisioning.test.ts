@@ -19,7 +19,6 @@ import { existsSync } from "node:fs";
 import { lstat, mkdtemp, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { _resetCacheForTesting as resetEnvCache } from "@appstrate/env";
 import { publicKeyFromOpenSshPrivateKey } from "../../src/lib/openssh-key.ts";
 import {
   authWithoutMintedCredentials,
@@ -156,41 +155,6 @@ describe("authWithoutMintedCredentials", () => {
   it("hands back an auth that provisions nothing unchanged", () => {
     const plain = { type: "api_key", credentials: { schema: { properties: { api_key: {} } } } };
     expect(authWithoutMintedCredentials("@acme/other", SSH_AUTH_KEY, plain)).toBe(plain);
-  });
-});
-
-describe("provisionCredentials — the runner floor is mirrored at the form", () => {
-  it.each([
-    ["127.0.0.1", "loopback"],
-    ["10.1.2.3", "RFC1918"],
-    ["192.168.1.10", "RFC1918"],
-    ["169.254.169.254", "cloud metadata"],
-    ["localhost", "localhost"],
-  ])("refuses %s (%s) before minting anything", async (host) => {
-    await expect(
-      provisionCredentials(SSH_ID, SSH_AUTH_KEY, { host, user: "agent", port: "22" }, null),
-    ).rejects.toThrow(/runs cannot reach this host/);
-  });
-
-  // Only literals are caught here. A NAME resolving to a private address
-  // reaches the runner's own CONNECT gate at run time — the platform resolves
-  // nothing, because it opens no socket to this host at any point.
-  it("refuses a loopback literal even when the operator allowlists it", async () => {
-    // The platform's own egress guard WOULD let this through. The runner's
-    // would not, and the runner is what has to reach the host — so a
-    // connection created here could never be used.
-    const prev = process.env.EGRESS_ALLOW_INTERNAL_HOSTS;
-    process.env.EGRESS_ALLOW_INTERNAL_HOSTS = "127.0.0.1";
-    resetEnvCache();
-    try {
-      await expect(
-        provisionCredentials(SSH_ID, SSH_AUTH_KEY, { host: "127.0.0.1", user: "agent" }, null),
-      ).rejects.toThrow(/runs cannot reach this host/);
-    } finally {
-      if (prev === undefined) delete process.env.EGRESS_ALLOW_INTERNAL_HOSTS;
-      else process.env.EGRESS_ALLOW_INTERNAL_HOSTS = prev;
-      resetEnvCache();
-    }
   });
 });
 

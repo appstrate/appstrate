@@ -982,15 +982,20 @@ describe("hosted connect portal — credential provisioning", () => {
   });
 
   /**
-   * The provisioner runs INSIDE the submit route, so a target the runner could
-   * never reach has to fail here — not be persisted as a connection whose
-   * every run fails. This is also what proves the wiring: without it the bag
-   * would simply be stored as sent.
+   * A target the runner could never reach has to fail here, not be persisted
+   * as a connection whose every run fails. This is also what proves that
+   * `FieldsStrategy` judges the host: every other field is in shape.
    */
   it("refuses at the form a host the runner's egress would refuse", async () => {
-    const res = await submit({ host: "10.1.2.3", user: "agent", port: "22" });
+    const res = await submit({ ...SSH_FORM_FIELDS, host: "10.1.2.3" });
     expect(res.status).toBe(400);
-    expect(JSON.stringify(await res.json())).toMatch(/runs cannot reach this host/);
+    const { errors } = (await res.json()) as { errors: { field: string; code: string }[] };
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatchObject({
+      field: "credentials.host",
+      code: "unrenderable_authorized_uri",
+      message: expect.stringMatching(/^runs cannot reach this host/),
+    });
 
     const rows = await db.select().from(integrationConnections);
     expect(rows).toHaveLength(0);

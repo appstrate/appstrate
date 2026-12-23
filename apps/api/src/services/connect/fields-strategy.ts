@@ -31,6 +31,7 @@ import {
   requireNonEmptyCredentials,
 } from "./strategy.ts";
 import { resolveConnectionVariables } from "./connection-variables.ts";
+import { assertRunnerReachesConnection } from "./runner-reach.ts";
 import type { AfpsManifestAuth } from "../integration-manifest-helpers.ts";
 
 export class FieldsStrategy implements IntegrationConnectStrategy {
@@ -55,9 +56,11 @@ export class FieldsStrategy implements IntegrationConnectStrategy {
     // An `authorized_uris` entry the submitted fields cannot render would refuse every
     // later call, so the connection is refused now. Never echoes the value. Judged on the
     // projection every read renders from, so a typed field (`port: 8443`) passes here as there.
+    const authorizedUris = auth.authorized_uris ?? [];
+    const uriFields = toCredentialStringMap(credentials);
     const unrenderable = unrenderableAuthorizedUriFields(
-      auth.authorized_uris ?? [],
-      toCredentialStringMap(credentials),
+      authorizedUris,
+      uriFields,
       variables ?? {},
     );
     if (unrenderable.length > 0) {
@@ -70,6 +73,8 @@ export class FieldsStrategy implements IntegrationConnectStrategy {
         })),
       );
     }
+    // The hosted form and the programmatic import both pass here; nothing is dialed.
+    assertRunnerReachesConnection(manifest, authorizedUris, uriFields, variables ?? {});
 
     const { accountId, identityLabel, identityClaims } = extractIdentity(
       manifest,
