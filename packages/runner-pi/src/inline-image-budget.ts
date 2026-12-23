@@ -10,11 +10,18 @@
  * cap, which fails the run with a non-retryable 413 (#2111).
  *
  * Rule, applied to what is SENT only (Pi's `context` event; the session keeps
- * every image): walking newest → oldest, tool-result images are kept while the
- * cumulative size of their base64 `data` stays within
- * {@link INLINE_IMAGE_BUDGET_BYTES}; the newest image is always kept. From the
- * first image that does not fit, it and every older one are replaced by a short
- * text block. User-message images are never touched. MCP images keep their
+ * every image): on the turn whose tool results take the base64 `data` still sent
+ * past {@link INLINE_IMAGE_BUDGET_BYTES}, the images of earlier turns are
+ * replaced by a short text block, oldest first, down to half the budget. The
+ * current turn's images, which the model has not seen yet, go only when they
+ * exceed the budget by themselves; the newest image is always kept.
+ *
+ * Down to half, not just under the budget: each drop changes the request from
+ * the dropped image on, so the provider writes its prompt cache again from
+ * there. Dropping in batches makes that rare instead of once per new image
+ * (#2122).
+ *
+ * User-message images are never touched. MCP images keep their
  * bytes on disk: they are saved under `resources/` and the pointer next to each
  * one names the file (`resource-spill.ts`).
  *
@@ -22,9 +29,9 @@
  * its size (Pi keeps the unprocessed original when its resize fails), so one
  * huge image can still hit the 413 — this does not fully solve #2111.
  *
- * A turn that drops an image returns a new list, so Pi re-emits the system
- * messages as one leading head (`restoreSystemMessages`, extensions/runner.js):
- * that turn also rewrites the prompt prefix.
+ * From the first drop on, the handler returns a new list, so Pi re-emits the
+ * system messages as one leading head (`restoreSystemMessages`,
+ * extensions/runner.js): that first turn also rewrites the prompt prefix.
  */
 
 import type { ExtensionFactory } from "./pi-sdk.ts";
@@ -49,42 +56,45 @@ function isImageBlock(block: unknown): block is ImageBlock {
 /**
  * Replace the tool-result images beyond the budget with a text block. Returns
  * `undefined` when nothing is dropped; never mutates `messages`.
+ *
+ * Stateless: the turns are replayed from the first, an assistant message ending
+ * each, so a request drops at least what every earlier one dropped.
  */
 export function dropOldInlineImages<M extends { role: string }>(
   messages: readonly M[],
   budget: number = INLINE_IMAGE_BUDGET_BYTES,
 ): M[] | undefined {
-  // Newest-first with a cut-off: later turns only add newer images, so the
-  // cut-off only moves forward and a dropped image never comes back. Once the
-  // budget is reached, each new image moves the cut-off, so in a
-  // screenshot-per-turn loop the provider prompt cache breaks from the newly
-  // dropped image onward on nearly every turn.
-  let used = 0;
-  let seen = false;
-  let full = false;
-  let out: M[] | undefined;
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const message = messages[i]!;
-    if (message.role !== "toolResult") continue;
+  const images: { message: number; block: number; bytes: number }[] = [];
+  /** The first image still sent, and the bytes sent from it on. */
+  let first = 0;
+  let sent = 0;
+  let turnStart = 0;
+  const endTurn = () => {
+    if (sent > budget) {
+      while (first < turnStart && sent > budget / 2) sent -= images[first++]!.bytes;
+      while (first < images.length - 1 && sent > budget) sent -= images[first++]!.bytes;
+    }
+    turnStart = images.length;
+  };
+  messages.forEach((message, i) => {
+    if (message.role === "assistant") return endTurn();
     const content = (message as { content?: unknown }).content;
-    if (!Array.isArray(content)) continue;
-    let next: unknown[] | undefined;
-    for (let j = content.length - 1; j >= 0; j--) {
-      const block: unknown = content[j];
-      if (!isImageBlock(block)) continue;
-      if (!full && (!seen || used + block.data.length <= budget)) {
-        used += block.data.length;
-        seen = true;
-        continue;
-      }
-      full = true;
-      next ??= content.slice();
-      next[j] = { type: "text", text: OMITTED_IMAGE_TEXT };
-    }
-    if (next) {
-      out ??= messages.slice();
-      out[i] = { ...message, content: next };
-    }
+    if (message.role !== "toolResult" || !Array.isArray(content)) return;
+    content.forEach((block: unknown, j) => {
+      if (!isImageBlock(block)) return;
+      images.push({ message: i, block: j, bytes: block.data.length });
+      sent += block.data.length;
+    });
+  });
+  endTurn();
+  if (first === 0) return undefined;
+
+  const out = messages.slice();
+  for (const { message, block } of images.slice(0, first)) {
+    const current = out[message] as M & { content: unknown[] };
+    const content = current.content.slice();
+    content[block] = { type: "text", text: OMITTED_IMAGE_TEXT };
+    out[message] = { ...current, content };
   }
   return out;
 }
