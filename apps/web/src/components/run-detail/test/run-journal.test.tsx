@@ -34,7 +34,7 @@ const entries: PublicTranscriptEntry[] = [
     role: "user",
     parts: [{ type: "text", content: "Résume la boîte" }],
   },
-  { id: "2", turn_id: "trn_1", kind: "step", type: "runtime_ready", level: "info", data: {} },
+  { id: "2", turn_id: "trn_1", kind: "step", type: "compaction", level: "info", data: {} },
   {
     id: "3",
     turn_id: "trn_1",

@@ -188,7 +188,7 @@ export function NestedRunBlock({
     [reading.entries, reading.live, inFlight],
   );
   const blocks = React.useMemo(() => transcriptBlocks(items, { fold: true }), [items]);
-  const read = reading.status === "ready" || items.length > 0;
+  const read = reading.status === "ready" || blocks.length > 0;
 
   const title =
     slot?.title ?? facts?.name ?? runCallLabel(item.arguments) ?? t("run.fallbackLabel");
@@ -250,11 +250,11 @@ export function NestedRunBlock({
     ? t("transcript.run.alreadyOpen")
     : reading.status === "missing"
       ? t("run.noAccess")
-      : readFailed && items.length === 0
+      : readFailed && blocks.length === 0
         ? t("transcript.run.unreadable")
         : !read
           ? t("transcript.run.loading")
-          : items.length === 0
+          : blocks.length === 0
             ? t("transcript.run.empty")
             : null;
 

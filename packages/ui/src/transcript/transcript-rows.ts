@@ -19,9 +19,10 @@
  * - a `run_launched` step is no line either: it gives the call that launched the run its run, and
  *   a step telling runs ended gives that call how its run ended;
  * - a call of the platform's `log` tool is no line: the `log` step it writes holds its words. One
- *   that failed wrote none, and is drawn.
+ *   that failed wrote none, and is drawn;
+ * - a `runtime_ready` step is no line: every run has one, and its launch timings are diagnostics.
  *
- * A filter or a search in force folds nothing and hides no call: the reader is looking for lines.
+ * A filter or a search in force folds and hides nothing: the reader is looking for lines.
  */
 
 import { platformToolName } from "@appstrate/core/integration";
@@ -176,6 +177,11 @@ function saidByItsStep(item: TranscriptItem): boolean {
     item.name === LOG_CALL &&
     (item.state === "running" || item.state === "success")
   );
+}
+
+/** The run's launch timings: a record to look up, which tells the reader of a run nothing. */
+function isLaunchRecord(item: TranscriptItem): boolean {
+  return item.kind === "step" && item.step.type === "runtime_ready";
 }
 
 /**
@@ -415,7 +421,7 @@ export function transcriptBlocks(
   const blocks: TranscriptBlock[] = [];
   const runsByEntry = new Map<string, RunsBlock>();
   for (const item of items) {
-    if (saidByItsStep(item)) continue;
+    if (saidByItsStep(item) || isLaunchRecord(item)) continue;
     const last = blocks[blocks.length - 1];
     if (item.kind === "tool" && isRunCall(item)) {
       const together = runsByEntry.get(item.entryId);

@@ -314,7 +314,7 @@ describe("transcriptBlocks", () => {
       ]),
       response("3", "a"),
       response("4", "c", true),
-      step("5", "runtime_ready", "info"),
+      step("5", "compaction", "info"),
       step("6", "retry", "info", { message: "one" }),
       step("7", "warning", "warn", { message: "careful" }),
       step("8", "log", "debug", { message: "lone" }),
@@ -337,16 +337,31 @@ describe("transcriptBlocks", () => {
       "message",
     ]);
     const steps = blocks[4] as StepsBlock;
-    expect(steps.items.map((item) => item.step.type)).toEqual(["runtime_ready", "retry"]);
+    expect(steps.items.map((item) => item.step.type)).toEqual(["compaction", "retry"]);
+  });
+
+  it("draws a run's launch record only under a filter or a search", () => {
+    const launched = transcriptItems(
+      [
+        user("1", "go"),
+        step("2", "runtime_ready", "info"),
+        step("3", "retry", "info", { message: "again" }),
+      ],
+      [],
+      { running: false },
+    );
+    const ids = (fold: boolean) => transcriptBlocks(launched, { fold }).map((block) => block.id);
+    expect(ids(true)).toEqual(["1", "3"]);
+    expect(ids(false)).toEqual(["1", "2", "3"]);
   });
 
   it("never folds what the agent told its user, whatever stands around it", () => {
     const told = transcriptItems(
       [
-        step("1", "runtime_ready", "info"),
+        step("1", "compaction", "info"),
         step("2", "log", "info", { message: "Starting." }),
         step("3", "log", "info", { message: "Halfway." }),
-        step("4", "runtime_ready", "info"),
+        step("4", "compaction", "info"),
         step("5", "retry", "info", { message: "again" }),
       ],
       [],

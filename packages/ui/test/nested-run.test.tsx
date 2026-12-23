@@ -855,7 +855,7 @@ describe("what an open run draws", () => {
     expect(html).not.toContain("Lis le CRM");
     // Its activity on the rail, as an activity's steps sit on theirs.
     expect(html).toContain("ml-2 border-l pl-[15px]");
-    expect(html).toContain("transcript.step.runtime_ready");
+    expect(html).not.toContain("transcript.step.runtime_ready");
   });
 
   it("draws the model's text through the host's markdown, as written without one", () => {
