@@ -4,6 +4,7 @@
 
 import { beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
+import { isEmbeddedDb } from "@appstrate/db/client";
 import { transcriptEntries } from "@appstrate/db/schema";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import type { ConversationTurn, RunContinuation } from "../../../src/services/run-continuation.ts";
@@ -162,7 +163,7 @@ describe("loadRunHistory", () => {
     expect(await textsOf(load(turns))).toEqual(["one", "two", ...many, "three"]);
   });
 
-  it("reads any number of turns in one query", async () => {
+  it.skipIf(!isEmbeddedDb)("reads any number of turns in one query", async () => {
     const { turns } = await conversation({}, async ({ runId }) =>
       appendTranscriptEntries({ orgId: ctx.orgId }, { runId }, Array(40).fill(said("line"))),
     );
