@@ -14,7 +14,7 @@ import type { components } from "../../api/client.ts";
 import { DashboardContent, type DashboardData } from "../dashboard-content.tsx";
 import { orgSlugStore } from "../../lib/request-scope.ts";
 import { render } from "../../test/render.tsx";
-import { makeRun } from "../../test/run-fixture.ts";
+import { makeRun, makeSubRuns } from "../../test/run-fixture.ts";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 
@@ -108,6 +108,14 @@ describe("the dashboard", () => {
     expect(html).not.toContain("Réussite des derniers runs");
     expect(html).not.toContain("Derniers runs");
     expect(html).not.toContain("Planifications à venir");
+  });
+
+  it("says on a recent run how many runs are below it", () => {
+    const root = { ...run, sub_runs: makeSubRuns({ total: 3, active: 2 }) };
+    const data = content({ runs: [root], runTotal: 1 });
+    expect(asOrgMember(READER, <DashboardContent {...data} />)).toContain(
+      "3 sous-runs, 2 en cours",
+    );
   });
 
   it("draws the sections that hold something, and only those", () => {

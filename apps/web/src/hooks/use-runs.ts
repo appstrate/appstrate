@@ -4,21 +4,18 @@ import { useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-que
 import { canReadRuns } from "@appstrate/core/permissions";
 import { client } from "../api/client";
 import { useCurrentSpaceId, useCurrentOrgId } from "./use-scope";
-import { usePermissions } from "./use-permissions";
+import { useRowSpaceGrants } from "./use-permissions";
 import { paginatedRunsKeys, runKeys } from "../lib/query-keys";
 import { scopeHeader } from "../lib/scoping-headers";
 import type { EnrichedRun, ListEnvelope } from "@appstrate/shared-types";
 
-/** Every run read below guards on `requireRunsRead`. */
-function useCanReadRuns(): boolean {
-  const { can } = usePermissions();
-  return canReadRuns(can);
-}
-
-export function useRun(runId: string | undefined) {
+/** `inSpace`: the run's own space, when the page is not in it (a conversation's run). */
+export function useRun(runId: string | undefined, inSpace?: string) {
   const orgId = useCurrentOrgId();
-  const spaceId = useCurrentSpaceId();
-  const canRead = useCanReadRuns();
+  const workingSpaceId = useCurrentSpaceId();
+  const spaceId = inSpace ?? workingSpaceId;
+  const grants = useRowSpaceGrants();
+  const canRead = canReadRuns((permission) => grants(inSpace, permission));
   const qc = useQueryClient();
   return useQuery({
     // Key pinned: use-global-run-sync and run-detail patch this cache in place on SSE events.

@@ -22,6 +22,7 @@ import {
   agentsKeys,
   runKeys,
   paginatedRunsKeys,
+  runTreeKeys,
   invalidateLibraries,
   invalidatePackageFiles,
   invalidatePackageCaches,
@@ -303,6 +304,7 @@ export function useCancelRun() {
       qc.invalidateQueries({ queryKey: runKeys.all });
       qc.invalidateQueries({ queryKey: paginatedRunsKeys.all });
       void invalidatePaths(qc, ["/api/orgs/{orgId}/runs"]);
+      qc.invalidateQueries({ queryKey: runTreeKeys.all });
     },
   });
 }
@@ -319,6 +321,7 @@ export function useDeleteAgentRuns(packageId: string) {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: paginatedRunsKeys.all });
+      qc.invalidateQueries({ queryKey: runTreeKeys.all });
       qc.invalidateQueries({ queryKey: packageKeys.family("agents") });
       qc.invalidateQueries({ queryKey: agentsKeys.all });
     },

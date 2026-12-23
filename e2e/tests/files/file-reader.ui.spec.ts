@@ -15,7 +15,10 @@ import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { createAuthedContext } from "../../fixtures/browser.fixture.ts";
 import { registerUser, createOrg, createSpace } from "../../helpers/seed.ts";
 import { Sidebar } from "../../pages/sidebar.ts";
-import { addressesOf, atPath, fileRest, notFoundTitle } from "../../helpers/addresses.ts";
+import { addressesOf, atPath, fileRest, notFoundTitle, runRest } from "../../helpers/addresses.ts";
+import { mockRunTranscript } from "../../helpers/chat-transcript.ts";
+import { stubRunTree } from "../../helpers/run-tree.ts";
+import { menuItem } from "../../helpers/menu.ts";
 import type { paths } from "../../../apps/web/src/api/schema.d.ts";
 
 /** Wire shape of a single file (the list item of `GET /api/files`). */
@@ -65,6 +68,8 @@ interface StubOptions {
   files: StubFile[];
   /** Receives the `X-Space-Id` header and the door of every single-file read. */
   onFileRead?: (id: string, spaceId: string | undefined, door: FileDoor) => void;
+  /** Receives what is asked under a file (`content`, `keep`) and its `X-Space-Id` header. */
+  onFileUse?: (use: string, spaceId: string | undefined) => void;
 }
 
 /** `/api/files[/<id>[/<sub>]]` and `/api/orgs/<org>/files[/<id>[/<sub>]]`. */
@@ -87,6 +92,11 @@ async function stubFiles(context: BrowserContext, opts: StubOptions) {
       opts.onFileRead?.(id, route.request().headers()["x-space-id"], org ? "org" : "space");
       return route.fulfill({ json: { ...found, preview_url: `/preview/files/${id}?token=e2e` } });
     }
+    opts.onFileUse?.(sub, route.request().headers()["x-space-id"]);
+    if (sub === "content") {
+      return route.fulfill({ contentType: "text/markdown", body: "# Bonjour depuis le run" });
+    }
+    if (sub === "keep") return route.fulfill({ json: { ...found, expiresAt: null } });
     return route.fulfill({ status: 404, json: { code: "not_found" } });
   });
 }
@@ -180,6 +190,30 @@ test.describe("file reader page", () => {
     // Every read went through the organization's door, naming no space.
     expect(reads.length).toBeGreaterThan(0);
     expect(reads.every((read) => read.door === "org" && read.space === undefined)).toBe(true);
+  });
+
+  test("a run read under « Tous les espaces » shows and keeps its file in the run's space", async ({
+    authedPage: page,
+    browserCtx,
+  }) => {
+    const { defaultSpaceId } = browserCtx.org;
+    const report = file("file_report", "rapport.md", defaultSpaceId, "text/markdown", "text");
+    const uses: Array<[string, string | undefined]> = [];
+    await stubRunTree(page, defaultSpaceId);
+    await mockRunTranscript(page, "veille", []);
+    await stubFiles(page.context(), {
+      files: [{ ...report, runId: "veille" }],
+      onFileUse: (...use) => uses.push(use),
+    });
+
+    await page.goto(
+      `${addressesOf(browserCtx.org).all(runRest("@acme/veille", "veille"))}#results`,
+    );
+    await expect(page.getByRole("heading", { name: "Bonjour depuis le run" })).toBeVisible();
+    await page.getByRole("button", { name: "Plus d'actions pour rapport.md" }).click();
+    await menuItem(page, "Conserver", { exact: true }).click();
+    await expect.poll(() => uses.map(([use]) => use)).toContain("keep");
+    expect(new Set(uses.map(([, space]) => space))).toEqual(new Set([defaultSpaceId]));
   });
 
   test("a file nobody can read shows « Fichier introuvable ou inaccessible »", async ({

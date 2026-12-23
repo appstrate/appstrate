@@ -15,12 +15,14 @@ import { useAgents } from "./use-packages";
 
 export type RunAgentIdentity = Pick<AgentListItem, "icon" | "color">;
 
+type AgentRun = Pick<EnrichedRun, "packageId" | "package_ephemeral">;
+
 /** No icon, no colour: the default agent tile. */
 const NO_AGENT_IDENTITY: RunAgentIdentity = { icon: null, color: null };
 
 /** Exported pure, so the lookup can be tested without a query client. */
 export function resolveRunAgentIdentity(
-  run: EnrichedRun,
+  run: AgentRun,
   byPackageId: ReadonlyMap<string, RunAgentIdentity>,
 ): RunAgentIdentity {
   if (run.package_ephemeral === true || run.packageId == null) return NO_AGENT_IDENTITY;
@@ -28,8 +30,11 @@ export function resolveRunAgentIdentity(
 }
 
 /** The tiles of the agents the reader can see, by package id. */
-export function useAgentIdentities(spanning = false): ReadonlyMap<string, RunAgentIdentity> {
-  const { data: agents } = useAgents({ spanning });
+export function useAgentIdentities(
+  spanning = false,
+  enabled = true,
+): ReadonlyMap<string, RunAgentIdentity> {
+  const { data: agents } = useAgents({ spanning, enabled });
 
   const byPackageId = new Map<string, RunAgentIdentity>();
   for (const agent of agents ?? []) {
@@ -40,7 +45,10 @@ export function useAgentIdentities(spanning = false): ReadonlyMap<string, RunAge
 }
 
 /** Same `useAgents({ spanning })` query key as `useRunAgentName`: served from cache, not an extra request. */
-export function useRunAgentIdentity(spanning = false): (run: EnrichedRun) => RunAgentIdentity {
-  const byPackageId = useAgentIdentities(spanning);
+export function useRunAgentIdentity(
+  spanning = false,
+  enabled = true,
+): (run: AgentRun) => RunAgentIdentity {
+  const byPackageId = useAgentIdentities(spanning, enabled);
   return (run) => resolveRunAgentIdentity(run, byPackageId);
 }

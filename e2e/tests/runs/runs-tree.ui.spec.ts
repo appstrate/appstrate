@@ -1,0 +1,239 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The runs list as roots that unfold, and the way from a filter to the sub-runs it also matches;
+ * then the sub-runs on the page of the run that launched them, in its tree and in its Journal.
+ */
+
+import type { Locator } from "@playwright/test";
+import { test, expect } from "../../fixtures/browser.fixture.ts";
+import { addressesOf, runRest } from "../../helpers/addresses.ts";
+import { mockRunTranscript, type TranscriptEntry } from "../../helpers/chat-transcript.ts";
+import { stubRunTree } from "../../helpers/run-tree.ts";
+
+/**
+ * Nothing of a text is cut by the box holding it, `within` included. Tried again while the page
+ * settles: two boxes are read one after the other.
+ */
+async function expectWhole(text: Locator, within: Locator) {
+  await expect(text).toBeVisible();
+  await expect(async () => {
+    const outer = (await within.boundingBox())!;
+    const inner = (await text.boundingBox())!;
+    expect(inner.x).toBeGreaterThanOrEqual(outer.x);
+    expect(inner.x + inner.width).toBeLessThanOrEqual(outer.x + outer.width);
+    // An inline text has no box to be cut by: it reads 0 for both.
+    const hidden = await text.evaluate((el) => [
+      el.clientWidth && el.scrollWidth - el.clientWidth,
+      el.clientHeight && el.scrollHeight - el.clientHeight,
+    ]);
+    expect(Math.max(...hidden)).toBeLessThanOrEqual(0);
+  }).toPass({ timeout: 5_000 });
+}
+
+test("roots unfold with the keyboard, and a filter leads to the sub-runs it matches", async ({
+  authedPage: page,
+  browserCtx,
+}) => {
+  const { treeReads } = await stubRunTree(page, browserCtx.org.defaultSpaceId);
+  await page.goto(addressesOf(browserCtx.org).studio("runs"));
+
+  const table = page.getByRole("table", { name: "Liste des runs" });
+  const run = (name: string) => table.getByRole("link", { name, exact: true });
+  await expect(run("Run #42 (Veille concurrentielle), 3 sous-runs, 1 échec")).toBeVisible();
+  await expect(run("Run #64 (Brouillon de réponse)")).toBeVisible();
+  await expect(table.getByText("Rapport comparatif")).toHaveCount(0);
+  expect(treeReads).toEqual([]);
+
+  const root = page.getByRole("button", { name: "Sous-runs de Veille concurrentielle #42" });
+  await root.focus();
+  await page.keyboard.press("Enter");
+  await expect(root).toHaveAttribute("aria-expanded", "true");
+  await expect(run("Run #16 (Rapport comparatif), sous-run de niveau 1, 1 sous-run")).toBeVisible();
+  await expect(run("Run #119 (Recherche web), sous-run de niveau 1")).toBeVisible();
+
+  // From the root's button, Tab crosses the row's link to the next row's button.
+  const middle = page.getByRole("button", { name: "Sous-runs de Rapport comparatif #16" });
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(middle).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(run("Fiche fournisseur, sous-run de niveau 2")).toBeVisible();
+  expect(treeReads).toEqual(["veille"]);
+
+  await page.getByRole("button", { name: /^Statut/ }).click();
+  await page.getByRole("option", { name: "échoué", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await expect(run("Run #64 (Brouillon de réponse)")).toBeVisible();
+  await expect(run("Run #42 (Veille concurrentielle), 3 sous-runs, 1 échec")).toHaveCount(0);
+  await expect(page.getByText("1 sous-run correspond aussi.")).toBeVisible();
+
+  await page.getByRole("button", { name: "Les afficher", exact: true }).click();
+  const parent = table.getByRole("link", { name: /^Veille concurrentielle #42/ });
+  const everyFailure = async () => {
+    await expect(run("Run #64 (Brouillon de réponse)")).toBeVisible();
+    await expect(run("Run #119 (Recherche web)")).toBeVisible();
+    await expect(parent).toHaveAttribute("href", /\/agents\/@acme\/veille\/runs\/veille$/);
+    await expect(page.getByRole("button", { name: /^Sous-runs de/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Les afficher", exact: true })).toHaveCount(0);
+  };
+  await everyFailure();
+  await expect(page).toHaveURL(/[?&]level=all(&|$)/);
+
+  await page.reload();
+  await everyFailure();
+});
+
+test("the runs list keeps its names whole down to level 3, and every row inside its column", async ({
+  authedPage: page,
+  browserCtx,
+}) => {
+  const { runs } = await stubRunTree(page, browserCtx.org.defaultSpaceId);
+  // Under « Fiche fournisseur » (level 2), a chain down to level 7.
+  const deepest = runs.find(({ id }) => id === "fiche")!;
+  const { sub_runs } = runs.find(({ id }) => id === "rapport")!;
+  deepest.sub_runs = sub_runs;
+  const names = ["Analyse de conformité", "Niveau 4", "Niveau 5", "Niveau 6", "Niveau 7"];
+  names.forEach((agent_name, index) =>
+    runs.push({
+      ...deepest,
+      id: `deep${index}`,
+      agent_name,
+      origin_run_id: index === 0 ? "fiche" : `deep${index - 1}`,
+      sub_runs: index === names.length - 1 ? null : sub_runs,
+    }),
+  );
+  const table = page.getByRole("table", { name: "Liste des runs" });
+  for (const width of [900, 1100, 1280]) {
+    await page.setViewportSize({ width, height: 1000 });
+    await page.goto(addressesOf(browserCtx.org).studio("runs"));
+    const folded = page.locator('button[aria-label^="Sous-runs de"][aria-expanded="false"]');
+    const deepestName = table.getByText("Niveau 7", { exact: true });
+    await expect(async () => {
+      if (await folded.count()) await folded.first().click();
+      await expect(deepestName).toBeAttached({ timeout: 100 });
+    }).toPass({ intervals: [50] });
+
+    for (const text of [
+      "Veille concurrentielle",
+      "Rapport comparatif",
+      "Fiche fournisseur",
+      "Analyse de conformité",
+    ]) {
+      const name = page.getByText(text, { exact: true });
+      await expectWhole(table.locator(name), table.getByRole("cell").filter({ has: name }));
+    }
+    // What a truncated line cuts is not drawn past it.
+    const spilling = await table.getByRole("cell").evaluateAll((cells) =>
+      cells.flatMap((cell) => {
+        const { right } = cell.getBoundingClientRect();
+        return [...cell.querySelectorAll("span, p, button")]
+          .filter(
+            (el) =>
+              !el.parentElement!.closest(".truncate") &&
+              !el.closest(".sr-only") &&
+              el.getBoundingClientRect().right > right + 0.5,
+          )
+          .map((el) => el.textContent);
+      }),
+    );
+    expect(spilling).toEqual([]);
+  }
+
+  // A phone's column is narrower than a run's date and duration: they take two lines.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const facts = page.locator("p").filter({ hasText: /^#42 · / });
+  await expectWhole(table.locator(facts), table.getByRole("cell").filter({ has: facts }));
+});
+
+test("the execution tree tells apart two deep sub-runs whose names differ by their last letter", async ({
+  authedPage: page,
+  browserCtx,
+}) => {
+  const { runs } = await stubRunTree(page, browserCtx.org.defaultSpaceId);
+  const deep = runs.find(({ id }) => id === "fiche")!;
+  runs.push(
+    { ...deep, id: "pagea", agent_name: "Extraction page A" },
+    { ...deep, id: "pageb", agent_name: "Extraction page B" },
+  );
+  await mockRunTranscript(page, "veille", []);
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(addressesOf(browserCtx.org).studio(runRest("@acme/veille", "veille")));
+    const tree = page.getByRole("table", { name: "Arbre d’exécution" });
+    for (const letter of ["A", "B"]) {
+      const name = page.getByTitle(`Extraction page ${letter}`, { exact: true });
+      await expectWhole(tree.locator(name), tree.getByRole("cell").filter({ has: name }));
+    }
+  }
+});
+
+test("a launched run's line keeps its name and what it did in view, on a phone and in a wide column", async ({
+  authedPage: page,
+  browserCtx,
+}) => {
+  const spaceId = browserCtx.org.defaultSpaceId;
+  const { runs } = await stubRunTree(page, spaceId);
+  // Whole on a wide column's own line in any system font, too long for it beside its figures.
+  const long = "Rapport comparatif des fournisseurs, de leurs tarifs et délais";
+  runs.find(({ id }) => id === "rapport")!.agent_name = long;
+  const children = ["rapport", "recherche"];
+  await mockRunTranscript(page, "veille", [
+    {
+      id: "1",
+      turn_id: "trn_1",
+      kind: "message",
+      role: "assistant",
+      parts: children.map((name) => ({
+        type: "tool_call",
+        id: `call_${name}`,
+        name: "appstrate_platform__start_run",
+        arguments: { scope: "@acme", name },
+      })),
+    },
+    ...children.map((runId, index): TranscriptEntry => ({
+      id: String(index + 2),
+      turn_id: "trn_1",
+      kind: "step",
+      type: "run_launched",
+      level: "info",
+      data: { tool_call_id: `call_${runId}`, runId, spaceId, packageId: `@acme/${runId}` },
+    })),
+  ]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(addressesOf(browserCtx.org).studio(runRest("@acme/veille", "veille")));
+  await page.getByRole("tab", { name: /Journal/ }).click();
+
+  const together = page.getByRole("group", { name: "2 runs en parallèle" });
+  await expectWhole(together.getByText("2 runs en parallèle", { exact: true }), together);
+  const line = together.getByRole("button", { name: /^Recherche web/ });
+  const name = line.getByText("Recherche web", { exact: true });
+  const duration = line.getByText("1 min 0 s ·", { exact: true });
+  for (const text of [name, duration, line.getByText("2 outils", { exact: true })]) {
+    await expectWhole(text, line);
+  }
+  const under = async (figure: Locator, text: Locator) => {
+    const above = (await text.boundingBox())!;
+    return (await figure.boundingBox())!.y >= above.y + above.height;
+  };
+  await expect.poll(() => under(duration, name)).toBe(true);
+  // A name longer than the phone is cut at its line's end, never drawn past it.
+  const longLine = together.getByRole("button", { name: /^Rapport comparatif/ });
+  const longName = longLine.getByText(long, { exact: true });
+  const right = async (box: Locator) => {
+    const { x, width } = (await box.boundingBox())!;
+    return x + width;
+  };
+  await expect
+    .poll(async () => (await right(longName)) - (await right(longLine)))
+    .toBeLessThanOrEqual(0);
+
+  // A wide column has room beside a name, and under one too long for both.
+  await page.setViewportSize({ width: 1024, height: 844 });
+  await expect.poll(() => under(duration, name)).toBe(false);
+  const subRuns = longLine.getByText("1 sous-run", { exact: true });
+  for (const text of [longName, subRuns]) {
+    await expectWhole(text, longLine);
+  }
+  await expect.poll(() => under(subRuns, longName)).toBe(true);
+});

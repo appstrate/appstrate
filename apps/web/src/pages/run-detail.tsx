@@ -10,6 +10,9 @@ import { agentLaunchRefusal } from "../hooks/use-agent-readiness";
 import { useRun } from "../hooks/use-runs";
 import { useRefreshOnPublishedFiles, useRunTranscriptIn } from "../hooks/use-run-transcript";
 import { useRunLauncher, useCancelRun } from "../hooks/use-mutations";
+import { useRunInTree } from "../hooks/use-run-in-tree";
+import { useRunAgentName } from "../hooks/use-run-agent-name";
+import { useRunPageLink } from "../hooks/use-run-page-href";
 import { useRunRealtime, type RunMetricEvent } from "../hooks/use-realtime";
 import { usePermissions } from "../hooks/use-permissions";
 import { RunModal } from "../components/run-modal";
@@ -28,7 +31,7 @@ import { scopeHeader } from "../lib/scoping-headers";
 import { replayVersion } from "../lib/version-selector";
 import { useRunMemories, useRunPinned } from "../hooks/use-persistence";
 import { agentsKeys, runKeys } from "../lib/query-keys";
-import { inlineRunDisplayName, runPageTitle } from "../lib/run-title";
+import { inlineRunDisplayName, runPageTitle, runReference } from "../lib/run-title";
 import { useTabWithHash } from "../hooks/use-tab-with-hash";
 import { RunHeaderActions } from "../components/run-detail/run-header-actions";
 import { RunExecutionView } from "../components/run-detail/run-execution-view";
@@ -39,13 +42,14 @@ import { ArrowRight, LayoutGrid, FileText, ScrollText } from "lucide-react";
 import { DetailTabs, DetailTabPanel, type DetailTab } from "../components/detail-tabs";
 import { RunStatusBadge } from "../components/status-badge";
 import { RunProvenanceBadges } from "../components/run-provenance-badges";
-import { RunParentLink } from "../components/run-detail/run-parent-link";
+import { SubRunsPill } from "../components/sub-runs-pill";
+import { RunOriginLink, RunParentLink } from "../components/run-detail/run-parent-link";
 import {
   transcriptCounts,
   transcriptItems,
   type TranscriptFilter,
 } from "@appstrate/ui/transcript/rows";
-import { launchedRunCount, runTurnRows, transcriptOutput } from "../lib/run-transcript-facts";
+import { runLaunches, runTurnRows, transcriptOutput } from "../lib/run-transcript-facts";
 import { JOURNAL_FILTER_PARAM, parseJournalFilter } from "../lib/run-journal";
 import { isQueryInFlight } from "../lib/query-state";
 import { findModelFallback } from "../lib/run-model-fallback";
@@ -137,17 +141,24 @@ function RunDetailBody() {
   const launcher = useRunLauncher(packageId);
   const cancelRun = useCancelRun();
   const [rerunRequested, setRerunRequested] = useState(false);
-  const { structuredOutput, turnRows, journalCounts, launchedRuns } = useMemo(
+  const { structuredOutput, turnRows, journalCounts, launches } = useMemo(
     () => ({
       structuredOutput: transcriptOutput(transcript.entries),
       turnRows: runTurnRows(transcript.entries),
       journalCounts: transcriptCounts(
         transcriptItems(transcript.entries, [], { running: isRunning }),
       ),
-      launchedRuns: launchedRunCount(transcript.entries),
+      launches: runLaunches(transcript.entries),
     }),
     [transcript.entries, isRunning],
   );
+
+  // An unreadable transcript cannot say what the run launched.
+  const launched = transcript.status === "error" ? null : launches;
+  const inTree = useRunInTree(run, launched);
+  const ancestors = inTree?.ancestors ?? [];
+  const runHref = useRunPageLink();
+  const agentName = useRunAgentName({ enabled: run?.root_run_id != null });
 
   // `EnrichedRun.result` mirrors the jsonb column as `unknown`; the generated
   // OpenAPI schema is the authority on its shape, so narrow to that rather
@@ -204,12 +215,12 @@ function RunDetailBody() {
 
   if (isQueryInFlight(runQuery)) return <RunDetailSkeleton agentName={agent?.display_name} />;
 
-  if (error || !run) {
+  if (error || !run || !inTree) {
     return <UnreadableDetail kind="run" id={runId ?? ""} error={error} />;
   }
   const rerunRefusal = agent ? agentLaunchRefusal(agent) : null;
 
-  const enrichedRun = run;
+  const enrichedRun = inTree.run;
   const knownAgent = qc
     .getQueryData<AgentListItem[]>(agentsKeys.list(orgId, spaceId))
     ?.find((candidate) => candidate.id === packageId);
@@ -224,19 +235,31 @@ function RunDetailBody() {
   const inlineName = inlineRunDisplayName(enrichedRun.agent_name, t("runs.inlineBadge"));
 
   // Where this run sits in the header trail: under its agent's runs, or under
-  // the runs list for an inline run, which has no agent page.
-  const trail = isInline
-    ? [{ label: t("runs.title"), href: studio("runs") }]
-    : [
-        listCrumb,
-        {
+  // the runs list for an inline run, which has no agent page. A sub-run sits
+  // under the runs that led to it instead.
+  const isSubRun = run.root_run_id != null;
+  const parent = ancestors[ancestors.length - 1];
+  const firstCrumb = isInline ? { label: t("runs.title"), href: studio("runs") } : listCrumb;
+  const trail = isSubRun
+    ? [
+        firstCrumb,
+        ...ancestors.map((ancestor) => ({
+          label: runReference(agentName(ancestor), ancestor),
+          href: runHref(ancestor),
+        })),
+      ]
+    : isInline
+      ? [firstCrumb]
+      : [
+          firstCrumb,
           // The name the agents list already holds stands in while the detail
           // loads; the id is the fallback for an agent with no name, never a
           // placeholder for one whose name is still on its way.
-          label: agent?.display_name || knownAgentName || packageId,
-          href: `${studio(packageRest("agent", packageId))}#runs`,
-        },
-      ];
+          {
+            label: agent?.display_name || knownAgentName || packageId,
+            href: `${studio(packageRest("agent", packageId))}#runs`,
+          },
+        ];
 
   const runCrumbLabel = runNumber
     ? t("run.breadcrumb", { number: runNumber })
@@ -266,13 +289,22 @@ function RunDetailBody() {
         }
         title={title}
         trail={trail}
+        current={isSubRun ? runReference(agentName(run), run) : undefined}
         tabs={tabs}
         badge={
           <>
             {/* No unread dot here: this page is the reading. */}
             <RunStatusBadge status={enrichedRun.status} />
             <RunProvenanceBadges run={enrichedRun} />
-            <RunParentLink run={enrichedRun} />
+            <SubRunsPill subRuns={enrichedRun.sub_runs} />
+            {isSubRun ? (
+              // The trail names it from `md`: on a phone it keeps its last segment alone.
+              parent && (
+                <RunParentLink parent={parent} spaceId={run.spaceId} className="md:hidden" />
+              )
+            ) : (
+              <RunOriginLink run={enrichedRun} />
+            )}
           </>
         }
         actions={
@@ -333,7 +365,8 @@ function RunDetailBody() {
             run={enrichedRun}
             turns={turnRows}
             journalCounts={journalCounts}
-            launchedRuns={transcript.status === "error" ? null : launchedRuns}
+            below={inTree.below}
+            mcpLaunches={launched && launched.mcpRuns}
             structuredOutput={finalOutput}
             memoryChangeCount={runMemoryCount}
             journalLoading={transcriptLoading}

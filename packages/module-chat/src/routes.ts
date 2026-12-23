@@ -226,7 +226,7 @@ async function getOwnedSession(id: string, scope: SessionScope): Promise<Session
 
 /**
  * What the conversation's turns consumed: every ledger row metered for it, summed. A run launched
- * from it is metered to the run, and the conversation's Runs tab presents it.
+ * from it is metered to the run, and the conversation's Agents tab presents it.
  */
 async function loadSessionUsage(sessionId: string, orgId: string): Promise<TokenUsage> {
   const sum = (column: AnyColumn) =>
@@ -499,7 +499,7 @@ function createSessionHandlers(deps: ChatPlatformDeps) {
       );
     },
 
-    // GET …/sessions/:id/integrations — the integrations its calls and its runs' calls reached
+    // GET …/sessions/:id/integrations — the integrations its calls and its run trees' calls reached
     integrations: async (c: Context<ChatEnv>) => {
       const session = await getOwnedSession(c.req.param("id")!, sessionScope(c));
       return c.json(listResponse(await listSessionIntegrations(session.id, session.orgId)));

@@ -273,6 +273,36 @@ describe("showCall — a sandbox call", () => {
   });
 });
 
+describe("showCall — a run launching a run", () => {
+  const launch = (id: string) =>
+    showCall(
+      {
+        toolName: "appstrate_platform__start_run",
+        args: { kind: "inline", manifest: { display_name: "Fiche fournisseur" } },
+        presentation: {
+          call: "remote_tool",
+          title: "Start a child run",
+          subject: { kind: "integration", id, display_name: "Plateforme" },
+        },
+      },
+      t,
+    );
+
+  it("reads as the assistant's own launch, by the run it names", () => {
+    expect(launch("@appstrate/platform")).toMatchObject({
+      label: "start_run",
+      idText: "Fiche fournisseur",
+      subject: { id: "@appstrate/platform" },
+    });
+  });
+
+  it("leaves another integration's tool of that name as that integration titles it", () => {
+    const shown = launch("@acme/ci");
+    expect(shown.label).toBe("Plateforme · Start a child run");
+    expect(shown.idText).toBeUndefined();
+  });
+});
+
 describe("showCall — any other tool", () => {
   it("names a call by its own tool and arguments until a presentation lands", () => {
     expect(
@@ -281,6 +311,9 @@ describe("showCall — any other tool", () => {
     expect(
       showCall({ toolName: "start_run", args: { scope: "@acme", name: "triage" } }, t),
     ).toMatchObject({ label: "start_run", idText: "@acme/triage" });
+    expect(
+      showCall({ toolName: "start_run", args: { manifest: { display_name: "Tri du jour" } } }, t),
+    ).toMatchObject({ label: "start_run", idText: "Tri du jour" });
     // The tool's own name: the namespace (never holding `__`) is a lossy cut of the package id.
     expect(
       showCall(

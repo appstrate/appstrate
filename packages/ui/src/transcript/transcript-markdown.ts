@@ -15,6 +15,9 @@ export type TranscriptMarkdown = (text: string) => ReactNode;
 
 export const TranscriptMarkdownContext = createContext<TranscriptMarkdown | null>(null);
 
-/** Rendered markdown: the body, inline code and code blocks follow the message size, by pointer. */
+/**
+ * Rendered markdown: the body, inline code and code blocks follow the message size, by pointer.
+ * The typography plugin's own backticks around code and quotes around a quotation are left out.
+ */
 export const TRANSCRIPT_PROSE_CLASS =
-  "prose prose-base desktop-pointer:prose-sm dark:prose-invert max-w-none break-words [&_code]:text-[0.85em] [&_pre>code]:text-[1em] [&_pre]:rounded-md [&_pre]:p-3 [&_pre]:text-sm desktop-pointer:[&_pre]:text-xs";
+  "prose prose-code:before:content-none prose-code:after:content-none prose-blockquote:[quotes:none] prose-base desktop-pointer:prose-sm dark:prose-invert max-w-none break-words [&_code]:text-[0.85em] [&_pre>code]:text-[1em] [&_pre]:rounded-md [&_pre]:p-3 [&_pre]:text-sm desktop-pointer:[&_pre]:text-xs";

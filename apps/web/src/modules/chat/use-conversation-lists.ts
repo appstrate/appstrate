@@ -4,11 +4,12 @@ import type { EnrichedRun } from "@appstrate/shared-types";
 import type { UseConversationFiles } from "@appstrate/module-chat/ui";
 import { $api } from "../../api/client";
 import { useCurrentOrgId } from "../../hooks/use-scope";
-import { useAgents } from "../../hooks/use-packages";
 import { useFiles, type FileDto } from "../../hooks/use-files";
 import { useAdmittingSpaces } from "../../hooks/use-spans-spaces";
+import { useRunAgentIdentity } from "../../hooks/use-run-agent-identity";
 import { useRunAgentName } from "../../hooks/use-run-agent-name";
 import { useListScope } from "../../hooks/use-org-scope";
+import { sumConversationAgents } from "../../lib/conversation-agents";
 
 /**
  * What a panel read shows: its answer once it has one, kept through a refetch that fails; its
@@ -19,34 +20,42 @@ export function readShown(query: { data: unknown; error: unknown }): "ready" | "
   return query.error ? "error" : "pending";
 }
 
-/** The runs a conversation launched, in every space the reader reads runs in, newest first. */
+/**
+ * The agents (runs) a conversation launched itself, in every space the reader reads runs in, newest
+ * first, and what they and the ones below them come to (`sum`). One page: `sum.whole` says whether
+ * it holds them all.
+ */
 export function useConversationRuns(conversationId: string | null, active: boolean) {
   const admitting = useAdmittingSpaces("runs", "chat");
   const canRead = admitting.length > 0;
   // Spanning: the conversation's runs are every space's, kept live by the organization stream.
   const scope = useListScope(true, canRead);
-  // Their agents are every space's too: read from the index spanning spaces, while shown.
-  const shown = active && !!conversationId;
-  const { data: agents } = useAgents({ spanning: true, enabled: shown });
-  const agentById = new Map((agents ?? []).map((agent) => [agent.id, agent] as const));
-  const agentName = useRunAgentName({ spanning: true, enabled: shown });
   const filters = { chat_session_id: conversationId ?? undefined, limit: 100 };
   // A conversation belongs to the organization: the runs it launched, in every space.
   const query = $api.useQuery(
     "get",
     "/api/orgs/{orgId}/runs",
     { params: { path: { orgId: scope.orgId ?? "" }, query: filters } },
-    { enabled: scope.enabled && canRead && shown },
+    { enabled: scope.enabled && canRead && active && !!conversationId },
   );
+  // The list schema types a row as optional-keyed (`?fields=`); this read sends no `fields`.
+  const runs = (query.data?.data ?? []) as EnrichedRun[];
   return {
     query,
-    // The list schema types a row as optional-keyed (`?fields=`); this read sends no `fields`.
-    runs: (query.data?.data ?? []) as EnrichedRun[],
+    runs,
+    /** The runs the conversation launched itself, past this page too. */
     total: query.data?.total ?? 0,
-    agentName,
-    agentById,
+    sum: sumConversationAgents(runs, { hasMore: query.data?.hasMore ?? false }),
     // The list spans the spaces the reader reads runs in: each row names its own once there are several.
     spanning: admitting.length > 1,
+  };
+}
+
+/** What names and draws the agents of a conversation's runs, every space's: read while `shown`. */
+export function useConversationAgentNames(shown: boolean) {
+  return {
+    agentName: useRunAgentName({ spanning: true, enabled: shown }),
+    identityOf: useRunAgentIdentity(true, shown),
   };
 }
 

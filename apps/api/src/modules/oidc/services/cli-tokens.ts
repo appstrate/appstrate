@@ -76,6 +76,7 @@ import { cliRefreshToken, deviceCode, oauthClient } from "@appstrate/db/schema";
 import { prefixedId } from "@appstrate/db/ids";
 import { logger } from "../../../lib/logger.ts";
 import type { DbOrTx, Tx } from "../../../lib/db-helpers.ts";
+import { lockOAuthGrantsOfUser } from "../../../services/oauth-token-revocation.ts";
 import { getOidcAuthApi } from "../auth/api.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
 
@@ -362,20 +363,15 @@ type ExchangeOutcome =
  *
  * ## Concurrency model
  *
- * Rotations of the same refresh token are serialized through a
- * `SELECT … FOR UPDATE` row lock on the parent inside a transaction.
- * Two concurrent requests with the same plaintext token land on the
- * same row → one wins the lock, performs `UPDATE used_at` + `INSERT
- * child`, commits; the second waits, sees `used_at` set after the
- * first commits, and enters the reuse branch which revokes the entire
- * family INCLUDING the winner's freshly-inserted child.
- *
- * Why the row lock (not just a conditional UPDATE): without the lock,
- * a loser could enter `revokeFamily` *before* the winner's child INSERT
- * commits. The revoke UPDATE targets rows with `revoked_at IS NULL`,
- * so a child inserted after that sweep would survive with usable
- * state — breaking RFC 6819 §5.2.2.3. The lock closes that window by
- * forcing the loser to wait until the winner's INSERT is visible.
+ * A `SELECT … FOR UPDATE` on the presented row lets one of two concurrent
+ * rotations set `used_at`; the other then sees it and revokes the family.
+ * The winner's child is inserted in a later transaction, so that row lock
+ * does not order it against the revocation: the user's grant lock does
+ * (`lockOAuthGrantsOfUser`), taken by the insert and by every revocation.
+ * Insert first: the revocation sees the child, and the winner was answered
+ * a pair that is dead at once. Revocation first: the insert sees it, and
+ * the winner is refused too. No child outlives a revocation, whatever its
+ * reason (RFC 6819 §5.2.2.3 for a reuse).
  *
  * The reuse branch MUST NOT leak the reuse-vs-explicit-revoke
  * distinction to the presenter: an attacker replaying a stolen token
@@ -528,12 +524,9 @@ export async function rotateRefreshToken(params: {
     throw new CliTokenError(validateOutcome.code, validateOutcome.description);
   }
   if (validateOutcome.kind === "reuse") {
-    // Reuse detected — revoke the whole family in a fresh transaction
-    // so the revoke commit is independent of the validate tx. Because
-    // the parent-row lock above serialized us with any concurrent
-    // winner, their child row (if any) is already committed and
-    // visible to this sweep → the `family_id` UPDATE covers it.
-    await revokeFamily(validateOutcome.familyId, "reuse");
+    // In a transaction of its own, so the revocation commits whatever becomes
+    // of the validate tx.
+    await revokeFamily(validateOutcome.userId, validateOutcome.familyId, "reuse");
     logger.warn("oidc: CLI refresh-token reuse detected — family revoked", {
       module: "oidc",
       audit: true,
@@ -559,6 +552,7 @@ export async function rotateRefreshToken(params: {
     cliFamilyId: familyId,
   });
   const { refreshPlain, selfRevoked } = await db.transaction(async (tx) => {
+    await lockOAuthGrantsOfUser(tx, user.id);
     const persisted = await persistRefreshTokenInTx(tx, {
       userId: user.id,
       clientId,
@@ -566,16 +560,8 @@ export async function rotateRefreshToken(params: {
       parentId,
       familyId,
     });
-    // Concurrent-reuse defense: a racing rotation on the same parent
-    // token may have revoked the family AFTER our validate-tx committed
-    // but BEFORE this persist-tx ran. The family `revoked_at` UPDATE
-    // would have missed our freshly-inserted child because the INSERT
-    // hadn't happened yet. Catch the race here by checking the family's
-    // revoke state inside the persist-tx: if ANY sibling row is already
-    // revoked with reason `reuse`, sweep the family again so our child
-    // is marked too. This preserves the RFC 6819 §5.2.2.3 invariant
-    // that a detected reuse revokes the ENTIRE family, not just the
-    // pre-rotation lineage.
+    // The family may have been revoked since the validate tx, before this
+    // child existed: revoke the child too, for the same reason.
     const revokedSibling = await tx
       .select({ reason: cliRefreshToken.revokedReason })
       .from(cliRefreshToken)
@@ -642,7 +628,7 @@ export async function revokeRefreshToken(params: {
     });
     return { revoked: false };
   }
-  await revokeFamily(row.familyId, "logout");
+  await revokeFamily(row.userId, row.familyId, "logout");
   return { revoked: true };
 }
 
@@ -737,7 +723,7 @@ export async function revokeFamilyForUser(params: {
     .limit(1);
   if (!head || head.userId !== userId) return false;
   if (head.revokedAt) return false;
-  await revokeFamily(familyId, "user_revoked");
+  await revokeFamily(userId, familyId, "user_revoked");
   return true;
 }
 
@@ -746,7 +732,8 @@ export async function revokeFamilyForUser(params: {
  * primitive backing the dashboard
  * "Revoke all sessions" button (`user_revoked_all`) and a password change or
  * reset (`password_changed`, `credential-change.ts`). Idempotent —
- * already-revoked families are skipped at the SQL level.
+ * already-revoked families are skipped at the SQL level. The caller holds the
+ * user's grant lock (`lockOAuthGrantsOfUser`).
  *
  * Return the affected heads to count devices once and invalidate their cached
  * names after the caller commits.
@@ -1010,7 +997,7 @@ export async function revokeFamilyForOrgAdmin(params: {
     );
     return false;
   }
-  await revokeFamily(familyId, "org_admin_revoked");
+  await revokeFamily(head.userId, familyId, "org_admin_revoked");
   return true;
 }
 
@@ -1027,11 +1014,14 @@ export async function membersOfOtherOrgs(orgId: string, userIds: string[]): Prom
   return new Set(rows.map((r) => r.userId));
 }
 
-async function revokeFamily(familyId: string, reason: string): Promise<void> {
-  await db
-    .update(cliRefreshToken)
-    .set({ revokedAt: new Date(), revokedReason: reason })
-    .where(and(eq(cliRefreshToken.familyId, familyId), isNull(cliRefreshToken.revokedAt)));
+async function revokeFamily(userId: string, familyId: string, reason: string): Promise<void> {
+  await db.transaction(async (tx) => {
+    await lockOAuthGrantsOfUser(tx, userId);
+    await tx
+      .update(cliRefreshToken)
+      .set({ revokedAt: new Date(), revokedReason: reason })
+      .where(and(eq(cliRefreshToken.familyId, familyId), isNull(cliRefreshToken.revokedAt)));
+  });
   // Drop the device-name cache entry so a run created in the next 60 s
   // doesn't stamp the dead session's label on `runs.runner_name`. The
   // strategy already rejects bearers from a revoked family, but a request

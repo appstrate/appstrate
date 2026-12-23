@@ -2,7 +2,7 @@
 
 /**
  * `useTranscript` mounted for real over a fake `fetch`: what a refused stream leaves the reader
- * with, and what a retry shows while it reads again. The DOM globals come from `dom-shim.ts`.
+ * with, and what a retry shows while it reads again. The DOM globals come from `plain-document.ts`.
  */
 
 import { afterEach, describe, expect, it } from "bun:test";
@@ -18,9 +18,9 @@ import {
   type TranscriptReading,
   type TranscriptSource,
 } from "../src/transcript/use-transcript.ts";
-import { container, installDomShim } from "./dom-shim.ts";
+import { installPlainDocument } from "./plain-document.ts";
 
-installDomShim();
+const container = installPlainDocument();
 
 const realFetch = globalThis.fetch;
 afterEach(() => {

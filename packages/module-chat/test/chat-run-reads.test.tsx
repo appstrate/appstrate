@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * What a reply reads of the runs it launched, joined to what it draws: each run's row, the
+ * transcript of an open one, the tree of the runs below it. Mounted for real over a fake API: a
+ * static render runs none of these reads.
+ */
+
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { ThreadPrimitive } from "@assistant-ui/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+import { setActivityAutoOpenEnabled } from "@appstrate/ui/transcript/activity-auto-open";
+import { installPlainDocument } from "../../ui/test/plain-document.ts";
+import { ChatReply } from "../src/ui/chat-reply.tsx";
+import {
+  ChatHostProvider,
+  ChatTransportProvider,
+  type ChatRequest,
+} from "../src/ui/runtime-context.ts";
+import { requestAnswering, transportOver } from "./fake-request.ts";
+import { testHost } from "./test-host.ts";
+import {
+  assistantEntry,
+  threadOf,
+  ThreadRuntime,
+  toolCallPart,
+  toolEntry,
+  toolResponsePart,
+} from "./thread-fixture.tsx";
+
+const container = installPlainDocument();
+
+const realFetch = globalThis.fetch;
+let unmount = () => {};
+beforeEach(() => {
+  // The transcript's stream stays open, silent.
+  globalThis.fetch = (() => new Promise(() => {})) as unknown as typeof fetch;
+});
+afterEach(() => {
+  unmount();
+  unmount = () => {};
+  globalThis.fetch = realFetch;
+  setActivityAutoOpenEnabled(false);
+});
+
+const host = testHost({
+  t: (key, params) => (params?.count === undefined ? key : `${key}:${params.count}`),
+});
+
+const launch = (callId: string, name: string) =>
+  toolCallPart(callId, "start_run", { scope: "@acme", name });
+const launched = (callId: string, id: string) =>
+  toolEntry(`e_${callId}`, [toolResponsePart(callId, { id, status: "pending" })]);
+
+/** The runs' API: rows by id, the transcript of `run_1`, the runs below it. */
+function api(rows: Record<string, object>, transcript: PublicTranscriptEntry[], below: object[]) {
+  return requestAnswering((path) => {
+    const { pathname, searchParams } = new URL(path, "http://test.invalid");
+    if (pathname === "/api/runs/run_1/transcript") {
+      return Response.json({ data: transcript, hasMore: false });
+    }
+    if (pathname === "/api/runs" && searchParams.get("root_run_id") === "run_1") {
+      return Response.json({ data: below, hasMore: false });
+    }
+    const row = rows[pathname.replace("/api/runs/", "")];
+    return Response.json(row ?? { data: [] }, {
+      status: row || pathname === "/api/files" ? 200 : 404,
+    });
+  });
+}
+
+/** Mounts the reply `entries` make, its turn running; returns the text it draws. */
+function mount(entries: readonly PublicTranscriptEntry[], request: ChatRequest) {
+  const at = container();
+  const root = createRoot(at);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const transport = transportOver(request, "spc_1", () => ({
+    "X-Org-Id": "org_1",
+    "X-Space-Id": "spc_1",
+  }));
+  act(() =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <ChatHostProvider value={host}>
+          <ChatTransportProvider value={transport}>
+            <ThreadRuntime messages={threadOf(entries, { running: true })} isRunning>
+              <ThreadPrimitive.Messages
+                components={{ UserMessage: () => null, AssistantMessage: ChatReply }}
+              />
+            </ThreadRuntime>
+          </ChatTransportProvider>
+        </ChatHostProvider>
+      </QueryClientProvider>,
+    ),
+  );
+  unmount = () => act(() => root.unmount());
+  return () => at.textContent ?? "";
+}
+
+/** Lets the reads land until the reply says `text` (bounded). */
+async function untilSaid(drawn: () => string, text: string) {
+  for (let i = 0; i < 200 && !drawn().includes(text); i++) await act(() => Bun.sleep(5));
+  expect(drawn()).toContain(text);
+}
+
+describe("a run the reply launched, as read", () => {
+  const reply = [assistantEntry("e_a", [launch("c_1", "digest")]), launched("c_1", "run_1")];
+  const lead = {
+    id: "run_1",
+    status: "running",
+    agent_name: "Lead",
+    sub_runs: { total: 1, active: 1, failed: 0 },
+  };
+  /** The run launched another, which its own message names by its package alone. */
+  const calls = [assistantEntry("n_1", [launch("n_c", "child")]), launched("n_c", "run_2")];
+  const child = {
+    id: "run_2",
+    status: "running",
+    agent_name: "Recherche",
+    sub_runs: { total: 7, active: 1, failed: 0 },
+  };
+
+  it("says what its row does: its agent's name, not its package's, and its sub-agents", async () => {
+    const drawn = mount(reply, api({ run_1: lead }, [], []));
+    await untilSaid(drawn, "Lead");
+    expect(drawn()).toContain("common:status.running · transcript.run.subAgents:1");
+    expect(drawn()).not.toContain("@acme/digest");
+  });
+
+  it("announces its end once its row says so, the launch having answered `pending`", async () => {
+    const drawn = mount(reply, api({ run_1: { ...lead, status: "success" } }, [], []));
+    await untilSaid(drawn, "Lead");
+    // On its line, then in its status region.
+    expect(drawn()).toMatch(/transcript\.run\.ended.*transcript\.run\.ended/);
+  });
+
+  it("open, says of the runs inside it what its tree does", async () => {
+    setActivityAutoOpenEnabled(true);
+    const drawn = mount(reply, api({ run_1: lead }, calls, [child]));
+    await untilSaid(drawn, "Recherche");
+    expect(drawn()).toContain("common:status.running · transcript.run.subAgents:7");
+    expect(drawn()).not.toContain("@acme/child");
+  });
+
+  it("counts the tools of a run in flight while it is open alone: folded, nothing counts them", async () => {
+    setActivityAutoOpenEnabled(true);
+    const drawn = mount(reply, api({ run_1: lead }, calls, [child]));
+    await untilSaid(drawn, "transcript.run.tools:1");
+    act(() => setActivityAutoOpenEnabled(false));
+    expect(drawn()).toContain("Lead");
+    expect(drawn()).not.toContain("transcript.run.tools");
+  });
+});

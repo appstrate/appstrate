@@ -342,6 +342,7 @@ export async function createNotifyTriggers(db: Db): Promise<void> {
         'org_id', NEW.org_id,
         'space_id', NEW.space_id,
         'schedule_id', NEW.schedule_id,
+        'root_run_id', NEW.root_run_id,
         -- Bound the error text: the whole NOTIFY payload must stay under
         -- Postgres' 8 000-BYTE limit, else pg_notify raises and aborts the
         -- finalize transaction — orphaning the run in 'running'. 2 000 bytes
@@ -404,13 +405,14 @@ export async function createNotifyTriggers(db: Db): Promise<void> {
   // suppressed only when the notification it would emit is identical to the
   // one the previous write already delivered — the fan-out is unchanged for
   // every payload-visible transition (status, error, timestamps, duration,
-  // ownership, scheduling). `error` is compared in full even though the
-  // payload truncates it to 2 000 bytes: comparing the untruncated value can
-  // only make the guard fire MORE often, never less.
+  // ownership, scheduling, and a root's deletion, which makes its members
+  // roots). `error` is compared in full even though the payload truncates it to
+  // 2 000 bytes: comparing the untruncated value can only make the guard fire
+  // MORE often, never less.
   //
   // Columns deliberately NOT in the list (a write touching only these no
   // longer notifies `run_update`): `last_event_sequence`, `last_heartbeat_at`,
-  // `cost`, `token_usage`, `result`, `checkpoint`, `artifacts`,
+  // `tool_call_count`, `cost`, `token_usage`, `result`, `checkpoint`, `artifacts`,
   // `sink_closed_at`. None of them is readable from a `run_update` frame —
   // live cost/usage reach the UI on the dedicated `run_metric` channel, and
   // the terminal values ride the finalize UPDATE, which also writes `status`
@@ -441,6 +443,7 @@ export async function createNotifyTriggers(db: Db): Promise<void> {
           OR OLD.org_id IS DISTINCT FROM NEW.org_id
           OR OLD.space_id IS DISTINCT FROM NEW.space_id
           OR OLD.schedule_id IS DISTINCT FROM NEW.schedule_id
+          OR OLD.root_run_id IS DISTINCT FROM NEW.root_run_id
           OR OLD.error IS DISTINCT FROM NEW.error
           OR OLD.started_at IS DISTINCT FROM NEW.started_at
           OR OLD.completed_at IS DISTINCT FROM NEW.completed_at

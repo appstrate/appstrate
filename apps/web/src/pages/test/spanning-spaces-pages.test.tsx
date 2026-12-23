@@ -516,20 +516,11 @@ describe("the dashboard across spaces", () => {
   const seed = (queryClient: QueryClient) => {
     queryClient.setQueryData(["agents", "org_1", "across-spaces"], AGENTS);
     queryClient.setQueryData(
-      paginatedRunsKeys.list(
-        "org_1",
-        "across-spaces",
-        "/runs",
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        15,
-      ),
+      paginatedRunsKeys.list("org_1", "across-spaces", {
+        endpoint: "/runs",
+        level: "root",
+        limit: 15,
+      }),
       {
         pages: [
           {
@@ -557,13 +548,13 @@ describe("the dashboard across spaces", () => {
         "paginated-runs",
         "org_1",
         "across-spaces",
-        { endpoint: "/runs", status: undefined, limit: 15 },
+        { endpoint: "/runs", level: "root", status: undefined, limit: 15 },
       ],
       [
         "paginated-runs",
         "org_1",
         "across-spaces",
-        { endpoint: "/runs", status: "running", limit: 1 },
+        { endpoint: "/runs", level: "root", status: "running", limit: 1 },
       ],
     ]);
   });
@@ -603,20 +594,7 @@ describe("the dashboard across spaces", () => {
         queryClient.setQueryData(["agents", "org_1", "spc_a"], [agent(["spc_a"])]);
         queryClient.setQueryData(["schedules", "org_1", "spc_a"], []);
         queryClient.setQueryData(
-          paginatedRunsKeys.list(
-            "org_1",
-            "spc_a",
-            "/runs",
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            15,
-          ),
+          paginatedRunsKeys.list("org_1", "spc_a", { endpoint: "/runs", level: "root", limit: 15 }),
           {
             pages: [{ object: "list", hasMore: false, data: [], total: 0 }],
             pageParams: [undefined],

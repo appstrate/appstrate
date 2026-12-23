@@ -15,34 +15,38 @@ import i18n, { i18nReady } from "../../../i18n.ts";
 import type { RunTurnRow } from "../../../lib/run-transcript-facts.ts";
 import { render } from "../../../test/render.tsx";
 import { makeRun } from "../../../test/run-fixture.ts";
+import { installSpaStorage } from "../../../test/fake-storage.ts";
+import { memberSpaceClient, renderInSpace, testSpace } from "../../../test/space-context.ts";
 import { RunSnapshotInspector } from "../run-snapshot-inspector.tsx";
 
+installSpaStorage();
 await i18nReady;
 await i18n.changeLanguage("fr");
 
-function overview(
+const inspector = (
   run: EnrichedRun,
   turns: RunTurnRow[] = [],
   errorReason: ModelErrorReason | null = null,
-): string {
-  return render(
-    <RunSnapshotInspector
-      run={run}
-      turns={turns}
-      journalCounts={{ messages: 0, tools: 0, steps: 0, warnings: 0, errors: 0 }}
-      launchedRuns={0}
-      structuredOutput={null}
-      journalLoading={false}
-      memoryChangeCount={0}
-      memoryLoading={false}
-      modelFallback={null}
-      errorReason={errorReason}
-      onOpenJournal={() => {}}
-      onOpenResults={() => {}}
-    />,
-    { initialEntries: ["/o/acme/s/spc_a/runs"] },
-  );
-}
+) => (
+  <RunSnapshotInspector
+    run={run}
+    turns={turns}
+    journalCounts={{ messages: 0, tools: 0, steps: 0, warnings: 0, errors: 0 }}
+    below={null}
+    mcpLaunches={[]}
+    structuredOutput={null}
+    journalLoading={false}
+    memoryChangeCount={0}
+    memoryLoading={false}
+    modelFallback={null}
+    errorReason={errorReason}
+    onOpenJournal={() => {}}
+    onOpenResults={() => {}}
+  />
+);
+
+const overview = (...of: Parameters<typeof inspector>): string =>
+  render(inspector(...of), { initialEntries: ["/o/acme/s/spc_a/runs"] });
 
 const published = (over: Partial<EnrichedRun> = {}) =>
   makeRun({ package_ephemeral: false, version_ref: "1.2.0", ...over });
@@ -57,6 +61,27 @@ describe("RunSnapshotInspector — the run's facts", () => {
     const html = overview(published({ scheduleId: "sch_1", schedule_name: "Rapport du lundi" }));
     expect(html).toContain('href="/o/acme/s/spc_a/schedules/sch_1"');
     expect(html).toContain("Rapport du lundi");
+  });
+
+  describe("the agent it executed", () => {
+    const executed = (over: Partial<EnrichedRun>, grants = ["runs:read", "agents:read"]) =>
+      renderInSpace(inspector(published({ spaceId: "spc_a", agent_name: "veille", ...over })), {
+        spanning: false,
+        queryClient: memberSpaceClient([testSpace("spc_a", grants)]),
+        rest: "runs",
+      }).match(new RegExp(`${agentsFr["run.sourceAgent"]}</dt><dd[^>]*>(.*?)</dd>`))![1]!;
+
+    it("leads to its page, on a sub-run too", () => {
+      const html = executed({ root_run_id: "run_root" });
+      expect(html).toContain('href="/o/acme/s/spc_a/agents/@acme/reporter"');
+      expect(html).toContain(">veille</a>");
+    });
+
+    it("leads nowhere when it is inline, deleted, or not the reader's to open", () => {
+      expect(executed({ packageId: "@inline/x", package_ephemeral: true })).toBe("veille");
+      expect(executed({ packageId: null })).toBe("veille");
+      expect(executed({}, ["runs:read"])).toBe("veille");
+    });
   });
 
   it("shows the run id", () => {
@@ -82,7 +107,9 @@ describe("RunSnapshotInspector — the run's facts", () => {
   });
 
   it("says an inline run's details expired once compaction cleared them", () => {
-    const html = overview(makeRun({ inline_prompt: null, inline_manifest: null }));
+    const html = overview(
+      makeRun({ package_ephemeral: true, inline_prompt: null, inline_manifest: null }),
+    );
     expect(html).toContain(agentsFr["runs.detailsExpired"]);
   });
 
