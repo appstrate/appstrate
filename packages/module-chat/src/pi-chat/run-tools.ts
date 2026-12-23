@@ -77,9 +77,12 @@ type RunPlan =
 
 const ANSWER_TO_DESCRIPTION =
   "`user`: the user reads the agent's answer as it is and your turn ends there: you can write " +
-  "nothing more, and a question of theirs that you gave to no agent stays unanswered. `you`: the " +
-  "answer comes back to you and you go on; choose it when the user's message also asks you " +
-  "something, when another agent needs this answer, or when you are trying the agent yourself.";
+  "nothing more, and a question of theirs that you gave to no agent stays unanswered. It suits " +
+  "several agents called together too, and what must be explained (a failed run, a missing " +
+  "connection, a file the agent was not given) comes back to you all the same. `you`: the answer " +
+  "comes back to you and you go on. Never choose it only to present the answer: choose it when the " +
+  "user's message also asks you something, when another agent needs this answer, or when you are " +
+  "trying the agent yourself.";
 
 /** `previous_response_id` in the chat, where following up on a run is `continue_run`'s to do. */
 const PREVIOUS_RUN_DESCRIPTION =

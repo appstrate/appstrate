@@ -3463,7 +3463,7 @@ describe("the run tools of a turn", () => {
       "Continue the last run of an agent of this conversation. Without `message`, the user's last message is sent to it word for word. The files attached to that message go with it either way. When their message answers two agents, call both at once, each with its part: `answer_to` is `user` for both, or `you` if the message also asks you something.",
     );
     const ANSWER_TO =
-      "`user`: the user reads the agent's answer as it is and your turn ends there: you can write nothing more, and a question of theirs that you gave to no agent stays unanswered. `you`: the answer comes back to you and you go on; choose it when the user's message also asks you something, when another agent needs this answer, or when you are trying the agent yourself.";
+      "`user`: the user reads the agent's answer as it is and your turn ends there: you can write nothing more, and a question of theirs that you gave to no agent stays unanswered. It suits several agents called together too, and what must be explained (a failed run, a missing connection, a file the agent was not given) comes back to you all the same. `you`: the answer comes back to you and you go on. Never choose it only to present the answer: choose it when the user's message also asks you something, when another agent needs this answer, or when you are trying the agent yourself.";
     expect(declared()[2]!.parameters.properties.answer_to!.description).toBe(ANSWER_TO);
     expect(declared()[1]!.parameters.properties.answer_to!.description).toEndWith(ANSWER_TO);
     // Every other client follows up with `start_run`; the chat does with `continue_run`.
