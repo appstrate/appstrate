@@ -43,10 +43,8 @@ async function listToolDeciders(orgId: string, packageId: string) {
 const NOTICE_TOOLS_MAX = 20;
 
 /**
- * Every tool of the integration waiting for the organization's decision, sorted; none once the
- * integration is gone, `null` when its manifest cannot be read. Each stored listing is judged on its
- * own: a tool whose definition changed for one connection waits there, whatever another connection
- * still lists.
+ * Every tool of the integration waiting for the organization's decision, sorted: the `pending` ones
+ * of its « Outils » tab. None once the integration is gone, `null` when its manifest cannot be read.
  */
 async function pendingTools(orgId: string, packageId: string): Promise<string[] | null> {
   const read = await readIntegrationManifestForConnect({ orgId }, packageId);
@@ -55,12 +53,10 @@ async function pendingTools(orgId: string, packageId: string): Promise<string[] 
     readToolSnapshots({ orgId, packageId }),
     loadToolPolicy({ orgId, spaceId: null }, packageId, read.manifest),
   ]);
-  const pending = snapshots.flatMap((snapshot) =>
-    resolveEffectiveToolCatalog({ integration: read.manifest, policy, snapshots: [snapshot] })
-      .filter((entry) => entry.status === "pending")
-      .map((entry) => entry.name),
-  );
-  return [...new Set(pending)].sort();
+  return resolveEffectiveToolCatalog({ integration: read.manifest, policy, snapshots })
+    .filter((entry) => entry.organization_status === "pending")
+    .map((entry) => entry.name)
+    .sort();
 }
 
 /**

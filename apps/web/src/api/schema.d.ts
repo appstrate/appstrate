@@ -17121,12 +17121,12 @@ export interface operations {
                              */
                             status: "available" | "missing" | "pending" | "blocked";
                             /**
-                             * @description What the organization's decisions alone make of the tool, judged against the same listings: `status`, except for a tool only this space blocks, where it is what every space that does not block it reads. `blocked`: the organization blocks it.
+                             * @description What the organization's decisions alone make of the tool, judged against the same listings, a block of this space aside. `pending`: a listed definition waits for the organization's decision. When two connections list the tool at two definitions and the organization approved one, it is `pending` while `status` stays `available`: a call through the connection listing the approved definition passes, one through the other is refused. `blocked`: the organization blocks it.
                              * @enum {string}
                              */
                             organization_status: "available" | "missing" | "pending" | "blocked";
                             /**
-                             * @description What the tool is with every block lifted; `status` when nothing blocks it. `pending` on a blocked tool: lifting its block only sends it to review.
+                             * @description What `status` is with every block lifted; `status` when nothing blocks it. `pending` on a blocked tool: lifting its block only sends it to review.
                              * @enum {string}
                              */
                             unblocked_status: "available" | "missing" | "pending";
@@ -19268,12 +19268,12 @@ export interface operations {
                              */
                             status: "available" | "missing" | "pending" | "blocked";
                             /**
-                             * @description What the organization's decisions alone make of the tool, judged against the same listings: `status`, except for a tool only this space blocks, where it is what every space that does not block it reads. `blocked`: the organization blocks it.
+                             * @description What the organization's decisions alone make of the tool, judged against the same listings, a block of this space aside. `pending`: a listed definition waits for the organization's decision. When two connections list the tool at two definitions and the organization approved one, it is `pending` while `status` stays `available`: a call through the connection listing the approved definition passes, one through the other is refused. `blocked`: the organization blocks it.
                              * @enum {string}
                              */
                             organization_status: "available" | "missing" | "pending" | "blocked";
                             /**
-                             * @description What the tool is with every block lifted; `status` when nothing blocks it. `pending` on a blocked tool: lifting its block only sends it to review.
+                             * @description What `status` is with every block lifted; `status` when nothing blocks it. `pending` on a blocked tool: lifting its block only sends it to review.
                              * @enum {string}
                              */
                             unblocked_status: "available" | "missing" | "pending";
@@ -19404,7 +19404,7 @@ export interface operations {
                              */
                             level: "space" | "organization";
                         }[];
-                        /** @description Each tool of the catalog `listed` makes, judged by the level's decisions as `GET /api/integrations/{packageId}` judges its `tool_catalog`: for the organization, its approvals and its own blocks (`status` is then `organization_status`); for a space, those and the space's blocks. Declared tools first. */
+                        /** @description Each tool of the catalog `listed` makes, judged by the level's decisions as `GET /api/integrations/{packageId}` judges its `tool_catalog`: for the organization, its approvals and its own blocks, against every connection's listing (`organization_status` says whether the tool waits for a decision); for a space, those and the space's blocks. Declared tools first. */
                         tools: {
                             name: string;
                             description?: string;
@@ -19414,12 +19414,12 @@ export interface operations {
                              */
                             status: "available" | "missing" | "pending" | "blocked";
                             /**
-                             * @description What the organization's decisions alone make of the tool, judged against the same listings: `status`, except for a tool only this space blocks, where it is what every space that does not block it reads. `blocked`: the organization blocks it.
+                             * @description What the organization's decisions alone make of the tool, judged against the same listings, a block of this space aside. `pending`: a listed definition waits for the organization's decision. When two connections list the tool at two definitions and the organization approved one, it is `pending` while `status` stays `available`: a call through the connection listing the approved definition passes, one through the other is refused. `blocked`: the organization blocks it.
                              * @enum {string}
                              */
                             organization_status: "available" | "missing" | "pending" | "blocked";
                             /**
-                             * @description What the tool is with every block lifted; `status` when nothing blocks it. `pending` on a blocked tool: lifting its block only sends it to review.
+                             * @description What `status` is with every block lifted; `status` when nothing blocks it. `pending` on a blocked tool: lifting its block only sends it to review.
                              * @enum {string}
                              */
                             unblocked_status: "available" | "missing" | "pending";
@@ -26512,7 +26512,7 @@ export interface operations {
                              */
                             level: "space" | "organization";
                         }[];
-                        /** @description Each tool of the catalog `listed` makes, judged by the level's decisions as `GET /api/integrations/{packageId}` judges its `tool_catalog`: for the organization, its approvals and its own blocks (`status` is then `organization_status`); for a space, those and the space's blocks. Declared tools first. */
+                        /** @description Each tool of the catalog `listed` makes, judged by the level's decisions as `GET /api/integrations/{packageId}` judges its `tool_catalog`: for the organization, its approvals and its own blocks, against every connection's listing (`organization_status` says whether the tool waits for a decision); for a space, those and the space's blocks. Declared tools first. */
                         tools: {
                             name: string;
                             description?: string;
@@ -26522,12 +26522,12 @@ export interface operations {
                              */
                             status: "available" | "missing" | "pending" | "blocked";
                             /**
-                             * @description What the organization's decisions alone make of the tool, judged against the same listings: `status`, except for a tool only this space blocks, where it is what every space that does not block it reads. `blocked`: the organization blocks it.
+                             * @description What the organization's decisions alone make of the tool, judged against the same listings, a block of this space aside. `pending`: a listed definition waits for the organization's decision. When two connections list the tool at two definitions and the organization approved one, it is `pending` while `status` stays `available`: a call through the connection listing the approved definition passes, one through the other is refused. `blocked`: the organization blocks it.
                              * @enum {string}
                              */
                             organization_status: "available" | "missing" | "pending" | "blocked";
                             /**
-                             * @description What the tool is with every block lifted; `status` when nothing blocks it. `pending` on a blocked tool: lifting its block only sends it to review.
+                             * @description What `status` is with every block lifted; `status` when nothing blocks it. `pending` on a blocked tool: lifting its block only sends it to review.
                              * @enum {string}
                              */
                             unblocked_status: "available" | "missing" | "pending";
