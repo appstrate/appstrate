@@ -1,0 +1,128 @@
+{
+  "name": "@appstrate/sql",
+  "version": "1.0.0",
+  "type": "integration",
+  "schema_version": "0.3",
+  "display_name": "SQL",
+  "icon": "mdi:database-search",
+  "description": "Let an agent read a PostgreSQL database: the database of an application, a website or an in-house tool. One connection is one database account, and that account is the boundary: an account that can only read is the one guarantee that nothing gets written. The connection is always encrypted and the server's certificate verified. Sharing a connection shares its account's rights.",
+  "license": "Apache-2.0",
+  "keywords": ["sql", "postgresql", "postgres", "database", "query"],
+  "source": {
+    "kind": "local",
+    "server": {
+      "type": "node",
+      "entry_point": "server/index.ts",
+      "mcp_config": {
+        "command": "bun",
+        "args": ["server/index.ts"]
+      },
+      "tools": [
+        {
+          "name": "sql_query",
+          "description": "Run ONE read statement on the connection's PostgreSQL database: SELECT, WITH, TABLE, VALUES, EXPLAIN of a read, or SHOW. Returns JSON: `engine`, `version`, `columns`, `rows` (arrays in column order), `row_count`, `truncated`. To discover the schema, read information_schema.tables and information_schema.columns. Limits: 500 rows, 256 KiB per reply, 30 s, 4 calls at once. When `truncated` is true you saw only part of the result: filter, aggregate or page instead of concluding from it. Dates (in UTC), bigint, numeric and JSON values come back as PostgreSQL's own text, binary values as base64 cut at 1 KiB. Every call is a new session, in a read-only transaction that is always rolled back. A refusal says why: correct the statement, do not work around it."
+        }
+      ]
+    }
+  },
+  "auths": {
+    "direct": {
+      "type": "custom",
+      "authorized_uris": ["tcp://{$credential.host}:{$credential.port}"],
+      "identity_claims": {
+        "account_id": "$.host"
+      },
+      "credentials": {
+        "schema": {
+          "type": "object",
+          "required": ["host", "port", "database", "username", "password"],
+          "properties": {
+            "host": {
+              "type": "string",
+              "title": "Hôte de la base",
+              "description": "Le nom DNS (ou l'adresse IPv4 publique) du serveur de base, joignable depuis Internet. La connexion est toujours chiffrée et le certificat du serveur vérifié contre ce nom.",
+              "pattern": "^[A-Za-z0-9]([A-Za-z0-9.-]{0,253}[A-Za-z0-9])?$"
+            },
+            "port": {
+              "type": "string",
+              "title": "Port",
+              "description": "5432 en général.",
+              "default": "5432",
+              "pattern": "^([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$"
+            },
+            "database": {
+              "type": "string",
+              "title": "Base",
+              "description": "La base que l'agent interroge.",
+              "maxLength": 63
+            },
+            "username": {
+              "type": "string",
+              "title": "Compte de base",
+              "description": "Recommandé : un compte en lecture seule, créé pour Appstrate. C'est la seule garantie que rien n'est écrit. Les comptes d'administration (superutilisateur, rôles prédéfinis pg_…) sont refusés. Partager la connexion partage les droits de ce compte.",
+              "maxLength": 63
+            },
+            "password": {
+              "type": "string",
+              "writeOnly": true,
+              "title": "Mot de passe",
+              "description": "Livré au seul runner de cette intégration : l'agent ne le voit jamais."
+            },
+            "ca_certificate": {
+              "type": "string",
+              "title": "Autorité de certification (facultatif)",
+              "description": "Le certificat PEM de l'autorité qui a signé celui du serveur, si ce n'est pas une autorité publique. La vérification n'est jamais désactivée.",
+              "pattern": "^-----BEGIN CERTIFICATE-----"
+            }
+          }
+        }
+      },
+      "delivery": {
+        "files": {
+          "/run/secrets/sql_password": {
+            "value": "{$credential.password}",
+            "mode": "0600"
+          },
+          "/run/secrets/sql_ca.pem": {
+            "value": "{$credential.ca_certificate}",
+            "mode": "0600"
+          }
+        },
+        "env": {
+          "SQL_HOST": {
+            "value": "{$credential.host}"
+          },
+          "SQL_PORT": {
+            "value": "{$credential.port}"
+          },
+          "SQL_DATABASE": {
+            "value": "{$credential.database}"
+          },
+          "SQL_USER": {
+            "value": "{$credential.username}"
+          },
+          "SQL_PASSWORD_PATH": {
+            "value": "/run/secrets/sql_password"
+          },
+          "SQL_CA_PATH": {
+            "value": "/run/secrets/sql_ca.pem"
+          }
+        }
+      },
+      "_meta": {
+        "dev.appstrate/auth": {
+          "required": true
+        }
+      }
+    }
+  },
+  "default_tools": ["sql_query"],
+  "_meta": {
+    "dev.appstrate/package": {
+      "author": "Appstrate"
+    },
+    "dev.appstrate/mcp-server": {
+      "runtime": "bun"
+    }
+  }
+}

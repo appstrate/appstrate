@@ -26,3 +26,6 @@ packages/afps-runtime/fixtures/
 # The docs site is a separate project with its own lockfile and toolchain,
 # built and checked by .github/workflows/docs-site.yml (docs/site/README.md).
 docs/web/
+
+# node-postgres, bundled by scripts/vendor-pg.ts
+scripts/system-packages/*/server/vendor/pg.js

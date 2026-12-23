@@ -21,6 +21,7 @@ bun.lock -diff
 
 # Vendor / generated
 apps/web/src/components/ui/** linguist-vendored=true
+scripts/system-packages/*/server/vendor/*.js linguist-vendored=true linguist-generated=true
 
 # Generated from the Drizzle schema and the OpenAPI spec — collapsed in review, kept diffable
 **/drizzle/meta/*.json linguist-generated=true

@@ -1,0 +1,58 @@
+---
+title: "SQL"
+description: "Connect a PostgreSQL database to your Appstrate agents: which account to use, which hosts a connection can reach, which address to allow, and what the tool refuses."
+---
+
+## Overview
+
+SQL lets an agent read a PostgreSQL database, version 14 or later. It does not write. Each connection is one database account on one server.
+
+Integration: `@appstrate/sql`, a local runner. It runs its bundled MCP server in a sandboxed runner container, with the [node-postgres](https://node-postgres.com) client. For how this works, see [How integrations work](/integrations/how-integrations-work). Local runners need the `docker` or `firecracker` run adapter, as described in [Progressive Infrastructure](/self-hosting/progressive-infrastructure).
+
+## Choose the database account
+
+The database account is the boundary of what an agent can do through the connection: sharing the connection shares its rights. Create one that can only read, for Appstrate alone:
+
+```sql
+CREATE ROLE appstrate_reader LOGIN PASSWORD '...' CONNECTION LIMIT 10;
+GRANT CONNECT ON DATABASE shop TO appstrate_reader;
+GRANT USAGE ON SCHEMA public TO appstrate_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO appstrate_reader;
+```
+
+- An account that can write is accepted, and every reply then carries a warning. The tool runs each statement in a read-only transaction that it always rolls back, but only the account's rights guarantee that no data gets written.
+- An account that is, or can become, a superuser or a replication account, or that is a member of a predefined role that reaches past the database (`pg_read_server_files`, `pg_monitor`…), is refused.
+- So is an account that can run the functions of `dblink`, `pg_background`, `pg_cron`, `http`, `aws_s3` or `aws_lambda`, which act outside the transaction. PostgreSQL lets every account run an extension's functions by default: revoke `EXECUTE` on them from `PUBLIC`.
+
+Appstrate identifies the connection by its host. Reconnecting it with another account or another database of the same host keeps its shares and the agents that use it, which lets you replace an account that can write by one that can only read. For a second database on the same host, create another connection.
+
+## Reachable hosts
+
+The runner can reach only the host and port of the connection, through the sidecar of the run, which resolves the name and refuses internal addresses. The host must be a DNS name or a public IPv4 address. IPv6 is not supported.
+
+- A private, loopback or link-local address typed as the host is refused when the connection is created, with a message on the form.
+- A name is not resolved when the connection is created, and nothing connects to the database then: the first call of the tool is the connection test.
+
+The connection is always encrypted (TLS), and the server's certificate is verified against the host. When a public authority did not sign it, as on Amazon RDS, paste the certificate of the authority that did. A server without TLS is not supported.
+
+## Allow Appstrate in the database's firewall
+
+The connection comes from the machine that runs your agents' runs: the database sees the public IPv4 address through which that machine reaches the Internet. On a self-hosted instance, it is the outbound address of the server where the runs' containers or virtual machines run. Allow that address, on the connection's port, in the database server's firewall or in its provider's network rules.
+
+The instance's [outbound proxy](/self-hosting/isolation-and-security#outbound-proxy) (`PROXY_URL`) does not carry this traffic: the sidecar connects to the database itself, so the proxy's address is not the one to allow.
+
+## What a call runs
+
+One statement per call: `SELECT`, `WITH`, `TABLE`, `VALUES`, `EXPLAIN` of a read, or `SHOW`. A connection runs at most four at once; a cancelled one may take a moment to end on the server. A call returns at most 500 rows and 256 KiB, and a statement stops after 30 seconds. Cancelling the call hangs up, and PostgreSQL then stops the statement within a second or so on Linux, at the 30-second limit elsewhere.
+
+A heavy statement still uses the server's processor and memory, like any query of that account. On a database your application depends on, connect a replica.
+
+Some functions are refused by name, wherever the name appears in the statement, because a read-only transaction runs them all the same: those that stop other sessions (`pg_terminate_backend`, `pg_cancel_backend`), take advisory locks, change the session's settings (`set_config`), leave an effect that no rollback undoes (`pg_logical_emit_message`, `autoprewarm_start_worker`, `gin_clean_pending_list`…), or run a statement held in a string (`query_to_xml`, `ts_stat`, `crosstab`…).
+
+A function of your own database runs with the rights its author gave it. If one does more than read, such as sending a request, revoke `EXECUTE` on it from the account.
+
+## Related
+
+- [How integrations work](/integrations/how-integrations-work)
+- [Isolation and Security](/self-hosting/isolation-and-security)
+- [Built-in Integrations](/integrations/catalog)

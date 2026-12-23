@@ -30,6 +30,7 @@ const EXPECTED_HEADER = "// SPDX-License-Identifier: Apache-2.0";
 const GENERATED_ALLOWLIST: readonly string[] = [
   // Emitted by `scripts/generate-api-types.ts`; checked by `verify:api-types`.
   "apps/web/src/api/schema.d.ts",
+  "scripts/system-packages/integration-sql-1.0.0/server/vendor/pg.js",
 ];
 
 /**
