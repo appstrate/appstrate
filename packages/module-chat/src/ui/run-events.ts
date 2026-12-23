@@ -63,14 +63,9 @@ const runResourceSchema = z
     subRuns: sub_runs,
   }));
 
-/** The lifecycle subset of a `GET /api/runs/:id` body; throws when it is not a run. */
-export function parseRunResource(body: unknown): RunUpdate {
-  return runResourceSchema.parse(body);
-}
-
 const runPageSchema = z.object({ data: z.array(runResourceSchema), hasMore: z.boolean() });
 
-/** The same subset of each run of a `GET /api/runs` page; throws when it is not one. */
+/** The lifecycle subset of each run of a run list's page; throws when it is not one. */
 export function parseRunPage(body: unknown): z.infer<typeof runPageSchema> {
   return runPageSchema.parse(body);
 }
@@ -181,51 +176,30 @@ export function extractRunFiles(result: unknown): ChatRunFile[] {
   return out;
 }
 
+const filePageSchema = z.object({
+  data: z.array(z.looseObject({ id: z.string() })),
+  hasMore: z.boolean(),
+});
+
 /**
- * One page of `GET /api/files?runId=…&purpose=agent_output`, narrowed to what
- * this run PRODUCED.
+ * A page of a file list; throws when it is not one. An empty page is runs that produced nothing, a
+ * body that is not a page is no answer at all.
  */
-interface ProducedFileList {
-  /** The rows on this page that this run produced. */
-  files: ChatRunFile[];
-  /**
-   * The server holds rows beyond this page (`hasMore` on the list envelope).
-   * The route clamps `limit` to 100 and exposes no cursor field — paging is
-   * `startingAfter=<last id>` — so a run that produced more than 100 files is
-   * silently truncated here unless the caller says so. A display concern
-   * only — do not build a pager for it.
-   */
-  hasMore: boolean;
+export function parseFilePage(body: unknown): z.infer<typeof filePageSchema> {
+  return filePageSchema.parse(body);
 }
 
 /**
- * The run's produced files, read from `GET /api/files?runId=…` — the same
- * endpoint (and the same predicate) the run page's Outcome pane uses. This is
- * the AUTHORITATIVE set.
- *
- * Throws, rather than return an empty page, when `payload` is not a list
- * envelope at all (an error body, a truncated response, anything unparseable):
- * an envelope listing zero rows is a run that produced nothing, a body that is
- * not an envelope is no answer at all.
- *
- * Which rows count is `isFileProducedByRun` (`@appstrate/core/file-uri`), the
- * one predicate the run page's Outcome pane and the server-side
- * `start_run` payload also read — a package may not import from
- * `apps/web`, but all three can import core.
+ * The files run `runId` PRODUCED, among the rows a `runId` filter lists: the authoritative set.
+ * Which rows count is `isFileProducedByRun` (`@appstrate/core/file-uri`), the one predicate the run
+ * page's Outcome pane and the server-side `start_run` payload also read: a package may not import
+ * from `apps/web`, but all three can import core.
  */
-export function producedFilesFromFileList(payload: unknown, runId: string): ProducedFileList {
-  const envelope = asRecordOrNull(payload);
-  const rows = envelope?.data;
-  if (!Array.isArray(rows)) throw new Error("module-chat: the produced files are not a list");
-  const out: ChatRunFile[] = [];
-  for (const row of rows) {
-    const r = asRecordOrNull(row);
-    if (!r) continue;
-    if (!isFileProducedByRun(r, runId)) continue;
-    const file = asChatRunFile(r);
-    if (file) out.push(file);
-  }
-  return { files: out, hasMore: envelope?.hasMore === true };
+export function producedFilesOf(rows: readonly unknown[], runId: string): ChatRunFile[] {
+  return rows.flatMap((row) => {
+    const file = isFileProducedByRun(asRecordOrNull(row) ?? {}, runId) && asChatRunFile(row);
+    return file ? [file] : [];
+  });
 }
 
 /**

@@ -65,6 +65,16 @@ const runSinkGone = {
 /** The filters of both global run lists and of their summary (`parseGlobalRunFilterQuery`). */
 const runFilterQueryParameters = [
   {
+    name: "id",
+    in: "query",
+    required: false,
+    style: "form",
+    explode: false,
+    schema: { type: "array", maxItems: 100, items: { type: "string" } },
+    description:
+      "Return only these runs, comma-separated on the wire (`id=run_a,run_b`). An id the caller does not read matches nothing; more than 100 are rejected with `400`. Omit (or send an empty value) for every run.",
+  },
+  {
     name: "user",
     in: "query",
     schema: { type: "string", enum: ["me"] },

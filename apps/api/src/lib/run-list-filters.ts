@@ -14,6 +14,7 @@ import {
   instant,
   packageIdFilter,
   parseFieldSelection,
+  parseIdFilter,
   parseSpaceIdFilter,
 } from "./list-query.ts";
 import { likeContains } from "./like-pattern.ts";
@@ -161,6 +162,8 @@ type RunLevel = (typeof RUN_LEVELS)[number];
 
 /** Which runs `GET /api/runs`, `GET /api/orgs/{orgId}/runs` and its `/summary` keep. */
 export interface GlobalRunFilters {
+  /** Only these runs; an id the caller does not read matches nothing. */
+  ids?: string[];
   kind?: GlobalRunKind;
   /**
    * Any of these statuses — "everything that broke" is `["failed", "timeout"]`.
@@ -208,6 +211,8 @@ export interface GlobalRunListFilters extends GlobalRunFilters {
 
 const runFilterQuerySchema = z
   .object({
+    // Checked by `parseIdFilter`.
+    id: z.string().optional(),
     user: closedSet(["me"]),
     kind: closedSet(GLOBAL_RUN_KINDS),
     unread: closedSet(["true", "false"]),
@@ -238,6 +243,7 @@ const runListQuerySchema = runFilterQuerySchema.extend({
 function globalRunFilters(query: z.infer<typeof runFilterQuerySchema>): GlobalRunFilters {
   const { status, search } = parseRunListFilters({ status: query.status, q: query.q });
   return {
+    ids: parseIdFilter(query.id, "id"),
     // `user=me` narrows to the caller's own runs even where `runs:read-all`
     // would have widened the list. An end-user needs no branch of its own:
     // `read-all` is not grantable to them.

@@ -1546,7 +1546,7 @@ export async function readExactBytes(
 export interface ListFilesFilters {
   purpose?: FilePurpose;
   packageId?: string;
-  runId?: string;
+  runIds?: string[];
   chatSessionId?: string;
   contextChatSessionId?: string;
   search?: string;
@@ -1555,7 +1555,7 @@ export interface ListFilesFilters {
 }
 
 /**
- * The rows of one run in the file gallery. A run's files are not only the ones it PRODUCED
+ * The rows of these runs in the file gallery. A run's files are not only the ones it PRODUCED
  * (`files.run_id = run`, under the gallery's `visible`) — it also CONSUMES files passed as input
  * (`appfile://file_xxx` references in `runs.input`), which may live in another space (a team
  * run reading its launcher's personal upload). The run is the container of its files, so the
@@ -1565,20 +1565,21 @@ export interface ListFilesFilters {
  * space under the rule of every read by id (`resolveFilesAcrossSpaces`), so whoever may read it
  * there sees it and nobody else does.
  *
- * The run is looked up in the listed spaces only, so a run of another org or of a space outside
- * the list resolves to nothing and its input refs never widen the result.
+ * A run is looked up in the listed spaces only, so one of another org or of a space outside the
+ * list resolves to nothing and its input refs never widen the result.
  */
 async function runFilesFilter(
   orgId: string,
   grants: readonly SpaceGrant[],
-  runId: string,
+  runIds: readonly string[],
   visible: SQL,
   actor: Actor,
   access: FileAccess,
 ): Promise<SQL> {
-  const produced = and(visible, eq(files.runId, runId))!;
-  const [run] = await db
+  const permissions = new Map(grants.map((grant) => [grant.spaceId, grant.permissions]));
+  const listed = await db
     .select({
+      id: runs.id,
       input: runs.input,
       spaceId: runs.spaceId,
       userId: runs.userId,
@@ -1587,18 +1588,22 @@ async function runFilesFilter(
     .from(runs)
     .where(
       and(
-        eq(runs.id, runId),
+        inArray(runs.id, runIds),
         eq(runs.orgId, orgId),
-        inArray(
-          runs.spaceId,
-          grants.map((grant) => grant.spaceId),
-        ),
+        inArray(runs.spaceId, [...permissions.keys()]),
       ),
-    )
-    .limit(1);
-  const permissions = run && grants.find((grant) => grant.spaceId === run.spaceId)?.permissions;
-  if (!run || !permissions || !readsRun(permissions, actor, run)) return sql`false`;
-  const inputs = await resolveFilesAcrossSpaces(orgId, actor, extractFileIds(run.input), access);
+    );
+  const read = listed.filter((run) => readsRun(permissions.get(run.spaceId)!, actor, run));
+  if (read.length === 0) return sql`false`;
+  const produced = and(
+    visible,
+    inArray(
+      files.runId,
+      read.map((run) => run.id),
+    ),
+  )!;
+  const inputIds = read.flatMap((run) => extractFileIds(run.input));
+  const inputs = await resolveFilesAcrossSpaces(orgId, actor, inputIds, access);
   if (inputs.length === 0) return produced;
   return or(
     produced,
@@ -1732,8 +1737,8 @@ export async function listFilesForActor(
   )!;
   // The rows a cursor may name: a file the caller cannot read is no pivot, as for the run lists.
   // A run's inputs follow their own space (`runFilesFilter`).
-  const readable = filters.runId
-    ? await runFilesFilter(orgId, grants, filters.runId, visible, actor, opts.fileAccess)
+  const readable = filters.runIds
+    ? await runFilesFilter(orgId, grants, filters.runIds, visible, actor, opts.fileAccess)
     : visible;
   const conditions: SQL[] = [readable];
   if (filters.purpose) conditions.push(eq(files.purpose, filters.purpose));
