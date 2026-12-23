@@ -6732,6 +6732,8 @@ export interface components {
             };
             /** @description Live authorizations held under the grant (devices sharing one MCP client). */
             session_count: number;
+            /** @description `true` when no live authorization of an MCP grant carries `mcp:invoke`: the client is refused every action. `null` when the grant holds no refresh token, so its scopes are not known, and for a CLI session. */
+            read_only: boolean | null;
             /** Format: date-time */
             lastUsedAt: string | null;
             /** Format: date-time */
@@ -8224,6 +8226,8 @@ export interface components {
             };
             /** @description Live authorizations held under the grant (devices sharing one MCP client). */
             session_count: number;
+            /** @description `true` when no live authorization of an MCP grant carries `mcp:invoke`: the client is refused every action. `null` when the grant holds no refresh token, so its scopes are not known, and for a CLI session. */
+            read_only: boolean | null;
             /** Format: date-time */
             lastUsedAt: string | null;
             /** Format: date-time */

@@ -1796,6 +1796,7 @@
   "accessGrants.originLocal": "Application locale",
   "accessGrants.originDeclaredRedirect": "Redirection déclarée : {{host}}",
   "accessGrants.originUnknown": "Origine non vérifiée",
+  "accessGrants.readOnly": "Lecture seule",
   "accessGrants.declaredName": "« {{name}} » est le nom déclaré par l’application",
   "accessGrants.sessionCount_one": "{{count}} session",
   "accessGrants.sessionCount_other": "{{count}} sessions",

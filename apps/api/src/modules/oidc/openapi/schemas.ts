@@ -126,6 +126,7 @@ const accessGrant: Record<string, unknown> = {
     "last_used_ip",
     "target",
     "session_count",
+    "read_only",
     "lastUsedAt",
     "createdAt",
   ],
@@ -186,6 +187,11 @@ const accessGrant: Record<string, unknown> = {
       type: "integer",
       minimum: 0,
       description: "Live authorizations held under the grant (devices sharing one MCP client).",
+    },
+    read_only: {
+      type: ["boolean", "null"],
+      description:
+        "`true` when no live authorization of an MCP grant carries `mcp:invoke`: the client is refused every action. `null` when the grant holds no refresh token, so its scopes are not known, and for a CLI session.",
     },
     lastUsedAt: nullableDate,
     createdAt: { type: "string", format: "date-time" },
