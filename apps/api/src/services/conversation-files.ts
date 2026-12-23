@@ -38,7 +38,6 @@ interface TurnFile {
   place: string;
 }
 
-/** One the caller reads, and where it goes. */
 interface PlacedFile {
   row: FileRow;
   place: string;
@@ -231,11 +230,8 @@ async function givenFiles(
   uploads: readonly NamedFile[],
   linked: readonly NamedFile[],
 ): Promise<TurnFile[]> {
-  const values = Object.values(turn.input ?? {})
-    .flat()
-    .filter((value) => typeof value === "string");
-  const inline = values.flatMap((value) => strippedDataUriName(value) ?? []);
-  const ids = values.flatMap((value) => parseFileUri(value) ?? []);
+  const inline = turn.fileValues.flatMap((value) => strippedDataUriName(value) ?? []);
+  const ids = turn.fileValues.flatMap((value) => parseFileUri(value) ?? []);
   const known = new Map([...uploads, ...linked].map(({ id, name }) => [id, name]));
   const byId = new Set(linked.map((file) => file.id));
   const gone = ids.some((id) => !known.has(id))

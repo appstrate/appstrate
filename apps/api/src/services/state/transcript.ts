@@ -23,7 +23,7 @@ import {
   type TranscriptEntryBody,
 } from "@appstrate/core/transcript";
 import { transcriptStep } from "@appstrate/afps-runtime/events";
-import { type DbOrTx } from "../../lib/db-helpers.ts";
+import { runNamed, type DbOrTx } from "../../lib/db-helpers.ts";
 import { readsAgentContent } from "../../lib/permissions.ts";
 import type { OrgScope, SpaceScope } from "../../lib/scope.ts";
 import { logger } from "../../lib/logger.ts";
@@ -202,7 +202,7 @@ export async function runTranscriptWithheld(
     .select({ source: packages.source, ephemeral: packages.ephemeral })
     .from(runs)
     .leftJoin(packages, eq(packages.id, runs.packageId))
-    .where(and(eq(runs.id, runId), eq(runs.orgId, scope.orgId), eq(runs.spaceId, scope.spaceId)))
+    .where(runNamed(scope, runId))
     .limit(1);
   if (!row) return new Set(["system", "user"]);
   const served = row.ephemeral === true || readsAgentContent(permissions);

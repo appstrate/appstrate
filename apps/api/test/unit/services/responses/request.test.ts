@@ -8,7 +8,6 @@ import {
   parseCreateRequest,
   parseModel,
   readInput,
-  toHistory,
 } from "../../../../src/services/responses/request.ts";
 
 /** What the platform honours, and what it accepts because an agent does it anyway. */
@@ -154,7 +153,7 @@ describe("the input", () => {
       { role: "user", content: "Five" },
     ]);
     expect(message).toBe("Four\n\nFive");
-    expect(toHistory(earlier)).toEqual([
+    expect(earlier).toEqual([
       { role: "user", text: "One" },
       { role: "user", text: "Two" },
       { role: "assistant", text: "Three, no" },

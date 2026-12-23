@@ -70,7 +70,9 @@ export function readsRun(
 /**
  * Whether a caller holding `permissions` in a run's space may continue that loaded run. The new run
  * is told the whole exchange, so the caller must read all of it: the run, and what it was given
- * (its input, its task), which whoever launched it already knows.
+ * (its input, its task), which `agents:read` shows. Its own runs are the exception, without which a
+ * `runner` could hold no conversation: one it did not launch by hand (a schedule that runs as it, a
+ * run of its API key's creator) can so tell it an input it is not shown.
  */
 export function continuesRun(
   permissions: ReadonlySet<string>,

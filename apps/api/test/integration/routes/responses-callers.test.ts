@@ -130,7 +130,7 @@ describe("a caller of the Responses API beyond a plain API key", () => {
           text += event.delta;
           if (text !== "Hel") continue;
           await signal();
-          await waitUntil("a judging", () => judgings.count() > 0);
+          await waitUntil("a judging", () => judgings.answered() > 0);
           model.write("lo");
           model.end();
         }

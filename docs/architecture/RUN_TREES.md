@@ -75,8 +75,11 @@ another relation than the tree's: a turn may continue a run of any tree, or of n
 - **Whoever reads all of a run may continue it**, since the new run is told the whole exchange.
   Both doors ask `continuesRun` (`lib/run-visibility.ts`): a right to read runs, over a run the
   caller reads (its own, or any with `runs:read-all`), and `agents:read`, which shows what a run was
-  given, for a run it did not launch. An API key acts for its creator, so the runs of its creator are
-  its own, whatever launched them. A child launch adds the runs its parent launched. Every run of the
+  given, for a run that is not its own. An API key acts for its creator, so the runs of its creator are
+  its own, whatever launched them. This is where continuing says more than reading: without
+  `agents:read`, a caller is not shown the input of its own runs, and one it did not write (a schedule
+  that runs as it) can be told by the run that continues it. The exception is kept because a `runner`,
+  and most end users, could hold no conversation otherwise. A child launch adds the runs its parent launched. Every run of the
   conversation is asked the same. The run a launch names answers as a missing one when refused.
 - It returns the turns of the chain, oldest first, read by primary key in one query. `createRun`
   counts them again under the organization's admission lock, which every deletion of runs takes: a
@@ -89,7 +92,7 @@ another relation than the tree's: a turn may continue a run of any tree, or of n
 opens its session on them with the projection the chat uses (`packages/runner-pi/src/transcript/`).
 A provider reads its prompt cache by the exact start of a request, so the rule is: same version,
 model, connections and door, no summary, and the first request of a turn starts with the last one of
-the turn before, byte for byte. `run-continued-context.test.ts` holds it on the four wire formats.
+the turn before, byte for byte, unless the model is an alias or wrote nothing but reasoning. `run-continued-context.test.ts` holds it on the four wire formats.
 
 - **Read from the newest summary on.** Entries are read backwards, to the first one the newest usable
   summary kept (`kept_from_entry_id` of its `compaction` step), and nothing older is loaded; a step
@@ -101,10 +104,9 @@ the turn before, byte for byte. `run-continued-context.test.ts` holds it on the 
 - **Reasoning goes back to its author alone**: the same model (`runs.model_id`), on the same connection
   (`runs.model_credential_id`). Any other model reads the text, the calls and their results. A model
   alias hides what serves it, so it is given no reasoning back.
-- **A turn that did not finish keeps what it finished.** A cancelled message, or an answer cut at the
-  output limit, keeps its text; its open reasoning and its calls, which never ran, are left out. A
-  message whose calls the output limit cut is kept whole, with the errors Pi answered them with: the
-  model read both and went on. A call whose result was never recorded is answered as having none.
+- **A turn that did not finish keeps what it finished.** A cancelled message keeps its text; its
+  open reasoning and its calls, which never ran, are left out. A message the output limit cut is kept
+  whole, with the errors Pi answered its calls with: the model read both and went on. A call whose result was never recorded is answered as having none.
 - **The system prompt is built anew**, never replayed, and holds nothing that changes from one run to
   the next: the launch instant, the time budget, the folder of a child in a shared workspace and the
   files are stated in the task message.

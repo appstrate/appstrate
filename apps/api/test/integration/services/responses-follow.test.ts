@@ -70,7 +70,6 @@ describe("a streamed response whose live transcript fails", () => {
         runId,
         scope: { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
         readRun,
-        withheld: () => Promise.resolve(NOTHING_WITHHELD),
       },
       {
         run: (await readRun())!,

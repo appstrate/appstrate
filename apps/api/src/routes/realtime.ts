@@ -73,24 +73,11 @@ import {
 } from "../services/state/transcript.ts";
 import { callHook } from "../lib/modules/module-loader.ts";
 import { reachedSpaces } from "../lib/reachable-spaces.ts";
-import { RECONNECT_RETRY_MS } from "../lib/realtime-limits.ts";
+import { DRAIN_LOW_WATER, MAX_WAITING_FRAMES, RECONNECT_RETRY_MS } from "../lib/realtime-limits.ts";
 import { isInternalDispatch } from "../lib/internal-dispatch.ts";
 import { authorizationOf, beginAuthorization } from "../middleware/stream-authorization.ts";
 import { getSessionForwardingCookies, sessionRealmOf } from "../lib/auth-cookies.ts";
 import type { AppEnv, OrgRole } from "../types/index.ts";
-
-/**
- * Hard cap on frames queued for one subscriber before we give up on it.
- *
- * Sized well above any legitimate burst: the loudest producer is a transcript
- * stream's live deltas, and a model that streams 2 000 unread pieces faster
- * than the socket accepts them is a consumer that has stopped reading, not a
- * fast model.
- */
-const MAX_PENDING_EVENTS = 2_000;
-
-/** A transcript stream's stored entries are paged while fewer than this many frames wait. */
-const TRANSCRIPT_DRAIN_LOW_WATER = 100;
 
 /**
  * How long a single frame write may stay unsettled before the connection is
@@ -576,7 +563,7 @@ function openRealtimeStream(
       for (const resolve of waiters) resolve();
     };
     const drained = (): Promise<void> =>
-      pending.length < TRANSCRIPT_DRAIN_LOW_WATER || ended
+      pending.length < DRAIN_LOW_WATER || ended
         ? Promise.resolve()
         : new Promise<void>((resolve) => drainWaiters.push(resolve));
     /** Set once nothing more is sent: dropped for being unable to keep up, or ended by an authorization change. */
@@ -618,12 +605,12 @@ function openRealtimeStream(
       // stale state, the browser hooks reconnect automatically, and the
       // alternative (unbounded growth) degrades every other tenant on the
       // process. The cap is sized so only a genuinely stuck consumer trips it.
-      if (pending.length >= MAX_PENDING_EVENTS) {
+      if (pending.length >= MAX_WAITING_FRAMES) {
         end();
         removeSubscriber(subId);
         logger.warn("SSE subscriber dropped — outbound queue overflowed", {
           subId,
-          cap: MAX_PENDING_EVENTS,
+          cap: MAX_WAITING_FRAMES,
           ...logContext,
         });
         return;

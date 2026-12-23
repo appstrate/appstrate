@@ -5522,7 +5522,7 @@ export interface paths {
          *
          *     **Leaving.** A client that closes its connection before the end cancels the run, unless `background` is true. The official clients give up after 10 minutes by default and send the request again: raise their `timeout`, stream, or work in the background for a longer run.
          *
-         *     **Access withdrawn.** The answer ends once its caller may no longer read the run: the credential revoked or expired, the membership or the role that read it lost. Its last word is an error, `unauthorized`, which names the run. The run goes on. A change that leaves the caller this access does not interrupt the answer.
+         *     **Access withdrawn.** The answer ends once its caller may no longer read the run: the credential revoked or expired, the membership or the role that read it lost. Its last word is an error which names the run, `unauthorized` in a stream. The run goes on. A change that leaves the caller this access does not interrupt the answer.
          *
          *     **Other parameters.** One that the platform does not honour is refused by name (`400 unsupported_parameter`) unless it is null, empty, or what an agent does anyway (`parallel_tool_calls`: `true`, `service_tier`: `"auto"`, `store`: `true`, `stream_options`: `{"include_obfuscation":false}`, `text`: `{"format":{"type":"text"}}`, `tool_choice`: `"auto"`, `top_logprobs`: `0`, `truncation`: `"auto"`); it then changes nothing. A parameter this schema does not declare is refused whatever its value. The model settings, the tools and the instructions are the agent's.
          */
@@ -5564,7 +5564,7 @@ export interface paths {
         put?: never;
         /**
          * Cancel a response
-         * @description The cancel of the run (`cancelRun`), in the background or not. A caller who may cancel the run and not read it gets no output.
+         * @description The cancel of the run (`cancelRun`), in the background or not. A response that has already ended is answered as it ended. A caller who may cancel the run and not read it gets no output.
          */
         post: operations["cancelResponse"];
         delete?: never;
@@ -33873,7 +33873,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The response, or its events with `stream: true`. A body that holds `error` alone, as the `error` event of a stream, says that the run was launched and was not followed to its end: retrieve it. */
+            /** @description The response, or its events with `stream: true`. One that has not ended and holds an `error`, as the `error` event of a stream, says that the run was launched and was not followed to its end: retrieve it. */
             200: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -33940,7 +33940,7 @@ export interface operations {
                      *       "truncation": "auto"
                      *     }
                      */
-                    "application/json": components["schemas"]["Response"] | components["schemas"]["ResponseError"];
+                    "application/json": components["schemas"]["Response"];
                     "text/event-stream": string;
                 };
             };
@@ -34276,7 +34276,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The cancelled response. */
+            /** @description The response: cancelled, or as it had ended. */
             200: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -34366,7 +34366,7 @@ export interface operations {
                     "application/json": components["schemas"]["ResponseError"];
                 };
             };
-            /** @description The run has already ended (`not_cancellable`). */
+            /** @description The run has already ended, and the caller may not read it (`not_cancellable`). */
             409: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];

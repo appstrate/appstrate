@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * The launch of a saved agent by an HTTP request, whatever the wire format of the route it came
- * through: the route keeps its guards, its body and its answer. Below, what every launch route shares
- * of a request.
- */
+/** The launch of a saved agent by an HTTP request, whatever the wire format of its route. */
 
 import type { Context } from "hono";
 import type { RunLauncher } from "@appstrate/afps-runtime/bundle";
@@ -87,9 +83,7 @@ interface AgentRunLaunch {
     rerun_from?: string | undefined;
     previous_response_id?: string | undefined;
   };
-  /**
-   * The input, for a route that writes it from what the launched version takes. Absent, `body.input`.
-   */
+  /** The input, for a route that writes it from what the launched version takes. */
   inputFor?: (agent: LoadedPackage) => Record<string, unknown>;
   /** Who receives the run's result, when the launching route knows it. */
   launchedBy?: RunLauncher;

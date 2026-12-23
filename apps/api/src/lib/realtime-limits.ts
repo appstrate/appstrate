@@ -13,5 +13,14 @@
  */
 export const MAX_STREAMS_PER_PRINCIPAL = 64;
 
+/**
+ * What may wait for a client that reads slowly, past which it is taken for one that stopped reading.
+ * Well above any legitimate burst: the loudest producer is a model's live deltas.
+ */
+export const MAX_WAITING_FRAMES = 2_000;
+
+/** Stored entries are read on while fewer than this many frames wait for the client. */
+export const DRAIN_LOW_WATER = 100;
+
 /** The SSE `retry:` sent on open is drawn from this range, in milliseconds. */
 export const RECONNECT_RETRY_MS = { min: 1_000, max: 5_000 } as const;

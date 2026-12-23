@@ -64,7 +64,7 @@ describe("loadRunHistory", () => {
         ...over,
       });
       answers.push(await append(previous.id, said(text)));
-      turns.push({ ...previous, runId: previous.id });
+      turns.push({ ...previous, runId: previous.id, fileValues: [] });
     }
     return { answers, turns: turns as unknown as RunContinuation["turns"] };
   }

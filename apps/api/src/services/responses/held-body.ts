@@ -5,11 +5,7 @@
  * kept alive in between so that no proxy or client takes the silence for a dead connection.
  */
 
-/** Chunks the client has not read yet, past which {@link HeldBody.drained} waits. */
-const HIGH_WATER = 100;
-
-/** Chunks waiting past which the client is one that no longer reads. */
-const MAX_WAITING = 2_000;
+import { DRAIN_LOW_WATER, MAX_WAITING_FRAMES } from "../../lib/realtime-limits.ts";
 
 /** Below the shortest silence the usual proxies cut a connection at (60 s). */
 const KEEP_ALIVE_MS = 15_000;
@@ -63,9 +59,9 @@ export function holdBody(options: {
         onGone();
       },
     },
-    { highWaterMark: HIGH_WATER },
+    { highWaterMark: DRAIN_LOW_WATER },
   );
-  const waiting = () => HIGH_WATER - controller.desiredSize!;
+  const waiting = () => DRAIN_LOW_WATER - controller.desiredSize!;
   const drop = () => {
     settle();
     controller.error(new Error("The client stopped reading"));
@@ -75,7 +71,7 @@ export function holdBody(options: {
     if (!open) return;
     controller.enqueue(encoder.encode(text));
     written += 1;
-    if (waiting() > MAX_WAITING) drop();
+    if (waiting() > MAX_WAITING_FRAMES) drop();
   };
   const timer = setInterval(() => {
     const read = written - waiting();
@@ -89,7 +85,7 @@ export function holdBody(options: {
     readable,
     write,
     drained: () =>
-      !open || waiting() < HIGH_WATER
+      !open || waiting() < DRAIN_LOW_WATER
         ? Promise.resolve()
         : new Promise((resolve) => {
             waiters.push(resolve);

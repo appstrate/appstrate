@@ -37,18 +37,16 @@ export interface ConversationTurn {
   modelId: string | null;
   /** The connection that served it; `null` for a platform key or an alias. */
   modelCredentialId: string | null;
-  /** As the run was launched with it, its files named by `appfile://`. */
-  input: unknown;
+  /** The values of its input that name a file: by its `appfile://` URI, or sent inline. */
+  fileValues: string[];
 }
 
-/** The conversation a run joins. */
 export interface RunContinuation {
   conversationId: string;
   /** From the run that opened the conversation to the one continued, never empty. */
   turns: readonly [ConversationTurn, ...ConversationTurn[]];
 }
 
-/** The run a continuation continues: the last of its turns. */
 export function continuedRunId({ turns }: RunContinuation): string {
   return turns[turns.length - 1]!.runId;
 }
@@ -58,8 +56,8 @@ export function previousContextUnavailable(runId: string) {
   return conflict(
     "previous_run_context_unavailable",
     `The context of run '${runId}' is no longer whole: it, or a run it continues, was deleted, has ` +
-      "no stored transcript, or was executed outside the platform. Launch the agent without " +
-      "`previous_response_id`, or continue an earlier run.",
+      "no stored transcript, was executed outside the platform, or is not yours to continue. Launch " +
+      "the agent without `previous_response_id`, or continue an earlier run.",
   );
 }
 
@@ -158,7 +156,9 @@ async function readTurns(
         status: runs.status,
         modelId: runs.modelId,
         modelCredentialId: runs.modelCredentialId,
-        input: runs.input,
+        // Not the whole input, of up to 10 MiB, of every turn.
+        fileValues: sql<string[]>`COALESCE(jsonb_path_query_array(${runs.input},
+          '$.* ? (@ starts with "appfile://" || @ starts with "data:")'), '[]'::jsonb)`,
       },
       previousRunId: runs.previousRunId,
       runOrigin: runs.runOrigin,

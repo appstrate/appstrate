@@ -49,8 +49,7 @@ import {
   toAgentInput,
 } from "../services/responses/request.ts";
 import { toResponse } from "../services/responses/response.ts";
-import type { ResponseError, ResponseEvent } from "../services/responses/schema.ts";
-import { runTranscriptWithheld } from "../services/state/transcript.ts";
+import type { ResponseEvent } from "../services/responses/schema.ts";
 import type { AppEnv } from "../types/index.ts";
 import { cancelRequestedRun, runLaunchIdempotency } from "./runs.ts";
 
@@ -68,12 +67,10 @@ const readCreateRequest = async (c: Context) =>
   parseCreateRequest(await readJsonBody(c, z.looseObject({})));
 
 function runReader(c: Context<AppEnv>, runId: string): RunReader {
-  const scope = getSpaceScope(c);
   return {
     runId,
-    scope,
+    scope: getSpaceScope(c),
     readRun: () => readRunInRequestSpace(c, runId, runVisibilityFilter(c)),
-    withheld: () => runTranscriptWithheld(scope, runId, callerPermissions(c)),
   };
 }
 
@@ -88,21 +85,17 @@ const judgings = new WeakMap<Request, StreamIdentity | undefined>();
 
 /**
  * Judges `c`'s caller as their new request to read the run would be: who they are now, the expiry of
- * their credential included, or `undefined` when that request is refused or fails.
+ * their credential included, or no one when that request is refused. `failed` when it got no judgment.
  */
-async function judgeAgain(c: Context<AppEnv>, runId: string): Promise<StreamIdentity | undefined> {
+async function judgeAgain(
+  c: Context<AppEnv>,
+  runId: string,
+): Promise<{ allowed: StreamIdentity | undefined; failed: boolean }> {
   const { href } = new URL(`/api/responses/${runId}`, c.req.url);
   const request = new Request(href, { headers: c.req.raw.headers });
   judgings.set(request, undefined);
-  try {
-    await dispatchInProcess(request);
-  } catch (err) {
-    logger.error("The caller of a held response could not be judged again", {
-      runId,
-      error: getErrorMessage(err),
-    });
-  }
-  return judgings.get(request);
+  const { status } = await dispatchInProcess(request);
+  return { allowed: judgings.get(request), failed: status >= 500 };
 }
 
 /** Ahead of the rate limit, which a request the caller did not make does not count toward. */
@@ -129,19 +122,15 @@ async function cancelAbandonedRun(c: Context<AppEnv>, runId: string): Promise<vo
 }
 
 /** What is said of a run that was launched and can no longer be read. */
-const unreadable = (runId: string): ResponseError["error"] => ({
-  message: `The response could not be read to its end: retrieve '${runId}'`,
-  type: "server_error",
-  param: null,
+const unreadable = (runId: string) => ({
   code: "internal_error",
+  message: `The response could not be read to its end: retrieve '${runId}'`,
 });
 
-/** What is said to a caller who may no longer read the run, or whose access could not be judged. */
-const withdrawn = (runId: string): ResponseError["error"] => ({
-  message: `The access this answer was opened with ended or may have changed. The run goes on: retrieve '${runId}'`,
-  type: "invalid_request_error",
-  param: null,
+/** What is said to a caller who may no longer read the run. */
+const withdrawn = (runId: string) => ({
   code: "unauthorized",
+  message: `The access this answer was opened with ended. The run goes on: retrieve '${runId}'`,
 });
 
 /**
@@ -173,10 +162,11 @@ function holdAnswer(
     const data = JSON.stringify({ ...event, sequence_number: sequence++ });
     held.write(`event: ${event.type}\ndata: ${data}\n\n`);
   };
-  const sendError = (error: ResponseError["error"]) => {
-    if (!body.stream) return held.write(JSON.stringify({ error }));
-    const { message, code } = error;
-    send({ type: "error", message, param: null, code });
+  /** The run is not followed further: an event, or the response as it was launched with the reason. */
+  const sendError = ({ code, message }: { code: string; message: string }) => {
+    if (body.stream) return send({ type: "error", code, message, param: null });
+    const error = { code: "server_error" as const, message };
+    held.write(JSON.stringify({ ...toResponse(run, [], background), error }));
   };
 
   const id = `response-${crypto.randomUUID()}`;
@@ -190,11 +180,11 @@ function holdAnswer(
   /** The run outlives the access it was launched with, as one launched any other way. */
   const judge = async () => {
     const authorization = beginStreamAuthorization();
-    const allowed = await judgeAgain(c, run.id);
+    const { allowed, failed } = await judgeAgain(c, run.id);
     if (allowed && !signal.aborted) return register(authorization, allowed);
     authorization.abandon();
     if (signal.aborted) return;
-    sendError(withdrawn(run.id));
+    sendError(failed ? unreadable(run.id) : withdrawn(run.id));
     stop();
   };
 
@@ -210,7 +200,8 @@ function holdAnswer(
     await runEnd(reader, signal);
     if (signal.aborted) return;
     const response = await readResponse(reader, background);
-    held.write(JSON.stringify(response ?? { error: unreadable(run.id) }));
+    if (!response) throw new Error("The run was deleted");
+    held.write(JSON.stringify(response));
   };
 
   connection.addEventListener("abort", leave);
@@ -305,15 +296,19 @@ export function createResponsesRouter() {
     return c.json(response);
   });
 
-  // POST /api/responses/:id/cancel: `POST /api/runs/:id/cancel`. A caller who may cancel the run
-  // and not read it is given no output.
+  // POST /api/responses/:id/cancel: `POST /api/runs/:id/cancel`, but a response that has ended is
+  // answered as it ended, as the format has it. A caller who may cancel the run and not read it is
+  // given no output, nor how an ended run ended.
   router.post("/responses/:id/cancel", requirePermission("runs", "cancel"), async (c) => {
-    const run = await cancelRequestedRun(c, c.req.param("id")!);
+    const id = c.req.param("id")!;
     const permissions = callerPermissions(c);
     if (!canReadRuns((permission) => permissions.has(permission))) {
-      return c.json(toResponse(run, []));
+      return c.json(toResponse(await cancelRequestedRun(c, id), []));
     }
-    const response = await readResponse(runReader(c, run.id));
+    await cancelRequestedRun(c, id).catch((err: unknown) => {
+      if (!(err instanceof ApiError && err.code === "not_cancellable")) throw err;
+    });
+    const response = await readResponse(runReader(c, id));
     if (!response) throw notFound("Run not found");
     return c.json(response);
   });

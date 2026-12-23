@@ -92,8 +92,8 @@ comes or at the end, and it registers as they do (`beginStreamAuthorization` and
   and is judged again, and so is the caller of an answer, by a request the platform dispatches to
   itself with the same headers (`judgeAgain`, `routes/responses.ts`). It goes through every guard of
   `GET /api/responses/{id}` but the rate limit, and takes no slot. Allowed, the answer goes on and its
-  client notices nothing; refused, or not judged for a failure, its last word is an error,
-  `unauthorized`, which names the run. The run goes on, as one launched any other way: only a client
+  client notices nothing; refused, or not judged for a failure, its last word is an error which names
+  the run, `unauthorized` or `internal_error` in a stream. The run goes on, as one launched any other way: only a client
   that leaves cancels it. The revocation of an OAuth client's token raises no signal: its answer ends
   when the token expires, or sooner if anything else has its caller judged again.
 - **It takes a slot** of the number of streams one user or one API key may hold open on a server
@@ -107,4 +107,4 @@ the platform's `code`. `errorHandler` renders it, so those of the middlewares ah
 too. The official clients send a request again on any 409, 429 or 5xx, unless `x-should-retry` is
 `false`: the platform says so on every refusal that stays what it is, and on a create that failed
 inside, whose run may have started. Once the run is launched the status is 200, and a failure to read
-it to its end is an `error` event, or a body that holds `error` alone.
+it to its end is an `error` event, or the response as it was launched, its `error` set.

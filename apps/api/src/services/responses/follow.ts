@@ -23,25 +23,22 @@ const PAGE_SIZE = 200;
 /** Before the live transcript is opened again after a failed read. */
 const RESUME_MS = 2_000;
 
+/** The messages a run was given are no part of its output. */
+const NO_OUTPUT: TranscriptWithheld = new Set(["system", "user"]);
+
 /** What one caller may read of one run. */
 export interface RunReader {
   runId: string;
   scope: SpaceScope;
   /** The run, or null when the caller may not read it. */
   readRun(): Promise<EnrichedRun | null>;
-  /** The messages of the transcript this caller is not given. */
-  withheld(): Promise<TranscriptWithheld>;
 }
 
 /** The stored entries after `afterId`, the last one given. */
-async function* storedEntries(
-  { runId, scope }: RunReader,
-  withheld: TranscriptWithheld,
-  afterId?: number,
-) {
+async function* storedEntries({ runId, scope }: RunReader, afterId?: number) {
   for (;;) {
     const page = { afterId, limit: PAGE_SIZE };
-    const entries = await listServedEntries({ orgId: scope.orgId }, { runId }, page, withheld);
+    const entries = await listServedEntries({ orgId: scope.orgId }, { runId }, page, NO_OUTPUT);
     yield* entries;
     if (entries.length < PAGE_SIZE) return;
     afterId = Number(entries.at(-1)!.id);
@@ -57,7 +54,7 @@ export async function readResponse(
   const run = await reader.readRun();
   if (!run) return null;
   const projection = projectOutput(run.id);
-  for await (const entry of storedEntries(reader, await reader.withheld())) projection.entry(entry);
+  for await (const entry of storedEntries(reader)) projection.entry(entry);
   if (TERMINAL_RUN_STATUSES.has(run.status)) projection.finish(run.result);
   return toResponse(run, projection.output(), background);
 }
@@ -124,7 +121,6 @@ export async function streamResponse(
   };
 
   const live = new AbortController();
-  const withheld = await reader.withheld();
   const followLive = async () => {
     while (!live.signal.aborted) {
       const failed = Promise.withResolvers<void>();
@@ -134,7 +130,7 @@ export async function streamResponse(
           id: `response-${run.id}-${crypto.randomUUID().slice(0, 8)}`,
           scope: { orgId: reader.scope.orgId },
           owner: { runId: run.id },
-          withheld,
+          withheld: NO_OUTPUT,
           afterId: lastEntry,
           send: take,
           drained,
@@ -158,7 +154,7 @@ export async function streamResponse(
 
   const ended = await reader.readRun();
   if (!ended) throw new Error("The run was deleted");
-  for await (const entry of storedEntries(reader, withheld, lastEntry)) {
+  for await (const entry of storedEntries(reader, lastEntry)) {
     take({ event: "entry", data: entry });
     await drained();
   }

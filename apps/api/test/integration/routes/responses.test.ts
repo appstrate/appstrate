@@ -18,7 +18,7 @@ import { llmUsage, runs, session } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { authHeaders, memberContext } from "../../helpers/auth.ts";
 import { db } from "../../helpers/db.ts";
-import { dropNotifyTriggers } from "../../helpers/notify-triggers.ts";
+import { dropNotifyTriggers, notificationsDelivered } from "../../helpers/notify-triggers.ts";
 import {
   CONVERSATION_FIELDS,
   gatedAnswer,
@@ -31,6 +31,12 @@ import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
 import { hang, runEnded, scriptModel } from "../../helpers/scripted-model.ts";
 import { seedApiKey, seedEndUser, seedPublishedVersion } from "../../helpers/seed.ts";
 import { MAX_STREAMS_PER_PRINCIPAL } from "../../../src/lib/realtime-limits.ts";
+
+/** The error of a response its caller may no longer read. */
+const ACCESS_ENDED = {
+  code: "server_error" as const,
+  message: expect.stringContaining("The access this answer was opened with ended"),
+};
 
 describe("the Responses API", () => {
   const api = responsesSuite();
@@ -81,6 +87,7 @@ describe("the Responses API", () => {
 
       expect(response.output_text).toBe("Hello there.");
       expect(response).toMatchObject({
+        _request_id: expect.stringMatching(/^req_/),
         object: "response",
         status: "completed",
         model: `${api.agent}@1.0.0`,
@@ -371,7 +378,7 @@ describe("the Responses API", () => {
       expect(ended.output[0]).toEqual(running.output[0]!);
     });
 
-    it("cancels the response, once", async () => {
+    it("cancels the response, and gives one that ended as it ended", async () => {
       scriptModel((_, signal) => hang(signal));
       const created = await api.client.responses.create({
         model: api.agent,
@@ -382,12 +389,13 @@ describe("the Responses API", () => {
       expect(cancelled).toMatchObject({ id: created.id, status: "cancelled", error: null });
       expect((await runEnded(created.id)).status).toBe("cancelled");
       api.served.received.length = 0;
-      const again = api.client.responses.cancel(created.id);
-      expect(await again.catch((err: unknown) => err)).toMatchObject({
-        status: 409,
-        code: "not_cancellable",
-      });
+      expect(await api.client.responses.cancel(created.id)).toEqual(cancelled);
       expect(api.served.received).toHaveLength(1);
+
+      scriptModel(() => Promise.resolve("Done."));
+      const done = await api.client.responses.create({ model: api.agent, input: "Hi" });
+      const { status, output } = await api.client.responses.cancel(done.id);
+      expect({ status, output }).toEqual({ status: "completed", output: done.output });
     });
   });
 
@@ -455,19 +463,18 @@ describe("the Responses API", () => {
     beforeAll(() => createNotifyTriggers(db));
     afterAll(() => dropNotifyTriggers());
     // The fixture's own changes must not end the answers under test.
-    beforeEach(() => Bun.sleep(300));
+    beforeEach(notificationsDelivered);
 
     /** An application whose key a colleague of `api.ctx`'s user made. */
-    async function application(expiresAt?: Date) {
+    async function application() {
       const creator = await memberContext(api.ctx, "admin");
       const key = await seedApiKey({
         orgId: api.ctx.orgId,
         spaceId: api.ctx.defaultSpaceId,
         createdBy: creator.user.id,
         scopes: ["agents:run", "runs:read"],
-        expiresAt,
       });
-      await Bun.sleep(300);
+      await notificationsDelivered();
       return {
         creatorId: creator.user.id,
         key,
@@ -548,7 +555,7 @@ describe("the Responses API", () => {
         using judgings = watchJudgings();
         const read = await readStream(await askStream(held), async () => {
           await change(held);
-          await waitUntil("a judging", () => judgings.count() > 0);
+          await waitUntil("a judging", () => judgings.answered() > 0);
           model.end();
         });
         expect(read).toEqual({ text: "Hello" });
@@ -561,7 +568,7 @@ describe("the Responses API", () => {
         const waiting = ask(held);
         await model.asked;
         await change(held);
-        await waitUntil("a judging", () => judgings.count() > 0);
+        await waitUntil("a judging", () => judgings.answered() > 0);
         model.end();
         expect(await waiting).toMatchObject({ status: "completed", output_text: "Hello" });
       });
@@ -579,7 +586,7 @@ describe("the Responses API", () => {
         while ((await read()).status !== 429);
         using judgings = watchJudgings();
         await createSpace();
-        await waitUntil("a judging", () => judgings.count() > 0);
+        await waitUntil("a judging", () => judgings.answered() > 0);
         model.end();
         expect(await waiting).toMatchObject({ status: "completed" });
       }, 15_000);
@@ -602,30 +609,33 @@ describe("the Responses API", () => {
         await createSpace();
         await createSpace();
         await revokeKey(held);
-        await Bun.sleep(300);
+        await notificationsDelivered();
         changed.resolve();
-        expect(await waiting).toMatchObject({ error: { code: "unauthorized" } } as never);
-        expect(judgings.count()).toBe(2);
+        expect(await waiting).toMatchObject({ error: ACCESS_ENDED });
+        expect(judgings.made()).toBe(2);
         expect(await model.finish()).toMatchObject({ status: "success" });
       });
 
       it("ends the answer when its caller could not be judged", async () => {
         const model = modelThatStays();
         const held = await application();
-        using _judgings = watchJudgings(() => Promise.reject(new Error("The database is gone")));
+        using _judgings = watchJudgings(async () => new Response("{}", { status: 500 }));
         const waiting = ask(held);
         await model.asked;
         await createSpace();
-        expect(await waiting).toMatchObject({ error: { code: "unauthorized" } } as never);
+        expect(await waiting).toMatchObject({
+          status: "queued",
+          error: { code: "server_error", message: expect.stringContaining("could not be read") },
+        });
         expect(await model.finish()).toMatchObject({ status: "success" });
       });
     });
 
     describe("an answer that is over is judged no more", () => {
-      const settled = async (judgings: { count(): number }, count: number) => {
+      const settled = async (judgings: { made(): number }, count: number) => {
         await createSpace();
-        await Bun.sleep(300);
-        expect(judgings.count()).toBe(count);
+        await notificationsDelivered();
+        expect(judgings.made()).toBe(count);
       };
 
       it("once it ended", async () => {
@@ -660,7 +670,7 @@ describe("the Responses API", () => {
         expect(read.error).toBeUndefined();
         expect(await runEnded((await onlyRun()).id)).toMatchObject({ status });
         ended.resolve();
-        await waitUntil("the judging", () => judgings.count() === 1);
+        await waitUntil("the judging", () => judgings.answered() === 1);
         await settled(judgings, 1);
       });
     });
@@ -699,14 +709,7 @@ describe("the Responses API", () => {
         await model.asked;
         await withdraw(held);
         const { id } = await onlyRun();
-        expect(await waiting).toMatchObject({
-          error: {
-            message: expect.stringContaining(id),
-            type: "invalid_request_error",
-            param: null,
-            code: "unauthorized",
-          },
-        } as never);
+        expect(await waiting).toMatchObject({ id, status: "queued", error: ACCESS_ENDED });
 
         expect(await model.finish()).toMatchObject({ status: "success" });
       });
@@ -724,21 +727,9 @@ describe("the Responses API", () => {
         );
         await model.asked;
         await revokeKey(held);
-        expect(await waiting).toMatchObject({ error: { code: "unauthorized" } } as never);
+        expect(await waiting).toMatchObject({ error: ACCESS_ENDED });
         expect(await model.finish()).toMatchObject({ status: "success", endUserId: endUser.id });
       });
-
-      it("once its key expires", async () => {
-        const model = modelThatStays();
-        const { client } = await application(new Date(Date.now() + 3_000));
-        const stream = await client.responses.create({
-          model: api.agent,
-          input: "Hi",
-          stream: true,
-        });
-        expect(await readStream(stream)).toMatchObject({ text: "Hel", error: expect.any(Error) });
-        expect(await model.finish()).toMatchObject({ status: "success" });
-      }, 15_000);
 
       it("once its session signs out", async () => {
         const model = modelThatStays();
@@ -749,7 +740,7 @@ describe("the Responses API", () => {
         });
         await model.asked;
         await db.delete(session).where(eq(session.userId, api.ctx.user.id));
-        expect(await (await waiting).json()).toMatchObject({ error: { code: "unauthorized" } });
+        expect(await (await waiting).json()).toMatchObject({ error: ACCESS_ENDED });
         expect(await model.finish()).toMatchObject({ status: "success" });
       });
 
@@ -781,7 +772,7 @@ describe("the Responses API", () => {
         });
         await reading.promise;
         await revokeKey(held);
-        await Bun.sleep(150);
+        await notificationsDelivered();
         withdrawn.resolve();
         const frames = (await (await answering).text()).split("\n\n").filter(Boolean);
         expect(frames).toEqual([expect.stringContaining("event: error")]);
@@ -801,7 +792,7 @@ describe("the Responses API", () => {
         await model.asked;
         await revokeKey(other);
         await removeCreator(other);
-        await Bun.sleep(300);
+        await notificationsDelivered();
         await model.finish();
         expect(await reading).toEqual({ text: "Hello" });
       });

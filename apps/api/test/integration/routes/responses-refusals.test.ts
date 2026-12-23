@@ -40,6 +40,7 @@ describe("what the Responses API refuses", () => {
     if (!(err instanceof OpenAI.APIError)) throw new Error(`Not refused: ${String(err)}`);
     expect(api.served.received).toHaveLength(1);
     expect(await db.$count(runs)).toBe(before);
+    expect(err.requestID).toMatch(/^req_/);
     const { status, code, type, param, message } = err;
     return { status, code, type, param, message };
   }

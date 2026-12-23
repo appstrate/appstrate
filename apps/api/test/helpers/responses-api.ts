@@ -163,21 +163,27 @@ export function responsesSuite(): ResponsesSuite {
 
 /**
  * The requests that judge the caller of a held answer again: they reach the app in process, never by
- * the socket. `judge` may hold or fail one, and `count` says how many were answered.
+ * the socket. `judge` may hold or fail one.
  */
 export function watchJudgings(
   judge: (ask: () => Promise<Response>) => Promise<Response> = (ask) => ask(),
 ) {
   const app = getTestApp();
   const { fetch } = app;
-  let count = 0;
+  let made = 0;
+  let answered = 0;
   const spy = spyOn(app, "fetch").mockImplementation((request, ...rest) => {
     const ask = async () => fetch(request, ...rest);
     const { pathname } = new URL(request.url);
     if (request.method !== "GET" || !pathname.startsWith("/api/responses/")) return ask();
-    return judge(ask).finally(() => (count += 1));
+    made += 1;
+    return judge(ask).finally(() => (answered += 1));
   });
-  return { count: () => count, [Symbol.dispose]: () => spy.mockRestore() };
+  return {
+    made: () => made,
+    answered: () => answered,
+    [Symbol.dispose]: () => spy.mockRestore(),
+  };
 }
 
 interface GatedAnswer {

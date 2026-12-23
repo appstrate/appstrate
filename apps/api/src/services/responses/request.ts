@@ -125,9 +125,8 @@ export function parseCreateRequest(
 }
 
 /** `model` names an agent, and its version when one is given: `@scope/name[@version]`. */
-export function parseModel(model: unknown): { agentId: string; version: string | undefined } {
-  const [, agentId = "", version] =
-    typeof model === "string" ? (/^(@[^@]+)(?:@(.+))?$/.exec(model) ?? []) : [];
+export function parseModel(model: string): { agentId: string; version: string | undefined } {
+  const [, agentId = "", version] = /^(@[^@]+)(?:@(.+))?$/.exec(model) ?? [];
   if (!parseScopedName(agentId)) {
     throw invalidRequest(
       "`model` names a saved agent: `@scope/name` or `@scope/name@version`",
@@ -227,11 +226,6 @@ export function readInput(input: string | Record<string, unknown>[]): Conversati
   return { message, earlier: messages.slice(0, lastAnswer + 1) };
 }
 
-/** The `history` field of an agent's input: the earlier messages, oldest first. */
-export function toHistory(earlier: Message[]): { role: "user" | "assistant"; text: string }[] {
-  return earlier.map(({ role, text }) => ({ role, text }));
-}
-
 /** The input of `agent` for a conversation, whose schema judges it as at any launch. */
 export function toAgentInput(
   agent: LoadedPackage,
@@ -257,5 +251,5 @@ export function toAgentInput(
       param: "input",
     });
   }
-  return { message, history: toHistory(earlier) };
+  return { message, history: earlier };
 }

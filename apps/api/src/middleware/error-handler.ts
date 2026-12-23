@@ -16,7 +16,7 @@ import { logger } from "../lib/logger.ts";
 import { isResponsesPath, isRetryable, toResponseError } from "../services/responses/error.ts";
 
 /**
- * Hono `app.onError` handler. Converts errors to `application/problem+json` responses.
+ * Hono `app.onError` handler.
  *
  * @param log - The logger to write to. Defaults to the platform logger, so
  *   `app.onError(errorHandler)` still type-checks and behaves identically; the
@@ -70,7 +70,6 @@ export function errorHandler(err: Error, c: Context<AppEnv>, log: Logger = logge
   const asResponses = isResponsesPath(c.req.path);
   const body = asResponses ? toResponseError(apiError) : apiError.toProblemDetail(requestId);
 
-  // Build response headers — always include problem+json content type and request ID.
   // `Headers` (rather than a plain Record) is load-bearing: `Set-Cookie` is the
   // one HTTP header that legitimately repeats, and only `headers.append()`
   // preserves multiple values. The auth pipeline sets Set-Cookie before
@@ -80,8 +79,9 @@ export function errorHandler(err: Error, c: Context<AppEnv>, log: Logger = logge
     "Content-Type": asResponses ? "application/json" : "application/problem+json",
     "Request-Id": requestId,
   });
-  if (asResponses && !isRetryable(apiError, c.req.method, c.req.path)) {
-    headers.set("x-should-retry", "false");
+  if (asResponses) {
+    headers.set("x-request-id", requestId);
+    if (!isRetryable(apiError, c.req.method, c.req.path)) headers.set("x-should-retry", "false");
   }
 
   // A refusal under a role preview must read as the persona's. The success path
@@ -111,7 +111,6 @@ export function errorHandler(err: Error, c: Context<AppEnv>, log: Logger = logge
     }
   }
 
-  // Use new Response() to set application/problem+json — c.json() forces application/json.
   return new Response(JSON.stringify(body), {
     status: apiError.status,
     headers,

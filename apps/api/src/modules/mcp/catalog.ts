@@ -9,6 +9,7 @@ import type { Tool } from "@appstrate/mcp-transport";
 import { getPlatformOperations, type PlatformOperations } from "../../lib/platform-app.ts";
 import { isGranted, type RouteRequirement } from "../../lib/route-requirements.ts";
 import type { OperationSpaceScope } from "../../lib/operation-space.ts";
+import { isResponsesPath } from "../../services/responses/error.ts";
 export type { OperationSpaceScope } from "../../lib/operation-space.ts";
 
 /** Minimal shape of an OpenAPI operation node we depend on. */
@@ -115,13 +116,6 @@ const SERVED_SKILLS_PATHS: ReadonlySet<string> = new Set([
   "/api/packages/skills/served/archive",
 ]);
 
-/** A second wire format over the runs, for OpenAI's clients: `start_run` and the run operations are the ones a model is offered. */
-const RESPONSES_API_PATHS: ReadonlySet<string> = new Set([
-  "/api/responses",
-  "/api/responses/{id}",
-  "/api/responses/{id}/cancel",
-]);
-
 /** The run MCP server's mount: an MCP transport, driven by the host of a remote run. */
 const RUN_TOOLS_MCP_PATHS: ReadonlySet<string> = new Set(["/api/runs/{id}/mcp"]);
 
@@ -144,7 +138,8 @@ function isExcludedOperation(method: string, pathTemplate: string): boolean {
     CONNECTION_REQUEST_WRITES.has(`${method} ${pathTemplate}`) ||
     pathTemplate.startsWith("/api/mcp/") ||
     RUN_TOOLS_MCP_PATHS.has(pathTemplate) ||
-    RESPONSES_API_PATHS.has(pathTemplate) ||
+    // A second wire format over the runs: a model is offered `start_run` and the run operations.
+    isResponsesPath(pathTemplate) ||
     SERVED_SKILLS_PATHS.has(pathTemplate) ||
     pathTemplate.startsWith("/.well-known/oauth-protected-resource") ||
     pathTemplate === "/api/openapi.json" ||

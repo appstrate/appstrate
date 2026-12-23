@@ -205,11 +205,11 @@ An `error` event means that the platform could not follow the run to its end: re
 
 A connection lost for any other reason counts too: a closed laptop, a proxy that cuts a long request, a client that reads nothing for a minute. Use [`background`](#long-answers) for a run that must outlive its connection.
 
-`client.responses.cancel(id)` stops a run by its id, in the background or not. It needs `runs:cancel`, and answers `409 not_cancellable` once the run has ended.
+`client.responses.cancel(id)` stops a run by its id, in the background or not. It needs `runs:cancel`. A response that has already ended is returned as it ended.
 
 A turn you stopped can be continued: pass its id in `previous_response_id`. The agent is told that the previous turn was cancelled.
 
-An answer also ends **when the access it was opened with is withdrawn**: the key is revoked or expires, the session signs out, the key's creator leaves the organization or no longer has a role that reads the run. A change that leaves you that access, a new space or another role for instance, does not interrupt the answer. A withdrawn answer closes on an error with the code `unauthorized`, an `error` event in a stream, a body that holds `error` alone otherwise. This does not cancel the run: read it by its id with a valid key, or cancel it.
+An answer also ends **when the access it was opened with is withdrawn**: the key is revoked or expires, the session signs out, the key's creator leaves the organization or no longer has a role that reads the run. A change that leaves you that access, a new space or another role for instance, does not interrupt the answer. A withdrawn answer closes on an error: in a stream, an `error` event with the code `unauthorized`; otherwise the response as it was launched, `queued`, whose `error` says so. This does not cancel the run: read it by its id with a valid key, or cancel it.
 
 ## Long answers
 
@@ -306,7 +306,7 @@ On these routes an error has the envelope OpenAI clients read, with the platform
 }
 ```
 
-The official clients raise it as an `APIError`, with `status`, `code` and `param`. Branch on `code`. No run is created by a refusal.
+The official clients raise it as an `APIError`, with `status`, `code` and `param`. Branch on `code`. No run is created by a refusal. The id of each request, the one of the platform's logs, is where these clients look for it (`x-request-id`): `request_id` in Python, `requestID` in TypeScript.
 
 | Status | `code`                                         | Meaning                                                                                                                                                               |
 | ------ | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -315,13 +315,13 @@ The official clients raise it as an `APIError`, with `status`, `code` and `param
 | 400    | `agent_has_no_message_input`                   | The agent declares no `message` field                                                                                                                                 |
 | 400    | `agent_has_no_history_input`                   | `input` holds earlier messages and the agent declares no `history` field                                                                                              |
 | 400    | `validation_failed`                            | The agent's input schema refuses the input, for example because another required field has no value                                                                   |
-| 401    | `unauthorized`                                 | No valid key. Inside a `200`, the access was [withdrawn](#stop) before the end of the run                                                                             |
+| 401    | `unauthorized`                                 | No valid key. In the `error` event of a stream, the access was [withdrawn](#stop) before the end of the run                                                           |
 | 403    | `forbidden`                                    | The key lacks `agents:run` or `runs:read`                                                                                                                             |
 | 404    | `agent_not_found`, `agent_not_active_in_space` | No such agent in the key's space, or it is switched off there                                                                                                         |
 | 404    | `not_found`                                    | No such response, or one you may not read                                                                                                                             |
 | 409    | `previous_run_...`                             | The previous response cannot be continued. See [the refusals](/features/runs#what-can-be-continued)                                                                   |
 | 409    | `missing_integration_connection`               | The agent needs a connection that the caller does not have                                                                                                            |
-| 409    | `not_cancellable`                              | The run to cancel has already ended                                                                                                                                   |
+| 409    | `not_cancellable`                              | The response to cancel has already ended, and the key may not read it                                                                                                 |
 | 429    | `rate_limited`                                 | Too many launches: 20 per minute for one agent and one key, shared with `POST /api/agents/{scope}/{name}/run`                                                         |
 | 429    | `too_many_streams`                             | The key already holds 64 answers and realtime streams. Close one, or retry after `Retry-After`                                                                        |
 
