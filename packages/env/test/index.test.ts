@@ -32,7 +32,6 @@ const TRACKED = [
   "SANDBOX_ADAPTER",
   "MODEL_RETRY_ENABLED",
   "MODEL_COMPACTION_ENABLED",
-  "TOOL_RESULT_BYTE_LIMIT",
   "AFPS_SIGNATURE_POLICY",
   "MODEL_CATALOG_URL",
   "TRUSTED_ORIGINS",
@@ -721,12 +720,7 @@ describe("run-loop knobs and signature policy defaults", () => {
   beforeEach(() => {
     s = snap();
     setBaseEnv();
-    for (const k of [
-      "MODEL_RETRY_ENABLED",
-      "MODEL_COMPACTION_ENABLED",
-      "TOOL_RESULT_BYTE_LIMIT",
-      "AFPS_SIGNATURE_POLICY",
-    ])
+    for (const k of ["MODEL_RETRY_ENABLED", "MODEL_COMPACTION_ENABLED", "AFPS_SIGNATURE_POLICY"])
       delete process.env[k];
     _resetCacheForTesting();
   });
@@ -736,25 +730,17 @@ describe("run-loop knobs and signature policy defaults", () => {
     _resetCacheForTesting();
   });
 
-  it("defaults: Pi loops on, no tool-result cap override, signature policy warn", () => {
+  it("defaults: Pi loops on, signature policy warn", () => {
     const env = getEnv();
     expect(env.MODEL_RETRY_ENABLED).toBe(true);
     expect(env.MODEL_COMPACTION_ENABLED).toBe(true);
-    expect(env.TOOL_RESULT_BYTE_LIMIT).toBeUndefined();
     expect(env.AFPS_SIGNATURE_POLICY).toBe("warn");
   });
 
   it("parses the operator's values", () => {
     process.env.MODEL_RETRY_ENABLED = "false";
-    process.env.TOOL_RESULT_BYTE_LIMIT = "16384";
     const env = getEnv();
     expect(env.MODEL_RETRY_ENABLED).toBe(false);
-    expect(env.TOOL_RESULT_BYTE_LIMIT).toBe(16_384);
-  });
-
-  it("fails boot on an invalid TOOL_RESULT_BYTE_LIMIT", () => {
-    process.env.TOOL_RESULT_BYTE_LIMIT = "12.5";
-    expect(() => getEnv()).toThrow(/TOOL_RESULT_BYTE_LIMIT/);
   });
 });
 

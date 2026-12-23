@@ -40,7 +40,7 @@ import {
   type TelemetryProvider,
 } from "@appstrate/core/telemetry";
 import { telemetry } from "../../src/middleware/telemetry.ts";
-import { runTraceparent } from "../../src/routes/runs.ts";
+import { runTraceparent } from "../../src/services/agent-run-launch.ts";
 import type { AppEnv } from "../../src/types/index.ts";
 
 const INBOUND_TRACEPARENT = `00-${"a".repeat(32)}-${"b".repeat(16)}-01`;

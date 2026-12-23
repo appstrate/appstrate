@@ -7,11 +7,13 @@ import { _resetCacheForTesting } from "@appstrate/env";
 import type { AppEnv } from "../../src/types/index.ts";
 import {
   rateLimit,
+  rateLimitAgentLaunch,
   rateLimitByIp,
   rateLimitByBearer,
   rateLimitMcp,
   resetRateLimiters,
 } from "../../src/middleware/rate-limit.ts";
+import { SCOPED_PACKAGE_ROUTE } from "../../src/routes/scoped-package-route.ts";
 import { requestId } from "../../src/middleware/request-id.ts";
 import { errorHandler } from "../../src/middleware/error-handler.ts";
 import { resetClientIpCache } from "../../src/lib/client-ip.ts";
@@ -189,6 +191,41 @@ describe("per-endpoint buckets", () => {
 
     expect((await app.request("/api/files")).status).toBe(200);
     expect((await app.request("/api/files/file_1")).status).toBe(200);
+  });
+});
+
+describe("rateLimitAgentLaunch", () => {
+  beforeEach(async () => {
+    resetRateLimiters();
+    await flushRedis();
+  });
+
+  it("spends one bucket with `rateLimit(20)` on the agent route, whichever route it guards", async () => {
+    const app = createApp();
+    app.use("*", async (c, next) => {
+      c.set("user", { id: c.req.header("x-user")!, email: "test@test.com", name: "Test" });
+      await next();
+    });
+    const router = new Hono<AppEnv>();
+    router.post(`/agents/${SCOPED_PACKAGE_ROUTE}/run`, rateLimit(20), (c) => c.json({ ok: true }));
+    router.post(
+      "/elsewhere",
+      rateLimitAgentLaunch((c) => c.req.header("x-agent")!),
+      (c) => c.json({ ok: true }),
+    );
+    app.route("/api", router);
+    const post = async (path: string, { user = "launcher", agent = "@acme/agent" } = {}) =>
+      (await app.request(path, { method: "POST", headers: { "x-user": user, "x-agent": agent } }))
+        .status;
+
+    for (let i = 0; i < 10; i++) {
+      expect(await post("/api/agents/@acme/agent/run")).toBe(200);
+      expect(await post("/api/elsewhere")).toBe(200);
+    }
+    expect(await post("/api/elsewhere")).toBe(429);
+    expect(await post("/api/agents/@acme/agent/run")).toBe(429);
+    expect(await post("/api/elsewhere", { user: "someone-else" })).toBe(200);
+    expect(await post("/api/elsewhere", { agent: "@acme/other" })).toBe(200);
   });
 });
 

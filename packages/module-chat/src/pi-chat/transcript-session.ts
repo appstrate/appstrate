@@ -1,174 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Rebuild a disposable Pi session from a conversation's transcript entries. The transcript is the
- * only durable history: every turn rebuilds `SessionManager.inMemory()` and no Pi JSONL is
- * written. One stored entry projects to at most one Pi message, so an entry's position is the
- * anchor a compaction keeps history from (`kept_from_entry_id` of a `compaction` step).
- *
- * The projection stays thin: orphaned tool calls, cross-model tool-call ids, errored messages
- * and reasoning from another model are Pi's job (`pi-ai/dist/api/transform-messages.js`).
- * Reasoning is handed back with its `signature`; Pi keeps it only when the message's model is
- * the one answering, so a historical message is stamped as the session's own model only when the
- * running preset wrote it (its turn's `turn_end` names the preset). A message the turn did not
- * finish (cancelled, cut short) keeps its text alone: its reasoning was never closed, and a tool
- * call replayed without the reasoning it was paired with is refused by the provider (OpenAI's
- * `function_call` without its `reasoning` item, Anthropic's `tool_use` without its `thinking`).
- * Those calls never ran: Pi executes a message's calls only once it completes.
+ * What a conversation adds to the shared projection of a transcript (`buildTranscriptHistory`):
+ * how its user messages read (attachments, launches, directives), which preset wrote each message,
+ * the notices of the runs it launched, and the connect offers a stored result must not repeat.
+ * The transcript is the only durable history: every turn rebuilds its session from it, and no Pi
+ * JSONL is written.
  */
 
 import type { TranscriptEntry } from "@appstrate/core/transcript";
-import { FILE_URI_PREFIX } from "@appstrate/core/file-uri";
 import { isImageMime } from "@appstrate/core/mime";
-import type { Api, Message, PiCodingAgentSdk } from "@appstrate/runner-pi";
-import { ZERO_MODEL_COST } from "@appstrate/runner-pi/model-compat";
+import {
+  buildTranscriptHistory,
+  type HistoryModel,
+  type TranscriptHistory,
+  type TranscriptHistoryOptions,
+  type TranscriptHost,
+} from "@appstrate/runner-pi";
 import type { FileDelivery } from "../file-input.ts";
-import { offerScopeOf, splitJsonText, type OfferScope } from "../connect-offer.ts";
-import { logger } from "../logger.ts";
+import { offerScopeOf, splitJsonText } from "../connect-offer.ts";
 import { readableDirectives } from "../directives.ts";
 import { formatBytes } from "@appstrate/core/format";
 import { UNNAMED_FILE } from "../ui/run-events.ts";
 import { parseTurnEnd } from "../ui/turn-end.ts";
 import { runNoticeModelText } from "../run-notice.ts";
-import type { AttachmentImages, PiImageContent } from "./attachment-inputs.ts";
-import { PI_CHAT_CWD } from "./resource-loader.ts";
+import type { AttachmentImages } from "./attachment-inputs.ts";
 import { AGENT_LAUNCH_REPLAY_BUDGET_CHARS, droppedLaunchText } from "../agent-launch.ts";
-
-export interface PiHistoryModel {
-  api: Api;
-  provider: string;
-  model: string;
-}
 
 type UserEntry = Extract<TranscriptEntry, { kind: "message"; role: "user" }>;
 type UserPart = UserEntry["parts"][number];
-type AssistantEntry = Extract<TranscriptEntry, { kind: "message"; role: "assistant" }>;
-type AssistantMessage = Extract<Message, { role: "assistant" }>;
-type ToolResultMessage = Extract<Message, { role: "toolResult" }>;
-type ToolResultContent = ToolResultMessage["content"];
-type ToolCallArguments = Extract<
-  AssistantMessage["content"][number],
-  { type: "toolCall" }
->["arguments"];
-
-/** Stamped on a historical message whose model the transcript does not record. */
-const HISTORY_MODEL_SENTINEL = "appstrate-history";
-
-/** The newest summary whose kept history is on the transcript. */
-export interface SummaryCheckpoint {
-  /** Index in the entries of the first kept entry. */
-  startIndex: number;
-  /** Index of the `compaction` step: the history it kept ends there. */
-  stepIndex: number;
-  text: string;
-  tokensBefore: number;
-  tokensAfter: number;
-}
-
-/** A checkpoint with the tokens its summary, and what is given back beside it, occupy as sent. */
-export interface ReplayCheckpoint extends SummaryCheckpoint {
-  summaryTokens: number;
-}
-
-/** Tokens of a summary as Pi sends it: the user message its `convertToLlm` wraps the summary in. */
-export function piSummaryTokens(
-  pi: Pick<PiCodingAgentSdk, "convertToLlm" | "estimateTokens">,
-  summary: string,
-): number {
-  return pi
-    .convertToLlm([{ role: "compactionSummary", summary, tokensBefore: 0, timestamp: 0 }])
-    .reduce((sum, message) => sum + pi.estimateTokens(message), 0);
-}
-
-/**
- * The newest `compaction` step whose `kept_from_entry_id` names an entry before it. A step whose
- * anchor is not there is skipped for an older one; none = the whole transcript is projected.
- */
-export function resolveSummaryCheckpoint(
-  entries: readonly TranscriptEntry[],
-): SummaryCheckpoint | undefined {
-  for (let index = entries.length - 1; index >= 0; index -= 1) {
-    const entry = entries[index]!;
-    if (entry.kind !== "step" || entry.type !== "compaction") continue;
-    const {
-      summary,
-      tokens_before: tokensBefore,
-      tokens_after: tokensAfter,
-      kept_from_entry_id: keptFrom,
-    } = entry.data;
-    if (typeof summary !== "string" || !summary || typeof keptFrom !== "string") continue;
-    const startIndex = entries.findIndex(
-      (candidate, at) => at < index && candidate.id === keptFrom,
-    );
-    if (startIndex < 0) {
-      logger.warn("chat summary ignored: its kept history is not before it", { entryId: entry.id });
-      continue;
-    }
-    return {
-      startIndex,
-      stepIndex: index,
-      text: summary,
-      tokensBefore: typeof tokensBefore === "number" ? tokensBefore : 0,
-      tokensAfter: typeof tokensAfter === "number" ? tokensAfter : 0,
-    };
-  }
-  return undefined;
-}
-
-function historyUsage(contextTokens: number): AssistantMessage["usage"] {
-  return {
-    input: contextTokens,
-    output: 0,
-    cacheRead: 0,
-    cacheWrite: 0,
-    totalTokens: contextTokens,
-    cost: { ...ZERO_MODEL_COST, total: 0 },
-  };
-}
-
-function record(value: unknown): ToolCallArguments {
-  if (value && typeof value === "object" && !Array.isArray(value)) {
-    return value as ToolCallArguments;
-  }
-  return value === undefined ? {} : ({ value } as ToolCallArguments);
-}
-
-function json(value: unknown): string {
-  if (typeof value === "string") return value;
-  try {
-    return JSON.stringify(value) ?? String(value);
-  } catch {
-    return String(value);
-  }
-}
-
-/** A stored tool response as Pi tool-result content: its text blocks, else pointers, else JSON. */
-function toolResultContent(value: unknown, scope: OfferScope): ToolResultContent {
-  if (value && typeof value === "object") {
-    const content = (value as { content?: unknown }).content;
-    if (Array.isArray(content)) {
-      const blocks = content.flatMap((part): ToolResultContent => {
-        if (!part || typeof part !== "object") return [];
-        if ((part as { type?: unknown }).type !== "text") return [];
-        return [
-          {
-            type: "text",
-            text: splitJsonText(String((part as { text?: unknown }).text ?? ""), scope).text,
-          },
-        ];
-      });
-      if (blocks.length > 0) return blocks;
-      const pointers = content.flatMap((part): ToolResultContent => {
-        if (!part || typeof part !== "object") return [];
-        const type = String((part as { type?: unknown }).type ?? "unknown");
-        const mime = (part as { mimeType?: unknown }).mimeType;
-        return [{ type: "text", text: `[${type}${mime ? ` ${String(mime)}` : ""}]` }];
-      });
-      if (pointers.length > 0) return pointers;
-    }
-  }
-  return [{ type: "text", text: json(scope(value).redacted) }];
-}
 
 /** How the model reads the files of a user entry and the images riding the request. */
 export interface UserTextContext {
@@ -231,41 +91,8 @@ export function userModelText(
   });
 }
 
-/** A message that ended before the model finished it: only its text is handed back. */
-function interrupted(finishReason: string | undefined): boolean {
-  return finishReason === "cancelled" || finishReason === "length";
-}
-
-/**
- * Pi's stop reason for a stored finish reason. A stopped message keeps what it said; one cut at the
- * token limit is a stop too: Pi reads a last `length` message of its own model as an answer to
- * recover, drops it and compacts before the prompt.
- */
-function stopReasonOf(
-  finishReason: string | undefined,
-  hasToolCall: boolean,
-): AssistantMessage["stopReason"] {
-  if (finishReason === "error") return "error";
-  return hasToolCall ? "toolUse" : "stop";
-}
-
-export interface ConversationHistory {
-  history: Message[];
-  /** The transcript entry each `history` message comes from, index for index. */
-  origins: string[];
-  summary?: { text: string; tokensBefore: number };
-  sourceEntryCount: number;
-  toolCallCount: number;
-  toolResultCount: number;
-  contextTokens: number;
-}
-
-export interface BuildHistoryOptions {
-  estimateTokens: (message: Message) => number;
-  /** Tokens every request carries before any history: the system prompt. A floor. */
-  baseTokens: number;
+export interface BuildHistoryOptions extends Omit<TranscriptHistoryOptions, "host"> {
   userText: Omit<UserTextContext, "pdfReceipts">;
-  checkpoint?: ReplayCheckpoint;
   /**
    * The model now running, as earlier turns recorded it. A message is handed back as the
    * session's own model (Pi then keeps its reasoning) only when both match: the preset alone
@@ -312,30 +139,13 @@ function turnPresets(entries: readonly TranscriptEntry[]): Map<string, string | 
 }
 
 /**
- * The Pi messages of the stored entries (the turn's own user entry excluded: it is the prompt),
- * from the checkpoint's kept history on.
+ * The launches whose instructions the replay replaces by a stub, by entry id: they are handed back
+ * most recent first within the budget; once one does not fit, every older one is a stub.
  */
-export function buildConversationHistory(
-  entries: readonly TranscriptEntry[],
-  model: PiHistoryModel,
-  { estimateTokens, baseTokens, userText, checkpoint, running }: BuildHistoryOptions,
-): ConversationHistory {
-  let clock = Date.now();
-  const nextTimestamp = () => clock++;
-  const toolNames = new Map<string, string>();
-  const toolArguments = new Map<string, unknown>();
-  const history: Message[] = [];
-  const origins: string[] = [];
-  let toolCallCount = 0;
-  let toolResultCount = 0;
-  const start = checkpoint?.startIndex ?? 0;
-  const kept = entries.slice(start);
-
-  // Launch instructions replayed most recent first within the budget; once one does not fit, every
-  // older one is a stub.
-  const launchTexts = new Map<string, string>();
+function droppedLaunches(entries: readonly TranscriptEntry[]): Map<string, string> {
+  const dropped = new Map<string, string>();
   let budget = AGENT_LAUNCH_REPLAY_BUDGET_CHARS;
-  for (const entry of [...kept].reverse()) {
+  for (const entry of entries.toReversed()) {
     if (entry.kind !== "message" || entry.role !== "user") continue;
     const launch = entry.parts.find((part) => part.type === "agent_launch");
     if (!launch) continue;
@@ -343,205 +153,54 @@ export function buildConversationHistory(
       budget -= launch.instructions.length;
     } else {
       budget = 0;
-      launchTexts.set(entry.id, droppedLaunchText(launch.name, launch.title));
+      dropped.set(entry.id, droppedLaunchText(launch.name, launch.title));
     }
   }
+  return dropped;
+}
 
-  // What Pi compares to the session's model: only an entry the running preset wrote may match it.
-  const presets = running ? turnPresets(entries) : undefined;
-  const historyModelName = (entry: AssistantEntry): string => {
-    const recorded = entry.model;
-    if (recorded === undefined) return HISTORY_MODEL_SENTINEL;
-    if (running && recorded === running.model && presets?.get(entry.id) === running.presetId) {
-      return model.model;
-    }
-    return recorded === model.model ? HISTORY_MODEL_SENTINEL : recorded;
-  };
-
-  for (const entry of kept) {
-    let message: Message | undefined;
-    if (entry.kind === "step") {
-      // The chat's final-step prompt is a step of its turn, and the model read it as a user message.
-      if (entry.type === "reprompt" && typeof entry.data.text === "string") {
-        message = {
-          role: "user",
-          content: [{ type: "text", text: entry.data.text }],
-          timestamp: nextTimestamp(),
-        };
-      } else if (entry.type === "turn_end") {
-        // A run's notice is a turn no model wrote: the model reads it as its own earlier message.
-        const { runNotice } = parseTurnEnd(entry.data);
-        if (runNotice) {
-          message = {
-            role: "assistant",
-            content: [{ type: "text", text: runNoticeModelText(runNotice) }],
-            api: model.api,
-            provider: model.provider,
-            model: HISTORY_MODEL_SENTINEL,
-            usage: historyUsage(0),
-            stopReason: "stop",
-            timestamp: nextTimestamp(),
-          };
-        }
-      }
-    } else if (entry.role === "user") {
-      const text = userModelText(entry, userText, launchTexts.get(entry.id));
-      const images: PiImageContent[] = [...(userText.sent.get(entry.id)?.values() ?? [])];
-      if (text.length > 0 || images.length > 0) {
-        message = {
-          role: "user",
-          content: [...text.map((t) => ({ type: "text" as const, text: t })), ...images],
-          timestamp: nextTimestamp(),
-        };
-      }
-    } else if (entry.role === "assistant") {
-      const cut = interrupted(entry.finish_reason);
-      const content = entry.parts.flatMap((part): AssistantMessage["content"] => {
-        switch (part.type) {
-          case "text":
-            return part.content ? [{ type: "text", text: part.content }] : [];
-          case "reasoning":
-            // Never without its signature: Pi would hand it to the provider as visible text.
-            if (!part.signature || cut) return [];
-            return [
-              {
-                type: "thinking",
-                thinking: part.content,
-                thinkingSignature: part.signature,
-                ...(part.redacted ? { redacted: true } : {}),
-              },
-            ];
-          case "tool_call":
-            // Unregistered, so the error result Pi stored for a cut-short call is skipped too.
-            if (cut) return [];
-            toolNames.set(part.id, part.name);
-            toolArguments.set(part.id, part.arguments);
-            toolCallCount += 1;
-            return [
-              { type: "toolCall", id: part.id, name: part.name, arguments: record(part.arguments) },
-            ];
-        }
-      });
-      if (content.length > 0) {
-        message = {
-          role: "assistant",
-          content,
-          api: model.api,
-          provider: model.provider,
-          model: historyModelName(entry),
-          usage: historyUsage(0),
-          stopReason: stopReasonOf(
-            entry.finish_reason,
-            content.some((block) => block.type === "toolCall"),
-          ),
-          timestamp: nextTimestamp(),
-        };
-      }
-    } else if (entry.role === "tool") {
-      const [part] = entry.parts;
-      const toolName = part && toolNames.get(part.id);
-      if (part && toolName) {
-        const args = record(toolArguments.get(part.id));
-        const uri = args.uri;
-        // A file read's bytes belong to the turn that read them: the replay keeps a pointer.
-        const response =
-          !part.is_error && typeof uri === "string" && uri.startsWith(FILE_URI_PREFIX)
-            ? `[File content omitted on replay: ${uri}]`
-            : part.response;
-        toolResultCount += 1;
-        message = {
-          role: "toolResult",
-          toolCallId: part.id,
-          toolName,
-          content: toolResultContent(
-            response,
-            offerScopeOf(toolName, {
-              arguments: args,
-              relayed: (response as { relayed?: unknown } | null)?.relayed === true,
-            }),
-          ),
-          isError: part.is_error,
-          timestamp: nextTimestamp(),
-        };
-      }
-    }
-    if (message) {
-      history.push(message);
-      origins.push(entry.id);
-    }
-  }
-
-  // Pi reads its compaction threshold off the newest assistant's usage: each carries the running
-  // estimate of everything up to it, overwritten by this turn's real usage.
-  let contextTokens = baseTokens + (checkpoint?.summaryTokens ?? 0);
-  for (const message of history) {
-    contextTokens += estimateTokens(message);
-    if (message.role === "assistant") message.usage = historyUsage(contextTokens);
-  }
-
+/** A stored response without the connect offers it carries: each turn makes its own. */
+const withoutOffers: NonNullable<TranscriptHost["toolResponse"]> = (call, response) => {
+  const { content, relayed } = (response ?? {}) as { content?: unknown; relayed?: unknown };
+  const scope = offerScopeOf(call.name, { arguments: call.arguments, relayed: relayed === true });
+  if (!Array.isArray(content)) return scope(response).redacted;
   return {
-    history,
-    origins,
-    ...(checkpoint
-      ? { summary: { text: checkpoint.text, tokensBefore: checkpoint.tokensBefore } }
-      : {}),
-    sourceEntryCount: entries.length - start,
-    toolCallCount,
-    toolResultCount,
-    contextTokens,
+    content: content.map((block) =>
+      block?.type === "text"
+        ? { ...block, text: splitJsonText(String(block.text ?? ""), scope).text }
+        : block,
+    ),
   };
-}
+};
 
 /**
- * Pi forwards the session id as the provider's prompt-cache key: stable across a conversation's
- * turns, hashed (the chat id is client-chosen) and org-scoped.
+ * The Pi messages of the stored entries (the turn's own user entry excluded: it is the prompt),
+ * from the checkpoint's kept history on.
  */
-export function piChatSessionId(orgId: string, chatSessionId: string): string {
-  return new Bun.CryptoHasher("sha256")
-    .update(`${orgId}:${chatSessionId}`)
-    .digest("hex")
-    .slice(0, 32);
-}
-
-interface SessionManagerLike {
-  appendMessage(message: Message): string;
-  appendCompaction(summary: string, firstKeptEntryId: string | null, tokensBefore: number): string;
-  getEntry(id: string): { timestamp: string } | undefined;
-}
-
-interface SessionManagerFactory<T extends SessionManagerLike> {
-  inMemory(cwd?: string, options?: { id?: string }): T;
-}
-
-/**
- * The disposable Pi session of a projected history, and the transcript entry each Pi entry it
- * appended comes from. A summary goes right after the first kept message; Pi ignores an assistant
- * stamped at or before its summary entry, so what follows is restamped past it.
- */
-export function reconstructPiSession<T extends SessionManagerLike>(
-  SessionManager: SessionManagerFactory<T>,
-  turn: Pick<ConversationHistory, "history" | "origins" | "summary">,
-  sessionId: string,
-): { session: T; origins: Map<string, string> } {
-  const session = SessionManager.inMemory(PI_CHAT_CWD, { id: sessionId });
-  const origins = new Map<string, string>();
-  const append = (message: Message, index: number) => {
-    origins.set(session.appendMessage(message), turn.origins[index]!);
-  };
-  if (!turn.summary) {
-    turn.history.forEach(append);
-    return { session, origins };
-  }
-  const [first, ...rest] = turn.history;
-  const firstKeptId = first ? session.appendMessage(first) : undefined;
-  if (firstKeptId) origins.set(firstKeptId, turn.origins[0]!);
-  const compactionId = session.appendCompaction(
-    turn.summary.text,
-    firstKeptId ?? null,
-    turn.summary.tokensBefore,
-  );
-  const summarizedAt = Date.parse(session.getEntry(compactionId)!.timestamp);
-  // One stamp for all of them: later ones would run ahead of a summary Pi makes during the turn.
-  rest.forEach((message, index) => append({ ...message, timestamp: summarizedAt + 1 }, index + 1));
-  return { session, origins };
+export function buildConversationHistory(
+  entries: readonly TranscriptEntry[],
+  model: HistoryModel,
+  { userText, running, ...options }: BuildHistoryOptions,
+): TranscriptHistory {
+  const launchTexts = droppedLaunches(entries.slice(options.checkpoint?.startIndex ?? 0));
+  const presets = running ? turnPresets(entries) : undefined;
+  return buildTranscriptHistory(entries, model, {
+    ...options,
+    host: {
+      byRunningModel: (entry) =>
+        running !== undefined &&
+        entry.model === running.model &&
+        presets?.get(entry.id) === running.presetId,
+      userContent: (entry) => ({
+        texts: userModelText(entry, userText, launchTexts.get(entry.id)),
+        images: [...(userText.sent.get(entry.id)?.values() ?? [])],
+      }),
+      // A run's notice is a turn no model wrote: the model reads it as its own earlier message.
+      ownWords: (step) => {
+        const notice = step.type === "turn_end" ? parseTurnEnd(step.data).runNotice : undefined;
+        return notice && runNoticeModelText(notice);
+      },
+      toolResponse: withoutOffers,
+    },
+  });
 }

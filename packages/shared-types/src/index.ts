@@ -209,6 +209,10 @@ export interface RunWireDto {
    * launched with the platform's native `start_run` tool, null on every other run.
    */
   root_run_id: string | null;
+  /** The run this one continues (`previous_response_id` at its launch); null also once it is deleted. */
+  previous_response_id: string | null;
+  /** The run that opened the conversation this run continues; null on a run that continues none. */
+  conversation_id: string | null;
   /**
    * The tool calls the run's assistant messages carry, counted as they are recorded; null = not
    * recorded (a run launched before the count existed), never 0.
@@ -216,8 +220,11 @@ export interface RunWireDto {
   tool_call_count: number | null;
 }
 
-/** The run that launched a run, as its row names it: the fields of that run's own row. */
-export interface OriginRun {
+/**
+ * A run another run's row names, the one that launched it or the one it continues: the fields of
+ * that run's own row.
+ */
+export interface RelatedRun {
   id: string;
   runNumber: number | null;
   spaceId: string;
@@ -304,7 +311,9 @@ export type EnrichedRun = RunWireDto & {
    */
   file_counts: { input: number; output: number };
   /** `origin_run_id`'s run; null without one, and when the caller may not read that run. */
-  origin_run: OriginRun | null;
+  origin_run: RelatedRun | null;
+  /** `previous_response_id`'s run; null without one, and when the caller may not read that run. */
+  previous_run: RelatedRun | null;
   /** Null for a run with none below it. A run launched through the MCP server is below no run. */
   sub_runs: SubRunsSummary | null;
   /** True if the run's source package is an inline/ephemeral shadow (POST /api/runs/inline). */
@@ -898,7 +907,7 @@ export interface AgentDetail {
    * deployment's default where the space holds no row. Answered by the detail
    * itself so a page that has loaded the agent needs no second call to learn
    * whether it runs. Reading an agent never requires it to be active; `false`
-   * is the state this page exists to repair, and it is why the three execution
+   * is the state this page exists to repair, and it is why the execution
    * doors answer `404 agent_not_active_in_space` while this one answers 200.
    * The agents INDEX carries no such field: it lists the active set, so the
    * answer there would only ever be `true`.

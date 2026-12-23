@@ -401,7 +401,7 @@ export interface paths {
         put?: never;
         /**
          * Execute an agent
-         * @description Start an agent run (fire-and-forget — the response does not wait for execution). Returns `201` + the created run resource — same shape as `GET /runs/{id}` — including the resolved `model_label` / `model_source`. Rate-limited to 20/min. The body is JSON. File-typed input fields (`format: uri` + `contentMediaType` in the agent's input schema) accept either of two forms: (1) an `upload://upl_xxx` reference from `createUpload` — stage the bytes first by PUTting them to the signed URL (see `createUpload` for the step-by-step recipe); or (2) an inline RFC 2397 data URI `data:<mime>;name=<filename>;base64,<payload>` with up to 4 MiB of decoded content (`name` is optional) — the single-call path for JSON-only clients such as MCP. Inline bytes are written to the run workspace as a file and the payload is stripped from the persisted run input (the stored value keeps only a `data:<mime>;name=<doc>;base64,` marker). Declared binary MIMEs are verified by magic-byte sniffing in both forms. Send `rerun_from` instead of `input` to replay a previous run's input — same files, new overrides — without re-uploading. The effective model is resolved at run creation with precedence: request `modelId` > agent model setting > org default model > system default. Without an explicit `modelId`, a change to the org default model between triggers applies to the next run — send `modelId` to pin a specific model per run. A run against a published version assembles its bundle from stored artifacts before the run starts, so a bad artifact fails the trigger rather than the run: `422 dependency_unresolved` (a pin with no published version), `422 bundle_invalid` (the stored archive cannot be assembled), `422 bundle_signature_invalid` (rejected by `AFPS_SIGNATURE_POLICY`), or `500 bundle_integrity_mismatch` (the stored bytes no longer match the integrity hash recorded at publish time — republish the package). No run row is created in any of those cases. The body is closed: an unknown field, or a field whose type does not match, is a `400` rather than a silently ignored value, and a malformed JSON body is a `400` rather than an input-less run. Send no body at all for a run whose input resolves entirely from stored values.
+         * @description Start an agent run (fire-and-forget — the response does not wait for execution). Returns `201` + the created run resource — same shape as `GET /runs/{id}` — including the resolved `model_label` / `model_source`. Rate-limited to 20/min. The body is JSON. File-typed input fields (`format: uri` + `contentMediaType` in the agent's input schema) accept either of two forms: (1) an `upload://upl_xxx` reference from `createUpload` — stage the bytes first by PUTting them to the signed URL (see `createUpload` for the step-by-step recipe); or (2) an inline RFC 2397 data URI `data:<mime>;name=<filename>;base64,<payload>` with up to 4 MiB of decoded content (`name` is optional) — the single-call path for JSON-only clients such as MCP. Inline bytes are written to the run workspace as a file and the payload is stripped from the persisted run input (the stored value keeps only a `data:<mime>;name=<doc>;base64,` marker). Declared binary MIMEs are verified by magic-byte sniffing in both forms. Send `rerun_from` instead of `input` to replay a previous run's input — same files, new overrides — without re-uploading. Send `previous_response_id` beside `input` to continue a finished run of this agent: the new run is the next turn of its conversation. The effective model is resolved at run creation with precedence: request `modelId` > agent model setting > org default model > system default. Without an explicit `modelId`, a change to the org default model between triggers applies to the next run — send `modelId` to pin a specific model per run. A run against a published version assembles its bundle from stored artifacts before the run starts, so a bad artifact fails the trigger rather than the run: `422 dependency_unresolved` (a pin with no published version), `422 bundle_invalid` (the stored archive cannot be assembled), `422 bundle_signature_invalid` (rejected by `AFPS_SIGNATURE_POLICY`), or `500 bundle_integrity_mismatch` (the stored bytes no longer match the integrity hash recorded at publish time — republish the package). No run row is created in any of those cases. The body is closed: an unknown field, or a field whose type does not match, is a `400` rather than a silently ignored value, and a malformed JSON body is a `400` rather than an input-less run. Send no body at all for a run whose input resolves entirely from stored values.
          */
         post: operations["runAgent"];
         delete?: never;
@@ -4083,7 +4083,7 @@ export interface paths {
         };
         /**
          * Get a chat session's transcript
-         * @description One page of the conversation's transcript, in order, wrapped in the standard list envelope `{ object: "list", data, hasMore }`: each turn's user message, then the assistant messages, tool messages and steps answering it, all carrying the turn's `turn_id`. A reasoning part carries no signature. Pass `after=<id>` (the last entry id you hold) to read what follows; when more entries follow, `hasMore` is `true` and an RFC 8288 `Link: <…?after=<lastId>>; rel="next"` header points at the next page. Entry ids increase along a transcript but are not contiguous. The same entries stream live on `GET /api/realtime/transcript?chat_session_id=`, with the message in progress. Rate limited (120/min per caller).
+         * @description One page of the conversation's transcript, in order, wrapped in the standard list envelope `{ object: "list", data, hasMore }`: each turn's user message, then the assistant messages, tool messages and steps answering it, all carrying the turn's `turn_id`. A reasoning part carries no signature. Long values are served cut, though the model still reads them whole: a tool result within 64 KiB, its longest texts ending in `…(truncated, N bytes)` and its other fields kept (one with too little text to cut is replaced by `{ __truncated: true, reason: "size", bytes, limit, preview }`); a call's arguments or a step's value at 64 KiB; a user text at 256 KiB. What the assistant wrote is served whole. Pass `after=<id>` (the last entry id you hold) to read what follows; when more entries follow, `hasMore` is `true` and an RFC 8288 `Link: <…?after=<lastId>>; rel="next"` header points at the next page. Entry ids increase along a transcript but are not contiguous. The same entries stream live on `GET /api/realtime/transcript?chat_session_id=`, with the message in progress. Rate limited (120/min per caller).
          */
         get: operations["getChatSessionTranscript"];
         put?: never;
@@ -5481,7 +5481,7 @@ export interface paths {
          * @description Server-Sent Events stream of one transcript: a run's (`runId`) or a conversation's (`chat_session_id`), exactly one of the two. The stream sends the stored entries after the client's position, then the message the model is writing, then what comes, in order, with no entry missing or repeated.
          *
          *     Events (data schemas: `x-sse-events` of the `200` response):
-         *     - `entry` — one stored entry, as `GET /api/runs/{id}/transcript` serves it (a reasoning part carries no signature; `turn_id` names its turn). An assistant entry of a message that streamed carries that message's `message` key: sending it retires the message in progress, so a client drops the pieces keyed by it. Its SSE `id:` is the entry's `id`, and only an `entry` carries one, so a reconnecting `EventSource` sends the last entry it received as `Last-Event-ID` and resumes after it.
+         *     - `entry` — one stored entry, as `GET /api/runs/{id}/transcript` or `GET /api/orgs/{orgId}/chat/sessions/{id}/transcript` serves it, long values cut except what the assistant wrote (a reasoning part carries no signature; `turn_id` names its turn). An assistant entry of a message that streamed carries that message's `message` key: sending it retires the message in progress, so a client drops the pieces keyed by it. Its SSE `id:` is the entry's `id`, and only an `entry` carries one, so a reconnecting `EventSource` sends the last entry it received as `Last-Event-ID` and resumes after it.
          *     - `partial` — the assistant message being streamed, every piece up to `seq`, sent once when the stream joins it midway. `message` keys it; `turn_id` is the run id for a run, and the turn id (`trn_` and 32 hex characters) of a chat turn.
          *     - `delta` — one more piece of that message (`seq` counts from 1; a piece at or below a `partial`'s `seq` is already in it).
          *     - `settled` — the message `message` is over: either stored (its `entry`, which carries the key, was sent before this frame) or abandoned (it will have no entry: its write failed, or the turn ended with it in progress). The entry is what retires a message in progress; `settled` matters for a message that gets no entry, which the client then drops.
@@ -5499,6 +5499,74 @@ export interface paths {
         get: operations["streamTranscript"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/responses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a response with a saved agent
+         * @description Launch a saved agent and answer in the format of OpenAI's Responses API: `openai.responses.create()` and `openai.responses.stream()` of the official clients work unmodified. It is the launch of `runAgent`, with its permission (`agents:run`), its refusals, its `Idempotency-Key` and its rate limit, which both share; `runs:read` is asked for as well, since the answer is a read of the run.
+         *
+         *     **Answer.** By default the response once the run has ended, however long it lasts: the headers and blank characters are sent meanwhile, so that no proxy cuts a silent connection. With `stream: true`, the events of the response as they happen. With `background: true`, the queued response at once. Once the run is launched the status is `200` whatever happens to the run: `status` and `error` tell it.
+         *
+         *     **Leaving.** A client that closes its connection before the end cancels the run, unless `background` is true. The official clients give up after 10 minutes by default and send the request again: raise their `timeout`, stream, or work in the background for a longer run.
+         *
+         *     **Access withdrawn.** The answer ends once its caller may no longer read the run: the credential revoked or expired, the membership or the role that read it lost. Its last word is an error which names the run, `unauthorized` in a stream. The run goes on. A change that leaves the caller this access does not interrupt the answer.
+         *
+         *     **Other parameters.** One that the platform does not honour is refused by name (`400 unsupported_parameter`) unless it is null, empty, or what an agent does anyway (`parallel_tool_calls`: `true`, `service_tier`: `"auto"`, `store`: `true`, `stream_options`: `{"include_obfuscation":false}`, `text`: `{"format":{"type":"text"}}`, `tool_choice`: `"auto"`, `top_logprobs`: `0`, `truncation`: `"auto"`); it then changes nothing. A parameter this schema does not declare is refused whatever its value. The model settings, the tools and the instructions are the agent's.
+         */
+        post: operations["createResponse"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/responses/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Retrieve a response
+         * @description The run as a response, finished or not, whoever launched it and however: its output is what the caller would read in the run's transcript, reasoning excluded, and what the run delivered with `output` as its last message.
+         */
+        get: operations["getResponse"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/responses/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a response
+         * @description The cancel of the run (`cancelRun`), in the background or not. A response that has already ended is answered as it ended. A caller who may cancel the run and not read it gets no output.
+         */
+        post: operations["cancelResponse"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5880,7 +5948,7 @@ export interface paths {
         };
         /**
          * Get a run's transcript
-         * @description One page of the run's transcript, in order, wrapped in the standard list envelope `{ object: "list", data, hasMore }`: the system instructions its model was given (one `system` message, first), the user message that launched it (its task), the assistant messages, the tool messages and the steps the platform recorded. A reasoning part carries no signature. Pass `after=<id>` (the last entry id you hold) to read what follows; when more entries follow, `hasMore` is `true` and an RFC 8288 `Link: <…?after=<lastId>>; rel="next"` header points at the next page. Entry ids increase along a transcript but are not contiguous (one sequence across every transcript). The same entries stream live on `GET /api/realtime/transcript?runId=`. A caller without `agents:read` in the run's space is not given the `system` and `user` messages (the agent's prompt, the task and its resolved input), on a registered agent's run, as `input` is `null` for them (an inline run's caller keeps both); on a system agent's run nobody is given the `system` or `user` message, a reader of its content included, whereas `input` stays served to one. A reader not given the `user` message is not given the run's `compaction` steps either: their summary restates the task. Rate-limited to 120/min per identity.
+         * @description One page of the run's transcript, in order, wrapped in the standard list envelope `{ object: "list", data, hasMore }`: the system instructions its model was given (one `system` message, first), the user message that launched it (its task), the assistant messages, the tool messages and the steps the platform recorded. A reasoning part carries no signature. What the assistant wrote is served whole. A tool call's `arguments` and its `response` are cut at 2 KiB: a longer string ends in `…(truncated, N bytes)`, any other value is replaced by `{ __truncated: true, reason: "size", bytes, limit, preview }`; a caller given the `system` and `user` messages reads the call whole with `tool_call_id`. Pass `after=<id>` (the last entry id you hold) to read what follows; when more entries follow, `hasMore` is `true` and an RFC 8288 `Link: <…?after=<lastId>>; rel="next"` header points at the next page. Entry ids increase along a transcript but are not contiguous (one sequence across every transcript). The same entries stream live on `GET /api/realtime/transcript?runId=`. A caller without `agents:read` in the run's space is not given the `system` and `user` messages (the agent's prompt, the task and its resolved input), on a registered agent's run, as `input` is `null` for them (an inline run's caller keeps both); on a system agent's run nobody is given the `system` or `user` message, a reader of its content included, whereas `input` stays served to one. A reader not given the `user` message is not given the run's `compaction` steps either: their summary restates the task. Rate-limited to 120/min per identity.
          */
         get: operations["getRunTranscript"];
         put?: never;
@@ -8786,6 +8854,8 @@ export interface components {
             spaceId: string;
             scheduleId: string | null;
             rootRunId: string | null;
+            previousResponseId: string | null;
+            conversationId: string | null;
             error: string | null;
             modelError: {
                 /** @enum {string} */
@@ -8866,6 +8936,245 @@ export interface components {
             expiresAt?: string;
             /** @description Integration package id `connect_url` connects (`@scope/name`). */
             packageId?: string;
+        };
+        Response: {
+            /** @description The id of the run that answers. */
+            id: string;
+            /** @constant */
+            object: "response";
+            created_at: number;
+            completed_at: number | null;
+            /** @enum {string} */
+            status: "queued" | "in_progress" | "completed" | "failed" | "cancelled";
+            /** @description The agent that answers and its version, `@scope/name@version`. */
+            model: string;
+            output: components["schemas"]["ResponseOutputItem"][];
+            previous_response_id: string | null;
+            /** @description As the create request gave it; absent elsewhere. */
+            background?: boolean;
+            /** @description Null until the platform has recorded the run's consumption. */
+            usage: {
+                input_tokens: number;
+                input_tokens_details: {
+                    cached_tokens: number;
+                    cache_write_tokens: number;
+                };
+                output_tokens: number;
+                output_tokens_details: {
+                    reasoning_tokens: number;
+                };
+                total_tokens: number;
+            } | null;
+            error: {
+                /** @constant */
+                code: "server_error";
+                message: string;
+            } | null;
+            access_programs: null;
+            incomplete_details: null;
+            instructions: null;
+            metadata: Record<string, never>;
+            /** @constant */
+            parallel_tool_calls: true;
+            /** @constant */
+            store: true;
+            temperature: null;
+            text: {
+                format: {
+                    /** @constant */
+                    type: "text";
+                };
+            };
+            /** @constant */
+            tool_choice: "auto";
+            tools: unknown[];
+            top_p: null;
+            /** @constant */
+            truncation: "auto";
+        };
+        ResponseCompletedEvent: {
+            response: components["schemas"]["Response"];
+            /** @constant */
+            type: "response.completed";
+            sequence_number: number;
+        };
+        ResponseContentPartAddedEvent: {
+            output_index: number;
+            item_id: string;
+            /** @constant */
+            content_index: 0;
+            part: {
+                /** @constant */
+                type: "output_text";
+                text: string;
+                annotations: unknown[];
+            };
+            /** @constant */
+            type: "response.content_part.added";
+            sequence_number: number;
+        };
+        ResponseContentPartDoneEvent: {
+            output_index: number;
+            item_id: string;
+            /** @constant */
+            content_index: 0;
+            part: {
+                /** @constant */
+                type: "output_text";
+                text: string;
+                annotations: unknown[];
+            };
+            /** @constant */
+            type: "response.content_part.done";
+            sequence_number: number;
+        };
+        ResponseCreatedEvent: {
+            response: components["schemas"]["Response"];
+            /** @constant */
+            type: "response.created";
+            sequence_number: number;
+        };
+        ResponseError: {
+            error: {
+                message: string;
+                /** @enum {string} */
+                type: "invalid_request_error" | "rate_limit_error" | "server_error";
+                param: string | null;
+                /** @description The platform's error code. */
+                code: string;
+            };
+        };
+        ResponseFailedEvent: {
+            response: components["schemas"]["Response"];
+            /** @constant */
+            type: "response.failed";
+            sequence_number: number;
+        };
+        ResponseInProgressEvent: {
+            response: components["schemas"]["Response"];
+            /** @constant */
+            type: "response.in_progress";
+            sequence_number: number;
+        };
+        ResponseIncompleteEvent: {
+            response: components["schemas"]["Response"];
+            /** @constant */
+            type: "response.incomplete";
+            sequence_number: number;
+        };
+        ResponseMcpCallArgumentsDeltaEvent: {
+            output_index: number;
+            item_id: string;
+            delta: string;
+            /** @constant */
+            type: "response.mcp_call_arguments.delta";
+            sequence_number: number;
+        };
+        ResponseMcpCallArgumentsDoneEvent: {
+            output_index: number;
+            item_id: string;
+            arguments: string;
+            /** @constant */
+            type: "response.mcp_call_arguments.done";
+            sequence_number: number;
+        };
+        ResponseMcpCallCompletedEvent: {
+            output_index: number;
+            item_id: string;
+            /** @constant */
+            type: "response.mcp_call.completed";
+            sequence_number: number;
+        };
+        ResponseMcpCallFailedEvent: {
+            output_index: number;
+            item_id: string;
+            /** @constant */
+            type: "response.mcp_call.failed";
+            sequence_number: number;
+        };
+        ResponseMcpCallInProgressEvent: {
+            output_index: number;
+            item_id: string;
+            /** @constant */
+            type: "response.mcp_call.in_progress";
+            sequence_number: number;
+        };
+        ResponseOutputItem: {
+            /** @constant */
+            type: "message";
+            id: string;
+            /** @constant */
+            role: "assistant";
+            /** @enum {string} */
+            status: "in_progress" | "completed" | "incomplete";
+            content: {
+                /** @constant */
+                type: "output_text";
+                text: string;
+                annotations: unknown[];
+            }[];
+        } | {
+            /** @constant */
+            type: "mcp_call";
+            id: string;
+            /** @description The namespace of the integration that owns the tool. */
+            server_label: string;
+            name: string;
+            /** @description The arguments, as JSON text. */
+            arguments: string;
+            /** @enum {string} */
+            status: "in_progress" | "completed" | "incomplete" | "failed";
+            output: string | null;
+            error: {
+                /** @constant */
+                type: "mcp_tool_execution_error";
+                content: unknown;
+            } | null;
+            approval_request_id: null;
+        };
+        ResponseOutputItemAddedEvent: {
+            output_index: number;
+            item: components["schemas"]["ResponseOutputItem"];
+            /** @constant */
+            type: "response.output_item.added";
+            sequence_number: number;
+        };
+        ResponseOutputItemDoneEvent: {
+            output_index: number;
+            item: components["schemas"]["ResponseOutputItem"];
+            /** @constant */
+            type: "response.output_item.done";
+            sequence_number: number;
+        };
+        ResponseOutputTextDeltaEvent: {
+            output_index: number;
+            item_id: string;
+            /** @constant */
+            content_index: 0;
+            delta: string;
+            logprobs: unknown[];
+            /** @constant */
+            type: "response.output_text.delta";
+            sequence_number: number;
+        };
+        ResponseOutputTextDoneEvent: {
+            output_index: number;
+            item_id: string;
+            /** @constant */
+            content_index: 0;
+            text: string;
+            logprobs: unknown[];
+            /** @constant */
+            type: "response.output_text.done";
+            sequence_number: number;
+        };
+        ResponseStreamErrorEvent: {
+            code: string;
+            message: string;
+            param: null;
+            /** @constant */
+            type: "error";
+            sequence_number: number;
         };
         /** @description A space role: one of the platform presets (read-only, `id: null`) or an organization-defined bundle. */
         RoleObject: {
@@ -9065,10 +9374,26 @@ export interface components {
             origin_tool_call_id: string | null;
             /** @description The root of the run tree this run belongs to. Set only on a run launched by its parent run (`origin_run_id`) through the native `start_run` tool of `@appstrate/platform`; null on every other run, a tree's root included. Set by the platform, never by the caller. */
             root_run_id: string | null;
+            /** @description The run this one continues, as its launch named it. Null on a run that continues none, and once the continued run is deleted: `conversation_id` is then still set. */
+            previous_response_id: string | null;
+            /** @description The conversation this run continues: the id of the run that opened it. Null on a run that continues none, the opening run included, whose own id is the key of the conversation it opens. */
+            conversation_id: string | null;
             /** @description The tool calls the run's assistant messages carry, counted as its events are recorded; those of its sub-runs are not included (see `sub_runs`). Null = not recorded: the run was launched before the count existed. Never read `null` as 0. */
             tool_call_count: number | null;
             /** @description The run named by `origin_run_id`, for display. Null when no run launched this one, and when the caller may not read that run in the spaces this request covers: the request's own space on `/api/runs*`, agent and schedule routes, every space the caller reaches on `/api/orgs/{orgId}/runs*`. A run launched through the MCP server may have its launcher in another space; `origin_run_id` is then still set. */
             origin_run: {
+                id: string;
+                runNumber: number | null;
+                spaceId: string;
+                /** @description Its agent. Null when that agent has been deleted. */
+                packageId: string | null;
+                /** @description Its agent's name, copied at launch. */
+                agent_name: string | null;
+                /** @description True for an inline run. */
+                package_ephemeral: boolean;
+            } | null;
+            /** @description The run named by `previous_response_id`, for display. Null when this run continues none or one deleted since (`previous_response_id` is then null too), and when the caller may not read that run in the spaces this request covers (`previous_response_id` is then still set). */
+            previous_run: {
                 id: string;
                 runNumber: number | null;
                 spaceId: string;
@@ -9295,10 +9620,26 @@ export interface components {
             origin_tool_call_id?: string | null;
             /** @description The root of the run tree this run belongs to. Set only on a run launched by its parent run (`origin_run_id`) through the native `start_run` tool of `@appstrate/platform`; null on every other run, a tree's root included. Set by the platform, never by the caller. */
             root_run_id?: string | null;
+            /** @description The run this one continues, as its launch named it. Null on a run that continues none, and once the continued run is deleted: `conversation_id` is then still set. */
+            previous_response_id?: string | null;
+            /** @description The conversation this run continues: the id of the run that opened it. Null on a run that continues none, the opening run included, whose own id is the key of the conversation it opens. */
+            conversation_id?: string | null;
             /** @description The tool calls the run's assistant messages carry, counted as its events are recorded; those of its sub-runs are not included (see `sub_runs`). Null = not recorded: the run was launched before the count existed. Never read `null` as 0. */
             tool_call_count?: number | null;
             /** @description The run named by `origin_run_id`, for display. Null when no run launched this one, and when the caller may not read that run in the spaces this request covers: the request's own space on `/api/runs*`, agent and schedule routes, every space the caller reaches on `/api/orgs/{orgId}/runs*`. A run launched through the MCP server may have its launcher in another space; `origin_run_id` is then still set. */
             origin_run?: {
+                id: string;
+                runNumber: number | null;
+                spaceId: string;
+                /** @description Its agent. Null when that agent has been deleted. */
+                packageId: string | null;
+                /** @description Its agent's name, copied at launch. */
+                agent_name: string | null;
+                /** @description True for an inline run. */
+                package_ephemeral: boolean;
+            } | null;
+            /** @description The run named by `previous_response_id`, for display. Null when this run continues none or one deleted since (`previous_response_id` is then null too), and when the caller may not read that run in the spaces this request covers (`previous_response_id` is then still set). */
+            previous_run?: {
                 id: string;
                 runNumber: number | null;
                 spaceId: string;
@@ -11546,8 +11887,10 @@ export interface operations {
                 "application/json": {
                     /** @description Run input values, validated against the agent's input schema. File fields take `upload://upl_xxx` references (from `createUpload`), `appfile://file_xxx` references (an existing file, under its container ACL. The file resolves in its own space, which may differ from `X-Space-Id`, when the request reaches it: a session or an organization-audience token every space where it holds a role, an API key or a space-audience token its own space, a credential bound to a set of spaces (a chat turn's) the one space the request entered, plus its own conversation's uploads (the credential matrix is in `docs/architecture/SPACES.md`). Anything else is indistinguishable from a missing file (404). Reading it needs `files:read` in the file's space.), or inline `data:<mime>;name=<filename>;base64,<payload>` URIs (≤4 MiB decoded). */
                     input?: Record<string, never>;
-                    /** @description Run id whose persisted `input` to replay on this run. Mutually exclusive with `input` (400 if both are sent). The referenced run must be visible in the caller's org + space scope (404 otherwise; end-users can only replay their own runs) and must belong to the agent being triggered (409 `rerun_agent_mismatch`). Staged `upload://` inputs are materialized on the original run and rewritten in its persisted input as durable `appfile://` references, so later reruns reuse the same files without depending on upload retention. Existing `appfile://` inputs remain unchanged. **Limitation:** inline `data:` inputs are NOT replayable — their bytes are materialized into the original run's workspace and stripped from the stored input (only a payload-less marker is persisted), so replaying a run whose input carried an inline file returns 409 `rerun_inline_input_unavailable`. Stage the file with `createUpload` when the input must be replayable. */
+                    /** @description Run id whose persisted `input` to replay on this run. Mutually exclusive with `input` (400 if both are sent). The referenced run must be visible in the caller's org + space scope (404 otherwise; end-users can only replay their own runs) and must belong to the agent being triggered (409 `rerun_agent_mismatch`). Staged `upload://` inputs are materialized on the original run and rewritten in its persisted input as durable `appfile://` references, so later reruns reuse the same files without depending on upload retention. Existing `appfile://` inputs remain unchanged. **Limitation:** inline `data:` inputs are NOT replayable — their bytes are materialized into the original run's workspace and stripped from the stored input (only a payload-less marker is persisted), so replaying a run whose input carried an inline file returns 409 `rerun_inline_input_unavailable`. Stage the file with `createUpload` when the input must be replayable. A run that continued another (`previous_response_id`) is replayed as a continuation of that same run, under the refusals of `previous_response_id`. */
                     rerun_from?: string;
+                    /** @description Id of a finished run of this agent to continue, whatever its status: the new run joins its conversation (`conversation_id`). Mutually exclusive with `rerun_from` (400 if both are sent). Refused, in this order and before any run is created or file consumed: 404 when the run is not one the caller may continue in this space (its own with a right to read runs, any other with `runs:read-all` and `agents:read`); 409 `previous_run_agent_mismatch` when it is not a run of this agent; 409 `previous_run_not_finished`; 409 `previous_run_version_mismatch` when this launch resolves to another version than that run's `version_ref`, which the message says how to ask for; 409 `previous_run_context_unavailable` when that run or one it continues was deleted, holds no stored transcript, was executed outside the platform, or is one the caller may not continue. A run may be continued more than once: each continuation is its own branch. The files of its earlier turns are given back when the caller may read them; one that cannot be is left out and never fails the launch. */
+                    previous_response_id?: string;
                     /** @description Model ID override for this run — a system model key or an org-model UUID. Pins THIS run to that model, taking priority over the full resolution cascade (request `modelId` > agent model setting > org default model > system default). Without it, the org default is resolved at run creation — not ahead of time — so changing the org default between triggers silently changes the model used by subsequent runs. Returns 404 when the referenced model does not exist. The response echoes the resolved `model_label` + `model_source` so callers can verify which model the run actually uses. */
                     modelId?: string;
                     /** @description Per-run temperature/reasoning override. A custom temperature is rejected only when explicitly unsupported; a reasoning level is accepted only when explicitly supported. Omitted properties inherit the agent defaults. */
@@ -11628,6 +11971,8 @@ export interface operations {
                      *       "origin_chat_session_id": null,
                      *       "origin_tool_call_id": null,
                      *       "root_run_id": null,
+                     *       "previous_response_id": null,
+                     *       "conversation_id": null,
                      *       "tool_call_count": 0,
                      *       "user_name": null,
                      *       "end_user_name": null,
@@ -11644,6 +11989,7 @@ export interface operations {
                      *         "output": 0
                      *       },
                      *       "origin_run": null,
+                     *       "previous_run": null,
                      *       "sub_runs": null,
                      *       "warnings": []
                      *     }
@@ -11682,7 +12028,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"] | components["schemas"]["AgentNotActiveInSpaceProblem"];
                 };
             };
-            /** @description Concurrent request with the same Idempotency-Key still in flight, the organization's deletion is reserved so no new work is admitted (`org_deleting`), the `rerun_from` run belongs to a different agent (`rerun_agent_mismatch`), the `rerun_from` run's input carried an inline `data:` file whose bytes were materialized and are not replayable (`rerun_inline_input_unavailable` — re-send the file in `input`, preferably as an `upload://` reference), or a declared integration blocks the launch (`missing_integration_connection` — one `errors[]` item per integration, `must_choose_connection` items carrying `candidate_connections`; what does not block is a 201 `warnings[]` item, see LaunchWarnings), or `model_credential_required` (the model has no organization credential and the caller holds no personal credential that serves it), or `sandbox_backend_missing` (the run would carry an integration that runs locally, `@appstrate/sandbox` among them — bound to a connection, or needing none, and active in the space — and this instance has no sandbox backend; judged once its connections resolve, before any credential is decrypted, no run is created; a non-required one the run starts without needs no sandbox) */
+            /** @description Concurrent request with the same Idempotency-Key still in flight, the organization's deletion is reserved so no new work is admitted (`org_deleting`), the `rerun_from` run belongs to a different agent (`rerun_agent_mismatch`), the `rerun_from` run's input carried an inline `data:` file whose bytes were materialized and are not replayable (`rerun_inline_input_unavailable` — re-send the file in `input`, preferably as an `upload://` reference), the run to continue cannot be continued by this launch (`previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_version_mismatch`, `previous_run_context_unavailable` — see `previous_response_id`), or a declared integration blocks the launch (`missing_integration_connection` — one `errors[]` item per integration, `must_choose_connection` items carrying `candidate_connections`; what does not block is a 201 `warnings[]` item, see LaunchWarnings), or `model_credential_required` (the model has no organization credential and the caller holds no personal credential that serves it), or `sandbox_backend_missing` (the run would carry an integration that runs locally, `@appstrate/sandbox` among them — bound to a connection, or needing none, and active in the space — and this instance has no sandbox backend; judged once its connections resolve, before any credential is decrypted, no run is created; a non-required one the run starts without needs no sandbox) */
             409: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -11910,6 +12256,8 @@ export interface operations {
     listAgentRuns: {
         parameters: {
             query?: {
+                /** @description Return only the runs that continue this run directly: the next turn of its conversation, or several when it was continued more than once. Composes with every other filter; only runs the caller reads are returned. */
+                previous_response_id?: string;
                 limit?: number;
                 /** @description Cursor: the id of the last run of the previous page. Follow the `Link; rel="next"` header instead of building it. */
                 startingAfter?: string;
@@ -30433,7 +30781,7 @@ export interface operations {
             400: components["responses"]["ViewAsRefused"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            /** @description `too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams on this server. Close one, or retry after `Retry-After`. */
+            /** @description `too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams and followed responses on this server. Close one, or retry after `Retry-After`. */
             429: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -30471,6 +30819,8 @@ export interface operations {
                 level?: "root" | "sub";
                 /** @description Return only the sub-runs of this root, at every depth (the runs whose `root_run_id` is it); the root itself is not returned, and a run inside a tree is the root of none. Composes with every other filter. */
                 root_run_id?: string;
+                /** @description Return only the runs that continue this run directly: the next turn of its conversation, or several when it was continued more than once. Composes with every other filter; only runs the caller reads are returned. */
+                previous_response_id?: string;
                 /** @description Narrow the list to the runs of team spaces (`team`) or of personal spaces (`personal`) among the spaces the caller reaches. It only narrows, never widens: when no reached space matches, the page is empty (`total: 0`). Omit (or send an empty value) for every reached space. Any value outside the enum is rejected with `400`. */
                 space_kind?: "team" | "personal";
                 /** @description Narrow the runs to those of these spaces, comma-separated on the wire (`spaceId=spc_a,spc_b`). It only narrows, never widens: a space the caller does not reach matches nothing, so when none is reached the page is empty (`total: 0`). Composes with `space_kind`. A value that is not a space id, or more than 100 ids, is rejected with `400`. Omit (or send an empty value) for every reached space. */
@@ -30552,6 +30902,8 @@ export interface operations {
                 level?: "root" | "sub";
                 /** @description Return only the sub-runs of this root, at every depth (the runs whose `root_run_id` is it); the root itself is not returned, and a run inside a tree is the root of none. Composes with every other filter. */
                 root_run_id?: string;
+                /** @description Return only the runs that continue this run directly: the next turn of its conversation, or several when it was continued more than once. Composes with every other filter; only runs the caller reads are returned. */
+                previous_response_id?: string;
                 /** @description Narrow the list to the runs of team spaces (`team`) or of personal spaces (`personal`) among the spaces the caller reaches. It only narrows, never widens: when no reached space matches, the page is empty (`total: 0`). Omit (or send an empty value) for every reached space. Any value outside the enum is rejected with `400`. */
                 space_kind?: "team" | "personal";
                 /** @description Narrow the runs to those of these spaces, comma-separated on the wire (`spaceId=spc_a,spc_b`). It only narrows, never widens: a space the caller does not reach matches nothing, so when none is reached the page is empty (`total: 0`). Composes with `space_kind`. A value that is not a space id, or more than 100 ids, is rejected with `400`. Omit (or send an empty value) for every reached space. */
@@ -30715,6 +31067,8 @@ export interface operations {
                      *       "origin_chat_session_id": null,
                      *       "origin_tool_call_id": null,
                      *       "root_run_id": null,
+                     *       "previous_response_id": null,
+                     *       "conversation_id": null,
                      *       "tool_call_count": 12,
                      *       "user_name": "Pierre",
                      *       "end_user_name": null,
@@ -30731,6 +31085,7 @@ export interface operations {
                      *         "output": 0
                      *       },
                      *       "origin_run": null,
+                     *       "previous_run": null,
                      *       "sub_runs": null
                      *     }
                      */
@@ -33682,7 +34037,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams on this server. Close one, or retry after `Retry-After`. */
+            /** @description `too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams and followed responses on this server. Close one, or retry after `Retry-After`. */
             429: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -33715,7 +34070,7 @@ export interface operations {
             };
             400: components["responses"]["ViewAsRefused"];
             401: components["responses"]["Unauthorized"];
-            /** @description `too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams on this server. Close one, or retry after `Retry-After`. */
+            /** @description `too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams and followed responses on this server. Close one, or retry after `Retry-After`. */
             429: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -33761,7 +34116,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams on this server. Close one, or retry after `Retry-After`. */
+            /** @description `too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams and followed responses on this server. Close one, or retry after `Retry-After`. */
             429: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -33809,7 +34164,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams on this server. Close one, or retry after `Retry-After`. */
+            /** @description `too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams and followed responses on this server. Close one, or retry after `Retry-After`. */
             429: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -33862,7 +34217,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams on this server. Close one, or retry after `Retry-After`. */
+            /** @description `too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams and followed responses on this server. Close one, or retry after `Retry-After`. */
             429: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -33871,6 +34226,667 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    createResponse: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+                /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
+                "X-Space-Id"?: components["parameters"]["XSpaceId"];
+                /** @description End-user ID (eu_ prefix) to execute the request on behalf of. API key auth only — rejected with 400 on cookie auth. */
+                "Appstrate-User"?: components["parameters"]["AppstrateUser"];
+                /** @description API version override (format: YYYY-MM-DD). Defaults to the org's pinned version or the current platform version. */
+                "Appstrate-Version"?: components["parameters"]["AppstrateVersion"];
+                /** @description Unique key for idempotent requests (max 255 chars). Prevents duplicate resource creation on retries. Scoped to the organization, the space and the authenticated caller — the member or end-user, the API key or OAuth client, the auth method — so the same key sent by another caller is a new request, never a replay. Only a request that executed — a 2xx — is stored, for 24 hours. A repeat by the same caller with the same method, URL and body re-serves that response with `Idempotent-Replayed: true`: current permissions are checked again, a run is re-read under current visibility, and its `warnings` items carry no bearer connect link (`connect_url`, `expiresAt`, `packageId`). A refusal (4xx) or failure (5xx) is never stored: the key is released and a retry is judged again, so a `409 missing_integration_connection` retried after connecting launches the run. While a response is stored, the same key with a different method, URL or body is `422 idempotency_conflict`; a concurrent duplicate is `409 idempotency_in_progress`. This operation honours the header because it declares this parameter — operations that do not declare it refuse the header with `400 idempotency_not_supported` rather than silently ignoring it (see the “Idempotency” section of the API description). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "model": "@acme/support",
+                 *       "input": "Where is my order?"
+                 *     }
+                 */
+                "application/json": {
+                    /** @description The saved agent, `@scope/name`, and optionally the version to run: `@scope/name@<version, dist-tag, range or draft>`. Without one, its latest published version. The agent's input schema must hold a text field named `message` (`400 agent_has_no_message_input`). */
+                    model: string;
+                    /** @description What the user says: a text, or a list of messages. The user messages that end the list go to the agent's `message` field; the messages before them go to its `history` field, a list of `{ role, text }` objects, and are refused when the agent declares none (`400 agent_has_no_history_input`). Texts only; tool calls and reasoning items are accepted and dropped. An `item_reference` stands for the item of an earlier response it names, which the caller must be able to read (`404 not_found`). */
+                    input: string | {
+                        [key: string]: unknown;
+                    }[];
+                    /** @description The response to continue, under the refusals of `previous_response_id` on `runAgent`. `input` then holds the new message alone. */
+                    previous_response_id?: string | null;
+                    /** @description Answer with events. */
+                    stream?: boolean | null;
+                    /** @description Let the run go on without the client. */
+                    background?: boolean | null;
+                    /** @description Changes nothing: accepted when it is `true`, what an agent does anyway, or null or empty. */
+                    parallel_tool_calls?: unknown;
+                    /** @description Changes nothing: accepted when it is `"auto"`, what an agent does anyway, or null or empty. */
+                    service_tier?: unknown;
+                    /** @description Changes nothing: accepted when it is `true`, what an agent does anyway, or null or empty. */
+                    store?: unknown;
+                    /** @description Changes nothing: accepted when it is `{"include_obfuscation":false}`, what an agent does anyway, or null or empty. */
+                    stream_options?: unknown;
+                    /** @description Changes nothing: accepted when it is `{"format":{"type":"text"}}`, what an agent does anyway, or null or empty. Instead: the agent's output schema gives the format. */
+                    text?: unknown;
+                    /** @description Changes nothing: accepted when it is `"auto"`, what an agent does anyway, or null or empty. */
+                    tool_choice?: unknown;
+                    /** @description Changes nothing: accepted when it is `0`, what an agent does anyway, or null or empty. */
+                    top_logprobs?: unknown;
+                    /** @description Changes nothing: accepted when it is `"auto"`, what an agent does anyway, or null or empty. */
+                    truncation?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. */
+                    access_programs?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. */
+                    background_options?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. */
+                    context_management?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. Instead: continue a response with `previous_response_id`. */
+                    conversation?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. */
+                    image?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. */
+                    include?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. Instead: the agent's prompt holds its instructions. */
+                    instructions?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. Instead: the agent's settings hold it. */
+                    max_output_tokens?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. */
+                    max_tool_calls?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. */
+                    metadata?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. */
+                    moderation?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. Instead: name the agent in `model`. */
+                    prompt?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. */
+                    prompt_cache_key?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. */
+                    prompt_cache_options?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. */
+                    prompt_cache_retention?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. Instead: the agent's settings hold it. */
+                    reasoning?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. Instead: name the end user in the `Appstrate-User` header. */
+                    safety_identifier?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. Instead: the agent's settings hold it. */
+                    temperature?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. Instead: the agent holds its tools. */
+                    tools?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. Instead: the agent's settings hold it. */
+                    top_p?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. Instead: name the end user in the `Appstrate-User` header. */
+                    user?: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description The response, or its events with `stream: true`. One that has not ended and holds an `error`, as the `error` event of a stream, says that the run was launched and was not followed to its end: retrieve it. */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    "x-request-id": components["headers"]["RequestId"];
+                    "Idempotent-Replayed": components["headers"]["IdempotentReplayed"];
+                    RateLimit: components["headers"]["RateLimit"];
+                    "RateLimit-Policy": components["headers"]["RateLimitPolicy"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "run_cm1abc123def456",
+                     *       "object": "response",
+                     *       "created_at": 1768473000,
+                     *       "completed_at": 1768473004,
+                     *       "status": "completed",
+                     *       "model": "@acme/support@1.2.0",
+                     *       "output": [
+                     *         {
+                     *           "type": "message",
+                     *           "id": "msg_run_cm1abc123def456_4821_0",
+                     *           "role": "assistant",
+                     *           "status": "completed",
+                     *           "content": [
+                     *             {
+                     *               "type": "output_text",
+                     *               "text": "Your order left this morning.",
+                     *               "annotations": []
+                     *             }
+                     *           ]
+                     *         }
+                     *       ],
+                     *       "previous_response_id": null,
+                     *       "background": false,
+                     *       "usage": {
+                     *         "input_tokens": 1210,
+                     *         "input_tokens_details": {
+                     *           "cached_tokens": 1024,
+                     *           "cache_write_tokens": 0
+                     *         },
+                     *         "output_tokens": 18,
+                     *         "output_tokens_details": {
+                     *           "reasoning_tokens": 0
+                     *         },
+                     *         "total_tokens": 1228
+                     *       },
+                     *       "error": null,
+                     *       "access_programs": null,
+                     *       "incomplete_details": null,
+                     *       "instructions": null,
+                     *       "metadata": {},
+                     *       "parallel_tool_calls": true,
+                     *       "store": true,
+                     *       "temperature": null,
+                     *       "text": {
+                     *         "format": {
+                     *           "type": "text"
+                     *         }
+                     *       },
+                     *       "tool_choice": "auto",
+                     *       "tools": [],
+                     *       "top_p": null,
+                     *       "truncation": "auto"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Response"];
+                    "text/event-stream": string;
+                };
+            };
+            /** @description An unsupported parameter, an `input` the platform cannot read, no space named, an agent that takes no `message` or no `history`, or an input its schema refuses. */
+            400: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
+                    /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
+                    "x-should-retry"?: "false";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseError"];
+                };
+            };
+            /** @description No valid credential. */
+            401: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
+                    /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
+                    "x-should-retry"?: "false";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseError"];
+                };
+            };
+            /** @description Usage refused by a billing module, as on `runAgent`. */
+            402: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
+                    /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
+                    "x-should-retry"?: "false";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseError"];
+                };
+            };
+            /** @description Insufficient permissions, as on `runAgent`, or no `runs:read`. */
+            403: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
+                    /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
+                    "x-should-retry"?: "false";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseError"];
+                };
+            };
+            /** @description No such agent in the space, no such version, or no such response to continue: a run the caller cannot read is indistinguishable from a missing one. */
+            404: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
+                    /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
+                    "x-should-retry"?: "false";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseError"];
+                };
+            };
+            /** @description The conflicts of `runAgent`, among them those of `previous_response_id`. Only `idempotency_in_progress` passes by itself. */
+            409: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
+                    /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
+                    "x-should-retry"?: "false";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseError"];
+                };
+            };
+            /** @description As on `runAgent`. */
+            410: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
+                    /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
+                    "x-should-retry"?: "false";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseError"];
+                };
+            };
+            /** @description The request body is too large. */
+            413: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
+                    /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
+                    "x-should-retry"?: "false";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseError"];
+                };
+            };
+            /** @description The refusals of `runAgent` with this status. */
+            422: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
+                    /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
+                    "x-should-retry"?: "false";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseError"];
+                };
+            };
+            /** @description Rate limited, with the launches of `runAgent`; or `too_many_streams`: the user (their sessions together) or the API key already holds 64 realtime streams and followed responses on this server. No run was launched. A `background` request without `stream` is never refused for it. */
+            429: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
+                    /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
+                    "x-should-retry"?: "false";
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseError"];
+                };
+            };
+            /** @description Unexpected server error. The run may have been launched, so no client is asked to retry. */
+            500: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
+                    /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
+                    "x-should-retry"?: "false";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseError"];
+                };
+            };
+            /** @description The platform is starting or stopping: no run was launched. */
+            503: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
+                    /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
+                    "x-should-retry"?: "false";
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseError"];
+                };
+            };
+        };
+    };
+    getResponse: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+                /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
+                "X-Space-Id"?: components["parameters"]["XSpaceId"];
+                /** @description End-user ID (eu_ prefix) to execute the request on behalf of. API key auth only — rejected with 400 on cookie auth. */
+                "Appstrate-User"?: components["parameters"]["AppstrateUser"];
+                /** @description API version override (format: YYYY-MM-DD). Defaults to the org's pinned version or the current platform version. */
+                "Appstrate-Version"?: components["parameters"]["AppstrateVersion"];
+            };
+            path: {
+                /** @description The id of the response, which is the id of its run. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The response. */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "run_cm1abc123def456",
+                     *       "object": "response",
+                     *       "created_at": 1768473000,
+                     *       "completed_at": 1768473004,
+                     *       "status": "completed",
+                     *       "model": "@acme/support@1.2.0",
+                     *       "output": [
+                     *         {
+                     *           "type": "message",
+                     *           "id": "msg_run_cm1abc123def456_4821_0",
+                     *           "role": "assistant",
+                     *           "status": "completed",
+                     *           "content": [
+                     *             {
+                     *               "type": "output_text",
+                     *               "text": "Your order left this morning.",
+                     *               "annotations": []
+                     *             }
+                     *           ]
+                     *         }
+                     *       ],
+                     *       "previous_response_id": null,
+                     *       "background": false,
+                     *       "usage": {
+                     *         "input_tokens": 1210,
+                     *         "input_tokens_details": {
+                     *           "cached_tokens": 1024,
+                     *           "cache_write_tokens": 0
+                     *         },
+                     *         "output_tokens": 18,
+                     *         "output_tokens_details": {
+                     *           "reasoning_tokens": 0
+                     *         },
+                     *         "total_tokens": 1228
+                     *       },
+                     *       "error": null,
+                     *       "access_programs": null,
+                     *       "incomplete_details": null,
+                     *       "instructions": null,
+                     *       "metadata": {},
+                     *       "parallel_tool_calls": true,
+                     *       "store": true,
+                     *       "temperature": null,
+                     *       "text": {
+                     *         "format": {
+                     *           "type": "text"
+                     *         }
+                     *       },
+                     *       "tool_choice": "auto",
+                     *       "tools": [],
+                     *       "top_p": null,
+                     *       "truncation": "auto"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Response"];
+                };
+            };
+            /** @description An unsupported parameter: a response is retrieved whole, never as events (`stream`). */
+            400: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
+                    /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
+                    "x-should-retry"?: "false";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseError"];
+                };
+            };
+            /** @description No valid credential. */
+            401: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
+                    /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
+                    "x-should-retry"?: "false";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseError"];
+                };
+            };
+            /** @description No `runs:read`. */
+            403: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
+                    /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
+                    "x-should-retry"?: "false";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseError"];
+                };
+            };
+            /** @description No such run, or one the caller cannot read. */
+            404: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
+                    /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
+                    "x-should-retry"?: "false";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseError"];
+                };
+            };
+            /** @description Rate limited. */
+            429: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
+                    /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
+                    "x-should-retry"?: "false";
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseError"];
+                };
+            };
+            /** @description Unexpected server error (`internal_error`). */
+            500: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
+                    /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
+                    "x-should-retry"?: "false";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseError"];
+                };
+            };
+        };
+    };
+    cancelResponse: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+                /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
+                "X-Space-Id"?: components["parameters"]["XSpaceId"];
+                /** @description End-user ID (eu_ prefix) to execute the request on behalf of. API key auth only — rejected with 400 on cookie auth. */
+                "Appstrate-User"?: components["parameters"]["AppstrateUser"];
+                /** @description API version override (format: YYYY-MM-DD). Defaults to the org's pinned version or the current platform version. */
+                "Appstrate-Version"?: components["parameters"]["AppstrateVersion"];
+            };
+            path: {
+                /** @description The id of the response, which is the id of its run. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The response: cancelled, or as it had ended. */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    "x-request-id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "run_cm1abc123def456",
+                     *       "object": "response",
+                     *       "created_at": 1768473000,
+                     *       "completed_at": 1768473004,
+                     *       "status": "cancelled",
+                     *       "model": "@acme/support@1.2.0",
+                     *       "output": [],
+                     *       "previous_response_id": null,
+                     *       "background": false,
+                     *       "usage": null,
+                     *       "error": null,
+                     *       "access_programs": null,
+                     *       "incomplete_details": null,
+                     *       "instructions": null,
+                     *       "metadata": {},
+                     *       "parallel_tool_calls": true,
+                     *       "store": true,
+                     *       "temperature": null,
+                     *       "text": {
+                     *         "format": {
+                     *           "type": "text"
+                     *         }
+                     *       },
+                     *       "tool_choice": "auto",
+                     *       "tools": [],
+                     *       "top_p": null,
+                     *       "truncation": "auto"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Response"];
+                };
+            };
+            /** @description The request names no space, or carries a header its credential may not. */
+            400: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
+                    /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
+                    "x-should-retry"?: "false";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseError"];
+                };
+            };
+            /** @description No valid credential. */
+            401: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
+                    /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
+                    "x-should-retry"?: "false";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseError"];
+                };
+            };
+            /** @description No `runs:cancel`. */
+            403: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
+                    /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
+                    "x-should-retry"?: "false";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseError"];
+                };
+            };
+            /** @description No such run, or one the caller cannot read. */
+            404: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
+                    /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
+                    "x-should-retry"?: "false";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseError"];
+                };
+            };
+            /** @description The run has already ended, and the caller may not read it (`not_cancellable`). */
+            409: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
+                    /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
+                    "x-should-retry"?: "false";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseError"];
+                };
+            };
+            /** @description Unexpected server error (`internal_error`). */
+            500: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
+                    /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
+                    "x-should-retry"?: "false";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseError"];
+                };
+            };
+            /** @description The platform is stopping. */
+            503: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "x-request-id": components["headers"]["RequestId"];
+                    /** @description `false` on a refusal that stays what it is, which the official clients read before they send a request again. */
+                    "x-should-retry"?: "false";
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseError"];
                 };
             };
         };
@@ -34118,6 +35134,8 @@ export interface operations {
                 level?: "root" | "sub";
                 /** @description Return only the sub-runs of this root, at every depth (the runs whose `root_run_id` is it); the root itself is not returned, and a run inside a tree is the root of none. Composes with every other filter. */
                 root_run_id?: string;
+                /** @description Return only the runs that continue this run directly: the next turn of its conversation, or several when it was continued more than once. Composes with every other filter; only runs the caller reads are returned. */
+                previous_response_id?: string;
                 /** @description Narrow the list to the runs of team spaces (`team`) or of personal spaces (`personal`) among the spaces the caller reaches. It only narrows, never widens: when no reached space matches, the page is empty (`total: 0`). Omit (or send an empty value) for every reached space. Any value outside the enum is rejected with `400`. */
                 space_kind?: "team" | "personal";
                 /** @description Narrow the runs to those of these spaces, comma-separated on the wire (`spaceId=spc_a,spc_b`). It only narrows, never widens: a space the caller does not reach matches nothing, so when none is reached the page is empty (`total: 0`). Composes with `space_kind`. A value that is not a space id, or more than 100 ids, is rejected with `400`. Omit (or send an empty value) for every reached space. */
@@ -34295,6 +35313,8 @@ export interface operations {
                      *       "origin_chat_session_id": null,
                      *       "origin_tool_call_id": null,
                      *       "root_run_id": null,
+                     *       "previous_response_id": null,
+                     *       "conversation_id": null,
                      *       "tool_call_count": 0,
                      *       "user_name": null,
                      *       "end_user_name": null,
@@ -34311,6 +35331,7 @@ export interface operations {
                      *         "output": 0
                      *       },
                      *       "origin_run": null,
+                     *       "previous_run": null,
                      *       "sub_runs": null,
                      *       "inline_manifest": {
                      *         "$schema": "https://schemas.afps.dev/v0/agent.schema.json",
@@ -34765,6 +35786,8 @@ export interface operations {
                      *       "origin_chat_session_id": null,
                      *       "origin_tool_call_id": null,
                      *       "root_run_id": null,
+                     *       "previous_response_id": null,
+                     *       "conversation_id": null,
                      *       "tool_call_count": 12,
                      *       "user_name": "Pierre",
                      *       "end_user_name": null,
@@ -34781,6 +35804,7 @@ export interface operations {
                      *         "output": 0
                      *       },
                      *       "origin_run": null,
+                     *       "previous_run": null,
                      *       "sub_runs": null
                      *     }
                      */
@@ -34883,6 +35907,8 @@ export interface operations {
                      *       "origin_chat_session_id": null,
                      *       "origin_tool_call_id": null,
                      *       "root_run_id": null,
+                     *       "previous_response_id": null,
+                     *       "conversation_id": null,
                      *       "tool_call_count": 12,
                      *       "user_name": "Pierre",
                      *       "end_user_name": null,
@@ -34899,6 +35925,7 @@ export interface operations {
                      *         "output": 0
                      *       },
                      *       "origin_run": null,
+                     *       "previous_run": null,
                      *       "sub_runs": null
                      *     }
                      */
@@ -35551,7 +36578,7 @@ export interface operations {
             query?: {
                 /** @description Return only the entries after this entry id. Anything but a non-negative integer is a 400. */
                 after?: string;
-                /** @description Return only the entries holding this tool call: the assistant message with its `tool_call` part and the tool message with its `tool_call_response`, each whole. An id the run does not hold gives an empty list. */
+                /** @description Return only the entries holding this tool call: the assistant message with its `tool_call` part and the tool message with its `tool_call_response`. They are served whole, as the run recorded them (at most 512 KiB), to a caller given the run's `system` and `user` messages; to another, cut at 2 KiB as without this parameter. An id the run does not hold gives an empty list. */
                 tool_call_id?: string;
                 /** @description Maximum number of entries to return. Defaults to 200. */
                 limit?: number;

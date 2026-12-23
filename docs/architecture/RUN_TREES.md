@@ -36,13 +36,14 @@ A run whose loop the platform hosts launches child runs with the `start_run` too
   (`origin_run_id` nulled) hangs from its root; below a member, those its parent edges lead to. One
   query per page (`readSubRuns`, `services/state/sub-runs.ts`) reads the trees of its rows through
   `idx_runs_root_run_status`, and none when `?fields=` leaves `sub_runs` out.
-- **`origin_run`.** Every run row names the run that launched it, a child's parent or an
-  MCP-launched run's launcher: `id`, `runNumber`, `spaceId`, `packageId`, `agent_name`,
-  `package_ephemeral`. An MCP launcher may be in another space, so it is read under the caller's
-  own reach (`runReadCondition` over the grants of the route) and is `null` outside it: a
-  one-space route names no launcher of another space, the organization-wide twin does when the
-  caller reads it there. One query per page, by primary key (`readOriginRuns`,
-  `services/state/origin-runs.ts`), and none when `?fields=` leaves it out or no row has an origin.
+- **`origin_run`, `previous_run`.** Every run row names the run that launched it, a child's parent
+  or an MCP-launched run's launcher, and the run it continues (see "Continuing a run"): `id`,
+  `runNumber`, `spaceId`, `packageId`, `agent_name`, `package_ephemeral`. An MCP launcher may be in
+  another space and a continued run another member's, so both are read under the caller's own reach
+  (`runReadCondition` over the grants of the route) and are `null` outside it: a one-space route
+  names no launcher of another space, the organization-wide twin does when the caller reads it
+  there. One query per page for both, by primary key (`readRelatedRuns`,
+  `services/state/related-runs.ts`), and none when `?fields=` leaves both out or no row has either.
 - **`tool_call_count`.** The run's own `tool_call` parts. `createRun` writes 0 and
   `persistEventAndAdvance` adds those of each assistant message in the write that claims its
   sequence, so a replay counts once and a rejected entry nothing. NULL is a run created before the
@@ -59,6 +60,94 @@ A run whose loop the platform hosts launches child runs with the `start_run` too
   over the runs the organization's list keeps for the same caller and filters
   (`summarizeGlobalRuns`), so a client needs no page of them to show a total. A matching sub-run
   counts as a run of its own.
+
+## Continuing a run
+
+`previous_response_id` launches a saved agent on the exchange of one of its finished runs. It is
+another relation than the tree's: a turn may continue a run of any tree, or of none.
+
+- The edge is `runs.previous_run_id`; `runs.conversation_id` is the id of the run that opened the
+  conversation, set on every run that continues one and kept when the previous run is deleted: a
+  run with a `conversation_id` and no `previous_run_id` has lost part of its context.
+- One function judges it for every door, `resolveRunContinuation` (`services/run-continuation.ts`):
+  the launch route and the MCP `start_run` through `launchAgentRun`
+  (`services/agent-run-launch.ts`), and a child launch.
+- **Whoever reads all of a run may continue it**, since the new run is told the whole exchange.
+  Both doors ask `continuesRun` (`lib/run-visibility.ts`): a right to read runs, over a run the
+  caller reads (its own, or any with `runs:read-all`), and `agents:read`, which shows what a run was
+  given, for a run that is not its own. An API key acts for its creator, so the runs of its creator are
+  its own, whatever launched them. This is where continuing says more than reading: without
+  `agents:read`, a caller is not shown the input of its own runs, and one it did not write (a schedule
+  that runs as it) can be told by the run that continues it. The exception is kept because a `runner`,
+  and most end users, could hold no conversation otherwise. A child launch adds the runs its parent launched. Every run of the
+  conversation is asked the same. The run a launch names answers as a missing one when refused.
+- It returns the turns of the chain, oldest first, read by primary key in one query. `createRun`
+  counts them again under the organization's admission lock, which every deletion of runs takes: a
+  run is never created on a turn deleted since.
+- An inline launch and a remote run refuse it: they have no saved agent, or no platform loop.
+
+### What the loop starts from
+
+`loadRunHistory` (`run-launcher/run-history.ts`) reads the transcripts of the turns, and `PiRunner`
+opens its session on them with the projection the chat uses (`packages/runner-pi/src/transcript/`).
+A provider reads its prompt cache by the exact start of a request, so the rule is: same version,
+model, connections and door, no summary, and the first request of a turn starts with the last one of
+the turn before, byte for byte. Four things are not given back as they were: the reasoning of a model
+alias, the one a message ends on, one the store cut, and an image a tool returned, named in its place.
+`run-continued-context.test.ts` holds the rule on the four wire formats.
+
+- **Read from the newest summary on**, in one query whatever the number of turns
+  (`listConversationEntries`): from the first entry the newest usable summary kept
+  (`kept_from_entry_id` of its `compaction` step), and nothing older is loaded; a step that names no
+  entry is skipped, and without any the whole conversation is read. The system instructions each turn
+  recorded are left out. A turn deleted or purged since the launch fails the run, which never starts
+  from less than it says.
+- **At most 16 MiB of it** (`HISTORY_BYTE_LIMIT`), more than any model's window: a conversation gets
+  there only when its summaries keep failing. Past that the run fails, and its error says to continue
+  an earlier run or to start a new conversation.
+- **Reasoning goes back to its author alone**: the same model (`runs.model_id`), on the same connection
+  (`runs.model_credential_id`). Any other model reads the text, the calls and their results. A model
+  alias hides what serves it, so it is given no reasoning back.
+- **A turn that did not finish keeps what it finished.** A cancelled message keeps its text; its
+  open reasoning and its calls, which never ran, are left out. A message the output limit cut is kept
+  whole but for the reasoning it ends on, which a provider refuses with nothing after it, and with the
+  errors Pi answered its calls with: the model read both and went on. A call whose result was never
+  recorded is answered as having none.
+- **The system prompt is built anew**, never replayed, and holds nothing that changes from one run to
+  the next: the launch instant, the time budget, the folder of a child in a shared workspace and the
+  files are stated in the task message.
+- **The session id is the conversation's** (`piSessionId`), so two runs that continue the same turn at
+  once share a cache key and nothing else.
+
+### What its message says
+
+`renderPlatformPrompt` with `continues` writes the new turn's task: the launch, this turn's input and
+files, and what the conversation does not already hold. The agent's prompt is not repeated (it is a
+text the run never fills in: input values are always listed under `## User Input`), unless the draft's
+changed since.
+
+- **The state (checkpoint, pinned slots, memories) is stated when it differs from what the model
+  knows** (`readKnownContext`, `afps-runtime/src/bundle/carried-state.ts`): for each value, the newest
+  of what a task message of the conversation stated and what a successful `pin` of it wrote. What
+  someone else changed since is stated again, what was deleted is said to be. What a summary replaced
+  is no longer known, so it is stated again.
+- **A previous turn that was cancelled, failed or ran out of time is named as such**, with the advice
+  to check what its last actions did.
+- **The files of earlier turns are given back** (`FILES.md` "Between two turns"), in the same
+  `## Files` list as this turn's, after them and told apart; those left out are named below it with the
+  reason. A run without a sandbox reads them by URI, like its input files.
+- **The rest of a workspace is lost, and a run that has one is told so**: drafts, downloads, saved tool
+  results, installed packages, processes. A child in a shared workspace may still find what an
+  earlier run left there: it is told to check. A large result set aside
+  (`appstrate://tool-output/…`) lives as long as its run: reading one of an earlier turn answers to
+  call its tool again.
+
+### After a summary
+
+A summary keeps no word of the agent's prompt, so every run, continued or not, is given it back right
+after the summary (`createPromptReturn`, `transcript/given-back.ts`, whose bound and budget the chat's
+skills share): in full when it fits, else its start, and never when the history kept still holds it.
+Like the chat's skills it is in no session and on no transcript.
 
 ## Launch
 
@@ -168,7 +257,7 @@ has one sandbox, the root's, and under a `separate` child the shared ones use th
   `/internal/integration-calls` with it, so the ingestion route judges the child as it judges any
   run. At its end only its own records are waited for. See `SIDECAR.md`, **Calling run**.
 - **Files.** What the platform places for a sharer (skills, input files, large results) goes under
-  `.runs/<runId>/`, in the usual layout; its prompt states those paths, and names the folder only
+  `.runs/<runId>/`, in the usual layout; its task states those paths, and names the folder only
   when its skills or input files are there. A sharer whose own
   integrations give it no workspace gets nothing placed. Who publishes `outputs/`:
   `FILES.md`, "`workspace/outputs/` sweep".

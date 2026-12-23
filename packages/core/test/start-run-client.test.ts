@@ -1115,6 +1115,48 @@ describe("launchStartRun launch body", () => {
     expect(captured()).toBeUndefined();
   });
 
+  it("kind:agent continues the run previous_response_id names", async () => {
+    const { fetchImpl, captured } = captureLaunch();
+    const result = await launchStartRun(
+      {
+        kind: "agent",
+        scope: "@acme",
+        name: "writer",
+        input: { message: "Shorter" },
+        previous_response_id: "run_0",
+      },
+      { origin: "https://test.local", headers: {}, fetch: fetchImpl },
+    );
+    expect(result.ok).toBe(true);
+    expect(captured()?.body).toEqual({
+      input: { message: "Shorter" },
+      previous_response_id: "run_0",
+    });
+  });
+
+  it("refuses a previous_response_id the launch could not honour, before dispatch", async () => {
+    const { fetchImpl, captured } = captureLaunch();
+    const agent = { kind: "agent", scope: "@acme", name: "writer" };
+    const inline = { kind: "inline", manifest: { display_name: "Report" }, prompt: "do it" };
+    for (const args of [
+      { ...agent, previous_response_id: "" },
+      { ...agent, previous_response_id: null },
+      { ...agent, previous_response_id: ["run_0"] },
+      { ...inline, previous_response_id: "run_0" },
+    ]) {
+      const result = await launchStartRun(args, {
+        origin: "https://test.local",
+        headers: {},
+        fetch: fetchImpl,
+      });
+      expect(result).toMatchObject({
+        ok: false,
+        step: { payload: { code: "invalid_argument", arguments: ["previous_response_id"] } },
+      });
+    }
+    expect(captured()).toBeUndefined();
+  });
+
   // `connection_overrides` is the documented retry for a 409
   // `must_choose_connection`. Dropped anywhere along the way, every retry hits
   // the same 409 with nothing saying why, and the model has no way out.

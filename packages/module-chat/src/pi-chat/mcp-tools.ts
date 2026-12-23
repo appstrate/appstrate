@@ -43,7 +43,7 @@ import {
   TOOL_PRESENTATION_META_KEY,
   type ToolPresentation,
 } from "@appstrate/core/mcp-presentation";
-import { parseSkillUri, SKILL_URI_PREFIX } from "@appstrate/core/skill-address";
+import { parseSkillUri } from "@appstrate/core/skill-address";
 import { SKILL_DEFINITION_META_KEY } from "@appstrate/core/skill-uri";
 import { RESULT_NOTE_META_KEY } from "@appstrate/core/chat-contract";
 import { unwrapMcpResult } from "@appstrate/core/mcp-result";
@@ -97,15 +97,17 @@ import {
 const START_RUN_TOOL = "start_run";
 const SEARCH_TOOL = "search";
 
+type TextBlock = { type: "text"; text: string; annotations?: unknown; _meta?: unknown };
+
 /** Pi `AgentToolResult`-shaped payload (text content + structured details). */
 interface PiToolResult {
-  content: Array<
-    | { type: "text"; text: string; annotations?: unknown; _meta?: unknown }
-    | { type: "image"; data: string; mimeType: string }
-  >;
+  content: Array<TextBlock | { type: "image"; data: string; mimeType: string }>;
   isError?: true;
-  /** Local receipts replacing live file contents on SSE and in replay. */
-  persistedContent?: Array<{ type: "text"; text: string; annotations?: unknown; _meta?: unknown }>;
+  /**
+   * `content` with a pointer in place of each block whose bytes the transcript never holds (an
+   * image, a PDF): what is stored, and what the next turns send. Absent when it holds none.
+   */
+  persistedContent?: TextBlock[];
   details: unknown;
   /**
    * Typed connect offers for the UI cards — one per connect URL the payload
@@ -292,14 +294,15 @@ async function relayedToolResult(
     if (block.type === "image") content[index] = await liveRelayedImage(block, sendsImages);
   }
   const persistedContent = content.map((block) =>
-    block.type === "text"
-      ? block
-      : {
-          type: "text" as const,
-          text: `[image ${block.mimeType}, ${Buffer.byteLength(block.data, "base64")} bytes, read for this turn]`,
-        },
+    block.type === "text" ? block : unstoredBlock("image", block.mimeType, block.data),
   );
   return { ...projected, content, persistedContent };
+}
+
+/** What stands on the transcript for a block of base64 `data` the model was given this turn. */
+function unstoredBlock(kind: "image" | "file", mimeType: string, data: string): TextBlock {
+  const bytes = Buffer.byteLength(data, "base64");
+  return { type: "text", text: `[${kind} ${mimeType}, ${bytes} bytes, read for this turn]` };
 }
 
 interface PlatformMcpTools {
@@ -429,7 +432,7 @@ export function withTurnBudgetNote(
   return {
     ...result,
     content: [...result.content, note],
-    // What is stored ends with the note too: readers drop the note by its marker.
+    // What is stored ends with the note too: the next turns send what the model read.
     ...(result.persistedContent && { persistedContent: [...result.persistedContent, note] }),
   };
 }
@@ -638,15 +641,6 @@ function refusalToolResult(
   );
 }
 
-/** A read of a skill's text, kept whole in the replay so its procedure still applies on later turns. */
-function keepsSkillText(uri: unknown, resources: readonly object[]): boolean {
-  return (
-    typeof uri === "string" &&
-    uri.startsWith(SKILL_URI_PREFIX) &&
-    resources.every((resource) => "text" in resource)
-  );
-}
-
 /**
  * The platform's meta-tools of one turn as one tool source, served by the platform MCP client
  * under their unprefixed names. What the turn announces is what its server serves: the cached
@@ -837,14 +831,12 @@ async function finishPlatformResult(
         ...meta,
         ...acted,
         content: [...meta.content, ...file.content],
-        ...(keepsSkillText(args.uri, resources)
-          ? {}
-          : {
-              persistedContent: [
-                ...meta.content.flatMap((block) => (block.type === "text" ? [block] : [])),
-                ...file.receipts,
-              ],
-            }),
+        ...(file.persistedContent && {
+          persistedContent: [
+            ...meta.content.filter((block) => block.type === "text"),
+            ...file.persistedContent,
+          ],
+        }),
       },
       turnBudget,
     );
@@ -979,12 +971,7 @@ function makeReadResourceExtension(
       if (fileSpace && organization.spaces.some((space) => space.id === fileSpace)) {
         await organization.touch(fileSpace);
       }
-      const { content, receipts } = await liveResources(result.contents, opts, toolCallId);
-      return {
-        content,
-        details: { uri },
-        ...(keepsSkillText(uri, result.contents) ? {} : { persistedContent: receipts }),
-      };
+      return { ...(await liveResources(result.contents, opts, toolCallId)), details: { uri } };
     },
   });
   return withTurnBudgetNotes(readResource, turnBudget);
@@ -1020,9 +1007,14 @@ async function liveResources(
   resources: Awaited<ReturnType<AppstrateMcpClient["readResource"]>>["contents"],
   opts: Pick<BuildPlatformMcpToolsOptions, "fileDelivery" | "pdfInput">,
   toolCallId: string,
-) {
+): Promise<Pick<PiToolResult, "content" | "persistedContent">> {
   const content: PiToolResult["content"] = [];
-  const receipts: NonNullable<PiToolResult["persistedContent"]> = [];
+  const stored: TextBlock[] = [];
+  const both = (block: TextBlock) => {
+    content.push(block);
+    stored.push(block);
+  };
+  let unstored = false;
   for (const resource of resources) {
     const mimeType = normalizeMime(resource.mimeType) || "application/octet-stream";
     const text = "text" in resource ? resource.text : undefined;
@@ -1032,28 +1024,30 @@ async function liveResources(
     if (size > (text !== undefined ? RESOURCE_TEXT_MAX_BYTES : RESOURCE_BLOB_MAX_BYTES)) {
       note = RESOURCE_OVERSIZED_NOTE;
     } else if (text !== undefined) {
-      content.push({ type: "text", text });
+      both({ type: "text", text });
     } else if (mimeType === "application/pdf" && opts.pdfInput) {
       const name = resource._meta?.[FILE_NAME_META_KEY];
       const pdf = opts.pdfInput.add(
         { name: typeof name === "string" && name ? name : "document.pdf", data: blob },
         toolCallId,
       );
-      if ("reference" in pdf) content.push({ type: "text", text: pdf.reference });
-      else note = pdf.note;
+      if ("reference" in pdf) {
+        content.push({ type: "text", text: pdf.reference });
+        stored.push(unstoredBlock("file", mimeType, blob));
+        unstored = true;
+      } else note = pdf.note;
     } else if (isRasterImageMime(mimeType) && opts.fileDelivery.image) {
       content.push({ type: "image", mimeType, data: blob });
+      stored.push(unstoredBlock("image", mimeType, blob));
+      unstored = true;
     } else {
       note = "This file format cannot be read by the current model.";
     }
-    const receipt = {
-      type: "text" as const,
-      text: JSON.stringify({ uri: resource.uri, mimeType, size, note }),
-    };
-    receipts.push(receipt);
-    if (text === undefined || note === RESOURCE_OVERSIZED_NOTE) content.push(receipt);
+    if (text === undefined || note === RESOURCE_OVERSIZED_NOTE) {
+      both({ type: "text", text: JSON.stringify({ uri: resource.uri, mimeType, size, note }) });
+    }
   }
-  return { content, receipts };
+  return { content, ...(unstored && { persistedContent: stored }) };
 }
 
 /**

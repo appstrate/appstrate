@@ -184,6 +184,35 @@ describe("NOTIFY triggers (regression)", () => {
     ]);
   });
 
+  it("notify_run_change names the run a turn continues, and says when it is deleted", async () => {
+    const frames: Array<Record<string, unknown>> = [];
+    await listenClient.listen("run_update", (raw) => {
+      frames.push(JSON.parse(raw) as Record<string, unknown>);
+    });
+    const seed = (turn: { previousRunId?: string; conversationId?: string } = {}) =>
+      seedRun({
+        packageId: "@notifyorg/trigger-agent",
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        ...turn,
+      });
+    const opening = await seed();
+    const next = await seed({ previousRunId: opening.id, conversationId: opening.id });
+    await db.delete(runs).where(eq(runs.id, opening.id));
+
+    const framesOf = () =>
+      frames
+        .filter((f) => f.id === next.id)
+        .map((f) => [f.operation, f.previous_response_id, f.conversation_id]);
+    for (let i = 0; i < 40 && framesOf().length < 2; i++) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    expect(framesOf()).toEqual([
+      ["INSERT", opening.id, opening.id],
+      ["UPDATE", null, opening.id],
+    ]);
+  });
+
   // Same defect, worse blast radius: `notify_run_change` interpolates
   // `runs.error`, and it fires on the finalize UPDATE. A raise there rolls the
   // finalize back and leaves the run stuck in 'running' forever.

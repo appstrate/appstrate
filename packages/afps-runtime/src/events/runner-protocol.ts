@@ -16,10 +16,11 @@
  * A run the platform hosts never sends it: its loop hands its events to the
  * ingestion in-process.
  *
- * Version `2`: a run reports its transcript as `appstrate.transcript.entry` events, one settled
- * entry each, and its usage as `appstrate.metric`.
+ * Version `3`: a run reports its transcript as `appstrate.transcript.entry` events, one settled
+ * entry each, and its usage as `appstrate.metric`. An assistant entry names what its provider needs
+ * to read it back (a text's `signature`, its `effort`) and its `time_to_first_token_ms`.
  */
-export const RUNNER_PROTOCOL_VERSION = "2";
+export const RUNNER_PROTOCOL_VERSION = "3";
 
 /** Request header carrying {@link RUNNER_PROTOCOL_VERSION}. */
 export const RUNNER_PROTOCOL_HEADER = "Appstrate-Runner-Protocol";

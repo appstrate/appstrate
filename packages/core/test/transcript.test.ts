@@ -4,22 +4,25 @@ import { describe, it, expect } from "bun:test";
 import { CHAT_MESSAGE_MAX_BYTES } from "../src/chat-message.ts";
 import {
   boundTranscriptEntry,
+  fitTranscriptEntry,
+  isCutPart,
   publicTranscriptEntrySchema,
   runLaunchedStepDataSchema,
   toPublicTranscriptEntry,
-  TRANSCRIPT_PART_BYTE_LIMIT,
-  TRANSCRIPT_USER_TEXT_BUDGET_FACTOR,
+  TRANSCRIPT_ENTRY_BYTE_LIMIT,
   transcriptEntryBodySchema,
   type TranscriptEntry,
   type TranscriptEntryBody,
 } from "../src/transcript.ts";
+
+const KIB = 1024;
 
 const assistant: TranscriptEntryBody = {
   kind: "message",
   role: "assistant",
   parts: [
     { type: "reasoning", content: "Let me look.", signature: "sig_opaque" },
-    { type: "text", content: "Looking it up." },
+    { type: "text", content: "Looking it up.", signature: "msg_opaque" },
     {
       type: "tool_call",
       id: "call_1",
@@ -34,6 +37,7 @@ const assistant: TranscriptEntryBody = {
   ],
   finish_reason: "tool_call",
   model: "claude-sonnet",
+  effort: "medium",
   usage: { input_tokens: 10, output_tokens: 5 },
 };
 
@@ -183,7 +187,7 @@ describe("entry `message` key and served `turn_id`", () => {
 });
 
 describe("toPublicTranscriptEntry", () => {
-  it("strips every reasoning signature and keeps the rest", () => {
+  it("strips what only the model's provider reads and keeps the rest", () => {
     const entry: TranscriptEntry = {
       ...assistant,
       id: "7",
@@ -196,6 +200,7 @@ describe("toPublicTranscriptEntry", () => {
     const served = toPublicTranscriptEntry(entry);
     expect(JSON.stringify(served)).not.toContain("sig_opaque");
     expect(JSON.stringify(served)).not.toContain('"signature"');
+    expect(served).not.toHaveProperty("effort");
     expect(publicTranscriptEntrySchema.safeParse(served).success).toBe(true);
     expect(served).toMatchObject({ id: "7", turn_id: "run_1", finish_reason: "tool_call" });
   });
@@ -248,7 +253,17 @@ describe("boundTranscriptEntry", () => {
     });
   });
 
-  it("keeps a reasoning signature when the content fits", () => {
+  it("keeps a signature when the content fits, and drops it with a cut text", () => {
+    const signed: TranscriptEntryBody = {
+      kind: "message",
+      role: "assistant",
+      parts: [{ type: "text", content: long, signature: "msg_1" }],
+    };
+    expect(boundTranscriptEntry(signed, 64)).toMatchObject({
+      parts: [{ content: expect.stringContaining("truncated") }],
+    });
+    expect(JSON.stringify(boundTranscriptEntry(signed, 64))).not.toContain("signature");
+
     const entry = assistant;
     expect(boundTranscriptEntry(entry, 10_000)).toEqual(entry);
   });
@@ -297,7 +312,6 @@ describe("boundTranscriptEntry", () => {
   });
 
   it("bounding twice at the part budget keeps the original size", () => {
-    // A producer bounds each entry, and the store bounds it again with the same budget.
     const entry: TranscriptEntryBody = {
       kind: "message",
       role: "assistant",
@@ -306,10 +320,10 @@ describe("boundTranscriptEntry", () => {
         { type: "tool_call", id: "c", name: "t", arguments: { q: "q".repeat(100_000) } },
       ],
     };
-    const once = boundTranscriptEntry(entry, TRANSCRIPT_PART_BYTE_LIMIT);
+    const once = boundTranscriptEntry(entry, 64 * KIB);
     if (once.kind !== "message" || once.role !== "assistant") throw new Error("shape");
     expect((once.parts[0] as { content: string }).content).toEndWith("…(truncated, 100000 bytes)");
-    expect(boundTranscriptEntry(once, TRANSCRIPT_PART_BYTE_LIMIT)).toEqual(once);
+    expect(boundTranscriptEntry(once, 64 * KIB)).toEqual(once);
 
     const tool = boundTranscriptEntry(
       {
@@ -318,21 +332,21 @@ describe("boundTranscriptEntry", () => {
           { type: "tool_call_response", id: "c", response: "r".repeat(70_000), is_error: false },
         ],
       },
-      TRANSCRIPT_PART_BYTE_LIMIT,
+      64 * KIB,
     );
-    expect(boundTranscriptEntry(tool, TRANSCRIPT_PART_BYTE_LIMIT)).toEqual(tool);
+    expect(boundTranscriptEntry(tool, 64 * KIB)).toEqual(tool);
   });
 
   it("cuts a text over the part budget that only ends like a cut", () => {
     const content = `${"u".repeat(70_000)}…(truncated, 99999 bytes)`;
     const bounded = boundTranscriptEntry(
       { kind: "message", role: "assistant", parts: [{ type: "text", content }] },
-      TRANSCRIPT_PART_BYTE_LIMIT,
+      64 * KIB,
     );
     expect(bounded).toMatchObject({
       parts: [
         {
-          content: `${"u".repeat(TRANSCRIPT_PART_BYTE_LIMIT)}…(truncated, ${Buffer.byteLength(content)} bytes)`,
+          content: `${"u".repeat(64 * KIB)}…(truncated, ${Buffer.byteLength(content)} bytes)`,
         },
       ],
     });
@@ -353,14 +367,14 @@ describe("boundTranscriptEntry, what a person wrote", () => {
 
   it("keeps a user text of 150 000 bytes whole at the part budget", () => {
     const entry = userText("u".repeat(150_000));
-    expect(boundTranscriptEntry(entry, TRANSCRIPT_PART_BYTE_LIMIT)).toEqual(entry);
+    expect(boundTranscriptEntry(entry, 64 * KIB)).toEqual(entry);
   });
 
   it("keeps a user text of the size a message is accepted at, and cuts one past it", () => {
     const whole = userText("u".repeat(CHAT_MESSAGE_MAX_BYTES));
-    expect(boundTranscriptEntry(whole, TRANSCRIPT_PART_BYTE_LIMIT)).toEqual(whole);
+    expect(boundTranscriptEntry(whole, 64 * KIB)).toEqual(whole);
     const over = userText("u".repeat(CHAT_MESSAGE_MAX_BYTES + 1));
-    const cut = contentOf(boundTranscriptEntry(over, TRANSCRIPT_PART_BYTE_LIMIT));
+    const cut = contentOf(boundTranscriptEntry(over, 64 * KIB));
     expect(cut).toEndWith(`…(truncated, ${CHAT_MESSAGE_MAX_BYTES + 1} bytes)`);
     expect(Buffer.byteLength(cut)).toBeLessThan(CHAT_MESSAGE_MAX_BYTES + 100);
   });
@@ -372,12 +386,10 @@ describe("boundTranscriptEntry, what a person wrote", () => {
         role: "assistant",
         parts: [{ type: "text", content: "a".repeat(150_000) }],
       },
-      TRANSCRIPT_PART_BYTE_LIMIT,
+      64 * KIB,
     );
     expect(contentOf(assistantCut)).toEndWith("…(truncated, 150000 bytes)");
-    expect(Buffer.byteLength(contentOf(assistantCut))).toBeLessThan(
-      TRANSCRIPT_PART_BYTE_LIMIT + 100,
-    );
+    expect(Buffer.byteLength(contentOf(assistantCut))).toBeLessThan(64 * KIB + 100);
 
     const tool = boundTranscriptEntry(
       {
@@ -386,7 +398,7 @@ describe("boundTranscriptEntry, what a person wrote", () => {
           { type: "tool_call_response", id: "c", response: "r".repeat(150_000), is_error: false },
         ],
       },
-      TRANSCRIPT_PART_BYTE_LIMIT,
+      64 * KIB,
     );
     if (tool.kind !== "message" || tool.role !== "tool") throw new Error("shape");
     expect(tool.parts[0]!.response as string).toEndWith("…(truncated, 150000 bytes)");
@@ -399,17 +411,86 @@ describe("boundTranscriptEntry, what a person wrote", () => {
           { type: "agent_launch", name: "run", title: "Run", instructions: "i".repeat(150_000) },
         ],
       },
-      TRANSCRIPT_PART_BYTE_LIMIT,
+      64 * KIB,
     );
     if (launch.kind !== "message" || launch.role !== "user") throw new Error("shape");
     const instructions = (launch.parts[0] as { instructions: string }).instructions;
     expect(instructions).toEndWith("…(truncated, 150000 bytes)");
-    expect(Buffer.byteLength(instructions)).toBeLessThan(TRANSCRIPT_PART_BYTE_LIMIT + 100);
+    expect(Buffer.byteLength(instructions)).toBeLessThan(64 * KIB + 100);
+  });
+});
+
+describe("fitTranscriptEntry", () => {
+  const user = (...contents: string[]): TranscriptEntryBody => ({
+    kind: "message",
+    role: "user",
+    parts: contents.map((content) => ({ type: "text" as const, content })),
+  });
+  const response = (...sizes: number[]): TranscriptEntryBody => ({
+    kind: "message",
+    role: "tool",
+    parts: sizes.map((size, at) => ({
+      type: "tool_call_response" as const,
+      id: `c${at}`,
+      response: "r".repeat(size),
+      is_error: false,
+    })),
   });
 
-  it("is tied to the size a chat message is accepted at", () => {
-    expect(TRANSCRIPT_PART_BYTE_LIMIT * TRANSCRIPT_USER_TEXT_BUDGET_FACTOR).toBe(
-      CHAT_MESSAGE_MAX_BYTES,
+  it("keeps an entry within the limit whole, whatever the size of its parts", () => {
+    for (const entry of [
+      response(500 * KIB),
+      user("m".repeat(CHAT_MESSAGE_MAX_BYTES)),
+      assistant,
+    ]) {
+      const fitted = fitTranscriptEntry(entry);
+      expect(fitted.entry).toBe(entry);
+      expect(fitted.storedBytes).toBe(fitted.bytes);
+    }
+  });
+
+  it("bounds the parts of an entry over the limit, no more than it takes", () => {
+    const fitted = fitTranscriptEntry(response(600 * KIB, 10 * KIB));
+    expect(fitted.partBudgetBytes).toBe(256 * KIB);
+    expect(fitted.storedBytes).toBeLessThanOrEqual(TRANSCRIPT_ENTRY_BYTE_LIMIT);
+    expect(fitted.entry).toMatchObject({
+      parts: [
+        { response: expect.stringContaining(`…(truncated, ${600 * KIB} bytes)`) },
+        { response: "r".repeat(10 * KIB) },
+      ],
+    });
+    const twoTexts = user("m".repeat(CHAT_MESSAGE_MAX_BYTES), "n".repeat(CHAT_MESSAGE_MAX_BYTES));
+    expect(fitTranscriptEntry(twoTexts).storedBytes).toBeLessThanOrEqual(
+      TRANSCRIPT_ENTRY_BYTE_LIMIT,
     );
+  });
+
+  it("changes nothing on an entry already fitted", () => {
+    const { entry } = fitTranscriptEntry(response(600 * KIB));
+    expect(fitTranscriptEntry(entry).entry).toBe(entry);
+  });
+
+  it("leaves a text that can be told from one kept whole, at any budget", () => {
+    const contents = ({ entry }: { entry: TranscriptEntryBody }) =>
+      entry.kind === "message"
+        ? entry.parts.map((part) => (part.type === "text" ? part.content : ""))
+        : [];
+    const [long, short] = contents(fitTranscriptEntry(user("m".repeat(600 * KIB), "short")));
+    expect([long!, short!].map(isCutPart)).toEqual([true, false]);
+    const many = Array.from({ length: 4000 }, () => "p".repeat(2000));
+    expect(contents(fitTranscriptEntry(user(...many))).every(isCutPart)).toBe(true);
+    expect(isCutPart("It said …(truncated, 9 bytes)")).toBe(false);
+  });
+
+  it("keeps an entry no budget fits, at the smallest", () => {
+    const fitted = fitTranscriptEntry(
+      user(...Array.from({ length: 4000 }, () => "p".repeat(2000))),
+    );
+    expect(fitted.partBudgetBytes).toBe(256);
+    if (fitted.entry.kind !== "message") throw new Error("shape");
+    expect(fitted.entry.parts).toHaveLength(4000);
+    expect(fitted.entry.parts[0]).toMatchObject({
+      content: expect.stringContaining("…(truncated, 2000 bytes)"),
+    });
   });
 });

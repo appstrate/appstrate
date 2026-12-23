@@ -337,6 +337,7 @@ async function openSources(
       finishResult: input.finishResult,
       onRequiredFailure: (source, error) => input.onRequiredFailure(source.integrationId, error),
       log: { warn: (message, data) => logger.warn(message, { runId: host.id, ...data }) },
+      signal: input.signal,
     },
   );
 

@@ -44,8 +44,8 @@ export interface ResourceText {
 interface RunResources {
   runId: string;
   bundle: Bundle;
-  /** The input files it reads by URI: `plan.files` without a sandbox, none with one. */
-  files: readonly FileReference[];
+  /** The input files it reads by URI. Absent for a run with a workspace, which holds them. */
+  files?: readonly FileReference[];
   /**
    * The whole result of a run it launched, by run id, or where that run stands while it runs,
    * throwing why there is neither to read; null for a run it did not launch. Absent for a run that
@@ -99,18 +99,20 @@ export function listRunInputFiles(files: readonly FileReference[]): PromptViewUp
     size: file.size,
     type: normalizeMime(file.type),
     ...(isReadable(file) ? {} : { unreadable: true as const }),
+    ...(file.givenBack ? { givenBack: file.givenBack } : {}),
   }));
 }
 
-/** `read_resource`'s description for one run: the URIs its resolver serves, and no other. */
+/**
+ * `read_resource`'s description for one run: the URIs its resolver serves, and no other. It says
+ * nothing of the files a launch brought: a provider caches the tools before the conversation.
+ */
 export function describeRunResources(resources: RunResources): string {
   const kinds = bundleResourceKinds(resources.bundle);
   const served = [
     ...(kinds.skills ? ["a skill's file (`skill://…`)"] : []),
     ...(kinds.integrations ? ["an integration's documentation (`integration://…`)"] : []),
-    ...(resources.files.some(isReadable)
-      ? ["a file the run was launched with (`appstrate://run-input/…`)"]
-      : []),
+    ...(resources.files ? ["a file the run was launched with (`appstrate://run-input/…`)"] : []),
     ...(resources.readChildResult
       ? [
           "a child run's result you received cut, in whole, or where that child stands while it " +
@@ -136,7 +138,7 @@ export function createRunResourceResolver(
   store: LargeResultStore,
   owner: LargeResultOwner,
 ): (uri: string, signal?: AbortSignal) => Promise<ResourceText | null> {
-  const byUri = new Map(resources.files.map((file) => [runInputUri(file), file]));
+  const byUri = new Map((resources.files ?? []).map((file) => [runInputUri(file), file]));
   return async (uri, signal) => {
     const document = readBundleResource(resources.bundle, uri);
     if (document) return document;

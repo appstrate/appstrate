@@ -172,7 +172,11 @@ describe("run event ingestion — CAS closed against finalize (CRIT-12)", () => 
       webhookId: `msg_${crypto.randomUUID()}`,
     });
 
-    expect(outcome).toEqual({ status: "persisted", sequence: 1 });
+    expect(outcome).toEqual({
+      status: "persisted",
+      sequence: 1,
+      receipt: { entryId: expect.any(String) },
+    });
 
     const row = await readRun(runId);
     expect(row.lastEventSequence).toBe(1);

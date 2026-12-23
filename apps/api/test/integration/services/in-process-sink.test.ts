@@ -99,6 +99,23 @@ describe("in-process event sink", () => {
     expect((await readRun(runId)).lastEventSequence).toBe(3);
   });
 
+  it("answers an entry with the id it is stored under, and nothing for one it did not store", async () => {
+    const runId = await seedOpenRun(ctx);
+    const sink = await openInProcessEventSink(runId);
+    const invalid = transcriptEntryEvent(runId, { kind: "nonsense" } as never);
+
+    const receipts = await Promise.all(
+      [progress(runId, "one"), invalid, progress(runId, "two")].map((e) => sink.handle(e)),
+    );
+
+    const [one, , two] = await runTranscriptRows(runId);
+    expect(receipts).toEqual([
+      { entryId: String(one!.id) },
+      undefined,
+      { entryId: String(two!.id) },
+    ]);
+  });
+
   it("continues after the run's last persisted sequence", async () => {
     const runId = await seedOpenRun(ctx, { lastEventSequence: 4 });
     const sink = await openInProcessEventSink(runId);

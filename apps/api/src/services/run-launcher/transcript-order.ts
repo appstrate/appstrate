@@ -11,6 +11,7 @@
  *    `settled` once the store answered, stored or not.
  */
 
+import type { EventReceipt } from "@appstrate/afps-runtime/interfaces";
 import type { RunEvent } from "@appstrate/afps-runtime/types";
 import { TRANSCRIPT_ENTRY_EVENT, transcriptEntryEvent } from "@appstrate/afps-runtime/events";
 import type { TerminalRunResult } from "@appstrate/afps-runtime/runner";
@@ -60,7 +61,7 @@ export function orderedRunSink(
     await Promise.all(steps.map((step) => opened.handle(step).catch(report(step))));
   };
 
-  const handle = (event: RunEvent): Promise<void> => {
+  const handle = (event: RunEvent): Promise<EventReceipt | void> => {
     const entry = entryOf(event);
     if (held && entry?.kind === "step") {
       held.push(event);

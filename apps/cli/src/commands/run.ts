@@ -542,6 +542,7 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
         ? { thinkingLevel: inheritedConfig.generation.reasoning_level }
         : {}),
       ...renderLocalPrompt(promptInputs),
+      agentPrompt: promptInputs.template,
       cwd: workspaceDir,
       agentDir: path.join(workspaceDir, ".pi-agent"),
       extensionFactories: [...extensionFactories, ...integrationDocReader(bundle)],

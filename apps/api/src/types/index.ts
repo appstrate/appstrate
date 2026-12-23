@@ -91,6 +91,8 @@ export type AppEnv = {
     /** Declared by the strategy, or by core for its two paths — see `PrincipalKind`. */
     principalKind: import("@appstrate/core/module").PrincipalKind;
     apiKeyId: string | null;
+    /** What authenticated the request, as the signals that end a stream name it. */
+    credential: import("../services/realtime.ts").StreamCredential;
     spaceId: string; // from API key auth or resolved by space-context middleware (X-Space-Id)
     /** The space the credential itself pins (API key, strategy); `X-Space-Id` never sets it. */
     credentialSpaceId?: string;

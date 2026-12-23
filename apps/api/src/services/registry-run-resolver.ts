@@ -22,9 +22,9 @@
  *
  * Access control: the package must exist in the org's catalog AND be runnable
  * in the calling space — {@link agentExecutionBlock}, PLACED here and ACTIVE
- * here, the same verdict `requireActiveAgent()` puts in front of the three
- * other execution doors and the scheduler tick reads. This is the FOURTH door
- * and it asks the whole question: the activation half alone would run an ORPHAN
+ * here, the same verdict `requireActiveAgent()` puts in front of the
+ * other execution doors and the scheduler tick reads. This door has no such
+ * middleware and it asks the whole question: the activation half alone would run an ORPHAN
  * placement from a space every HTTP door refuses to serve it to.
  *
  * The two verdicts are rendered differently on purpose. `not_active` names the

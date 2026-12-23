@@ -11,9 +11,9 @@
  *     one refusal, `404 agent_not_found`, to a caller whose space holds no
  *     placement at all: that space learns nothing about the agent, which is
  *     why the status is 404 on both branches and never 403;
- *   - `requireActiveAgent()` asks ACTIVATION, and only the three doors that
+ *   - `requireActiveAgent()` asks ACTIVATION, and only the four doors that
  *     make an agent run mount it: `POST …/run` (a rerun is the same route),
- *     `POST …/schedules` and `GET …/bundle`. It answers
+ *     `POST /api/responses`, `POST …/schedules` and `GET …/bundle`. It answers
  *     `404 agent_not_active_in_space` and names the call that repairs the
  *     state — the caller can already see this agent, so the switch is not a
  *     disclosure, and an opaque "not found" would send them hunting for a typo.
@@ -71,7 +71,7 @@ function headers() {
   return authHeaders(ctx);
 }
 
-/** The three doors that make the agent RUN. */
+/** The four doors that make the agent RUN. */
 function executionDoors(packageId: string) {
   const h = headers();
   const json = { ...h, "Content-Type": "application/json" };
@@ -87,6 +87,12 @@ function executionDoors(packageId: string) {
         method: "POST",
         headers: json,
         body: JSON.stringify({ rerun_from: "run_00000000-0000-4000-8000-000000000000" }),
+      }),
+    response: () =>
+      app.request("/api/responses", {
+        method: "POST",
+        headers: json,
+        body: JSON.stringify({ model: `${packageId}@draft`, input: "Hi" }),
       }),
     schedule: () =>
       app.request(`/api/agents/${packageId}/schedules`, {
@@ -152,8 +158,8 @@ async function codeOf(res: Response): Promise<{ status: number; code?: string }>
   const body = (await res
     .clone()
     .json()
-    .catch(() => ({}))) as { code?: string };
-  return { status: res.status, code: body.code };
+    .catch(() => ({}))) as { code?: string; error?: { code: string } };
+  return { status: res.status, code: body.code ?? body.error?.code };
 }
 
 beforeEach(async () => {
@@ -171,7 +177,7 @@ beforeEach(async () => {
 });
 
 describe("a placed-but-switched-off agent", () => {
-  it("is refused on the three execution doors, and only there", async () => {
+  it("is refused on the four execution doors, and only there", async () => {
     for (const [name, call] of Object.entries(executionDoors(OFF))) {
       const got = await codeOf(await call());
       expect({ name, ...got }).toEqual({
@@ -649,7 +655,7 @@ describe("the activation gate is mounted where the contract says, and nowhere el
     return chains;
   }
 
-  it("mounts `requireActiveAgent()` on exactly the three execution doors", async () => {
+  it("mounts `requireActiveAgent()` on exactly the four execution doors", async () => {
     // A LIST, not a count: the routes that ask the execution question are the
     // contract of R30, and copying a neighbouring route is exactly how a read
     // acquires an execution gate it was never meant to have.
@@ -661,6 +667,7 @@ describe("the activation gate is mounted where the contract says, and nowhere el
       "GET /api/agents/:scope/:name/bundle",
       "POST /api/agents/:scope/:name/run",
       "POST /api/agents/:scope/:name/schedules",
+      "POST /api/responses",
     ]);
   });
 

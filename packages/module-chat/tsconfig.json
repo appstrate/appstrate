@@ -22,6 +22,7 @@
     "test/chat-stream-spaces.test.ts",
     "test/chat-usage-attribution.test.ts",
     "test/injected-skill-read.test.ts",
+    "test/large-result-served.test.ts",
     "test/list-models.test.ts",
     "test/notice-single-writer.test.ts",
     "test/operation-index-policy.test.ts",

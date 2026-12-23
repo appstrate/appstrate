@@ -26,8 +26,7 @@ import { parseFileUri } from "@appstrate/core/file-uri";
 import { ALL_SPACES, chatConversationPath } from "@appstrate/core/dashboard-addresses";
 import { submittedChatMessageSchema } from "@appstrate/core/chat-message";
 import {
-  boundTranscriptEntry,
-  TRANSCRIPT_PART_BYTE_LIMIT,
+  fitTranscriptEntry,
   type TranscriptEntry,
   type TranscriptEntryBody,
 } from "@appstrate/core/transcript";
@@ -599,10 +598,7 @@ ${contextBlock}`;
         throw invalidRequest("The message carries nothing to send.", "message");
       }
       // The model reads the entry as the store keeps it, now and on every later turn.
-      const entry = boundTranscriptEntry(
-        userEntry.entry,
-        TRANSCRIPT_PART_BYTE_LIMIT,
-      ) as UserEntryBody;
+      const entry = fitTranscriptEntry(userEntry.entry).entry as UserEntryBody;
       const position = await storeUserEntry(deps.transcript, {
         orgId,
         sessionId: chatSessionId,

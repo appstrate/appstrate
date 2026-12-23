@@ -829,7 +829,6 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
 
   it("stores an entry over the row budget bounded with its marker, never dropped", async () => {
     const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
-    // Each part fits the producer's part budget; together they exceed the row budget.
     const parts = Array.from({ length: 12 }, (_, i) => ({
       type: "tool_call_response" as const,
       id: `c${i}`,

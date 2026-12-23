@@ -14,7 +14,7 @@ import {
   GitBranch,
   type LucideIcon,
 } from "lucide-react";
-import type { EnrichedRun, OriginRun } from "@appstrate/shared-types";
+import type { EnrichedRun, RelatedRun } from "@appstrate/shared-types";
 import { cn } from "@appstrate/ui/cn";
 import type { NamedRun } from "../hooks/use-run-agent-name";
 import { useRunPageHref } from "../hooks/use-run-page-href";
@@ -60,7 +60,7 @@ function OriginRunLine({
   agentName,
   actor,
 }: {
-  origin: OriginRun;
+  origin: RelatedRun;
   agentName: string;
   actor: string | null;
 }) {

@@ -61,9 +61,9 @@ const SPACE_STREAM_EVENTS = [
   "chat_session_update",
 ] as const;
 
-/** The refusal of a stream past the per-principal cap (`routes/realtime.ts`). */
+/** The refusal of a stream past the per-principal cap (`acquireStreamSlot`, `services/realtime.ts`). */
 const TOO_MANY_STREAMS = {
-  description: `\`too_many_streams\`: the user (their sessions together) or the API key already holds ${MAX_STREAMS_PER_PRINCIPAL} open realtime streams on this server. Close one, or retry after \`Retry-After\`.`,
+  description: `\`too_many_streams\`: the user (their sessions together) or the API key already holds ${MAX_STREAMS_PER_PRINCIPAL} open realtime streams and followed responses on this server. Close one, or retry after \`Retry-After\`.`,
   headers: {
     ...REQUEST_ID_ONLY_HEADERS,
     "Retry-After": { $ref: "#/components/headers/RetryAfter" },
@@ -218,7 +218,7 @@ export const realtimePaths = {
         "Server-Sent Events stream of one transcript: a run's (`runId`) or a conversation's (`chat_session_id`), exactly one of the two. " +
         "The stream sends the stored entries after the client's position, then the message the model is writing, then what comes, in order, with no entry missing or repeated.\n\n" +
         "Events (data schemas: `x-sse-events` of the `200` response):\n" +
-        "- `entry` — one stored entry, as `GET /api/runs/{id}/transcript` serves it (a reasoning part carries no signature; `turn_id` names its turn). An assistant entry of a message that streamed carries that message's `message` key: sending it retires the message in progress, so a client drops the pieces keyed by it. Its SSE `id:` is the entry's `id`, and only an `entry` carries one, so a reconnecting `EventSource` sends the last entry it received as `Last-Event-ID` and resumes after it.\n" +
+        "- `entry` — one stored entry, as `GET /api/runs/{id}/transcript` or `GET /api/orgs/{orgId}/chat/sessions/{id}/transcript` serves it, long values cut except what the assistant wrote (a reasoning part carries no signature; `turn_id` names its turn). An assistant entry of a message that streamed carries that message's `message` key: sending it retires the message in progress, so a client drops the pieces keyed by it. Its SSE `id:` is the entry's `id`, and only an `entry` carries one, so a reconnecting `EventSource` sends the last entry it received as `Last-Event-ID` and resumes after it.\n" +
         "- `partial` — the assistant message being streamed, every piece up to `seq`, sent once when the stream joins it midway. `message` keys it; `turn_id` is the run id for a run, and the turn id (`trn_` and 32 hex characters) of a chat turn.\n" +
         "- `delta` — one more piece of that message (`seq` counts from 1; a piece at or below a `partial`'s `seq` is already in it).\n" +
         "- `settled` — the message `message` is over: either stored (its `entry`, which carries the key, was sent before this frame) or abandoned (it will have no entry: its write failed, or the turn ended with it in progress). The entry is what retires a message in progress; `settled` matters for a message that gets no entry, which the client then drops.\n" +

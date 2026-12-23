@@ -101,7 +101,7 @@ describeRequiresPostgres("ingesting an event while a row its run references is d
     it(`ingests the first event while ${name} is deleted`, async () => {
       expect(await deleteDuring(row(), () => ingestStep(1))).toEqual([
         "deleted",
-        { status: "persisted", sequence: 1 },
+        { status: "persisted", sequence: 1, receipt: { entryId: expect.any(String) } },
       ]);
       expect(await readRun()).toMatchObject({ status: "running", lastEventSequence: 1 });
     }, 15_000);

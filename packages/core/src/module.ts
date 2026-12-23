@@ -976,6 +976,11 @@ interface AuthResolutionBase {
   spaceIdsRestricted?: boolean;
   /** Optional end-user impersonation context (mirrors `c.get("endUser")`). */
   endUser?: EndUserContext;
+  /**
+   * When the credential stops authenticating on its own: an answer that lasts as long as a run
+   * ends then. Absent, only a change of the user's access in the organization ends it.
+   */
+  expiresAt?: Date;
   /** Strategy-specific metadata to attach via `c.set` under `extra` namespace. */
   extra?: Record<string, unknown>;
   /**
@@ -1730,7 +1735,14 @@ export interface PlatformServices {
       entries: readonly TranscriptEntryBody[],
       tx?: unknown,
     ): Promise<number[]>;
+    /** The entries as stored, whole: what a turn rebuilds the conversation from. */
     list(
+      orgId: string,
+      chatSessionId: string,
+      page: { afterId?: number; limit: number },
+    ): Promise<TranscriptEntry[]>;
+    /** The same entries as a reader is served them, page or live stream: large values cut. */
+    listServed(
       orgId: string,
       chatSessionId: string,
       page: { afterId?: number; limit: number },

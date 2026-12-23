@@ -3,21 +3,23 @@
 import { and, eq, inArray, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { packages, runs } from "@appstrate/db/schema";
-import type { OriginRun } from "@appstrate/shared-types";
+import type { RelatedRun } from "@appstrate/shared-types";
 
 /**
- * The runs that launched `rows`, by id, in one read; none when no row has one.
+ * The runs other runs' rows name, the one that launched each and the one it continues, by id and in
+ * one read; none when `runIds` holds none.
  *
  * `readable` is the caller's own reach over `runs`: a run launched through the MCP server may have
- * its launcher in another space, so reading a run does not grant reading its launcher.
+ * its launcher in another space, and a run continue one of another member, so reading a run does not
+ * grant reading either.
  */
-export async function readOriginRuns(
+export async function readRelatedRuns(
   readable: SQL,
-  rows: readonly { originRunId: string | null }[],
-): Promise<Map<string, OriginRun>> {
-  const ids = new Set(rows.flatMap((row) => row.originRunId ?? []));
+  runIds: readonly (string | null)[],
+): Promise<Map<string, RelatedRun>> {
+  const ids = new Set(runIds.filter((id) => id !== null));
   if (ids.size === 0) return new Map();
-  const launchers = await db
+  const named = await db
     .select({
       id: runs.id,
       runNumber: runs.runNumber,
@@ -30,6 +32,6 @@ export async function readOriginRuns(
     .leftJoin(packages, eq(packages.id, runs.packageId))
     .where(and(inArray(runs.id, [...ids]), readable));
   return new Map(
-    launchers.map((run) => [run.id, { ...run, package_ephemeral: run.package_ephemeral ?? false }]),
+    named.map((run) => [run.id, { ...run, package_ephemeral: run.package_ephemeral ?? false }]),
   );
 }

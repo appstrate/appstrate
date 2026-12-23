@@ -10,7 +10,7 @@ import { runTreeQuery, type TreeRun } from "../../hooks/use-run-tree.ts";
 import { useUnfoldedRuns } from "../../hooks/use-unfolded-runs.ts";
 import { runTreeKeys } from "../../lib/query-keys.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
-import { makeRun, makeSubRuns } from "../../test/run-fixture.ts";
+import { continuing, makeRun, makeSubRuns } from "../../test/run-fixture.ts";
 import { memberSpaceClient, renderInSpace, testSpace, TEST_ORG } from "../../test/space-context.ts";
 import { useRunColumns } from "../run-columns.tsx";
 import { RunsTable } from "../runs-table.tsx";
@@ -145,6 +145,14 @@ describe("an unfolded root", () => {
     expect(cell("root", "trigger")).toContain("Alice");
     expect(cell("Recherche", "run")).toContain(">Recherche<");
     expect(cell("root", "run")).not.toContain(">Veille<");
+  });
+
+  it("names the run a sub-run continues where its trigger would be", () => {
+    const next = child("Suite", "root", continuing({ id: "Recherche", runNumber: 6 }));
+    const { cell } = table({ unfolded: ["root"], seed: loaded([...TREE, next]) });
+    const said = cell("Suite", "trigger")!;
+    expect(said).toContain('/runs/Recherche"');
+    expect(said.replace(/<[^>]*>/g, "")).toBe("Suite #7 Poursuit le run #6");
   });
 
   it("holds rows in the shape of the rows while it loads", () => {

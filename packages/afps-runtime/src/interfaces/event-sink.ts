@@ -4,6 +4,11 @@
 import type { RunEvent } from "@afps-spec/types";
 import type { TerminalRunResult } from "../types/run-result.ts";
 
+/** What a sink that stores a run's transcript answers for an entry: the id it got there. */
+export interface EventReceipt {
+  readonly entryId: string;
+}
+
 /**
  * Consumer of the stream of events emitted during a run.
  *
@@ -27,7 +32,7 @@ export interface EventSink {
    * sequentially awaited — the runtime will not call `handle` again
    * until the returned promise resolves.
    */
-  handle(event: RunEvent): Promise<void>;
+  handle(event: RunEvent): Promise<EventReceipt | void>;
 
   /**
    * Called exactly once after the final event, before the runtime
