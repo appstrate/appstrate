@@ -198,7 +198,10 @@ they start with `packages/` or `e2e/`.
     « Mes connexions » (`/account/connections`) lives here: it lists every connection the reader
     owns across all their organizations, each row judged (its pins, its shares) in its own
     organization's space listing, the rows of one integration headed by organization when several
-    share it; its link into the Studio opens the organization the home would (the last one
+    share it. A row's « Reconnecter » the server refuses stays in its menu, greyed with the reason
+    (`accountRenewal`; the integration page's rows do the same, `reconnectBlockedKey`), and a dead
+    one also gets « Créer une connexion de remplacement » when a space takes it. The page's link
+    into the Studio opens the organization the home would (the last one
     opened, in its last scope).
   - **Organization** (`shells/organization-shell.tsx`): every address of an organization outside a
     space, three layouts on one rail, the route picking one: the layout is declared on the tree

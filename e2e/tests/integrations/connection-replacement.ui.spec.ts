@@ -8,7 +8,7 @@ import { E2E_BASE_URL } from "../../helpers/base-url.ts";
 import { registerUser } from "../../helpers/seed.ts";
 import { apiIntegrationManifest } from "../../../apps/api/test/helpers/integration-manifests.ts";
 
-test("an owner replaces an expired key in the agent picker when the space allows creation", async ({
+test("an owner replaces an expired key in the agent picker when the space allows creation, and from their account", async ({
   browser,
   request,
   apiClient: admin,
@@ -159,6 +159,19 @@ test("an owner replaces an expired key in the agent picker when the space allows
         expect.objectContaining({ id: newId, shared_here: false, needs_reconnection: false }),
       ]),
     );
+
+    // « Mes connexions » names no space: the server says where the replacement is made.
+    await page.goto("/account/connections");
+    await page.getByRole("heading", { name: integration }).click();
+    const row = page.locator("[data-row]").filter({ hasText: /Reconnexion requise|Reconnection/i });
+    await row.getByRole("button", { name: /actions/i }).click();
+    await expect(page.getByTestId(`connection-reconnect-${original}`)).toBeDisabled();
+    const reopened = page.waitForEvent("popup");
+    await page.getByTestId(`connection-replacement-${original}`).click();
+    const accountPopup = await reopened;
+    await accountPopup.locator("form input").first().fill("local-replacement-2");
+    await accountPopup.getByRole("button", { name: /Enregistrer|Save/i }).click();
+    await expect(page.locator("[data-row]")).toHaveCount(3);
   } finally {
     await context.close();
     await new Promise<void>((resolve, reject) =>

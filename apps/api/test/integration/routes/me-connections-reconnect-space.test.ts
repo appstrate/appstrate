@@ -3,13 +3,17 @@
 /**
  * `reconnect_space_id` on the account surface, which acts from no space: a renewal is started in a
  * space where its owner holds `integrations:connect` and the row serves, its own or origin space
- * first. Without one the list withholds `reconnect`, rather than offer a kickoff that answers 403.
+ * first. Without one the list withholds `reconnect`, rather than offer a kickoff that answers 403,
+ * and says why (`reconnect_blocked_by`). A dead row whose account is not identified names a space to
+ * connect its replacement in (`replacement_space_id`).
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
+import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import type { MeConnectionSourceGroup } from "@appstrate/shared-types";
-import { integrationConnections } from "@appstrate/db/schema";
+import { PLACEHOLDER_ACCOUNT_ID } from "@appstrate/core/integration";
+import { integrationConnections, orgPackageSettings } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { countTestSelects, truncateAll } from "../../helpers/db.ts";
 import {
@@ -60,13 +64,14 @@ async function seedConnection(
   where: { spaceId: string | null; originSpaceId: string | null },
   flag?: { cause: "refresh_token_revoked"; at: Date },
   label = "Mail",
+  accountId = "alice@example.test",
 ): Promise<string> {
   const [row] = await db
     .insert(integrationConnections)
     .values({
       integrationId: packageId,
       authKey: "api",
-      accountId: "alice@example.test",
+      accountId,
       orgId: owner.orgId,
       ...where,
       ...actor,
@@ -102,6 +107,8 @@ async function expectRenewal(
   expect(row.requested_scopes).toEqual(["mail.send"]);
   expect(row.allowed_actions).toContain("reconnect");
   expect(row.reconnect_space_id).toBe(expectedSpace);
+  expect(row.reconnect_blocked_by).toBeNull();
+  expect(row.replacement_space_id).toBeNull();
   const start = await app.request(`/api/integrations/${packageId}/auths/api/connect/session`, {
     method: "POST",
     headers: {
@@ -159,6 +166,8 @@ describe("GET /api/me/connections: where a renewal starts", () => {
     const row = await listed(authHeaders(viewer), id);
     expect(row.allowed_actions).not.toContain("reconnect");
     expect(row.reconnect_space_id).toBeNull();
+    expect(row.reconnect_blocked_by).toBe("no_space");
+    expect(row.replacement_space_id).toBeNull();
   });
 
   it("starts it in another space of the org when the origin no longer admits a connect", async () => {
@@ -288,6 +297,131 @@ describe("GET /api/me/connections: where a renewal starts", () => {
     await seedSpaceClientChoice(gestion.id, OAUTH_ID, "google", adoption);
     const id = await seedOAuthConnection(gestion.id, minting);
     expect((await listed(authHeaders(owner), id)).reconnect_space_id).toBe(team.id);
+  });
+
+  it("offers to replace a dead row no client can renew: its replacement is used nowhere yet", async () => {
+    const { gestion, team, client } = await seedOAuthSpaces();
+    const minting = await seedOAuthClient({
+      ...client,
+      access: { spaceIds: [gestion.id, team.id] },
+    });
+    // Each space's default reaches that space alone, and the row is shared into both.
+    for (const spaceId of [gestion.id, team.id]) {
+      const local = await seedOAuthClient({ ...client, access: { spaceIds: [spaceId] } });
+      await seedSpaceClientChoice(spaceId, OAUTH_ID, "google", local);
+    }
+    const id = await seedOAuthConnection(gestion.id, minting);
+    await seedShares(id, [gestion.id, team.id]);
+    const blocked = { reconnect_space_id: null, reconnect_blocked_by: "no_space" };
+    expect(await listed(authHeaders(owner), id)).toMatchObject({
+      ...blocked,
+      replacement_space_id: null,
+    });
+    await db
+      .update(integrationConnections)
+      .set({
+        needsReconnection: true,
+        needsReconnectionCause: "refresh_token_revoked",
+        needsReconnectionAt: new Date("2026-03-01T10:00:00.000Z"),
+      })
+      .where(eq(integrationConnections.id, id));
+    expect(await listed(authHeaders(owner), id)).toMatchObject({
+      ...blocked,
+      replacement_space_id: gestion.id,
+    });
+  });
+});
+
+describe("GET /api/me/connections: a row whose account is not identified", () => {
+  const DEAD = {
+    cause: "refresh_token_revoked",
+    at: new Date("2026-03-01T10:00:00.000Z"),
+  } as const;
+
+  async function seedUnidentified(
+    userId: string,
+    originSpaceId: string,
+    flag: typeof DEAD | undefined,
+  ) {
+    return seedConnection(
+      { userId },
+      { spaceId: null, originSpaceId },
+      flag,
+      "Key",
+      PLACEHOLDER_ACCOUNT_ID,
+    );
+  }
+
+  const block = (spaceId: string | null) =>
+    spaceId === null
+      ? db
+          .insert(orgPackageSettings)
+          .values({ orgId: owner.orgId, packageId, blockUserConnections: true })
+      : seedSpacePackage(spaceId, packageId, { blockUserConnections: true });
+
+  /** The kickoff of a new connection the row's menu sends. */
+  const startReplacement = (ctx: TestContext, spaceId: string) =>
+    app.request(`/api/integrations/${packageId}/auths/api/connect/session`, {
+      method: "POST",
+      headers: {
+        ...authHeaders(ctx),
+        "X-Space-Id": spaceId,
+        "Content-Type": "application/json",
+      },
+      body: "{}",
+    });
+
+  it("says why a live one is not renewed, and names no replacement", async () => {
+    const id = await seedUnidentified(owner.user.id, owner.defaultSpaceId, undefined);
+    const row = await listed(authHeaders(owner), id);
+    expect(row.allowed_actions).not.toContain("reconnect");
+    expect(row).toMatchObject({
+      reconnect_space_id: null,
+      reconnect_blocked_by: "unidentified_account",
+      replacement_space_id: null,
+    });
+  });
+
+  it("names the space a dead one is replaced in, its origin first", async () => {
+    const gestion = await seedSpace({ orgId: owner.orgId, name: "Gestion" });
+    await seedPackageShare(gestion.id, packageId);
+    const id = await seedUnidentified(owner.user.id, gestion.id, DEAD);
+    const row = await listed(authHeaders(owner), id);
+    expect(row).toMatchObject({
+      reconnect_space_id: null,
+      reconnect_blocked_by: "unidentified_account",
+      replacement_space_id: gestion.id,
+    });
+    expect((await startReplacement(owner, row.replacement_space_id!)).status).toBe(200);
+  });
+
+  it("skips a space blocking personal connections, even the one it was made in", async () => {
+    const member = await memberContext(owner, "member", "runner");
+    const team = await seedSpace({ orgId: owner.orgId, name: "Team" });
+    await seedSpaceMember({ spaceId: team.id, userId: member.user.id, presetRole: "runner" });
+    await seedPackageShare(team.id, packageId);
+    await block(owner.defaultSpaceId);
+    const id = await seedUnidentified(member.user.id, owner.defaultSpaceId, DEAD);
+    const row = await listed(authHeaders(member), id);
+    expect(row.replacement_space_id).toBe(team.id);
+    expect((await startReplacement(member, team.id)).status).toBe(200);
+    expect((await startReplacement(member, owner.defaultSpaceId)).status).toBe(403);
+    // Whoever configures the space lifts its block.
+    const own = await seedUnidentified(owner.user.id, owner.defaultSpaceId, DEAD);
+    expect((await listed(authHeaders(owner), own)).replacement_space_id).toBe(owner.defaultSpaceId);
+  });
+
+  it("names none under the organization's block, which its administrators lift", async () => {
+    const member = await memberContext(owner, "member", "runner");
+    await block(null);
+    const id = await seedUnidentified(member.user.id, owner.defaultSpaceId, DEAD);
+    const row = await listed(authHeaders(member), id);
+    expect(row.reconnect_blocked_by).toBe("unidentified_account");
+    expect(row.replacement_space_id).toBeNull();
+    expect((await startReplacement(member, owner.defaultSpaceId)).status).toBe(403);
+    const own = await seedUnidentified(owner.user.id, owner.defaultSpaceId, DEAD);
+    expect((await listed(authHeaders(owner), own)).replacement_space_id).toBe(owner.defaultSpaceId);
+    expect((await startReplacement(owner, owner.defaultSpaceId)).status).toBe(200);
   });
 });
 

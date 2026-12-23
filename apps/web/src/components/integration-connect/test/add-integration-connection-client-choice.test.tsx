@@ -4,14 +4,14 @@
  * The connect-time client choice is an administrator's: « Ajouter » waits for the space's client
  * lists so a click can ask which client. A member connects through the list's `default`, and is
  * refused with the reason where none resolves. A row's reconnect reads the list for an
- * administrator only.
+ * administrator only, and one the server refuses stays in its owner's menu with the reason.
  */
 
 import { describe, expect, it } from "bun:test";
 import { isValidElement, type ReactNode } from "react";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
 import { integrationClient } from "../../../test/integration-client.ts";
-import type { MenuAction } from "../../../lib/menu-action.ts";
+import { splitMenuActions, type MenuAction } from "../../../lib/menu-action.ts";
 
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
@@ -193,6 +193,27 @@ function reconnectAction(clients: ReturnType<typeof integrationClient>[]): MenuA
       data: clients,
     },
   );
+  return rowActions(
+    <ConnectionActionsCell
+      connection={{ ...CONNECTION, shared_space_ids: ["spc_b", "spc_c"] }}
+      packageId={PACKAGE}
+      authKey="primary"
+      methodReady
+      canCreate
+      canRenew
+      clientChoosable
+      isOwn
+      isAdmin
+    />,
+    queryClient,
+  ).find((action) => action.id === "reconnect");
+}
+
+/** The deeds of the menu `cell` draws, hidden ones included. */
+function rowActions(
+  cell: ReactNode,
+  queryClient: ReturnType<typeof memberSpaceClient>,
+): MenuAction[] {
   let actions: MenuAction[] = [];
   // The menu's items sit in a portal: its deeds are read from the element that draws them.
   const walk = (node: ReactNode): void => {
@@ -208,26 +229,11 @@ function reconnectAction(clients: ReturnType<typeof integrationClient>[]): MenuA
     walk(node.props.children as ReactNode);
   };
   function Probe() {
-    walk(
-      <ConnectionActionsCell
-        connection={{
-          ...CONNECTION,
-          shared_space_ids: ["spc_b", "spc_c"],
-        }}
-        packageId={PACKAGE}
-        authKey="primary"
-        methodReady
-        canCreate
-        canRenew
-        clientChoosable
-        isOwn
-        isAdmin
-      />,
-    );
+    walk(cell);
     return null;
   }
   renderInSpace(<Probe />, { spanning: false, queryClient });
-  return actions.find((action) => action.id === "reconnect");
+  return actions;
 }
 
 describe("the client choice at reconnect", () => {
@@ -246,5 +252,47 @@ describe("the client choice at reconnect", () => {
     });
     const listed = integrationClient("icl_b");
     expect(reconnectAction([listed])).toMatchObject({ disabled: false, reason: undefined });
+  });
+});
+
+describe("a reconnect the server refuses", () => {
+  const actionsOf = (over: Partial<ConnectionRow>, isOwn = true) =>
+    splitMenuActions(
+      rowActions(
+        <ConnectionActionsCell
+          connection={{ ...CONNECTION, ...over }}
+          packageId={PACKAGE}
+          authKey="primary"
+          methodReady
+          canCreate
+          canRenew={false}
+          isOwn={isOwn}
+          isAdmin={false}
+        />,
+        memberSpaceClient([testSpace("spc_a", MEMBER)]),
+      ),
+    ).plain;
+
+  it("stays in its owner's menu, greyed with the reason the server gives", () => {
+    for (const blockedBy of ["unidentified_account", "this_space"] as const) {
+      expect(actionsOf({ reconnect_blocked_by: blockedBy })).toMatchObject([
+        {
+          id: "reconnect",
+          reason: i18nModule.default.t(`settings:connections.reconnectBlocked.${blockedBy}`),
+        },
+      ]);
+    }
+  });
+
+  it("sits beside the replacement of a dead connection", () => {
+    const dead = actionsOf({
+      reconnect_blocked_by: "unidentified_account",
+      needs_reconnection: true,
+    });
+    expect(dead.map((action) => action.id)).toEqual(["reconnect", "replacement"]);
+  });
+
+  it("is not in the menu of a colleague's connection, which carries no reason", () => {
+    expect(actionsOf({}, false)).toEqual([]);
   });
 });

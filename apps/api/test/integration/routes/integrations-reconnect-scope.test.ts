@@ -24,6 +24,7 @@ import type {
   IntegrationConnection,
   MeConnectionSourceGroup,
 } from "@appstrate/shared-types";
+import { PLACEHOLDER_ACCOUNT_ID } from "@appstrate/core/integration";
 import { encryptCredentialEnvelope } from "@appstrate/connect";
 import { seedShares } from "../../helpers/connection-shares.ts";
 import { getTestApp } from "../../helpers/app.ts";
@@ -33,6 +34,7 @@ import {
   createTestContext,
   memberHolding,
   type TestContext,
+  memberContext,
 } from "../../helpers/auth.ts";
 import { loopbackHeaders } from "../../helpers/loopback.ts";
 import { expectProblem } from "../../helpers/assertions.ts";
@@ -437,6 +439,9 @@ describe("an org-scoped row reconnects through an org client", () => {
           .map((r) => r.id)
           .sort(),
       ).toEqual(expected);
+      for (const row of rows) {
+        expect(row.reconnect_blocked_by).toBe(ids.includes(row.id) ? null : "this_space");
+      }
     }
     const accountRows = groups.flatMap((g) => g.connections);
     expect(
@@ -446,9 +451,9 @@ describe("an org-scoped row reconnects through an org client", () => {
         .sort(),
     ).toEqual(expected);
     for (const row of accountRows) {
-      expect(row.reconnect_space_id).toBe(
-        ids.includes(row.connection_id) ? ctx.defaultSpaceId : null,
-      );
+      const renewable = ids.includes(row.connection_id);
+      expect(row.reconnect_space_id).toBe(renewable ? ctx.defaultSpaceId : null);
+      expect(row.reconnect_blocked_by).toBe(renewable ? null : "no_space");
     }
   }
 
@@ -594,6 +599,34 @@ describe("an org-scoped row reconnects through an org client", () => {
     await expectListedRenewals();
     await seedSpaceDefaultClient();
     await expectListedRenewals(orgRow.id, spaceRow.id);
+  });
+
+  it("tells the owner alone that a row's account is not identified, on both lists of the space", async () => {
+    const row = await seedRow("api", null);
+    await seedShares(row.id, [ctx.defaultSpaceId]);
+    await db
+      .update(integrationConnections)
+      .set({ accountId: PLACEHOLDER_ACCOUNT_ID })
+      .where(eq(integrationConnections.id, row.id));
+    const listedTo = async (reader: TestContext) => {
+      const headers = authHeaders(reader);
+      const [list, detail] = await Promise.all([
+        app.request(`/api/integrations/${INTEGRATION}/connections`, { headers }),
+        app.request(`/api/integrations/${INTEGRATION}`, { headers }),
+      ]);
+      const { data } = (await list.json()) as { data: IntegrationConnection[] };
+      const { auths } = (await detail.json()) as { auths: IntegrationAuthStatus[] };
+      return [data, auths.flatMap((a) => a.connections)].map((rows) =>
+        rows.find((r) => r.id === row.id)!,
+      );
+    };
+    for (const own of await listedTo(ctx)) {
+      expect(own.allowed_actions).not.toContain("reconnect");
+      expect(own.reconnect_blocked_by).toBe("unidentified_account");
+    }
+    for (const another of await listedTo(await memberContext(ctx, "member", "runner"))) {
+      expect(another).not.toHaveProperty("reconnect_blocked_by");
+    }
   });
 
   /** The rows `member` may renew, on the space's list and on its account. */
