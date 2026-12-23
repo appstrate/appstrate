@@ -15,11 +15,14 @@
  * - per-turn token counts are not items: the `turn_end` step closing a chat turn is the chat's
  *   footer, never a line;
  * - a `run_launched` step is no line either: it gives the call that launched the run its run, and
- *   a step telling runs ended gives that call how its run ended.
+ *   a step telling runs ended gives that call how its run ended;
+ * - a call of the platform's `log` tool is no line: the `log` step it writes holds its words. One
+ *   that failed wrote none, and is drawn.
  *
- * A filter or a search in force folds nothing: the reader is looking for lines.
+ * A filter or a search in force folds nothing and hides no call: the reader is looking for lines.
  */
 
+import { platformToolName } from "@appstrate/core/integration";
 import type { PresentationSubject, ToolPresentation } from "@appstrate/core/mcp-presentation";
 import {
   RUNS_ENDED_REASON,
@@ -151,6 +154,17 @@ function callState(response: ToolResponsePart | undefined, running: boolean): To
     responseFailed.set(response, failed);
   }
   return failed ? "error" : "success";
+}
+
+const LOG_CALL = platformToolName("log");
+
+/** A call the `log` step it writes stands for, from its first piece on: drawn, it would flash. */
+function saidByItsStep(item: TranscriptItem): boolean {
+  return (
+    item.kind === "tool" &&
+    item.name === LOG_CALL &&
+    (item.state === "running" || item.state === "success")
+  );
 }
 
 /** Raw JSON streamed so far, read once it parses; the raw text until then. */
@@ -412,6 +426,7 @@ export function transcriptBlocks(
   const blocks: TranscriptBlock[] = [];
   const runsByMessage = new Map<string, RunsBlock>();
   for (const item of items) {
+    if (saidByItsStep(item)) continue;
     const last = blocks[blocks.length - 1];
     if (item.kind === "tool" && isRunCall(item)) {
       const message = item.message ?? item.id;
