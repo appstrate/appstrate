@@ -14,8 +14,6 @@ import {
   type InlineRunModel,
   type StartRunArgumentCode,
 } from "@appstrate/core/start-run-client";
-import { isFileField, type SchemaWrapper } from "@appstrate/core/form";
-import { partitionInputFields } from "@appstrate/core/input-resolution";
 import { RUN_LAUNCH_WARNING_CODES } from "@appstrate/core/integration";
 import {
   defaultMcpSpaceId,
@@ -31,6 +29,12 @@ import { sentText } from "../message-text.ts";
 import { startRunStepsWithinTurnBudget } from "../run-budget.ts";
 import type { AgentRun } from "../run-reconcile.ts";
 import type { UserEntryBody } from "../user-entry.ts";
+import {
+  otherRequiredFields,
+  placeFiles,
+  type AgentInput,
+  type FileNotSent,
+} from "./agent-input.ts";
 import { toPiToolResult, withTurnBudgetNote, type PiTurnBudget } from "./tool-result.ts";
 import { recordResultSpaces, type TurnSpaces } from "./turn-spaces.ts";
 
@@ -64,10 +68,12 @@ const ANSWER_TO_VALUES = ["user", "you"] as const;
 type AnswerTo = (typeof ANSWER_TO_VALUES)[number];
 
 /**
- * What a call launches, by the arguments of `start_run`, and who its answer is for (an inline run
- * has none to say), or why it launches nothing.
+ * What a call launches, by the arguments of `start_run`, who its answer is for (an inline run has
+ * none to say) and the files of the user's message it goes without, or why it launches nothing.
  */
-type RunPlan = { refusal: Payload } | { args: Payload; at: LaunchSpace; answerTo?: AnswerTo };
+type RunPlan =
+  | { refusal: Payload }
+  | { args: Payload; at: LaunchSpace; answerTo?: AnswerTo; filesNotSent?: FileNotSent[] };
 
 const ANSWER_TO_DESCRIPTION =
   "`user`: the user reads the agent's answer as it is and your turn ends there, you can write " +
@@ -173,48 +179,30 @@ function planStart(
   return "refusal" in at ? at : { args, at, answerTo: answerTo as AnswerTo | undefined };
 }
 
-/** An agent's input as `GET /api/packages/agents/{scope}/{name}` serves it to a launcher. */
-type AgentInput = SchemaWrapper & {
-  locked_fields: string[];
-  in_force: { values: Record<string, unknown> };
-};
-
 /**
- * The fields besides `message` a launch would refuse to miss: required, and given a value by neither
- * the agent nor the space. A file field is not: the launch does not require one.
+ * The input the agent of `run` declares on the version the run ran, as the space of the run sets
+ * it; a version the caller cannot read is refused as the platform says it.
  */
-function otherRequiredFields(input: AgentInput): string[] {
-  const { prompted } = partitionInputFields(input, {
-    values: input.in_force.values,
-    locked_fields: input.locked_fields,
-  });
-  return prompted.filter(
-    (field) =>
-      field !== "message" &&
-      input.schema.required?.includes(field) &&
-      !isFileField(input.schema.properties[field]!),
-  );
-}
-
-/**
- * The refusal of a run whose agent takes more or other than a text, judged on the version the run
- * ran; a version the caller cannot read is refused as the platform says it.
- */
-async function inputRefusal(
+async function readAgentInput(
   ctx: RunToolsContext,
   run: AgentRun,
-  withStartRun: Payload,
   signal: AbortSignal,
-): Promise<Payload | undefined> {
+): Promise<{ input: AgentInput } | { refusal: Payload }> {
   const path = `/api/packages/agents/${encodePackageIdPath(run.packageId)}?version=${encodeURIComponent(run.versionRef)}`;
   const response = await ctx.fetch(new URL(path, ctx.origin).toString(), {
     headers: { ...ctx.headers, "x-space-id": run.spaceId },
     signal,
   });
   if (!response.ok) {
-    return { status: response.status, body: await response.json().catch(() => null) };
+    return {
+      refusal: { status: response.status, body: await response.json().catch(() => null) },
+    };
   }
-  const { input } = (await response.json()) as { input: AgentInput };
+  return (await response.json()) as { input: AgentInput };
+}
+
+/** The refusal of an agent that takes more or other than a text. */
+function inputRefusal(input: AgentInput, withStartRun: Payload): Payload | undefined {
   if (!Object.hasOwn(input.schema.properties ?? {}, "message")) {
     return {
       code: "agent_has_no_message_input",
@@ -237,7 +225,7 @@ async function planContinue(
   call: { agent: string; message?: string; answer_to: AnswerTo },
   signal: AbortSignal,
 ): Promise<RunPlan> {
-  const { agent, message: written } = call;
+  const { agent } = call;
   const lastRuns = await ctx.organization.lastRuns(agent);
   const [run] = lastRuns;
   if (!run) {
@@ -283,34 +271,42 @@ async function planContinue(
     start_run: { ...continuation, space_id: run.spaceId, answer_to: call.answer_to },
   };
   // Models fill an optional text they have nothing for with an empty one.
-  let message = written?.trim() ? written : undefined;
+  const written = call.message?.trim() ? call.message : undefined;
+  const message = written ?? sentText(ctx.userParts);
   if (message === undefined) {
-    message = sentText(ctx.userParts);
-    if (message === undefined) {
-      return {
-        refusal: argumentRefusal(
-          "missing_argument",
-          "The user wrote no text in the message this turn answers: write `message`.",
-          ["message"],
-        ),
-      };
-    }
-    const files = ctx.userParts.flatMap((part) =>
-      part.type === "file" ? [`\`${part.name ?? part.uri}\``] : [],
-    );
-    if (files.length > 0) {
-      return {
-        refusal: {
-          code: "attached_file_not_sent",
-          error: `The user's message comes with ${files.join(", ")}, and this tool sends text only: use \`start_run\` with the arguments in \`start_run\` and the file in \`input\`, or write \`message\` if the agent does not need it.`,
-          ...withStartRun,
-        },
-      };
-    }
+    return {
+      refusal: argumentRefusal(
+        "missing_argument",
+        "The user wrote no text in the message this turn answers: write `message`.",
+        ["message"],
+      ),
+    };
   }
-  const refusal = await inputRefusal(ctx, run, withStartRun, signal);
+  const read = await readAgentInput(ctx, run, signal);
+  if ("refusal" in read) return read;
+  const refusal = inputRefusal(read.input, withStartRun);
   if (refusal) return { refusal };
-  return { args: { ...continuation, input: { message } }, at, answerTo: call.answer_to };
+  const { values, notSent } = placeFiles(
+    read.input,
+    ctx.userParts.filter((part) => part.type === "file"),
+  );
+  // The user's own message goes whole or not at all.
+  if (written === undefined && notSent.length > 0) {
+    const reasons = notSent.map(({ file, reason }) => `\`${file}\`: ${reason}`).join("; ");
+    return {
+      refusal: {
+        code: "attached_file_not_sent",
+        error: `The agent cannot be given every file of the user's message. ${reasons}. Read what it cannot be given and write in \`message\` what the agent needs from it, or tell the user. An agent with several file fields is given its files by \`start_run\`, with the arguments in \`start_run\` and an \`input\`.`,
+        ...withStartRun,
+      },
+    };
+  }
+  return {
+    args: { ...continuation, input: { ...values, message } },
+    at,
+    answerTo: call.answer_to,
+    filesNotSent: notSent,
+  };
 }
 
 /** What a shown answer tells the model, which goes on when another call of its message was not. */
@@ -318,14 +314,15 @@ const SHOWN_ANSWER_NOTE = "The user has read this answer, as the agent wrote it.
 
 /**
  * The agent's answer when the user reads it as it is, `undefined` when it goes back to the model:
- * the one place that decides. Only a text the run succeeded in giving whole is shown, and never
- * under a warning about an integration, which the user must be told; the warnings about the run
- * itself are for the agent's author.
+ * the one place that decides. Only a text the run succeeded in giving whole is shown (a payload that
+ * was cut has no `result`), and never when the user must be told more: a file of their message the
+ * agent was not given, or a warning about an integration. The warnings about the run itself are for
+ * the agent's author.
  */
 function answerShown(answerTo: AnswerTo | undefined, payload: Payload): string | undefined {
   if (answerTo !== "user" || payload.done !== true || payload.status !== "success")
     return undefined;
-  if (payload.truncated === true) return undefined;
+  if (payload.files_not_sent !== undefined) return undefined;
   const warnings = (payload.warnings ?? []) as { code?: string }[];
   const aboutRun: readonly (string | undefined)[] = RUN_LAUNCH_WARNING_CODES;
   if (!warnings.every(({ code }) => aboutRun.includes(code))) return undefined;
@@ -396,6 +393,9 @@ function runToolExtension(
               finalPayload = { ...step.payload, body: projected.body };
             }
           }
+        }
+        if (planned.filesNotSent?.length) {
+          finalPayload = { ...finalPayload, files_not_sent: planned.filesNotSent };
         }
         // The final step is the call's response, the budget note appended to its `content`.
         const { id, done } = finalPayload;

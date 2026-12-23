@@ -3665,11 +3665,6 @@ describe("the run tools of a turn", () => {
     expect(launches[0]!.body).toMatchObject({ input: { message: "Encore" } });
   }, 30_000);
 
-  it("names the file it does not send", async () => {
-    const { results } = await turnOf([toBrand], { runs: [run("run_1")], files: [fileOf("pdf")] });
-    expect(results[0]!.error).toContain("contract.pdf");
-  }, 30_000);
-
   it("returns the platform's refusal of a version the user may not read, launching nothing", async () => {
     const { launches, results } = await turnOf([toBrand], {
       runs: [run("run_1", { versionRef: "draft" })],
@@ -3727,6 +3722,236 @@ describe("the run tools of a turn", () => {
     expect(results[0]!.refused).toStartWith('Validation failed for tool "start_run"');
     expect(launches).toEqual([]);
   }, 30_000);
+
+  describe("the files of the user's message", () => {
+    const fileField = (contentMediaType: string, more = {}) => ({
+      type: "string",
+      format: "uri",
+      contentMediaType,
+      ...more,
+    });
+    const listField = (contentMediaType: string, more = {}) => ({
+      type: "array",
+      items: fileField(contentMediaType),
+      ...more,
+    });
+    const takes = (
+      fields: Record<string, unknown>,
+      doc: { accept?: string; max_size?: number } = {},
+      settings?: Parameters<typeof input>[1],
+    ) => ({ ...input({ message: text, ...fields }, settings), file_constraints: { doc } });
+    const file = (name: string, mime_type: string, size = 1000): UserPart => ({
+      type: "file",
+      uri: `appfile://file_${name.replace(".", "_")}`,
+      mime_type,
+      name,
+      size,
+    });
+    const pdf = file("contract.pdf", "application/pdf");
+    const PDF_URI = "appfile://file_contract_pdf";
+    const annex = file("annex.pdf", "application/pdf");
+    const photo = file("photo.png", "image/png");
+    const send = (
+      agentInput: unknown,
+      files: UserPart[],
+      args: { message?: string; answer_to?: "user" | "you" } = {},
+    ) =>
+      turnOf([["continue_run", { agent: "brand", answer_to: "user", ...args }]], {
+        runs: [run("run_1")],
+        text: "Lis ceci",
+        files,
+        agentInput,
+      });
+    const sent = ({ launches }: Awaited<ReturnType<typeof turnOf>>) =>
+      launches.map(({ body }) => (body as { input: unknown }).input);
+
+    it.each<[string, unknown, UserPart[], string | string[]]>([
+      ["one file", takes({ doc: fileField("application/pdf") }), [pdf], PDF_URI],
+      ["one file in a list", takes({ doc: listField("application/pdf") }), [pdf], [PDF_URI]],
+      [
+        "several files, to the number a list takes",
+        takes({ doc: listField("application/pdf", { maxItems: 2 }) }),
+        [pdf, annex],
+        [PDF_URI, "appfile://file_annex_pdf"],
+      ],
+      [
+        "files of any type",
+        takes({ doc: listField("application/octet-stream") }),
+        [pdf, photo],
+        [PDF_URI, "appfile://file_photo_png"],
+      ],
+      [
+        "a file its extension and its size suit",
+        takes({ doc: fileField("*/*") }, { accept: ".docx,.PDF", max_size: 1000 }),
+        [pdf],
+        PDF_URI,
+      ],
+      [
+        "a file of a family of types",
+        takes({ doc: fileField("image/*") }),
+        [photo],
+        "appfile://file_photo_png",
+      ],
+      [
+        "a file in place of the author's default",
+        takes({ doc: fileField("application/pdf", { default: "appfile://file_default" }) }),
+        [pdf],
+        PDF_URI,
+      ],
+    ])(
+      "puts %s in the agent's only file field, and shows the answer",
+      async (_, agentInput, files, doc) => {
+        const turn = await send(agentInput, files);
+        expect(sent(turn)).toEqual([{ message: "Lis ceci", doc }]);
+        expect(turn.results[0]).not.toHaveProperty("files_not_sent");
+        expect(turn.responses[0]!.shownToUser).toBe(true);
+      },
+      30_000,
+    );
+
+    it("go with `message` too", async () => {
+      const turn = await send(takes({ doc: fileField("application/pdf") }), [pdf], {
+        message: "Résume-le",
+      });
+      expect(sent(turn)).toEqual([{ message: "Résume-le", doc: PDF_URI }]);
+      expect(turn.responses[0]!.shownToUser).toBe(true);
+    }, 30_000);
+
+    type LeftOut = [
+      why: string,
+      agentInput: unknown,
+      files: UserPart[],
+      reasons: Record<string, string>,
+      doc?: unknown,
+    ];
+    const LEFT_OUT: LeftOut[] = [
+      ["no file field", takes({}), [pdf], { "contract.pdf": "the agent has no file field" }],
+      [
+        "two file fields",
+        takes({ doc: fileField("application/pdf"), logo: fileField("image/*") }),
+        [pdf],
+        { "contract.pdf": "the agent has several file fields (`doc`, `logo`)" },
+      ],
+      [
+        "a field the space locks",
+        takes(
+          { doc: fileField("application/pdf") },
+          {},
+          { required: [], values: {}, locked: ["doc"] },
+        ),
+        [pdf],
+        { "contract.pdf": "the space sets the agent's file field `doc`" },
+      ],
+      [
+        "a field the space fills",
+        takes(
+          { doc: fileField("application/pdf") },
+          {},
+          { required: [], values: { doc: "appfile://file_house" }, locked: [] },
+        ),
+        [pdf],
+        { "contract.pdf": "the space sets the agent's file field `doc`" },
+      ],
+      [
+        "a media type the field does not declare",
+        takes({ doc: fileField("application/pdf") }),
+        [photo],
+        { "photo.png": "`doc` takes `application/pdf` only" },
+      ],
+      [
+        "a type the field does not accept",
+        takes({ doc: fileField("application/octet-stream") }, { accept: ".docx" }),
+        [pdf],
+        { "contract.pdf": "`doc` takes `.docx` only" },
+      ],
+      [
+        "a size over the field's",
+        takes({ doc: fileField("application/pdf") }, { max_size: 999 }),
+        [pdf],
+        { "contract.pdf": "it is over the 999 B `doc` takes" },
+      ],
+      [
+        "two files for one place",
+        takes({ doc: fileField("application/pdf") }),
+        [pdf, annex],
+        {
+          "contract.pdf": "`doc` takes 1 at most, and 2 are attached",
+          "annex.pdf": "`doc` takes 1 at most, and 2 are attached",
+        },
+      ],
+      [
+        "more files than the list takes",
+        takes({ doc: listField("*/*", { maxItems: 2 }) }),
+        [pdf, annex, photo],
+        {
+          "contract.pdf": "`doc` takes 2 at most, and 3 are attached",
+          "annex.pdf": "`doc` takes 2 at most, and 3 are attached",
+          "photo.png": "`doc` takes 2 at most, and 3 are attached",
+        },
+      ],
+      [
+        "one file of two that does not suit",
+        takes({ doc: fileField("application/pdf") }),
+        [photo, pdf],
+        { "photo.png": "`doc` takes `application/pdf` only" },
+        PDF_URI,
+      ],
+    ];
+
+    it.each(LEFT_OUT)(
+      "refuse the call without `message`: %s",
+      async (_, agentInput, files, reasons) => {
+        const { launches, touched, results } = await send(agentInput, files, { answer_to: "you" });
+        expect(results[0]).toMatchObject({ code: "attached_file_not_sent", ...withStartRun });
+        for (const [name, reason] of Object.entries(reasons)) {
+          expect(results[0]!.error).toContain(`\`${name}\`: ${reason}`);
+        }
+        expect([launches, touched]).toEqual([[], []]);
+      },
+      30_000,
+    );
+
+    it.each(LEFT_OUT)(
+      "stay behind with `message`, named, the answer going back to the model: %s",
+      async (...row) => {
+        const [, agentInput, files, reasons, doc] = row;
+        const turn = await send(agentInput, files, { message: "Voici l'essentiel" });
+        expect(sent(turn)).toEqual([
+          { message: "Voici l'essentiel", ...(doc !== undefined && { doc }) },
+        ]);
+        expect(turn.results[0]).toMatchObject({
+          done: true,
+          files_not_sent: Object.entries(reasons).map(([name, reason]) => ({ file: name, reason })),
+        });
+        expect(turn.responses[0]).not.toHaveProperty("shownToUser");
+        expect(turn.outcome.answerText).toBe(ANSWER);
+      },
+      30_000,
+    );
+
+    it("are not placed by start_run, whose input the model fills", async () => {
+      const turn = await turnOf(
+        [
+          [
+            "start_run",
+            {
+              kind: "agent",
+              scope: "@acme",
+              name: "brand",
+              answer_to: "user",
+              space_id: "spc_live",
+              input: { message: "Go" },
+            },
+          ],
+        ],
+        { files: [pdf], agentInput: takes({ doc: fileField("application/pdf") }) },
+      );
+      expect(sent(turn)).toEqual([{ message: "Go" }]);
+      expect(turn.details).toEqual([]);
+      expect(turn.results[0]).not.toHaveProperty("files_not_sent");
+      expect(turn.responses[0]!.shownToUser).toBe(true);
+    }, 30_000);
+  });
 
   describe("an answer the user reads as it is", () => {
     const ask = (agent: string, answer_to: "user" | "you" = "user"): Call => [

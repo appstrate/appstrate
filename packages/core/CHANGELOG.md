@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `@appstrate/core/form` exports the rule of what a file field takes, which the launch form and the chat's `continue_run` share: `fileFieldLimits` (`FileFieldLimits`: `multiple`, `accept`, `maxSize`, `maxFiles`), `fileMatchesAccept` (an HTML `accept` attribute) and `fileRefusal` (`type` or `size`).
 - `AuthResolution` (`@appstrate/core/module`) gains the optional `expiresAt`: when the credential an auth strategy verified stops authenticating on its own. The answer a run holds open ends then.
 - `@appstrate/core/retry-after` exports `retryAfterSeconds`: a `Retry-After` header, delay-seconds or HTTP-date, in whole seconds, at most a day.
 - `@appstrate/core/skill-uri` exports `isModelInvocable`: whether a skill's front matter lets the model pick it by itself, which `disable-model-invocation: true` forbids (#2763).

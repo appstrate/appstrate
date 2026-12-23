@@ -82,6 +82,65 @@ export function schemaHasFileFields(schema?: JSONSchemaObject): boolean {
   return Object.values(schema.properties).some(isFileField);
 }
 
+/** What a file field takes, under the option names of the form's file widget. */
+export interface FileFieldLimits {
+  /** Whether the field takes a list of files; one otherwise. */
+  multiple?: true;
+  /** Accepted MIME types and file extensions, as an HTML `accept` attribute. */
+  accept?: string;
+  /** Maximum size of each file, in bytes. */
+  maxSize?: number;
+  /** Maximum number of files of a list. */
+  maxFiles?: number;
+}
+
+/** The limits a file field declares: its schema's, and its `file_constraints`. */
+export function fileFieldLimits(prop: JSONSchema7, constraint?: FileConstraint): FileFieldLimits {
+  return {
+    ...(isMultipleFileField(prop) ? { multiple: true } : {}),
+    ...(constraint?.accept ? { accept: constraint.accept } : {}),
+    ...(constraint?.max_size != null ? { maxSize: constraint.max_size } : {}),
+    ...(prop.maxItems != null ? { maxFiles: prop.maxItems } : {}),
+  };
+}
+
+/**
+ * Tests whether a file matches an HTML `accept` attribute. Mirrors the
+ * MDN-documented matching rules:
+ *   - `*\/*`               → any file (HTML standard accept-any wildcard)
+ *   - `.ext`              → extension match (case-insensitive)
+ *   - `type/*`             → MIME family match (e.g. `image/*`)
+ *   - `type/subtype`       → exact MIME match
+ *
+ * `accept` may be a comma-separated list; the file matches if **any** entry
+ * matches. Empty / whitespace-only entries are ignored.
+ */
+export function fileMatchesAccept(file: { name: string; type: string }, accept: string): boolean {
+  const allowed = accept
+    .split(",")
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  if (allowed.length === 0) return true;
+  const ext = file.name.includes(".") ? `.${file.name.split(".").pop()!.toLowerCase()}` : "";
+  const type = file.type.toLowerCase();
+  return allowed.some((a) => {
+    if (a === "*/*") return true;
+    if (a.startsWith(".")) return a === ext;
+    if (a.endsWith("/*")) return type.startsWith(a.slice(0, -1));
+    return type === a;
+  });
+}
+
+/** Why a field with these limits does not take a file, by itself: `undefined` when it does. */
+export function fileRefusal(
+  file: { name: string; type: string; size: number },
+  { accept, maxSize }: Pick<FileFieldLimits, "accept" | "maxSize">,
+): "type" | "size" | undefined {
+  if (accept && !fileMatchesAccept(file, accept)) return "type";
+  if (maxSize && file.size > maxSize) return "size";
+  return undefined;
+}
+
 // ─── Ordered Keys ────────────────────────────────────────────────────────────
 
 /** Return schema property keys respecting property_order, with unlisted keys appended. */
@@ -175,8 +234,6 @@ export function mapAfpsToRjsf(rawWrapper: SchemaWrapper): {
   for (const [key, prop] of Object.entries(schema?.properties ?? {})) {
     const field: RjsfUiSchemaField = {};
     const hint = uiHints?.[key];
-    const constraint = fileConstraints?.[key];
-    const constraintMaxSize = constraint?.max_size;
     // `type` may be a union and `items` a tuple: the first entry decides.
     const items = [prop.items].flat()[0];
     const isArrayOfEnum =
@@ -196,14 +253,8 @@ export function mapAfpsToRjsf(rawWrapper: SchemaWrapper): {
 
     if (isFileField(prop)) {
       field["ui:widget"] = "file";
-      const opts: Record<string, unknown> = {};
-      if (isMultipleFileField(prop)) opts.multiple = true;
-      if (constraint?.accept) opts.accept = constraint.accept;
-      // RJSF widget option name (`maxSize`) is widget-side API and stays
-      // camelCase — the snake_case rename only applies to the AFPS manifest.
-      if (constraintMaxSize != null) opts.maxSize = constraintMaxSize;
-      if (prop.maxItems != null) opts.maxFiles = prop.maxItems;
-      if (Object.keys(opts).length > 0) field["ui:options"] = opts;
+      const limits = fileFieldLimits(prop, fileConstraints?.[key]);
+      if (Object.keys(limits).length > 0) field["ui:options"] = { ...limits };
     } else if (isArrayOfEnum) {
       // RJSF's ArrayField renders array-of-enum as repeatable rows (add/remove)
       // unless `uniqueItems: true` is set — in which case it picks the multi-
