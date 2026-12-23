@@ -44,7 +44,7 @@ attributes.
 ## Path A — API key (no browser)
 
 Mint an API key in the dashboard (Studio sidebar, with the space selected:
-Workspace › API Keys) scoped to a space,
+Space › API Keys) scoped to a space,
 granting `mcp:read` and `mcp:invoke`. The key is already scoped to one
 organization, so use that org's endpoint — no `X-Org-Id` header:
 
@@ -175,7 +175,7 @@ What happens under the hood:
 > organizations, nor the connections of integrations the space does not run.
 > Use the organization's URL for work across spaces or on the organization. The URL needs no other setup, and any
 > client can use it, a header-less one (a claude.ai connector) included.
-> The Settings › Me here › Connect an app page builds both URLs ("Connection scope"). The MCP endpoint
+> The Connect an app page (in the user menu at the foot of the sidebar, or Settings › Me here) builds both URLs ("Connection scope"). The MCP endpoint
 > reads no `X-Space-Id`: a request carrying one is a `400` naming the URL form.
 > An API key is always pinned to its own space, and a URL naming another one is
 > a `403`.

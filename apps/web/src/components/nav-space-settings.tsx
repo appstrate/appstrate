@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The Studio sidebar's group « Espace ». In a space, « Réglages » opens the space's settings and a
- * « ⋯ » lists their pages; under « Tous les espaces », « Réglages d'un espace » opens a menu of the
- * spaces whose settings the caller reaches, a space leading to its settings, its submenu to its pages.
+ * The entry « Espace » of the Studio sidebar's group « Réglages ». In a space, it opens the space's
+ * settings and a « ⋯ » lists their pages; under « Tous les espaces », it opens a menu of the spaces
+ * whose settings the caller reaches, a space leading to its settings, its submenu to its pages.
  */
-import type { ReactNode } from "react";
 import { Link, useLocation } from "react-router";
 import { useTranslation } from "react-i18next";
-import { Check, Ellipsis, LayoutGrid, Settings } from "lucide-react";
+import { Check, Ellipsis, LayoutGrid } from "lucide-react";
 import { cn } from "@appstrate/ui/cn";
 import {
   DropdownMenu,
@@ -23,9 +22,6 @@ import {
 } from "@appstrate/ui/components/dropdown-menu";
 import {
   SIDEBAR_REVEAL_ON_HOVER,
-  SidebarGroup,
-  SidebarGroupLabel,
-  SidebarMenu,
   SidebarMenuAction,
   SidebarMenuButton,
   SidebarMenuItem,
@@ -72,15 +68,15 @@ function InSpaceEntry({ spaceId }: { spaceId: string }) {
   const active = isUnder(pathname, index);
   const label = t("workspaceSettings.title", { ns: "settings" });
   return (
-    <EntryFrame>
+    <SidebarMenuItem>
       <SidebarMenuButton
         isActive={active}
         tooltip={label}
-        // The group's heading is no part of the link's name: it names itself, « Réglages » its prefix.
+        // The group's heading is no part of the link's name: it names itself in full.
         render={<Link to={index} aria-label={label} aria-current={active ? "page" : undefined} />}
       >
-        <Settings />
-        <span>{t("nav.spaceSettingsShort")}</span>
+        <LayoutGrid />
+        <span>{t("nav.space")}</span>
       </SidebarMenuButton>
       <DropdownMenu>
         <DropdownMenuTrigger
@@ -100,7 +96,7 @@ function InSpaceEntry({ spaceId }: { spaceId: string }) {
           <PageLinks items={items} current={current} />
         </DropdownMenuContent>
       </DropdownMenu>
-    </EntryFrame>
+    </SidebarMenuItem>
   );
 }
 
@@ -114,11 +110,11 @@ function AllSpacesEntry() {
   if (spaces.length === 0) return null;
   const label = t("nav.settingsOfASpace");
   return (
-    <EntryFrame>
+    <SidebarMenuItem>
       <DropdownMenu>
-        <DropdownMenuTrigger render={<SidebarMenuButton tooltip={label} />}>
-          <Settings />
-          <span className="min-w-0 flex-1 truncate">{label}</span>
+        <DropdownMenuTrigger render={<SidebarMenuButton tooltip={label} aria-label={label} />}>
+          <LayoutGrid />
+          <span className="min-w-0 flex-1 truncate">{t("nav.space")}</span>
           <Ellipsis
             aria-hidden
             className={cn(SIDEBAR_REVEAL_ON_HOVER, "ml-auto transition-opacity")}
@@ -150,20 +146,7 @@ function AllSpacesEntry() {
           )}
         </DropdownMenuContent>
       </DropdownMenu>
-    </EntryFrame>
-  );
-}
-
-/** A group « Espace » after Construire, headed as Activité and Construire are (`NavOrg`). */
-function EntryFrame({ children }: { children: ReactNode }) {
-  const { t } = useTranslation();
-  return (
-    <SidebarGroup>
-      <SidebarGroupLabel>{t("nav.section.space")}</SidebarGroupLabel>
-      <SidebarMenu>
-        <SidebarMenuItem>{children}</SidebarMenuItem>
-      </SidebarMenu>
-    </SidebarGroup>
+    </SidebarMenuItem>
   );
 }
 

@@ -41,6 +41,17 @@ const TIP_ROTATION_MS = 6000;
 /** How long a card takes to leave the top: it must equal `--transition-duration-base` (the `duration-base` class) on the card wrapper in {@link TipStack}. */
 const TIP_LEAVE_MS = 250;
 
+type Product = "studio" | "chat";
+
+/**
+ * The cards give way in a short window: the Studio's whole navigation stays in view above them,
+ * their stack raised under the pointer included, while the chat's list scrolls by design.
+ */
+const SHORT_WINDOW_CLASS: Record<Product, string> = {
+  studio: "[@media(max-height:879px)]:hidden",
+  chat: "[@media(max-height:759px)]:hidden",
+};
+
 /** The tile colour of each package type on the catalogue card. */
 const CATALOGUE_TILES = [
   { type: "agent", color: "violet" },
@@ -153,7 +164,7 @@ function useTipTargets(): Record<SidebarTipId, string> {
  * focus is on them, and stop for good once the person turns one by hand. A card leaves when its
  * step is done or when it is dismissed (per user, in this browser).
  */
-export function SidebarTips() {
+export function SidebarTips({ product }: { product: Product }) {
   const { user } = useAuth();
   const [dismissed, setDismissed] = dismissedTipsStore.useValue();
   const facts = useSidebarTipFacts(dismissed);
@@ -163,14 +174,18 @@ export function SidebarTips() {
   const targets = useTipTargets();
   const tips = sidebarTips(facts, dismissed).filter((id) => !isUnder(pathname, targets[id]));
   if (!user || tips.length === 0) return null;
-  return <TipStack tips={tips} onDismiss={(id) => setDismissed([...dismissed, id])} />;
+  return (
+    <TipStack tips={tips} product={product} onDismiss={(id) => setDismissed([...dismissed, id])} />
+  );
 }
 
 function TipStack({
   tips,
+  product,
   onDismiss,
 }: {
   tips: readonly SidebarTipId[];
+  product: Product;
   onDismiss: (id: SidebarTipId) => void;
 }) {
   const { t } = useTranslation();
@@ -211,7 +226,8 @@ function TipStack({
       aria-label={t("tips.label")}
       data-testid="sidebar-tips"
       className={cn(
-        "group/tips duration-base ease-surface relative px-3 pt-2 pb-3 transition-[padding] [@media(max-height:759px)]:hidden",
+        "group/tips duration-base ease-surface relative px-3 pt-2 pb-3 transition-[padding]",
+        SHORT_WINDOW_CLASS[product],
         count > 1 && "desktop-pointer:hover:pt-7 desktop-pointer:pt-2 pt-11",
       )}
       onPointerEnter={() => setHovered(true)}
