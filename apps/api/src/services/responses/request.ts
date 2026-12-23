@@ -8,23 +8,27 @@
 import { z } from "zod";
 import { isPlainObject } from "@appstrate/core/safe-json";
 import { parseScopedName } from "@appstrate/core/naming";
-import { ApiError, invalidRequest } from "../../lib/errors.ts";
+import { ApiError, invalidRequest, parseBody } from "../../lib/errors.ts";
 import type { LoadedPackage } from "../../types/index.ts";
 
 /**
- * What the platform does with a parameter: it honours it, it always behaves as one value of it
+ * What the platform does with a parameter it does not honour: it always behaves as one value of it
  * (`only`, the one value accepted), or it does not support it (`instead`, where to look).
  */
-type ParameterRule = "honoured" | { only: unknown } | { instead?: string };
+type ParameterRule = { only: unknown } | { instead?: string };
 
-/** Every parameter of a create request. One that is not listed is not supported either. */
-export const CREATE_PARAMETERS = {
-  model: "honoured",
-  input: "honoured",
-  previous_response_id: "honoured",
-  stream: "honoured",
-  background: "honoured",
+/** The parameters the platform honours, `null` reading as absent. */
+const HONOURED_PARAMETERS = {
+  model: z.string(),
+  // Its items are judged one by one by `readInput`.
+  input: z.union([z.string(), z.array(z.looseObject({}))]),
+  previous_response_id: z.string().min(1).nullish(),
+  stream: z.boolean().nullish(),
+  background: z.boolean().nullish(),
+};
 
+/** Every other parameter of the format. Accepted at the values its rule allows, it changes nothing. */
+export const IGNORED_PARAMETERS = {
   parallel_tool_calls: { only: true },
   service_tier: { only: "auto" },
   store: { only: true },
@@ -75,14 +79,15 @@ function asksNothing(value: unknown): boolean {
   return isPlainObject(value) && Object.values(value).every(asksNothing);
 }
 
-/** Refuse, by name, every parameter given that `rules` do not honour. */
+/** Refuse, by name, every parameter given that `rules` do not hold, or not at that value. */
 export function assertSupportedParameters(
   given: Record<string, unknown>,
   rules: Record<string, ParameterRule>,
 ): void {
   const refused = Object.entries(given).flatMap(([name, value]) => {
-    const rule = Object.hasOwn(rules, name) ? rules[name]! : {};
-    if (rule === "honoured" || asksNothing(value)) return [];
+    const known = Object.hasOwn(rules, name);
+    if (known && asksNothing(value)) return [];
+    const rule = known ? rules[name]! : {};
     if ("only" in rule && Bun.deepEquals(value, rule.only, true)) return [];
     const accepted = "only" in rule ? `only ${JSON.stringify(rule.only)} is accepted` : undefined;
     const instead = "instead" in rule ? (rule.instead as string) : undefined;
@@ -100,17 +105,24 @@ export function assertSupportedParameters(
   });
 }
 
-/**
- * The parameters the platform honours, `null` reading as absent. Loose: what else the body holds is
- * judged by {@link assertSupportedParameters}, and the items of `input` by {@link readInput}.
- */
-export const createResponseBodySchema = z.looseObject({
-  model: z.string(),
-  input: z.union([z.string(), z.array(z.looseObject({}))]),
-  previous_response_id: z.string().min(1).nullish(),
-  stream: z.boolean().nullish(),
-  background: z.boolean().nullish(),
+/** A create request: every parameter it may hold, and no other. */
+export const createResponseBodySchema = z.strictObject({
+  ...HONOURED_PARAMETERS,
+  ...(Object.fromEntries(
+    Object.keys(IGNORED_PARAMETERS).map((name) => [name, z.unknown().optional()]),
+  ) as Record<keyof typeof IGNORED_PARAMETERS, z.ZodOptional<z.ZodUnknown>>),
 });
+
+/** Read a create request, what it may not hold being refused by name first. */
+export function parseCreateRequest(
+  given: Record<string, unknown>,
+): z.output<typeof createResponseBodySchema> {
+  const others = Object.entries(given).filter(
+    ([name]) => !Object.hasOwn(HONOURED_PARAMETERS, name),
+  );
+  assertSupportedParameters(Object.fromEntries(others), IGNORED_PARAMETERS);
+  return parseBody(createResponseBodySchema, given);
+}
 
 /** `model` names an agent, and its version when one is given: `@scope/name[@version]`. */
 export function parseModel(model: unknown): { agentId: string; version: string | undefined } {

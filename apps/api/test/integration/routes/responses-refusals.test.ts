@@ -62,10 +62,12 @@ describe("what the Responses API refuses", () => {
         param: "temperature",
         message: expect.stringMatching(/`temperature`.*`tools`/),
       });
-      expect(await create({ made_up: 1 } as ResponseCreateParamsBase)).toMatchObject({
-        code: "unsupported_parameter",
-        param: "made_up",
-      });
+      for (const made_up of [1, null]) {
+        expect(await create({ made_up } as ResponseCreateParamsBase)).toMatchObject({
+          code: "unsupported_parameter",
+          param: "made_up",
+        });
+      }
     });
 
     it("takes a parameter that is empty, or says what an agent does anyway", async () => {

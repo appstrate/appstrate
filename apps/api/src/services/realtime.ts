@@ -2,7 +2,9 @@
 
 import { z } from "zod";
 import { listenClient, type ListenClient } from "@appstrate/db/client";
+import { ApiError } from "../lib/errors.ts";
 import { logger } from "../lib/logger.ts";
+import { MAX_STREAMS_PER_PRINCIPAL } from "../lib/realtime-limits.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
 import type { TranscriptReadOwner } from "./state/transcript.ts";
 import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
@@ -483,16 +485,34 @@ function handleRequestDone(payload: string): void {
   }
 }
 
-/** The credential a realtime stream was opened with: its revocation ends the stream. */
-export interface StreamCredential {
-  kind: "session" | "api_key";
+/**
+ * The credential a stream was opened with: its revocation ends the stream, and so does the moment
+ * it stops authenticating on its own (`null`: never). No signal names a token, a signed bearer that
+ * a module's auth strategy verified.
+ */
+export type StreamCredential = { expiresAt: Date | null } & (
+  { kind: "session" | "api_key"; id: string } | { kind: "token" }
+);
+
+export const apiKeyCredential = (key: {
+  keyId: string;
+  expiresAt: Date | null;
+}): StreamCredential => ({ kind: "api_key", id: key.keyId, expiresAt: key.expiresAt });
+
+export const sessionCredential = (session: {
   id: string;
-}
+  expiresAt: Date | string;
+}): StreamCredential => ({
+  kind: "session",
+  id: session.id,
+  expiresAt: new Date(session.expiresAt),
+});
 
 /**
- * Who a realtime stream answers for, as the signals that end streams judge it: the user whose
- * grants it carries (an API key's creator), the organization it reads (`null`: the change feed,
- * which follows every membership live), and the credential it was opened with.
+ * Who a stream answers for, as the signals that end streams judge it: the user whose grants it
+ * carries (an API key's creator), the organization it reads (`null`: the change feed, which follows
+ * every membership live), and the credential it was opened with. A stream is a realtime one or an
+ * answer of the Responses API, which follows its run.
  */
 export interface StreamIdentity {
   userId: string;
@@ -502,8 +522,48 @@ export interface StreamIdentity {
 
 type EndSignal = (stream: StreamIdentity) => boolean;
 
-/** The open SSE streams, by subscriber id. In-process subscribers (`run-wait`) are not streams. */
-const streams = new Map<string, { identity: StreamIdentity; close: () => void }>();
+const STREAM_LIMIT_RETRY_AFTER_SECONDS = 30;
+
+/** `setTimeout` holds at most 2^31-1 ms; a credential expiring later ends the stream then. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+const openStreamsByPrincipal = new Map<string, number>();
+
+/** Take one of the caller's stream slots, or refuse with 429; call the release once. */
+export function acquireStreamSlot({ userId, credential }: StreamIdentity): () => void {
+  const principal = credential.kind === "api_key" ? `apikey:${credential.id}` : userId;
+  const held = openStreamsByPrincipal.get(principal) ?? 0;
+  if (held >= MAX_STREAMS_PER_PRINCIPAL) {
+    throw new ApiError({
+      status: 429,
+      code: "too_many_streams",
+      title: "Too Many Streams",
+      detail: `At most ${MAX_STREAMS_PER_PRINCIPAL} realtime streams and responses being awaited may be open at once for one user or API key; close one before opening another.`,
+      retryAfter: STREAM_LIMIT_RETRY_AFTER_SECONDS,
+    });
+  }
+  openStreamsByPrincipal.set(principal, held + 1);
+  return () => {
+    const left = openStreamsByPrincipal.get(principal)! - 1;
+    if (left > 0) openStreamsByPrincipal.set(principal, left);
+    else openStreamsByPrincipal.delete(principal);
+  };
+}
+
+interface OpenStream {
+  identity: StreamIdentity;
+  close: () => void;
+  expiry: ReturnType<typeof setTimeout> | undefined;
+}
+
+/** The open streams, by subscriber id. In-process subscribers (`run-wait`) are not streams. */
+const streams = new Map<string, OpenStream>();
+
+function endStream(id: string, { close, expiry }: OpenStream): void {
+  clearTimeout(expiry);
+  streams.delete(id);
+  close();
+}
 
 /** One log per stream being authorized: every end signal received since its first read. */
 const authorizing = new Set<EndSignal[]>();
@@ -512,15 +572,13 @@ const authorizing = new Set<EndSignal[]>();
 function endStreams(matches: EndSignal): void {
   for (const log of authorizing) log.push(matches);
   for (const [id, stream] of streams) {
-    if (!matches(stream.identity)) continue;
-    streams.delete(id);
-    stream.close();
+    if (matches(stream.identity)) endStream(id, stream);
   }
 }
 
 /** A signal was lost or unreadable: no stream can trust what it was authorized with. */
 function endEveryStream(reason: string): void {
-  logger.warn("Ending every realtime stream", { reason, count: streams.size });
+  logger.warn("Ending every open stream", { reason, count: streams.size });
   endStreams(() => true);
 }
 
@@ -530,7 +588,11 @@ function endEveryStream(reason: string): void {
  * committed while the route reads is not lost. Every call is followed by `open` or `abandon`.
  */
 export function beginStreamAuthorization(): {
-  /** Register the stream; `false` when a signal received meanwhile named it (`close` is not kept). */
+  /**
+   * Register the stream until {@link removeSubscriber}: `close` is called once, by a signal that
+   * names it or when its credential expires. `false` when a signal received meanwhile named it
+   * (`close` is not kept).
+   */
   open: (id: string, identity: StreamIdentity, close: () => void) => boolean;
   abandon: () => void;
 } {
@@ -540,7 +602,13 @@ export function beginStreamAuthorization(): {
     open(id, identity, close) {
       authorizing.delete(log);
       if (log.some((matches) => matches(identity))) return false;
-      streams.set(id, { identity, close });
+      const { expiresAt } = identity.credential;
+      const stream: OpenStream = { identity, close, expiry: undefined };
+      if (expiresAt) {
+        const left = Math.min(expiresAt.getTime() - Date.now(), MAX_TIMER_MS);
+        stream.expiry = setTimeout(() => endStream(id, stream), left);
+      }
+      streams.set(id, stream);
       return true;
     },
     abandon() {
@@ -744,6 +812,7 @@ export function removeSubscriber(id: string): void {
   changeSubscribers.delete(id);
   orgSubscribers.delete(id);
   transcriptSubscribers.delete(id);
+  clearTimeout(streams.get(id)?.expiry);
   streams.delete(id);
 }
 

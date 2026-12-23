@@ -90,7 +90,7 @@ export async function streamResponse(
     send: (event: ResponseEvent) => void;
     /** Resolves once what was sent is read: the stored transcript is paged at the client's pace. */
     drained: () => Promise<void>;
-    /** Aborted when the client is gone. */
+    /** Aborted when the answer stops before its end. */
     signal: AbortSignal;
     /** The live transcript; the platform's unless a test injects another. */
     openLive?: typeof startTranscriptStream;

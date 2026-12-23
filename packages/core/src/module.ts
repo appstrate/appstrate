@@ -976,6 +976,11 @@ interface AuthResolutionBase {
   spaceIdsRestricted?: boolean;
   /** Optional end-user impersonation context (mirrors `c.get("endUser")`). */
   endUser?: EndUserContext;
+  /**
+   * When the credential stops authenticating on its own: an answer that lasts as long as a run
+   * ends then. Absent, only a change of the user's access in the organization ends it.
+   */
+  expiresAt?: Date;
   /** Strategy-specific metadata to attach via `c.set` under `extra` namespace. */
   extra?: Record<string, unknown>;
   /**

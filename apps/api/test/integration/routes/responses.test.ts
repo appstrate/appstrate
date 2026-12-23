@@ -5,14 +5,21 @@
  * socket: create, stream, continue, read and cancel.
  */
 
-import { describe, expect, it } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import OpenAI from "openai";
 import type {
   Response as ApiResponse,
   ResponseInput,
   ResponseStreamEvent,
 } from "openai/resources/responses/responses";
-import { llmUsage, runs } from "@appstrate/db/schema";
+import { eq } from "drizzle-orm";
+import { createNotifyTriggers } from "@appstrate/db/notify";
+import { llmUsage, runs, session } from "@appstrate/db/schema";
+import { getTestApp } from "../../helpers/app.ts";
+import { authHeaders, memberContext } from "../../helpers/auth.ts";
 import { db } from "../../helpers/db.ts";
+import { loopbackHeaders } from "../../helpers/loopback.ts";
+import { dropNotifyTriggers } from "../../helpers/notify-triggers.ts";
 import {
   CONVERSATION_FIELDS,
   gatedAnswer,
@@ -22,7 +29,8 @@ import {
 } from "../../helpers/responses-api.ts";
 import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
 import { hang, runEnded, scriptModel } from "../../helpers/scripted-model.ts";
-import { seedPublishedVersion } from "../../helpers/seed.ts";
+import { seedApiKey, seedEndUser, seedPublishedVersion } from "../../helpers/seed.ts";
+import { MAX_STREAMS_PER_PRINCIPAL } from "../../../src/lib/realtime-limits.ts";
 
 describe("the Responses API", () => {
   const api = responsesSuite();
@@ -431,6 +439,370 @@ describe("the Responses API", () => {
       const read = await api.client.responses.retrieve(last.response.id);
       expect(read.output).toEqual(last.response.output);
       expect(texts(read).every((text) => text === "Hel")).toBe(true);
+    });
+  });
+
+  describe("while its answer is held", () => {
+    const app = getTestApp();
+
+    beforeAll(() => createNotifyTriggers(db));
+    afterAll(() => dropNotifyTriggers());
+    // The fixture's own changes must not end the answers under test.
+    beforeEach(() => Bun.sleep(300));
+
+    /** An application whose key a colleague of `api.ctx`'s user made. */
+    async function application(expiresAt?: Date) {
+      const creator = await memberContext(api.ctx, "admin");
+      const key = await seedApiKey({
+        orgId: api.ctx.orgId,
+        spaceId: api.ctx.defaultSpaceId,
+        createdBy: creator.user.id,
+        scopes: ["agents:run", "runs:read"],
+        expiresAt,
+      });
+      await Bun.sleep(300);
+      return {
+        creatorId: creator.user.id,
+        key,
+        client: new OpenAI({ baseURL: api.served.baseURL, apiKey: key.rawKey, maxRetries: 0 }),
+      };
+    }
+    type Application = Awaited<ReturnType<typeof application>>;
+
+    async function manage(method: string, path: string, body?: unknown) {
+      const res = await app.request(path, {
+        method,
+        headers: { ...authHeaders(api.ctx), "Content-Type": "application/json" },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+      expect(res.ok).toBe(true);
+    }
+    const memberPath = ({ creatorId }: Application) =>
+      `/api/orgs/${api.ctx.orgId}/members/${creatorId}`;
+    const revokeKey = ({ key }: Application) => manage("DELETE", `/api/api-keys/${key.id}`);
+    const removeCreator = (held: Application) => manage("DELETE", memberPath(held));
+    const demoteCreator = (held: Application) =>
+      manage("PUT", memberPath(held), { role: "member" });
+
+    /** A model that writes "Hel" at once and the rest when told to. */
+    function modelThatStays() {
+      const answer = gatedAnswer();
+      const asked = Promise.withResolvers<void>();
+      scriptModel(async () => {
+        asked.resolve();
+        answer.write("Hel");
+        return answer.response;
+      });
+      const end = () => {
+        answer.write("lo");
+        answer.end();
+      };
+      const finish = async () => {
+        end();
+        return runEnded((await onlyRun()).id);
+      };
+      return { asked: asked.promise, end, finish };
+    }
+
+    /** The text a stream gave, and what ended it when that is no last event. */
+    async function readStream(
+      stream: AsyncIterable<ResponseStreamEvent>,
+      onText: () => unknown = () => {},
+    ) {
+      let text = "";
+      try {
+        for await (const event of stream) {
+          if (event.type !== "response.output_text.delta") continue;
+          text += event.delta;
+          await onText();
+        }
+      } catch (err) {
+        return { text, error: err as Error };
+      }
+      return { text };
+    }
+
+    describe("an access that is withdrawn ends the answer and leaves the run", () => {
+      const withdrawals: [string, (held: Application) => Promise<void>][] = [
+        ["its key is revoked", revokeKey],
+        ["its key's creator leaves the organization", removeCreator],
+      ];
+
+      it.each(withdrawals)("streamed, once %s", async (_, withdraw) => {
+        const model = modelThatStays();
+        const held = await application();
+        const stream = await held.client.responses.create({
+          model: api.agent,
+          input: "Hi",
+          stream: true,
+        });
+        const read = await readStream(stream, () => withdraw(held));
+        const { id } = await onlyRun();
+        expect(read).toMatchObject({
+          text: "Hel",
+          error: { message: expect.stringContaining(id) },
+        });
+
+        expect(await model.finish()).toMatchObject({ status: "success" });
+        const later = await app.request(`/api/responses/${id}`, { headers: authHeaders(api.ctx) });
+        expect(texts((await later.json()) as ApiResponse)).toEqual(["Hello"]);
+      });
+
+      it.each(withdrawals)("waited for, once %s", async (_, withdraw) => {
+        const model = modelThatStays();
+        const held = await application();
+        const waiting = held.client.responses.create({ model: api.agent, input: "Hi" });
+        await model.asked;
+        await withdraw(held);
+        const { id } = await onlyRun();
+        expect(await waiting).toMatchObject({
+          error: {
+            message: expect.stringContaining(id),
+            type: "invalid_request_error",
+            param: null,
+            code: "unauthorized",
+          },
+        } as never);
+
+        expect(await model.finish()).toMatchObject({ status: "success" });
+      });
+
+      it("for an end user, once the key that acts for them is revoked", async () => {
+        const model = modelThatStays();
+        const held = await application();
+        const endUser = await seedEndUser({
+          orgId: api.ctx.orgId,
+          spaceId: api.ctx.defaultSpaceId,
+        });
+        const waiting = held.client.responses.create(
+          { model: api.agent, input: "Hi" },
+          { headers: { "Appstrate-User": endUser.id } },
+        );
+        await model.asked;
+        await revokeKey(held);
+        expect(await waiting).toMatchObject({ error: { code: "unauthorized" } } as never);
+        expect(await model.finish()).toMatchObject({ status: "success", endUserId: endUser.id });
+      });
+
+      it("opened with a token, once its user leaves the organization", async () => {
+        const model = modelThatStays();
+        const user = await memberContext(api.ctx, "admin");
+        await Bun.sleep(300);
+        const waiting = fetch(`${api.served.baseURL}/responses`, {
+          method: "POST",
+          headers: {
+            ...loopbackHeaders(user, api.ctx.orgId, {
+              orgRole: "admin",
+              permissions: ["agents:run", "runs:read"],
+            }),
+            "X-Space-Id": api.ctx.defaultSpaceId,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ model: api.agent, input: "Hi" }),
+        });
+        await model.asked;
+        await manage("DELETE", `/api/orgs/${api.ctx.orgId}/members/${user.user.id}`);
+        expect(await (await waiting).json()).toMatchObject({ error: { code: "unauthorized" } });
+        expect(await model.finish()).toMatchObject({ status: "success" });
+      });
+
+      it("once its key expires", async () => {
+        const model = modelThatStays();
+        const { client } = await application(new Date(Date.now() + 3_000));
+        const stream = await client.responses.create({
+          model: api.agent,
+          input: "Hi",
+          stream: true,
+        });
+        expect(await readStream(stream)).toMatchObject({ text: "Hel", error: expect.any(Error) });
+        expect(await model.finish()).toMatchObject({ status: "success" });
+      }, 15_000);
+
+      it("once its session signs out", async () => {
+        const model = modelThatStays();
+        const waiting = fetch(`${api.served.baseURL}/responses`, {
+          method: "POST",
+          headers: { ...authHeaders(api.ctx), "Content-Type": "application/json" },
+          body: JSON.stringify({ model: api.agent, input: "Hi" }),
+        });
+        await model.asked;
+        await db.delete(session).where(eq(session.userId, api.ctx.user.id));
+        expect(await (await waiting).json()).toMatchObject({ error: { code: "unauthorized" } });
+        expect(await model.finish()).toMatchObject({ status: "success" });
+      });
+
+      it("as soon as it opens, when that happened after the key was read", async () => {
+        const model = modelThatStays();
+        const held = await application();
+        const reading = Promise.withResolvers<void>();
+        const withdrawn = Promise.withResolvers<void>();
+        // The body is asked for behind the authentication.
+        const body = new ReadableStream<Uint8Array>(
+          {
+            pull: async (controller) => {
+              reading.resolve();
+              await withdrawn.promise;
+              const request = { model: api.agent, input: "Hi", stream: true };
+              controller.enqueue(new TextEncoder().encode(JSON.stringify(request)));
+              controller.close();
+            },
+          },
+          { highWaterMark: 0 },
+        );
+        const answering = app.request("/api/responses", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${held.key.rawKey}`,
+            "Content-Type": "application/json",
+          },
+          body,
+        });
+        await reading.promise;
+        await revokeKey(held);
+        await Bun.sleep(150);
+        withdrawn.resolve();
+        const frames = (await (await answering).text()).split("\n\n").filter(Boolean);
+        expect(frames).toEqual([expect.stringContaining("event: error")]);
+        await model.asked;
+        expect(await model.finish()).toMatchObject({ status: "success" });
+      });
+
+      it("and not once a colleague's is", async () => {
+        const model = modelThatStays();
+        const [held, other] = [await application(), await application()];
+        const stream = await held.client.responses.create({
+          model: api.agent,
+          input: "Hi",
+          stream: true,
+        });
+        const reading = readStream(stream);
+        await model.asked;
+        await revokeKey(other);
+        await removeCreator(other);
+        await Bun.sleep(300);
+        await model.finish();
+        expect(await reading).toEqual({ text: "Hello" });
+      });
+    });
+
+    describe("the answers and realtime streams one key holds", () => {
+      const realtime = (key: string) => app.request(`/api/realtime/runs?token=${key}`);
+
+      /** Every slot of the key but `left`, held by realtime streams until the test ends. */
+      async function fill({ key }: Application, left: number) {
+        const open: Response[] = [];
+        while (open.length < MAX_STREAMS_PER_PRINCIPAL - left)
+          open.push(await realtime(key.rawKey));
+        expect(open.every((res) => res.status === 200)).toBe(true);
+        const leave = () => open.pop()!.body!.cancel();
+        return {
+          leave,
+          [Symbol.asyncDispose]: async () => {
+            while (open.length > 0) await leave();
+          },
+        };
+      }
+
+      async function hasSlot({ key }: Application) {
+        const res = await realtime(key.rawKey);
+        await res.body!.cancel();
+        return res.status === 200;
+      }
+
+      it.each([true, false])(
+        "refuses one more before its launch, and keeps its idempotency key (stream: %p)",
+        async (stream) => {
+          const held = await application();
+          await using slots = await fill(held, 0);
+          const headers = { "Idempotency-Key": crypto.randomUUID() };
+          const ask = () =>
+            held.client.responses
+              .create({ model: api.agent, input: "Hi", stream }, { headers })
+              .asResponse();
+          const refusal = (await ask().catch((err: unknown) => err)) as InstanceType<
+            typeof OpenAI.APIError
+          >;
+          expect(refusal).toMatchObject({
+            status: 429,
+            type: "rate_limit_error",
+            code: "too_many_streams",
+          });
+          expect(refusal.headers!.get("retry-after")).toBe("30");
+          expect(refusal.headers!.get("x-should-retry")).toBeNull();
+          expect(await db.$count(runs)).toBe(0);
+
+          const background = await held.client.responses.create({
+            model: api.agent,
+            input: "Hi",
+            background: true,
+          });
+          expect(background.background).toBe(true);
+
+          await slots.leave();
+          await waitUntil("a slot", () => hasSlot(held));
+          expect(await (await ask()).text()).toContain("Hello there.");
+          expect(await db.$count(runs)).toBe(2);
+        },
+      );
+
+      const ask = { input: "Hi", stream: true } as const;
+      const waysOut: [string, (held: Application) => Promise<unknown>][] = [
+        [
+          "ended",
+          async ({ client }) =>
+            collect(await client.responses.create({ ...ask, model: api.agent })),
+        ],
+        [
+          "was left by its client",
+          async (held) => {
+            const { asked } = modelThatStays();
+            const stream = await held.client.responses.create({ ...ask, model: api.agent });
+            await asked;
+            expect(await hasSlot(held)).toBe(false);
+            stream.controller.abort();
+          },
+        ],
+        [
+          "was closed by a change of its access",
+          async (held) => {
+            const { finish } = modelThatStays();
+            const stream = await held.client.responses.create({ ...ask, model: api.agent });
+            const { error } = await readStream(stream, async () => {
+              expect(await hasSlot(held)).toBe(false);
+              await demoteCreator(held);
+            });
+            expect(error).toBeInstanceOf(Error);
+            await finish();
+          },
+        ],
+        [
+          "was refused its launch",
+          async ({ client }) => {
+            const refused = client.responses.create({
+              ...ask,
+              model: api.agent,
+              previous_response_id: "run_missing",
+            });
+            expect(await refused.catch((err: unknown) => err)).toMatchObject({ status: 404 });
+          },
+        ],
+        [
+          "failed",
+          async ({ client }) => {
+            const { end } = modelThatStays();
+            const stream = await client.responses.create({ ...ask, model: api.agent });
+            const { error } = await readStream(stream, () => db.delete(runs));
+            end();
+            expect(error).toBeInstanceOf(Error);
+          },
+        ],
+      ];
+      it.each(waysOut)("give back the slot of an answer that %s", async (_, leave) => {
+        const held = await application();
+        await using _slots = await fill(held, 1);
+        await leave(held);
+        await waitUntil("a slot", () => hasSlot(held));
+      });
     });
   });
 });

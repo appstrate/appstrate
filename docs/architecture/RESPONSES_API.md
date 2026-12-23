@@ -37,9 +37,11 @@ credential bound to a space, an API key or an end user's token, needs no header;
 - `stream` and `background` choose the answer, below.
 
 Every other parameter is refused by name with `400 unsupported_parameter`, unless it is null, empty,
-or the one value an agent behaves as anyway. `CREATE_PARAMETERS` in `request.ts` is the table, and a
-test holds it equal to the parameters of the official client. A new parameter of the format is
-therefore refused until somebody decides what it means here.
+or the one value an agent behaves as anyway: it is then accepted and changes nothing. The two tables of
+`request.ts`, `HONOURED_PARAMETERS` and `IGNORED_PARAMETERS`, are the only list: the request schema,
+closed, and the OpenAPI document are built from them, and a test holds them equal to the parameters of
+the official client. A name they do not hold is refused whatever its value, so a new parameter of the
+format is refused until somebody decides what it means here.
 
 ## The response
 
@@ -77,7 +79,21 @@ not a limit on the total length of a request. The official clients have such a l
 minutes by default), after which they send the request again: a longer run needs a larger `timeout`,
 `stream` or `background`.
 
-Access is judged when the request arrives: a right withdrawn meanwhile does not close the answer.
+A client that follows a run another request launched, with the same `Idempotency-Key`, is no
+different: the first of them to leave cancels the run for all, unless it asked for the `background`.
+
+An answer that follows a run is a stream like those of `/api/realtime`, whether its text is sent as it
+comes or at the end, and two rules are theirs (`beginStreamAuthorization` and `acquireStreamSlot`,
+`services/realtime.ts`):
+
+- **It ends with the access it was opened with**: the key or the session revoked, the credential
+  expired, the caller's membership or grants changed. The last thing it says is an error,
+  `unauthorized`, which names the run. The run goes on, as one launched any other way: only a client
+  that leaves cancels it. A token of an OAuth client has no signal of its own: its answer ends when the
+  token expires, or when the grants of its user in the organization change.
+- **It takes a slot** of the number of streams one user or one API key may hold open on a server
+  (`MAX_STREAMS_PER_PRINCIPAL`). With none left the request is refused `429 too_many_streams` before
+  the launch, its idempotency key unused. A `background` request without `stream` takes none.
 
 ## Refusals
 

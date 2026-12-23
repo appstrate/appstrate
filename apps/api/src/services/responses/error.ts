@@ -3,7 +3,7 @@
 import type { ApiError } from "../../lib/errors.ts";
 import type { ResponseError } from "./schema.ts";
 
-const RESPONSES_PATH = "/api/responses";
+export const RESPONSES_PATH = "/api/responses";
 
 /** Is `path` one of the Responses API, whose clients read OpenAI's error body? */
 export function isResponsesPath(path: string): boolean {

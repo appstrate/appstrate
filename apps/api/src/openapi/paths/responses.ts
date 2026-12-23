@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { CREATE_PARAMETERS } from "../../services/responses/request.ts";
+import { MAX_STREAMS_PER_PRINCIPAL } from "../../lib/realtime-limits.ts";
+import { IGNORED_PARAMETERS } from "../../services/responses/request.ts";
 import { REQUEST_ID_ONLY_HEADERS, STD_RESPONSE_HEADERS } from "../headers.ts";
 import { responseStreamSchema } from "../sse-events.ts";
 
@@ -34,13 +35,23 @@ const UNAUTHORIZED = refusal("No valid credential.");
 const FAILED = refusal("Unexpected server error (`internal_error`).");
 
 /** The parameters accepted at one value only, as the description lists them. */
-const ONLY_VALUES = Object.entries(CREATE_PARAMETERS)
+const ONLY_VALUES = Object.entries(IGNORED_PARAMETERS)
   .flatMap(([name, rule]) =>
-    typeof rule === "object" && "only" in rule
-      ? [`\`${name}\`: \`${JSON.stringify(rule.only)}\``]
-      : [],
+    "only" in rule ? [`\`${name}\`: \`${JSON.stringify(rule.only)}\``] : [],
   )
   .join(", ");
+
+/** The parameters that are accepted and change nothing, each with the values it is accepted at. */
+const IGNORED = Object.fromEntries(
+  Object.entries(IGNORED_PARAMETERS).map(([name, rule]) => {
+    const instead = "instead" in rule ? ` Instead: ${rule.instead}.` : "";
+    const description =
+      "only" in rule
+        ? `Changes nothing: accepted when it is \`${JSON.stringify(rule.only)}\`, what an agent does anyway, or null or empty.${instead}`
+        : `Not supported: accepted when it is null or empty, which changes nothing.${instead}`;
+    return [name, { description }];
+  }),
+);
 
 const responseId = {
   name: "id",
@@ -100,7 +111,8 @@ export const responsesPaths = {
         "Launch a saved agent and answer in the format of OpenAI's Responses API: `openai.responses.create()` and `openai.responses.stream()` of the official clients work unmodified. It is the launch of `runAgent`, with its permission (`agents:run`), its refusals, its `Idempotency-Key` and its rate limit, which both share; `runs:read` is asked for as well, since the answer is a read of the run.\n\n" +
         "**Answer.** By default the response once the run has ended, however long it lasts: the headers and blank characters are sent meanwhile, so that no proxy cuts a silent connection. With `stream: true`, the events of the response as they happen. With `background: true`, the queued response at once. Once the run is launched the status is `200` whatever happens to the run: `status` and `error` tell it.\n\n" +
         "**Leaving.** A client that closes its connection before the end cancels the run, unless `background` is true. The official clients give up after 10 minutes by default and send the request again: raise their `timeout`, stream, or work in the background for a longer run.\n\n" +
-        `**Other parameters.** One that the platform does not honour is refused by name (\`400 unsupported_parameter\`) unless it is null, empty, or what an agent does anyway (${ONLY_VALUES}). The model settings, the tools and the instructions are the agent's.`,
+        "**Access withdrawn.** The answer ends when the access it was opened with is withdrawn, for the reasons that end a realtime stream (Realtime tag): its last word is an error, `unauthorized`, which names the run. The run goes on.\n\n" +
+        `**Other parameters.** One that the platform does not honour is refused by name (\`400 unsupported_parameter\`) unless it is null, empty, or what an agent does anyway (${ONLY_VALUES}); it then changes nothing. A parameter this schema does not declare is refused whatever its value. The model settings, the tools and the instructions are the agent's.`,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -140,8 +152,9 @@ export const responsesPaths = {
                   type: ["boolean", "null"],
                   description: "Let the run go on without the client.",
                 },
+                ...IGNORED,
               },
-              additionalProperties: {},
+              additionalProperties: false,
             },
             example: { model: "@acme/support", input: "Where is my order?" },
           },
@@ -150,7 +163,7 @@ export const responsesPaths = {
       responses: {
         "200": {
           description:
-            "The response, or its events with `stream: true`. A body that holds `error` alone, as the `error` event of a stream, says that the run was launched and could not be read to its end: retrieve it.",
+            "The response, or its events with `stream: true`. A body that holds `error` alone, as the `error` event of a stream, says that the run was launched and was not followed to its end: retrieve it.",
           headers: {
             ...STD_RESPONSE_HEADERS,
             "Idempotent-Replayed": { $ref: "#/components/headers/IdempotentReplayed" },
@@ -177,7 +190,9 @@ export const responsesPaths = {
         "410": refusal("As on `runAgent`."),
         "413": refusal("The request body is too large."),
         "422": refusal("The refusals of `runAgent` with this status."),
-        "429": retryLater("Rate limited, with the launches of `runAgent`."),
+        "429": retryLater(
+          `Rate limited, with the launches of \`runAgent\`; or \`too_many_streams\`: the user (their sessions together) or the API key already holds ${MAX_STREAMS_PER_PRINCIPAL} realtime streams and followed responses on this server. No run was launched. A \`background\` request without \`stream\` is never refused for it.`,
+        ),
         "500": refusal(
           "Unexpected server error. The run may have been launched, so no client is asked to retry.",
         ),

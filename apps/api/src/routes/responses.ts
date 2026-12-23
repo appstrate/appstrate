@@ -8,6 +8,7 @@
 
 import { Hono } from "hono";
 import type { Context, MiddlewareHandler } from "hono";
+import { z } from "zod";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { canReadRuns } from "@appstrate/core/permissions";
 import { readJsonBody } from "@appstrate/core/request-body";
@@ -23,7 +24,9 @@ import { requireActiveAgent, requireAgent } from "../middleware/guards.ts";
 import { rateLimit, rateLimitAgentLaunch } from "../middleware/rate-limit.ts";
 import { requirePermission } from "../middleware/require-permission.ts";
 import { isShuttingDown } from "../middleware/shutdown-gate.ts";
+import { authorizationOf } from "../middleware/stream-authorization.ts";
 import { launchAgentRun, readRunInRequestSpace } from "../services/agent-run-launch.ts";
+import { acquireStreamSlot, removeSubscriber, type StreamIdentity } from "../services/realtime.ts";
 import {
   readResponse,
   runEnd,
@@ -33,8 +36,7 @@ import {
 import { holdBody } from "../services/responses/held-body.ts";
 import {
   assertSupportedParameters,
-  CREATE_PARAMETERS,
-  createResponseBodySchema,
+  parseCreateRequest,
   parseModel,
   readInput,
   RETRIEVE_PARAMETERS,
@@ -51,10 +53,13 @@ const targets = new WeakMap<Context, ReturnType<typeof parseModel>>();
 const targetOf = (c: Context) => targets.get(c)!;
 
 const readTarget: MiddlewareHandler<AppEnv> = async (c, next) => {
-  const { model } = await readJsonBody(c, createResponseBodySchema.pick({ model: true }));
+  const { model } = await readJsonBody(c, z.looseObject({ model: z.string() }));
   targets.set(c, parseModel(model));
   return next();
 };
+
+const readCreateRequest = async (c: Context) =>
+  parseCreateRequest(await readJsonBody(c, z.looseObject({})));
 
 function runReader(c: Context<AppEnv>, runId: string): RunReader {
   const scope = getSpaceScope(c);
@@ -82,84 +87,127 @@ async function cancelAbandonedRun(c: Context<AppEnv>, runId: string): Promise<vo
 }
 
 /** What is said of a run that was launched and can no longer be read. */
-function unreadable(runId: string): ResponseError["error"] {
-  return {
-    message: `The response could not be read to its end: retrieve '${runId}'`,
-    type: "server_error",
-    param: null,
-    code: "internal_error",
-  };
-}
+const unreadable = (runId: string): ResponseError["error"] => ({
+  message: `The response could not be read to its end: retrieve '${runId}'`,
+  type: "server_error",
+  param: null,
+  code: "internal_error",
+});
+
+/** What is said to a caller whose access is to be judged again. */
+const withdrawn = (runId: string): ResponseError["error"] => ({
+  message: `The access this answer was opened with ended or may have changed. The run goes on: retrieve '${runId}'`,
+  type: "invalid_request_error",
+  param: null,
+  code: "unauthorized",
+});
 
 /**
- * Turn the launched run into the answer the request asked for: its events, or the response once the
- * run has ended, or at once in the background. It stands ahead of the idempotency, which stores the
- * launch: a retry with the same key gets the same run, followed anew. From here on the answer is a
- * 200 whatever happens, as a client that is told of a failure launches a second run.
+ * Answer with the run as it goes, from here on a 200 whatever happens: a client that is told of a
+ * failure launches a second run. Resolves once the answer is over, and never rejects.
  */
-const answerWithResponse: MiddlewareHandler<AppEnv> = async (c, next) => {
-  // Before the launch: the idempotency replaces the request by one that no client can leave.
-  const connection = c.req.raw.signal;
-  await next();
-  if (c.res.status !== 201) return;
-  const run = (await c.res.json()) as EnrichedRun;
-  const body = await readJsonBody(c, createResponseBodySchema);
+function holdAnswer(
+  c: Context<AppEnv>,
+  run: EnrichedRun,
+  body: ReturnType<typeof parseCreateRequest>,
+  caller: StreamIdentity,
+  connection: AbortSignal,
+): Promise<void> {
   const background = body.background === true;
-  if (background && !body.stream && !TERMINAL_RUN_STATUSES.has(run.status)) {
-    c.res = c.json(toResponse(run, [], true), 200);
-    return;
-  }
-
-  const gone = new AbortController();
-  const leave = () => gone.abort();
-  const held = holdBody({ keepAlive: body.stream ? ": keep-alive\n\n" : "\n", onGone: leave });
-  gone.signal.addEventListener("abort", () => {
+  const stopped = new AbortController();
+  const { signal } = stopped;
+  const stop = () => {
+    stopped.abort();
     held.close();
+  };
+  const leave = () => {
+    if (signal.aborted) return;
+    stop();
     if (!background) void cancelAbandonedRun(c, run.id);
-  });
-  connection.addEventListener("abort", leave);
-  if (connection.aborted) leave();
+  };
+  const held = holdBody({ keepAlive: body.stream ? ": keep-alive\n\n" : "\n", onGone: leave });
+  let sequence = 0;
+  const send = (event: ResponseEvent) => {
+    const data = JSON.stringify({ ...event, sequence_number: sequence++ });
+    held.write(`event: ${event.type}\ndata: ${data}\n\n`);
+  };
+  const sendError = (error: ResponseError["error"]) => {
+    if (!body.stream) return held.write(JSON.stringify({ error }));
+    const { message, code } = error;
+    send({ type: "error", message, param: null, code });
+  };
 
   const reader = runReader(c, run.id);
   const answer = async () => {
-    if (!body.stream) {
-      // The headers and a first byte go now: a client that hears nothing gives up on the request.
-      held.write("\n");
-      await runEnd(reader, gone.signal);
-      if (gone.signal.aborted) return;
-      const response = await readResponse(reader, background);
-      held.write(JSON.stringify(response ?? { error: unreadable(run.id) }));
-      return;
+    if (body.stream) {
+      const { drained } = held;
+      return streamResponse(reader, { run, background, send, drained, signal });
     }
-    let sequence = 0;
-    const send = (event: ResponseEvent) => {
-      const data = JSON.stringify({ ...event, sequence_number: sequence++ });
-      held.write(`event: ${event.type}\ndata: ${data}\n\n`);
-    };
-    const { signal } = gone;
-    await streamResponse(reader, { run, background, send, drained: held.drained, signal }).catch(
-      (err: unknown) => {
-        logger.error("Response stream failed", { runId: run.id, error: getErrorMessage(err) });
-        const { message, code } = unreadable(run.id);
-        send({ type: "error", message, param: null, code });
-      },
-    );
+    // The headers and a first byte go now: a client that hears nothing gives up on the request.
+    held.write("\n");
+    await runEnd(reader, signal);
+    if (signal.aborted) return;
+    const response = await readResponse(reader, background);
+    held.write(JSON.stringify(response ?? { error: unreadable(run.id) }));
   };
-  void answer()
-    .catch((err: unknown) => {
-      logger.error("Response failed", { runId: run.id, error: getErrorMessage(err) });
-      held.write(JSON.stringify({ error: unreadable(run.id) }));
-    })
-    .finally(() => {
-      connection.removeEventListener("abort", leave);
-      held.close();
-    });
+
+  connection.addEventListener("abort", leave);
+  if (connection.aborted) leave();
+  const id = `response-${crypto.randomUUID()}`;
+  // The run outlives the access it was launched with, as one launched any other way.
+  const withdraw = () => {
+    sendError(withdrawn(run.id));
+    stop();
+  };
+  if (!authorizationOf(c).open(id, caller, withdraw)) withdraw();
 
   c.res = c.body(held.readable, 200, {
     "Content-Type": body.stream ? "text/event-stream" : "application/json",
     "Cache-Control": "no-cache",
     "X-Accel-Buffering": "no",
   });
+  return answer()
+    .catch((err: unknown) => {
+      logger.error("Response failed", { runId: run.id, error: getErrorMessage(err) });
+      sendError(unreadable(run.id));
+    })
+    .finally(() => {
+      connection.removeEventListener("abort", leave);
+      removeSubscriber(id);
+      held.close();
+    });
+}
+
+/**
+ * Turn the launched run into the answer the request asked for: its events, or the response once the
+ * run has ended, or at once in the background. It stands ahead of the idempotency, which stores the
+ * launch: a retry with the same key gets the same run, followed anew.
+ */
+const answerWithResponse: MiddlewareHandler<AppEnv> = async (c, next) => {
+  // Before the launch: the idempotency replaces the request by one that no client can leave.
+  const connection = c.req.raw.signal;
+  const body = await readCreateRequest(c);
+  const caller: StreamIdentity = {
+    userId: c.get("user").id,
+    orgId: c.get("orgId"),
+    credential: c.get("credential"),
+  };
+  const atOnce = body.background === true && !body.stream;
+  const releaseSlot = atOnce ? () => {} : acquireStreamSlot(caller);
+  let answer: Promise<void> | undefined;
+  try {
+    await next();
+    if (c.res.status !== 201) return;
+    const run = (await c.res.json()) as EnrichedRun;
+    if (atOnce && !TERMINAL_RUN_STATUSES.has(run.status)) {
+      c.res = c.json(toResponse(run, [], true), 200);
+      return;
+    }
+    answer = holdAnswer(c, run, body, caller, connection);
+  } finally {
+    if (answer) void answer.then(releaseSlot);
+    else releaseSlot();
+  }
 };
 
 export function createResponsesRouter() {
@@ -180,8 +228,7 @@ export function createResponsesRouter() {
     answerWithResponse,
     runLaunchIdempotency(),
     async (c) => {
-      const body = await readJsonBody(c, createResponseBodySchema);
-      assertSupportedParameters(body, CREATE_PARAMETERS);
+      const body = await readCreateRequest(c);
       const input = readInput(body.input);
       if (body.previous_response_id && input.earlier.length > 0) {
         throw invalidRequest(

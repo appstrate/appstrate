@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Hono } from "hono";
-import type { Context, MiddlewareHandler } from "hono";
+import type { Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { runs } from "@appstrate/db/schema";
 import {
+  acquireStreamSlot,
   addLoadingChangeSubscriber,
   addOrgSubscriber,
   addSubscriber,
-  beginStreamAuthorization,
+  apiKeyCredential,
   ORG_STREAM_CHANNELS,
   removeSubscriber,
   REALTIME_CHANNELS,
+  sessionCredential,
 } from "../services/realtime.ts";
 import type {
   OrgStreamGrants,
@@ -71,8 +73,9 @@ import {
 } from "../services/state/transcript.ts";
 import { callHook } from "../lib/modules/module-loader.ts";
 import { reachedSpaces } from "../lib/reachable-spaces.ts";
-import { MAX_STREAMS_PER_PRINCIPAL, RECONNECT_RETRY_MS } from "../lib/realtime-limits.ts";
+import { RECONNECT_RETRY_MS } from "../lib/realtime-limits.ts";
 import { isInternalDispatch } from "../lib/internal-dispatch.ts";
+import { authorizationOf, beginAuthorization } from "../middleware/stream-authorization.ts";
 import { getSessionForwardingCookies, sessionRealmOf } from "../lib/auth-cookies.ts";
 import type { AppEnv, OrgRole } from "../types/index.ts";
 
@@ -95,36 +98,6 @@ const TRANSCRIPT_DRAIN_LOW_WATER = 100;
  * period is 30 s, so exceeding this means the peer is not draining at all.
  */
 const WRITE_DEADLINE_MS = 60_000;
-
-const STREAM_LIMIT_RETRY_AFTER_SECONDS = 30;
-
-/** `setTimeout` holds at most 2^31-1 ms; a credential expiring later ends the stream then. */
-const MAX_TIMER_MS = 2 ** 31 - 1;
-
-const openStreamsByPrincipal = new Map<string, number>();
-
-/** Take one of the principal's stream slots, or refuse with 429; call the release once. */
-function acquireStreamSlot(principal: string): () => void {
-  const held = openStreamsByPrincipal.get(principal) ?? 0;
-  if (held >= MAX_STREAMS_PER_PRINCIPAL) {
-    throw new ApiError({
-      status: 429,
-      code: "too_many_streams",
-      title: "Too Many Streams",
-      detail: `At most ${MAX_STREAMS_PER_PRINCIPAL} realtime streams may be open at once for one user or API key; close one before opening another.`,
-      retryAfter: STREAM_LIMIT_RETRY_AFTER_SECONDS,
-    });
-  }
-  openStreamsByPrincipal.set(principal, held + 1);
-  return () => {
-    const left = openStreamsByPrincipal.get(principal)! - 1;
-    if (left > 0) openStreamsByPrincipal.set(principal, left);
-    else openStreamsByPrincipal.delete(principal);
-  };
-}
-
-/** A stream's credential, with the moment it stops authenticating on its own (`null`: never). */
-type ExpiringCredential = StreamCredential & { expiresAt: Date | null };
 
 /**
  * Parse the optional `?channels=` subscription filter.
@@ -158,7 +131,7 @@ interface SSEAuthResult {
   /** `runs:read-all`: widens the run channels from the caller's runs to the space's (§3.4). */
   canReadEveryRun: boolean;
   spaceId: string;
-  credential: ExpiringCredential;
+  credential: StreamCredential;
 }
 
 /**
@@ -266,7 +239,7 @@ async function validateSSEAuth(c: Context<AppEnv>): Promise<SSEAuthResult | null
       permissions,
       canReadEveryRun: canReadEveryRun(permissions),
       spaceId: keyInfo.spaceId,
-      credential: { kind: "api_key", id: keyInfo.keyId, expiresAt: keyInfo.expiresAt },
+      credential: apiKeyCredential(keyInfo),
     };
   }
 
@@ -340,9 +313,7 @@ async function validateSSEAuth(c: Context<AppEnv>): Promise<SSEAuthResult | null
  * space, so a role preview — which narrows a role in an org — has nothing to apply to and is
  * refused like on any credential that cannot carry it.
  */
-async function validateChangeFeedAuth(
-  c: Context<AppEnv>,
-): Promise<StreamIdentity & { credential: ExpiringCredential }> {
+async function validateChangeFeedAuth(c: Context<AppEnv>): Promise<StreamIdentity> {
   refuseNonCookieCredential(c, "The change feed accepts the dashboard session cookie only");
   const viewAsParam =
     c.req.header(VIEW_AS_HEADER) !== undefined
@@ -396,7 +367,7 @@ type SessionUser = { id: string; email: string; name: string };
 /** The dashboard session behind an SSE request, platform realm; `null` without one. */
 async function sseSession(
   c: Context<AppEnv>,
-): Promise<{ user: SessionUser; credential: ExpiringCredential } | null> {
+): Promise<{ user: SessionUser; credential: StreamCredential } | null> {
   const session = await getSessionForwardingCookies(c);
   if (!session?.user) return null;
   // This path skips the auth pipeline, so it asks `requirePlatformRealm`'s question itself.
@@ -407,11 +378,7 @@ async function sseSession(
       email: session.user.email ?? "",
       name: session.user.name ?? "",
     },
-    credential: {
-      kind: "session",
-      id: session.session.id,
-      expiresAt: new Date(session.session.expiresAt),
-    },
+    credential: sessionCredential(session.session),
   };
 }
 
@@ -450,7 +417,7 @@ async function enterOrgBySessionCookie(
   c: Context<AppEnv>,
   orgId: string | undefined,
   refusal: string,
-): Promise<{ user: SessionUser; orgId: string; credential: ExpiringCredential }> {
+): Promise<{ user: SessionUser; orgId: string; credential: StreamCredential }> {
   refuseNonCookieCredential(c, refusal);
   refuseViewAsHeader(c);
   const session = await sseSession(c);
@@ -563,26 +530,6 @@ type StreamSubscription =
       ) => Promise<() => Promise<void>>;
     };
 
-type StreamAuthorization = ReturnType<typeof beginStreamAuthorization>;
-
-/** Each stream request's authorization, begun by {@link beginAuthorization}. */
-const authorizations = new WeakMap<Context, StreamAuthorization>();
-
-/**
- * Mounted ahead of every stream route: the stream's authorization begins before the handler's
- * first read, so a revocation committed while it reads ends the stream as soon as it opens. A
- * handler that throws before opening abandons it; once open, abandoning is a no-op.
- */
-const beginAuthorization: MiddlewareHandler<AppEnv> = async (c, next) => {
-  const auth = beginStreamAuthorization();
-  authorizations.set(c, auth);
-  try {
-    await next();
-  } finally {
-    auth.abandon();
-  }
-};
-
 /**
  * Open an SSE stream for a subscription, with ping keep-alive. It ends when a
  * signal names its `identity` (whose grants and credential it carries, services/realtime.ts), when
@@ -594,13 +541,11 @@ function openRealtimeStream(
   c: Context<AppEnv>,
   subId: string,
   subscription: StreamSubscription,
-  identity: StreamIdentity & { credential: ExpiringCredential },
+  identity: StreamIdentity,
   onSubscribe?: (send: (evt: RealtimeEvent) => void) => void | Promise<void>,
 ) {
-  const auth = authorizations.get(c)!;
-  const releaseSlot = acquireStreamSlot(
-    identity.credential.kind === "api_key" ? `apikey:${identity.credential.id}` : identity.userId,
-  );
+  const auth = authorizationOf(c);
+  const releaseSlot = acquireStreamSlot(identity);
   // Logged with every stream incident below.
   const logContext =
     subscription.kind === "space"
@@ -654,10 +599,6 @@ function openRealtimeStream(
       logger.debug("SSE stream ended: its authorization may have changed", { subId });
     };
     if (!auth.open(subId, identity, close)) close();
-    const { expiresAt } = identity.credential;
-    const expiry = expiresAt
-      ? setTimeout(close, Math.min(expiresAt.getTime() - Date.now(), MAX_TIMER_MS))
-      : undefined;
 
     const enqueueFrame = (frame: { event: string; data: string; id?: string }) => {
       if (ended || complete) return;
@@ -888,7 +829,6 @@ function openRealtimeStream(
         }
       }
     } finally {
-      clearTimeout(expiry);
       releaseSlot();
       startAbort.abort();
       releaseDrainWaiters();

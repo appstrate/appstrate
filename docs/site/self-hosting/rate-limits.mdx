@@ -112,7 +112,7 @@ RateLimit-Policy: 20;w=60
 
 ## Specifics
 
-- **Realtime (SSE).** `/api/realtime/*` has no per-message limit. The stream fans events out as they arrive.
+- **Realtime (SSE).** `/api/realtime/*` has no per-message limit. The stream fans events out as they arrive. One user or API key holds at most 64 open streams at once on a server, the answers of the [Responses API](/api/responses-api#long-answers) that follow a run included (Preview). One more is refused with `429` [`too_many_streams`](/api/errors#code-too-many-streams).
 - **Outbound webhook deliveries** run in a background worker, outside the HTTP pipeline, so these limits do not apply to them. Size your receiver for burst retries. See [Webhooks](/features/webhooks#delivery-and-retries).
 - **`Idempotency-Key`.** The rate limiter runs before the idempotency check, so a replayed request still consumes a point.
 

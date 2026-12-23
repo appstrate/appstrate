@@ -75,7 +75,7 @@
     },
     {
       "name": "Realtime",
-      "description": "Server-Sent Events (SSE) for real-time updates.\n\n**Frames.** Each stream's `text/event-stream` schema declares the named events it can send under the extension `x-sse-events`: each key is an `event:` name, its value a reference to the `Realtime…Event` component holding the JSON Schema of that frame's `data` (one JSON document per frame). A named `ping` frame with empty data is sent on connect and every 30 s; it is a keep-alive and carries no `data` to parse.\n\n**Reconnecting.** The first `ping` carries a `retry:` field, a delay of 1 to 5 s chosen at random per stream: wait that long before reconnecting once the stream ends, so that the clients of streams ended together do not reconnect together. Nothing is replayed (`Last-Event-ID` is ignored): after a reconnection, re-read what the missed frames would have changed.\n\n**Why a stream ends.** Besides the client going away, the server ends a stream when the authority it was opened with may have changed: a change of the caller's organization membership or role, of a space membership, role or visibility, of a custom role, of the personal-space default (space and organization streams); the revocation or deletion of the API key, or the sign-out or revocation of the session, it was opened with; the expiry of that credential. It also ends every stream when the server lost its database notifications for a moment, since frames were lost. The reconnection is authorized again, and refused when the credential no longer authenticates.\n\n**Limit.** One user (their sessions together) or one API key holds at most 64 open streams at once on one server; one more is refused with `429` `too_many_streams` and `Retry-After`."
+      "description": "Server-Sent Events (SSE) for real-time updates.\n\n**Frames.** Each stream's `text/event-stream` schema declares the named events it can send under the extension `x-sse-events`: each key is an `event:` name, its value a reference to the `Realtime…Event` component holding the JSON Schema of that frame's `data` (one JSON document per frame). A named `ping` frame with empty data is sent on connect and every 30 s; it is a keep-alive and carries no `data` to parse.\n\n**Reconnecting.** The first `ping` carries a `retry:` field, a delay of 1 to 5 s chosen at random per stream: wait that long before reconnecting once the stream ends, so that the clients of streams ended together do not reconnect together. Nothing is replayed (`Last-Event-ID` is ignored): after a reconnection, re-read what the missed frames would have changed.\n\n**Why a stream ends.** Besides the client going away, the server ends a stream when the authority it was opened with may have changed: a change of the caller's organization membership or role, of a space membership, role or visibility, of a custom role, of the personal-space default (space and organization streams); the revocation or deletion of the API key, or the sign-out or revocation of the session, it was opened with; the expiry of that credential. It also ends every stream when the server lost its database notifications for a moment, since frames were lost. The reconnection is authorized again, and refused when the credential no longer authenticates.\n\n**Limit.** One user (their sessions together) or one API key holds at most 64 open streams at once on one server, the answers of the Responses API that follow a run included; one more is refused with `429` `too_many_streams` and `Retry-After`."
     },
     {
       "name": "Invitations",
@@ -6396,7 +6396,7 @@
         "operationId": "createResponse",
         "tags": ["Responses"],
         "summary": "Create a response with a saved agent",
-        "description": "Launch a saved agent and answer in the format of OpenAI's Responses API: `openai.responses.create()` and `openai.responses.stream()` of the official clients work unmodified. It is the launch of `runAgent`, with its permission (`agents:run`), its refusals, its `Idempotency-Key` and its rate limit, which both share; `runs:read` is asked for as well, since the answer is a read of the run.\n\n**Answer.** By default the response once the run has ended, however long it lasts: the headers and blank characters are sent meanwhile, so that no proxy cuts a silent connection. With `stream: true`, the events of the response as they happen. With `background: true`, the queued response at once. Once the run is launched the status is `200` whatever happens to the run: `status` and `error` tell it.\n\n**Leaving.** A client that closes its connection before the end cancels the run, unless `background` is true. The official clients give up after 10 minutes by default and send the request again: raise their `timeout`, stream, or work in the background for a longer run.\n\n**Other parameters.** One that the platform does not honour is refused by name (`400 unsupported_parameter`) unless it is null, empty, or what an agent does anyway (`parallel_tool_calls`: `true`, `service_tier`: `\"auto\"`, `store`: `true`, `stream_options`: `{\"include_obfuscation\":false}`, `text`: `{\"format\":{\"type\":\"text\"}}`, `tool_choice`: `\"auto\"`, `top_logprobs`: `0`, `truncation`: `\"auto\"`). The model settings, the tools and the instructions are the agent's.",
+        "description": "Launch a saved agent and answer in the format of OpenAI's Responses API: `openai.responses.create()` and `openai.responses.stream()` of the official clients work unmodified. It is the launch of `runAgent`, with its permission (`agents:run`), its refusals, its `Idempotency-Key` and its rate limit, which both share; `runs:read` is asked for as well, since the answer is a read of the run.\n\n**Answer.** By default the response once the run has ended, however long it lasts: the headers and blank characters are sent meanwhile, so that no proxy cuts a silent connection. With `stream: true`, the events of the response as they happen. With `background: true`, the queued response at once. Once the run is launched the status is `200` whatever happens to the run: `status` and `error` tell it.\n\n**Leaving.** A client that closes its connection before the end cancels the run, unless `background` is true. The official clients give up after 10 minutes by default and send the request again: raise their `timeout`, stream, or work in the background for a longer run.\n\n**Access withdrawn.** The answer ends when the access it was opened with is withdrawn, for the reasons that end a realtime stream (Realtime tag): its last word is an error, `unauthorized`, which names the run. The run goes on.\n\n**Other parameters.** One that the platform does not honour is refused by name (`400 unsupported_parameter`) unless it is null, empty, or what an agent does anyway (`parallel_tool_calls`: `true`, `service_tier`: `\"auto\"`, `store`: `true`, `stream_options`: `{\"include_obfuscation\":false}`, `text`: `{\"format\":{\"type\":\"text\"}}`, `tool_choice`: `\"auto\"`, `top_logprobs`: `0`, `truncation`: `\"auto\"`); it then changes nothing. A parameter this schema does not declare is refused whatever its value. The model settings, the tools and the instructions are the agent's.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -6453,9 +6453,96 @@
                   "background": {
                     "type": ["boolean", "null"],
                     "description": "Let the run go on without the client."
+                  },
+                  "parallel_tool_calls": {
+                    "description": "Changes nothing: accepted when it is `true`, what an agent does anyway, or null or empty."
+                  },
+                  "service_tier": {
+                    "description": "Changes nothing: accepted when it is `\"auto\"`, what an agent does anyway, or null or empty."
+                  },
+                  "store": {
+                    "description": "Changes nothing: accepted when it is `true`, what an agent does anyway, or null or empty."
+                  },
+                  "stream_options": {
+                    "description": "Changes nothing: accepted when it is `{\"include_obfuscation\":false}`, what an agent does anyway, or null or empty."
+                  },
+                  "text": {
+                    "description": "Changes nothing: accepted when it is `{\"format\":{\"type\":\"text\"}}`, what an agent does anyway, or null or empty. Instead: the agent's output schema gives the format."
+                  },
+                  "tool_choice": {
+                    "description": "Changes nothing: accepted when it is `\"auto\"`, what an agent does anyway, or null or empty."
+                  },
+                  "top_logprobs": {
+                    "description": "Changes nothing: accepted when it is `0`, what an agent does anyway, or null or empty."
+                  },
+                  "truncation": {
+                    "description": "Changes nothing: accepted when it is `\"auto\"`, what an agent does anyway, or null or empty."
+                  },
+                  "access_programs": {
+                    "description": "Not supported: accepted when it is null or empty, which changes nothing."
+                  },
+                  "background_options": {
+                    "description": "Not supported: accepted when it is null or empty, which changes nothing."
+                  },
+                  "context_management": {
+                    "description": "Not supported: accepted when it is null or empty, which changes nothing."
+                  },
+                  "conversation": {
+                    "description": "Not supported: accepted when it is null or empty, which changes nothing. Instead: continue a response with `previous_response_id`."
+                  },
+                  "image": {
+                    "description": "Not supported: accepted when it is null or empty, which changes nothing."
+                  },
+                  "include": {
+                    "description": "Not supported: accepted when it is null or empty, which changes nothing."
+                  },
+                  "instructions": {
+                    "description": "Not supported: accepted when it is null or empty, which changes nothing. Instead: the agent's prompt holds its instructions."
+                  },
+                  "max_output_tokens": {
+                    "description": "Not supported: accepted when it is null or empty, which changes nothing. Instead: the agent's settings hold it."
+                  },
+                  "max_tool_calls": {
+                    "description": "Not supported: accepted when it is null or empty, which changes nothing."
+                  },
+                  "metadata": {
+                    "description": "Not supported: accepted when it is null or empty, which changes nothing."
+                  },
+                  "moderation": {
+                    "description": "Not supported: accepted when it is null or empty, which changes nothing."
+                  },
+                  "prompt": {
+                    "description": "Not supported: accepted when it is null or empty, which changes nothing. Instead: name the agent in `model`."
+                  },
+                  "prompt_cache_key": {
+                    "description": "Not supported: accepted when it is null or empty, which changes nothing."
+                  },
+                  "prompt_cache_options": {
+                    "description": "Not supported: accepted when it is null or empty, which changes nothing."
+                  },
+                  "prompt_cache_retention": {
+                    "description": "Not supported: accepted when it is null or empty, which changes nothing."
+                  },
+                  "reasoning": {
+                    "description": "Not supported: accepted when it is null or empty, which changes nothing. Instead: the agent's settings hold it."
+                  },
+                  "safety_identifier": {
+                    "description": "Not supported: accepted when it is null or empty, which changes nothing. Instead: name the end user in the `Appstrate-User` header."
+                  },
+                  "temperature": {
+                    "description": "Not supported: accepted when it is null or empty, which changes nothing. Instead: the agent's settings hold it."
+                  },
+                  "tools": {
+                    "description": "Not supported: accepted when it is null or empty, which changes nothing. Instead: the agent holds its tools."
+                  },
+                  "top_p": {
+                    "description": "Not supported: accepted when it is null or empty, which changes nothing. Instead: the agent's settings hold it."
+                  },
+                  "user": {
+                    "description": "Not supported: accepted when it is null or empty, which changes nothing. Instead: name the end user in the `Appstrate-User` header."
                   }
                 },
-                "additionalProperties": {}
+                "additionalProperties": false
               },
               "example": {
                 "model": "@acme/support",
@@ -6466,7 +6553,7 @@
         },
         "responses": {
           "200": {
-            "description": "The response, or its events with `stream: true`. A body that holds `error` alone, as the `error` event of a stream, says that the run was launched and could not be read to its end: retrieve it.",
+            "description": "The response, or its events with `stream: true`. A body that holds `error` alone, as the `error` event of a stream, says that the run was launched and was not followed to its end: retrieve it.",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -6810,7 +6897,7 @@
             }
           },
           "429": {
-            "description": "Rate limited, with the launches of `runAgent`.",
+            "description": "Rate limited, with the launches of `runAgent`; or `too_many_streams`: the user (their sessions together) or the API key already holds 64 realtime streams and followed responses on this server. No run was launched. A `background` request without `stream` is never refused for it.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7427,7 +7514,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "429": {
-            "description": "`too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams on this server. Close one, or retry after `Retry-After`.",
+            "description": "`too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams and followed responses on this server. Close one, or retry after `Retry-After`.",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -7521,7 +7608,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "429": {
-            "description": "`too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams on this server. Close one, or retry after `Retry-After`.",
+            "description": "`too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams and followed responses on this server. Close one, or retry after `Retry-After`.",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -7616,7 +7703,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "429": {
-            "description": "`too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams on this server. Close one, or retry after `Retry-After`.",
+            "description": "`too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams and followed responses on this server. Close one, or retry after `Retry-After`.",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -7692,7 +7779,7 @@
             "$ref": "#/components/responses/Forbidden"
           },
           "429": {
-            "description": "`too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams on this server. Close one, or retry after `Retry-After`.",
+            "description": "`too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams and followed responses on this server. Close one, or retry after `Retry-After`.",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -7813,7 +7900,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "429": {
-            "description": "`too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams on this server. Close one, or retry after `Retry-After`.",
+            "description": "`too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams and followed responses on this server. Close one, or retry after `Retry-After`.",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -7868,7 +7955,7 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "429": {
-            "description": "`too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams on this server. Close one, or retry after `Retry-After`.",
+            "description": "`too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams and followed responses on this server. Close one, or retry after `Retry-After`.",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"

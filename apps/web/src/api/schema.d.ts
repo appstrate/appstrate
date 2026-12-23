@@ -5522,7 +5522,9 @@ export interface paths {
          *
          *     **Leaving.** A client that closes its connection before the end cancels the run, unless `background` is true. The official clients give up after 10 minutes by default and send the request again: raise their `timeout`, stream, or work in the background for a longer run.
          *
-         *     **Other parameters.** One that the platform does not honour is refused by name (`400 unsupported_parameter`) unless it is null, empty, or what an agent does anyway (`parallel_tool_calls`: `true`, `service_tier`: `"auto"`, `store`: `true`, `stream_options`: `{"include_obfuscation":false}`, `text`: `{"format":{"type":"text"}}`, `tool_choice`: `"auto"`, `top_logprobs`: `0`, `truncation`: `"auto"`). The model settings, the tools and the instructions are the agent's.
+         *     **Access withdrawn.** The answer ends when the access it was opened with is withdrawn, for the reasons that end a realtime stream (Realtime tag): its last word is an error, `unauthorized`, which names the run. The run goes on.
+         *
+         *     **Other parameters.** One that the platform does not honour is refused by name (`400 unsupported_parameter`) unless it is null, empty, or what an agent does anyway (`parallel_tool_calls`: `true`, `service_tier`: `"auto"`, `store`: `true`, `stream_options`: `{"include_obfuscation":false}`, `text`: `{"format":{"type":"text"}}`, `tool_choice`: `"auto"`, `top_logprobs`: `0`, `truncation`: `"auto"`); it then changes nothing. A parameter this schema does not declare is refused whatever its value. The model settings, the tools and the instructions are the agent's.
          */
         post: operations["createResponse"];
         delete?: never;
@@ -30321,7 +30323,7 @@ export interface operations {
             400: components["responses"]["ViewAsRefused"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            /** @description `too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams on this server. Close one, or retry after `Retry-After`. */
+            /** @description `too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams and followed responses on this server. Close one, or retry after `Retry-After`. */
             429: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -33577,7 +33579,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams on this server. Close one, or retry after `Retry-After`. */
+            /** @description `too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams and followed responses on this server. Close one, or retry after `Retry-After`. */
             429: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -33610,7 +33612,7 @@ export interface operations {
             };
             400: components["responses"]["ViewAsRefused"];
             401: components["responses"]["Unauthorized"];
-            /** @description `too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams on this server. Close one, or retry after `Retry-After`. */
+            /** @description `too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams and followed responses on this server. Close one, or retry after `Retry-After`. */
             429: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -33656,7 +33658,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams on this server. Close one, or retry after `Retry-After`. */
+            /** @description `too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams and followed responses on this server. Close one, or retry after `Retry-After`. */
             429: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -33704,7 +33706,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams on this server. Close one, or retry after `Retry-After`. */
+            /** @description `too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams and followed responses on this server. Close one, or retry after `Retry-After`. */
             429: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -33757,7 +33759,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams on this server. Close one, or retry after `Retry-After`. */
+            /** @description `too_many_streams`: the user (their sessions together) or the API key already holds 64 open realtime streams and followed responses on this server. Close one, or retry after `Retry-After`. */
             429: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -33809,13 +33811,69 @@ export interface operations {
                     stream?: boolean | null;
                     /** @description Let the run go on without the client. */
                     background?: boolean | null;
-                } & {
-                    [key: string]: unknown;
+                    /** @description Changes nothing: accepted when it is `true`, what an agent does anyway, or null or empty. */
+                    parallel_tool_calls?: unknown;
+                    /** @description Changes nothing: accepted when it is `"auto"`, what an agent does anyway, or null or empty. */
+                    service_tier?: unknown;
+                    /** @description Changes nothing: accepted when it is `true`, what an agent does anyway, or null or empty. */
+                    store?: unknown;
+                    /** @description Changes nothing: accepted when it is `{"include_obfuscation":false}`, what an agent does anyway, or null or empty. */
+                    stream_options?: unknown;
+                    /** @description Changes nothing: accepted when it is `{"format":{"type":"text"}}`, what an agent does anyway, or null or empty. Instead: the agent's output schema gives the format. */
+                    text?: unknown;
+                    /** @description Changes nothing: accepted when it is `"auto"`, what an agent does anyway, or null or empty. */
+                    tool_choice?: unknown;
+                    /** @description Changes nothing: accepted when it is `0`, what an agent does anyway, or null or empty. */
+                    top_logprobs?: unknown;
+                    /** @description Changes nothing: accepted when it is `"auto"`, what an agent does anyway, or null or empty. */
+                    truncation?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. */
+                    access_programs?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. */
+                    background_options?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. */
+                    context_management?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. Instead: continue a response with `previous_response_id`. */
+                    conversation?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. */
+                    image?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. */
+                    include?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. Instead: the agent's prompt holds its instructions. */
+                    instructions?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. Instead: the agent's settings hold it. */
+                    max_output_tokens?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. */
+                    max_tool_calls?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. */
+                    metadata?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. */
+                    moderation?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. Instead: name the agent in `model`. */
+                    prompt?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. */
+                    prompt_cache_key?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. */
+                    prompt_cache_options?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. */
+                    prompt_cache_retention?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. Instead: the agent's settings hold it. */
+                    reasoning?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. Instead: name the end user in the `Appstrate-User` header. */
+                    safety_identifier?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. Instead: the agent's settings hold it. */
+                    temperature?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. Instead: the agent holds its tools. */
+                    tools?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. Instead: the agent's settings hold it. */
+                    top_p?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. Instead: name the end user in the `Appstrate-User` header. */
+                    user?: unknown;
                 };
             };
         };
         responses: {
-            /** @description The response, or its events with `stream: true`. A body that holds `error` alone, as the `error` event of a stream, says that the run was launched and could not be read to its end: retrieve it. */
+            /** @description The response, or its events with `stream: true`. A body that holds `error` alone, as the `error` event of a stream, says that the run was launched and was not followed to its end: retrieve it. */
             200: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -33994,7 +34052,7 @@ export interface operations {
                     "application/json": components["schemas"]["ResponseError"];
                 };
             };
-            /** @description Rate limited, with the launches of `runAgent`. */
+            /** @description Rate limited, with the launches of `runAgent`; or `too_many_streams`: the user (their sessions together) or the API key already holds 64 realtime streams and followed responses on this server. No run was launched. A `background` request without `stream` is never refused for it. */
             429: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];

@@ -61,9 +61,9 @@ const SPACE_STREAM_EVENTS = [
   "chat_session_update",
 ] as const;
 
-/** The refusal of a stream past the per-principal cap (`routes/realtime.ts`). */
+/** The refusal of a stream past the per-principal cap (`acquireStreamSlot`, `services/realtime.ts`). */
 const TOO_MANY_STREAMS = {
-  description: `\`too_many_streams\`: the user (their sessions together) or the API key already holds ${MAX_STREAMS_PER_PRINCIPAL} open realtime streams on this server. Close one, or retry after \`Retry-After\`.`,
+  description: `\`too_many_streams\`: the user (their sessions together) or the API key already holds ${MAX_STREAMS_PER_PRINCIPAL} open realtime streams and followed responses on this server. Close one, or retry after \`Retry-After\`.`,
   headers: {
     ...REQUEST_ID_ONLY_HEADERS,
     "Retry-After": { $ref: "#/components/headers/RetryAfter" },

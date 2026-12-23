@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Concurrent realtime streams one principal may hold on one process, across every stream kind: a
- * user's sessions together, or one API key (the identity of the rate limits and of `run-wait`).
+ * Concurrent realtime streams one principal may hold on one process, across every stream kind and
+ * with the answers of the Responses API that follow a run: a user's sessions together, or one API
+ * key (the identity of the rate limits and of `run-wait`).
  * Sized for about ten open tabs of one user. Every tab holds two (the change feed and the
  * organization stream); Studio adds one for a run page open while it runs; the chat adds the
  * conversation's transcript, one per unfolded run in flight and one per connect card still

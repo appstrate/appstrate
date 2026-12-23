@@ -687,12 +687,12 @@ describe("realtime service (integration)", () => {
       const full: StreamIdentity = {
         userId: "user-a",
         orgId: ORG,
-        credential: { kind: "session", id: `sess-${id}` },
+        credential: { kind: "session", id: `sess-${id}`, expiresAt: null },
         ...identity,
       };
       return {
+        id,
         close,
-        credentialId: full.credential.id,
         open: () => {
           if (!auth.open(id, full, close)) close();
         },
@@ -744,9 +744,14 @@ describe("realtime service (integration)", () => {
     });
 
     it("ends every stream opened with a revoked credential, change feeds included", async () => {
-      const key = stream({ credential: { kind: "api_key", id: "key-1" } });
-      const sameIdOtherKind = stream({ credential: { kind: "session", id: "key-1" } });
-      const feed = stream({ orgId: null, credential: { kind: "session", id: "sess-1" } });
+      const key = stream({ credential: { kind: "api_key", id: "key-1", expiresAt: null } });
+      const sameIdOtherKind = stream({
+        credential: { kind: "session", id: "key-1", expiresAt: null },
+      });
+      const feed = stream({
+        orgId: null,
+        credential: { kind: "session", id: "sess-1", expiresAt: null },
+      });
       for (const s of [key, sameIdOtherKind, feed]) s.open();
       await pgNotify("credential_revoked", { kind: "api_key", ids: ["key-1"] });
       await pgNotify("credential_revoked", { kind: "session", ids: ["sess-1", "sess-2"] });
@@ -754,6 +759,24 @@ describe("realtime service (integration)", () => {
       expect(key.close).toHaveBeenCalledTimes(1);
       expect(sameIdOtherKind.close).not.toHaveBeenCalled();
       expect(feed.close).toHaveBeenCalledTimes(1);
+    });
+
+    it("ends a stream once, when its credential expires, unless it was over before", async () => {
+      const soon = () =>
+        ({ credential: { kind: "token", expiresAt: new Date(Date.now() + 100) } }) as const;
+      const [expired, ended, over] = [
+        stream(soon()),
+        stream({ ...soon(), userId: "user-b" }),
+        stream(soon()),
+      ];
+      for (const s of [expired, ended, over]) s.open();
+      removeSubscriber(over.id);
+      await pgNotify("authz_change", { org_id: ORG, user_ids: ["user-b"] });
+      await wait();
+      await Bun.sleep(100);
+      expect(expired.close).toHaveBeenCalledTimes(1);
+      expect(ended.close).toHaveBeenCalledTimes(1);
+      expect(over.close).not.toHaveBeenCalled();
     });
 
     it("keeps no signal for an abandoned authorization", async () => {

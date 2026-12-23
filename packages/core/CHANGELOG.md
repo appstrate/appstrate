@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `AuthResolution` (`@appstrate/core/module`) gains the optional `expiresAt`: when the credential an auth strategy verified stops authenticating on its own. The answer a run holds open ends then.
 - `@appstrate/core/retry-after` exports `retryAfterSeconds`: a `Retry-After` header, delay-seconds or HTTP-date, in whole seconds, at most a day.
 - `@appstrate/core/skill-uri` exports `isModelInvocable`: whether a skill's front matter lets the model pick it by itself, which `disable-model-invocation: true` forbids (#2763).
 - `@appstrate/core/integration` exports `apiCallGrant`: what a tool selection gets of an `api_call`/`api_upload` pair once names are blocked or hidden (`call`, `upload`, and the `lost` names). `selectedApiCallConfigs`, `hiddenToolNames` and `scopesContributedByTools` read it.

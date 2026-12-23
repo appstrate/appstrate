@@ -15,8 +15,8 @@ import { createTestUser } from "../../helpers/auth.ts";
 import { db } from "../../helpers/db.ts";
 import { loopbackHeaders } from "../../helpers/loopback.ts";
 import { mintMcpInstanceToken } from "../../helpers/mcp.ts";
-import { responsesSuite } from "../../helpers/responses-api.ts";
-import { runEnded } from "../../helpers/scripted-model.ts";
+import { gatedAnswer, responsesSuite } from "../../helpers/responses-api.ts";
+import { runEnded, scriptModel } from "../../helpers/scripted-model.ts";
 import { overrideJwks } from "../../../src/modules/oidc/services/enduser-token.ts";
 
 describe("a bearer of the Responses API that is no API key", () => {
@@ -34,7 +34,8 @@ describe("a bearer of the Responses API that is no API key", () => {
   const bearing = (token: string, defaultHeaders: Record<string, string> = {}) =>
     new OpenAI({ baseURL: api.served.baseURL, apiKey: token, defaultHeaders });
 
-  it("an end user's own token launches and reads that end user's responses", async () => {
+  /** An end user of the space, and what signs its tokens. */
+  async function signedInEndUser() {
     overrideJwks(async () => ({ keys }));
     const { id: authUserId } = await createTestUser();
     const endUserId = prefixedId("eu");
@@ -43,7 +44,7 @@ describe("a bearer of the Responses API that is no API key", () => {
     await db
       .insert(oidcEndUserProfiles)
       .values({ endUserId, authUserId, emailVerified: true, status: "active" });
-    const token = (scope: string) =>
+    const token = (scope: string, lifetime = "2m") =>
       new jose.SignJWT({
         actor_type: "end_user",
         end_user_id: endUserId,
@@ -54,10 +55,14 @@ describe("a bearer of the Responses API that is no API key", () => {
         .setIssuer(`${process.env.APP_URL!}/api/auth`)
         .setAudience(process.env.APP_URL!)
         .setIssuedAt()
-        .setExpirationTime("2m")
+        .setExpirationTime(lifetime)
         .setSubject(authUserId)
         .sign(signingKey);
+    return { endUserId, token };
+  }
 
+  it("an end user's own token launches and reads that end user's responses", async () => {
+    const { endUserId, token } = await signedInEndUser();
     // Its token names its space: the official client needs nothing more.
     const client = bearing(await token("openid agents:run runs:read runs:cancel"));
     const response = await client.responses.create({ model: api.agent, input: "Hi" });
@@ -72,6 +77,26 @@ describe("a bearer of the Responses API that is no API key", () => {
     const hidden = client.responses.retrieve(theirs.id);
     expect(await hidden.catch((err: unknown) => err)).toMatchObject({ status: 404 });
   });
+
+  it("an answer ends with the token it was opened with, and its run goes on", async () => {
+    const { token } = await signedInEndUser();
+    const answer = gatedAnswer();
+    scriptModel(async () => {
+      answer.write("Hel");
+      return answer.response;
+    });
+    const client = bearing(await token("openid agents:run runs:read", "3s"));
+    const stream = await client.responses.create({ model: api.agent, input: "Hi", stream: true });
+    let runId = "";
+    const read = async () => {
+      for await (const event of stream) {
+        if (event.type === "response.created") runId = event.response.id;
+      }
+    };
+    expect(await read().catch((err: unknown) => err)).toBeInstanceOf(Error);
+    answer.end();
+    expect(await runEnded(runId)).toMatchObject({ status: "success" });
+  }, 15_000);
 
   it("the chat's own bearer is held to its permissions and its spaces", async () => {
     const bearer = (permissions: string[], spaceIds: string[]) => {

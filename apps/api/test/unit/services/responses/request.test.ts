@@ -4,8 +4,8 @@ import { describe, expect, it } from "bun:test";
 import type { ResponseCreateParamsBase } from "openai/resources/responses/responses";
 import { ApiError } from "../../../../src/lib/errors.ts";
 import {
-  assertSupportedParameters,
-  CREATE_PARAMETERS,
+  createResponseBodySchema,
+  parseCreateRequest,
   parseModel,
   readInput,
   toHistory,
@@ -79,18 +79,18 @@ function refusal(run: () => unknown): ApiError {
 
 describe("the parameters of a create request", () => {
   it("are those of the official client", () => {
-    expect(Object.keys(CREATE_PARAMETERS).sort()).toEqual(
+    expect(Object.keys(createResponseBodySchema.shape).sort()).toEqual(
       [...new Set([...Object.keys(ACCEPTED), ...Object.keys(REFUSED)])].sort(),
     );
   });
 
   it("are accepted when the platform honours them or behaves so anyway", () => {
-    expect(() => assertSupportedParameters(ACCEPTED, CREATE_PARAMETERS)).not.toThrow();
+    expect<unknown>(parseCreateRequest(ACCEPTED)).toEqual(ACCEPTED);
   });
 
   it.each(Object.entries(REFUSED))("%s is refused by name", (name, value) => {
     const { status, code, param, message } = refusal(() =>
-      assertSupportedParameters({ ...ACCEPTED, [name]: value }, CREATE_PARAMETERS),
+      parseCreateRequest({ ...ACCEPTED, [name]: value }),
     );
     expect({ status, code, param }).toEqual({
       status: 400,
@@ -102,15 +102,17 @@ describe("the parameters of a create request", () => {
 
   it.each(Object.keys(REFUSED))("%s is accepted when it asks for nothing", (name) => {
     for (const nothing of [null, "", [], {}, { a: null, b: { c: [] } }]) {
-      expect(() => assertSupportedParameters({ [name]: nothing }, CREATE_PARAMETERS)).not.toThrow();
+      expect(() => parseCreateRequest({ ...ACCEPTED, [name]: nothing })).not.toThrow();
     }
   });
 
-  it("does not take a name every object has for one it knows", () => {
+  it("are refused when the format does not have them, whatever their value", () => {
+    expect(refusal(() => parseCreateRequest({ ...ACCEPTED, made_up: null }))).toMatchObject({
+      code: "unsupported_parameter",
+      param: "made_up",
+    });
     const given = JSON.parse('{"constructor":1,"__proto__":2}') as Record<string, unknown>;
-    expect(refusal(() => assertSupportedParameters(given, CREATE_PARAMETERS)).message).toMatch(
-      /`constructor`.*`__proto__`/,
-    );
+    expect(refusal(() => parseCreateRequest(given)).message).toMatch(/`constructor`.*`__proto__`/);
   });
 });
 

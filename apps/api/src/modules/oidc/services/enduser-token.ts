@@ -69,6 +69,8 @@ export interface AccessTokenClaims {
   /** JWT `iat`, in seconds. An MCP grant's revocation watermark is compared
    *  against it (`services/mcp-grants.ts`). */
   issuedAt?: number;
+  /** JWT `exp`. */
+  expiresAt?: Date;
 }
 
 /** Supplies the key set access tokens are verified against. */
@@ -175,6 +177,7 @@ export async function verifyEndUserAccessToken(
     endUserId: typeof extra.end_user_id === "string" ? extra.end_user_id : undefined,
     cliFamilyId: typeof extra.cli_family_id === "string" ? extra.cli_family_id : undefined,
     issuedAt: typeof payload.iat === "number" ? payload.iat : undefined,
+    expiresAt: typeof payload.exp === "number" ? new Date(payload.exp * 1000) : undefined,
   };
 }
 
