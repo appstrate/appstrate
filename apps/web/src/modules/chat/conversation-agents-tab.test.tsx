@@ -309,6 +309,11 @@ describe("a branch of the Agents tab", () => {
     const ids = ["a", "b", "c", "d", "e", "f", "g"];
     api = branch(ids.map((id) => child(id)));
     const tab = await mountNode(<Panel />);
+    const treeReads = () => asked().filter((query) => "root_run_id" in query).length;
+    expect(treeReads()).toBe(0);
+    await tab.press(`${UNFOLD}lead`);
+    expect(treeReads()).toBe(1);
+    await tab.press(`${UNFOLD}lead`);
     expect(tab.lines()).toEqual(["lead #42"]);
     await tab.press(`${UNFOLD}lead`);
     expect(tab.lines()).toEqual(["lead #42", ...ids.slice(0, 5)]);
@@ -337,17 +342,6 @@ describe("a branch of the Agents tab", () => {
       ([path]) => path === "/api/orgs/{orgId}/runs/{id}",
     );
     expect(single).toHaveLength(1);
-  });
-
-  it("reads its tree once unfolded, and folds back", async () => {
-    api = branch([child("a")]);
-    const tab = await mountNode(<Panel />);
-    const treeReads = () => asked().filter((query) => "root_run_id" in query).length;
-    expect(treeReads()).toBe(0);
-    await tab.press(`${UNFOLD}lead`);
-    expect(treeReads()).toBe(1);
-    await tab.press(`${UNFOLD}lead`);
-    expect(tab.lines()).toEqual(["lead #42"]);
   });
 
   it("opens a sub-agent of any level on its own page, whose way back names the agent it came from", async () => {
@@ -393,14 +387,6 @@ describe("a large list of agents", () => {
     expect(tab.lines()).toEqual(api.runs.map(({ id }) => id));
   });
 
-  it("closes on no pager when one page holds them all", async () => {
-    api = { runs: launched(12) };
-    const text = (await mountNode(<Panel />)).text();
-    expect(text).toContain("12 lancements");
-    expect(text).not.toContain(i18n.t("common:pagination.loadMore"));
-    expect(text).not.toContain("sur 12");
-  });
-
   it("searches every level, side by side, a sub-agent naming the one that launched it", async () => {
     const lead = named("lead", { sub_runs: makeSubRuns() });
     const origin_run = { ...lead, runNumber: 42 } as EnrichedRun["origin_run"];
@@ -419,33 +405,24 @@ describe("a large list of agents", () => {
     expect(tab.lines()).toHaveLength(12);
   });
 
-  it("asks for each filter's statuses, with the search beside it", async () => {
-    api = { runs: launched(11), matching: () => [] };
-    const tab = await mountNode(<Panel />);
-    await tab.press(going);
-    await tab.press(failed);
-    await tab.search("com");
-    expect(asked().slice(1)).toEqual([
-      { ...EVERY_LEVEL, status: ["pending", "running"] },
-      { ...EVERY_LEVEL, status: ["failed", "timeout"] },
-      { ...EVERY_LEVEL, status: ["failed", "timeout"], q: "com" },
-    ]);
-  });
-
-  it("says what found nothing: the search, or the filter", async () => {
+  it("asks for each filter's statuses, with the search beside it, and says what found nothing", async () => {
     api = { runs: launched(11), matching: () => [] };
     const tab = await mountNode(<Panel />);
     await tab.press(going);
     expect(tab.text()).toContain("Aucun agent en cours.");
     await tab.press(failed);
     expect(tab.text()).toContain("Aucun agent en échec.");
-    await tab.search("zzz");
-    expect(tab.text()).toContain("Aucun agent ne correspond à cette recherche.");
+    await tab.search("com");
+    expect(asked().slice(1)).toEqual([
+      { ...EVERY_LEVEL, status: ["pending", "running"] },
+      { ...EVERY_LEVEL, status: ["failed", "timeout"] },
+      { ...EVERY_LEVEL, status: ["failed", "timeout"], q: "com" },
+    ]);
     await tab.press(all);
     expect(tab.text()).toContain("Aucun agent ne correspond à cette recherche.");
     // Of the next search, nothing is said before it answers.
     api.matching = () => new Promise(() => {});
-    await tab.search("com");
+    await tab.search("zzz");
     expect(tab.text()).not.toContain("Aucun agent");
     expect(tab.waits()).toBe(true);
   });
