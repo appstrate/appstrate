@@ -74,6 +74,7 @@ describe("GET /api/orgs/{orgId}/files", () => {
   let f: Record<string, string>;
   let ownerChatSession: string;
   let memberChatSession: string;
+  let runIds: Record<"unOwner" | "unMember" | "deuxOwner" | "troisOwner", string>;
   let fermeRunNamingOwnFile: string;
   let foreignFile: string;
   let clock: number;
@@ -167,6 +168,7 @@ describe("GET /api/orgs/{orgId}/files", () => {
       ferme: await seedSpaceRun(s.ferme, owner.user.id),
       prive: await seedSpaceRun(s.prive, owner.user.id),
     };
+    runIds = runs;
     ownerChatSession = await seedChatSession(owner.user.id);
     memberChatSession = await seedChatSession(member.user.id);
     f = {
@@ -372,6 +374,29 @@ describe("GET /api/orgs/{orgId}/files", () => {
     expect(ids(await list(session(owner), `?runId=${fermeRunNamingOwnFile}`))).toEqual(
       pick("defaultMemberOutput"),
     );
+  });
+
+  it("lists the files of several runs, each under its own space's grant", async () => {
+    const { unOwner, unMember, deuxOwner, troisOwner } = runIds;
+    // Deux grants the member no run but its own, Fermé is not reached: nothing of those two, and
+    // nothing less of the others.
+    const asked = [unOwner, unMember, unOwner, deuxOwner, troisOwner, fermeRunNamingOwnFile];
+    const page = await list(session(member), `?runId=${asked.join(",")}`);
+    expect(ids(page)).toEqual(
+      pick("unOwnerOutput", "unOwnerUpload", "unMemberOutput", "troisOwnerOutput"),
+    );
+    expect(page.total).toBe(4);
+    // The owner reaches Fermé too: its run's input joins the others' files.
+    expect(ids(await list(session(owner), `?runId=${deuxOwner},${fermeRunNamingOwnFile}`))).toEqual(
+      pick("deuxOwnerOutput", "defaultMemberOutput"),
+    );
+  });
+
+  it("refuses more than 100 run ids", async () => {
+    const many = Array.from({ length: 101 }, (_, i) => `run_${i}`).join(",");
+    const res = await app.request(path(`?runId=${many}`), { headers: session(owner) });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ param: "runId" });
   });
 
   it("serves the owner every row of every team space, private included", async () => {

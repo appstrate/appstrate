@@ -3545,6 +3545,21 @@
             "$ref": "#/components/parameters/AppstrateUser"
           },
           {
+            "name": "id",
+            "in": "query",
+            "required": false,
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "maxItems": 100,
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Return only these runs, comma-separated on the wire (`id=run_a,run_b`). An id the caller does not read matches nothing; more than 100 are rejected with `400`. Omit (or send an empty value) for every run."
+          },
+          {
             "name": "user",
             "in": "query",
             "schema": {
@@ -3768,6 +3783,21 @@
             "$ref": "#/components/parameters/OrgIdPath"
           },
           {
+            "name": "id",
+            "in": "query",
+            "required": false,
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "maxItems": 100,
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Return only these runs, comma-separated on the wire (`id=run_a,run_b`). An id the caller does not read matches nothing; more than 100 are rejected with `400`. Omit (or send an empty value) for every run."
+          },
+          {
             "name": "user",
             "in": "query",
             "schema": {
@@ -3989,6 +4019,21 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/OrgIdPath"
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "required": false,
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "maxItems": 100,
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Return only these runs, comma-separated on the wire (`id=run_a,run_b`). An id the caller does not read matches nothing; more than 100 are rejected with `400`. Omit (or send an empty value) for every run."
           },
           {
             "name": "user",
@@ -37256,7 +37301,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Filter to the files of this run, for a caller who reads it as its container (its launcher, or `runs:read-all`): those it produced and the inputs it consumed, each input resolved as a file read by id. Anyone else is listed nothing."
+            "description": "Filter to the files of this run, or of several, comma-separated (`runId=run_a,run_b`, at most 100, else `400`), for a caller who reads the run as its container (its launcher, or `runs:read-all`): those it produced and the inputs it consumed, each input resolved as a file read by id. Anyone else is listed nothing of it."
           },
           {
             "name": "packageId",
@@ -37519,7 +37564,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Filter to the files of this run, for a caller who reads it as its container (its launcher, or `runs:read-all`): those it produced and the inputs it consumed, each input resolved as a file read by id. Anyone else is listed nothing."
+            "description": "Filter to the files of this run, or of several, comma-separated (`runId=run_a,run_b`, at most 100, else `400`), for a caller who reads the run as its container (its launcher, or `runs:read-all`): those it produced and the inputs it consumed, each input resolved as a file read by id. Anyone else is listed nothing of it."
           },
           {
             "name": "packageId",

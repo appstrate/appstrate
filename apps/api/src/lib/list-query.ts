@@ -61,21 +61,30 @@ export const instant = z.iso
     error: "must fall within the years 0001 to 9999",
   });
 
-/** More ids than a reader can tick: the UI sends what was ticked, the bound keeps the `IN` list small. */
-const MAX_SPACE_IDS = 100;
+/** The most ids one filter takes: as many as the largest page holds rows. Bounds the `IN` list. */
+const MAX_FILTER_IDS = 100;
 
 /**
- * The `?spaceId=spc_a,spc_b` filter of a list (runs, integration calls): each member must be a space
- * id, a repeated one collapses, an empty value reads as absent. A malformed member is a 400 for the
- * whole list, never dropped, because dropping one widens an answer the caller reads as narrowed.
+ * An id filter of a list, one id or several (`?runId=run_a,run_b`): a repeated one collapses, an
+ * empty value reads as absent, and an id that names nothing matches nothing.
  */
-export function parseSpaceIdFilter(raw: string | undefined): string[] | undefined {
+export function parseIdFilter(raw: string | undefined, param: string): string[] | undefined {
   if (!raw) return undefined;
   const ids = [...new Set(raw.split(",").map((part) => part.trim()))];
-  if (ids.length > MAX_SPACE_IDS) {
-    throw invalidRequest(`spaceId takes at most ${MAX_SPACE_IDS} space ids`, "spaceId");
+  if (ids.length > MAX_FILTER_IDS) {
+    throw invalidRequest(`${param} takes at most ${MAX_FILTER_IDS} ids`, param);
   }
-  for (const id of ids) assertSpaceId(id, "spaceId");
+  return ids;
+}
+
+/**
+ * The `?spaceId=spc_a,spc_b` filter of a list (runs, integration calls): {@link parseIdFilter}, each
+ * member a space id. A malformed one is a 400 for the whole list, never dropped, because dropping
+ * one widens an answer the caller reads as narrowed.
+ */
+export function parseSpaceIdFilter(raw: string | undefined): string[] | undefined {
+  const ids = parseIdFilter(raw, "spaceId");
+  for (const id of ids ?? []) assertSpaceId(id, "spaceId");
   return ids;
 }
 
@@ -143,6 +152,7 @@ export function projectFields<T extends object>(
 const listFilesQuerySchema = z
   .object({
     purpose: zFilePurposeEnum.optional(),
+    // Checked by `parseIdFilter`.
     runId: z.string().optional(),
     packageId: z.string().optional(),
     chat_session_id: z.string().optional(),
@@ -165,7 +175,7 @@ export function parseListFilesQuery(c: Context<AppEnv>): ListFilesFilters {
   const parsed = parseStrictQuery(c, listFilesQuerySchema);
   const filters: ListFilesFilters = {};
   if (parsed.purpose) filters.purpose = parsed.purpose;
-  if (parsed.runId) filters.runId = parsed.runId;
+  filters.runIds = parseIdFilter(parsed.runId, "runId");
   if (parsed.packageId) filters.packageId = parsed.packageId;
   if (parsed.chat_session_id) filters.chatSessionId = parsed.chat_session_id;
   if (parsed.context_chat_session_id) {

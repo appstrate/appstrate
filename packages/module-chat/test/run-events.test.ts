@@ -1,59 +1,58 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import { runProducedFilesPath } from "@appstrate/core/start-run-client";
 import {
   requestInSpace,
   extractRunFiles,
   mergeRunFiles,
   orgSpaceFromHeaders,
-  parseRunResource,
-  producedFilesFromFileList,
+  parseFilePage,
+  parseRunPage,
+  producedFilesOf,
   resolveAttachmentContent,
   runFactsOf,
 } from "../src/ui/run-events.ts";
 
 describe("run-events helpers", () => {
-  it("parses a GET /runs/:id run resource down to the lifecycle subset", () => {
-    // A running run's resource carries extra fields (agent_scope, cost, …) that
-    // the lifecycle subset drops. This is what seeds the badge on a mid-run
-    // reload so it reads the live status, not the persisted "pending".
-    // Spelled as `runRowToWireDto` emits it: snake_case timestamps.
-    const run = parseRunResource({
+  it("parses a page of a run list down to the lifecycle subset", () => {
+    // A row carries extra fields the lifecycle subset drops, spelled as `runRowToWireDto` emits it.
+    const page = (row: unknown) => parseRunPage({ object: "list", data: [row], hasMore: false });
+    const run = page({
       id: "run_1",
       status: "success",
       packageId: "@inline/run",
       started_at: "2026-06-30T00:00:00Z",
-      completed_at: "2026-06-30T00:00:42Z",
       duration: 42_000,
-      agent_scope: "@inline",
       agent_name: "Weekly digest",
-      cost: 0,
       tool_call_count: 14,
-      root_run_id: null,
       sub_runs: { total: 3, active: 1, failed: 1, cost: 0.2, tool_call_count: 40 },
     });
     expect(run).toEqual({
-      id: "run_1",
-      status: "success",
-      packageId: "@inline/run",
-      agentName: "Weekly digest",
-      duration: 42_000,
-      toolCalls: 14,
-      subRuns: { total: 3, active: 1, failed: 1 },
+      data: [
+        {
+          id: "run_1",
+          status: "success",
+          packageId: "@inline/run",
+          agentName: "Weekly digest",
+          duration: 42_000,
+          toolCalls: 14,
+          subRuns: { total: 3, active: 1, failed: 1 },
+        },
+      ],
+      hasMore: false,
     });
     // What was not recorded stays unknown, never zero.
     const bare = { id: "run_3", status: "success", tool_call_count: null, sub_runs: null };
-    expect(runFactsOf(parseRunResource(bare))).toEqual({
+    expect(runFactsOf(page(bare).data[0]!)).toEqual({
       status: "success",
       name: null,
       duration: null,
       toolCalls: null,
       subRuns: null,
     });
-    // Malformed body (no status): a failed read, which leaves what is held as it is.
-    expect(() => parseRunResource({ id: "run_1" })).toThrow();
-    expect(() => parseRunResource(null)).toThrow();
+    // Malformed (a row without its status, no page): a failed read, which leaves what is held as it is.
+    expect(() => page({ id: "run_1" })).toThrow();
+    expect(() => parseRunPage(null)).toThrow();
   });
 
   it("extracts published files from the persisted start_run result", () => {
@@ -170,13 +169,7 @@ describe("run-events helpers", () => {
   });
 });
 
-/**
- * The authoritative produced-file source (issue #1177 follow-up). The log
- * window is capped and ascending, so the end-of-run publication frames of a
- * chatty run fall outside it; `GET /api/files?runId=…` is the source that
- * cannot be truncated away, and it is what the run page reads too.
- */
-describe("producedFilesFromFileList", () => {
+describe("the files of a run, among the rows of a `runId` list", () => {
   const row = (over: Record<string, unknown>) => ({
     id: "file_x",
     name: "x.md",
@@ -187,64 +180,30 @@ describe("producedFilesFromFileList", () => {
     ...over,
   });
 
-  it("maps the list rows to chips, deriving the canonical uri from the id", () => {
-    const payload = { object: "list", data: [row({ id: "file_a", name: "a.md" })] };
-    expect(producedFilesFromFileList(payload, "run_1")).toEqual({
-      files: [
-        { id: "file_a", uri: "appfile://file_a", name: "a.md", mime: "text/markdown", size: 3 },
-      ],
-      hasMore: false,
-    });
-  });
-
-  it("reports a truncated page instead of hiding it", () => {
-    // The route clamps `limit` to 100 and answers `hasMore` with no cursor
-    // field. Discarding it would truncate a >100-file run's chips row silently,
-    // so surfacing it is the whole fix.
-    const payload = { object: "list", data: [row({ id: "file_a" })], hasMore: true };
-    expect(producedFilesFromFileList(payload, "run_1").hasMore).toBe(true);
+  it("maps the rows to chips, deriving the canonical uri from the id", () => {
+    expect(producedFilesOf([row({ id: "file_a", name: "a.md" })], "run_1")).toEqual([
+      { id: "file_a", uri: "appfile://file_a", name: "a.md", mime: "text/markdown", size: 3 },
+    ]);
+    expect(producedFilesOf([], "run_1")).toEqual([]);
   });
 
   it("drops a file the run only CONSUMED, even though it is `agent_output`", () => {
-    // `GET /api/files?runId=X` answers the run's whole container: a file
-    // chained in from an earlier run via `appfile://` is listed here and still
-    // carries `purpose: "agent_output"` — it was produced by that earlier run,
-    // and listing it under this run would misattribute it.
-    const payload = {
-      data: [
-        row({ id: "file_in", runId: "run_0" }),
-        row({ id: "file_out" }),
-        row({ id: "file_upload", purpose: "user_upload" }),
-      ],
-    };
-    expect(producedFilesFromFileList(payload, "run_1").files.map((f) => f.id)).toEqual([
-      "file_out",
-    ]);
+    // The filter lists a run's whole container: a file chained in from an earlier run via
+    // `appfile://` is there too, and listing it under this run would misattribute it.
+    const rows = [
+      row({ id: "file_in", runId: "run_0" }),
+      row({ id: "file_out" }),
+      row({ id: "file_upload", purpose: "user_upload" }),
+    ];
+    expect(producedFilesOf(rows, "run_1").map((f) => f.id)).toEqual(["file_out"]);
   });
 
-  it("throws on a malformed or errored payload", () => {
-    // Union-never-subtract: nothing is added to the line, which keeps the
-    // files it already lists. And a failure is NOT an empty page: "the run
-    // produced nothing" and "the read did not answer" stay distinct.
-    expect(() => producedFilesFromFileList(undefined, "run_1")).toThrow();
-    expect(() => producedFilesFromFileList({ error: "boom" }, "run_1")).toThrow();
-    expect(() => producedFilesFromFileList({ data: "nope" }, "run_1")).toThrow();
-  });
-
-  it("treats an envelope listing ZERO files as a real, complete answer", () => {
-    // A run that produced nothing is a legitimate outcome, not a failure.
-    expect(producedFilesFromFileList({ object: "list", data: [] }, "run_1")).toEqual({
-      files: [],
-      hasMore: false,
-    });
-  });
-});
-
-describe("the produced-file read", () => {
-  it("names the run and asks for what runs output, never what it only consumed", () => {
-    const path = runProducedFilesPath("run_abc");
-    expect(path).toContain("purpose=agent_output");
-    expect(path).toContain("runId=run_abc");
+  it("throws on a body that is no page: no answer is not « produced nothing »", () => {
+    const page = { object: "list", data: [row({})], hasMore: true };
+    expect(parseFilePage(page)).toMatchObject({ data: [{ id: "file_x" }], hasMore: true });
+    expect(() => parseFilePage(undefined)).toThrow();
+    expect(() => parseFilePage({ error: "boom" })).toThrow();
+    expect(() => parseFilePage({ data: "nope", hasMore: false })).toThrow();
   });
 });
 
