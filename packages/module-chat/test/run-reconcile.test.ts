@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * What a conversation is owed of the runs it launched, and the notices that tell it with no turn
- * to answer them (`run-reconcile.ts`). The turn those ends wake is `run-wake.test.ts`; the write's
+ * What a conversation is owed of the runs it launched, the notices that tell it with no turn to
+ * answer them, and the run of an agent it may continue (`run-reconcile.ts`). The turn those ends wake is `run-wake.test.ts`; the write's
  * guard is `notice-single-writer.test.ts`.
  */
 
@@ -14,7 +14,12 @@ import { truncateAll } from "../../../apps/api/test/helpers/db.ts";
 import { createTestContext, type TestContext } from "../../../apps/api/test/helpers/auth.ts";
 import { seedPackage, seedRun } from "../../../apps/api/test/helpers/seed.ts";
 import { describeRequiresPostgres } from "../../../apps/api/test/helpers/tier.ts";
-import { owedConversations, owedRuns, postOwedNotices } from "../src/run-reconcile.ts";
+import {
+  lastAgentRuns,
+  owedConversations,
+  owedRuns,
+  postOwedNotices,
+} from "../src/run-reconcile.ts";
 import { runNoticeModelText, type RunNotice } from "../src/run-notice.ts";
 import { parseTurnEnd } from "../src/ui/turn-end.ts";
 import { runNoticeTurnId, storeTurnEntry } from "../src/persistence.ts";
@@ -195,6 +200,64 @@ describe("runs owed to a conversation", () => {
     await createRun(sessionId);
     expect(await post(sessionId, "00000000-0000-0000-0000-000000000000")).toBe(0);
     expect(await notices(sessionId)).toHaveLength(0);
+  });
+
+  it("finds the last run of an agent by its name or its full id, whatever its status", async () => {
+    const sessionId = await createSession();
+    const at = (minute: number) => ({ startedAt: new Date(Date.UTC(2026, 0, 1, 12, minute)) });
+    const legal = await seedPackage({ orgId: ctx.orgId, id: "@reconcileorg/legal" });
+    await createRun(sessionId, at(1));
+    const last = await createRun(sessionId, {
+      ...at(3),
+      status: "running",
+      completedAt: null,
+      versionRef: "1.2.0",
+    });
+    const other = await createRun(sessionId, { ...at(4), packageId: legal.id });
+    await createRun(sessionId, at(2));
+
+    const run = {
+      id: last,
+      packageId,
+      spaceId: ctx.defaultSpaceId,
+      versionRef: "1.2.0",
+      status: "running",
+    };
+    const conversation = { orgId: ctx.orgId, sessionId };
+    expect(await lastAgentRuns(conversation, "writer")).toEqual([run]);
+    expect(await lastAgentRuns(conversation, packageId)).toEqual([run]);
+    expect(await lastAgentRuns(conversation, "legal")).toMatchObject([{ id: other }]);
+    for (const unknown of ["write", "@reconcileorg", "@other/writer", "%"]) {
+      expect(await lastAgentRuns(conversation, unknown)).toEqual([]);
+    }
+  });
+
+  it("finds one run of each agent sharing a name, the newest first", async () => {
+    const sessionId = await createSession();
+    const twin = await seedPackage({ orgId: ctx.orgId, id: "@another/writer" });
+    const older = await createRun(sessionId, {
+      packageId: twin.id,
+      startedAt: new Date("2026-01-01T12:00:00Z"),
+    });
+    const newer = await createRun(sessionId, { startedAt: new Date("2026-01-01T12:01:00Z") });
+    const found = await lastAgentRuns({ orgId: ctx.orgId, sessionId }, "writer");
+    expect(found.map(({ id }) => id)).toEqual([newer, older]);
+  });
+
+  it("finds no inline run, and none of another conversation or organization", async () => {
+    const sessionId = await createSession();
+    const inline = await seedPackage({ orgId: ctx.orgId, id: "@inline/r-1234" });
+    await createRun(sessionId, { packageId: inline.id });
+    await createRun(await createSession());
+    await createRun(null);
+    const conversation = { orgId: ctx.orgId, sessionId };
+    for (const agent of ["r-1234", inline.id, "writer"]) {
+      expect(await lastAgentRuns(conversation, agent)).toEqual([]);
+    }
+    await createRun(sessionId);
+    expect(await lastAgentRuns(conversation, "writer")).toHaveLength(1);
+    const elsewhere = { orgId: "00000000-0000-0000-0000-000000000000", sessionId };
+    expect(await lastAgentRuns(elsewhere, "writer")).toEqual([]);
   });
 
   it("lists the conversation waiting longest first", async () => {

@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { TurnSpaces } from "../src/pi-chat/mcp-tools.ts";
+import type { TurnSpaces } from "../src/pi-chat/turn-spaces.ts";
 
-/** A turn over `spaces` that records nothing and places no file in a space. */
+/** A turn over `spaces` that records nothing, places no file in a space and has no run to continue. */
 export function inertTurnSpaces(
   spaces: TurnSpaces["spaces"] = [{ id: "spc_1", name: "One", role: "admin", permissions: [] }],
 ): TurnSpaces {
-  return { spaces, touch: async () => {}, fileSpace: async () => undefined };
+  return {
+    spaces,
+    touch: async () => {},
+    fileSpace: async () => undefined,
+    lastRuns: async () => [],
+  };
 }

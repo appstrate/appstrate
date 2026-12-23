@@ -13,7 +13,7 @@ import { chatSessions, chatSessionSpaces, files } from "@appstrate/db/schema";
 import type { ChatAttachmentRequest } from "@appstrate/core/chat-contract";
 import type { ReachableSpaceGrant } from "@appstrate/core/module";
 import { spaceIdRefusal } from "@appstrate/core/mcp-spaces";
-import { seedRun, seedSpace } from "../../../apps/api/test/helpers/seed.ts";
+import { seedPackage, seedRun, seedSpace } from "../../../apps/api/test/helpers/seed.ts";
 import type { TestContext } from "../../../apps/api/test/helpers/auth.ts";
 import { drainTurns } from "../src/inflight.ts";
 import { mintSessionId } from "../src/session-id.ts";
@@ -665,6 +665,20 @@ describe("a turn across the acting set", () => {
       expect(spaceIdRefusal(organization.spaces, spaceC)).toMatchObject({
         code: "unknown_space",
       });
+    });
+
+    it("finds the runs its own conversation launched, to continue", async () => {
+      const sessionId = mintSessionId();
+      const organization = await organizationOf(sessionId);
+      const { id: packageId } = await seedPackage({ orgId: ctx.orgId, id: "@acme/writer" });
+      const seeded = { packageId, orgId: ctx.orgId, spaceId: spaceB, userId: ctx.user.id };
+      await seedRun({ ...seeded, status: "success" });
+      const { id } = await seedRun({
+        ...seeded,
+        status: "success",
+        originChatSessionId: sessionId,
+      });
+      expect(await organization.lastRuns("writer")).toMatchObject([{ id, spaceId: spaceB }]);
     });
 
     it("leaves a space outside the acting set out of the turn's spaces and of its bearer: unknown, reached without the grants, or unreadable", async () => {

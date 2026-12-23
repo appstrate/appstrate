@@ -17,7 +17,7 @@ import {
 } from "@appstrate/core/chat-turn-metadata";
 import type { StartRunStep } from "@appstrate/core/start-run-client";
 import { startRunStepsWithinTurnBudget } from "../src/run-budget.ts";
-import { withTurnBudgetNote } from "../src/pi-chat/mcp-tools.ts";
+import { withTurnBudgetNote } from "../src/pi-chat/tool-result.ts";
 import { TURN, blockText } from "./turn-fixture.ts";
 
 const NOW = 1_800_000_000_000;

@@ -56,7 +56,8 @@ import { applyOperationIndexPolicy } from "../operation-index.ts";
 import { logger } from "../logger.ts";
 import { classifyClientTurnError, turnErrorLogIds, type ClientTurnError } from "../turn-error.ts";
 import { fileDelivery } from "../file-input.ts";
-import { buildPlatformMcpTools, type TurnSpaces } from "./mcp-tools.ts";
+import { buildPlatformMcpTools } from "./mcp-tools.ts";
+import type { TurnSpaces } from "./turn-spaces.ts";
 import type { PiChatSlot } from "./concurrency.ts";
 import { createStepCapController, type PiChatSession } from "./turn-control.ts";
 import {
@@ -128,7 +129,7 @@ export interface PiChatInput {
   /** The platform MCP server the turn's tools come from. */
   platformMcp: {
     url: string;
-    /** The spaces a call may name, and the record of those the conversation touched. */
+    /** What the tools read and record of the conversation. */
     organization: TurnSpaces;
     headers: Record<string, string>;
     fetch?: typeof fetch;
@@ -262,6 +263,7 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
       timed(
         buildMcpTools({
           ...platformMcp,
+          ...(prompt.kind === "message" ? { userParts: prompt.parts } : {}),
           fileDelivery: delivery,
           pdfInput,
           largeResults,

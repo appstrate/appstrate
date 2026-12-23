@@ -27,7 +27,8 @@ import { chatSessions, files } from "@appstrate/db/schema";
 import { mintMcpLoopbackToken } from "@appstrate/runner-pi/loopback-token";
 import { fileSpaceId, touchedSpaceIds, touchSessionSpaces } from "../src/persistence.ts";
 import { platformMcpUrl } from "../src/platform-mcp.ts";
-import { buildPlatformMcpTools, type TurnSpaces } from "../src/pi-chat/mcp-tools.ts";
+import { buildPlatformMcpTools } from "../src/pi-chat/mcp-tools.ts";
+import type { TurnSpaces } from "../src/pi-chat/turn-spaces.ts";
 import { openTurnLargeResults } from "../src/pi-chat/large-results.ts";
 import { TURN } from "./turn-fixture.ts";
 
@@ -95,6 +96,7 @@ async function fileTools() {
         ? fileSpaceId(colleague.orgId, fileId, { chatSessionId: sessionId, personalSpaceId: null })
         : undefined;
     },
+    lastRuns: async () => [],
   };
   const token = mintMcpLoopbackToken({
     userId: caller.user.id,

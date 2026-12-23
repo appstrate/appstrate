@@ -38,6 +38,8 @@ import {
 import { acquirePiChatSlot } from "../src/pi-chat/concurrency.ts";
 import { runPiChat, type PiChatInput } from "../src/pi-chat/engine.ts";
 import { buildPlatformMcpTools } from "../src/pi-chat/mcp-tools.ts";
+import type { TurnSpaces } from "../src/pi-chat/turn-spaces.ts";
+import type { AgentRun } from "../src/run-reconcile.ts";
 import { chatLargeResultStore, openTurnLargeResults } from "../src/pi-chat/large-results.ts";
 import { createLargeResultStore } from "@appstrate/runner-pi/large-result";
 import { logger } from "../src/logger.ts";
@@ -553,6 +555,7 @@ async function runTurn(
     surfaceKey?: string;
     requestId?: string;
     buildMcpTools?: PiChatInput["buildMcpTools"];
+    organization?: TurnSpaces;
     windDownGraceMs?: number;
     /** The packages whose `SKILL.md` the system prompt shows. */
     systemSkills?: string[];
@@ -637,7 +640,7 @@ async function runTurn(
       platformMcp: {
         url: `${ORIGIN}/api/mcp/o/org_live?renders_cards=true`,
         headers: {},
-        organization: LIVE_ORGANIZATION,
+        organization: turn.organization ?? LIVE_ORGANIZATION,
         ...(platformFetch ? { fetch: platformFetch } : {}),
         ...(turn.surfaceKey ? { surfaceKey: turn.surfaceKey } : {}),
       },
@@ -3206,4 +3209,433 @@ describe("runPiChat against a stub provider", () => {
       }
     }, 60_000);
   });
+});
+
+describe("the run tools of a turn", () => {
+  const RUNNER = ["mcp:read", "mcp:invoke", "agents:run", "runs:read"];
+  const SPACES: TurnSpaces["spaces"] = [
+    { id: "spc_live", name: "Live", role: "operator", permissions: RUNNER },
+    { id: "spc_other", name: "Other", role: "operator", permissions: RUNNER },
+    { id: "spc_reader", name: "Reader", role: "viewer", permissions: ["mcp:read", "runs:read"] },
+  ];
+  const START_RUN: StubSurface["tools"][number] = {
+    name: "start_run",
+    description: "Launch a run.",
+    inputSchema: {
+      type: "object",
+      properties: { kind: { type: "string" }, space_id: { type: "string" } },
+      required: ["kind"],
+    },
+  };
+  const named = (name: string) => ({ name, inputSchema: { type: "object" as const } });
+  const text = { type: "string" };
+
+  const run = (id: string, over: Partial<AgentRun> = {}): AgentRun => ({
+    id,
+    packageId: "@acme/brand",
+    spaceId: "spc_other",
+    versionRef: "1.2.0",
+    status: "success",
+    ...over,
+  });
+  /** An agent's input as its detail serves it. */
+  const input = (
+    properties: Record<string, unknown>,
+    {
+      required = [],
+      values = {},
+      locked = [],
+    }: Record<"required" | "locked", string[]> & {
+      values: Record<string, unknown>;
+    } = { required: [], values: {}, locked: [] },
+  ) => ({
+    schema: { type: "object", properties, required },
+    values: {},
+    locked_fields: locked,
+    in_force: { values, sources: {} },
+  });
+
+  type Call = [tool: "start_run" | "continue_run", args: Record<string, unknown>];
+
+  /**
+   * One turn whose model makes `calls`, one a step, over a platform holding `runs`, the oldest
+   * first: what it launched, read and touched, and what each call returned.
+   */
+  async function turnOf(
+    calls: Call[],
+    {
+      runs = [],
+      agentInput = input({ message: text }),
+      detailRefusal,
+      ...turn
+    }: {
+      runs?: AgentRun[];
+      agentInput?: unknown;
+      detailRefusal?: { status: number; code: string };
+    } & Pick<NonNullable<Parameters<typeof runTurn>[3]>, "text" | "files" | "wokenBy"> = {},
+  ) {
+    capture.bodies.length = 0;
+    mcpSurface = { tools: [named("search"), START_RUN, named("read")] };
+    providerScript = (step) => {
+      const call = calls[step - 1];
+      return call && { id: `call_${step}`, name: call[0], arguments: JSON.stringify(call[1]) };
+    };
+    const held = [...runs];
+    const launches: { url: string; space: string | null; body: unknown }[] = [];
+    const details: { url: string; space: string | null }[] = [];
+    const touched: string[] = [];
+    const platform = (async (target: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const req = new Request(target, init);
+      const { pathname, search } = new URL(req.url);
+      const space = req.headers.get("x-space-id");
+      if (pathname.startsWith("/api/mcp/")) return fetch(req);
+      if (pathname.startsWith("/api/packages/agents/")) {
+        details.push({ url: pathname + search, space });
+        return detailRefusal
+          ? Response.json(detailRefusal, { status: detailRefusal.status })
+          : Response.json({ input: agentInput });
+      }
+      const launched = /^\/api\/agents\/(@[^/]+\/[^/]+)\/run$/.exec(pathname)?.[1];
+      if (launched) {
+        launches.push({ url: pathname + search, space, body: await req.json().catch(() => null) });
+        const id = `run_new_${launches.length}`;
+        held.push(run(id, { packageId: launched, spaceId: space! }));
+        return Response.json({ id, packageId: launched, status: "pending" }, { status: 201 });
+      }
+      const read = held.find(({ id }) => pathname === `/api/runs/${id}`);
+      if (read) return Response.json({ ...read, result: { message: `Answer of ${read.id}` } });
+      return Response.json({ data: [] });
+    }) as typeof fetch;
+    const { entries } = await runTurn(() => "run-tools", undefined, platform, {
+      ...turn,
+      organization: {
+        spaces: SPACES,
+        touch: async (space) => void touched.push(space),
+        fileSpace: async () => undefined,
+        lastRuns: async (agent) => {
+          const last = new Map<string, AgentRun>();
+          for (const one of held) {
+            if (one.packageId === agent || one.packageId.endsWith(`/${agent}`)) {
+              last.delete(one.packageId);
+              last.set(one.packageId, one);
+            }
+          }
+          return [...last.values()].reverse();
+        },
+      },
+    });
+    expect(errored(entries)).toBe(false);
+    const results = toolResponses(entries).map((part): Record<string, unknown> => {
+      const answer = (part.response as { content: { text: string }[] }).content[0]!.text;
+      // The loop's own refusal of a call that breaks its tool's schema is prose.
+      return answer.startsWith("{") ? JSON.parse(answer) : { refused: answer };
+    });
+    expect(results).toHaveLength(calls.length);
+    return { launches, details, touched, results };
+  }
+
+  const toBrand: Call = ["continue_run", { agent: "brand", answer_to: "you" }];
+
+  it("declares continue_run right after start_run, and only with it", async () => {
+    const { results } = await turnOf([]);
+    expect(results).toEqual([]);
+    const declared = () =>
+      (
+        JSON.parse(capture.bodies[0]!) as {
+          tools: { function: { name: string; parameters: Record<string, unknown> } }[];
+        }
+      ).tools.map((tool) => tool.function);
+    expect(declared().map(({ name }) => name)).toEqual([
+      "search",
+      "start_run",
+      "continue_run",
+      "read",
+      "read_resource",
+    ]);
+    expect(declared()[1]!.parameters).toMatchObject({
+      properties: { answer_to: { enum: ["user", "you"] } },
+      required: ["kind"],
+    });
+    expect(declared()[2]!.parameters).toMatchObject({ required: ["agent", "answer_to"] });
+
+    capture.bodies.length = 0;
+    mcpSurface = { tools: [named("search"), named("read")] };
+    await runTurn(() => "no-run-tools");
+    expect(declared().map(({ name }) => name)).toEqual(["search", "read", "read_resource"]);
+  }, 30_000);
+
+  it("continues the last run in its space, at its version, with the user's text to the letter", async () => {
+    const written = "  Plus sobre :\n\n\t- le bleu  \n- le titre\n ";
+    const { launches, details, touched, results } = await turnOf([toBrand], {
+      runs: [run("run_1")],
+      text: written,
+    });
+    expect(launches).toEqual([
+      {
+        url: "/api/agents/@acme/brand/run?version=1.2.0",
+        space: "spc_other",
+        body: { input: { message: written }, previous_response_id: "run_1" },
+      },
+    ]);
+    expect(details).toEqual([
+      { url: "/api/packages/agents/@acme/brand?version=1.2.0", space: "spc_other" },
+    ]);
+    expect(touched).toEqual(["spc_other"]);
+    expect(results[0]).toMatchObject({
+      id: "run_new_1",
+      packageId: "@acme/brand",
+      status: "success",
+      done: true,
+      result: { message: "Answer of run_new_1" },
+    });
+  }, 30_000);
+
+  it("reads a skill the user named as its label, and leaves out the agent they named", async () => {
+    const { launches } = await turnOf([toBrand], {
+      runs: [run("run_1")],
+      text: ":agent[Brand]{name=run-brand}Suis :skill[Ton]{name=@acme/tone}\nmerci",
+    });
+    expect(launches[0]!.body).toMatchObject({ input: { message: "Suis /Ton\nmerci" } });
+  }, 30_000);
+
+  it("sends `message` in place of the user's text", async () => {
+    const { launches } = await turnOf(
+      [["continue_run", { agent: "brand", message: "Only this.\n", answer_to: "user" }]],
+      {
+        runs: [run("run_1")],
+        text: "Ask brand this, then tell me the time",
+        files: [fileOf("pdf")],
+      },
+    );
+    expect(launches[0]!.body).toMatchObject({ input: { message: "Only this.\n" } });
+  }, 30_000);
+
+  it("continues the right run after another agent, and after a new task", async () => {
+    const start = (name: string): Call => [
+      "start_run",
+      { kind: "agent", scope: "@acme", name, answer_to: "you", space_id: "spc_other" },
+    ];
+    const { launches } = await turnOf(
+      [
+        toBrand,
+        ["continue_run", { agent: "legal", answer_to: "you" }],
+        toBrand,
+        start("brand"),
+        toBrand,
+      ],
+      { runs: [run("run_brand"), run("run_legal", { packageId: "@acme/legal" })] },
+    );
+    expect(
+      launches.map(({ url, body }) => [
+        url.split("/")[4],
+        (body as { previous_response_id?: string } | null)?.previous_response_id,
+      ]),
+    ).toEqual([
+      ["brand", "run_brand"],
+      ["legal", "run_legal"],
+      ["brand", "run_new_1"],
+      ["brand", undefined],
+      ["brand", "run_new_4"],
+    ]);
+  }, 30_000);
+
+  it("asks for the full name when two agents share one, and takes it", async () => {
+    const { launches, results } = await turnOf(
+      [toBrand, ["continue_run", { agent: "@acme/brand", answer_to: "you" }]],
+      { runs: [run("run_1"), run("run_2", { packageId: "@other/brand" })] },
+    );
+    expect(results[0]).toMatchObject({
+      code: "ambiguous_agent_name",
+      accepted: ["@other/brand", "@acme/brand"],
+    });
+    expect(launches).toHaveLength(1);
+    expect(launches[0]!.body).toMatchObject({ previous_response_id: "run_1" });
+  }, 30_000);
+
+  it("accepts an agent whose other fields are optional, or have a value", async () => {
+    const { launches } = await turnOf([toBrand], {
+      runs: [run("run_1")],
+      agentInput: input(
+        {
+          message: text,
+          note: text,
+          tone: { type: "string", default: "neutral" },
+          account: text,
+          secret: text,
+          doc: { type: "string", format: "uri", contentMediaType: "application/pdf" },
+        },
+        {
+          required: ["message", "tone", "account", "secret", "doc"],
+          values: { account: "main" },
+          locked: ["secret"],
+        },
+      ),
+    });
+    expect(launches).toHaveLength(1);
+  }, 30_000);
+
+  const withStartRun = {
+    start_run: {
+      kind: "agent",
+      scope: "@acme",
+      name: "brand",
+      version: "1.2.0",
+      previous_response_id: "run_1",
+      space_id: "spc_other",
+      answer_to: "you",
+    },
+  };
+  type Refusal = [
+    label: string,
+    code: string,
+    args: Record<string, unknown>,
+    turn: Parameters<typeof turnOf>[1],
+    more?: Record<string, unknown>,
+  ];
+  const REFUSALS: Refusal[] = [
+    ["an agent the conversation ran no run of", "no_run_to_continue", { agent: "legal" }, {}],
+    [
+      "a last run still going",
+      "previous_run_not_finished",
+      {},
+      { runs: [run("run_0"), run("run_1", { status: "running" })] },
+    ],
+    [
+      "an agent that takes no message",
+      "agent_has_no_message_input",
+      {},
+      { agentInput: input({ topic: text }) },
+      withStartRun,
+    ],
+    [
+      "an agent that requires another field",
+      "agent_requires_other_input",
+      { message: "Go on" },
+      {
+        agentInput: input(
+          { message: text, topic: text },
+          { required: ["topic"], values: {}, locked: [] },
+        ),
+      },
+      withStartRun,
+    ],
+    ["a file with no text", "missing_argument", {}, { text: "", files: [fileOf("pdf")] }],
+    ["a turn the end of a run opened", "missing_argument", {}, { wokenBy: "A run ended." }],
+    [
+      "a turn a new connection opened",
+      "missing_argument",
+      {},
+      { text: "Gmail is connected.", files: [{ type: "integration_resumed", name: "Gmail" }] },
+    ],
+    [
+      "a file beside the text",
+      "attached_file_not_sent",
+      {},
+      { text: "Lis ce contrat", files: [fileOf("pdf")] },
+      withStartRun,
+    ],
+  ];
+  it.each(REFUSALS)(
+    "refuses %s (%s), launching and touching nothing",
+    async (...row) => {
+      const [, code, args, turn, more = {}] = row;
+      const { launches, touched, results } = await turnOf(
+        [["continue_run", { agent: "brand", answer_to: "you", ...args }]],
+        { runs: [run("run_1")], ...turn },
+      );
+      expect(results[0]).toMatchObject({ code, error: expect.any(String), ...more });
+      expect(launches).toEqual([]);
+      expect(touched).toEqual([]);
+    },
+    30_000,
+  );
+
+  it.each([
+    ["answer_to", { agent: "brand" }],
+    ["answer_to", { agent: "brand", answer_to: "me" }],
+    ["agent", { answer_to: "you" }],
+    ["space_id", { agent: "brand", answer_to: "you", space_id: "spc_live" }],
+  ])(
+    "refuses a call its schema does not take (%s): %j",
+    async (said, args) => {
+      const { launches, touched, results } = await turnOf([["continue_run", args]], {
+        runs: [run("run_1")],
+      });
+      expect(results[0]!.refused).toStartWith('Validation failed for tool "continue_run"');
+      expect(results[0]!.refused).toContain(said);
+      expect([launches, touched]).toEqual([[], []]);
+    },
+    30_000,
+  );
+
+  it("sends the user's text when `message` is blank", async () => {
+    const { launches } = await turnOf(
+      [["continue_run", { agent: "brand", message: " ", answer_to: "you" }]],
+      { runs: [run("run_1")], text: "Encore" },
+    );
+    expect(launches[0]!.body).toMatchObject({ input: { message: "Encore" } });
+  }, 30_000);
+
+  it("names the file it does not send", async () => {
+    const { results } = await turnOf([toBrand], { runs: [run("run_1")], files: [fileOf("pdf")] });
+    expect(results[0]!.error).toContain("contract.pdf");
+  }, 30_000);
+
+  it("returns the platform's refusal of a version the user may not read, launching nothing", async () => {
+    const { launches, results } = await turnOf([toBrand], {
+      runs: [run("run_1", { versionRef: "draft" })],
+      detailRefusal: { status: 403, code: "draft_not_writable" },
+    });
+    expect(results[0]).toMatchObject({ status: 403, body: { code: "draft_not_writable" } });
+    expect(launches).toEqual([]);
+  }, 30_000);
+
+  it.each(["spc_reader", "spc_gone"])(
+    "refuses a run of %s as start_run refuses that space",
+    async (spaceId) => {
+      const { launches, details, touched, results } = await turnOf(
+        [
+          toBrand,
+          [
+            "start_run",
+            { kind: "agent", scope: "@acme", name: "brand", answer_to: "you", space_id: spaceId },
+          ],
+        ],
+        { runs: [run("run_1", { spaceId })] },
+      );
+      expect(results[0]).toHaveProperty(
+        "code",
+        spaceId === "spc_reader" ? "not_granted" : "unknown_space",
+      );
+      expect(results[0]).toEqual(results[1]!);
+      expect([launches, details, touched]).toEqual([[], [], []]);
+    },
+    30_000,
+  );
+
+  it.each([
+    ["missing_argument", { kind: "agent", scope: "@acme", name: "brand" }],
+    [
+      "invalid_argument",
+      { kind: "inline", manifest: { display_name: "Demo" }, prompt: "Go", answer_to: "you" },
+    ],
+  ])(
+    "refuses a start_run whose answer_to does not fit (%s): %j",
+    async (code, args) => {
+      const { launches, touched, results } = await turnOf([
+        ["start_run", { ...args, space_id: "spc_live" }],
+      ]);
+      expect(results[0]).toMatchObject({ code, arguments: ["answer_to"] });
+      expect([launches, touched]).toEqual([[], []]);
+    },
+    30_000,
+  );
+
+  it("refuses a start_run whose answer_to is neither value", async () => {
+    const { launches, results } = await turnOf([
+      ["start_run", { kind: "agent", scope: "@acme", name: "brand", answer_to: "me" }],
+    ]);
+    expect(results[0]!.refused).toStartWith('Validation failed for tool "start_run"');
+    expect(launches).toEqual([]);
+  }, 30_000);
 });
