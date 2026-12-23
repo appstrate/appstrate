@@ -149,14 +149,15 @@ const next = await client.responses.create({
 
 The user messages that end the list go to `message`, joined by a blank line when there are several. What comes before them goes to `history`, as `{ role, text }` objects.
 
-|                                        | `previous_response_id` | History in `input`                     |
-| -------------------------------------- | ---------------------- | -------------------------------------- |
-| What was said                          | Known                  | Known, as an input value               |
-| What the tools read and answered       | Known                  | **Lost**                               |
-| Prompt cache of the previous turn      | Reused when possible   | Not reused                             |
-| Agent's input schema                   | `message`              | `message` and `history`                |
-| Agent's version                        | Must stay the same     | May change                             |
-| Previous run deleted from the platform | Refused                | Works, the platform's copy is not read |
+|                                        | `previous_response_id`  | History in `input`                     |
+| -------------------------------------- | ----------------------- | -------------------------------------- |
+| What was said                          | Known                   | Known, as an input value               |
+| What the tools read and answered       | Known                   | **Lost**                               |
+| Prompt cache of the previous turn      | Reused when possible    | Not reused                             |
+| Runs in the web app                    | Linked, one to the next | Separate, with no link between them    |
+| Agent's input schema                   | `message`               | `message` and `history`                |
+| Agent's version                        | Must stay the same      | May change                             |
+| Previous run deleted from the platform | Refused                 | Works, the platform's copy is not read |
 
 You can send back the `output` of a response as it is, or each of its items by its id (`item_reference`, for at most 100 responses in one request): its tool calls and reasoning items are accepted, and dropped. That is why an agent called this way does not remember what its tools read. The two ways exclude each other: `previous_response_id` with earlier messages in `input` is a `400 invalid_request`.
 
@@ -331,15 +332,15 @@ Every other refusal of a [launch](/features/runs#from-the-api) keeps its code he
 
 A library or an application that speaks the Responses API reaches an agent the same way: the base URL, the key, and the agent's name as the model. What it must not send is what an agent already has: a system prompt, tools, a temperature.
 
-| Client                            | What to set                                                                                                                                                                                                                                                                   |
-| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Vercel AI SDK                     | `createOpenAI({ baseURL, apiKey })`, without `system`, `tools` or `temperature`. The messages of `useChat` can be sent back as they are when the agent declares `history`                                                                                                     |
-| OpenAI Agents SDK                 | An `Agent` without `instructions`. In Python, pass the model as `OpenAIResponsesModel(model=..., openai_client=...)`: the SDK reads what precedes the `/` of a plain name as a provider                                                                                       |
-| LangChain                         | `ChatOpenAI` with `use_responses_api=True` (`useResponsesApi: true`), without a system message. To continue a response, pass `previous_response_id` yourself: in Python, `use_previous_response_id` ignores the ids of the platform and sends the history                     |
-| LiteLLM                           | The model `openai/responses/@acme/support`. Both `responses()` and `completion()`, which takes the messages of Chat Completions, work                                                                                                                                         |
-| Open WebUI                        | A connection of type **Responses**, with the agent's name typed in its list of models. In the model's settings, turn **Builtin Tools** off. In the admin settings, give the titles, tags and follow-ups another model, or turn them off: each would launch a run of the agent |
-| LlamaIndex                        | `OpenAIResponses` with `additional_kwargs={"temperature": None, "top_p": None, "truncation": "auto", "store": True}`: it sends its own values otherwise                                                                                                                       |
-| Codex CLI and other coding agents | Not possible: they bring their own tools and instructions                                                                                                                                                                                                                     |
+| Client                            | What to set                                                                                                                                                                                                                                                                                                                                  |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Vercel AI SDK                     | `createOpenAI({ baseURL, apiKey })`, without `system`, `tools` or `temperature`. To continue a response, pass its `providerMetadata.openai.responseId` as `providerOptions.openai.previousResponseId`, with the new message alone. The messages of `useChat` can also be sent back as they are when the agent declares `history`             |
+| OpenAI Agents SDK                 | An `Agent` without `instructions`. In Python, pass the model as `OpenAIResponsesModel(model=..., openai_client=...)`: the SDK reads what precedes the `/` of a plain name as a provider. To continue a response, pass `previousResponseId: result.lastResponseId` to the next run (`previous_response_id=result.last_response_id` in Python) |
+| LangChain                         | `ChatOpenAI` with `use_responses_api=True` (`useResponsesApi: true`), without a system message. To continue a response, pass `previous_response_id` yourself: in Python, `use_previous_response_id` ignores the ids of the platform and sends the history                                                                                    |
+| LiteLLM                           | The model `openai/responses/@acme/support`. Both `responses()` and `completion()`, which takes the messages of Chat Completions, work                                                                                                                                                                                                        |
+| Open WebUI                        | A connection of type **Responses**, with the agent's name typed in its list of models. In the model's settings, turn **Builtin Tools** off. In the admin settings, give the titles, tags and follow-ups another model, or turn them off: each would launch a run of the agent                                                                |
+| LlamaIndex                        | `OpenAIResponses` with `additional_kwargs={"temperature": None, "top_p": None, "truncation": "auto", "store": True}`: it sends its own values otherwise                                                                                                                                                                                      |
+| Codex CLI and other coding agents | Not possible: they bring their own tools and instructions                                                                                                                                                                                                                                                                                    |
 
 ## What is not supported
 
