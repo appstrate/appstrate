@@ -34,7 +34,7 @@
     "@appstrate/runner-pi": "workspace:*",
     "@appstrate/ui": "workspace:*",
     "@assistant-ui/core": "^0.3.43",
-    "@assistant-ui/react": "^0.15.43",
+    "@assistant-ui/react": "^0.15.44",
     "@assistant-ui/react-lexical": "^0.2.25",
     "@assistant-ui/react-markdown": "^0.14.29",
     "@lexical/history": "^0.54.0",

@@ -72,7 +72,7 @@
         "jose": "^6.3.1",
         "nodemailer": "^10.6.8",
         "rate-limiter-flexible": "^11.8.0",
-        "tldts": "^7.6.8",
+        "tldts": "^7.6.10",
         "zod": "^4.6.7",
       },
       "devDependencies": {
@@ -208,7 +208,7 @@
         "@types/semver": "^7.8.0",
         "fflate": "^0.8.4",
         "semver": "^7.8.4",
-        "tldts": "^7.6.8",
+        "tldts": "^7.6.10",
         "yaml": "^2.9.0",
       },
       "peerDependencies": {
@@ -337,7 +337,7 @@
         "@appstrate/runner-pi": "workspace:*",
         "@appstrate/ui": "workspace:*",
         "@assistant-ui/core": "^0.3.43",
-        "@assistant-ui/react": "^0.15.43",
+        "@assistant-ui/react": "^0.15.44",
         "@assistant-ui/react-lexical": "^0.2.25",
         "@assistant-ui/react-markdown": "^0.14.29",
         "@lexical/history": "^0.54.0",
@@ -552,7 +552,7 @@
 
     "@assistant-ui/core": ["@assistant-ui/core@0.3.44", "", { "dependencies": { "assistant-cloud": "^0.3.3", "assistant-stream": "^0.3.64", "nanoid": "^6.0.2" }, "peerDependencies": { "@assistant-ui/store": "^0.3.26", "@assistant-ui/tap": "^0.9.29", "@types/react": "*", "react": "^18 || ^19" }, "optionalPeers": ["@types/react", "react"] }, "sha512-hYbMhCFTZ89n5PZA85rnKW4wcyebHCKk/YErEI1zVNKCtssiv4BGXeGeqGgJ1qLPNK2Uqd1GNSv22fFDRCvH6A=="],
 
-    "@assistant-ui/react": ["@assistant-ui/react@0.15.43", "", { "dependencies": { "@assistant-ui/core": "^0.3.43", "@assistant-ui/store": "^0.3.26", "@assistant-ui/tap": "^0.9.29", "assistant-cloud": "^0.3.3", "assistant-stream": "^0.3.62", "radix-ui": "^1.8.4", "react-textarea-autosize": "^8.5.9", "safe-content-frame": "^0.0.34", "zod": "^4.6.7", "zustand": "^5.1.0" }, "peerDependencies": { "@types/react": "*", "@types/react-dom": "*", "react": "^18 || ^19", "react-dom": "^18 || ^19" }, "optionalPeers": ["@types/react", "@types/react-dom"] }, "sha512-wNPP1H+fnrJmpKjMxMudYIQtjrCrFcG6IK6J7+og6lSBov6SI+npeNF1CXMF3hJH9DTMgrgm1Gbpnr4R6zghvg=="],
+    "@assistant-ui/react": ["@assistant-ui/react@0.15.44", "", { "dependencies": { "@assistant-ui/core": "^0.3.43", "@assistant-ui/store": "^0.3.26", "@assistant-ui/tap": "^0.9.29", "assistant-cloud": "^0.3.3", "assistant-stream": "^0.3.63", "radix-ui": "^1.8.4", "react-textarea-autosize": "^8.5.9", "safe-content-frame": "^0.0.34", "zod": "^4.6.7", "zustand": "^5.1.0" }, "peerDependencies": { "@types/react": "*", "@types/react-dom": "*", "react": "^18 || ^19", "react-dom": "^18 || ^19" }, "optionalPeers": ["@types/react", "@types/react-dom"] }, "sha512-vbEenldRI+ZWdl+PtD51mxB0/f04laA4vs5GoVvdBmjSrmt1sNTfM074a2nWiMn0x9yOVTLQfvtiLQkgsQmTHg=="],
 
     "@assistant-ui/react-lexical": ["@assistant-ui/react-lexical@0.2.25", "", { "peerDependencies": { "@assistant-ui/core": "^0.3.38", "@assistant-ui/react": "^0.15.36", "@assistant-ui/store": "^0.3.25", "@lexical/history": ">=0.51.0", "@lexical/plain-text": ">=0.51.0", "@lexical/react": ">=0.51.0", "@lexical/utils": ">=0.51.0", "@types/react": "*", "lexical": ">=0.51.0", "react": "^18 || ^19", "react-dom": "^18 || ^19" }, "optionalPeers": ["@types/react"] }, "sha512-7QghkjgVPoH4/FVgwd9jTMf4OOIBFlVgOnZllXPKWzQxOoNkquB04qw/SCwoR03hOX8X0GKNFMdPahWseZzRrQ=="],
 
@@ -2524,9 +2524,9 @@
 
     "tinyglobby": ["tinyglobby@0.2.17", "", { "dependencies": { "fdir": "^6.5.0", "picomatch": "^4.0.4" } }, "sha512-wXR/dYpcqKmfWpEdZjiKJOwCNFndD0DMnrW/cYjVGttEkBfVgcLFHoNrlj47mjOVic9yyNu65alsgF4NQyTa2g=="],
 
-    "tldts": ["tldts@7.6.9", "", { "dependencies": { "tldts-core": "^7.6.9" }, "bin": { "tldts": "bin/cli.js" } }, "sha512-+fZ1JHVP1v8QVngQV2sh6E3gajCG6xB3rw8gteAud/JzE7zQn8THIA44Dtgz5maH7sjXpc6MHa5d7Q3QWBlCiQ=="],
+    "tldts": ["tldts@7.6.10", "", { "dependencies": { "tldts-core": "^7.6.10" }, "bin": { "tldts": "bin/cli.js" } }, "sha512-wtF8fVtodOhD/V/JmDIE9HrE1y6tTaLWlCQXHiJ3C7dMEMQqd6QPVMnY4zHlYaLwHZ27vrNSMkb2HAGgPobH7Q=="],
 
-    "tldts-core": ["tldts-core@7.6.9", "", {}, "sha512-Zg/E+Ea4gdr/IyTKRb6oZIR5e5DmtHZxwaYZTd1reO0zF68TgmFBbBlVmmewzmT+qpFZ9U9jKKR/eLlThcBhjQ=="],
+    "tldts-core": ["tldts-core@7.6.10", "", {}, "sha512-vzgx1/xfJPXPeq9CsQn1iWvAAlwRiMuy62EXUNo8Sxgb5T2BHKhSt0uFLmx0OCTIECZS5qwaRz1IdolM4UneRA=="],
 
     "to-regex-range": ["to-regex-range@5.0.1", "", { "dependencies": { "is-number": "^7.0.0" } }, "sha512-65P7iz6X5yEr1cwcgvQxbbIw7Uk3gOy5dIdtZ4rDveLqhrdJP+Li/Hx6tyK0NEb+2GCyneCMJiGqrADCSNk8sQ=="],
 
