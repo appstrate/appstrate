@@ -5,7 +5,8 @@
  * run or a conversation. A run is one turn, whose id is the run id.
  */
 
-import { and, desc, eq, gt, lt, inArray, not, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gt, gte, lt, lte, inArray, not, or, sql, type SQL } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { chatSessions, packages, runs, transcriptEntries } from "@appstrate/db/schema";
 import { toPgSafe } from "@appstrate/db/pg-safe";
@@ -262,16 +263,69 @@ export async function listTranscriptEntries(
   return rows.map(toEntry);
 }
 
-/** The last `limit` entries of `owner` before position `beforeId`, or of all, in order. */
-export async function listEntriesBefore(
+/**
+ * What a model still reads of the runs `runIds`, each of which ended before the next one started,
+ * in order: their entries from the first one the newest `compaction` step kept, or all of them
+ * without one; a step whose first kept entry is gone is passed over. The system instructions, which
+ * each run states anew, are left out. One read, whatever the number of runs.
+ *
+ * `complete`: false when they weigh more than `byteLimit`, and only the newest are given.
+ */
+export async function listConversationEntries(
   scope: OrgScope,
-  owner: TranscriptReadOwner,
-  { beforeId, limit }: { beforeId: number | undefined; limit: number },
-): Promise<TranscriptEntry[]> {
-  const filters = ownedBy(scope, owner);
-  if (beforeId !== undefined) filters.push(lt(transcriptEntries.id, beforeId));
-  const rows = await selectEntries(filters, desc(transcriptEntries.id), limit);
-  return rows.map(toEntry).reverse();
+  runIds: readonly string[],
+  byteLimit: number,
+): Promise<{ entries: TranscriptEntry[]; complete: boolean }> {
+  const summary = alias(transcriptEntries, "summary");
+  const kept = alias(transcriptEntries, "kept");
+  const of = (table: typeof transcriptEntries | typeof summary | typeof kept) =>
+    and(eq(table.orgId, scope.orgId), inArray(table.runId, [...runIds]));
+  // A run's own event states it: anything but an id names no entry.
+  const keptFrom = sql`${summary.entry} -> 'data' ->> 'kept_from_entry_id'`;
+  const keptId = sql`case when ${keptFrom} ~ '^[0-9]{1,18}$' then (${keptFrom})::bigint end`;
+  const firstKept = db
+    .select({ id: kept.id })
+    .from(summary)
+    .innerJoin(kept, and(of(kept), eq(kept.id, keptId), lt(kept.id, summary.id)))
+    .where(
+      and(
+        of(summary),
+        eq(summary.kind, "step"),
+        sql`${summary.entry} ->> 'type' = 'compaction'`,
+        sql`${summary.entry} -> 'data' ->> 'summary' <> ''`,
+      ),
+    )
+    .orderBy(desc(summary.id))
+    .limit(1);
+  const bytes = sql`octet_length(${transcriptEntries.entry}::text)`;
+  const read = db
+    .select({
+      id: transcriptEntries.id,
+      turnId: transcriptEntries.turnId,
+      entry: transcriptEntries.entry,
+      /** What the entries after this one weigh. */
+      newerBytes: sql<number>`coalesce(sum(${bytes}) over (
+        order by ${transcriptEntries.id} desc rows between unbounded preceding and 1 preceding
+      ), 0)`
+        .mapWith(Number)
+        .as("newer_bytes"),
+      bytes: bytes.mapWith(Number).as("bytes"),
+    })
+    .from(transcriptEntries)
+    .where(
+      and(
+        of(transcriptEntries),
+        gte(transcriptEntries.id, sql`coalesce((${firstKept}), 0)`),
+        withheldFilter(new Set(["system"])),
+      ),
+    )
+    .as("read");
+  const rows = await db.select().from(read).where(lte(read.newerBytes, byteLimit)).orderBy(read.id);
+  const oldest = rows[0];
+  return {
+    entries: rows.map(toEntry),
+    complete: !oldest || oldest.newerBytes + oldest.bytes <= byteLimit,
+  };
 }
 
 function selectEntries(
@@ -291,7 +345,9 @@ function selectEntries(
     .limit(limit);
 }
 
-function toEntry(row: Awaited<ReturnType<typeof selectEntries>>[number]): TranscriptEntry {
+function toEntry(
+  row: Pick<typeof transcriptEntries.$inferSelect, "id" | "turnId" | "entry">,
+): TranscriptEntry {
   return { ...row.entry, id: String(row.id), turn_id: row.turnId };
 }
 

@@ -4,11 +4,11 @@
 
 import { readKnownContext } from "@appstrate/afps-runtime/bundle";
 import { platformToolName } from "@appstrate/core/integration";
-import { TRANSCRIPT_ENTRY_BYTE_LIMIT, type TranscriptEntry } from "@appstrate/core/transcript";
+import type { TranscriptEntry } from "@appstrate/core/transcript";
 import { resolveSummaryCheckpoint, type PiRunnerOptions } from "@appstrate/runner-pi";
 import type { OrgScope } from "../../lib/scope.ts";
 import type { ConversationTurn, RunContinuation } from "../run-continuation.ts";
-import { listEntriesBefore } from "../state/transcript.ts";
+import { listConversationEntries } from "../state/transcript.ts";
 import type { PlatformPromptFacts } from "./prompt-builder.ts";
 import type { AppstrateRunPlan } from "./types.ts";
 
@@ -18,9 +18,6 @@ import type { AppstrateRunPlan } from "./types.ts";
  */
 const HISTORY_MIB = 16;
 const HISTORY_BYTE_LIMIT = HISTORY_MIB * 1024 * 1024;
-
-/** A page of the largest entries weighs the limit, and no more. */
-const PAGE_SIZE = HISTORY_BYTE_LIMIT / TRANSCRIPT_ENTRY_BYTE_LIMIT;
 
 /** The run fails rather than start from less than the conversation it continues. */
 class ConversationUnreadableError extends Error {
@@ -43,42 +40,25 @@ const conversationTooLong = () =>
 
 /**
  * What the run starts from, oldest first: the turns' entries from the first one the newest summary
- * kept, or all of them without a summary. Read backwards, so that nothing older is loaded.
+ * kept, or all of them without a summary. A turn older than that may be gone.
  */
 async function readTurns(
   scope: OrgScope,
   turns: RunContinuation["turns"],
 ): Promise<TranscriptEntry[]> {
-  let entries: TranscriptEntry[] = [];
-  let bytes = 0;
-  const fromSummary = () => {
-    // The newest summary may have kept entries not read yet.
-    let newerSkipped = false;
-    const summary = resolveSummaryCheckpoint(entries, () => (newerSkipped = true));
-    return summary && { kept: entries.slice(summary.startIndex), newest: !newerSkipped };
-  };
-  for (const { runId } of turns.toReversed()) {
-    let taskRead = false;
-    for (let page: TranscriptEntry[] | undefined; !page || page.length === PAGE_SIZE;) {
-      page = await listEntriesBefore(
-        scope,
-        { runId },
-        { beforeId: page && Number(page[0]!.id), limit: PAGE_SIZE },
-      );
-      entries = [...page, ...entries];
-      taskRead ||= page.some((entry) => entry.kind === "message" && entry.role === "user");
-      const summarized = fromSummary();
-      if (summarized?.newest) return summarized.kept;
-      bytes += page.reduce((sum, entry) => sum + Buffer.byteLength(JSON.stringify(entry)), 0);
-      if (bytes > HISTORY_BYTE_LIMIT) {
-        // What the newest summary kept is nowhere within the limit: an older one serves.
-        if (summarized) return summarized.kept;
-        throw conversationTooLong();
-      }
-    }
-    if (!taskRead) throw transcriptGone(runId);
-  }
-  return fromSummary()?.kept ?? entries;
+  const runIds = turns.map(({ runId }) => runId);
+  const { entries, complete } = await listConversationEntries(scope, runIds, HISTORY_BYTE_LIMIT);
+  if (!complete) throw conversationTooLong();
+  const tasks = new Set(
+    entries.flatMap((entry) =>
+      entry.kind === "message" && entry.role === "user" ? [entry.turn_id] : [],
+    ),
+  );
+  const summarized = resolveSummaryCheckpoint(entries) !== undefined;
+  const first = summarized ? runIds.indexOf(entries[0]!.turn_id) + 1 : 0;
+  const gone = runIds.slice(first).find((runId) => !tasks.has(runId));
+  if (gone) throw transcriptGone(gone);
+  return entries;
 }
 
 /** How `turn` ended, when it did not succeed. */

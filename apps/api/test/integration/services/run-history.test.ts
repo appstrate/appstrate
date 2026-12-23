@@ -15,7 +15,7 @@ import {
 } from "../../../src/services/state/transcript.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedTurn } from "../../helpers/conversation-fixtures.ts";
-import { db, truncateAll } from "../../helpers/db.ts";
+import { countTestSelects, db, truncateAll } from "../../helpers/db.ts";
 import { seedAgent, seedOrgModelProviderKey } from "../../helpers/seed.ts";
 
 const MODEL = {
@@ -32,6 +32,11 @@ const said = (content: string): TranscriptEntryBody => ({
   kind: "message",
   role: "assistant",
   model: "gpt-6-sol",
+  parts: [{ type: "text", content }],
+});
+const instructions = (content: string): TranscriptEntryBody => ({
+  kind: "message",
+  role: "system",
   parts: [{ type: "text", content }],
 });
 const summary = (keptFrom?: string): TranscriptEntryBody => ({
@@ -52,18 +57,27 @@ describe("loadRunHistory", () => {
     await seedAgent({ id: agentId, orgId: ctx.orgId });
   });
 
-  /** Three turns, each its task then an answer; the turns, and the id of each answer. */
-  async function conversation(over: Partial<Parameters<typeof seedTurn>[2]> = {}) {
+  /**
+   * Three turns, each its task, an answer, then what `ending` records before the next one starts;
+   * the turns, and the id of each answer.
+   */
+  async function conversation(
+    over: Partial<Parameters<typeof seedTurn>[2]> = {},
+    ending: (turn: { at: number; runId: string; answer: string }) => Promise<unknown> = async () =>
+      undefined,
+  ) {
     const answers: string[] = [];
     const turns: ConversationTurn[] = [];
     let previous: Awaited<ReturnType<typeof seedTurn>> | undefined;
-    for (const text of ["one", "two", "three"]) {
+    for (const [at, text] of ["one", "two", "three"].entries()) {
       previous = await seedTurn(ctx, agentId, {
         ...(previous ? { previous } : {}),
         modelId: "preset-1",
         ...over,
       });
-      answers.push(await append(previous.id, said(text)));
+      const answer = await append(previous.id, said(text));
+      await ending({ at, runId: previous.id, answer });
+      answers.push(answer);
       turns.push({ ...previous, runId: previous.id, fileValues: [] });
     }
     return { answers, turns: turns as unknown as RunContinuation["turns"] };
@@ -71,6 +85,14 @@ describe("loadRunHistory", () => {
 
   const append = async (runId: string, entry: TranscriptEntryBody) =>
     String(await appendTranscriptEntry({ orgId: ctx.orgId }, { runId }, entry));
+
+  /** 10 MB, in the entries `body` makes. */
+  const fill = (runId: string, body: (content: string) => TranscriptEntryBody = said) =>
+    appendTranscriptEntries(
+      { orgId: ctx.orgId },
+      { runId },
+      Array.from({ length: 20 }, () => body("x".repeat(500_000))),
+    );
 
   const load = (turns: RunContinuation["turns"], model = MODEL) =>
     loadRunHistory({ orgId: ctx.orgId }, { conversationId: turns[0].runId, turns }, model);
@@ -106,21 +128,16 @@ describe("loadRunHistory", () => {
   });
 
   it("stops at 16 MiB since the newest summary, and says what to do", async () => {
-    const { answers, turns } = await conversation();
-    const fill = (runId: string) =>
-      appendTranscriptEntries(
-        { orgId: ctx.orgId },
-        { runId },
-        Array.from({ length: 20 }, () => said("x".repeat(500_000))),
-      );
-    await fill(turns[0].runId);
-    await fill(turns[2]!.runId);
-    await expect(load(turns)).rejects.toThrow(
+    const whole = await conversation({}, async ({ at, runId }) => at !== 1 && fill(runId));
+    await expect(load(whole.turns)).rejects.toThrow(
       /more than 16 MiB[\s\S]*Continue an earlier run[\s\S]*without `previous_response_id`/,
     );
-    // Its anchor is nowhere: the summary before it is the newest one that can be used.
-    await append(turns[1]!.runId, summary(answers[1]));
+    const { turns } = await conversation({}, async ({ at, runId, answer }) =>
+      at === 1 ? append(runId, summary(answer)) : fill(runId),
+    );
+    // Their anchors are nowhere: the summary before them is the newest one that can be used.
     await append(turns[2]!.runId, summary("999999999"));
+    await append(turns[2]!.runId, summary("entry_9"));
     expect((await textsOf(load(turns)))[0]).toBe("two");
     // What a summary replaced does not count, in its own turn either.
     await fill(turns[2]!.runId);
@@ -136,10 +153,33 @@ describe("loadRunHistory", () => {
   });
 
   it("reads a turn of many entries whole, in order", async () => {
-    const { turns } = await conversation();
     const many = Array.from({ length: 70 }, (_, at) => `line ${at}`);
-    await appendTranscriptEntries({ orgId: ctx.orgId }, { runId: turns[1]!.runId }, many.map(said));
+    const { turns } = await conversation({}, async ({ at, runId }) =>
+      at === 1
+        ? appendTranscriptEntries({ orgId: ctx.orgId }, { runId }, many.map(said))
+        : undefined,
+    );
     expect(await textsOf(load(turns))).toEqual(["one", "two", ...many, "three"]);
+  });
+
+  it("reads any number of turns in one query", async () => {
+    const { turns } = await conversation({}, async ({ runId }) =>
+      appendTranscriptEntries({ orgId: ctx.orgId }, { runId }, Array(40).fill(said("line"))),
+    );
+    expect(await countTestSelects(() => load(turns))).toBe(1);
+  });
+
+  it("neither gives nor counts the system instructions each turn stated", async () => {
+    const { turns } = await conversation({}, async ({ runId }) => fill(runId, instructions));
+    const { entries } = (await load(turns)).history;
+    expect(entries.map((entry) => entry.kind === "message" && entry.role)).toEqual([
+      "user",
+      "assistant",
+      "user",
+      "assistant",
+      "user",
+      "assistant",
+    ]);
   });
 
   it("refuses a conversation one turn of which lost its transcript", async () => {

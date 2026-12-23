@@ -556,13 +556,14 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     safetyNet = setTimeout(() => expire(plan.timeout), plan.timeout * 1000 + bootGraceMs);
 
     const specs = plan.integrations ?? [];
-    const { host, startedAt, runSize, launchedBy } = await loadRunHost(input);
+    // Before anything starts for the run: one whose conversation is gone fails here.
+    const [{ host, startedAt, runSize, launchedBy }, conversation] = await Promise.all([
+      loadRunHost(input),
+      input.continuation && loadRunHistory({ orgId }, input.continuation, plan.llmConfig),
+    ]);
     if (!host && specs.length > 0) {
       throw new Error(`Run ${runId} has no row its integrations could act for`);
     }
-    // Before anything starts for the run: one whose conversation is gone fails here.
-    const conversation =
-      input.continuation && (await loadRunHistory({ orgId }, input.continuation, plan.llmConfig));
     const budget = largeResults.open(owner);
     const required = requiredIntegrationIds(plan);
     const locals = specs.filter((spec) => spec.sourceKind === "local");

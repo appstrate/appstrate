@@ -96,10 +96,12 @@ the turn before, byte for byte. Four things are not given back as they were: the
 alias, the one a message ends on, one the store cut, and an image a tool returned, named in its place.
 `run-continued-context.test.ts` holds the rule on the four wire formats.
 
-- **Read from the newest summary on.** Entries are read backwards, to the first one the newest usable
-  summary kept (`kept_from_entry_id` of its `compaction` step), and nothing older is loaded; a step
-  that names no entry is skipped, and without any the whole conversation is read. A turn deleted or
-  purged since the launch fails the run, which never starts from less than it says.
+- **Read from the newest summary on**, in one query whatever the number of turns
+  (`listConversationEntries`): from the first entry the newest usable summary kept
+  (`kept_from_entry_id` of its `compaction` step), and nothing older is loaded; a step that names no
+  entry is skipped, and without any the whole conversation is read. The system instructions each turn
+  recorded are left out. A turn deleted or purged since the launch fails the run, which never starts
+  from less than it says.
 - **At most 16 MiB of it** (`HISTORY_BYTE_LIMIT`), more than any model's window: a conversation gets
   there only when its summaries keep failing. Past that the run fails, and its error says to continue
   an earlier run or to start a new conversation.
