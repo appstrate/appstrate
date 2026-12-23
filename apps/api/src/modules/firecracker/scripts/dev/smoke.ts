@@ -20,8 +20,9 @@
  * resolves, a bash process substitution, and an allowed and a refused target
  * through its own egress listener. Every verdict is taken here.
  *
- * The same sandbox also boots three more probe runners — two plain-CONNECT
- * runners with disjoint allowlists and one MITM runner — whose tools report
+ * The same sandbox also boots five more probe runners — two plain-CONNECT
+ * runners with disjoint allowlists, one MITM runner, and the two sides of
+ * `SANDBOX_EGRESS` (closed, open) — whose tools report
  * the multi-runner egress properties: identity hygiene per runner, no direct
  * TCP or UDP egress, per-runner allowlists through each listener kind and the
  * transparent plane, sibling listeners refusing each other, no runner reaching
@@ -33,7 +34,7 @@
  * expected entries, and the jail tree dies with the teardown. Requires root
  * in that mode (vm-smoke.sh sudo-wraps this script).
  *
- * REQUIRES ROOT (the jail and the host-side UDP counter) and INTERNET ACCESS
+ * REQUIRES ROOT (the jail and the host-side packet counters) and INTERNET ACCESS
  * from the KVM host: the runners' listeners dial example.com and example.org
  * (the Lima dev VM and GitHub-hosted runners have it).
  *
@@ -494,7 +495,7 @@ let jailDir: string | null = null;
 const runDir = runDirOf(SANDBOX_ID);
 
 try {
-  await runnerEgress.openUdpCounter();
+  await runnerEgress.openHostCounters();
 
   console.log("==> start sandbox");
   const bootStart = Date.now();
