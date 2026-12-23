@@ -6130,7 +6130,7 @@
             "description": "The body held only JSON-RPC notifications or responses (e.g. `notifications/initialized`): accepted, no body."
           },
           "400": {
-            "description": "`application/json`: the MCP transport's JSON-RPC error — unparseable JSON (`-32700`), an invalid JSON-RPC message (`-32700`/`-32600`), a batch (`-32600`), or an unsupported `MCP-Protocol-Version` header (`-32000`). `application/problem+json`: a request the platform refuses before the transport.",
+            "description": "`application/json`: the MCP transport's JSON-RPC error, with the request's `id` when it could be read and `null` otherwise — unparseable JSON (`-32700`) or an invalid JSON-RPC message or batch (`-32700`/`-32600`); on the 2025 era an unsupported `MCP-Protocol-Version` header (`-32000`); on the 2026-07-28 era an unsupported version (`-32022`), a header that disagrees with the body (`-32020`) or a 2026-07-28 `MCP-Protocol-Version` header without the `_meta` envelope (`-32602`). `application/problem+json`: a request the platform refuses before the transport.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6142,7 +6142,7 @@
                       "enum": ["2.0"]
                     },
                     "id": {
-                      "type": "null"
+                      "type": ["string", "number", "null"]
                     },
                     "error": {
                       "type": "object",
@@ -6178,9 +6178,69 @@
               }
             }
           },
-          "404": {
-            "description": "`not_found` — no run with this id, or a platform-origin run.",
+          "403": {
+            "description": "`application/json`: an `Origin` header that is not an origin of this platform (`APP_URL`, `TRUSTED_ORIGINS`), `null` included: a JSON-RPC error (`-32000`) without an `id`, sent before the credentials are read. A request without the header is not concerned.",
             "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "A JSON-RPC 2.0 error envelope.",
+                  "properties": {
+                    "jsonrpc": {
+                      "type": "string",
+                      "enum": ["2.0"]
+                    },
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "integer"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "data": {}
+                      },
+                      "required": ["code", "message"]
+                    }
+                  },
+                  "required": ["jsonrpc", "error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`application/problem+json`: `not_found` — no run with this id, or a platform-origin run. `application/json`: 2026-07-28 requests only: the method is not one this server handles (`-32601`), as a JSON-RPC error carrying the request's `id`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "A JSON-RPC 2.0 error envelope.",
+                  "properties": {
+                    "jsonrpc": {
+                      "type": "string",
+                      "enum": ["2.0"]
+                    },
+                    "id": {
+                      "type": ["string", "number"]
+                    },
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "integer"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "data": {}
+                      },
+                      "required": ["code", "message"]
+                    }
+                  },
+                  "required": ["jsonrpc", "id", "error"]
+                }
+              },
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ProblemDetail"
@@ -6189,7 +6249,7 @@
             }
           },
           "406": {
-            "description": "`Accept` does not list both `application/json` and `text/event-stream` (`-32000`).",
+            "description": "2025-era requests only: `Accept` does not list both `application/json` and `text/event-stream` (`-32000`). A 2026-07-28 request needs no `Accept`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6314,6 +6374,37 @@
         ],
         "security": [],
         "responses": {
+          "403": {
+            "description": "`application/json`: an `Origin` header that is not an origin of this platform (`APP_URL`, `TRUSTED_ORIGINS`), `null` included: a JSON-RPC error (`-32000`) without an `id`, sent before the credentials are read. A request without the header is not concerned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "A JSON-RPC 2.0 error envelope.",
+                  "properties": {
+                    "jsonrpc": {
+                      "type": "string",
+                      "enum": ["2.0"]
+                    },
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "integer"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "data": {}
+                      },
+                      "required": ["code", "message"]
+                    }
+                  },
+                  "required": ["jsonrpc", "error"]
+                }
+              }
+            }
+          },
           "405": {
             "description": "`method_not_allowed` — the stateless server has no GET stream; `Allow: POST`.",
             "headers": {
@@ -10140,7 +10231,7 @@
                     },
                     "last_refresh_error": {
                       "type": ["string", "null"],
-                      "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none."
+                      "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `oauth_client_server_changed` when the refresh was not sent, the credentials having been saved for another authorization server than the integration's current one: saving them again clears it too. `null` when none."
                     },
                     "last_refresh_error_at": {
                       "type": ["string", "null"],
@@ -10243,7 +10334,7 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "description": "Merge semantics (RFC 7396): an absent field is left unchanged. `client_secret` and `token_endpoint_auth_method` are written together: sending neither keeps both. There is no `client_id`: the connections a client minted refresh only with the `client_id` their tokens were issued to, so a new `client_id` is a new client — register it, make it the default, then delete this one.",
+                "description": "Merge semantics (RFC 7396): an absent field is left unchanged. `client_secret` and `token_endpoint_auth_method` are written together: sending neither keeps both. Sending a `client_secret`, or `token_endpoint_auth_method: none`, saves the credentials for the authorization server the integration declares now; no other edit does. There is no `client_id`: the connections a client minted refresh only with the `client_id` their tokens were issued to, so a new `client_id` is a new client — register it, make it the default, then delete this one.",
                 "properties": {
                   "client_secret": {
                     "type": "string",
@@ -10340,7 +10431,7 @@
                     },
                     "last_refresh_error": {
                       "type": ["string", "null"],
-                      "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none."
+                      "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `oauth_client_server_changed` when the refresh was not sent, the credentials having been saved for another authorization server than the integration's current one: saving them again clears it too. `null` when none."
                     },
                     "last_refresh_error_at": {
                       "type": ["string", "null"],
@@ -10801,6 +10892,7 @@
                           "default_in_use",
                           "system_client_ref",
                           "available",
+                          "server_changed",
                           "client_id",
                           "client_id_fingerprint",
                           "last_refresh_error",
@@ -10841,6 +10933,10 @@
                             "type": "boolean",
                             "description": "False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise."
                           },
+                          "server_changed": {
+                            "type": "boolean",
+                            "description": "True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin), or, when it declares an `issuer` alone, when the last token refresh was stopped for that reason: they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration when listed, its `issuer` metadata not read: a token endpoint moved in that metadata alone shows once a refresh was stopped. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded."
+                          },
                           "client_id": {
                             "type": ["string", "null"],
                             "description": "The registered OAuth client_id; `null` for a client that adopts a platform client (the real client_id is a deployment secret, see `client_id_fingerprint`). Display-only; the connect/refresh keyspace is `client_ref`."
@@ -10851,7 +10947,7 @@
                           },
                           "last_refresh_error": {
                             "type": ["string", "null"],
-                            "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none."
+                            "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `oauth_client_server_changed` when the refresh was not sent, the credentials having been saved for another authorization server than the integration's current one: saving them again clears it too. `null` when none."
                           },
                           "last_refresh_error_at": {
                             "type": ["string", "null"],
@@ -11061,6 +11157,7 @@
                           "default_in_use",
                           "system_client_ref",
                           "available",
+                          "server_changed",
                           "client_id",
                           "client_id_fingerprint",
                           "last_refresh_error",
@@ -11101,6 +11198,10 @@
                             "type": "boolean",
                             "description": "False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise."
                           },
+                          "server_changed": {
+                            "type": "boolean",
+                            "description": "True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin), or, when it declares an `issuer` alone, when the last token refresh was stopped for that reason: they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration when listed, its `issuer` metadata not read: a token endpoint moved in that metadata alone shows once a refresh was stopped. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded."
+                          },
                           "client_id": {
                             "type": ["string", "null"],
                             "description": "The registered OAuth client_id; `null` for a client that adopts a platform client (the real client_id is a deployment secret, see `client_id_fingerprint`). Display-only; the connect/refresh keyspace is `client_ref`."
@@ -11111,7 +11212,7 @@
                           },
                           "last_refresh_error": {
                             "type": ["string", "null"],
-                            "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none."
+                            "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `oauth_client_server_changed` when the refresh was not sent, the credentials having been saved for another authorization server than the integration's current one: saving them again clears it too. `null` when none."
                           },
                           "last_refresh_error_at": {
                             "type": ["string", "null"],
@@ -11482,7 +11583,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "`identity_mismatch`: the original and submitted credentials do not identify the same upstream account and instance and the stored connection is preserved. With oauth2 declaring `connect.login` (`connection_not_ready`), nothing sent: the OAuth client chosen for the auth no longer resolves when the token request is built, removed in between; or the client authenticates with a `token_endpoint_auth_method` the platform does not implement (only `client_secret_basic`, `client_secret_post` and `none` are). No usable OAuth client at connect time: None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); several clients reaching the space and none its default (no choice of its own, no organization default reaching it) is `oauth_client_default_missing`. A reconnect through a client that does not reach every space the connection is used in is `client_reach_too_narrow`; its extension member `space_ids` names those spaces. While an organization pin or the organization's default names the connection, a client of the organization off the team axis (`all_team_spaces` false) is refused the same way, with `space_ids` empty. Without a `client_ref`, a reconnect the default cannot serve keeps the connection's current client when that one serves it, and otherwise answers the default's refusal. `sandbox_backend_missing`: the auth's login tool runs in a sandbox (a connect-run) and this instance has no sandbox backend; nothing is started. Its `detail` names no deployment setting, the hosted form being reachable from outside the organization: the platform's log carries the remedy.",
+            "description": "`identity_mismatch`: the original and submitted credentials do not identify the same upstream account and instance and the stored connection is preserved. With oauth2 declaring `connect.login` (`connection_not_ready`), nothing sent: the OAuth client chosen for the auth no longer resolves when the token request is built, removed in between; or the client authenticates with a `token_endpoint_auth_method` the platform does not implement (only `client_secret_basic`, `client_secret_post` and `none` are). No usable OAuth client at connect time: None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); several clients reaching the space and none its default (no choice of its own, no organization default reaching it) is `oauth_client_default_missing`. A client whose credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin) is `oauth_client_server_changed`, before anything is sent there: an administrator checks the new server, then saves the credentials again (`PATCH .../oauth-clients/{clientId}`). A reconnect through a client that does not reach every space the connection is used in is `client_reach_too_narrow`; its extension member `space_ids` names those spaces. While an organization pin or the organization's default names the connection, a client of the organization off the team axis (`all_team_spaces` false) is refused the same way, with `space_ids` empty. Without a `client_ref`, a reconnect the default cannot serve keeps the connection's current client when that one serves it, and otherwise answers the default's refusal. `sandbox_backend_missing`: the auth's login tool runs in a sandbox (a connect-run) and this instance has no sandbox backend; nothing is started. Its `detail` names no deployment setting, the hosted form being reachable from outside the organization: the platform's log carries the remedy.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11701,7 +11802,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "`system_client_unavailable`, `oauth_client_enforced` or `client_reach_too_narrow` for a `client_ref` (see its description). Without a `client_ref`, the auth has no usable OAuth client. None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); several clients reaching the space and none its default (no choice of its own, no organization default reaching it) is `oauth_client_default_missing`. A reconnect through a client that does not reach every space the connection is used in is `client_reach_too_narrow`; its extension member `space_ids` names those spaces. While an organization pin or the organization's default names the connection, a client of the organization off the team axis (`all_team_spaces` false) is refused the same way, with `space_ids` empty. Without a `client_ref`, a reconnect the default cannot serve keeps the connection's current client when that one serves it, and otherwise answers the default's refusal.",
+            "description": "`system_client_unavailable`, `oauth_client_enforced` or `client_reach_too_narrow` for a `client_ref` (see its description). Without a `client_ref`, the auth has no usable OAuth client. None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); several clients reaching the space and none its default (no choice of its own, no organization default reaching it) is `oauth_client_default_missing`. A client whose credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin) is `oauth_client_server_changed`, before anything is sent there: an administrator checks the new server, then saves the credentials again (`PATCH .../oauth-clients/{clientId}`). A reconnect through a client that does not reach every space the connection is used in is `client_reach_too_narrow`; its extension member `space_ids` names those spaces. While an organization pin or the organization's default names the connection, a client of the organization off the team axis (`all_team_spaces` false) is refused the same way, with `space_ids` empty. Without a `client_ref`, a reconnect the default cannot serve keeps the connection's current client when that one serves it, and otherwise answers the default's refusal.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11912,7 +12013,7 @@
             }
           },
           "409": {
-            "description": "The space has no OAuth client usable for this auth: none registered (`oauth_client_not_registered`) or several reaching it and none its default (`oauth_client_default_missing`) (HTML error page). The page says the failure is permanent and to ask an administrator, while the operator-facing detail naming the exact remedy stays on the server log — this route carries no session. For an auth whose client is pre-registered the link stays reusable, so a retry after the administrator registers one needs no re-mint and the page says to open the link again. For an auth that auto-provisions its client at the authorization server (DCR) the link is burned — reaching this refusal means a registration was already attempted upstream, and a reusable link would replay it on every click — so the page says to request a new connection link instead.",
+            "description": "The space has no OAuth client usable for this auth: none registered (`oauth_client_not_registered`) or several reaching it and none its default (`oauth_client_default_missing`) (HTML error page). The page says the failure is permanent and to ask an administrator, while the operator-facing detail naming the exact remedy stays on the server log — this route carries no session. For an auth whose client is pre-registered the link stays reusable, so a retry after the administrator registers one needs no re-mint and the page says to open the link again. For an auth that auto-provisions its client at the authorization server (DCR) the link is burned — reaching this refusal means a registration was already attempted upstream, and a reusable link would replay it on every click — so the page says to request a new connection link instead. A client whose credentials were saved for another authorization server than the integration's current one (`oauth_client_server_changed`) is named on the page: once an administrator has saved them again, the same link works.",
             "content": {
               "text/html": {
                 "schema": {
@@ -12382,7 +12483,7 @@
             "description": "No active connect session (an oauth2 `connect.login` form already submitted included), or the integration or auth is gone. oauth2: a 404 refusal of the flow is `connection_not_ready`, with a generic detail."
           },
           "409": {
-            "description": "`identity_mismatch`: the original and submitted credentials do not identify the same upstream account and instance and the stored connection is preserved. With oauth2 declaring `connect.login` (`connection_not_ready`), nothing sent: the OAuth client chosen for the auth no longer resolves when the token request is built, removed in between; or the client authenticates with a `token_endpoint_auth_method` the platform does not implement (only `client_secret_basic`, `client_secret_post` and `none` are). No usable OAuth client at connect time: None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); several clients reaching the space and none its default (no choice of its own, no organization default reaching it) is `oauth_client_default_missing`. A reconnect through a client that does not reach every space the connection is used in is `client_reach_too_narrow`; its extension member `space_ids` names those spaces. While an organization pin or the organization's default names the connection, a client of the organization off the team axis (`all_team_spaces` false) is refused the same way, with `space_ids` empty. Without a `client_ref`, a reconnect the default cannot serve keeps the connection's current client when that one serves it, and otherwise answers the default's refusal. `sandbox_backend_missing`: the auth's login tool runs in a sandbox (a connect-run) and this instance has no sandbox backend; nothing is started. Its `detail` names no deployment setting, the hosted form being reachable from outside the organization: the platform's log carries the remedy.",
+            "description": "`identity_mismatch`: the original and submitted credentials do not identify the same upstream account and instance and the stored connection is preserved. With oauth2 declaring `connect.login` (`connection_not_ready`), nothing sent: the OAuth client chosen for the auth no longer resolves when the token request is built, removed in between; or the client authenticates with a `token_endpoint_auth_method` the platform does not implement (only `client_secret_basic`, `client_secret_post` and `none` are). No usable OAuth client at connect time: None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); several clients reaching the space and none its default (no choice of its own, no organization default reaching it) is `oauth_client_default_missing`. A client whose credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin) is `oauth_client_server_changed`, before anything is sent there: an administrator checks the new server, then saves the credentials again (`PATCH .../oauth-clients/{clientId}`). A reconnect through a client that does not reach every space the connection is used in is `client_reach_too_narrow`; its extension member `space_ids` names those spaces. While an organization pin or the organization's default names the connection, a client of the organization off the team axis (`all_team_spaces` false) is refused the same way, with `space_ids` empty. Without a `client_ref`, a reconnect the default cannot serve keeps the connection's current client when that one serves it, and otherwise answers the default's refusal. `sandbox_backend_missing`: the auth's login tool runs in a sandbox (a connect-run) and this instance has no sandbox backend; nothing is started. Its `detail` names no deployment setting, the hosted form being reachable from outside the organization: the platform's log carries the remedy.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14839,6 +14940,7 @@
                           "default_in_use",
                           "system_client_ref",
                           "available",
+                          "server_changed",
                           "client_id",
                           "client_id_fingerprint",
                           "last_refresh_error",
@@ -14879,6 +14981,10 @@
                             "type": "boolean",
                             "description": "False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise."
                           },
+                          "server_changed": {
+                            "type": "boolean",
+                            "description": "True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin), or, when it declares an `issuer` alone, when the last token refresh was stopped for that reason: they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration when listed, its `issuer` metadata not read: a token endpoint moved in that metadata alone shows once a refresh was stopped. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded."
+                          },
                           "client_id": {
                             "type": ["string", "null"],
                             "description": "The registered OAuth client_id; `null` for a client that adopts a platform client (the real client_id is a deployment secret, see `client_id_fingerprint`). Display-only; the connect/refresh keyspace is `client_ref`."
@@ -14889,7 +14995,7 @@
                           },
                           "last_refresh_error": {
                             "type": ["string", "null"],
-                            "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none."
+                            "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `oauth_client_server_changed` when the refresh was not sent, the credentials having been saved for another authorization server than the integration's current one: saving them again clears it too. `null` when none."
                           },
                           "last_refresh_error_at": {
                             "type": ["string", "null"],
@@ -15095,6 +15201,7 @@
                           "default_in_use",
                           "system_client_ref",
                           "available",
+                          "server_changed",
                           "client_id",
                           "client_id_fingerprint",
                           "last_refresh_error",
@@ -15135,6 +15242,10 @@
                             "type": "boolean",
                             "description": "False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise."
                           },
+                          "server_changed": {
+                            "type": "boolean",
+                            "description": "True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin), or, when it declares an `issuer` alone, when the last token refresh was stopped for that reason: they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration when listed, its `issuer` metadata not read: a token endpoint moved in that metadata alone shows once a refresh was stopped. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded."
+                          },
                           "client_id": {
                             "type": ["string", "null"],
                             "description": "The registered OAuth client_id; `null` for a client that adopts a platform client (the real client_id is a deployment secret, see `client_id_fingerprint`). Display-only; the connect/refresh keyspace is `client_ref`."
@@ -15145,7 +15256,7 @@
                           },
                           "last_refresh_error": {
                             "type": ["string", "null"],
-                            "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none."
+                            "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `oauth_client_server_changed` when the refresh was not sent, the credentials having been saved for another authorization server than the integration's current one: saving them again clears it too. `null` when none."
                           },
                           "last_refresh_error_at": {
                             "type": ["string", "null"],
@@ -15368,6 +15479,7 @@
                           "default_in_use",
                           "system_client_ref",
                           "available",
+                          "server_changed",
                           "client_id",
                           "client_id_fingerprint",
                           "last_refresh_error",
@@ -15408,6 +15520,10 @@
                             "type": "boolean",
                             "description": "False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise."
                           },
+                          "server_changed": {
+                            "type": "boolean",
+                            "description": "True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin), or, when it declares an `issuer` alone, when the last token refresh was stopped for that reason: they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration when listed, its `issuer` metadata not read: a token endpoint moved in that metadata alone shows once a refresh was stopped. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded."
+                          },
                           "client_id": {
                             "type": ["string", "null"],
                             "description": "The registered OAuth client_id; `null` for a client that adopts a platform client (the real client_id is a deployment secret, see `client_id_fingerprint`). Display-only; the connect/refresh keyspace is `client_ref`."
@@ -15418,7 +15534,7 @@
                           },
                           "last_refresh_error": {
                             "type": ["string", "null"],
-                            "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none."
+                            "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `oauth_client_server_changed` when the refresh was not sent, the credentials having been saved for another authorization server than the integration's current one: saving them again clears it too. `null` when none."
                           },
                           "last_refresh_error_at": {
                             "type": ["string", "null"],
@@ -15646,6 +15762,7 @@
                           "default_in_use",
                           "system_client_ref",
                           "available",
+                          "server_changed",
                           "client_id",
                           "client_id_fingerprint",
                           "last_refresh_error",
@@ -15686,6 +15803,10 @@
                             "type": "boolean",
                             "description": "False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise."
                           },
+                          "server_changed": {
+                            "type": "boolean",
+                            "description": "True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin), or, when it declares an `issuer` alone, when the last token refresh was stopped for that reason: they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration when listed, its `issuer` metadata not read: a token endpoint moved in that metadata alone shows once a refresh was stopped. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded."
+                          },
                           "client_id": {
                             "type": ["string", "null"],
                             "description": "The registered OAuth client_id; `null` for a client that adopts a platform client (the real client_id is a deployment secret, see `client_id_fingerprint`). Display-only; the connect/refresh keyspace is `client_ref`."
@@ -15696,7 +15817,7 @@
                           },
                           "last_refresh_error": {
                             "type": ["string", "null"],
-                            "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none."
+                            "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `oauth_client_server_changed` when the refresh was not sent, the credentials having been saved for another authorization server than the integration's current one: saving them again clears it too. `null` when none."
                           },
                           "last_refresh_error_at": {
                             "type": ["string", "null"],
@@ -27407,7 +27528,7 @@
                             "oauth_client_rejected",
                             "oauth_request_misconfigured"
                           ],
-                          "description": "Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client (invalid_client or unauthorized_client): its registration must be fixed, a reconnect cannot, so the failure is never counted. `oauth_request_misconfigured`: the token endpoint rejected the refresh request itself (invalid_scope or unsupported_grant_type): the integration's manifest or the client's registration must be fixed, a reconnect cannot, so the failure is never counted."
+                          "description": "Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client (invalid_client or unauthorized_client), or the client's credentials were saved for another authorization server and were not sent: its registration must be fixed, a reconnect cannot, so the failure is never counted. `oauth_request_misconfigured`: the token endpoint rejected the refresh request itself (invalid_scope or unsupported_grant_type): the integration's manifest or the client's registration must be fixed, a reconnect cannot, so the failure is never counted."
                         }
                       }
                     }
@@ -27450,7 +27571,7 @@
                             "oauth_client_rejected",
                             "oauth_request_misconfigured"
                           ],
-                          "description": "Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client (invalid_client or unauthorized_client): its registration must be fixed, a reconnect cannot, so the failure is never counted. `oauth_request_misconfigured`: the token endpoint rejected the refresh request itself (invalid_scope or unsupported_grant_type): the integration's manifest or the client's registration must be fixed, a reconnect cannot, so the failure is never counted."
+                          "description": "Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client (invalid_client or unauthorized_client), or the client's credentials were saved for another authorization server and were not sent: its registration must be fixed, a reconnect cannot, so the failure is never counted. `oauth_request_misconfigured`: the token endpoint rejected the refresh request itself (invalid_scope or unsupported_grant_type): the integration's manifest or the client's registration must be fixed, a reconnect cannot, so the failure is never counted."
                         }
                       }
                     }
@@ -27575,7 +27696,7 @@
                             "oauth_client_rejected",
                             "oauth_request_misconfigured"
                           ],
-                          "description": "Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client (invalid_client or unauthorized_client): its registration must be fixed, a reconnect cannot, so the failure is never counted. `oauth_request_misconfigured`: the token endpoint rejected the refresh request itself (invalid_scope or unsupported_grant_type): the integration's manifest or the client's registration must be fixed, a reconnect cannot, so the failure is never counted."
+                          "description": "Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client (invalid_client or unauthorized_client), or the client's credentials were saved for another authorization server and were not sent: its registration must be fixed, a reconnect cannot, so the failure is never counted. `oauth_request_misconfigured`: the token endpoint rejected the refresh request itself (invalid_scope or unsupported_grant_type): the integration's manifest or the client's registration must be fixed, a reconnect cannot, so the failure is never counted."
                         }
                       }
                     }
@@ -27618,7 +27739,7 @@
                             "oauth_client_rejected",
                             "oauth_request_misconfigured"
                           ],
-                          "description": "Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client (invalid_client or unauthorized_client): its registration must be fixed, a reconnect cannot, so the failure is never counted. `oauth_request_misconfigured`: the token endpoint rejected the refresh request itself (invalid_scope or unsupported_grant_type): the integration's manifest or the client's registration must be fixed, a reconnect cannot, so the failure is never counted."
+                          "description": "Why the platform did not hand back a refreshed credential. `connection_flagged`: the connection is flagged as needing re-connection. `refresh_token_revoked`: the refresh token was revoked upstream (invalid_grant). `refresh_token_missing`: no refresh token is stored, so nothing can refresh the token. `refresh_failures_exhausted`: the token refresh failed too many consecutive times and the token has expired. `unrefreshable`: the credential was rejected upstream and its auth cannot be refreshed; each rejection is counted. `credentials_undecryptable`: the stored credentials could not be decrypted. `upstream_transient`: the token refresh failed upstream (transient); the failure is counted. `discovery_transient`: the token endpoint could not be discovered (transient). `connection_changed`: the connection was reconnected or changed while its token was refreshed. `oauth_client_rejected`: the token endpoint rejected the OAuth client (invalid_client or unauthorized_client), or the client's credentials were saved for another authorization server and were not sent: its registration must be fixed, a reconnect cannot, so the failure is never counted. `oauth_request_misconfigured`: the token endpoint rejected the refresh request itself (invalid_scope or unsupported_grant_type): the integration's manifest or the client's registration must be fixed, a reconnect cannot, so the failure is never counted."
                         }
                       }
                     }
@@ -38945,9 +39066,14 @@
                             "type": "array",
                             "items": {
                               "type": "string",
-                              "enum": ["output_schema", "schema_documentation", "input_schema"]
+                              "x-extensible-enum": [
+                                "output_schema",
+                                "schema_documentation",
+                                "schema_references",
+                                "input_schema"
+                              ]
                             },
-                            "description": "`remote` only, when the server's schemas exceeded the size bound: the steps applied, in order, so the schemas shown are partial. `output_schema`: dropped; `schema_documentation`: documentation keywords (descriptions, titles, examples, annotations) stripped from `input_schema`; `input_schema`: replaced by an empty object schema, the server validating the arguments."
+                            "description": "`remote` only, when the server's schemas exceeded the size or the validation-cost bound: the steps applied, in order, so the schemas shown are partial. `output_schema`: dropped; `schema_documentation`: documentation keywords (descriptions, titles, examples, annotations) stripped from `input_schema`; `schema_references`: each `$ref` of `input_schema`, then its `format` and `multipleOf` if need be, written out in its `description`, the definitions staying readable and the server validating what they constrain; `input_schema`: replaced by an empty object schema, the server validating the arguments."
                           },
                           "catalog_unreadable": {
                             "type": "boolean",
@@ -39534,7 +39660,7 @@
             "$ref": "#/components/responses/RateLimited"
           },
           "502": {
-            "description": "`bad_gateway` — the MCP server failed the exchange (`Proxy-Status` error `http_protocol_error`, with `received-status=<status>` when it answered), a 403 without `insufficient_scope` to a call carrying no credential included; `upstream_authentication_required` — it asked for a credential (`upstream_status`: 401, or 403 with `error=\"insufficient_scope\"`) of an integration declaring no `auths`: declare the authentication its provider documents on the integration (`Proxy-Status: appstrate; error=http_protocol_error; received-status=<401|403>`; nothing is flagged); `upstream_connection_required` — it asked for a credential (`upstream_status`: 401, or 403 with `error=\"insufficient_scope\"`) of an integration whose connection is optional, called without one since none is in reach: connect an account on the integration (`errors[0]` is the `not_connected` item, its `required_scopes` gaining the challenge's `scope` values the auth's `scope_catalog` declares, all of them without a catalog, with a `connect_url` under `X-Appstrate-Connect-Offers: 1`; the same `Proxy-Status`; nothing is flagged); `upstream_credential_rejected` — it refused the connection's credential (`upstream_status`: 401 or 403, `Proxy-Status: appstrate; received-status=<401|403>`; `credential: { status, cause, detail, failures?, max_failures? }` when the proxy's forced refresh judged the rejection, as `X-Appstrate-Credential-Status` states it on `/proxy`: `needs_reconnection` — the connection is now flagged and its owner must reconnect it, `in_use` — it stays in use); `upstream_mcp_error` — it answered a JSON-RPC error other than a -32602 to the `tools/call` (a -32602 to the handshake included: MCP's answer to an unsupported protocol version; `mcp_error: { code, message }`, its message untrusted text; `Proxy-Status` error `http_protocol_error` and `received-status=<status>`, the HTTP status it came in); `upstream_response_too_large` — the tool ran, but its answer exceeds the exchange bound (at most 2 MiB, lower when the proxy's `max_response_bytes` is), answered as JSON or as an event stream (`http_response_body_size`); the proxy's own `upstream_unresolvable` (`Proxy-Status` error `dns_error`), `upstream_unreachable` (`destination_unavailable`) and `credential_unusable` (`proxy_configuration_error`).",
+            "description": "`bad_gateway` — the MCP server failed the exchange (`Proxy-Status` error `http_protocol_error`, with `received-status=<status>` when it answered), a 403 without `insufficient_scope` to a call carrying no credential included, or answered what is not a final result (malformed, a request for more input, a task), `detail` saying which; `upstream_authentication_required` — it asked for a credential (`upstream_status`: 401, or 403 with `error=\"insufficient_scope\"`) of an integration declaring no `auths`: declare the authentication its provider documents on the integration (`Proxy-Status: appstrate; error=http_protocol_error; received-status=<401|403>`; nothing is flagged); `upstream_connection_required` — it asked for a credential (`upstream_status`: 401, or 403 with `error=\"insufficient_scope\"`) of an integration whose connection is optional, called without one since none is in reach: connect an account on the integration (`errors[0]` is the `not_connected` item, its `required_scopes` gaining the challenge's `scope` values the auth's `scope_catalog` declares, all of them without a catalog, with a `connect_url` under `X-Appstrate-Connect-Offers: 1`; the same `Proxy-Status`; nothing is flagged); `upstream_credential_rejected` — it refused the connection's credential (`upstream_status`: 401 or 403, `Proxy-Status: appstrate; received-status=<401|403>`; `credential: { status, cause, detail, failures?, max_failures? }` when the proxy's forced refresh judged the rejection, as `X-Appstrate-Credential-Status` states it on `/proxy`: `needs_reconnection` — the connection is now flagged and its owner must reconnect it, `in_use` — it stays in use); `upstream_mcp_error` — it answered a JSON-RPC error other than a -32602 to the `tools/call` (a -32602 to the handshake included: MCP's answer to an unsupported protocol version; `mcp_error: { code, message }`, its message untrusted text; `detail` names the client capabilities a -32021 requires and the page a -32042 has the user open, an address the platform did not check; `Proxy-Status` error `http_protocol_error` and `received-status=<status>`, the HTTP status it came in); `upstream_response_too_large` — the tool ran, but its answer exceeds the exchange bound (at most 2 MiB, lower when the proxy's `max_response_bytes` is), answered as JSON or as an event stream (`http_response_body_size`); the proxy's own `upstream_unresolvable` (`Proxy-Status` error `dns_error`), `upstream_unreachable` (`destination_unavailable`) and `credential_unusable` (`proxy_configuration_error`).",
             "headers": {
               "Proxy-Status": {
                 "description": "RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response.",
