@@ -272,6 +272,127 @@ describe("transcript driver — latency", () => {
   });
 });
 
+describe("transcript driver — time to first token", () => {
+  /** A driven session whose model requests go through a real meter, on one clock the test moves. */
+  function timed() {
+    const clock = { now: 1_000 };
+    const requests = createModelRequestMeter(() => clock.now);
+    const runtime = { streamSimple: () => createAssistantMessageEventStream() };
+    requests.install(runtime as never);
+    const run = drive({ now: () => clock.now, requests });
+    /** Sends a request now; the returned function ends it with a message, and returns that one. */
+    const send = () => {
+      const stream = runtime.streamSimple();
+      return async (over: Record<string, unknown> = {}) => {
+        const message = { role: "assistant", content: [], stopReason: "stop", ...over };
+        stream.push({ type: "done", reason: "stop", message: message as never });
+        await stream.result();
+        return message;
+      };
+    };
+    const opened = () =>
+      run.session.emit({ type: "message_start", message: { role: "assistant" } });
+    const streamed = (type = "text_delta") =>
+      run.session.emit({
+        type: "message_update",
+        message: { role: "assistant" },
+        assistantMessageEvent: { type, contentIndex: 0, delta: "x" },
+      });
+    const settle = (message: object) => run.session.emit({ type: "message_end", message });
+    return { ...run, clock, send, opened, streamed, settle };
+  }
+
+  it("runs from the sending of the request to its first streamed piece, not to its headers", async () => {
+    const { clock, send, opened, streamed, settle, messages } = timed();
+    const end = send();
+    clock.now = 1_300;
+    opened();
+    clock.now = 1_800;
+    streamed("thinking_start");
+    clock.now = 2_500;
+    streamed();
+    clock.now = 3_000;
+    settle(await end());
+
+    expect(messages("assistant")[0]).toMatchObject({
+      time_to_first_token_ms: 800,
+      latency_ms: 1_700,
+    });
+  });
+
+  it("is absent when the request was not seen, or streamed nothing", async () => {
+    const { clock, send, opened, streamed, settle, messages } = timed();
+    opened();
+    streamed();
+    settle({ role: "assistant", content: [], stopReason: "stop" });
+    const end = send();
+    clock.now = 1_500;
+    const refused = await end({ stopReason: "error", errorMessage: "upstream 500" });
+    opened();
+    settle(refused);
+
+    expect(messages("assistant")).toHaveLength(2);
+    for (const message of messages("assistant")) {
+      expect(message).not.toHaveProperty("time_to_first_token_ms");
+    }
+  });
+
+  it("is the message's own: a summary or a cache warm around it changes nothing", async () => {
+    const { clock, send, opened, streamed, settle, messages } = timed();
+    const endFirst = send();
+    clock.now = 1_200;
+    opened();
+    streamed();
+    settle(await endFirst());
+
+    const endSummary = send();
+    clock.now = 9_000;
+    await endSummary();
+    const endWarm = send();
+    clock.now = 10_000;
+    const endSecond = send();
+    clock.now = 10_100;
+    // Sent after the message's request, and settled before its first token.
+    await send()();
+    clock.now = 10_400;
+    opened();
+    streamed();
+    await endWarm();
+    settle(await endSecond());
+
+    expect(messages("assistant").map((m) => m.time_to_first_token_ms)).toEqual([200, 400]);
+  });
+
+  it("gives a retried message its last request's wait, never the delay before it", async () => {
+    const { clock, send, opened, streamed, settle, messages } = timed();
+    const endFailed = send();
+    clock.now = 1_300;
+    opened();
+    streamed();
+    clock.now = 1_700;
+    settle(await endFailed({ stopReason: "error", errorMessage: "overloaded" }));
+    clock.now = 17_700;
+    const endRetry = send();
+    clock.now = 18_300;
+    opened();
+    streamed();
+    settle(await endRetry());
+
+    expect(messages("assistant").map((m) => m.time_to_first_token_ms)).toEqual([300, 600]);
+  });
+
+  it("is never negative when the wall clock steps back", async () => {
+    const { clock, send, opened, streamed, settle, messages } = timed();
+    const end = send();
+    clock.now = 500;
+    opened();
+    streamed();
+    settle(await end());
+
+    expect(messages("assistant")[0]!.time_to_first_token_ms).toBe(0);
+  });
+});
+
 describe("transcript driver — tool responses", () => {
   it("settles each response with its duration and error flag, naming no run", () => {
     let now = 1_000;

@@ -54630,6 +54630,11 @@
                   "usage": {
                     "$ref": "#/components/schemas/TokenUsage"
                   },
+                  "time_to_first_token_ms": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
                   "latency_ms": {
                     "type": "integer",
                     "minimum": 0,

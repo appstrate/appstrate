@@ -113,7 +113,8 @@ export interface TranscriptDriverOptions {
   toolResultByteLimit?: number;
   /**
    * The session's model requests (`createPiSession`'s `requestMeter`): every paid call, a
-   * compaction's included. Absent: only the messages Pi settles are counted.
+   * compaction's included, and when each was sent. Absent: only the messages Pi settles are
+   * counted, and no wait for a first token is recorded.
    */
   requests?: ModelRequestMeter;
   /** The model's rate card: its tiers band the usage. */
@@ -280,8 +281,11 @@ export function createTranscriptDriver(
   const now = options.now ?? Date.now;
   const limit = options.toolResultByteLimit;
   const verdict = createTurnVerdict();
-  // User and tool-result messages are framed by `message_start` too: only an assistant's starts a request.
-  let requestStartedAt: number | undefined;
+  // User and tool-result messages are framed by `message_start` too: only an assistant's opens a response.
+  let responseStartedAt: number | undefined;
+  // The first `message_update` of the message in progress: `message_start` only marks the
+  // response's headers.
+  let firstTokenAt: number | undefined;
   const sizing = options.contextWindow;
   const windowStamp =
     sizing && Number.isInteger(sizing.tokens) && sizing.tokens > 0
@@ -405,8 +409,15 @@ export function createTranscriptDriver(
     if (settledMessages.has(message)) return;
     settledMessages.add(message);
     const latencyMs =
-      requestStartedAt === undefined ? undefined : Math.max(0, now() - requestStartedAt);
-    requestStartedAt = undefined;
+      responseStartedAt === undefined ? undefined : Math.max(0, now() - responseStartedAt);
+    // By the message's own request: a summary's or a cache warm's settles another object.
+    const sentAt = options.requests?.startedAt(message);
+    const firstTokenMs =
+      sentAt === undefined || firstTokenAt === undefined
+        ? undefined
+        : Math.max(0, firstTokenAt - sentAt);
+    responseStartedAt = undefined;
+    firstTokenAt = undefined;
     const ownUsage = message.usage ? requestUsage(message.usage, options.cost) : undefined;
     const finishReason = finishReasonOf(
       { stopReason: message.stopReason, errorMessage: message.errorMessage },
@@ -425,6 +436,7 @@ export function createTranscriptDriver(
           ...(finishReason ? { finish_reason: finishReason } : {}),
           ...(typeof model === "string" && model ? { model } : {}),
           ...(ownUsage ? { usage: ownUsage } : {}),
+          ...(firstTokenMs !== undefined ? { time_to_first_token_ms: firstTokenMs } : {}),
           ...(latencyMs !== undefined ? { latency_ms: latencyMs } : {}),
           ...windowStamp,
         },
@@ -526,11 +538,12 @@ export function createTranscriptDriver(
       case "message_start":
         if (event.message?.role === "assistant") {
           modelCalls += 1;
-          requestStartedAt = now();
+          responseStartedAt = now();
         }
         return;
       case "message_update":
         if (event.message?.role === "assistant" && event.assistantMessageEvent) {
+          firstTokenAt ??= now();
           streamDelta(event.assistantMessageEvent);
         }
         return;
