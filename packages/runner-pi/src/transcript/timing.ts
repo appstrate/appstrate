@@ -75,7 +75,6 @@ export function deliveredText(event: unknown): string | undefined {
   return contentText(message.content);
 }
 
-/** The text of a Pi message's content. */
 export function contentText(content: unknown): string {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";

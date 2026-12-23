@@ -12,10 +12,9 @@
  * The projection stays thin: orphaned tool calls, cross-model tool-call ids, errored messages
  * and reasoning from another model are Pi's job (`pi-ai/dist/api/transform-messages.js`).
  * Pi keeps a message's reasoning only when its model is the one answering, so a historical message
- * is stamped as the session's own model only when the running model wrote it. A message the model
- * did not finish keeps its text alone: its reasoning was never closed, and a tool call replayed
- * without the reasoning it was paired with is refused by the provider (OpenAI's `function_call`
- * without its `reasoning` item, Anthropic's `tool_use` without its `thinking`).
+ * is stamped as the session's own model only when the running model wrote it, and the store kept
+ * its reasoning whole: a provider refuses a tool call without the reasoning it was paired with
+ * (OpenAI's `function_call`, Anthropic's `tool_use`). A cancelled message keeps its text alone.
  */
 
 import {
@@ -144,12 +143,7 @@ function record(value: unknown): ToolCallArguments {
 }
 
 function json(value: unknown): string {
-  if (typeof value === "string") return value;
-  try {
-    return JSON.stringify(value) ?? String(value);
-  } catch {
-    return String(value);
-  }
+  return typeof value === "string" ? value : (JSON.stringify(value) ?? String(value));
 }
 
 /** A result block as text: an image's bytes are never stored, so a pointer takes its place. */
@@ -168,15 +162,6 @@ function resultContent(response: unknown): ToolResultMessage["content"] {
 }
 
 /**
- * A message that ended before the model finished it: only its text is handed back. At the output
- * limit, Pi answers each call with an error and goes on: the model read that message whole.
- */
-function interrupted({ finish_reason, parts }: AssistantEntry): boolean {
-  if (finish_reason === "length") return parts.every((part) => part.type !== "tool_call");
-  return finish_reason === "cancelled";
-}
-
-/**
  * Pi's stop reason for a stored finish reason. A stopped message keeps what it said; an answer cut
  * at the output limit is a stop too: Pi reads a last `length` message of its own model as an answer
  * to recover, drops it and compacts before the prompt.
@@ -189,15 +174,9 @@ function stopReasonOf(
   return hasToolCall ? "toolUse" : "stop";
 }
 
-/** `own`: the running model wrote it. */
+/** `own`: it goes back to the model that wrote it. */
 function assistantContent(entry: AssistantEntry, own: boolean): AssistantMessage["content"] {
-  const cut = interrupted(entry);
-  // Unsigned, it goes back to its model alone, as Pi sent it. What the store cut lost its
-  // signature: some providers would be sent it as visible text.
-  const handedBack = (part: Extract<AssistantEntry["parts"][number], { type: "reasoning" }>) =>
-    !cut && (part.signature !== undefined || (own && !isCutPart(part.content)));
-  // A provider refuses an item it named without the reasoning item it came with.
-  const named = !cut && entry.parts.every((part) => part.type !== "reasoning" || handedBack(part));
+  const cancelled = entry.finish_reason === "cancelled";
   return entry.parts.flatMap((part): AssistantMessage["content"] => {
     switch (part.type) {
       case "text":
@@ -206,11 +185,12 @@ function assistantContent(entry: AssistantEntry, own: boolean): AssistantMessage
           {
             type: "text",
             text: part.content,
-            ...(named && part.signature ? { textSignature: part.signature } : {}),
+            ...(!cancelled && part.signature ? { textSignature: part.signature } : {}),
           },
         ];
       case "reasoning":
-        if (!handedBack(part)) return [];
+        // Unsigned, a provider could read it as an answer: its own model alone was sent it.
+        if (cancelled || (!own && part.signature === undefined)) return [];
         return [
           {
             type: "thinking",
@@ -220,7 +200,7 @@ function assistantContent(entry: AssistantEntry, own: boolean): AssistantMessage
           },
         ];
       case "tool_call":
-        if (cut) return [];
+        if (cancelled) return [];
         return [
           { type: "toolCall", id: part.id, name: part.name, arguments: record(part.arguments) },
         ];
@@ -348,7 +328,12 @@ export function buildTranscriptHistory(
   };
 
   const pushAssistant = (entry: AssistantEntry): void => {
-    const own = host.byRunningModel(entry);
+    news = undefined;
+    // What the store cut of a reasoning lost its signature: Pi then strips the rest of the message
+    // of what names it to its provider, as it does for another model's.
+    const own =
+      host.byRunningModel(entry) &&
+      entry.parts.every((part) => part.type !== "reasoning" || !isCutPart(part.content));
     const content = assistantContent(entry, own);
     // A call left out is answered by a result that is left out too, not by an earlier call's.
     for (const part of entry.parts) if (part.type === "tool_call") calls.delete(part.id);

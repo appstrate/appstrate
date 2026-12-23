@@ -52,10 +52,9 @@ const USER_TEXT_BUDGET_FACTOR = 4;
 /** Byte limit of one stored entry: within it an entry is kept whole ({@link fitTranscriptEntry}). */
 export const TRANSCRIPT_ENTRY_BYTE_LIMIT = 512 * 1024;
 
-/** Smallest part budget an entry over the limit is bounded at. */
 const MIN_PART_BYTES = 256;
 
-/** The part budgets of an entry over the limit, in the order they are tried. */
+/** The part budgets of an entry over the limit, halved down to {@link MIN_PART_BYTES}. */
 const PART_BUDGETS: number[] = [];
 for (let bytes = TRANSCRIPT_ENTRY_BYTE_LIMIT / 2; bytes >= MIN_PART_BYTES; bytes /= 2) {
   PART_BUDGETS.push(bytes);

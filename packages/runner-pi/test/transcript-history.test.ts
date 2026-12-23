@@ -157,8 +157,10 @@ describe("what the model read of a run", () => {
         { type: "text", content: "Hello", signature: "msg_1" },
       ]),
     );
-    // A provider refuses an item it named without the reasoning item it came with.
-    expect(shape(project([entry]))).toEqual([["assistant", [text("Hello")]]]);
+    // Given back as another model's, which Pi sends without its reasoning nor the ids that go with it.
+    const { history } = project([entry]);
+    expect(history).toMatchObject([{ content: [{ type: "text", text: "Hello" }] }]);
+    expect((history as Array<{ model: string }>)[0]!.model).not.toBe("claude-test");
   });
 
   it("keeps only the text of a cancelled message: no reasoning, no tool call, no result for it", () => {
@@ -184,19 +186,26 @@ describe("what the model read of a run", () => {
     expect(built).toMatchObject({ origins: ["1", "2"], toolCallCount: 0, toolResultCount: 0 });
   });
 
-  it("keeps only the text of an answer cut at the output limit", () => {
+  it("keeps whole an answer cut at the output limit", () => {
     const built = project([
       assistant(
         [
           { type: "reasoning", content: "hm", signature: "sig-1" },
-          { type: "text", content: "The start of an answer" },
+          { type: "text", content: "The start of an answer", signature: "msg_1" },
         ],
         { finish_reason: "length" },
       ),
     ]);
-    expect(shape(built)).toEqual([["assistant", [text("The start of an answer")]]]);
-    // Never `length`, which Pi reads on its own model's last message as an answer to recover.
-    expect(built.history[0]).toMatchObject({ stopReason: "stop" });
+    expect(built.history).toMatchObject([
+      {
+        content: [
+          { type: "thinking", thinking: "hm", thinkingSignature: "sig-1" },
+          { type: "text", text: "The start of an answer", textSignature: "msg_1" },
+        ],
+        // Never `length`, which Pi reads on its own model's last message as an answer to recover.
+        stopReason: "stop",
+      },
+    ]);
   });
 
   it("keeps whole a message whose calls the output limit cut, and the refusals they got", () => {
@@ -385,6 +394,19 @@ describe("the messages a step records", () => {
       ["user", [text("Run B ended.")]],
     ]);
     expect(built.origins).toEqual(["1", "2", "4", "5"]);
+  });
+
+  it("keeps apart the news given before and after an answer that says nothing", () => {
+    const built = project([
+      user("go"),
+      step("child_run_ended", { message: "Run A ended." }),
+      assistant([{ type: "text", content: "" }]),
+      step("child_run_ended", { message: "Run B ended." }),
+    ]);
+    expect(shape(built).slice(1)).toEqual([
+      ["user", [text("Run A ended.")]],
+      ["user", [text("Run B ended.")]],
+    ]);
   });
 
   it("keeps apart the news given in messages of their own while the model worked", () => {

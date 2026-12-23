@@ -129,7 +129,7 @@ export function boundText(text: string, limitBytes: number): string {
   return `${buf.subarray(0, cut).toString("utf8")}…(truncated, ${byteLength} bytes)`;
 }
 
-/** Room for the note {@link boundText} ends a cut text with. */
+/** Room for the note that ends a cut text. */
 const CUT_NOTE_BYTES = 64;
 
 /**
@@ -165,11 +165,7 @@ function jsonBytes(text: string): number {
   return Buffer.byteLength(JSON.stringify(text), "utf8");
 }
 
-/**
- * The UTF-8 size of the longest head of `text` whose JSON is within `limitBytes`. Searched, not
- * derived from the text's size: quotes and line breaks take more room in JSON, and a result is
- * often JSON itself.
- */
+/** The UTF-8 size of the longest head of `text` whose JSON, longer by its escapes, fits. */
 function headBytesWithin(text: string, limitBytes: number): number {
   let low = 0;
   let high = Math.max(0, Math.min(text.length, limitBytes));

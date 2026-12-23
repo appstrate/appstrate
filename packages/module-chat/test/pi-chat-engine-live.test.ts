@@ -2119,9 +2119,8 @@ describe("runPiChat against a stub provider", () => {
     },
   );
 
-  // An answer cut short keeps its text alone on replay: its reasoning was never closed. A message of
-  // the running preset the model went on from replays whole, one whose call the output limit cut
-  // included: a call replayed without the reasoning it came with is refused on every later turn
+  // A cancelled answer keeps its text alone on replay: its reasoning was never closed. Any other
+  // message of the running preset replays whole, one the output limit cut included: a call replayed without the reasoning it came with is refused on every later turn
   // (OpenAI: a `function_call` whose `fc_` id was paired with a `reasoning` item; Anthropic: a
   // `tool_use` without its `thinking` block).
   const REPLAY_WIRES = [
@@ -2146,12 +2145,12 @@ describe("runPiChat against a stub provider", () => {
   ] as const;
 
   it.each(REPLAY_WIRES)(
-    "replays a cut-short $apiShape answer as its text alone, a message with calls with its reasoning",
+    "replays a cancelled $apiShape answer as its text alone, any other message with its reasoning",
     async ({ apiShape, piProvider, signature, callId }) => {
       capture.bodies.length = 0;
       const assistant = (
         id: string,
-        finish: "tool_call" | "length",
+        finish: "tool_call" | "length" | "cancelled",
         n: string,
         calls = true,
       ): TranscriptEntry => ({
@@ -2195,6 +2194,15 @@ describe("runPiChat against a stub provider", () => {
           id: "7",
           turn_id: "trn_1",
           kind: "step",
+          type: "reprompt",
+          level: "info",
+          data: { text: "continue" },
+        },
+        assistant("8", "cancelled", "stopped"),
+        {
+          id: "9",
+          turn_id: "trn_1",
+          kind: "step",
           type: "turn_end",
           level: "info",
           data: { finish_reason: "stop", model_id: "preset_live" },
@@ -2209,8 +2217,8 @@ describe("runPiChat against a stub provider", () => {
       // One request: a replayed message never reads as this turn's truncated answer to recover.
       expect(capture.bodies).toHaveLength(1);
       const body = capture.bodies[0]!;
-      expect(body).toContain("Texte cut");
-      for (const trace of ["pensée cut", "enc_cut", "sig_cut"]) {
+      expect(body).toContain("Texte stopped");
+      for (const trace of ["pensée stopped", "enc_stopped", "sig_stopped", callId("stopped")]) {
         expect(body).not.toContain(trace);
       }
       expect(body).toContain("réponse limited");
@@ -2220,7 +2228,7 @@ describe("runPiChat against a stub provider", () => {
         expect(calls.map((at) => input[at]!.id)).toEqual(["fc_done", "fc_limited"]);
         // Each one's reasoning item goes before it, as the provider paired them.
         const reasoning = input.flatMap((item, at) => (item.type === "reasoning" ? [at] : []));
-        expect(reasoning.map((at) => input[at]!.id)).toEqual(["rs_done", "rs_limited"]);
+        expect(reasoning.map((at) => input[at]!.id)).toEqual(["rs_done", "rs_limited", "rs_cut"]);
         for (const [n, at] of calls.entries()) expect(reasoning[n]!).toBeLessThan(at);
         expect(reasoning[1]!).toBeGreaterThan(calls[0]!);
       } else {
@@ -2235,7 +2243,13 @@ describe("runPiChat against a stub provider", () => {
               ? [block.id]
               : [],
         );
-        expect(paired).toEqual(["sig_done", "toolu_done", "sig_limited", "toolu_limited"]);
+        expect(paired).toEqual([
+          "sig_done",
+          "toolu_done",
+          "sig_limited",
+          "toolu_limited",
+          "sig_cut",
+        ]);
       }
     },
     30_000,
