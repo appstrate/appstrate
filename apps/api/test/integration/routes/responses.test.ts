@@ -348,7 +348,14 @@ describe("the Responses API", () => {
       expect(["queued", "in_progress"]).toContain(created.status!);
 
       await waitUntil("the second model request", () => asked === 2);
-      const running = await api.client.responses.retrieve(created.id);
+      // The loop does not wait for its steps to be stored: the request may be sent before the call is.
+      let running = created;
+      await waitUntil("the call in the response", async () => {
+        running = await api.client.responses.retrieve(created.id);
+        return running.output.some(
+          (item) => item.type === "mcp_call" && item.status === "completed",
+        );
+      });
       expect(running).toMatchObject({
         id: created.id,
         status: "in_progress",
