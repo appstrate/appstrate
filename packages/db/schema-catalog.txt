@@ -682,6 +682,7 @@ column runs.space_id text not null
 column runs.started_at timestamp with time zone not null default now()
 column runs.status run_status not null default 'pending'::run_status
 column runs.token_usage jsonb
+column runs.tool_call_count integer
 column runs.user_id text
 column runs.version_label text
 column runs.version_ref text not null default 'draft'::text

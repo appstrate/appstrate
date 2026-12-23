@@ -209,6 +209,36 @@ export interface RunWireDto {
    * launched with the platform's native `start_run` tool, null on every other run.
    */
   root_run_id: string | null;
+  /**
+   * The tool calls the run's assistant messages carry, counted as they are recorded; null = not
+   * recorded (a run launched before the count existed), never 0.
+   */
+  tool_call_count: number | null;
+}
+
+/** The run that launched a run, as its row names it: the fields of that run's own row. */
+export interface OriginRun {
+  id: string;
+  runNumber: number | null;
+  spaceId: string;
+  packageId: string | null;
+  agent_name: string | null;
+  package_ephemeral: boolean;
+}
+
+/** The runs below a run at every depth, added up without the run itself. */
+export interface SubRunsSummary {
+  total: number;
+  /** Not terminal. */
+  active: number;
+  /** `failed` or `timeout`. */
+  failed: number;
+  /** Null when none of them has a cost. */
+  cost: number | null;
+  /** The worst status among them (`unpriced`, then `partial`, then `priced`); null when none carries one. */
+  cost_pricing_status: _PricingStatus | null;
+  /** Null as soon as one of them has none recorded. */
+  tool_call_count: number | null;
 }
 
 /**
@@ -270,6 +300,10 @@ export type EnrichedRun = RunWireDto & {
    * produced.
    */
   file_counts: { input: number; output: number };
+  /** `origin_run_id`'s run; null without one, and when the caller may not read that run. */
+  origin_run: OriginRun | null;
+  /** Null for a run with none below it. A run launched through the MCP server is below no run. */
+  sub_runs: SubRunsSummary | null;
   /** True if the run's source package is an inline/ephemeral shadow (POST /api/runs/inline). */
   package_ephemeral: boolean;
   /** For inline runs only — snapshot of the manifest submitted at run time. Null after compaction. */

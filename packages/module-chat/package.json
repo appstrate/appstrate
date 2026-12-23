@@ -17,9 +17,6 @@
     "./live-conversation": "./src/ui/live-conversation.ts",
     "./stored-conversation": "./src/ui/stored-conversation.ts",
     "./chat-thread": "./src/ui/chat-thread.ts",
-    "./run-line": "./src/ui/run-line.tsx",
-    "./run-events": "./src/ui/run-events.ts",
-    "./run-status": "./src/ui/use-run-status.ts",
     "./reveal-tool-call": "./src/ui/reveal-tool-call.ts",
     "./preferences": "./src/ui/preferences.ts",
     "./capabilities": "./src/capabilities.ts"

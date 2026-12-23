@@ -155,6 +155,35 @@ describe("NOTIFY triggers (regression)", () => {
     expect(received.every((r) => r.status === "running")).toBe(true);
   });
 
+  it("notify_run_change names the tree a sub-run belongs to, and says when it leaves it", async () => {
+    const frames: Array<{ id: string; operation: string; root_run_id: string | null }> = [];
+    await listenClient.listen("run_update", (raw) => {
+      frames.push(JSON.parse(raw) as (typeof frames)[number]);
+    });
+    const seed = (tree: { originRunId?: string; rootRunId?: string }) =>
+      seedRun({
+        packageId: "@notifyorg/trigger-agent",
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        ...tree,
+      });
+    const root = await seed({});
+    const child = await seed({ originRunId: root.id, rootRunId: root.id });
+    await db.delete(runs).where(eq(runs.id, root.id));
+
+    const framesOf = (id: string) =>
+      frames.filter((f) => f.id === id).map((f) => [f.operation, f.root_run_id]);
+    for (let i = 0; i < 40 && framesOf(child.id).length < 2; i++) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    expect(framesOf(root.id)).toEqual([["INSERT", null]]);
+    // Its root deleted, the child is a root: a payload change like any other.
+    expect(framesOf(child.id)).toEqual([
+      ["INSERT", root.id],
+      ["UPDATE", null],
+    ]);
+  });
+
   // Same defect, worse blast radius: `notify_run_change` interpolates
   // `runs.error`, and it fires on the finalize UPDATE. A raise there rolls the
   // finalize back and leaves the run stuck in 'running' forever.

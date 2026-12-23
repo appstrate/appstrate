@@ -35,12 +35,12 @@ import {
   inArray,
   notInArray,
   notExists,
-  exists,
   ilike,
   sql,
   type SQL,
 } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
+import { conversationRunIds } from "@appstrate/db/conversation-runs";
 import {
   files,
   fileLinks,
@@ -1595,9 +1595,10 @@ async function runFilesFilter(
 
 /**
  * Files that make up one conversation's context: direct chat attachments,
- * outputs produced by its runs, and files consumed by those runs. The
- * session ownership check is load-bearing because chat sessions are private
- * even for a member holding `runs:read-all`, who reads the space-wide run list.
+ * outputs produced by its runs, and files consumed by those runs
+ * ({@link conversationRunIds}). The session ownership check is load-bearing because
+ * chat sessions are private even for a member holding `runs:read-all`, who reads the
+ * space-wide run list.
  */
 async function chatContextFileFilter(
   orgId: string,
@@ -1623,37 +1624,26 @@ async function chatContextFileFilter(
     )
     .limit(1);
   if (!session) return sql`false`;
-  const runSpaces = inArray(runs.spaceId, spaceIds);
+  const conversationRuns = db
+    .select({ id: runs.id })
+    .from(runs)
+    .where(
+      and(
+        eq(runs.orgId, orgId),
+        inArray(runs.spaceId, spaceIds),
+        inArray(runs.id, conversationRunIds(orgId, chatSessionId)),
+      ),
+    );
 
   return or(
     eq(files.chatSessionId, chatSessionId),
-    exists(
+    inArray(files.runId, conversationRuns),
+    inArray(
+      files.id,
       db
-        .select({ id: runs.id })
-        .from(runs)
-        .where(
-          and(
-            eq(files.runId, runs.id),
-            eq(runs.orgId, orgId),
-            runSpaces,
-            eq(runs.originChatSessionId, chatSessionId),
-          ),
-        ),
-    ),
-    exists(
-      db
-        .select({ fileId: fileLinks.fileId })
+        .select({ id: fileLinks.fileId })
         .from(fileLinks)
-        .innerJoin(runs, eq(fileLinks.consumerRunId, runs.id))
-        .where(
-          and(
-            eq(fileLinks.fileId, files.id),
-            eq(fileLinks.orgId, orgId),
-            eq(runs.orgId, orgId),
-            runSpaces,
-            eq(runs.originChatSessionId, chatSessionId),
-          ),
-        ),
+        .where(and(eq(fileLinks.orgId, orgId), inArray(fileLinks.consumerRunId, conversationRuns))),
     ),
   )!;
 }

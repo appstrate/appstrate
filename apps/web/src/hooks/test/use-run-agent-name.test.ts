@@ -4,9 +4,8 @@
  * The fallback chain that names the agent a run executed.
  *
  * A run outlives its agent, so every step here is a real state the list meets:
- * the agent is gone, the run was inline and never had one, the surface already
- * fixes it. The chain is tested through the pure half — the hook around it only
- * builds the map from the agents query.
+ * the agent is gone, the run was inline and never had one. The chain is tested through the pure
+ * half: the hook around it only builds the map from the agents query.
  */
 
 import { describe, it, expect } from "bun:test";
@@ -34,10 +33,6 @@ const run = (over: Partial<EnrichedRun> = {}) =>
 describe("resolveRunAgentName", () => {
   it("uses the agent's live display name", () => {
     expect(resolveRunAgentName(run(), naming())).toBe("Rapport trimestriel");
-  });
-
-  it("prefers the name the surface fixed, without consulting the map", () => {
-    expect(resolveRunAgentName(run(), naming({ fixed: "Wiki-brain" }))).toBe("Wiki-brain");
   });
 
   it("falls back to the snapshot when the agent is not in the list", () => {

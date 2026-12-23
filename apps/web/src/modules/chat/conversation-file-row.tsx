@@ -9,8 +9,8 @@ import { formatDateField } from "../../lib/format-date";
 import type { StoredSidebarFile } from "./conversation-sidebar-state";
 
 /**
- * A file on one row of the context panel, wherever it lists files (the Files tab, a run open in the
- * Runs tab): what it is, its size and date, its space when `named`. A click shows it over the
+ * A file on one row of the context panel, wherever it lists files (the Files tab, an agent
+ * open in the Agents tab): what it is, its size and date, its space when `named`. A click shows it over the
  * Files tab.
  */
 export function ConversationFileRow({

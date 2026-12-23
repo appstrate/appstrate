@@ -35,6 +35,8 @@ interface UseRunsOptions {
    * (`spaceId`); ignored off the org-wide route.
    */
   spaces?: RunSpaceScope;
+  /** Roots or sub-runs only; every run when absent. Ignored for a schedule's list, whose runs are roots. */
+  level?: "root" | "sub";
   enabled?: boolean;
   limit?: number;
 }
@@ -65,6 +67,7 @@ export function useRuns({
   period,
   spanning,
   spaces,
+  level,
   enabled = true,
   limit = RUNS_PAGE_SIZE,
 }: UseRunsOptions) {
@@ -86,21 +89,20 @@ export function useRuns({
       ? `/agents/${packageId}/runs`
       : `/runs`;
 
-  const currentKey = paginatedRunsKeys.list(
-    orgId,
-    keySpace,
+  const currentKey = paginatedRunsKeys.list(orgId, keySpace, {
     endpoint,
     user,
     kind,
-    statusKey,
+    status: statusKey,
     unread,
     period,
-    // The key carries it only where the request does.
-    acrossSpaces ? spaces?.spaceKind : undefined,
-    acrossSpaces ? spaceIdsQuery?.join(",") : undefined,
+    // The key carries these only where the request does.
+    spaceKind: acrossSpaces ? spaces?.spaceKind : undefined,
+    spaceIds: acrossSpaces ? spaceIdsQuery?.join(",") : undefined,
+    level: scheduleId ? undefined : level,
     search,
     limit,
-  );
+  });
 
   return useInfiniteQuery({
     queryKey: currentKey,
@@ -118,6 +120,7 @@ export function useRuns({
           acrossOrgId: scope.acrossOrgId,
           spaceId: scope.spaceId,
           spaces: { spaceKind: spaces?.spaceKind, spaceIds: spaceIdsQuery },
+          level,
           limit,
           startingAfter: pageParam,
         },
@@ -193,6 +196,7 @@ export async function fetchRunPage(
     acrossOrgId,
     spaceId,
     spaces,
+    level,
     limit,
     startingAfter,
   }: RunPageRequest,
@@ -219,6 +223,7 @@ export async function fetchRunPage(
     status,
     q,
     unread: unread || undefined,
+    level,
     // Counted back from each page's request: a later page's bound moves by the seconds between
     // them, as « the last 7 days » does.
     start_date: period ? periodStartDate(period, Date.now()) : undefined,

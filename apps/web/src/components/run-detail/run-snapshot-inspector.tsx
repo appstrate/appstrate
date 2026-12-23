@@ -22,7 +22,9 @@ import { extractFileIds } from "@appstrate/core/file-uri";
 import { RunTurnsDetail } from "./run-turns-detail";
 import type { RunTurnRow } from "../../lib/run-transcript-facts";
 import { RunCostReadout } from "../run-cost-readout";
+import { RunTotalCost } from "../run-total-cost";
 import { Modal } from "../modal";
+import type { RunsBelow } from "../../hooks/use-run-tree";
 import { useFiles, type FileDto } from "../../hooks/use-files";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useRoleRefusal } from "../../hooks/use-role-refusal";
@@ -38,26 +40,29 @@ import { OverviewCardAction } from "../overview-card-action";
 import type { TranscriptFilter } from "@appstrate/ui/transcript/rows";
 import { RunDuration } from "../run-duration";
 import { DetailSectionCard } from "../detail-section-card";
-import { RunChildrenCard } from "./run-children-card";
+import { RunTreeCard } from "./run-tree-card";
 import { HealthAction, HealthCard, HealthCardItem } from "../health-card";
+import { useReachableSpaceLink } from "../../hooks/use-can-reach";
 import { useUrlModal } from "../../hooks/use-url-modal";
 import type { RunModelFallback } from "../../lib/run-model-fallback";
 import { RunWarnings } from "./run-warnings";
 import { formatNumber } from "../../lib/format-number";
-import { scheduleRest } from "../../lib/addresses";
+import { packageRest, scheduleRest } from "../../lib/addresses";
 import { readRunContext } from "../run-context";
 import { ContextGaugeReadout } from "./run-context-gauge";
 import { Fact, FactGrid } from "@appstrate/ui/components/fact-grid";
 import { OperationalStat } from "../operational-stat";
 import { SkeletonLine } from "../skeleton-line";
 import { cn } from "@appstrate/ui/cn";
+import { isFailedRunStatus } from "@appstrate/ui/transcript/run-call";
 import { useStudioPath, useCurrentSpaceId } from "../../hooks/use-scope";
 
 export function RunSnapshotInspector({
   run,
   turns,
   journalCounts,
-  launchedRuns,
+  below,
+  mcpLaunches,
   structuredOutput,
   journalLoading,
   memoryChangeCount,
@@ -71,8 +76,10 @@ export function RunSnapshotInspector({
   turns: RunTurnRow[];
   /** The Journal's lines, counted by kind (`transcriptCounts`). */
   journalCounts: Record<TranscriptFilter, number>;
-  /** The runs its transcript says it launched; `null` when the transcript could not be read. */
-  launchedRuns: number | null;
+  /** The runs below it (`useRunInTree`). */
+  below: RunsBelow | null;
+  /** The runs its transcript says it launched through MCP; `null` when it could not be read. */
+  mcpLaunches: readonly string[] | null;
   structuredOutput: Record<string, unknown> | null;
   /** The transcript is still being read: what is counted from it is not known yet. */
   journalLoading: boolean;
@@ -89,6 +96,7 @@ export function RunSnapshotInspector({
   const { t } = useTranslation("agents");
   const turnsParam = useUrlModal("turns");
   const studio = useStudioPath();
+  const linkInSpace = useReachableSpaceLink();
   // The run's whole file container (the query the Results tab reads too): its
   // inputs are what it consumed, uploads and files chained in from earlier runs.
   const filesQuery = useFiles({ runId: run.id, limit: 100 });
@@ -100,6 +108,10 @@ export function RunSnapshotInspector({
   const connections = runConnectionRows(run);
   const agentExecuted =
     [run.agent_scope, run.agent_name].filter(Boolean).join("/") || t("run.unknownValue");
+  const agentHref =
+    run.packageId && !run.package_ephemeral
+      ? linkInSpace(studio(packageRest("agent", run.packageId)), run.spaceId)
+      : undefined;
   const triggerActor = getRunTriggerActor(run);
   const runnerLabel =
     run.runner_name ??
@@ -111,7 +123,7 @@ export function RunSnapshotInspector({
   // its story, so it is told here, not in a banner over every tab: a failure or a timeout opens the overview as its
   // problem card (the agent page's Diagnostic card); a cancellation is no
   // problem, so it opens the overview as a neutral card of its own.
-  const problem = run.error && (run.status === "failed" || run.status === "timeout");
+  const problem = run.error && isFailedRunStatus(run.status);
   const cancelled = run.status === "cancelled";
   // A count the run never reported stays absent; a reported zero is shown.
   const tokenFacts = [
@@ -159,7 +171,7 @@ export function RunSnapshotInspector({
           </div>
         )}
         <RunWarnings run={run} modelFallback={modelFallback} />
-        {/* The launched runs arrive after the page: last at every width, they move nothing. From `xl`
+        {/* The runs it launched arrive after the page: last at every width, they move nothing. From `xl`
             they close the left column, the right one spanning both rows. */}
         <div className="grid items-start gap-8 xl:grid-cols-[minmax(0,2fr)_minmax(20rem,1fr)] xl:grid-rows-[auto_1fr] xl:gap-y-0">
           <div className="grid min-w-0 content-start gap-6 lg:grid-cols-2">
@@ -169,7 +181,15 @@ export function RunSnapshotInspector({
               className="lg:col-span-2"
             >
               <FactGrid columns={4}>
-                <Fact label={t("run.sourceAgent")}>{agentExecuted}</Fact>
+                <Fact label={t("run.sourceAgent")}>
+                  {agentHref ? (
+                    <Link className="text-primary hover:underline" to={agentHref}>
+                      {agentExecuted}
+                    </Link>
+                  ) : (
+                    agentExecuted
+                  )}
+                </Fact>
                 {!run.package_ephemeral && (
                   <Fact label={t("run.infoVersion")}>{versionText(run, t)}</Fact>
                 )}
@@ -296,8 +316,13 @@ export function RunSnapshotInspector({
                 )}
                 <FactGrid columns={2}>
                   {(run.cost != null || run.cost_pricing_status != null) && (
-                    <Fact label={t("run.usageEstimatedApiCost")}>
+                    <Fact label={t("run.usageOwnCost")}>
                       <RunCostReadout cost={run.cost} pricingStatus={run.cost_pricing_status} />
+                    </Fact>
+                  )}
+                  {run.sub_runs && (
+                    <Fact label={t("run.usageTotalCost")}>
+                      <RunTotalCost run={run} />
                     </Fact>
                   )}
                   {run.model_label && <Fact label={t("run.usageModel")}>{run.model_label}</Fact>}
@@ -426,7 +451,7 @@ export function RunSnapshotInspector({
             )}
           </div>
 
-          <RunChildrenCard run={run} launched={launchedRuns} className="xl:mt-6" />
+          <RunTreeCard run={run} below={below} mcpLaunches={mcpLaunches} className="xl:mt-6" />
         </div>
       </div>
 

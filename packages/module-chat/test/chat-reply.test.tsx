@@ -213,7 +213,8 @@ describe("a run the reply launched", () => {
       turnEndEntry("e_end"),
     ]);
     expect(html).toContain('data-run-id="run_1"');
-    expect(html).toContain("common:status.success");
+    // Its line and its announcement say it alike.
+    expect(count(html, "transcript.run.ended")).toBe(2);
     expect(html).toContain('aria-expanded="false"');
     expect(html).toContain('href="/o/acme/s/all/agents/@acme/digest/runs/run_1"');
     expect(statusRegions(html)).toBe(0);
@@ -254,6 +255,53 @@ describe("a run the reply launched", () => {
     expect(folded).not.toContain('aria-expanded="true"');
     setActivityAutoOpenEnabled(true);
     expect(render(entries, { running: true })).toContain('aria-expanded="true"');
+  });
+
+  it("stands with those its message launched too, the turn's status on one of them", () => {
+    const launched = [
+      assistantEntry("e_a", [runCall("c_1"), runCall("c_2"), runCall("c_3")]),
+      toolEntry("e_r", [
+        toolResponsePart("c_1", { id: "run_1", status: "failed", packageId: "@acme/digest" }),
+      ]),
+    ];
+    const html = render(launched, { running: true });
+    expect(html).toContain("transcript.runs.together:3");
+    expect(html).toContain("transcript.runs.finished:1");
+    expect(html).toContain("transcript.run.failures:1");
+    expect(statusRegions(html)).toBe(1);
+    expect(html).not.toContain("reasoning.running");
+    // The context panel finds each of them.
+    for (const id of ["c_1", "c_2", "c_3"]) expect(html).toContain(`data-tool-call-id="${id}"`);
+  });
+
+  it("holds the turn's status while its call runs, whatever its message did before it", () => {
+    const answeredRun = toolEntry("e_r", [
+      toolResponsePart("c_1", { id: "run_1", status: "success", packageId: "@acme/digest" }),
+    ]);
+    const text = { type: "text" as const, content: "Je lance la suite." };
+    for (const between of [text, search("c1")]) {
+      const html = render(
+        [
+          assistantEntry("e_a", [runCall("c_1"), between, runCall("c_2")]),
+          answeredRun,
+          ...(between === text ? [] : [answered("c1")]),
+        ],
+        { running: true },
+      );
+      expect(statusRegions(html)).toBe(1);
+      expect(html).not.toContain("reasoning.running");
+      const line = html.slice(html.indexOf('data-tool-call-id="c_2"'));
+      expect(statusRegions(line)).toBe(1);
+    }
+  });
+
+  it("says a launch cut before its answer was interrupted, on its line and aloud", () => {
+    const html = render([
+      assistantEntry("e_a", [runCall("c_run")]),
+      turnEndEntry("e_end", { finish_reason: "cancelled" }),
+    ]);
+    expect(count(html, "run.launchInterrupted")).toBe(2);
+    expect(html).not.toContain("run.starting");
   });
 
   it("says a launch that started no run failed", () => {

@@ -9,6 +9,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { QueryClient, type QueryKey } from "@tanstack/react-query";
+import type { EnrichedRun } from "@appstrate/shared-types";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 
@@ -18,13 +19,15 @@ installFakeStorage({
 });
 
 const { renderInSpace, memberSpaceClient, testSpace } = await import("../../test/space-context.ts");
-const { makeRun } = await import("../../test/run-fixture.ts");
+const { makeRun, makeSubRuns } = await import("../../test/run-fixture.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { formatDuration } = await import("../../lib/format-duration.ts");
 const { ConversationSummary } = await import("./conversation-summary.tsx");
 const { ConversationInfo } = await import("./conversation-info.tsx");
 const { ConversationFiles } = await import("./conversation-sidebar.tsx");
-const { ConversationRuns } = await import("./conversation-runs-tab.tsx");
+const { ConversationAgents } = await import("./conversation-agents-tab.tsx");
+const { runTreeQuery } = await import("../../hooks/use-run-tree.ts");
+const { runKeys } = await import("../../lib/query-keys.ts");
 const { ConversationToolsList } = await import("./conversation-tools-tab.tsx");
 const { INITIAL_CONVERSATION_SIDEBAR_STATE, conversationSidebarReducer, openToolCallId } =
   await import("./conversation-sidebar-state.ts");
@@ -57,15 +60,15 @@ const TOOLS_PROPS = {
   missing: false,
   onOpenChange: noop,
   onShowInThread: noop,
+  onShowAgents: noop,
 };
 
-/** The Runs list's props past its conversation: every line folded. */
-const RUNS_PROPS = {
-  openRunId: null,
+/** The Agents list's props past its conversation: every line folded. */
+const AGENTS_PROPS = {
+  open: null,
   missing: false,
-  onOpenChange: noop,
+  dispatch: noop,
   onShowInThread: noop,
-  onSelectFile: noop,
 };
 
 /** A call of the conversation: its `tool_call` part and, once it answered, its response. */
@@ -158,8 +161,28 @@ const list = (data: unknown[], total = data.length) => ({
   object: "list",
   data,
   total,
-  hasMore: false,
+  hasMore: total > data.length,
 });
+
+/** An agent's run as the list carries it, alone and priced unless told. */
+const agentRun = (over: Partial<EnrichedRun> = {}) =>
+  makeRun({
+    spaceId: "spc_a",
+    tool_call_count: 2,
+    cost: 0.1,
+    cost_pricing_status: "priced",
+    root_run_id: null,
+    origin_run_id: null,
+    sub_runs: null,
+    ...over,
+  });
+
+/** What the html says, its markup left out. */
+const textOf = (html: string) =>
+  html
+    .replace(/<[^>]*>/g, "\n")
+    .replace(/\n+/g, "\n")
+    .replace(/\u00a0|\u202f/g, " ");
 
 /** A read that failed: `data` kept when the cache held some (a refetch that failed). */
 function failRead(queryClient: QueryClient, key: QueryKey, data?: unknown) {
@@ -185,7 +208,7 @@ function recordingClient() {
   }) as typeof client.defaultQueryOptions;
   // The conversation's reads: their keys carry its id.
   const conversationReads = () => built.filter(({ key }) => key.includes("chs_1"));
-  return { client, conversationReads };
+  return { client, built, conversationReads };
 }
 
 function render(node: React.ReactElement, queryClient: QueryClient = memberSpaceClient(spaces)) {
@@ -250,10 +273,15 @@ describe("the context panel, closed", () => {
   const panes: [string, React.ReactElement<{ active: boolean }>][] = [
     ["Résumé", <ConversationSummary conversationId="chs_1" active={false} dispatch={noop} />],
     ["Infos", <ConversationInfo conversationId="chs_1" active={false} />],
-    ["Runs", <ConversationRuns conversationId="chs_1" active={false} {...RUNS_PROPS} />],
+    ["Agents", <ConversationAgents conversationId="chs_1" active={false} {...AGENTS_PROPS} />],
     [
-      "Runs, un run ouvert",
-      <ConversationRuns conversationId="chs_1" active={false} {...RUNS_PROPS} openRunId="run_1" />,
+      "Agents, un agent ouvert",
+      <ConversationAgents
+        conversationId="chs_1"
+        active={false}
+        {...AGENTS_PROPS}
+        open={{ id: "run_1", above: [] }}
+      />,
     ],
     ["Fichiers", <ConversationFiles conversationId="chs_1" active={false} onSelect={noop} />],
     ["Outils", <ConversationToolsList conversationId="chs_1" active={false} {...TOOLS_PROPS} />],
@@ -272,7 +300,7 @@ describe("the context panel, closed", () => {
     it(`holds ${name} in its loading shape, never an error or an empty list`, () => {
       const html = render(pane);
       expect(html).not.toContain(i18n.t("common:error.generic"));
-      expect(html).not.toContain(i18n.t("chat:context.runs.empty"));
+      expect(html).not.toContain(i18n.t("chat:context.agents.empty"));
       expect(html).not.toContain(i18n.t("chat:context.files.empty"));
       expect(html).not.toContain(i18n.t("chat:context.tools.empty"));
       // One `status` for the pane that waits.
@@ -285,11 +313,11 @@ describe("the context panel, closed", () => {
       <ChatTransportProvider value={TRANSPORT}>
         <ConversationSummary conversationId="chs_1" active={active} dispatch={noop} />
         <ConversationInfo conversationId="chs_1" active={active} />
-        <ConversationRuns
+        <ConversationAgents
           conversationId="chs_1"
           active={active}
-          {...RUNS_PROPS}
-          openRunId="run_1"
+          {...AGENTS_PROPS}
+          open={{ id: "run_1", above: [] }}
         />
         <ConversationFiles conversationId="chs_1" active={active} onSelect={noop} />
         <ConversationToolsList
@@ -363,9 +391,19 @@ describe("the summary, open", () => {
   });
 
   it("leads each group holding more to its tab, counted where the server counts", () => {
-    const runs = [1, 2, 3].map((n) => makeRun({ id: `run_${n}`, runNumber: n }));
-    const counted = summary([], list(runs, 240));
-    expect(counted).toContain(i18n.t("chat:context.summary.seeAllCount", { count: 240 }));
+    const runs = [1, 2, 3].map((n) => agentRun({ id: `run_${n}`, runNumber: n }));
+    const lead = agentRun({ id: "run_4", sub_runs: makeSubRuns({ total: 7 }) });
+    // Four launched, seven below one of them: the figure the Agents tab says.
+    expect(summary([], [lead, ...runs])).toContain(
+      i18n.t("chat:context.summary.seeAllCount", { count: 11 }),
+    );
+    // A single agent on its line has more under it.
+    expect(summary([], [lead])).toContain(i18n.t("chat:context.summary.seeAllCount", { count: 8 }));
+    expect(summary([], runs)).not.toContain(i18n.t("chat:context.summary.seeAll"));
+    // The list goes on: no total is claimed.
+    const paged = summary([], list(runs.slice(0, 2), 240));
+    expect(paged).not.toContain("(2)");
+    expect(paged).not.toContain("240");
 
     const calls = [1, 2, 3, 4].map((n) => toolPart(`call_${n}`, { integration: true }));
     const uncounted = summary(calls, []);
@@ -385,7 +423,7 @@ describe("the summary, open", () => {
     expect(html).toContain(i18n.t("chat:context.unsaved"));
   });
 
-  it("shows a failure on its own run and call line", () => {
+  it("shows a failure on its own agent and call line", () => {
     const failed = makeRun({ id: "run_7", runNumber: 7, status: "failed" });
     const failedCall = toolPart("call_f", { integration: true, state: "output-error" });
     const html = summary([failedCall], [failed]);
@@ -393,17 +431,18 @@ describe("the summary, open", () => {
     expect(html).toContain(i18n.t("common:status.failed"));
   });
 
-  it("draws a run as a button opening it in the panel, led by its agent's tile", () => {
+  it("draws an agent as a button opening it in the panel, led by its tile", () => {
     const html = summary([], [makeRun({ id: "run_4", runNumber: 4, package_ephemeral: false })]);
     const line = html.slice(html.indexOf("<button"), html.indexOf("</button>"));
     expect(line).toContain("#4");
     expect(line).toContain('type="button"');
-    expect(line).not.toContain("lucide-activity");
+    // Its outcome in the thread's word.
+    expect(line).toContain(">terminé<");
     // The run's page is one click away in the open run, not from the line.
     expect(html).not.toContain("<a ");
   });
 
-  it("draws no number for a run the platform has not numbered", () => {
+  it("draws no number for an agent the platform has not numbered", () => {
     const html = summary([], [makeRun({ id: "run_n", runNumber: null })]);
     expect(html).not.toContain("#null");
     expect(html).not.toContain(">#<");
@@ -698,7 +737,7 @@ describe("the Tools tab, open", () => {
   });
 });
 
-describe("the Runs and Files tabs, open", () => {
+describe("the Agents and Files tabs, open", () => {
   it("keep the rows they hold when a refetch fails", () => {
     const queryClient = memberSpaceClient(spaces);
     failRead(queryClient, runsKey, list([makeRun({ runNumber: 12 })]));
@@ -719,7 +758,7 @@ describe("the Runs and Files tabs, open", () => {
     );
     const html = render(
       <>
-        <ConversationRuns conversationId="chs_1" active {...RUNS_PROPS} />
+        <ConversationAgents conversationId="chs_1" active {...AGENTS_PROPS} />
         <ConversationFiles conversationId="chs_1" active onSelect={noop} />
       </>,
       queryClient,
@@ -730,129 +769,286 @@ describe("the Runs and Files tabs, open", () => {
   });
 });
 
-describe("the Runs tab, open", () => {
-  const AGENT = {
-    id: "@acme/reporter",
-    display_name: "Reporter",
-    icon: null,
-    color: null,
-    integrations: [{ id: "@acme/gmail", name: "Gmail", icon: null }],
-  };
-
-  /** The Runs tab once its runs read answered with `runs`, `openRunId` open. */
-  function runsTab(
-    runs: unknown[],
-    { openRunId = null, missing = false }: { openRunId?: string | null; missing?: boolean } = {},
-  ): string {
+describe("the agents' line of the Tools tab", () => {
+  /** The Tools tab's text once the conversation launched `runs`. */
+  function toolsWith(runs: unknown[] | ReturnType<typeof list> | null): string {
     const queryClient = memberSpaceClient(spaces);
-    queryClient.setQueryData(runsKey, list(runs));
+    seedConversation(queryClient, [[toolPart("call_a")]]);
+    if (runs) queryClient.setQueryData(runsKey, Array.isArray(runs) ? list(runs) : runs);
+    return textOf(
+      render(<ConversationToolsList conversationId="chs_1" active {...TOOLS_PROPS} />, queryClient),
+    );
+  }
+
+  it("titles the list as the assistant's own", () => {
+    expect(toolsWith([])).toContain("Appels de l’assistant");
+  });
+
+  it("says how many calls how many agents made, sub-agents included, and leads to them", () => {
+    const text = toolsWith([
+      agentRun({ tool_call_count: 4, sub_runs: makeSubRuns({ total: 9, tool_call_count: 57 }) }),
+      agentRun({ id: "run_2", tool_call_count: 3 }),
+    ]);
+    expect(text).toContain("64 appels faits par 11 agents");
+    expect(text).toContain("Voir dans Agents");
+  });
+
+  it("leaves the number of calls out when an agent has none recorded, or the list goes on", () => {
+    const unrecorded = [agentRun(), agentRun({ id: "run_2", tool_call_count: null })];
+    expect(toolsWith(unrecorded)).toContain("\nAppels faits par 2 agents\n");
+    expect(toolsWith(list([agentRun(), agentRun({ id: "run_2" })], 240))).toContain(
+      "\nAppels faits par plus de 2 agents\n",
+    );
+  });
+
+  it("leaves the number of calls out while an agent goes: nothing reads its row again at a call", () => {
+    const active = "\nAppels faits par 2 agents\n";
+    const over = agentRun({ id: "run_2" });
+    expect(toolsWith([agentRun({ status: "running" }), over])).toContain(active);
+    expect(
+      toolsWith([agentRun({ sub_runs: makeSubRuns({ active: 1, tool_call_count: 2 }) })]),
+    ).toContain(active);
+  });
+
+  it("says nothing of agents when none was launched, or they are not known yet", () => {
+    expect(toolsWith([])).not.toContain("Voir dans Agents");
+    expect(toolsWith(null)).not.toContain("Voir dans Agents");
+  });
+});
+
+describe("the Agents tab, open", () => {
+  const sub = (id: string, origin: string, over: Partial<EnrichedRun> = {}) =>
+    agentRun({
+      id,
+      agent_name: id,
+      packageId: `@acme/${id}`,
+      origin_run_id: origin,
+      root_run_id: "lead",
+      ...over,
+    });
+  /** « lead » over « redaction », itself over « relecture », and over « recherche », which failed. */
+  const LEAD = agentRun({
+    id: "lead",
+    agent_name: "lead",
+    packageId: "@acme/lead",
+    sub_runs: makeSubRuns({
+      total: 3,
+      failed: 1,
+      cost: 0.3,
+      cost_pricing_status: "priced",
+      tool_call_count: 6,
+    }),
+  });
+  const TREE = [
+    sub("redaction", "lead", { sub_runs: makeSubRuns() }),
+    sub("relecture", "redaction", { package_ephemeral: true }),
+    sub("recherche", "lead", { status: "failed", started_at: "2026-07-01T10:05:00.000Z" }),
+  ];
+
+  type Props = Partial<React.ComponentProps<typeof ConversationAgents>>;
+
+  function agentsTab(
+    runs: unknown[] | ReturnType<typeof list>,
+    { tree, ...props }: Props & { tree?: unknown[] } = {},
+    queryClient: QueryClient = memberSpaceClient(spaces),
+  ): string {
+    queryClient.setQueryData(runsKey, Array.isArray(runs) ? list(runs) : runs);
+    if (tree) queryClient.setQueryData(runTreeQuery("org_1", "lead").queryKey, tree as never);
     return render(
-      <ConversationRuns
-        conversationId="chs_1"
-        active
-        {...RUNS_PROPS}
-        openRunId={openRunId}
-        missing={missing}
-      />,
+      <ConversationAgents conversationId="chs_1" active {...AGENTS_PROPS} {...props} />,
       queryClient,
     );
   }
 
-  it("draws a run as the thread's run line does: its agent, its number, its outcome, folded", () => {
-    const html = runsTab([makeRun({ runNumber: 7, package_ephemeral: false })]);
-    expect(rowsOf(html)).toBe(1);
-    expect(html).not.toContain('aria-expanded="true"');
-    expect(html).toContain("#7");
-    expect(html).toContain(i18n.t("common:status.success"));
-    expect(html).toContain(formatDuration(4200));
-    expect(html).not.toContain(i18n.t("chat:context.showInThread"));
-  });
-
-  it("names a run's trigger by its agent and number, described by its start and outcome", () => {
-    const html = runsTab([makeRun({ runNumber: 7, status: "failed", error: "quota exceeded" })]);
-    const [lead, tail] = i18n
-      .t("agents:runs.rowLabel", { number: 7, agent: "\u0000" })
-      .split("\u0000");
-    const trigger = html.match(/<button[^>]*aria-expanded=[^>]*>/)?.[0] ?? "";
-    const label = trigger.match(/aria-label="([^"]+)"/)?.[1] ?? "";
-    expect(label.startsWith(lead!)).toBe(true);
-    expect(label.endsWith(tail!)).toBe(true);
-    const describedBy = trigger.match(/aria-describedby="([^"]+)"/)?.[1];
-    expect(describedBy).toBeDefined();
-    const sub = html.match(new RegExp(`<span id="${describedBy}">([^<]*)</span>`))?.[1] ?? "";
-    expect(sub).toContain("quota exceeded");
-  });
-
-  it("follows its agent's name with its integrations once the agents' index answers", () => {
-    const queryClient = memberSpaceClient(spaces);
-    queryClient.setQueryData(runsKey, list([makeRun({ package_ephemeral: false })]));
-    const tab = <ConversationRuns conversationId="chs_1" active {...RUNS_PROPS} />;
-    // The first render builds the index's read; its answer is seeded under the key it built.
-    render(tab, queryClient);
-    const agents = queryClient.getQueryCache().findAll({ queryKey: ["agents"] });
-    expect(agents.length).toBe(1);
-    queryClient.setQueryData(agents[0]!.queryKey, [AGENT]);
-    const html = render(tab, queryClient);
-    expect(html).toContain("Reporter");
-    expect(html).toContain('data-testid="integration-logo-stack"');
-    expect(html.indexOf("integration-logo-stack")).toBeGreaterThan(html.indexOf("Reporter"));
-  });
-
-  it("says a failed run's own error on its line and in its detail", () => {
-    const run = makeRun({ id: "run_x", status: "failed", error: "quota exceeded" });
-    expect(runsTab([run])).toContain("quota exceeded");
-    const open = runsTab([run], { openRunId: "run_x" });
-    expect(open).toContain(i18n.t("chat:context.runs.error"));
-  });
-
-  it("holds the run it opens open on its line: its way to the thread, its result", () => {
-    const html = runsTab(
-      [
-        makeRun({ id: "run_a", result: { output: { total: 3 } } }),
-        makeRun({ id: "run_b", runNumber: 43 }),
-      ],
-      { openRunId: "run_a" },
+  /** The lines, by the name of the control opening each. */
+  const lines = (html: string) =>
+    [...html.matchAll(/<button[^>]*aria-describedby=[^>]*>/g)].map(
+      ([tag]) => tag.match(/aria-label="([^"]*)"/)?.[1] ?? "",
     );
-    expect(html.split('aria-expanded="true"').length - 1).toBe(1);
-    expect(html.split('aria-expanded="false"').length - 1).toBe(1);
-    expect(html).toContain(i18n.t("chat:context.showInThread"));
-    expect(html).toContain(i18n.t("chat:context.runs.result"));
-    expect(html).toContain("total");
-    expect(html).not.toContain(i18n.t("chat:context.runs.notInThread"));
+
+  it("says on a line how the agent ended, its duration, its tools and its tree's cost", () => {
+    const html = agentsTab([LEAD]);
+    expect(lines(html)).toEqual(["lead #42, 3 sous-agents, 1 échec"]);
+    const facts = html.match(/aria-describedby="([^"]+)"/)?.[1];
+    const sub = html.slice(html.indexOf(`<div id="${facts}"`));
+    expect(textOf(sub).replace(/\n/g, "")).toStartWith("terminé · 4,2 s · 2 outils · 0,4000 $");
   });
 
-  it("reads the transcript of the run it opens only", () => {
+  it("says no tools of an agent in flight, whose detail would list more", () => {
+    const line = (status: EnrichedRun["status"]) =>
+      textOf(agentsTab([agentRun({ status, tool_call_count: 1 })]));
+    expect(line("running")).not.toContain("1 outil");
+    expect(line("pending")).not.toContain("1 outil");
+    expect(line("failed")).toContain("1 outil");
+  });
+
+  it("heads the list with every agent, the ones still going and what they cost so far", () => {
+    const over = textOf(agentsTab([LEAD, agentRun({ id: "run_2" })]));
+    expect(over).toContain("\n5 agents\n");
+    expect(over).toContain("0,5000 $");
+    expect(over).not.toContain("à ce stade");
+
+    const going = textOf(
+      agentsTab([
+        agentRun({ sub_runs: makeSubRuns({ total: 2, active: 1 }) }),
+        agentRun({ id: "run_2", status: "running" }),
+      ]),
+    );
+    expect(going).toContain("4 agents, 2 en cours");
+    expect(going).toContain("à ce stade");
+  });
+
+  it("claims no total the list does not hold", () => {
+    const text = textOf(agentsTab(list([LEAD, agentRun({ id: "run_2" })], 240)));
+    expect(text).toContain("plus de 5 agents");
+    expect(text).toContain(
+      i18n.t("chat:context.agents.partial", { shown: 2, total: 240 }).replace(/\u00a0/g, " "),
+    );
+  });
+
+  it("draws the tree down to a failure said in text, each line naming its level", () => {
+    const html = agentsTab([LEAD], { tree: TREE, open: { id: "redaction", above: ["lead"] } });
+    expect(lines(html)).toEqual([
+      "lead #42, 3 sous-agents, 1 échec",
+      "redaction #42, sous-agent de niveau 1, 1 sous-agent",
+      "relecture, sous-agent de niveau 2",
+      "recherche #42, sous-agent de niveau 1",
+    ]);
+    const failed = textOf(html.slice(html.lastIndexOf("recherche #42")));
+    expect(failed).toContain(i18n.t("common:status.failed"));
+    expect(html).toContain('aria-label="Sous-agents de redaction"');
+  });
+
+  it("shows only the agents launched while every line is folded, and reads no tree", () => {
+    const { client, built } = recordingClient();
+    const html = agentsTab([LEAD], {}, client);
+    expect(lines(html)).toHaveLength(1);
+    expect(built.filter(({ key }) => key.includes('"root_run_id"'))).toEqual([]);
+  });
+
+  it("reads one tree for the agent it opens, and none of it while the panel is closed", () => {
+    const trees = (active: boolean) => {
+      const { client, built } = recordingClient();
+      const html = agentsTab([LEAD], { active, open: { id: "lead", above: [] } }, client);
+      return { html, reads: built.filter(({ key }) => key.includes('"run-tree"')) };
+    };
+    const opened = trees(true);
+    expect(opened.reads.length).toBeGreaterThan(0);
+    expect(opened.reads.every(({ enabled }) => enabled === true)).toBe(true);
+    expect(trees(false).reads).toEqual([]);
+  });
+
+  it("reads the transcript of the agent it opens only", () => {
     const busy = (html: string) => html.split('aria-busy="true"').length - 1;
-    // No output file: the files section waits on nothing.
     const none = { input: 0, output: 0 };
     const runs = [
-      makeRun({ id: "run_a", file_counts: none }),
-      makeRun({ id: "run_b", runNumber: 43, file_counts: none }),
+      agentRun({ id: "run_a", file_counts: none }),
+      agentRun({ id: "run_b", runNumber: 43, file_counts: none }),
     ];
-    const closed = runsTab(runs);
-    const open = runsTab(runs, { openRunId: "run_a" });
-    // The open run's transcript waits for its first page; the folded one reads nothing.
+    const closed = agentsTab(runs);
+    const open = agentsTab(runs, { open: { id: "run_a", above: [] } });
+    // The open agent's calls wait for their first page; the folded one reads nothing.
     expect(busy(open) - busy(closed)).toBe(1);
   });
 
-  it("says under the open run that the last reveal found no line", () => {
-    const html = runsTab([makeRun()], { openRunId: "run_1", missing: true });
-    expect(html.split(i18n.t("chat:context.runs.notInThread")).length - 1).toBe(1);
+  it("opens an agent on its actions, its error, its result and its tools, never its journal", () => {
+    const html = agentsTab(
+      [
+        agentRun({
+          id: "run_a",
+          status: "failed",
+          error: "quota exceeded",
+          result: { output: { total: 3 } },
+        }),
+        agentRun({ id: "run_b" }),
+      ],
+      { open: { id: "run_a", above: [] } },
+    );
+    expect(html.split('aria-expanded="true"').length - 1).toBe(1);
+    expect(html).toContain(i18n.t("chat:context.showInThread"));
+    expect(html).toContain("quota exceeded");
+    expect(html).toContain(i18n.t("chat:context.agents.result"));
+    expect(html).toContain(`>${i18n.t("chat:context.agents.calls")}<`);
+    expect(html).toContain("/runs/run_a");
+    expect(html).not.toContain('role="log"');
+    expect(html).not.toContain(i18n.t("chat:context.agents.notInThread"));
   });
 
-  it("offers to cancel a running run only where the reader may cancel runs", () => {
-    const running = makeRun({ status: "running", runOrigin: "platform" });
-    expect(runsTab([running], { openRunId: "run_1" })).not.toContain(
-      `>${i18n.t("chat:context.runs.cancel")}<`,
+  it("says why the open agent failed or timed out, not what a cancelled one was told", () => {
+    const said = (status: EnrichedRun["status"]) =>
+      agentsTab([agentRun({ status, error: "quota exceeded" })], {
+        open: { id: "run_1", above: [] },
+      }).includes("quota exceeded");
+    expect(said("failed")).toBe(true);
+    expect(said("timeout")).toBe(true);
+    expect(said("cancelled")).toBe(false);
+  });
+
+  it("opens a sub-agent the same way, off its own read in its space, with no line in the thread", () => {
+    const { client, built } = recordingClient();
+    const key = runKeys.detail("org_1", "spc_a", "recherche");
+    client.setQueryData(key, { ...TREE[2], error: "page introuvable" });
+    const html = agentsTab(
+      [LEAD],
+      { tree: TREE, open: { id: "recherche", above: ["lead"] } },
+      client,
     );
-    const queryClient = memberSpaceClient([
+    expect(html).toContain("page introuvable");
+    expect(html).toContain("/runs/recherche");
+    expect(html).not.toContain(i18n.t("chat:context.showInThread"));
+    expect(built.some(({ key: read }) => read === JSON.stringify(key))).toBe(true);
+  });
+
+  it("leads back to the agent it was opened from, by name, or to the summary", () => {
+    const open = { id: "relecture", above: ["lead", "redaction"] };
+    const tab = (props: Props) => agentsTab([LEAD], { tree: TREE, ...props });
+    const from = { kind: "run", id: "redaction" } as const;
+    expect(tab({ open: { ...open, from } })).toContain("Revenir à redaction");
+    expect(tab({ open: { id: "lead", above: [], from: "summary" } })).toContain(
+      i18n.t("chat:context.backToSummary"),
+    );
+    expect(tab({ open })).not.toContain("Revenir");
+  });
+
+  it("tells an agent's own cost from its tree's once open", () => {
+    const html = textOf(agentsTab([LEAD], { tree: TREE, open: { id: "lead", above: [] } }));
+    expect(html).toContain("0,1000 $");
+    expect(html).toContain(i18n.t("chat:context.agents.ownCost"));
+  });
+
+  it("holds the sub-agents' lines while their tree loads, and says a read that failed", () => {
+    const open = { id: "lead", above: [] };
+    const loading = agentsTab([LEAD], { open });
+    expect(lines(loading)).toHaveLength(1);
+    expect(loading).toContain('role="status"');
+    expect(loading).not.toContain('role="alert"');
+
+    const queryClient = memberSpaceClient(spaces);
+    // A failed read is not tried again on mount.
+    queryClient.setDefaultOptions({ queries: { retryOnMount: false } });
+    failRead(queryClient, runTreeQuery("org_1", "lead").queryKey);
+    const failed = agentsTab([LEAD], { open }, queryClient);
+    expect(failed).toContain(i18n.t("chat:context.agents.subAgentsError"));
+    expect(failed).toContain(i18n.t("common:btn.retry"));
+  });
+
+  it("says under the open agent that the last reveal found no line", () => {
+    const html = agentsTab([agentRun()], { open: { id: "run_1", above: [] }, missing: true });
+    expect(html.split(i18n.t("chat:context.agents.notInThread")).length - 1).toBe(1);
+  });
+
+  it("offers to cancel a running agent only where the reader may cancel runs", () => {
+    const running = agentRun({ status: "running", runOrigin: "platform" });
+    const open = { id: "run_1", above: [] };
+    const cancel = `>${i18n.t("chat:context.agents.cancel")}<`;
+    expect(agentsTab([running], { open })).not.toContain(cancel);
+    const allowed = memberSpaceClient([
       testSpace("spc_a", ["chat:read", "runs:read", "runs:cancel"]),
     ]);
-    queryClient.setQueryData(runsKey, list([{ ...running, spaceId: "spc_a" }]));
-    const html = render(
-      <ConversationRuns conversationId="chs_1" active {...RUNS_PROPS} openRunId="run_1" />,
-      queryClient,
-    );
-    expect(html).toContain(i18n.t("chat:context.runs.cancel"));
+    expect(agentsTab([running], { open }, allowed)).toContain(cancel);
+  });
+
+  it("says none was launched yet", () => {
+    expect(agentsTab([])).toContain(i18n.t("chat:context.agents.empty"));
   });
 });

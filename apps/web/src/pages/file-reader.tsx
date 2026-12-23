@@ -22,19 +22,16 @@ import { HeaderActionButton } from "../components/header-action-button";
 import { EmptyState } from "../components/page-states";
 import { FILE_READER_FRAME, FileReaderSkeleton } from "../components/loading-skeletons";
 import { SpaceNameOf } from "../components/space-name";
-import { useHereSpaceId, useSpansSpaces } from "../hooks/use-spans-spaces";
+import { useHereSpaceId } from "../hooks/use-spans-spaces";
 import { useFile } from "../hooks/use-files";
-import { useOrgSlug, useStudioPath, useCurrentOrgId } from "../hooks/use-scope";
+import { useOrgSlug, useStudioPath } from "../hooks/use-scope";
 import { fileRest, isSpaceId, studioPath } from "../lib/addresses";
-import type { FileContext } from "../lib/file-link";
 
 export function FileReaderPage() {
   const { fileId = "" } = useParams();
   const { t } = useTranslation(["files", "common"]);
   const navigate = useNavigate();
   const org = useOrgSlug();
-  const orgId = useCurrentOrgId();
-  const spanning = useSpansSpaces();
   const hereSpaceId = useHereSpaceId();
   const studio = useStudioPath();
   const { data: file, error } = useFile(fileId);
@@ -52,9 +49,6 @@ export function FileReaderPage() {
   const elsewhere = fileSpace !== hereSpaceId;
   const ownAddress = studioPath({ org, space: fileSpace }, fileRest(fileId));
   const openInSpace = () => navigate(ownAddress);
-  // The content is read in the file's own space where the address names none.
-  const context: FileContext | undefined =
-    spanning && orgId ? { orgId, spaceId: file.spaceId } : undefined;
 
   return (
     <div className="flex flex-col gap-4">
@@ -85,7 +79,6 @@ export function FileReaderPage() {
       <FileArtifact
         fileId={fileId}
         file={file}
-        context={context}
         isLoading={false}
         error={null}
         showName={false}

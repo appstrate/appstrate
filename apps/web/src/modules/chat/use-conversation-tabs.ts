@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useMemo } from "react";
-import { ActivityIcon, FilesIcon, InfoIcon, LayoutListIcon, WrenchIcon } from "lucide-react";
+import { FilesIcon, InfoIcon, LayersIcon, LayoutListIcon, WrenchIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { ConversationContextViews } from "@appstrate/module-chat/ui";
 import { useAdmittingSpaces } from "../../hooks/use-spans-spaces";
@@ -22,7 +22,7 @@ export function useConversationTabs(selected: ConversationSidebarTab) {
   const tabs = useMemo(() => {
     const readable: Record<ConversationSidebarTab, boolean> = {
       summary: true,
-      runs,
+      agents: runs,
       files,
       tools: true,
       info: true,
@@ -30,7 +30,7 @@ export function useConversationTabs(selected: ConversationSidebarTab) {
     return (
       [
         { id: "summary", Icon: LayoutListIcon, label: t("context.tabs.summary") },
-        { id: "runs", Icon: ActivityIcon, label: t("common:nav.runs") },
+        { id: "agents", Icon: LayersIcon, label: t("common:nav.agents") },
         { id: "files", Icon: FilesIcon, label: t("common:nav.files") },
         { id: "tools", Icon: WrenchIcon, label: t("context.tabs.tools") },
         { id: "info", Icon: InfoIcon, label: t("context.tabs.info") },

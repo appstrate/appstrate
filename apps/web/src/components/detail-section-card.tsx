@@ -18,6 +18,7 @@ export function DetailSectionCard({
   title,
   icon: Icon,
   headerAction,
+  aside,
   className,
   bodyClassName,
   children,
@@ -26,6 +27,8 @@ export function DetailSectionCard({
   icon?: LucideIcon;
   /** Makes the whole header lead somewhere; `label` names that destination. */
   headerAction?: { label: string } & ActionTarget;
+  /** What the section comes to, at the end of the header. */
+  aside?: ReactNode;
   className?: string;
   bodyClassName?: string;
   children: ReactNode;
@@ -37,6 +40,7 @@ export function DetailSectionCard({
       <h2 id={titleId} className="min-w-0 flex-1 truncate text-sm font-semibold">
         {title}
       </h2>
+      {aside && <div className="text-muted-foreground shrink-0 text-xs">{aside}</div>}
       {headerAction && <TargetArrow className="text-muted-foreground size-4" />}
     </>
   );

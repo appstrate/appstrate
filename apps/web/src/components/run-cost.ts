@@ -1,27 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Pure logic behind "how do I render a run's cost, given what the platform
- * actually knows about its pricing".
+ * What a run cost, alone or with the runs below it, and the caveat its figure needs.
  *
- * The Usage card (`run-detail/run-snapshot-inspector.tsx`) shows the number.
- * This module is the single decision; {@link RunCostReadout}
- * (`run-cost-readout.tsx`) is its only renderer, so a second surface showing a
- * cost cannot disagree with the first.
- *
- * Split from the component because the web test runner has no DOM: the mapping
- * is the part worth testing, and it is testable only if it does not import the
- * component tree.
- *
- * The rule it enforces: `cost = 0` is not a fact until the ledger says the
+ * `cost = 0` is not a fact until the ledger says the
  * model HAD rates. `unpriced` means the platform could not price the run at
  * all, so the amount is withheld rather than rounded down to a confident zero;
  * `partial` means part of the consumption was priced at zero for lack of a
  * rate, so the amount shown is a floor and says so.
  */
 
-import type { RunWireDto } from "@appstrate/shared-types";
+import type { EnrichedRun, RunWireDto, SubRunsSummary } from "@appstrate/shared-types";
+import { isFailedRunStatus } from "@appstrate/ui/transcript/run-call";
 import i18n from "../i18n";
+import { isInFlight } from "../lib/run-timeline";
 
 /**
  * Pricing provenance as carried by the run DTO / the `run_metric` SSE frame.
@@ -32,7 +24,10 @@ export type RunPricingStatus = NonNullable<RunWireDto["cost_pricing_status"]>;
 
 /** i18n key of the caveat a figure needs, or `null` when it stands on its own. */
 type CostTooltipKey =
-  "run.costUnpricedTooltip" | "run.costUnpricedFloorTooltip" | "run.costPartialTooltip";
+  | "run.costUnpricedTooltip"
+  | "run.costUnpricedFloorTooltip"
+  | "run.costPartialTooltip"
+  | "run.costInFlightTooltip";
 
 interface RunCostDisplay {
   /** The value to render — a formatted amount, or the em-dash placeholder. */
@@ -63,6 +58,7 @@ export const COST_UNAVAILABLE = "—";
 export function describeRunCost(
   cost: number | null | undefined,
   pricingStatus: RunPricingStatus | null | undefined,
+  inFlight = false,
 ): RunCostDisplay {
   const amount = cost ?? 0;
   // The placeholder is for having NOTHING to say, not for the status alone.
@@ -86,5 +82,62 @@ export function describeRunCost(
   }).format(amount);
   if (pricingStatus === "unpriced") return { text, tooltipKey: "run.costUnpricedFloorTooltip" };
   if (pricingStatus === "partial") return { text, tooltipKey: "run.costPartialTooltip" };
+  if (inFlight) return { text, tooltipKey: "run.costInFlightTooltip" };
   return { text, tooltipKey: null };
+}
+
+export type CostedRun = Pick<EnrichedRun, "status" | "cost" | "cost_pricing_status" | "sub_runs">;
+
+/** Worst first, as the ledger aggregates them. */
+const WORST_PRICING = ["unpriced", "partial", "priced"] as const satisfies RunPricingStatus[];
+
+export const worstPricing = (statuses: readonly (RunPricingStatus | null | undefined)[]) =>
+  WORST_PRICING.find((status) => statuses.includes(status)) ?? null;
+
+/**
+ * The runs of a tree added up, by the rules of a row's own `sub_runs`, which is read with the row
+ * and does not follow them: `totalRunCost` and the pill then read the same whichever says it.
+ */
+export function summarizeSubRuns(
+  runs: readonly Pick<EnrichedRun, "status" | "cost" | "cost_pricing_status" | "tool_call_count">[],
+): SubRunsSummary | null {
+  if (runs.length === 0) return null;
+  const costs = runs.flatMap(({ cost }) => cost ?? []);
+  const toolCalls = runs.map((run) => run.tool_call_count);
+  const sum = (values: readonly number[]) => values.reduce((total, value) => total + value, 0);
+  return {
+    total: runs.length,
+    active: runs.filter(isInFlight).length,
+    failed: runs.filter(({ status }) => isFailedRunStatus(status)).length,
+    cost: costs.length > 0 ? sum(costs) : null,
+    cost_pricing_status: worstPricing(runs.map((run) => run.cost_pricing_status)),
+    tool_call_count: toolCalls.every((count) => count != null) ? sum(toolCalls) : null,
+  };
+}
+
+/** Something is known of a total: an amount, or that no model it used has a rate. */
+export const isCostKnown = ({
+  cost,
+  pricingStatus,
+}: {
+  cost: number | null;
+  pricingStatus: RunPricingStatus | null;
+}) => cost !== null || pricingStatus === "unpriced";
+
+/**
+ * A run's own cost plus its sub-runs', priced as the worst of the two. `cost` is null when neither
+ * is known. `inFlight`: the run or one below it is not over, so the amount is only a floor.
+ */
+export function totalRunCost(run: CostedRun): {
+  cost: number | null;
+  pricingStatus: RunPricingStatus | null;
+  inFlight: boolean;
+} {
+  const own = run.cost ?? null;
+  const below = run.sub_runs?.cost ?? null;
+  return {
+    cost: own === null && below === null ? null : (own ?? 0) + (below ?? 0),
+    pricingStatus: worstPricing([run.cost_pricing_status, run.sub_runs?.cost_pricing_status]),
+    inFlight: isInFlight(run) || (run.sub_runs?.active ?? 0) > 0,
+  };
 }

@@ -436,10 +436,16 @@ only the open tab's panel.
    `HealthIssueBadge`), with a link to where it is fixed or read. A cancelled run
    is a neutral one (« Run annulé »: who stopped it as the platform records it,
    and when), never a fact among the Exécution facts.
-   A card known only after the page is drawn (« Runs lancés », read off the transcript) comes
-   last at every width, so its arrival moves nothing: it closes the left column from `xl`, the
-   page below. The page skeleton holds no place for it; once the transcript is read, it shows
-   one row per recorded launch while its list loads.
+   A card known only after the page is drawn (« Arbre d’exécution », which a run without sub-runs
+   lacks) comes last at every width, so its arrival moves nothing: it closes the left column from
+   `xl`, the page below. The page skeleton holds no place for it.
+   **« Arbre d’exécution »** (`components/run-detail/run-tree-card.tsx`): the run and every run below
+   it on one timeline, each with its OWN cost, the total in the head. The bar is `aria-hidden`:
+   status, level and duration are text. A name takes a second line before it is cut. The runs launched
+   through MCP stand under a heading of their own, out of the count and the total.
+   A sub-run's trail is the runs above it, root first, instead of its agent (« Agent exécuté » links
+   to that one); a phone's header keeps the last segment alone, so « Lancé par » stands beside the
+   title there.
    **A run served by another model than the one chosen** is told after the launch, never as
    a band (the run starts anyway): a `warning` `HealthCard` « Modèle remplacé » on the run's
    overview (the chosen model, the one that served, a link to the agent's model setting),
@@ -790,17 +796,31 @@ surface that picks a model uses this component.
   columns are in `stores/column-visibility-store.ts`.
 - **A filter takes several values; one whose endpoint takes one is `single`** (an agent, a
   period): a radio list in the same menu, where a pick replaces the previous value and closes
-  the menu. A dimension of two values the endpoint reads as "one, or both" (the runs' kind)
-  stays a checkbox list, both ticked meaning no filter. A dimension named after what it filters
-  on says so (« Produit par », not « Agent », on the files).
+  the menu. Picked again, the value empties the dimension, or stays when the dimension has a
+  default (« Niveau »): it then always holds one, and the one that narrows nothing (« Tous »,
+  `everything`) is not counted on « Filtres ». A dimension of two values the endpoint reads as
+  "one, or both" (the runs' kind) stays a checkbox list, both ticked meaning no filter. A
+  dimension named after what it filters on says so (« Produit par », not « Agent », on the files).
 - Toolbar buttons have two treatments (`lib/toolbar-button.ts`): `TOOLBAR_UTILITY`
   adjusts the view (filters, columns), `TOOLBAR_ACTION` acts on the data (outline,
   32 px, on a `bg-card` surface — the same in a detail page's header).
   `CollectionTabs` splits one collection into parts at the head of the bar; it is
   not a detail page's tabs.
-- **Runs** (`components/run-columns.tsx`): identity and timing columns only; the outcome (error,
-  output, files) lives on the run's own page. Déclencheur names who or what launched it, and a
-  dash when nothing is recorded: no column is left blank.
+- **Rows that unfold** (`DataTable`'s `lead`, `rowMuted`, `rowBelow`): the rows under a row are plain
+  rows of the same table, on the `muted` tone. The button that unfolds them comes before the row's
+  link, never inside it (`aria-expanded`, named after the row), and the link's label says the level;
+  no `treegrid`. The indentation is `LevelIndent`'s, capped (3 levels under a 32rem table, 5 from
+  there): the name it leads to keeps its room. While they load, placeholder rows; a failed read is
+  one row with a retry.
+- **Runs** (`components/run-columns.tsx`): identity, timing and total cost only; the outcome (error,
+  output, files) lives on the run's own page. A list is on one « Niveau »: « Racines » (the runs
+  page's default) unfolds each run's sub-runs in place, « Tous » (an agent's tab's) is flat. When
+  the filters also match sub-runs, or their count failed, a strip above the roots says so and leads
+  to « Tous ». The badges and the pill wrap under the name before it is cut, at every width; it is
+  whole for some twenty characters down to level 3.
+  `SubRunsPill` says how many runs are below one, how many failed or still go. An inline run has a
+  name and no number. Déclencheur names what launched it, the parent run first (linked), then who,
+  and a dash when nothing is recorded; only a sub-run unfolded under its parent leaves it blank.
 - **Model configurations** (Paramètres › Paramètres de l'organisation › Modèles; Paramètres › Moi ici › Mes clés de modèles; code in
   `components/model-configs/`). The rule that reads the whole page: **a configuration is a service
   the organization set up; its connections serve its models.** A row is a configuration, never a
@@ -970,7 +990,7 @@ surface that picks a model uses this component.
   stacked tiles alone and its action — no version, no keywords, a run in progress
   and unread runs marked on its tile; a run as
   a dense list row is `RunRow` (the dashboard); the chat's context panel draws its
-  runs with `RunLine` (section 13).
+  agents on two lines (section 13).
 - **Chart**: `DailyCallsChart` (`components/integration-detail/daily-calls-chart.tsx`) is the
   one chart: stacked bars in CSS, no library, one axis whose top is a round number (`scaleTop`,
   `lib/daily-calls.ts`), `bg-primary` under `bg-destructive` (failures, 3 px at least) and a legend
@@ -1260,8 +1280,16 @@ package's link, a read skill's chip. A run a call launched or names is drawn as 
 step of an activity, by the same component in the chat and the Journal at any depth
 (`NestedRunBlock`, `@appstrate/ui/transcript/nested-run`; the chat's slot is `chat-run.tsx`): an
 activity-like header (the agent's name, shimmering while the run goes, its glyph, a chevron, the
-run page's link), then what it is at (« en cours », its outcome, « · N étapes » once read). Folded
-by default; unfolded, it reads the run's transcript from then on and draws it with
+run page's link), then the figures of what it is at (`runSummary`, `run-call.ts`): « Terminé ·
+1 min 12 s · 14 outils · 3 sous-agents (1 échec) », « En cours · 2 sous-agents » in flight
+(« sous-runs » on a run's page, `runsAs`). The run's row says it (`RunFacts`, given by the host), its agent's name included; the call and the transcript
+stand in for what no row tells. The runs one message launched stand in one frame under a header of
+their own (`RunsTogether`, `runs-together.tsx`: how many went together,
+how many are over once each is known, how many failed); a lone run has no frame. Both lines (`RunHead`, `run-head.tsx`) stack under 36rem of
+their OWN width (`@container/run`: a phone, a run nested in a run, a thread beside its panel): the name
+keeps the first row with the controls, whole up to the width left, and the figures go under it, breaking
+between two of them; the frame's counts go under its title once they do not fit. On one line the figures
+give way before the name. Folded by default; unfolded, it reads the run's transcript from then on and draws it with
 `TranscriptBlocks`, in the flow of the transcript holding it (it scrolls with it: no height cap,
 no scroll of its own). It reads « en cours » only while something says it goes (the host follows
 it, its call is still running, the transcript around it runs) and its own transcript has not
@@ -1269,7 +1297,7 @@ ended; a stored launch `pending` alone says nothing. A transcript that could not
 full says so under its lines, with « Réessayer ». A run already open higher up is not opened again inside itself
 (`OpenRunScope`): its body says so, its page still linked. A run that failed or timed out ends
 its header with the cross; a launch that failed before any run existed says « Échec du lancement »
-with the cross and nothing to open; a run the reader cannot read says so and opens nothing. Under
+with the cross and nothing to open, one cut before its answer « Lancement interrompu »; a run the reader cannot read says so and opens nothing. Under
 the header, muted, on the column's edge: the run's files, as they are published (the Journal's
 `file_published` steps announce each one).
 The model picker is `model-select.tsx`, whose list is the shared `ModelPickerList` (section 5). The thread sits on the
@@ -1278,12 +1306,12 @@ The context panel (`modules/chat/conversation-sidebar.tsx`) is transparent on th
 canvas and floats beside the thread: its cards and its previewed file are `Card` /
 `FileArtifact` with `FLOATING_FRAME` (`rounded-2xl shadow-xs`), the one place a card
 takes a shadow outside what floats over the page. It opens on the Summary, which reads
-without scrolling: the title and its gist, then the activity in one view (its runs, its
+without scrolling: the title and its gist, then the activity in one view (its agents, its
 files and its integration calls, lookups included, the latest of each on one line, a
-failure on its own line, each group leading to its tab; a run line leads with its agent's tile and
-opens the run on its line of Runs, as a call opens on its line of Tools); with nothing yet, an `EmptyState`
+failure on its own line, each group leading to its tab; an agent's line leads with its tile and
+opens it on its line of Agents, as a call opens on its line of Tools); with nothing yet, an `EmptyState`
 saying what will show there, and an unsaved conversation's `EmptyState` as on the other tabs.
-Beside it, Runs, Files, Tools and Info. Each tab is an icon, named by its accessible name and a
+Beside it, Agents, Files, Tools and Info. Each tab is an icon, named by its accessible name and a
 tooltip, so the tabs fit any width of the panel. Each group of the
 Summary stands on its own read (waiting in its shape, or saying its failure in its place);
 the calls, held by the conversation, show at once. Info (`conversation-info.tsx`) shows the
@@ -1291,23 +1319,21 @@ models and tokens, the reader's access and the details as titled sections, alway
 unsaved conversation, the access alone. Tools lists the
 calls as the open chat holds them, the turn in flight included, else as stored
 (`@appstrate/module-chat/conversation-tools`, `live-conversation`), named as their cards
-name them (`tool-presentation.ts`), lookups behind a switch the panel keeps. Each call is
-drawn with the thread's own step line (`CallLine`, `@appstrate/ui/transcript/call-step`, which
+name them (`tool-presentation.ts`), lookups behind a switch the panel keeps.
+It is titled « Appels de l’assistant » and ends on one line counting its agents' calls, leading to
+Agents. Each call is drawn with the thread's own step line (`CallLine`, `@appstrate/ui/transcript/call-step`, which
 the thread's `ToolCallLine` draws too), here a disclosure (`CallStep`): the bare 16px icon in
 the line's muted tone, label, id, chevron, a failure said by the small red cross named by its
 outcome (its message in the detail only), and the call's detail (`ToolCallDetail`, `@appstrate/ui/transcript/tool-response-detail`) opening
 inline under it, led by « Voir dans le fil ». Each turn's heading counts its calls with the group
 line's own words (`activityCounts`); a call opened from the thread or the Summary opens on its line
-of Tools, in view, listed even when it is a lookup the switch hides. Runs draws each run on two
-lines with `RunLine` (`@appstrate/module-chat/run-line`, `modules/chat/conversation-runs-tab.tsx`): the agent's tile and state badge, name
-and number, integrations, its space when the list spans several, its duration, then its start
-and outcome. The line is a disclosure, one item open at a time, a call or a run (`selectedItem` in the panel's
-reducer): open, it follows the run live over its own stream and shows, each only when it has
-something to say, « Voir dans le fil », « Ouvrir la page » and « Annuler » (40px on touch),
-its error, its result (the run page's `StructuredOutputBody`), its files (the Files tab's row,
-opening the file over Files), its transcript (`TranscriptView`, the Journal's renderer, height
-capped, following its tail), then its
-model and cost. A file opened from the Summary leads
+of Tools, in view, listed even when it is a lookup the switch hides. Agents
+(`modules/chat/conversation-agents-tab.tsx`) is the tree of the runs the conversation launched, under
+a head counting them all, sub-agents included, with their cost. A line's cost is its tree's; its own
+is told apart once open. A line's name is cut before what follows it; its facts wrap rather than be
+cut. The chevron (`UnfoldLead`) unfolds its sub-agents; the line opens its detail, one item open at a
+time, a call or an agent, led by the way back to where it was opened from. « Voir dans le fil » is
+for the agents the conversation launched itself: a sub-agent has no line there. A file opened from the Summary leads
 back to it. Its height follows its content (the conversation's whole height for a previewed file); its
 width is one for every tab (400 px by default, from 300 px to 60% of the chat area), remembered
 per browser (`appstrate:chat:contextWidth`), so switching tabs never changes it. Both widths, the sidebar's

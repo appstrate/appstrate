@@ -3,16 +3,16 @@
 /**
  * `useChangeAnnouncement` mounted for real: a live region's text stays silent on the state a view
  * opens on and speaks only a later change. The DOM globals come
- * from `dom-shim.ts`.
+ * from `plain-document.ts`.
  */
 
 import { describe, expect, it } from "bun:test";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { useChangeAnnouncement } from "../src/ui/use-change-announcement.ts";
-import { container, installDomShim } from "./dom-shim.ts";
+import { installPlainDocument } from "../../ui/test/plain-document.ts";
 
-installDomShim();
+const container = installPlainDocument();
 
 /** Mounts the hook; `update` re-renders it with new inputs, `read` is what it last returned. */
 function mount(text: string, ready: boolean) {

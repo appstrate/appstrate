@@ -28,7 +28,7 @@ export function ShowInThreadAction({
         <Button
           variant="outline"
           size="sm"
-          className="desktop-pointer:h-9 h-10"
+          className="desktop-pointer:h-9 h-11"
           onClick={onShowInThread}
         >
           <MessageSquareIcon />

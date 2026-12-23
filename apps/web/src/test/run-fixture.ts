@@ -7,7 +7,7 @@
  * them makes "the table shows it, the card does not" impossible to trust.
  */
 
-import type { EnrichedRun } from "@appstrate/shared-types";
+import type { EnrichedRun, SubRunsSummary } from "@appstrate/shared-types";
 
 export const STARTED_AT = "2026-07-01T10:00:00.000Z";
 
@@ -23,13 +23,27 @@ export function makeRun(overrides: Partial<EnrichedRun> = {}): EnrichedRun {
     error: null,
     file_counts: { input: 2, output: 1 },
     user_name: "Alice",
-    package_ephemeral: true,
+    package_ephemeral: false,
     token_usage: {
       input_tokens: 1000,
       output_tokens: 200,
       cache_read_input_tokens: 30,
       cache_creation_input_tokens: 4,
     },
+    sub_runs: null,
     ...overrides,
   } as unknown as EnrichedRun;
+}
+
+/** What a row says of the runs below it: one that is over, nothing else recorded. */
+export function makeSubRuns(overrides: Partial<SubRunsSummary> = {}): SubRunsSummary {
+  return {
+    total: 1,
+    active: 0,
+    failed: 0,
+    cost: null,
+    cost_pricing_status: null,
+    tool_call_count: null,
+    ...overrides,
+  };
 }

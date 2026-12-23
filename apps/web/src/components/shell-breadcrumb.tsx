@@ -80,6 +80,9 @@ export function ShellBreadcrumb() {
                 <span ref={registerTrailSlot} className="flex min-w-0" />
               ) : crumb.href ? (
                 <CrumbLink href={crumb.href} label={crumb.label} />
+              ) : i < entries.length - 1 ? (
+                // A parent with no page left to open.
+                <span className="truncate">{crumb.label}</span>
               ) : (
                 // Last segment: where you are, so it carries the weight.
                 <BreadcrumbPage className="truncate font-semibold">{crumb.label}</BreadcrumbPage>

@@ -82,7 +82,7 @@ describe("cost readout wiring", () => {
 
   it("the readout component renders through describeRunCost and translates the key", () => {
     const source = read("../run-cost-readout.tsx");
-    expect(source).toContain("describeRunCost(cost, pricingStatus)");
+    expect(source).toContain("describeRunCost(cost, pricingStatus, inFlight)");
     expect(source).toContain("t(tooltipKey)");
     // Keyboard reachability: the trigger is plain text otherwise.
     expect(source).toContain("tabIndex={0}");
@@ -110,6 +110,7 @@ describe("cost readout wiring", () => {
       "run.costUnpricedTooltip",
       "run.costUnpricedFloorTooltip",
       "run.costPartialTooltip",
+      "run.costInFlightTooltip",
     ];
     for (const locale of ["en", "fr"]) {
       const messages = JSON.parse(read(`../../locales/${locale}/agents.json`)) as Record<

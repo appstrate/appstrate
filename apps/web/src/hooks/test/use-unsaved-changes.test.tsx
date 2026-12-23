@@ -2,7 +2,7 @@
 
 /**
  * The unsaved-changes guard over a form that stays mounted while the address changes space (a
- * route parameter). Mounted for real, over the DOM globals of `dom-shim.ts`.
+ * route parameter). Mounted for real, over the DOM globals of `plain-document.ts`.
  */
 
 import { afterEach, describe, expect, it } from "bun:test";
@@ -10,7 +10,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { createMemoryRouter, useParams } from "react-router";
 import { RouterProvider } from "react-router/dom";
-import { container, installDomShim } from "../../../../../packages/ui/test/dom-shim.ts";
+import { installPlainDocument } from "../../../../../packages/ui/test/plain-document.ts";
 import { useSettingDraft } from "../use-setting-draft.ts";
 import {
   requestPersonaChange,
@@ -19,7 +19,7 @@ import {
   type UnsavedBlocker,
 } from "../use-unsaved-changes.ts";
 
-installDomShim();
+const container = installPlainDocument();
 
 const STORED: Record<string, string> = { a: "host of a", b: "host of b" };
 

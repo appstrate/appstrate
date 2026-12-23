@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import { and, eq, inArray, sql } from "drizzle-orm";
+import { db, toRows } from "@appstrate/db/client";
+import { runs } from "@appstrate/db/schema";
+import { activeRunStatusValues } from "@appstrate/core/run-status";
+import type { SubRunsSummary } from "@appstrate/shared-types";
+import { worstPricingStatus } from "../pricing-provenance.ts";
+
+/**
+ * What the runs below each of `rows` add up to, in one read; a run with none below it is absent.
+ *
+ * A root's are the members naming it (`root_run_id`), so one whose parent was deleted still counts;
+ * a member's are read down the parent edge. Only the trees of `rows` are read, whole and once: a run
+ * launched through the MCP server belongs to none, and is below no run. The caller has read `rows`:
+ * a sub-run has its parent's actor and space.
+ */
+export async function readSubRuns(
+  orgId: string,
+  rows: readonly { id: string; rootRunId: string | null }[],
+): Promise<Map<string, SubRunsSummary>> {
+  if (rows.length === 0) return new Map();
+  const roots = rows.filter((row) => row.rootRunId === null).map((row) => row.id);
+  const middles = rows.filter((row) => row.rootRunId !== null).map((row) => row.id);
+  const members = db
+    .select({
+      id: runs.id,
+      origin_run_id: runs.originRunId,
+      root_run_id: runs.rootRunId,
+      status: runs.status,
+      cost: runs.cost,
+      cost_pricing_status: runs.costPricingStatus,
+      tool_call_count: runs.toolCallCount,
+    })
+    .from(runs)
+    .where(
+      and(
+        eq(runs.orgId, orgId),
+        inArray(runs.rootRunId, [...new Set(rows.map((row) => row.rootRunId ?? row.id))]),
+      ),
+    );
+  const summaries = toRows<SubRunsSummary & { above_id: string }>(
+    await db.execute(sql`
+      WITH RECURSIVE members AS MATERIALIZED ${members}, below AS (
+        SELECT origin_run_id AS above_id, members.* FROM members
+        WHERE ${inArray(sql`origin_run_id`, middles)}
+        UNION ALL
+        SELECT below.above_id, members.* FROM members JOIN below ON members.origin_run_id = below.id
+      )
+      SELECT above_id,
+        count(*)::int AS total,
+        (count(*) FILTER (WHERE ${inArray(sql`status`, [...activeRunStatusValues])}))::int AS active,
+        (count(*) FILTER (WHERE status IN ('failed', 'timeout')))::int AS failed,
+        sum(cost) AS cost,
+        ${worstPricingStatus(sql`cost_pricing_status`)} AS cost_pricing_status,
+        -- sum() skips a NULL: one run not recorded makes the total unknown.
+        CASE WHEN bool_and(tool_call_count IS NOT NULL) THEN sum(tool_call_count)::int END
+          AS tool_call_count
+      FROM (
+        SELECT * FROM below
+        UNION ALL
+        SELECT root_run_id, members.* FROM members WHERE ${inArray(sql`root_run_id`, roots)}
+      ) sub_runs
+      GROUP BY above_id`),
+  );
+  return new Map(summaries.map(({ above_id, ...summary }) => [above_id, summary]));
+}

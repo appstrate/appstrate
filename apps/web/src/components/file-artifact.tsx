@@ -40,10 +40,10 @@ import {
 import { cn } from "@appstrate/ui/cn";
 import { useCopyToClipboard } from "@appstrate/ui/use-copy-to-clipboard";
 import { useFileDownload, useFileTextCopy } from "../hooks/use-files";
-import { useOrgSlug } from "../hooks/use-scope";
+import { useCurrentOrgId, useOrgSlug } from "../hooks/use-scope";
 import { isSpaceId } from "../lib/addresses";
 import { mimeKind, type LocalViewableFile } from "../lib/files";
-import { fileReaderPath, fileReaderUrl, type FileContext } from "../lib/file-link";
+import { fileReaderPath, fileReaderUrl, ownFileContext } from "../lib/file-link";
 import { MimeIcon } from "@appstrate/ui/components/mime-icon";
 import { ExpiryBadge } from "./file-badges";
 import { FileViewer, type ViewableFile } from "./file-viewer";
@@ -51,7 +51,6 @@ import { FileViewer, type ViewableFile } from "./file-viewer";
 export function FileArtifact({
   fileId,
   file,
-  context,
   isLoading,
   error,
   fallbackName = "",
@@ -69,8 +68,6 @@ export function FileArtifact({
         capabilities: { download: boolean };
       })
     | LocalViewableFile;
-  /** The file's organization and space when not the current ones (the reader page under « Tous les espaces »). */
-  context?: FileContext;
   isLoading: boolean;
   error: unknown;
   /** The name to show before (or without) the fetched DTO. */
@@ -85,6 +82,8 @@ export function FileArtifact({
 }) {
   const { t } = useTranslation("files");
   const frameRef = useRef<HTMLDivElement>(null);
+  const orgId = useCurrentOrgId();
+  const context = ownFileContext(file && "spaceId" in file ? file.spaceId : undefined, orgId);
   const download = useFileDownload(context);
   const copyText = useFileTextCopy(context);
   const copyLink = useCopyToClipboard();

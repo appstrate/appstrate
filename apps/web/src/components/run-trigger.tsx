@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
 import {
   User,
   Calendar,
@@ -13,8 +14,11 @@ import {
   GitBranch,
   type LucideIcon,
 } from "lucide-react";
-import type { EnrichedRun } from "@appstrate/shared-types";
+import type { EnrichedRun, OriginRun } from "@appstrate/shared-types";
 import { cn } from "@appstrate/ui/cn";
+import type { NamedRun } from "../hooks/use-run-agent-name";
+import { useRunPageHref } from "../hooks/use-run-page-href";
+import { runReference } from "../lib/run-title";
 import { getRunTriggerActor, getRunTriggerType } from "../lib/run-trigger";
 
 function runnerIcon(kind: string | null | undefined): LucideIcon {
@@ -50,21 +54,66 @@ function TriggerLine({
   );
 }
 
+/** The run that launched this one, linked where its page opens; the person it runs as is said beside it. */
+function OriginRunLine({
+  origin,
+  agentName,
+  actor,
+}: {
+  origin: OriginRun;
+  agentName: string;
+  actor: string | null;
+}) {
+  const { t } = useTranslation("agents");
+  const href = useRunPageHref(origin);
+  const label = runReference(agentName, origin);
+  const parent = t("run.triggerType.parent");
+  const line = (
+    <TriggerLine
+      icon={GitBranch}
+      label={label}
+      title={[parent, label, actor].filter(Boolean).join(" · ")}
+    >
+      <span className="sr-only">{["", parent, actor].filter((s) => s !== null).join(" · ")}</span>
+    </TriggerLine>
+  );
+  if (!href) return line;
+  return (
+    <Link
+      to={href}
+      state={{ runNumber: origin.runNumber }}
+      className="focus-visible:outline-ring relative z-10 -my-1.5 flex min-w-0 items-center rounded-sm py-1.5 hover:underline focus-visible:outline-2"
+    >
+      {line}
+    </Link>
+  );
+}
+
 /**
  * Displays the run trigger as icon + label. Priority order:
  *
- *   1. Another run, with the person it runs as (the parent's)
+ *   1. Another run: that run, or the person it runs as when the reader may not read it
  *   2. Schedule (cron-driven)
  *   3. End-user impersonation
  *   4. API key (e.g. CI integrations without runner metadata)
  *   5. Runner label (CLI hostname, GitHub Action workflow, …)
  *   6. Dashboard user
  */
-export function RunTrigger({ run }: { run: EnrichedRun }) {
+export function RunTrigger({
+  run,
+  agentName,
+}: {
+  run: EnrichedRun;
+  /** What to call the agent of the run that launched this one — see `use-run-agent-name.ts`. */
+  agentName: (run: NamedRun) => string;
+}) {
   const { t } = useTranslation("agents");
   if (getRunTriggerType(run) === "parent") {
     const parent = t("run.triggerType.parent");
     const actor = getRunTriggerActor(run);
+    const origin = run.origin_run;
+    if (origin)
+      return <OriginRunLine origin={origin} agentName={agentName(origin)} actor={actor} />;
     if (!actor) return <TriggerLine icon={GitBranch} label={parent} />;
     return (
       <TriggerLine icon={GitBranch} label={actor} title={`${parent} · ${actor}`}>
