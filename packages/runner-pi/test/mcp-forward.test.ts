@@ -64,6 +64,7 @@ describe("mcpToolForwardFactory", () => {
     const inputSchema = object(
       { id: { type: "string", pattern: "^a", format: "uri" }, next: { $ref: "#/$defs/node" } },
       {
+        required: ["id"],
         additionalProperties: false,
         $defs: { node: { oneOf: [{ $ref: "#" }, { type: "null" }] } },
       },
@@ -73,15 +74,20 @@ describe("mcpToolForwardFactory", () => {
       tool: { name: "docs__search", inputSchema },
       workspace,
     });
-    const { requests } = await runAgainstStub({
-      model: stubGatewayModel("openai-completions"),
-      runner: { noWorkspace: true, extensionFactories: [extension], modelRetry: false },
-    });
-    const { tools } = JSON.parse(requests[0]!.body) as {
-      tools: Array<{ function: { name: string; parameters: unknown } }>;
-    };
-    const sent = tools.find((tool) => tool.function.name === "docs__search");
-    expect(sent!.function.parameters).toEqual(inputSchema);
+    type Sent = { name: string; parameters?: unknown; input_schema?: unknown };
+    for (const api of ["openai-completions", "anthropic-messages"] as const) {
+      const { requests } = await runAgainstStub({
+        model: stubGatewayModel(api),
+        runner: { noWorkspace: true, extensionFactories: [extension], modelRetry: false },
+      });
+      const { tools } = JSON.parse(requests[0]!.body) as {
+        tools: Array<Sent | { function: Sent }>;
+      };
+      const sent = tools
+        .map((tool) => ("function" in tool ? tool.function : tool))
+        .find((tool) => tool.name === "docs__search");
+      expect(sent!.parameters ?? sent!.input_schema).toEqual(inputSchema);
+    }
   });
 
   it("coerces a call's arguments, and refuses those outside what it checks", () => {
@@ -126,22 +132,121 @@ describe("mcpToolForwardFactory", () => {
     expect(check(schema, { other: 1 })).toStartWith("- other: ");
   });
 
+  it("converts what a reference to a definition describes", () => {
+    const filter = { $ref: "#/$defs/Filter" };
+    const schema = object(
+      {
+        one: filter,
+        list: { type: "array", items: filter },
+        optional: { anyOf: [filter, { type: "null" }] },
+        defaulted: { allOf: [filter], default: {}, description: "How to filter" },
+        older: { $ref: "#/definitions/Size" },
+      },
+      {
+        $defs: {
+          Filter: object({ limit: { type: "integer" }, mode: { $ref: "#/$defs/Mode" } }),
+          Mode: { type: "string", enum: ["1", "2"] },
+        },
+        definitions: { Size: { type: "integer" } },
+      },
+    );
+    const given = { limit: "10", mode: 1 };
+    const converted = { limit: 10, mode: "1" };
+    expect(
+      check(schema, { one: given, list: given, optional: given, defaulted: given, older: "3" }),
+    ).toEqual({
+      one: converted,
+      list: [converted],
+      optional: converted,
+      defaulted: converted,
+      older: 3,
+    });
+    expect(check(schema, { optional: null })).toEqual({ optional: null });
+    expect(check(schema, { one: { mode: "3" } })).toStartWith("- one.mode: ");
+  });
+
+  it("converts by definitions that refer to themselves or to one another", () => {
+    const ref = (name: string) => ({ $ref: `#/$defs/${name}` });
+    const optional = (schema: object) => ({ anyOf: [schema, { type: "null" }] });
+    type Value = ToolCall["arguments"][string];
+    const nested = (depth: number, value: Value): Value =>
+      depth === 0 ? value : { a: nested(depth - 1, value) };
+    const names = Array.from({ length: 12 }, (_, i) => `d${i}`);
+    const everyName = Object.fromEntries(names.map((name) => [name, optional(ref(name))]));
+    /** What is made of `value` where `definitions` names its first definition. */
+    const checkBy = (definitions: Record<string, object>, value: Value) =>
+      check(object({ a: ref(Object.keys(definitions)[0]!) }, { $defs: definitions }), { a: value });
+    const start = performance.now();
+
+    const tree = { node: object({ n: { type: "integer" }, a: optional(ref("node")) }) };
+    expect(checkBy(tree, { n: "1", a: { n: "2", a: { n: "3" } } })).toEqual({
+      a: { n: 1, a: { n: 2, a: { n: 3 } } },
+    });
+    const recursive: Array<Record<string, object>> = [
+      tree,
+      { node: ref("node") },
+      { node: ref("other"), other: ref("node") },
+      { node: { allOf: [ref("node")] } },
+      { node: optional(ref("node")) },
+      { node: { anyOf: [ref("node"), ref("node")] } },
+      { node: { type: "object", additionalProperties: optional(ref("node")) } },
+      { node: { anyOf: [object({ a: ref("node") }), object({ a: ref("node"), b: {} })] } },
+      { node: { ...optional({ type: "string" }), properties: { a: ref("node") } } },
+      Object.fromEntries(names.map((name) => [name, object({ ...everyName, a: ref("d1") })])),
+      Object.fromEntries(names.map((name) => [name, { anyOf: names.map(ref) }])),
+    ];
+    for (const definitions of recursive) {
+      expect(checkBy(definitions, nested(200, "x"))).toEqual({ a: nested(200, "x") });
+    }
+    const list = { node: optional({ type: "array", items: ref("node") }) };
+    expect(checkBy(list, [[], [[null]]])).toEqual({ a: [[], [[null]]] });
+    expect(checkBy(list, "x")).toHaveProperty("a");
+
+    // Unions within unions, each beside members of its own.
+    let union: object = { type: "integer" };
+    for (let depth = 0; depth < 16; depth++) {
+      union = { ...optional({ type: "string" }), properties: { a: union } };
+    }
+    expect(check(object({ a: union }), { a: nested(16, []) })).toStartWith("- a.a.");
+
+    expect(performance.now() - start).toBeLessThan(2_000);
+  });
+
   it("leaves to the server what it does not check", () => {
     const string = { type: "string" };
+    const integer = { type: "integer" };
     const schema = object(
       {
         union: { anyOf: [object({ a: string }, { required: ["a"] }), { $ref: "#/$defs/code" }] },
-        ref: { $ref: "#/$defs/code", type: "integer" },
-        tuple: { type: "array", prefixItems: [string], items: { type: "integer" } },
+        missing: { $ref: "#/$defs/none" },
+        elsewhere: { $ref: "https://acme.test/schema.json#/$defs/code" },
+        within: { $ref: "#/$defs/code/anyOf/0" },
+        root: { type: "array", items: { $ref: "#" } },
+        renamed: { $id: "https://acme.test/other", properties: { a: { $ref: "#/$defs/code" } } },
+        both: { allOf: [integer, { minimum: 2 }] },
+        tuple: { type: "array", prefixItems: [string], items: integer },
+        untyped: { items: integer },
         id: { type: "string", pattern: "^a", format: "uri" },
       },
       {
         patternProperties: { "^x-": string },
         additionalProperties: false,
-        $defs: { code: { type: "integer" } },
+        $defs: { code: integer, "code/anyOf/0": integer },
       },
     );
-    const args = { union: { b: 1 }, ref: "x", tuple: ["a", 1], id: "b", other: true };
+    const args = {
+      union: { b: 1 },
+      missing: "1",
+      elsewhere: "1",
+      within: "1",
+      root: ["1"],
+      renamed: { a: "1" },
+      both: "1",
+      tuple: ["a", 1],
+      untyped: "1",
+      id: "b",
+      other: true,
+    };
     expect(check(schema, args)).toEqual(args);
   });
 

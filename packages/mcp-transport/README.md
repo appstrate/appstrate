@@ -218,8 +218,10 @@ A cursor is opaque, the empty string included: the walk reads only whether a
 page names one. The list ends at a page without `nextCursor`, at one that
 holds entries and brings no new name, which is left out, or at an empty one that
 names the cursor it was read with: a server that writes `nextCursor: ""` on its
-last page answers the empty cursor with its first page again. `listSkills()` and
-`listPrompts()` follow the same walk, exported as `walkPages`.
+last page answers the empty cursor with its first page again. It also ends where
+the server refuses an empty cursor as invalid params (-32602); any other refused
+page fails the list. `listSkills()` and `listPrompts()` follow the same walk,
+exported as `walkPages`.
 
 A modern call mirrors the parameters its tool declares with `x-mcp-header`
 (SEP-2243), so it needs that declaration. The session learns it from any
@@ -262,9 +264,20 @@ integration. It answers `name_collision` instead when no free name is left.
 The model reads the `inputSchema` the server wrote, its descriptions bounded
 and each `pattern` restated in its `description`: a provider refuses the whole
 request over a regular expression outside the dialect it supports. The server
-validates the arguments (MCP: servers MUST validate all tool inputs); the agent
-loop checks and coerces what it can decide in one pass
-(`packages/runner-pi/src/mcp-forward.ts`).
+validates the arguments (MCP: servers MUST validate all tool inputs). Before the
+call, the agent loop converts them (`"10"` to `10`, a lone value to a list) and
+checks them by the part of that schema it reads
+(`packages/runner-pi/src/mcp-forward.ts`):
+
+- types, enumerations, bounds, required names, properties, map values and list
+  items, at any depth;
+- a union of one schema and `null`; of any other union, the types alone;
+- a `$ref` to a definition under the root's `$defs` or `definitions`, alone in an
+  `allOf` included, for a bounded number of references in a row.
+
+The rest is left to the server, unconverted: any other `$ref` or `allOf`, a union
+beside `properties` or `items`, `items` without a `type`, `patternProperties`,
+`prefixItems`, `pattern`, `format`.
 
 Both schemas share 8 KiB. A tool over it is degraded, never dropped, and
 `reduced` names the steps taken:

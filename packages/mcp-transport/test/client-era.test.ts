@@ -8,7 +8,12 @@
  */
 
 import { describe, it, expect } from "bun:test";
-import { InMemoryTransport, SdkError, SdkErrorCode } from "@modelcontextprotocol/client";
+import {
+  InMemoryTransport,
+  ProtocolError,
+  SdkError,
+  SdkErrorCode,
+} from "@modelcontextprotocol/client";
 import { setCacheClock } from "@appstrate/core/cache";
 import {
   connectMcpClient,
@@ -1131,7 +1136,13 @@ async function rawServer(
             serverInfo: { name: "raw", version: "1.0.0" },
           }
         : answer(method, params);
-    void serverTransport.send({ jsonrpc: "2.0", id, result } as never);
+    void serverTransport.send({
+      jsonrpc: "2.0",
+      id,
+      ...(result instanceof ProtocolError
+        ? { error: { code: result.code, message: result.message } }
+        : { result }),
+    } as never);
   };
   await serverTransport.start();
   return connectMcpClient(clientTransport);
@@ -1282,6 +1293,24 @@ describe("tools/list pagination", () => {
     } finally {
       await client.close();
     }
+  });
+
+  it("ends the list where the page an empty cursor names is refused as invalid params", async () => {
+    const list = async (cursor: string, code: number) => {
+      const client = await rawServer((_method, params) =>
+        params?.cursor === undefined
+          ? { tools: [tool(0)], nextCursor: cursor }
+          : new ProtocolError(code, "no such page"),
+      );
+      try {
+        return (await client.listTools()).tools.map((t) => t.name);
+      } finally {
+        await client.close();
+      }
+    };
+    expect(await list("", -32602)).toEqual(["p0"]);
+    await expect(list("", -32603)).rejects.toThrow("no such page");
+    await expect(list("2", -32602)).rejects.toThrow("no such page");
   });
 
   it("ends an empty list whose page names the cursor it was read with", async () => {
