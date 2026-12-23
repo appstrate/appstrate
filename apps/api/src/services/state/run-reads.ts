@@ -40,11 +40,8 @@ function recipientFilter(actor: Actor): SQL {
  *    spec §3.4), which is why those are its recipients, and it bounds the row
  *    count.
  *
- * `run.ephemeral` is `packages.ephemeral` (chat, playground, direct inline
- * call); a null join (shadow package already gone) is not ephemeral.
- * `run.launchedByChat` is `runs.origin_chat_session_id`: a conversation
- * launched the run. `run.childOfRun` is `runs.root_run_id`: its parent run did.
- * The recipients are the same either way: what such a run skips is the
+ * A null join (shadow package already gone) is not ephemeral. An ephemeral,
+ * chat-launched or child run has the same recipients: what it skips is the
  * automatic fan-out (`recordRunFinished`), not a message its agent chose to send.
  *
  * Bounded race: a member removed between this read and the insert gets a row
@@ -195,9 +192,8 @@ export function unreadRunCondition(actor: Actor | null): SQL<boolean> {
 }
 
 /**
- * Read one run, or every run of the space, with the failure notices they hold. Without `runId` the
- * notices are those of the runs this statement read: a run that fails meanwhile takes over its
- * agent's unread notice, which then stays unread with it.
+ * Without `runId`, the notices read are those of the runs this statement read: a run that fails
+ * meanwhile takes over its agent's unread notice, which then stays unread with it.
  */
 async function acknowledgeRuns(scope: SpaceScope, actor: Actor, runId?: string): Promise<number> {
   const reads = db.$with("read_runs").as(

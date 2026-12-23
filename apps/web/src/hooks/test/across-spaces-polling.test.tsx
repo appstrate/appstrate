@@ -47,7 +47,7 @@ describe("a list spanning spaces", () => {
   });
 
   it("keeps polling the notification feed, its history and its count at one pace", () => {
-    // The stream keeps them live, the poll is the backstop: a missed share would otherwise leave
+    // The stream keeps them live, the poll is the backstop: a missed event would otherwise leave
     // the badge, the bell and the history disagreeing.
     const feed = "/api/orgs/{orgId}/notifications";
     expect(intervalOf(() => useNotifications({ unread: false, enabled: true }), "get", feed)).toBe(

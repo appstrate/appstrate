@@ -24,32 +24,32 @@ import { dayStyle, groupByDay } from "../../lib/day-groups";
 import { formatDay } from "../../lib/format-date";
 import { readerFiltered } from "../../lib/list-filters";
 import { useListParams } from "../../lib/list-params";
-import {
-  NOTIFICATION_GROUP_KEYS,
-  typesOf,
-  type NotificationGroup,
-} from "../../lib/notification-groups";
 import type { NotificationItem as Notification } from "../../lib/notification-row";
 
 const FILTER_PARAMS = ["kind", "read"] as const;
 const READ_STATES = ["unread"] as const;
 
-const GROUP_LABELS: Record<NotificationGroup, string> = {
-  runs: "notifications.group.runs",
-  messages: "notifications.group.messages",
-  connections: "notifications.group.connections",
-  tools: "notifications.group.tools",
-};
+/** The kinds the history filters on, and the wire types each one stands for. */
+const GROUPS = {
+  runs: { label: "notifications.group.runs", types: ["run_failed"] },
+  messages: { label: "notifications.group.messages", types: ["agent_message"] },
+  connections: {
+    label: "notifications.group.connections",
+    types: ["credential_needs_reconnection", "connection_scopes_requested", "connection_requested"],
+  },
+  tools: { label: "notifications.group.tools", types: ["integration_tools_review"] },
+} as const satisfies Record<string, { label: string; types: readonly Notification["type"][] }>;
+const GROUP_KEYS = Object.keys(GROUPS) as (keyof typeof GROUPS)[];
 
 export function MeNotificationsPage() {
   const { t } = useTranslation(["common", "agents"]);
   const list = useListParams(FILTER_PARAMS);
-  const groups = list.values("kind", NOTIFICATION_GROUP_KEYS);
+  const groups = list.values("kind", GROUP_KEYS);
   const unread = list.values("read", READ_STATES).length > 0;
   const { data: unreadCount } = useUnreadCount();
   const markAllRead = useMarkAllRead();
   const query = useNotificationHistory({
-    types: typesOf(groups),
+    types: groups.length > 0 ? groups.flatMap((group) => [...GROUPS[group].types]) : undefined,
     unread,
   });
   const { data, isPending, error } = query;
@@ -60,7 +60,7 @@ export function MeNotificationsPage() {
       id: "kind",
       label: t("agents:runs.filterKind"),
       values: groups,
-      options: NOTIFICATION_GROUP_KEYS.map((value) => ({ value, label: t(GROUP_LABELS[value]) })),
+      options: GROUP_KEYS.map((value) => ({ value, label: t(GROUPS[value].label) })),
       onChange: list.setValues("kind"),
     },
   ];

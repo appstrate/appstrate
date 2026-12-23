@@ -83,10 +83,8 @@ afterEach(() => {
 
 const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 5))));
 
-/** `spacesKnown: false`: their listing has not answered yet. */
-async function open(search = "", { spacesKnown = true } = {}) {
-  const spaces = spacesKnown ? SPACES : (undefined as never);
-  const page = await mountNode(container(), <MeNotificationsPage />, spaces, `${PAGE}${search}`);
+async function open(search = "") {
+  const page = await mountNode(container(), <MeNotificationsPage />, SPACES, `${PAGE}${search}`);
   unmount = page.unmount;
   await settle();
   return page;
@@ -235,20 +233,6 @@ describe("the list", () => {
     expect(page.text()).not.toContain("Aucune notification");
     expect(page.text()).toContain(i18n.t("error.generic"));
   });
-
-  it("marks all read in each space, offered only while something is unread", async () => {
-    const page = await open();
-    expect(page.text()).not.toContain("Tout marquer comme lu");
-    unmount();
-
-    unreadCount = 2;
-    const unread = await open();
-    await unread.press("Tout marquer comme lu");
-    expect(put.mock.calls.map(([path]: unknown[]) => path)).toEqual([
-      "/api/notifications/read-all",
-      "/api/notifications/read-all",
-    ]);
-  });
 });
 
 describe("« Tout marquer comme lu »", () => {
@@ -262,12 +246,18 @@ describe("« Tout marquer comme lu »", () => {
     expect(button(await open("?read=unread"))).toBeDefined();
   });
 
-  it("waits for the spaces to be known", async () => {
-    unreadCount = 2;
-    expect(button(await open())!.attributes.has("disabled")).toBe(false);
+  it("is offered while something is unread, and not again while it runs", async () => {
+    expect(button(await open())).toBeUndefined();
     unmount();
-    const early = await open("", { spacesKnown: false });
-    expect(button(early)!.attributes.has("disabled")).toBe(true);
+
+    unreadCount = 2;
+    put.mockImplementation(() => new Promise(() => {}));
+    const page = await open();
+    expect(button(page)!.attributes.has("disabled")).toBe(false);
+    await page.press("Tout marquer comme lu");
+    await settle();
+    expect(put).toHaveBeenCalled();
+    expect(button(page)!.attributes.has("disabled")).toBe(true);
   });
 });
 

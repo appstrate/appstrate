@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { MouseEvent } from "react";
 import type { TFunction } from "i18next";
 import {
   Bell,
@@ -85,7 +84,7 @@ export interface NotificationRow {
   title: string;
   detail: string | null;
   /** What its own page says instead, where a row shortens `detail`. */
-  fullDetail?: string | null;
+  fullDetail?: string;
   /** The agent that wrote it, for an agent's message: a row's `detail` starts with it. */
   sender: string | null;
   /** Where it is answered; `null` when that page is closed to the reader. */
@@ -179,7 +178,7 @@ export function notificationRow(
         title: about
           ? t("notifications.integrationToolsReview", { integration: about })
           : t(kind.label),
-        detail: toolNames(review, t, ROW_TOOLS),
+        detail: toolNames(review, t, ROW_TOOLS) ?? null,
         fullDetail: toolNames(review, t),
         sender: null,
         // The organization decides on the tools on the integration's sheet, its « Outils » tab.
@@ -199,7 +198,7 @@ export function notificationRow(
         kind: KINDS.agent_message,
         title: sent?.title ?? agent,
         detail: sent && joined(agent, sent.message),
-        fullDetail: sent?.message ?? null,
+        fullDetail: sent?.message,
         sender: agent,
         // The run's page shows the message in full.
         target,
@@ -277,8 +276,8 @@ function toolNames(
   payload: PayloadOf<"integration_tools_review">,
   t: Translate,
   max?: number,
-): string | null {
-  if (!payload?.tools?.length) return null;
+): string | undefined {
+  if (!payload?.tools?.length) return undefined;
   const shown = payload.tools.slice(0, max);
   const others = (payload.tools_count ?? payload.tools.length) - shown.length;
   return new Intl.ListFormat(i18n.language, { style: "long", type: "conjunction" }).format(
@@ -313,23 +312,4 @@ export function notificationPagePath(
   scope: StudioScope,
 ): string {
   return linkedSpacePath(studioPath(scope, notificationRest(id)), spaceId);
-}
-
-type PressedKeys = Pick<MouseEvent, "metaKey" | "ctrlKey" | "shiftKey" | "altKey">;
-
-/**
- * A row's handlers: following it reads the notification however it opens, and `onLeave` runs only
- * when this tab goes there. A keyboard activation and a click with a modifier both fire `click`;
- * a middle click fires `auxclick`, as does a right click, which follows nothing.
- */
-export function followHandlers(onRead: () => void, onLeave?: () => void) {
-  return {
-    onClick: (event: PressedKeys) => {
-      onRead();
-      if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) onLeave?.();
-    },
-    onAuxClick: (event: Pick<MouseEvent, "button">) => {
-      if (event.button === 1) onRead();
-    },
-  };
 }

@@ -23,7 +23,6 @@ import type { NotificationItem } from "../lib/notification-row";
  */
 const NOTIFICATION_POLL_INTERVAL_MS = 300_000;
 
-/** The bell shows the latest ones only. */
 const BELL_LIMIT = 20;
 const HISTORY_PAGE_SIZE = 25;
 
@@ -41,7 +40,6 @@ export function useUnreadCount() {
   );
 }
 
-/** The latest notifications, newest first; `enabled: false` reads nothing (the bell while closed). */
 export function useNotifications({ unread, enabled }: { unread: boolean; enabled: boolean }) {
   const orgId = useCurrentOrgId();
   return $api.useQuery(
@@ -65,7 +63,6 @@ export function useNotifications({ unread, enabled }: { unread: boolean; enabled
   );
 }
 
-/** Every notification, newest first, keyset-paged; `types`: of these kinds only. */
 export function useNotificationHistory({
   types,
   unread,
@@ -138,7 +135,6 @@ export function useReadNotification({ background }: { background: boolean }) {
   );
 }
 
-/** Reads the notification a page shows, once per notification shown unread. */
 export function useReadWhenShown(notification: ReadableNotification | null | undefined) {
   const read = useReadNotification({ background: true });
   const { id, spaceId, read_at } = notification ?? {};
@@ -147,10 +143,7 @@ export function useReadWhenShown(notification: ReadableNotification | null | und
   }, [id, spaceId, read_at, read]);
 }
 
-/**
- * « Tout marquer comme lu »: in every space the reader enters (`markAllReadIn`). `unavailable`
- * while it runs, and until those spaces are known: it would read nothing and say it did.
- */
+/** `unavailable` until the spaces are known too: it would read nothing and say it did. */
 export function useMarkAllRead() {
   const { data: spaces } = useSpaces();
   const mutation = useMutation({

@@ -1,23 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * What the bell reads and writes, whatever the address: closed, the badge's unread count alone
- * (the rows are an organization-wide read, made while the panel is open); « Tout marquer comme
- * lu » writes in every space it lists.
+ * What the bell reads, whatever the address: closed, the badge's unread count alone (the rows are
+ * an organization-wide read, made while the panel is open).
  */
 
 import { describe, expect, it, spyOn } from "bun:test";
 import { installSpaStorage } from "../../test/fake-storage.ts";
-import type { SpaceScopedInit } from "../../lib/mark-all-read.ts";
 
 installSpaStorage({ location: { pathname: "/" } });
 
-const { client } = await import("../../api/client.ts");
-const { NotificationBell, NotificationContent } = await import("../notification-bell.tsx");
+const { NotificationBell } = await import("../notification-bell.tsx");
 const { useNotifications } = await import("../../hooks/use-notifications.ts");
 const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
 const { render } = await import("../../test/render.tsx");
-const { findElement } = await import("../../test/testid-walker.tsx");
 const { orgSlugStore } = await import("../../lib/request-scope.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 await i18nReady;
@@ -122,33 +118,6 @@ describe("the open bell", () => {
           },
         ],
       ]);
-    }
-  });
-
-  it("marks all read in every space the reader enters, from a single space too", async () => {
-    const put = spyOn(client, "PUT").mockResolvedValue({ data: undefined });
-    let markAllRead = () => {};
-    function Probe() {
-      const panel = findElement<{ markAllRead: () => void }>(
-        NotificationBell({}),
-        ({ type }) => type === NotificationContent,
-      );
-      markAllRead = panel!.props.markAllRead;
-      return null;
-    }
-    try {
-      renderInSpace(<Probe />, {
-        spanning: false,
-        // A closed space not joined is listed, never entered: it sends the reader nothing.
-        queryClient: memberSpaceClient([...SPACES, { ...testSpace("spc_c", []), access: "none" }]),
-      });
-      markAllRead();
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(
-        put.mock.calls.map((call) => (call[1] as SpaceScopedInit).params.header["X-Space-Id"]),
-      ).toEqual(["spc_a", "spc_b"]);
-    } finally {
-      put.mockRestore();
     }
   });
 });

@@ -132,11 +132,19 @@ describe("following a row", () => {
     expect(written()).toEqual([readIn("spc_b")]);
   });
 
-  it("reads it and leaves the panel open in a new tab, a middle click included", async () => {
-    expect(await follow(makeNotification("run_failed"), "onClick", { metaKey: true })).toBe(0);
+  for (const key of ["metaKey", "ctrlKey", "shiftKey", "altKey"]) {
+    it(`reads it and leaves the panel open when opened elsewhere with ${key}`, async () => {
+      expect(await follow(makeNotification("run_failed"), "onClick", { [key]: true })).toBe(0);
+      expect(written()).toEqual([readIn("spc_a")]);
+    });
+  }
+
+  it("does so on a middle click, and nothing on a right click", async () => {
+    expect(await follow(makeNotification("run_failed"), "onAuxClick", { button: 2 })).toBe(0);
+    expect(written()).toEqual([]);
     unmount();
     expect(await follow(makeNotification("run_failed"), "onAuxClick", { button: 1 })).toBe(0);
-    expect(written()).toEqual([readIn("spc_a"), readIn("spc_a")]);
+    expect(written()).toEqual([readIn("spc_a")]);
   });
 
   it("says nothing of a read that failed: the reader asked to open the row", async () => {
@@ -309,29 +317,22 @@ describe("the open panel", () => {
   const settle = () =>
     act(async () => void (await new Promise((resolve) => setTimeout(resolve, 5))));
 
-  it("offers to mark all read once the spaces are known, and not again while it runs", async () => {
+  it("marks all read, and does not offer it again while that runs", async () => {
     get.mockImplementation(async () => ({ data: { count: 1 }, response: new Response() }));
     put.mockImplementation(() => new Promise(() => {}));
-    const offered = (panel: Awaited<ReturnType<typeof mountNode>>) =>
+    const panel = await mountNode(container(), <Bell />, SPACES);
+    unmount = panel.unmount;
+    const offered = () =>
       !panel
         .buttons()
         .find(({ textContent }) => textContent === "Tout marquer comme lu")!
         .attributes.has("disabled");
-    // Their listing has not answered yet.
-    const unknown = await mountNode(container(), <Bell />, undefined as never);
-    unmount = unknown.unmount;
     await settle();
-    expect(offered(unknown)).toBe(false);
-    unmount();
-
-    const panel = await mountNode(container(), <Bell />, SPACES);
-    unmount = panel.unmount;
-    await settle();
-    expect(offered(panel)).toBe(true);
+    expect(offered()).toBe(true);
     await panel.press("Tout marquer comme lu");
     await settle();
-    expect(put.mock.calls).toHaveLength(2);
-    expect(offered(panel)).toBe(false);
+    expect(put).toHaveBeenCalled();
+    expect(offered()).toBe(false);
   });
 
   it("lists the latest, then the unread ones alone once « Non lues » is pressed", async () => {

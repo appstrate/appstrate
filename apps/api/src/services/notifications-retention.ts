@@ -13,7 +13,6 @@ import { logger } from "../lib/logger.ts";
 import type { PeriodicJob } from "../lib/periodic-job.ts";
 import { sweepExpiredRows } from "../lib/retention-sweep.ts";
 
-/** Deletes the expired notifications and returns how many ({@link sweepExpiredRows}). */
 export async function sweepExpiredNotifications(stop?: AbortSignal): Promise<number> {
   const retentionDays = getEnv().NOTIFICATIONS_RETENTION_DAYS;
   const deleted = await sweepExpiredRows(notifications, retentionDays, stop);

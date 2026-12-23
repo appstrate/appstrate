@@ -208,12 +208,8 @@ export const notifications = pgTable(
     // `desc()` alone writes NULLS LAST, an order the planner never matches to
     // that ORDER BY, even on NOT NULL columns.
     //
-    // The two delete-by-recipient callers seek on the first three columns:
-    // member removal (`services/organizations.ts`) and end-user deletion
-    // (`services/end-users.ts`), whose rows are all in the end-user's one space.
-    // The partial index above cannot serve them: they remove read rows too.
-    // Without this one, both scan the whole table inside a transaction holding
-    // the member / end-user row lock.
+    // Member removal (`services/organizations.ts`) and end-user deletion (`services/end-users.ts`)
+    // depend on its first three columns to delete by recipient.
     index("idx_notifications_feed").on(
       table.orgId,
       table.recipientType,
@@ -243,10 +239,8 @@ export const notifications = pgTable(
     uniqueIndex("uq_notifications_run_recipient_type")
       .on(table.runId, table.recipientType, table.recipientId, table.type)
       .where(sql`${table.runId} IS NOT NULL`),
-    // One unread failure notice per (recipient, space, agent), counting its failures. Only the rows
-    // that carry a count: several written without one may be unread for one agent, and an index
-    // over them could not be created before they were rewritten.
-    // A run without an agent groups with nothing: NULLs are distinct here.
+    // One unread failure notice per (recipient, space, agent), counting its failures; rows without a
+    // count are outside it. A run without an agent groups with nothing: NULLs are distinct here.
     uniqueIndex("uq_notifications_run_failed_unread")
       .on(
         table.recipientType,

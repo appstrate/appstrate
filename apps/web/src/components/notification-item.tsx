@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { MouseEvent } from "react";
 import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
 import { Bell, Check } from "lucide-react";
@@ -17,7 +18,6 @@ import { useReadNotification } from "../hooks/use-notifications";
 import { useStudioScope } from "../hooks/use-scope";
 import type { StudioScope } from "../lib/addresses";
 import {
-  followHandlers,
   notificationHref,
   notificationPagePath,
   notificationRow,
@@ -103,6 +103,25 @@ export function NotificationTile({
       </span>
     </span>
   );
+}
+
+type PressedKeys = Pick<MouseEvent, "metaKey" | "ctrlKey" | "shiftKey" | "altKey">;
+
+/**
+ * A row's handlers: following it reads the notification however it opens, and `onLeave` runs only
+ * when this tab goes there. A keyboard activation and a click with a modifier both fire `click`;
+ * a middle click fires `auxclick`, as does a right click, which follows nothing.
+ */
+function followHandlers(onRead: () => void, onLeave?: () => void) {
+  return {
+    onClick: (event: PressedKeys) => {
+      onRead();
+      if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) onLeave?.();
+    },
+    onAuxClick: (event: Pick<MouseEvent, "button">) => {
+      if (event.button === 1) onRead();
+    },
+  };
 }
 
 /**

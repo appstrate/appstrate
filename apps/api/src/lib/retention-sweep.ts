@@ -6,13 +6,11 @@ import { and, asc, inArray, lt } from "drizzle-orm";
 import type { AnyPgColumn, PgTable } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 
-/** The most rows one DELETE removes. */
 export const SWEEP_BATCH_SIZE = 5_000;
 
 /**
- * Deletes the rows of `table` created more than `retentionDays` ago, one autocommitted batch at a
- * time, and returns how many. Neither swept table has an index that leads on `created_at`: the last
- * batch reads the whole table, once a day. Once `stop` is aborted, the batch in progress is the last.
+ * Returns how many rows it deleted, one autocommitted batch at a time. Neither swept table has an
+ * index that leads on `created_at`: the last batch reads the whole table, once a day.
  */
 export async function sweepExpiredRows(
   table: PgTable & { id: AnyPgColumn; createdAt: AnyPgColumn },

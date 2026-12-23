@@ -14,7 +14,7 @@ const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test
 const { useMarkAllRead } = await import("../use-notifications.ts");
 
 describe("useMarkAllRead", () => {
-  it("sends one request per space the reader enters, each naming its own", async () => {
+  it.each([true, false])("sends one request per space entered (spanning: %p)", async (spanning) => {
     const put = spyOn(client, "PUT").mockResolvedValue({ data: undefined });
     const box: { mutation?: ReturnType<typeof useMarkAllRead> } = {};
     function Probe() {
@@ -23,7 +23,7 @@ describe("useMarkAllRead", () => {
     }
     try {
       renderInSpace(createElement(Probe), {
-        spanning: true,
+        spanning,
         queryClient: memberSpaceClient([
           testSpace("spc_a", []),
           testSpace("spc_b", []),

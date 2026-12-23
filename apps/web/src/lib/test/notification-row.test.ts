@@ -4,12 +4,7 @@ import { describe, expect, it } from "bun:test";
 import { Bell, Clock, KeyRound, MessageSquare, Plug, Unplug, Wrench, X } from "lucide-react";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { makeNotification } from "../../test/notification-fixture.ts";
-import {
-  followHandlers,
-  notificationHref,
-  notificationRow,
-  type NotificationItem,
-} from "../notification-row";
+import { notificationHref, notificationRow, type NotificationItem } from "../notification-row";
 import type { StudioScope } from "../addresses";
 
 await i18nReady;
@@ -217,7 +212,6 @@ describe("notificationRow", () => {
       kind: "Outils à examiner",
       title: "Notes : outils à examiner",
       detail: null,
-      fullDetail: null,
       sender: null,
       target: "/o/acme/packages/@acme/notes#tools",
       action: "Examiner les outils",
@@ -242,7 +236,7 @@ describe("notificationRow", () => {
     expect(review(["a", "b", "c"])).toEqual(["a, b et 1 autre", "a, b et c"]);
     // The wire names the first 20 only: the count tells the rest.
     expect(review(["a", "b", "c"], 24)).toEqual(["a, b et 22 autres", "a, b, c et 21 autres"]);
-    expect(review([], 0)).toEqual([null, null]);
+    expect(review([], 0)).toEqual([null, undefined]);
     await inEnglish(() => {
       expect(review(["a", "b", "c"])).toEqual(["a, b, and 1 other", "a, b, and c"]);
       expect(review(["a", "b", "c"], 24)[0]).toBe("a, b, and 22 others");
@@ -292,7 +286,6 @@ describe("notificationRow", () => {
       title: agent,
       sender: agent,
       detail: null,
-      fullDetail: null,
       target: null,
     });
     for (const type of [
@@ -324,39 +317,5 @@ describe("notificationHref", () => {
     const run = "/o/acme/s/all/agents/@acme/worker/runs/run_1";
     expect(notificationHref(elsewhere, run, EVERYWHERE)).toBe(run);
     expect(notificationHref(elsewhere, null, EVERYWHERE)).toBe("/o/acme/s/all/notifications/ntf_1");
-  });
-});
-
-describe("followHandlers", () => {
-  const NO_KEY = { metaKey: false, ctrlKey: false, shiftKey: false, altKey: false };
-  function follow() {
-    const done: string[] = [];
-    const handlers = followHandlers(
-      () => done.push("read"),
-      () => done.push("leave"),
-    );
-    return { done, ...handlers };
-  }
-
-  it("reads and leaves on a plain click, which a keyboard activation fires too", () => {
-    const { done, onClick } = follow();
-    onClick(NO_KEY);
-    expect(done).toEqual(["read", "leave"]);
-  });
-
-  it("reads without leaving when a modifier opens it elsewhere", () => {
-    for (const key of ["metaKey", "ctrlKey", "shiftKey", "altKey"]) {
-      const { done, onClick } = follow();
-      onClick({ ...NO_KEY, [key]: true });
-      expect(done).toEqual(["read"]);
-    }
-  });
-
-  it("reads without leaving on a middle click, and does nothing on a right click", () => {
-    const { done, onAuxClick } = follow();
-    onAuxClick({ button: 2 });
-    expect(done).toEqual([]);
-    onAuxClick({ button: 1 });
-    expect(done).toEqual(["read"]);
   });
 });

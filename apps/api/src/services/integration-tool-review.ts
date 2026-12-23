@@ -65,11 +65,10 @@ async function pendingTools(orgId: string, packageId: string): Promise<string[] 
 
 /**
  * Read everyone's `integration_tools_review` notices of `scope` whose integration has no tool left
- * waiting for its organization. Called after every write that can leave none: a decision of the
- * organization, a listing that changed, what the integration declares, the deletion of a connection
- * (its listing goes with it). Without `packageId`, for a deletion whose cascade names no integration;
- * without `orgId`, for a manifest every organization resolves. Never throws: the write it follows is
- * done.
+ * waiting for its organization. Due after every write that can leave none, the deletion of a
+ * connection included: its listing goes with it. Without `packageId`, for a deletion whose cascade
+ * names no integration; without `orgId`, for a manifest every organization resolves. Never throws:
+ * the write it follows is done.
  */
 export async function settleToolReviews(scope: ToolReviewScope): Promise<void> {
   try {
@@ -85,13 +84,9 @@ export async function settleToolReviews(scope: ToolReviewScope): Promise<void> {
 }
 
 /**
- * Ask the people who decide an integration's tools (`integration_tools_review`) to review them,
- * after a snapshot recorded `names` as new or changed and the organization's admission approved what
- * its rule admits. Only when one of `names` is `pending` for the organization: a tool holding an
- * approval listed at no approved definition, or an undeclared one of a closed catalog. The notice
- * lists every pending tool, and one still unread is refreshed. The home's writers are asked in the
- * integration's home space, the other deciders in the organization's default space. Never throws: a
- * snapshot caller must not fail on it.
+ * Ask the people who decide an integration's tools to review them, when one of `names`, new or
+ * changed in a snapshot, still waits: to call once the organization's admission has approved what its
+ * rule admits. Never throws: a snapshot caller must not fail on it.
  */
 export async function scheduleToolReviewNotifications(params: {
   orgId: string;

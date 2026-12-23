@@ -895,28 +895,15 @@ surface that picks a model uses this component.
   « Connecter » opening the connect dialog on it (`connectScopes=<auth>&connectionRequest=<id>`,
   `lib/connect-request-params.ts`, the same address its notification leads to), which says a
   request that no longer waits and stays usable.
-- **Notifications** (`components/notification-item.tsx`; what each kind says and where it leads:
-  `notificationRow`, `lib/notification-row.ts`): the tile of the package it is about
-  (`NotificationTile`, a neutral one for none) with the kind's glyph on its corner in the kind's
-  tone, a short title, two lines of detail (a failed run's cause in the run page's words, led by
-  the count when the agent failed several times; an agent message's sender, then its text; two of
-  the tools to review, the others counted; its own page has it whole), then the space and the name
-  of what the row opens. The date ends the title's line on a wide row; on a narrow one (a container
-  query: the bell's panel, a phone) it follows the space, and the title has the line.
-  The whole row is one link to where the notification is answered (its own page when that is closed to the reader), and following it reads it, a new tab included. An unread
-  row has a dot and the foreground colour, a read one `text-muted-foreground`; a screen reader
-  hears the kind and « non lue ». The bell (`notification-bell.tsx`) lists the 20 latest of every
-  space the reader reaches, under a fixed head with « Toutes · Non lues »
-  (`NotificationReadSwitch`) and over a fixed foot leading to the history. The history
-  (`pages/me/notifications.tsx`) lists them all under a heading
-  per local day (« Aujourd'hui », « Hier », then the date, with its year past this one:
-  `lib/day-groups.ts`), with the bell's own switch in its toolbar (`ListToolbar`'s `lead`) beside
-  « Filtres », which keeps the kind (four groups, `lib/notification-groups.ts`), both in the
-  address; the filter row resets the kind alone. « Tout marquer comme lu » is not offered under a
-  kind: it would read what the list leaves out. Its rows carry the « … » menu beside the link,
-  never inside it: open the notification's own page, copy the link, mark as read. « Copier le
-  lien » gives the target's address, in the notification's space, and only for a run or an
-  integration's sheet: the rest is the recipient's own business.
+- **Notifications**: the bell (`components/notification-bell.tsx`) and the history
+  (`pages/me/notifications.tsx`, a heading per local day: `lib/day-groups.ts`) draw the same row,
+  `components/notification-item.tsx`; what each kind says and where it leads is `notificationRow`
+  (`lib/notification-row.ts`). A row is the tile of the package it is about (`NotificationTile`, a
+  neutral one for none) with the kind's glyph on its corner in the kind's tone, a short title, two
+  lines of detail, then the space and the name of what the row opens. The date ends the title's
+  line on a wide row and follows the space on a narrow one. An unread row has a dot and the
+  foreground colour, a read one `text-muted-foreground`; a screen reader hears the kind and « non
+  lue ». The whole row is one link; the history's « … » menu stands beside it, never inside.
 - **Packages** (agents, skills, integrations, the organisation catalogue) are one
   list: `components/package-collection.tsx`, with `PackageCard` and
   `packages-table.tsx`. Do not build another.
