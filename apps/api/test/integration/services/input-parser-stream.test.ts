@@ -106,17 +106,19 @@ function fakeCtx(ctx: {
   } as unknown as Context;
 }
 
-/** A caller that reads every run in the space (space `admin`/`builder`). */
 /** Run inputs read file content: `files:read` in the file's space. */
 const READS_FILES: ReadonlySet<string> = new Set(["files:read"]);
+/** Replaying a run asks for a right to read runs. */
+const READS_OWN_RUNS: ReadonlySet<string> = new Set(["runs:read"]);
+/** A caller that reads every run in the space (space `admin`/`builder`). */
 const READS_EVERY_RUN: ReadonlySet<string> = new Set(["files:read", "runs:read-all"]);
 
 const AGENT = "@acme/agent";
 
 /**
  * Insert a minimal prior run of `AGENT` the rerun_from path can resolve. `userId` is
- * the principal that launched it: replaying a run is a run READ, so only its
- * launcher (or a `runs:read-all` holder) gets its input back.
+ * the principal that launched it, who may replay it; any other caller needs to
+ * read every run and what a run was given (`continuesRun`).
  */
 async function seedRun(
   scope: { orgId: string; spaceId: string },
@@ -402,7 +404,7 @@ describe("parseRequestInput — rerun_from (#634)", () => {
 
     const newRunId = `run_${crypto.randomUUID()}`;
     const result = await parseReplay(
-      fakeCtx({ ...scope, user: ctx.user }),
+      fakeCtx({ ...scope, user: ctx.user, permissions: READS_OWN_RUNS }),
       priorRunId,
       newRunId,
       fileSchema,
@@ -542,7 +544,12 @@ describe("parseRequestInput — rerun_from (#634)", () => {
 
     await expect(
       parseReplay(
-        fakeCtx({ orgId: other.orgId, spaceId: other.defaultSpaceId }),
+        fakeCtx({
+          orgId: other.orgId,
+          spaceId: other.defaultSpaceId,
+          user: owner.user,
+          permissions: READS_OWN_RUNS,
+        }),
         priorRunId,
         `run_${crypto.randomUUID()}`,
         fileSchema,
@@ -558,7 +565,7 @@ describe("parseRequestInput — rerun_from (#634)", () => {
 
     await expect(
       parseReplay(
-        fakeCtx({ ...scope, user: ctx.user }),
+        fakeCtx({ ...scope, user: ctx.user, permissions: READS_OWN_RUNS }),
         priorRunId,
         `run_${crypto.randomUUID()}`,
         fileSchema,
@@ -576,7 +583,7 @@ describe("parseRequestInput — rerun_from (#634)", () => {
 
     await expect(
       parseReplay(
-        fakeCtx({ ...scope, endUser: { id: "eu_someone" } }),
+        fakeCtx({ ...scope, endUser: { id: "eu_someone" }, permissions: READS_OWN_RUNS }),
         priorRunId,
         `run_${crypto.randomUUID()}`,
         fileSchema,
@@ -599,7 +606,7 @@ describe("parseRequestInput — rerun_from (#634)", () => {
 
     await expect(
       parseReplay(
-        fakeCtx({ ...scope, user: ctx.user }),
+        fakeCtx({ ...scope, user: ctx.user, permissions: READS_OWN_RUNS }),
         priorRunId,
         `run_${crypto.randomUUID()}`,
         fileSchema,
@@ -624,7 +631,7 @@ describe("parseRequestInput — rerun_from (#634)", () => {
 
     await expect(
       parseReplay(
-        fakeCtx({ ...scope, user: ctx.user }),
+        fakeCtx({ ...scope, user: ctx.user, permissions: READS_OWN_RUNS }),
         priorRunId,
         `run_${crypto.randomUUID()}`,
         fileSchema,
@@ -655,7 +662,7 @@ describe("parseRequestInput — rerun_from (#634)", () => {
     await seedRun(scope, { id: priorRunId, input: null, userId: ctx.user.id });
 
     const result = await parseReplay(
-      fakeCtx({ ...scope, user: ctx.user }),
+      fakeCtx({ ...scope, user: ctx.user, permissions: READS_OWN_RUNS }),
       priorRunId,
       `run_${crypto.randomUUID()}`,
       // No file fields required — empty input passes an empty schema.
@@ -691,7 +698,12 @@ describe("parseRequestInput — rerun_from (#634)", () => {
     });
     const rerun = () =>
       parseReplay(
-        fakeCtx({ ...spaceB, user: { id: member.id }, orgRole: "member" }),
+        fakeCtx({
+          ...spaceB,
+          user: { id: member.id },
+          orgRole: "member",
+          permissions: READS_OWN_RUNS,
+        }),
         priorRunId,
         `run_${crypto.randomUUID()}`,
         fileSchema,

@@ -107,6 +107,17 @@ describe("previous_response_id", () => {
     restoreSystemPackages();
   });
 
+  /** The headers of an API key of the owner's, holding `scopes`. */
+  async function keyHeaders(...scopes: string[]) {
+    const key = await seedApiKey({
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      createdBy: ctx.user.id,
+      scopes,
+    });
+    return { Authorization: `Bearer ${key.rawKey}`, "X-Space-Id": ctx.defaultSpaceId };
+  }
+
   function launch(
     body: Record<string, unknown>,
     {
@@ -448,16 +459,7 @@ describe("previous_response_id", () => {
       const colleague = await memberContext(ctx, "member", "operator");
       const own = await seedTurn(ctx, agentId);
       const theirs = await seedTurn(ctx, agentId, { userId: colleague.user.id });
-      const keyHeaders = async (scopes: string[]) => {
-        const key = await seedApiKey({
-          orgId: ctx.orgId,
-          spaceId: ctx.defaultSpaceId,
-          createdBy: ctx.user.id,
-          scopes,
-        });
-        return { Authorization: `Bearer ${key.rawKey}`, "X-Space-Id": ctx.defaultSpaceId };
-      };
-      const plain = await keyHeaders(["agents:run", "runs:read"]);
+      const plain = await keyHeaders("agents:run", "runs:read");
       await launched(await launch({ previous_response_id: own.id }, { headers: plain }));
       expect(await refusal({ previous_response_id: theirs.id }, { headers: plain })).toMatchObject({
         status: 404,
@@ -467,12 +469,12 @@ describe("previous_response_id", () => {
         [["agents:run", "agents:read"], own.id],
         [["agents:run", "runs:read-all"], theirs.id],
       ] as const) {
-        const headers = await keyHeaders([...scopes]);
+        const headers = await keyHeaders(...scopes);
         expect(await refusal({ previous_response_id: id }, { headers })).toMatchObject({
           status: 404,
         });
       }
-      const every = await keyHeaders(["agents:run", "agents:read", "runs:read-all"]);
+      const every = await keyHeaders("agents:run", "agents:read", "runs:read-all");
       await launched(await launch({ previous_response_id: theirs.id }, { headers: every }));
     });
 
@@ -517,6 +519,31 @@ describe("previous_response_id", () => {
       });
       const first = await launched(await launch({ rerun_from: opening.id }));
       expect(first).toMatchObject({ previous_response_id: null, conversation_id: null });
+    });
+
+    it("replays, by API key, what the key may continue: its creator's runs, others' with `agents:read`", async () => {
+      const colleague = await memberContext(ctx, "member", "operator");
+      const own = await seedTurn(ctx, agentId);
+      const theirs = await seedTurn(ctx, agentId, { userId: colleague.user.id });
+      const missing = { status: 404, body: { code: "not_found", detail: "Run not found" } };
+      expect(await refusal({ rerun_from: "run_missing" })).toMatchObject(missing);
+      for (const [scopes, { id }, replayed] of [
+        [["runs:read"], own, true],
+        [["runs:read"], theirs, false],
+        // Others' runs, but not what they were given.
+        [["runs:read-all"], own, true],
+        [["runs:read-all"], theirs, false],
+        [["runs:read-all", "agents:read"], theirs, true],
+        // No run, not even its creator's.
+        [[], own, false],
+        [["agents:read"], own, false],
+      ] as const) {
+        const headers = await keyHeaders("agents:run", ...scopes);
+        const body = { rerun_from: id };
+        if (replayed) await launched(await launch(body, { headers }));
+        // Nothing tells a run it may not read from one there is not.
+        else expect(await refusal(body, { headers }), scopes.join()).toMatchObject(missing);
+      }
     });
 
     it("answers an id no run can have as a missing run", async () => {
