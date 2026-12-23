@@ -263,6 +263,9 @@ function ColumnsMenu({ columns }: { columns: ColumnMenuSpec }) {
 
 const NO_FILTERS: FilterSpec[] = [];
 
+/** The longest `q` the lists take (`parseRunListFilters`, `lib/list-query.ts`): past it, a 400. */
+export const SEARCH_MAX_LENGTH = 200;
+
 export function ListToolbar({
   search,
   filters = NO_FILTERS,
@@ -305,6 +308,7 @@ export function ListToolbar({
             value={search.value}
             onChange={(event) => search.onChange(event.target.value)}
             placeholder={search.placeholder}
+            maxLength={SEARCH_MAX_LENGTH}
             className="[[data-slot=dialog-content]_&]:bg-background h-8 min-w-40 flex-1 sm:max-w-[280px]"
           />
         )}

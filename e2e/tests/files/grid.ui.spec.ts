@@ -24,6 +24,7 @@ function file(id: string, name: string, spaceId: string): FileDto {
     runId: null,
     chat_session_id: null,
     packageId: null,
+    agent_name: null,
     mime: "image/png",
     size: 68,
     preview_kind: "image",
@@ -71,12 +72,9 @@ for (const appearance of [
         const rows = deleted
           ? [opaque]
           : [{ ...image, expiresAt: kept ? null : image.expiresAt }, opaque];
+        const data = q ? rows.filter((row) => row.name.includes(q)) : rows;
         return route.fulfill({
-          json: {
-            object: "list",
-            data: q ? rows.filter((row) => row.name.includes(q)) : rows,
-            hasMore: false,
-          },
+          json: { object: "list", data, total: data.length, hasMore: false },
         });
       }
       if (url.pathname === "/api/files/file_grid/keep") {
@@ -208,11 +206,11 @@ for (const view of ["Vue cartes", "Vue tableau"]) {
     const release = Promise.withResolvers<void>();
     try {
       await page.route(/\/api\/orgs\/[^/]+\/files(?:\?|$)/, (route) =>
-        route.fulfill({ json: { object: "list", data: [row], hasMore: false } }),
+        route.fulfill({ json: { object: "list", data: [row], total: 1, hasMore: false } }),
       );
       await page.route(/\/api\/files(?:\?|$)/, async (route) => {
         await release.promise;
-        await route.fulfill({ json: { object: "list", data: [], hasMore: false } });
+        await route.fulfill({ json: { object: "list", data: [], total: 0, hasMore: false } });
       });
       // « Tous les espaces »: the organization's listing.
       const at = addressesOf(browserCtx.org);

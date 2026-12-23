@@ -19,14 +19,18 @@ import {
   gte,
   lte,
   max,
-  exists,
   type SQL,
   type SQLWrapper,
   sql,
 } from "drizzle-orm";
-import { runListConditions, type GlobalRunListFilters } from "../../lib/run-list-filters.ts";
+import {
+  runListConditions,
+  type GlobalRunFilters,
+  type GlobalRunListFilters,
+} from "../../lib/run-list-filters.ts";
 import { projectFields } from "../../lib/list-query.ts";
-import { db, type Db } from "@appstrate/db/client";
+import { db, toRows, type Db } from "@appstrate/db/client";
+import { conversationRunIds } from "@appstrate/db/conversation-runs";
 import type { UnavailableToolReason } from "@appstrate/core/sidecar-types";
 import { toPgSafe } from "@appstrate/db/pg-safe";
 import {
@@ -63,6 +67,7 @@ import { listResponse } from "@appstrate/core/list-query";
 import { olderThanTimestampCursor, scopedWhere, type DbOrTx } from "../../lib/db-helpers.ts";
 import { orgOrSystemFilter } from "../../lib/package-helpers.ts";
 import { type Actor, actorFilter } from "../../lib/actor.ts";
+import { ownConversation } from "../../lib/own-conversation.ts";
 import { runReadCondition } from "../../lib/run-visibility.ts";
 import { readsAgentContent, type SpaceGrant } from "../../lib/permissions.ts";
 import { countsByPackage, recordRunFinished, unreadRunCondition } from "./run-reads.ts";
@@ -96,11 +101,12 @@ import type {
   EnrichedRun,
   RunConnectionUsed,
   RunIntegrationUnboundWire,
+  SubRunsSummary,
   ListEnvelope,
 } from "@appstrate/shared-types";
 import { worstPricingStatus } from "../pricing-provenance.ts";
 import { readOriginRuns } from "./origin-runs.ts";
-import { readSubRuns } from "./sub-runs.ts";
+import { readSubRuns, runSums, summedRunColumns } from "./sub-runs.ts";
 
 export const RUN_HISTORY_FIELDS = ["checkpoint", "result"] as const;
 export type RunHistoryField = (typeof RUN_HISTORY_FIELDS)[number];
@@ -2077,27 +2083,23 @@ export function listScheduleRuns(
 }
 
 /**
- * Runs of `orgId` across the spaces of `grants`, paginated, with optional
- * kind / status / date / package / chat-session / launching-run / tree filters. Powers `GET /api/runs` (one
- * grant, the request's space) and `GET /api/orgs/{orgId}/runs` (one per space
- * the caller reaches): a space where the caller reads every run contributes
- * all of them, any other its actor's own (`runReadCondition`), and a row shows
- * its `input` when its space's grant reads agent content. No grant, no row.
- * Joins `packages.ephemeral` so the response carries the inline flag.
+ * The runs of `orgId` that `grants` open (`readable`: every run of a space where the caller reads
+ * them all, its actor's own elsewhere, `runReadCondition`), and those of them `filters` keep. The
+ * `kind` filter reads `packages`: a query over `filter` LEFT JOINs it.
  */
-export async function listGlobalRuns(
+function globalRunConditions(
   orgId: string,
   grants: readonly SpaceGrant[],
-  options: GlobalRunListFilters & { actor?: Actor | null } = {},
-): Promise<RunListPage> {
+  filters: GlobalRunFilters,
+  actor: Actor | null,
+): { readable: SQL; filter: SQL } {
   const {
-    limit = 20,
-    startingAfter,
     kind,
     status,
     startDate,
     endDate,
     chatSessionId,
+    contextChatSessionId,
     originRunId,
     level,
     rootRunId,
@@ -2107,9 +2109,7 @@ export async function listGlobalRuns(
     ownOnly = false,
     spaceKind,
     spaceIds,
-    fields = null,
-    actor = null,
-  } = options;
+  } = filters;
 
   const readable = and(eq(runs.orgId, orgId), runReadCondition(grants, actor))!;
   const conditions = [readable, ...runListConditions({ status, search })];
@@ -2138,22 +2138,11 @@ export async function listGlobalRuns(
   if (spaceIds) conditions.push(inArray(runs.spaceId, spaceIds));
   if (chatSessionId) {
     conditions.push(eq(runs.originChatSessionId, chatSessionId));
-    conditions.push(
-      actor?.type === "user"
-        ? exists(
-            db
-              .select({ id: chatSessions.id })
-              .from(chatSessions)
-              .where(
-                and(
-                  eq(chatSessions.id, chatSessionId),
-                  eq(chatSessions.orgId, orgId),
-                  eq(chatSessions.userId, actor.id),
-                ),
-              ),
-          )
-        : sql`false`,
-    );
+    conditions.push(ownConversation(orgId, chatSessionId, actor));
+  }
+  if (contextChatSessionId) {
+    conditions.push(inArray(runs.id, conversationRunIds(orgId, contextChatSessionId)));
+    conditions.push(ownConversation(orgId, contextChatSessionId, actor));
   }
 
   // Kind filter via JOINed `packages.ephemeral`. After migration 0017, runs
@@ -2168,19 +2157,51 @@ export async function listGlobalRuns(
   } else if (kind === "package") {
     conditions.push(or(eq(packages.ephemeral, false), isNull(packages.ephemeral))!);
   }
+  return { readable, filter: and(...conditions)! };
+}
 
+/**
+ * One page of those runs. Powers `GET /api/runs` (one grant, the request's space) and
+ * `GET /api/orgs/{orgId}/runs` (one per space the caller reaches): a row shows its `input` when its
+ * space's grant reads agent content. No grant, no row.
+ */
+export async function listGlobalRuns(
+  orgId: string,
+  grants: readonly SpaceGrant[],
+  options: GlobalRunListFilters & { actor?: Actor | null } = {},
+): Promise<RunListPage> {
+  const { limit = 20, startingAfter, fields = null, actor = null, ...filters } = options;
+  const { readable, filter } = globalRunConditions(orgId, grants, filters, actor);
   const agentInput = new Set(
     grants.filter((g) => readsAgentContent(g.permissions)).map((g) => g.spaceId),
   );
   return listRunsWithFilter(
     orgId,
     readable,
-    and(...conditions)!,
+    filter,
     { limit, startingAfter },
     actor,
     (spaceId) => agentInput.has(spaceId),
     fields,
   );
+}
+
+/** What the runs {@link listGlobalRuns} would page through add up to. */
+export async function summarizeGlobalRuns(
+  orgId: string,
+  grants: readonly SpaceGrant[],
+  filters: GlobalRunFilters,
+  actor: Actor | null,
+): Promise<SubRunsSummary> {
+  const kept = db
+    .select(summedRunColumns)
+    .from(runs)
+    .leftJoin(packages, eq(packages.id, runs.packageId))
+    .where(globalRunConditions(orgId, grants, filters, actor).filter);
+  const [summary] = toRows<SubRunsSummary>(
+    await db.execute(sql`SELECT ${runSums} FROM (${kept}) kept`),
+  );
+  return summary!;
 }
 
 /** Enrich one run under its space's grant. Mutation responses have already authorized the run. */

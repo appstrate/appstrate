@@ -52,8 +52,13 @@ A run whose loop the platform hosts launches child runs with the `start_run` too
   frame.
 - **A conversation's runs** are the ones it launched and their whole trees
   (`conversationRunIds`, `@appstrate/db/conversation-runs`): the files and integrations a
-  conversation shows are read over them. The `chat_session_id` filter of the run lists keeps the
-  runs it launched only.
+  conversation shows are read over them, and `context_chat_session_id` keeps them in the run lists.
+  `chat_session_id` keeps the runs it launched only. Both answer the session's author alone
+  (`ownConversation`, `lib/own-conversation.ts`): to anyone else, no run matches.
+- **The sum of a filter.** `GET /api/orgs/{orgId}/runs/summary` answers the figures of `sub_runs`
+  over the runs the organization's list keeps for the same caller and filters
+  (`summarizeGlobalRuns`), so a client needs no page of them to show a total. A matching sub-run
+  counts as a run of its own.
 
 ## Launch
 

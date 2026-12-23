@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** The Agents tab of a conversation's panel: its tree unfolds, an agent opens in place and leads back. */
+/** The Agents tab of a conversation's panel: a chevron unfolds, a line opens the agent's page, which leads back. */
 
 import type { Page } from "@playwright/test";
 import { test, expect } from "../../fixtures/browser.fixture.ts";
@@ -13,13 +13,22 @@ import {
   toolResultEntry,
   userEntry,
 } from "../../helpers/chat-transcript.ts";
+import type { createOrgOnlyClient } from "../../helpers/api-client.ts";
 import { stubRunTree } from "../../helpers/run-tree.ts";
+import type { OrgResult } from "../../helpers/seed.ts";
 
 const CALL = [
   userEntry(1, "Compare les fournisseurs"),
   toolCallEntry(2, { id: "call_1", name: "read_page", arguments: {} }),
   toolResultEntry(3, "call_1", { ok: true }),
 ];
+
+interface PanelFixtures {
+  page: Page;
+  browserCtx: { org: OrgResult };
+  orgOnlyClient: ReturnType<typeof createOrgOnlyClient>;
+}
+type Stub = Awaited<ReturnType<typeof stubRunTree>>;
 
 /** The runs whose transcript the page asks for, in order. */
 function transcriptReads(page: Page): string[] {
@@ -31,69 +40,106 @@ function transcriptReads(page: Page): string[] {
   return reads;
 }
 
-test("the agents tab unfolds with the keyboard, opens an agent in place and leads back", async ({
+/** A conversation whose panel is open, its runs answered by {@link stubRunTree}. */
+async function openPanel(
+  { page, browserCtx, orgOnlyClient }: PanelFixtures,
+  title: string,
+  lead: Parameters<typeof stubRunTree>[2] = {},
+  add: (runs: Stub["runs"]) => void = () => {},
+) {
+  const { orgId, defaultSpaceId } = browserCtx.org;
+  const created = await orgOnlyClient.post(`/orgs/${orgId}/chat/sessions`, { title });
+  expect(created.status()).toBe(201);
+  const { id } = (await created.json()) as { id: string };
+  await mockTranscript(page, orgId, id, [...CALL, assistantText(4, "Voici la comparaison.")]);
+  for (const run of ["veille", "rapport", "fiche"]) await mockRunTranscript(page, run, CALL);
+  const stub = await stubRunTree(page, defaultSpaceId, lead);
+  add(stub.runs);
+  await page.goto(addressesOf(browserCtx.org).chat(ALL_SPACES, id));
+  await page.getByRole("button", { name: "Afficher le contexte" }).click();
+  const panel = page.getByRole("complementary", { name: "Contexte de la conversation" });
+  return {
+    ...stub,
+    panel,
+    line: (name: string) => panel.getByRole("button", { name, exact: true }),
+  };
+}
+
+test("a chevron unfolds, a line opens the agent's page, and the way back finds the list as it was", async ({
   authedPage: page,
   browserCtx,
   orgOnlyClient,
 }) => {
-  const { orgId, defaultSpaceId } = browserCtx.org;
-  const created = await orgOnlyClient.post(`/orgs/${orgId}/chat/sessions`, {
-    title: "Fournisseurs",
-  });
-  expect(created.status()).toBe(201);
-  const { id } = (await created.json()) as { id: string };
-  await mockTranscript(page, orgId, id, [...CALL, assistantText(4, "Voici la comparaison.")]);
-  for (const run of ["veille", "rapport"]) await mockRunTranscript(page, run, CALL);
-  const { treeReads } = await stubRunTree(page, defaultSpaceId, {
-    result: { output: { resume: "Trois fournisseurs comparés.", prix: 1200 } },
-  });
   const transcripts = transcriptReads(page);
-
-  await page.goto(addressesOf(browserCtx.org).chat(ALL_SPACES, id));
-  await page.getByRole("button", { name: "Afficher le contexte" }).click();
-  await page.getByRole("tab", { name: "Outils" }).click();
-  await expect(page.getByText("10 appels faits par 5 agents")).toBeVisible();
-  await page.getByRole("button", { name: "Voir dans Agents" }).click();
-
-  const panel = page.getByRole("tabpanel", { name: "Agents" });
-  await expect(panel.getByText("5 agents", { exact: true })).toBeVisible();
-  const agent = (name: string) => panel.getByRole("button", { name, exact: true });
-  const lead = agent("Veille concurrentielle #42, 3 sous-agents, 1 échec");
+  const { panel, line, treeReads } = await openPanel(
+    { page, browserCtx, orgOnlyClient },
+    "Fournisseurs",
+    { result: { output: { resume: "Trois fournisseurs comparés.", prix: 1200 } } },
+  );
+  // Nobody chose: it opens on the first tab that holds something.
+  await expect(panel.getByRole("tab", { name: /^Agents 5/ })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(panel.getByText("2 lancements", { exact: true })).toBeVisible();
+  const lead = line("Veille concurrentielle #42");
   await expect(lead).toBeVisible();
   expect(treeReads).toEqual([]);
 
   // From its line, Tab reaches the button unfolding its sub-agents: the tree alone is read.
   await lead.focus();
   await page.keyboard.press("Tab");
-  await expect(agent("Sous-agents de Veille concurrentielle")).toBeFocused();
+  const chevron = line("Afficher les sous-agents de Veille concurrentielle");
+  await expect(chevron).toBeFocused();
   await page.keyboard.press("Enter");
-  const report = agent("Rapport comparatif #16, sous-agent de niveau 1, 1 sous-agent");
+  await expect(chevron).toHaveAttribute("aria-expanded", "true");
+  const report = line("Rapport comparatif #16");
   await expect(report).toBeVisible();
-  await expect(agent("Recherche web #119, sous-agent de niveau 1")).toHaveAccessibleDescription(
-    /^échoué · /,
-  );
+  await expect(line("Recherche web #119")).toHaveAccessibleDescription(/^échoué · /i);
   expect(treeReads).toEqual(["veille"]);
   expect(transcripts).toEqual([]);
 
-  // Opened, an agent shows its calls, and the sub-agent opened from there leads back to it.
+  // A sub-agent's page, then the page of the one below it: each way back names what is under it.
+  await report.press("Enter");
+  await expect(line("Retour : Agents")).toBeFocused();
+  await expect(panel.getByRole("heading", { name: "Rapport comparatif #16" })).toBeVisible();
+  await expect.poll(() => transcripts).toEqual(["rapport"]);
+  await line("Fiche fournisseur").press("Enter");
+  await expect(line("Retour : Rapport comparatif #16")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(line("Fiche fournisseur")).toBeFocused();
+  await line("Retour : Agents").press("Enter");
+  await expect(report).toBeFocused();
+  await expect(chevron).toHaveAttribute("aria-expanded", "true");
+  expect(treeReads).toEqual(["veille"]);
+
+  // The panel is narrow on a wide screen too: a result reads in one column.
   await lead.click();
-  await expect(lead).toHaveAttribute("aria-expanded", "true");
-  await expect(panel.getByRole("button", { name: /^Revenir/ })).toHaveCount(0);
-  await expect.poll(() => transcripts).toEqual(["veille"]);
-  // The panel is narrow on a wide screen too: its result reads in one column.
   const [first, second] = await Promise.all(
     ["resume", "prix"].map((key) => panel.getByText(key, { exact: true }).boundingBox()),
   );
   expect(second!.x).toBe(first!.x);
   expect(second!.y).toBeGreaterThan(first!.y);
-  await report.click();
-  await expect(lead).toHaveAttribute("aria-expanded", "false");
-  await expect(agent("Fiche fournisseur, sous-agent de niveau 2")).toBeVisible();
-  await expect.poll(() => transcripts).toEqual(["veille", "rapport"]);
-  await agent("Revenir à Veille concurrentielle").click();
-  await expect(lead).toHaveAttribute("aria-expanded", "true");
-  await expect(lead).toBeFocused();
-  expect(treeReads).toEqual(["veille"]);
+});
+
+test("the assistant's calls are a page of Conversation, and lead to the agents' own", async ({
+  authedPage: page,
+  browserCtx,
+  orgOnlyClient,
+}) => {
+  const { panel, line } = await openPanel({ page, browserCtx, orgOnlyClient }, "Appels");
+  await panel.getByRole("tab", { name: "Conversation" }).click();
+  await panel.getByRole("button", { name: /^Appels de l’assistant/ }).click();
+  await expect(line("Retour : Conversation")).toBeFocused();
+  await expect(panel.getByText(/^10 appels faits par 5 agents/)).toBeVisible();
+  await line("Voir dans Agents").click();
+  await expect(line("Veille concurrentielle #42")).toBeVisible();
+
+  // A call of the thread opens over their list, and takes the focus.
+  const thread = page.getByRole("main");
+  await thread.getByRole("button", { name: "1 action", exact: true }).click();
+  await thread.getByRole("button", { name: /read_page/ }).click();
+  await expect(line("Retour : Appels de l’assistant")).toBeFocused();
 });
 
 test("an agent keeps its full name, long or beside its sub-agents failed and in flight", async ({
@@ -101,118 +147,34 @@ test("an agent keeps its full name, long or beside its sub-agents failed and in 
   browserCtx,
   orgOnlyClient,
 }) => {
-  const { orgId, defaultSpaceId } = browserCtx.org;
-  const created = await orgOnlyClient.post(`/orgs/${orgId}/chat/sessions`, { title: "En cours" });
-  expect(created.status()).toBe(201);
-  const { id } = (await created.json()) as { id: string };
-  await mockTranscript(page, orgId, id, CALL);
-  const { runs } = await stubRunTree(page, defaultSpaceId, {
-    status: "running",
-    started_at: new Date().toISOString(),
-    completed_at: null,
-    duration: null,
-    sub_runs: {
-      total: 5,
-      active: 4,
-      failed: 1,
-      cost: 0.1,
-      cost_pricing_status: "priced",
-      tool_call_count: 9,
+  const long = "Brouillon de réponse aux fournisseurs retenus";
+  const { panel } = await openPanel(
+    { page, browserCtx, orgOnlyClient },
+    "En cours",
+    {
+      status: "running",
+      started_at: new Date().toISOString(),
+      completed_at: null,
+      duration: null,
+      sub_runs: {
+        total: 5,
+        active: 4,
+        failed: 1,
+        cost: 0.1,
+        cost_pricing_status: "priced",
+        tool_call_count: 9,
+      },
     },
-  });
-  runs.find((run) => run.id === "brouillon")!.agent_name =
-    "Brouillon de réponse aux fournisseurs retenus";
-  await page.goto(addressesOf(browserCtx.org).chat(ALL_SPACES, id));
-  await page.getByRole("button", { name: "Afficher le contexte" }).click();
-
-  const nameIsWhole = async (tab: string, text: RegExp) => {
-    const name = page.getByRole("tabpanel", { name: tab }).getByText(text).first();
-    await expect(name).toBeVisible();
-    // Where the name's own text ends, against the box that cuts it: the number after it may be cut.
-    const past = await name.evaluate((own) => {
-      let box: Element = own;
-      while (getComputedStyle(box).display === "inline") box = box.parentElement!;
-      const text = document.createRange();
-      text.selectNodeContents(own.firstChild!);
-      const [end, edge] = [text.getBoundingClientRect(), box.getBoundingClientRect()];
-      return Math.max(end.right - edge.right, end.bottom - edge.bottom);
-    });
-    expect(past).toBeLessThanOrEqual(0.5);
-  };
-  await nameIsWhole("Résumé", /^Veille concurrentielle/);
-  await page.getByRole("tab", { name: "Agents" }).click();
-  await nameIsWhole("Agents", /^Veille concurrentielle/);
-  await nameIsWhole("Agents", /^Brouillon de réponse aux fournisseurs retenus/);
-});
-
-test("back from a file, an agent whose tree is read again leaves the focus where the reader took it", async ({
-  authedPage: page,
-  browserCtx,
-  orgOnlyClient,
-}) => {
-  const { orgId, defaultSpaceId } = browserCtx.org;
-  const created = await orgOnlyClient.post(`/orgs/${orgId}/chat/sessions`, { title: "Fichier" });
-  expect(created.status()).toBe(201);
-  const { id } = (await created.json()) as { id: string };
-  await mockTranscript(page, orgId, id, CALL);
-  await mockRunTranscript(page, "rapport", CALL);
-  await stubRunTree(page, defaultSpaceId);
-  // The tree waits for the test once asked to: a slow read.
-  let release = () => {};
-  let held: Promise<void> | undefined;
-  await page.route(/\/runs\?.*root_run_id=/, async (route) => {
-    await held;
-    await route.fallback();
-  });
-  const file = {
-    object: "file",
-    id: "file_1",
-    uri: "appfile://file_1",
-    name: "comparatif.txt",
-    spaceId: defaultSpaceId,
-    purpose: "agent_output",
-    runId: "rapport",
-    mime: "text/plain",
-    size: 12,
-    createdAt: "2026-10-16T10:00:00Z",
-    expiresAt: null,
-    preview_kind: null,
-    capabilities: { metadata: true, preview: false, download: true, keep: false, delete: false },
-  };
-  await page.route(/\/files\?.*runId=rapport/, (route) =>
-    route.fulfill({ json: { object: "list", data: [file], hasMore: false } }),
+    (runs) => {
+      runs.find((run) => run.id === "brouillon")!.agent_name = long;
+    },
   );
-  await page.route(/\/files\/file_1$/, (route) => route.fulfill({ json: file }));
-
-  await page.clock.install();
-  await page.goto(addressesOf(browserCtx.org).chat(ALL_SPACES, id));
-  await page.getByRole("button", { name: "Afficher le contexte" }).click();
-  await page.getByRole("tab", { name: "Agents" }).click();
-  await page.getByRole("button", { name: "Sous-agents de Veille concurrentielle" }).click();
-  const report = page.getByRole("button", { name: /^Rapport comparatif #16, sous-agent/ });
-
-  /** Opens the agent's file, and closes it once the cache let go of the tree, its next read held. */
-  const readFileAndReturn = async () => {
-    await page.getByRole("button", { name: /comparatif\.txt/ }).click();
-    await expect(report).toHaveCount(0);
-    await page.clock.fastForward("10:00");
-    held = new Promise((resolve) => (release = resolve));
-    await page.getByRole("button", { name: "Revenir à l’agent" }).click();
-    await expect(page.getByRole("tabpanel", { name: "Agents" })).toBeVisible();
-    await expect(report).toHaveCount(0);
-  };
-
-  await report.click();
-  await readFileAndReturn();
-  // The reader waited: the line they left takes the focus back.
-  release();
-  await expect(report).toBeFocused();
-
-  await readFileAndReturn();
-  const composer = page.getByRole("textbox").last();
-  await composer.click();
-  await expect(composer).toBeFocused();
-  release();
-  await expect(report).toHaveAttribute("aria-expanded", "true");
-  await expect(composer).toBeFocused();
+  for (const text of ["Veille concurrentielle", long]) {
+    const name = panel.getByText(text).first();
+    await expect(name).toBeVisible();
+    // A name past its two lines would be higher than the box that cuts it.
+    expect(await name.evaluate((box) => box.scrollHeight - box.clientHeight)).toBeLessThanOrEqual(
+      1,
+    );
+  }
 });

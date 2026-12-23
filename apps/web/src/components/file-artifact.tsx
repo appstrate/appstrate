@@ -25,7 +25,6 @@ import {
   LinkIcon,
   Maximize2Icon,
   Minimize2Icon,
-  XIcon,
 } from "lucide-react";
 import { formatBytes } from "../lib/format-bytes";
 import {
@@ -56,7 +55,6 @@ export function FileArtifact({
   fallbackName = "",
   showName = true,
   openInNewTab = true,
-  onClose,
   className,
 }: {
   fileId: string;
@@ -76,8 +74,6 @@ export function FileArtifact({
   showName?: boolean;
   /** Off on the reader page, which that action opens. */
   openInNewTab?: boolean;
-  /** Where the frame IS the container (the chat's side panel): closing it closes that. */
-  onClose?: { label: string; onClick: () => void };
   className?: string;
 }) {
   const { t } = useTranslation("files");
@@ -166,9 +162,6 @@ export function FileArtifact({
               void (fullscreen ? document.exitFullscreen() : frameRef.current?.requestFullscreen())
             }
           />
-          {onClose && (
-            <ArtifactAction icon={XIcon} label={onClose.label} onClick={onClose.onClick} />
-          )}
         </ArtifactActions>
       </ArtifactHeader>
       <ArtifactContent>

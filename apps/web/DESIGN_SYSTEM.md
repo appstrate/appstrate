@@ -1268,7 +1268,7 @@ its reasonings (`ReasoningText`) under its line, with no second line repeating t
 first call on it is a rail of steps of the same height: a reasoning (`ReasoningBlock`, led by a
 brain) is then a line of its own that opens its text under it, a call
 (`ToolCallLine` given `onOpen`) is a button, darkening under the pointer like the group's trigger,
-that opens it on its line of the panel's Tools tab, its raw input / output there. A failed call is
+that opens its page of the context panel, its raw input / output there. A failed call is
 marked, not told: no red border or lead icon, no message under its line, and a small red cross
 (`FailedGlyph`, named « Échec · HTTP 404 » for assistive tech) ends the line; only what ends the
 turn stays red. The turn's system steps follow the Journal's rule: an error or a warning on its own
@@ -1303,38 +1303,41 @@ the header, muted, on the column's edge: the run's files, as they are published 
 The model picker is `model-select.tsx`, whose list is the shared `ModelPickerList` (section 5). The thread sits on the
 canvas, surfaces on it are white cards, and heights hold across states (no jump).
 The context panel (`modules/chat/conversation-sidebar.tsx`) is transparent on that
-canvas and floats beside the thread: its cards and its previewed file are `Card` /
-`FileArtifact` with `FLOATING_FRAME` (`rounded-2xl shadow-xs`), the one place a card
-takes a shadow outside what floats over the page. It opens on the Summary, which reads
-without scrolling: the title and its gist, then the activity in one view (its agents, its
-files and its integration calls, lookups included, the latest of each on one line, a
-failure on its own line, each group leading to its tab; an agent's line leads with its tile and
-opens it on its line of Agents, as a call opens on its line of Tools); with nothing yet, an `EmptyState`
-saying what will show there, and an unsaved conversation's `EmptyState` as on the other tabs.
-Beside it, Agents, Files, Tools and Info. Each tab is an icon, named by its accessible name and a
-tooltip, so the tabs fit any width of the panel. Each group of the
-Summary stands on its own read (waiting in its shape, or saying its failure in its place);
-the calls, held by the conversation, show at once. Info (`conversation-info.tsx`) shows the
-models and tokens, the reader's access and the details as titled sections, always open; for an
-unsaved conversation, the access alone. Tools lists the
-calls as the open chat holds them, the turn in flight included, else as stored
-(`@appstrate/module-chat/conversation-tools`, `live-conversation`), named as their cards
-name them (`tool-presentation.ts`), lookups behind a switch the panel keeps.
-It is titled « Appels de l’assistant » and ends on one line counting its agents' calls, leading to
-Agents. Each call is drawn with the thread's own step line (`CallLine`, `@appstrate/ui/transcript/call-step`, which
-the thread's `ToolCallLine` draws too), here a disclosure (`CallStep`): the bare 16px icon in
-the line's muted tone, label, id, chevron, a failure said by the small red cross named by its
-outcome (its message in the detail only), and the call's detail (`ToolCallDetail`, `@appstrate/ui/transcript/tool-response-detail`) opening
-inline under it, led by « Voir dans le fil ». Each turn's heading counts its calls with the group
-line's own words (`activityCounts`); a call opened from the thread or the Summary opens on its line
-of Tools, in view, listed even when it is a lookup the switch hides. Agents
-(`modules/chat/conversation-agents-tab.tsx`) is the tree of the runs the conversation launched, under
-a head counting them all, sub-agents included, with their cost. A line's cost is its tree's; its own
-is told apart once open. A line's name is cut before what follows it; its facts wrap rather than be
-cut. The chevron (`UnfoldLead`) unfolds its sub-agents; the line opens its detail, one item open at a
-time, a call or an agent, led by the way back to where it was opened from. « Voir dans le fil » is
-for the agents the conversation launched itself: a sub-agent has no line there. A file opened from the Summary leads
-back to it. Its height follows its content (the conversation's whole height for a previewed file); its
+canvas and floats beside the thread as ONE block (`rounded-2xl shadow-xs`), whatever it shows, the
+one place a card takes a shadow outside what floats over the page. It has three tabs, each named by its text and
+followed by how many it holds: Agents (and how many of them go), Files, Conversation. Nobody having
+chosen, it opens on the first that holds something; what happens while it is open never moves the
+reader to another tab. Past the panel's width the tabs scroll sideways.
+A line opens a PAGE over its tab (`PanelPage`, `conversation-panel-page.tsx`): an agent of any level,
+a file, the assistant's calls, one call, the reader's access. Its band holds the way back, named
+after what is under it, and the page's actions; its title and its sections scroll under it. Pages
+stack; what they cover stays mounted and hidden (`<Activity>`), so the way back finds the search,
+the unfolded lines, the scroll and the focus as they were. What the thread opens (a call, a run, a
+file) is the same page, over its own tab. « Voir dans le fil » is for what the thread draws: a call,
+an agent the conversation launched itself. On the phone the panel is a sheet and each band ends on
+its close button; on the desktop the header's toggle closes it.
+On a line the chevron (`UnfoldLead`) only ever unfolds, the rest of the line only ever opens its page.
+Agents (`conversation-agents-tab.tsx`) lists the runs the conversation launched, five sub-agents
+under a line once unfolded, then a link to its page, which lists them all: those that go, those that
+failed, the others. A line's facts say what matters at its stage: what is over and what is left
+while its sub-agents go, its duration and its tree's cost once done, its failure in red. Its name
+takes two lines at most; its facts wrap rather than be cut. Files (`conversation-files-tab.tsx`)
+says of each file its size and the agent that produced it, or that it was attached.
+Past ten rows both lists have the same tools (`panel-list-toolbar.tsx`): a search and filters stuck
+at the top, asked of the server, and groups by date with the conversation list's own headings (Agents
+puts those that go in a group before them). A search or a filter over Agents is a flat list of every
+level, each sub-agent naming its parent.
+Conversation (`conversation-overview.tsx`) is what the conversation is: how full its context is and
+how often its history was summed up, its model and tokens, its integrations, then a line to the
+page of the assistant's calls and one to the reader's access, then its details. The calls page
+(`assistant-calls-page.tsx`) lists the calls as the open chat holds them, the turn in flight
+included, else as stored (`@appstrate/module-chat/conversation-tools`, `live-conversation`), by turn,
+the latest first, lookups behind a filter, each drawn with the thread's own step line (`CallLine`,
+`@appstrate/ui/transcript/call-step`) and named as its card names it (`tool-presentation.ts`); its last
+line counts the agents' own calls and leads to Agents. A call's page shows its detail
+(`ToolCallDetail`, `@appstrate/ui/transcript/tool-response-detail`) and the agent it launched. An
+unsaved conversation has the access alone.
+The panel's height follows its content (the conversation's whole height for a file); its
 width is one for every tab (400 px by default, from 300 px to 60% of the chat area), remembered
 per browser (`appstrate:chat:contextWidth`), so switching tabs never changes it. Both widths, the sidebar's
 and this one, are a `createPanelWidthStore` (`stores/panel-width-store.ts`). `PanelResizeHandle` (`components/panel-resize.tsx`) is the one resize

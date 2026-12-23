@@ -24,66 +24,58 @@ export type FileDto =
   paths["/api/files"]["get"]["responses"][200]["content"]["application/json"]["data"][number];
 
 export interface FileListFilters {
-  /** Every space the reader reaches (`GET /api/orgs/{orgId}/files`) instead of the current one. */
-  spanning?: boolean;
   search?: string;
   purpose?: "user_upload" | "agent_output";
   runId?: string;
-  contextChatSessionId?: string;
   limit?: number;
   enabled?: boolean;
 }
 
-/**
- * List files (gallery + run tab); scope headers ride in the query key. `spanning`: every space's
- * the reader reaches, each row granted by its own space (a conversation of « Tous les espaces »).
- */
+/** The current space's files, one page; scope headers ride in the query key. */
 export function useFiles(filters: FileListFilters = {}) {
   const scope = useOrgScope();
-  // A run or a conversation shows its files incidentally; neither implies `files:read`.
+  // A run shows its files incidentally: it does not imply `files:read`.
   const { can } = usePermissions();
-  const spanning = !!filters.spanning;
-  const across = useListScope(spanning, can("files:read"));
   const query = {
     purpose: filters.purpose,
     runId: filters.runId,
-    context_chat_session_id: filters.contextChatSessionId,
     q: filters.search,
     limit: filters.limit,
   };
-  const inSpace = $api.useQuery(
+  return $api.useQuery(
     "get",
     "/api/files",
     { params: { query, header: scope.header } },
-    { enabled: !spanning && can("files:read") && scope.enabled && filters.enabled !== false },
+    { enabled: can("files:read") && scope.enabled && filters.enabled !== false },
   );
-  const inOrg = $api.useQuery(
-    "get",
-    "/api/orgs/{orgId}/files",
-    { params: { path: { orgId: across.orgId ?? "" }, query } },
-    {
-      enabled: spanning && across.enabled && filters.enabled !== false,
-    },
-  );
-  return spanning ? inOrg : inSpace;
 }
 
-/** The gallery's (or one run's) files, keyset-paged; `spanning`, every space's the reader reaches. The `[method, path]` prefix lets write invalidations reach it; the extra segment keeps it apart from `useFiles`. */
+/** The gallery's (or one run's, or one conversation's) files, keyset-paged; `spanning`, every space's the reader reaches. The `[method, path]` prefix lets write invalidations reach it; the extra segment keeps it apart from `useFiles`. */
 export function useFilesPaged(
-  filters: Pick<FileListFilters, "search" | "purpose" | "runId" | "limit"> & {
+  filters: FileListFilters & {
+    /** Every space the reader reaches (`GET /api/orgs/{orgId}/files`) instead of the current one. */
     spanning?: boolean;
     /** The files the runs of this agent (`@scope/name`) produced. */
     packageId?: string;
+    /** The files of this conversation: those attached to it, those its runs read or produced. */
+    contextChatSessionId?: string;
   } = {},
 ) {
   const spanning = !!filters.spanning;
   const header = useOrgScope().header;
   const scope = useListScope(spanning, usePermissions().can("files:read"));
-  const filesScope = JSON.stringify([scope.orgId, scope.keySpace, filters.runId]);
+  const filesScope = JSON.stringify([
+    scope.orgId,
+    scope.keySpace,
+    filters.runId,
+    // A conversation's filters are its views: only the search keeps the rows of the one before.
+    ...(filters.contextChatSessionId ? [filters.contextChatSessionId, filters.purpose] : []),
+  ]);
   const query = {
     purpose: filters.purpose,
     runId: filters.runId,
     packageId: filters.packageId,
+    context_chat_session_id: filters.contextChatSessionId,
     q: filters.search || undefined,
     limit: filters.limit ?? 25,
   };
@@ -96,7 +88,7 @@ export function useFilesPaged(
     queryFn: ({ pageParam, signal }) =>
       fetchFilePage(scope.acrossOrgId, { ...query, startingAfter: pageParam }, header, signal),
     ...keysetPaging,
-    enabled: scope.enabled,
+    enabled: scope.enabled && filters.enabled !== false,
     // The previous result stays on screen while a new search, purpose or agent loads.
     meta: { filesScope },
     placeholderData: (previous, previousQuery) =>

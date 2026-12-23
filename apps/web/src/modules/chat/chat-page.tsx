@@ -46,6 +46,7 @@ import {
   conversationSidebarReducer,
   heldLocalUrl,
   readContextTab,
+  threadItemPage,
   type ConversationSidebarTab,
 } from "./conversation-sidebar-state";
 import { useConversationContextViews } from "./use-conversation-tabs";
@@ -80,9 +81,8 @@ export function ChatModulePage() {
   const { conversationId } = useParams<{ conversationId?: string }>();
   const navigate = useNavigate();
   const chat = useChatPath();
-  // Context starts closed on every viewport. Selecting a context tab or
-  // presenting any file (including the single file a run just produced)
-  // expands it through the reducer's single action path.
+  // Context starts closed on every viewport. Selecting a context tab or opening
+  // something of the thread expands it through the reducer's single action path.
   const [sidebarState, dispatchSidebar] = useReducer(
     conversationSidebarReducer,
     INITIAL_CONVERSATION_SIDEBAR_STATE,
@@ -178,21 +178,21 @@ export function ChatModulePage() {
     () => pickerCredentials(credentials ?? [], userId ?? undefined),
     [credentials, userId],
   );
-  // One presentation interface for both direct clicks and the automatic
-  // presentation of a run's single produced file. There is intentionally no
-  // trigger/source policy here: selecting a file always opens the same
-  // Preview tab in the same sidebar.
+  // What the thread opens (a file, a call, an agent) shows as its page of the context panel.
   const presentFile = useCallback<OpenFile>(
     (file) =>
       dispatchSidebar({
-        type: "show-file",
-        file: "local" in file ? { local: file.local, url: URL.createObjectURL(file.local) } : file,
+        type: "show-page",
+        page: {
+          kind: "file",
+          file:
+            "local" in file ? { local: file.local, url: URL.createObjectURL(file.local) } : file,
+        },
       }),
     [],
   );
-  // A call or a run the thread opens shows on its line of its tab: Tools or Runs.
   const presentThreadItem = useCallback<OpenThreadItem>(
-    (item) => dispatchSidebar({ type: "show-item", item }),
+    (item) => dispatchSidebar({ type: "show-page", page: threadItemPage(item) }),
     [],
   );
   // A picked file's object URL lives while the panel holds it. The panel starts empty, so

@@ -44,6 +44,7 @@ function file(
     runId: null,
     chat_session_id: null,
     packageId: null,
+    agent_name: null,
     mime,
     size: 120,
     preview_kind: previewKind,
@@ -84,7 +85,10 @@ async function stubFiles(context: BrowserContext, opts: StubOptions) {
     if (!match) return route.fallback();
     const [, org, id, sub] = match;
     if (id === undefined) {
-      return route.fulfill({ json: { object: "list", data: opts.files, hasMore: false } });
+      const { files } = opts;
+      return route.fulfill({
+        json: { object: "list", data: files, total: files.length, hasMore: false },
+      });
     }
     const found = opts.files.find((f) => f.id === id);
     if (!found) return route.fulfill({ status: 404, json: { code: "not_found" } });

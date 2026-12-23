@@ -4494,6 +4494,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/orgs/{orgId}/runs/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Add up the runs of a filter across the organization's spaces
+         * @description What the runs `GET /api/orgs/{orgId}/runs` lists for the same caller and the same filters add up to, whatever their number: how many, how many still go or failed, their cost and their tool calls. Takes that list's filters; `limit`, `startingAfter` and `fields` are rejected with `400`, as is any other query parameter. A sub-run that matches counts as a run of its own. When no run matches, `total`, `active`, `failed` and `tool_call_count` are 0, `cost` and `cost_pricing_status` are null. A space the caller holds no role in (a `closed` space not joined, a `private` space they are not a member of) contributes nothing, and a credential pinned to a space (a space API key, a space-bound MCP token) reaches that space only. No `X-Space-Id`: the organization is the path's. An end-user is refused with `403`.
+         */
+        get: operations["getOrgRunsSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/orgs/{orgId}/runs/{id}": {
         parameters: {
             query?: never;
@@ -9059,13 +9079,13 @@ export interface components {
             } | null;
             /** @description What the runs below this run in its run tree add up to, at every depth and without the run itself. Null when none is below it. On a tree's root: every run whose `root_run_id` is this run, one whose parent was deleted included; on a run inside a tree: its children and theirs. A run with an `origin_run_id` and no `root_run_id` is counted under no run: it was launched through the MCP server, or the root of its tree was deleted. */
             sub_runs: {
-                /** @description Every run below. */
+                /** @description How many runs. */
                 total: number;
                 /** @description Those not terminal yet. */
                 active: number;
                 /** @description Those that ended `failed` or `timeout`. */
                 failed: number;
-                /** @description The sum of their costs in USD, without this run's own. Null when none has a cost; a run's cost is written when it ends. */
+                /** @description The sum of their costs in USD. Null when none has a cost; a run's cost is written when it ends. */
                 cost: number | null;
                 /**
                  * @description The worst `cost_pricing_status` among them: `unpriced`, else `partial`, else `priced`. Null when none carries one.
@@ -9289,13 +9309,13 @@ export interface components {
             } | null;
             /** @description What the runs below this run in its run tree add up to, at every depth and without the run itself. Null when none is below it. On a tree's root: every run whose `root_run_id` is this run, one whose parent was deleted included; on a run inside a tree: its children and theirs. A run with an `origin_run_id` and no `root_run_id` is counted under no run: it was launched through the MCP server, or the root of its tree was deleted. */
             sub_runs?: {
-                /** @description Every run below. */
+                /** @description How many runs. */
                 total: number;
                 /** @description Those not terminal yet. */
                 active: number;
                 /** @description Those that ended `failed` or `timeout`. */
                 failed: number;
-                /** @description The sum of their costs in USD, without this run's own. Null when none has a cost; a run's cost is written when it ends. */
+                /** @description The sum of their costs in USD. Null when none has a cost; a run's cost is written when it ends. */
                 cost: number | null;
                 /**
                  * @description The worst `cost_pricing_status` among them: `unpriced`, else `partial`, else `priced`. Null when none carries one.
@@ -15827,6 +15847,8 @@ export interface operations {
                             chat_session_id: string | null;
                             /** @description Producing agent package id, or null. */
                             packageId: string | null;
+                            /** @description The agent of the run that produced the file, as copied on that run at launch (an inline run's own name included). Null for a `user_upload`, whether a run or a chat session holds it, and once the run is gone. */
+                            agent_name: string | null;
                             /** @description Display name. Degrades to the generic `"file"` when the caller lacks the `metadata` capability (a non-creator run reader of a `user_upload`) — the real filename is withheld. */
                             name: string;
                             /** @description MIME type. Degrades to `application/octet-stream` when the caller lacks the `metadata` capability. */
@@ -15862,6 +15884,8 @@ export interface operations {
                             createdAt: string;
                         }[];
                         hasMore: boolean;
+                        /** @description How many files match the filters, whatever the page and the cursor. */
+                        total: number;
                     };
                 };
             };
@@ -15912,6 +15936,8 @@ export interface operations {
                         chat_session_id: string | null;
                         /** @description Producing agent package id, or null. */
                         packageId: string | null;
+                        /** @description The agent of the run that produced the file, as copied on that run at launch (an inline run's own name included). Null for a `user_upload`, whether a run or a chat session holds it, and once the run is gone. */
+                        agent_name: string | null;
                         /** @description Display name. Degrades to the generic `"file"` when the caller lacks the `metadata` capability (a non-creator run reader of a `user_upload`) — the real filename is withheld. */
                         name: string;
                         /** @description MIME type. Degrades to `application/octet-stream` when the caller lacks the `metadata` capability. */
@@ -16099,6 +16125,8 @@ export interface operations {
                         chat_session_id: string | null;
                         /** @description Producing agent package id, or null. */
                         packageId: string | null;
+                        /** @description The agent of the run that produced the file, as copied on that run at launch (an inline run's own name included). Null for a `user_upload`, whether a run or a chat session holds it, and once the run is gone. */
+                        agent_name: string | null;
                         /** @description Display name. Degrades to the generic `"file"` when the caller lacks the `metadata` capability (a non-creator run reader of a `user_upload`) — the real filename is withheld. */
                         name: string;
                         /** @description MIME type. Degrades to `application/octet-stream` when the caller lacks the `metadata` capability. */
@@ -28256,6 +28284,8 @@ export interface operations {
                             chat_session_id: string | null;
                             /** @description Producing agent package id, or null. */
                             packageId: string | null;
+                            /** @description The agent of the run that produced the file, as copied on that run at launch (an inline run's own name included). Null for a `user_upload`, whether a run or a chat session holds it, and once the run is gone. */
+                            agent_name: string | null;
                             /** @description Display name. Degrades to the generic `"file"` when the caller lacks the `metadata` capability (a non-creator run reader of a `user_upload`) — the real filename is withheld. */
                             name: string;
                             /** @description MIME type. Degrades to `application/octet-stream` when the caller lacks the `metadata` capability. */
@@ -28291,6 +28321,8 @@ export interface operations {
                             createdAt: string;
                         }[];
                         hasMore: boolean;
+                        /** @description How many files match the filters, whatever the page and the cursor. */
+                        total: number;
                     };
                 };
             };
@@ -28337,6 +28369,8 @@ export interface operations {
                         chat_session_id: string | null;
                         /** @description Producing agent package id, or null. */
                         packageId: string | null;
+                        /** @description The agent of the run that produced the file, as copied on that run at launch (an inline run's own name included). Null for a `user_upload`, whether a run or a chat session holds it, and once the run is gone. */
+                        agent_name: string | null;
                         /** @description Display name. Degrades to the generic `"file"` when the caller lacks the `metadata` capability (a non-creator run reader of a `user_upload`) — the real filename is withheld. */
                         name: string;
                         /** @description MIME type. Degrades to `application/octet-stream` when the caller lacks the `metadata` capability. */
@@ -29949,9 +29983,6 @@ export interface operations {
             query?: {
                 /** @description Filter runs by user. `me` is the only accepted value and returns strictly the runs the caller launched — even where they hold `runs:read-all` — composed with every other filter on this operation. Omit (or send an empty value) for every run the caller may see. Any other value — an arbitrary user id, for instance — is rejected with `400`; it is never ignored, so a filtered response is never silently widened. */
                 user?: "me";
-                limit?: number;
-                /** @description Cursor: the id of the last run of the previous page. Follow the `Link; rel="next"` header instead of building it. */
-                startingAfter?: string;
                 /** @description Filter runs by kind. Omit (or send an empty value) for every kind. Any value outside the enum is rejected with `400`; it is never ignored, so a filtered response is never silently widened. */
                 kind?: "all" | "package" | "inline";
                 /** @description Filter runs by lifecycle status: one or several of `pending`, `running`, `success`, `failed`, `timeout`, `cancelled`, comma-separated on the wire (`status=failed,timeout` returns both). Omit (or send an empty value) for every status. Any value outside the set is rejected with `400` — for the whole list, never by dropping the offending member, so a filtered response is never silently widened. */
@@ -29960,8 +29991,10 @@ export interface operations {
                 start_date?: string;
                 /** @description RFC 3339 date and time with an explicit timezone offset or Z. */
                 end_date?: string;
-                /** @description Return only runs launched from this chat session. */
+                /** @description Return only the runs this chat session launched itself; `context_chat_session_id` adds those below them. */
                 chat_session_id?: string;
+                /** @description Return every run of this chat session: those it launched and every run of their trees (`root_run_id`), at every depth. A run one of them launched through the MCP server is not among them. Composes with every other filter. Only the session's author is answered; for anyone else, as for an unknown session, no run matches. */
+                context_chat_session_id?: string;
                 /** @description Return only the runs this run launched with a tool call: its child runs (`start_run`) and the runs its calls to the MCP server launched. Composes with every other filter; a run the caller does not reach launches none it can read. */
                 origin_run_id?: string;
                 /** @description Keep one level of the run trees: `root` for the runs that belong to no tree but their own (`root_run_id` null: a plain run, a tree's root, a run launched through the MCP server), `sub` for the runs inside a tree. Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
@@ -29976,10 +30009,13 @@ export interface operations {
                 packageId?: string;
                 /** @description Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run) and the error it ended on, case-insensitively and anywhere in the value. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`. */
                 q?: components["parameters"]["RunSearch"];
-                /** @description Comma-separated allowlist of fields to return per run (`id` is always included); omit for the full row. A row carries only what is selected, so `result` and `input` — the unbounded payloads — are not read from the database unless listed (`input` is also read for `file_counts`). An unknown field is rejected with `400`. */
-                fields?: components["parameters"]["RunFields"];
                 /** @description When true, only the runs the caller has not read yet are returned (`unread` on each row). Read state is per recipient: a run finished for a dashboard user is unread for that user only. A value that is neither `true` nor `false` is rejected with `400`. */
                 unread?: boolean;
+                limit?: number;
+                /** @description Cursor: the id of the last run of the previous page. Follow the `Link; rel="next"` header instead of building it. */
+                startingAfter?: string;
+                /** @description Comma-separated allowlist of fields to return per run (`id` is always included); omit for the full row. A row carries only what is selected, so `result` and `input` — the unbounded payloads — are not read from the database unless listed (`input` is also read for `file_counts`). An unknown field is rejected with `400`. */
+                fields?: components["parameters"]["RunFields"];
             };
             header?: never;
             path: {
@@ -30008,7 +30044,103 @@ export interface operations {
                     };
                 };
             };
-            /** @description Invalid query: a parameter the list does not take, an unknown `user` value, a malformed date, … */
+            /** @description Invalid query: a parameter the operation does not take, an unknown `user` value, a malformed date, … */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getOrgRunsSummary: {
+        parameters: {
+            query?: {
+                /** @description Filter runs by user. `me` is the only accepted value and returns strictly the runs the caller launched — even where they hold `runs:read-all` — composed with every other filter on this operation. Omit (or send an empty value) for every run the caller may see. Any other value — an arbitrary user id, for instance — is rejected with `400`; it is never ignored, so a filtered response is never silently widened. */
+                user?: "me";
+                /** @description Filter runs by kind. Omit (or send an empty value) for every kind. Any value outside the enum is rejected with `400`; it is never ignored, so a filtered response is never silently widened. */
+                kind?: "all" | "package" | "inline";
+                /** @description Filter runs by lifecycle status: one or several of `pending`, `running`, `success`, `failed`, `timeout`, `cancelled`, comma-separated on the wire (`status=failed,timeout` returns both). Omit (or send an empty value) for every status. Any value outside the set is rejected with `400` — for the whole list, never by dropping the offending member, so a filtered response is never silently widened. */
+                status?: components["parameters"]["RunStatusFilter"];
+                /** @description RFC 3339 date and time with an explicit timezone offset or Z. */
+                start_date?: string;
+                /** @description RFC 3339 date and time with an explicit timezone offset or Z. */
+                end_date?: string;
+                /** @description Return only the runs this chat session launched itself; `context_chat_session_id` adds those below them. */
+                chat_session_id?: string;
+                /** @description Return every run of this chat session: those it launched and every run of their trees (`root_run_id`), at every depth. A run one of them launched through the MCP server is not among them. Composes with every other filter. Only the session's author is answered; for anyone else, as for an unknown session, no run matches. */
+                context_chat_session_id?: string;
+                /** @description Return only the runs this run launched with a tool call: its child runs (`start_run`) and the runs its calls to the MCP server launched. Composes with every other filter; a run the caller does not reach launches none it can read. */
+                origin_run_id?: string;
+                /** @description Keep one level of the run trees: `root` for the runs that belong to no tree but their own (`root_run_id` null: a plain run, a tree's root, a run launched through the MCP server), `sub` for the runs inside a tree. Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
+                level?: "root" | "sub";
+                /** @description Return only the sub-runs of this root, at every depth (the runs whose `root_run_id` is it); the root itself is not returned, and a run inside a tree is the root of none. Composes with every other filter. */
+                root_run_id?: string;
+                /** @description Narrow the list to the runs of team spaces (`team`) or of personal spaces (`personal`) among the spaces the caller reaches. It only narrows, never widens: when no reached space matches, the page is empty (`total: 0`). Omit (or send an empty value) for every reached space. Any value outside the enum is rejected with `400`. */
+                space_kind?: "team" | "personal";
+                /** @description Narrow the runs to those of these spaces, comma-separated on the wire (`spaceId=spc_a,spc_b`). It only narrows, never widens: a space the caller does not reach matches nothing, so when none is reached the page is empty (`total: 0`). Composes with `space_kind`. A value that is not a space id, or more than 100 ids, is rejected with `400`. Omit (or send an empty value) for every reached space. */
+                spaceId?: string[];
+                /** @description Return only the runs of this agent (`@scope/name`). A package the caller cannot read yields an empty page, not a refusal. A value that is not a package id is rejected with `400`; an empty value reads as absent. */
+                packageId?: string;
+                /** @description Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run) and the error it ended on, case-insensitively and anywhere in the value. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`. */
+                q?: components["parameters"]["RunSearch"];
+                /** @description When true, only the runs the caller has not read yet are returned (`unread` on each row). Read state is per recipient: a run finished for a dashboard user is unread for that user only. A value that is neither `true` nor `false` is rejected with `400`. */
+                unread?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description Organization ID. */
+                orgId: components["parameters"]["OrgIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the matching runs add up to. */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "object": "runs_summary",
+                     *       "total": 214,
+                     *       "active": 5,
+                     *       "failed": 3,
+                     *       "cost": 4.27,
+                     *       "cost_pricing_status": "priced",
+                     *       "tool_call_count": 1890
+                     *     }
+                     */
+                    "application/json": {
+                        /** @enum {string} */
+                        object: "runs_summary";
+                        /** @description How many runs. */
+                        total: number;
+                        /** @description Those not terminal yet. */
+                        active: number;
+                        /** @description Those that ended `failed` or `timeout`. */
+                        failed: number;
+                        /** @description The sum of their costs in USD. Null when none has a cost; a run's cost is written when it ends. */
+                        cost: number | null;
+                        /**
+                         * @description The worst `cost_pricing_status` among them: `unpriced`, else `partial`, else `priced`. Null when none carries one.
+                         * @enum {string|null}
+                         */
+                        cost_pricing_status: "priced" | "partial" | "unpriced" | null;
+                        /** @description The sum of their `tool_call_count`. Null as soon as one of them has none recorded. */
+                        tool_call_count: number | null;
+                    };
+                };
+            };
+            /** @description Invalid query: a parameter the operation does not take, an unknown `user` value, a malformed date, … */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -33494,9 +33626,6 @@ export interface operations {
             query?: {
                 /** @description Filter runs by user. `me` is the only accepted value and returns strictly the runs the caller launched — even where they hold `runs:read-all` — composed with every other filter on this operation. Omit (or send an empty value) for every run the caller may see. Any other value — an arbitrary user id, for instance — is rejected with `400`; it is never ignored, so a filtered response is never silently widened. */
                 user?: "me";
-                limit?: number;
-                /** @description Cursor: the id of the last run of the previous page. Follow the `Link; rel="next"` header instead of building it. */
-                startingAfter?: string;
                 /** @description Filter runs by kind. Omit (or send an empty value) for every kind. Any value outside the enum is rejected with `400`; it is never ignored, so a filtered response is never silently widened. */
                 kind?: "all" | "package" | "inline";
                 /** @description Filter runs by lifecycle status: one or several of `pending`, `running`, `success`, `failed`, `timeout`, `cancelled`, comma-separated on the wire (`status=failed,timeout` returns both). Omit (or send an empty value) for every status. Any value outside the set is rejected with `400` — for the whole list, never by dropping the offending member, so a filtered response is never silently widened. */
@@ -33505,8 +33634,10 @@ export interface operations {
                 start_date?: string;
                 /** @description RFC 3339 date and time with an explicit timezone offset or Z. */
                 end_date?: string;
-                /** @description Return only runs launched from this chat session. */
+                /** @description Return only the runs this chat session launched itself; `context_chat_session_id` adds those below them. */
                 chat_session_id?: string;
+                /** @description Return every run of this chat session: those it launched and every run of their trees (`root_run_id`), at every depth. A run one of them launched through the MCP server is not among them. Composes with every other filter. Only the session's author is answered; for anyone else, as for an unknown session, no run matches. */
+                context_chat_session_id?: string;
                 /** @description Return only the runs this run launched with a tool call: its child runs (`start_run`) and the runs its calls to the MCP server launched. Composes with every other filter; a run the caller does not reach launches none it can read. */
                 origin_run_id?: string;
                 /** @description Keep one level of the run trees: `root` for the runs that belong to no tree but their own (`root_run_id` null: a plain run, a tree's root, a run launched through the MCP server), `sub` for the runs inside a tree. Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
@@ -33521,10 +33652,13 @@ export interface operations {
                 packageId?: string;
                 /** @description Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run) and the error it ended on, case-insensitively and anywhere in the value. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`. */
                 q?: components["parameters"]["RunSearch"];
-                /** @description Comma-separated allowlist of fields to return per run (`id` is always included); omit for the full row. A row carries only what is selected, so `result` and `input` — the unbounded payloads — are not read from the database unless listed (`input` is also read for `file_counts`). An unknown field is rejected with `400`. */
-                fields?: components["parameters"]["RunFields"];
                 /** @description When true, only the runs the caller has not read yet are returned (`unread` on each row). Read state is per recipient: a run finished for a dashboard user is unread for that user only. A value that is neither `true` nor `false` is rejected with `400`. */
                 unread?: boolean;
+                limit?: number;
+                /** @description Cursor: the id of the last run of the previous page. Follow the `Link; rel="next"` header instead of building it. */
+                startingAfter?: string;
+                /** @description Comma-separated allowlist of fields to return per run (`id` is always included); omit for the full row. A row carries only what is selected, so `result` and `input` — the unbounded payloads — are not read from the database unless listed (`input` is also read for `file_counts`). An unknown field is rejected with `400`. */
+                fields?: components["parameters"]["RunFields"];
             };
             header?: {
                 /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
@@ -33557,7 +33691,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Invalid query: a parameter the list does not take, an unknown `user` value, a malformed date, … */
+            /** @description Invalid query: a parameter the operation does not take, an unknown `user` value, a malformed date, … */
             400: {
                 headers: {
                     [name: string]: unknown;

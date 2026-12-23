@@ -313,6 +313,35 @@ export const inForce = (value: object, description: string) =>
     properties: { value, source: IN_FORCE_SOURCE },
   }) as const;
 
+/** What a set of runs adds up to (`SubRunsSummary`): `sub_runs` and `GET /api/orgs/{orgId}/runs/summary`. */
+export const RUN_SUMS_PROPERTIES = {
+  total: { type: "integer", minimum: 0, description: "How many runs." },
+  active: { type: "integer", minimum: 0, description: "Those not terminal yet." },
+  failed: {
+    type: "integer",
+    minimum: 0,
+    description: "Those that ended `failed` or `timeout`.",
+  },
+  cost: {
+    type: ["number", "null"],
+    description:
+      "The sum of their costs in USD. Null when none has a cost; a run's cost is written when it ends.",
+  },
+  cost_pricing_status: {
+    type: ["string", "null"],
+    enum: ["priced", "partial", "unpriced", null],
+    description:
+      "The worst `cost_pricing_status` among them: `unpriced`, else `partial`, else `priced`. Null when none carries one.",
+  },
+  tool_call_count: {
+    type: ["integer", "null"],
+    minimum: 0,
+    description:
+      "The sum of their `tool_call_count`. Null as soon as one of them has none recorded.",
+  },
+} as const;
+export const RUN_SUMS_REQUIRED = Object.keys(RUN_SUMS_PROPERTIES);
+
 /** A run size stored at one level; `null`: none. */
 export const NULLABLE_RUN_SIZE = { type: ["string", "null"], enum: [...RUN_SIZES, null] } as const;
 
@@ -2234,32 +2263,10 @@ export const schemas = {
         type: ["object", "null"],
         description:
           "What the runs below this run in its run tree add up to, at every depth and without the run itself. Null when none is below it. On a tree's root: every run whose `root_run_id` is this run, one whose parent was deleted included; on a run inside a tree: its children and theirs. A run with an `origin_run_id` and no `root_run_id` is counted under no run: it was launched through the MCP server, or the root of its tree was deleted.",
-        required: ["total", "active", "failed", "cost", "cost_pricing_status", "tool_call_count"],
+        required: RUN_SUMS_REQUIRED,
         properties: {
-          total: { type: "integer", minimum: 1, description: "Every run below." },
-          active: { type: "integer", minimum: 0, description: "Those not terminal yet." },
-          failed: {
-            type: "integer",
-            minimum: 0,
-            description: "Those that ended `failed` or `timeout`.",
-          },
-          cost: {
-            type: ["number", "null"],
-            description:
-              "The sum of their costs in USD, without this run's own. Null when none has a cost; a run's cost is written when it ends.",
-          },
-          cost_pricing_status: {
-            type: ["string", "null"],
-            enum: ["priced", "partial", "unpriced", null],
-            description:
-              "The worst `cost_pricing_status` among them: `unpriced`, else `partial`, else `priced`. Null when none carries one.",
-          },
-          tool_call_count: {
-            type: ["integer", "null"],
-            minimum: 0,
-            description:
-              "The sum of their `tool_call_count`. Null as soon as one of them has none recorded.",
-          },
+          ...RUN_SUMS_PROPERTIES,
+          total: { ...RUN_SUMS_PROPERTIES.total, minimum: 1 },
         },
       },
       connections_used: {

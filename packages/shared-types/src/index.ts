@@ -226,7 +226,10 @@ export interface OriginRun {
   package_ephemeral: boolean;
 }
 
-/** The runs below a run at every depth, added up without the run itself. */
+/**
+ * What a set of runs adds up to: the runs below a run at every depth, without the run itself
+ * (`sub_runs`), or those a filter keeps (`GET /api/orgs/{orgId}/runs/summary`).
+ */
 export interface SubRunsSummary {
   total: number;
   /** Not terminal. */
@@ -237,7 +240,7 @@ export interface SubRunsSummary {
   cost: number | null;
   /** The worst status among them (`unpriced`, then `partial`, then `priced`); null when none carries one. */
   cost_pricing_status: _PricingStatus | null;
-  /** Null as soon as one of them has none recorded. */
+  /** Null as soon as one of them has none recorded; 0 for no run. */
   tool_call_count: number | null;
 }
 

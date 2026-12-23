@@ -3,488 +3,185 @@
 import { describe, expect, it } from "bun:test";
 import {
   INITIAL_CONVERSATION_SIDEBAR_STATE,
-  conversationSidebarReducer,
-  heldLocalUrl,
-  openAgent,
-  openToolCallId,
   contextTabState,
+  conversationSidebarReducer,
+  firstTab,
+  heldLocalUrl,
   readContextTab,
-  revealMissed,
-  shownFile,
+  shownPage,
   type ConversationSidebarAction,
   type ConversationSidebarState,
+  type PanelPage,
 } from "./conversation-sidebar-state";
 
-const file = (id: string) => ({ id, name: `${id}.md` });
-const openAgentId = (state: ConversationSidebarState) => openAgent(state)?.id ?? null;
+const after = (
+  actions: ConversationSidebarAction[],
+  from: ConversationSidebarState = INITIAL_CONVERSATION_SIDEBAR_STATE,
+) => actions.reduce(conversationSidebarReducer, from);
 
-describe("conversation sidebar state", () => {
-  it("starts collapsed until context is explicitly requested", () => {
-    expect(INITIAL_CONVERSATION_SIDEBAR_STATE.expanded).toBe(false);
+const agent = (id: string): PanelPage => ({ kind: "agent", id });
+const file = (id: string): PanelPage => ({ kind: "file", file: { id, name: `${id}.md` } });
+const call = (id: string): PanelPage => ({ kind: "call", id });
+const CALLS: PanelPage = { kind: "calls" };
+const show = (page: PanelPage): ConversationSidebarAction => ({ type: "show-page", page });
+const open = (page: PanelPage, back?: string): ConversationSidebarAction => ({
+  type: "open-page",
+  page,
+  back,
+});
+const pagesOf = ({ pages }: ConversationSidebarState) => pages.map(({ page }) => page);
+
+describe("the context panel's state", () => {
+  it("opens on a chosen tab, every page closed", () => {
+    const state = after([show(agent("a")), { type: "select-tab", tab: "files" }]);
+    expect(state).toEqual({ expanded: true, activeTab: "files", pages: [], revealMissed: false });
   });
 
-  it("shows every file in the Files tab", () => {
-    const first = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
-      type: "show-file",
-      file: file("file_a"),
-    });
-    const second = conversationSidebarReducer(first, {
-      type: "show-file",
-      file: file("file_b"),
-    });
-
-    expect(second).toMatchObject({
-      expanded: true,
-      activeTab: "files",
-      selectedFile: file("file_b"),
-    });
+  it("stacks the pages opened from inside, each naming what is under it, and goes back one by one", () => {
+    const start = after([{ type: "select-tab", tab: "agents" }]);
+    const stacked = after(
+      [open(agent("a")), open(agent("b"), "Agent A"), open(file("f"), "B")],
+      start,
+    );
+    expect(stacked.activeTab).toBe("agents");
+    expect(stacked.pages).toEqual([
+      { page: agent("a"), back: undefined },
+      { page: agent("b"), back: "Agent A" },
+      { page: file("f"), back: "B" },
+    ]);
+    const once = after([{ type: "back" }], stacked);
+    expect(shownPage(once)).toEqual(agent("b"));
+    // The page under is the same one: it stays mounted as it was.
+    expect(once.pages[1]).toBe(stacked.pages[1]);
+    expect(after([{ type: "back" }, { type: "back" }], once)).toEqual(start);
   });
 
-  it("collapses without discarding the selected file", () => {
-    const open = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
-      type: "show-file",
-      file: file("file_a"),
-    });
-    const collapsed = conversationSidebarReducer(open, { type: "toggle" });
+  it("shows what the thread opens over its own tab, in place of the pages open", () => {
+    for (const [page, tab] of [
+      [agent("a"), "agents"],
+      [file("f"), "files"],
+      [{ kind: "access" }, "conversation"],
+    ] as const) {
+      const state = after([show(agent("z")), open(agent("y")), show(page)]);
+      expect(state).toMatchObject({ expanded: true, activeTab: tab });
+      expect(pagesOf(state)).toEqual([page]);
+    }
+  });
 
+  it("shows a call of the thread over the list of calls", () => {
+    const state = after([show(call("c"))]);
+    expect(state.activeTab).toBe("conversation");
+    expect(pagesOf(state)).toEqual([CALLS, call("c")]);
+    expect(shownPage(after([{ type: "back" }], state))).toEqual(CALLS);
+  });
+
+  it("keeps its pages while it slides out, and opens again on the tab", () => {
+    const collapsed = after([show(agent("a")), { type: "toggle" }]);
     expect(collapsed.expanded).toBe(false);
-    expect(collapsed.selectedFile).toEqual(file("file_a"));
-  });
-
-  it("reopens on the tabs, never on the file shown before it collapsed", () => {
-    const shown = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
-      type: "show-file",
-      file: file("file_a"),
-    });
-    const collapsed = conversationSidebarReducer(shown, { type: "toggle" });
-
-    expect(conversationSidebarReducer(collapsed, { type: "toggle" })).toMatchObject({
+    expect(shownPage(collapsed)).toEqual(agent("a"));
+    expect(after([{ type: "toggle" }], collapsed)).toEqual({
       expanded: true,
-      activeTab: "files",
-      selectedFile: null,
-    });
-  });
-
-  it("reopens the panel on a header tab, showing that tab's own content", () => {
-    const collapsed: ConversationSidebarState = {
-      ...INITIAL_CONVERSATION_SIDEBAR_STATE,
-      expanded: false,
-      selectedFile: file("file_a"),
-    };
-
-    expect(
-      conversationSidebarReducer(collapsed, { type: "select-tab", tab: "files" }),
-    ).toMatchObject({ expanded: true, activeTab: "files", selectedFile: null });
-  });
-
-  it("opens the Info tab, dropping a file or call shown over another tab", () => {
-    const shown = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
-      type: "show-item",
-      item: { kind: "call", id: "call_a" },
-    });
-    const info = conversationSidebarReducer(shown, { type: "select-tab", tab: "info" });
-    expect(info).toMatchObject({ expanded: true, activeTab: "info", selectedFile: null });
-    expect(openToolCallId(info)).toBeNull();
-  });
-
-  it("clears the shown file on navigation but keeps the user's panel layout", () => {
-    const state: ConversationSidebarState = {
-      ...INITIAL_CONVERSATION_SIDEBAR_STATE,
-      expanded: false,
       activeTab: "agents",
-      selectedFile: file("file_a"),
-      showLookups: true,
-    };
-
-    expect(conversationSidebarReducer(state, { type: "conversation-change" })).toEqual({
-      ...state,
-      selectedFile: null,
+      pages: [],
+      revealMissed: false,
     });
   });
 
-  it("closes a file opened from the list back to the list, and one from the thread closes the panel", () => {
-    const fromList = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
-      type: "show-file",
-      file: file("file_a"),
-      from: "list",
-    });
-    expect(conversationSidebarReducer(fromList, { type: "close-file" })).toMatchObject({
-      expanded: true,
-      activeTab: "files",
-      selectedFile: null,
-    });
-
-    const fromThread = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
-      type: "show-file",
-      file: file("file_a"),
-    });
-    expect(conversationSidebarReducer(fromThread, { type: "close-file" })).toMatchObject({
-      expanded: false,
-    });
+  it("closes the pages of the conversation left, the panel as it was", () => {
+    const state = after([show(agent("a")), { type: "conversation-change" }]);
+    expect(state).toEqual({ expanded: true, activeTab: "agents", pages: [], revealMissed: false });
+    expect(after([{ type: "conversation-change" }]).expanded).toBe(false);
   });
 
-  it("closes a file opened from the summary back to the summary", () => {
-    const fromSummary = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
-      type: "show-file",
-      file: file("file_a"),
-      from: "summary",
-    });
-    expect(shownFile(fromSummary)).toEqual(file("file_a"));
-    expect(conversationSidebarReducer(fromSummary, { type: "close-file" })).toMatchObject({
-      expanded: true,
-      activeTab: "summary",
-      selectedFile: null,
-    });
+  it("leaves the panel as it is when the thread holds the line looked for", () => {
+    const state = after([show(call("c")), { type: "toggle" }]);
+    const item = { kind: "call", id: "c" } as const;
+    expect(after([{ type: "revealed", item, found: true }], state)).toEqual(state);
   });
 
-  it("closes a file opened from an open run back to the Agents tab, the agent still open", () => {
-    const run = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
-      type: "show-item",
-      item: { kind: "run", id: "run_1" },
-    });
-    const fromRun = conversationSidebarReducer(run, {
-      type: "show-file",
-      file: file("file_a"),
-      from: "agents",
-    });
-    expect(shownFile(fromRun)).toEqual(file("file_a"));
-    const back = conversationSidebarReducer(fromRun, { type: "close-file" });
-    expect(back).toMatchObject({ expanded: true, activeTab: "agents", selectedFile: null });
-    expect(openAgentId(back)).toBe("run_1");
-  });
-
-  it("holds a picked file's object URL while it shows, collapsed included, and lets go after", () => {
-    const picked = {
-      local: new File(["# hi"], "notes.md", { type: "text/markdown" }),
-      url: "blob:x",
-    };
-    const shown = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
-      type: "show-file",
-      file: picked,
-    });
-    expect(shown).toMatchObject({ expanded: true, activeTab: "files", selectedFile: picked });
-    expect(heldLocalUrl(shown)).toBe("blob:x");
-
-    // Still drawn while the panel slides out.
-    const collapsed = conversationSidebarReducer(shown, { type: "toggle" });
-    expect(heldLocalUrl(collapsed)).toBe("blob:x");
-    expect(heldLocalUrl(conversationSidebarReducer(collapsed, { type: "toggle" }))).toBeNull();
-
-    expect(heldLocalUrl(conversationSidebarReducer(shown, { type: "close-file" }))).toBeNull();
-    const replaced = conversationSidebarReducer(shown, { type: "show-file", file: file("file_a") });
-    expect(heldLocalUrl(replaced)).toBeNull();
-  });
-
-  it("shows a file only over the Files tab", () => {
-    const withFile = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
-      type: "show-file",
-      file: file("file_a"),
-    });
-    expect(shownFile(withFile)).toEqual(file("file_a"));
-    expect(shownFile({ ...withFile, activeTab: "summary" })).toBeNull();
-    expect(shownFile(conversationSidebarReducer(withFile, { type: "close-file" }))).toBeNull();
-  });
-});
-
-describe("conversation sidebar tool calls", () => {
-  it("opens a call on its line of the Tools tab and folds it back, the list staying", () => {
-    const open = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
-      type: "show-item",
-      item: { kind: "call", id: "call_1" },
-    });
-    expect(open).toMatchObject({ expanded: true, activeTab: "tools" });
-    expect(openToolCallId(open)).toBe("call_1");
-
-    const folded = conversationSidebarReducer(open, { type: "close-item" });
-    expect(folded).toMatchObject({ expanded: true, activeTab: "tools" });
-    expect(openToolCallId(folded)).toBeNull();
-  });
-
-  it("opens a call from the summary expanded in the Tools list, one call at a time", () => {
-    const onSummary = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
-      type: "select-tab",
-      tab: "summary",
-    });
-    const fromSummary = conversationSidebarReducer(onSummary, {
-      type: "show-item",
-      item: { kind: "call", id: "call_1" },
-    });
-    expect(fromSummary).toMatchObject({ expanded: true, activeTab: "tools" });
-    expect(openToolCallId(fromSummary)).toBe("call_1");
-
-    // Folding it stays on the list it opened on.
-    expect(conversationSidebarReducer(fromSummary, { type: "close-item" }).activeTab).toBe("tools");
-
-    // Opening another folds the first.
-    const other = conversationSidebarReducer(fromSummary, {
-      type: "show-item",
-      item: { kind: "call", id: "call_2" },
-    });
-    expect(openToolCallId(other)).toBe("call_2");
-  });
-
-  it("holds the open call only while the Tools tab shows", () => {
-    const open = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
-      type: "show-item",
-      item: { kind: "call", id: "call_1" },
-    });
-    expect(openToolCallId({ ...open, activeTab: "summary" })).toBeNull();
-  });
-
-  it("keeps the lookups' switch through an open call, a tab choice and a reopening", () => {
-    const shown = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
-      type: "show-lookups",
-      show: true,
-    });
-    expect(shown.showLookups).toBe(true);
-    const open = conversationSidebarReducer(shown, {
-      type: "show-item",
-      item: { kind: "call", id: "call_1" },
-    });
-    const folded = conversationSidebarReducer(open, { type: "close-item" });
-    expect(folded.showLookups).toBe(true);
-    const elsewhere = conversationSidebarReducer(folded, { type: "select-tab", tab: "summary" });
-    const reopened = conversationSidebarReducer(
-      conversationSidebarReducer(elsewhere, { type: "toggle" }),
+  it("opens again on the same pages, saying so, when the thread does not hold the line", () => {
+    const state = after([
+      { type: "select-tab", tab: "agents" },
+      open(agent("a")),
+      open(agent("b"), "Agent A"),
       { type: "toggle" },
+    ]);
+    const missed = after(
+      [{ type: "revealed", item: { kind: "run", id: "b" }, found: false }],
+      state,
     );
-    expect(reopened.showLookups).toBe(true);
-    expect(
-      conversationSidebarReducer(reopened, { type: "show-lookups", show: false }).showLookups,
-    ).toBe(false);
+    expect(missed).toEqual({ ...state, expanded: true, revealMissed: true });
   });
 
-  it("folds the open call on a tab choice, a reopening and a conversation change", () => {
-    const open = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
-      type: "show-item",
-      item: { kind: "call", id: "call_1" },
-    });
-    const tab = conversationSidebarReducer(open, { type: "select-tab", tab: "tools" });
-    expect(openToolCallId(tab)).toBeNull();
-
-    const closed = conversationSidebarReducer(open, { type: "toggle" });
-    expect(openToolCallId(closed)).toBe("call_1");
-    expect(openToolCallId(conversationSidebarReducer(closed, { type: "toggle" }))).toBeNull();
-
-    const changed = conversationSidebarReducer(open, { type: "conversation-change" });
-    expect(openToolCallId(changed)).toBeNull();
+  it("opens the item's own page when another one shows by then", () => {
+    const missed = after([
+      show(file("f")),
+      { type: "revealed", item: { kind: "call", id: "c" }, found: false },
+    ]);
+    expect(pagesOf(missed)).toEqual([CALLS, call("c")]);
+    expect(missed).toMatchObject({ expanded: true, revealMissed: true });
   });
 
-  it("leaves the panel as it is when the thread holds the call's line", () => {
-    const open = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
-      type: "show-item",
-      item: { kind: "call", id: "call_1" },
-    });
-    // The phone's sheet closed to show the line, and the line was there.
-    const closed = conversationSidebarReducer(open, { type: "toggle" });
-    const found = conversationSidebarReducer(closed, {
-      type: "revealed",
-      item: { kind: "call", id: "call_1" },
-      found: true,
-    });
-    expect(found.expanded).toBe(false);
-    expect(revealMissed(found)).toBe(false);
+  it("drops the note of a missed line with whatever is done next", () => {
+    const missed = after([
+      show(agent("a")),
+      { type: "revealed", item: { kind: "run", id: "a" }, found: false },
+    ]);
+    const next: ConversationSidebarAction[] = [
+      open(agent("b")),
+      show(agent("b")),
+      { type: "back" },
+      { type: "select-tab", tab: "files" },
+      { type: "conversation-change" },
+      { type: "revealed", item: { kind: "run", id: "a" }, found: true },
+    ];
+    for (const action of next) expect(after([action], missed).revealMissed).toBe(false);
+    expect(after([{ type: "toggle" }, { type: "toggle" }], missed).revealMissed).toBe(false);
   });
 
-  it("opens again on the Tools list, the call open and saying so, when the thread does not hold its line", () => {
-    const open = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
-      type: "show-item",
-      item: { kind: "call", id: "call_1" },
-    });
-    const closed = conversationSidebarReducer(open, { type: "toggle" });
-    const missed = conversationSidebarReducer(closed, {
-      type: "revealed",
-      item: { kind: "call", id: "call_1" },
-      found: false,
-    });
-    expect(missed).toMatchObject({ expanded: true, activeTab: "tools" });
-    expect(openToolCallId(missed)).toBe("call_1");
-    expect(revealMissed(missed)).toBe(true);
-
-    // Another call, or the call folded, no longer carry the miss.
-    const other = conversationSidebarReducer(missed, {
-      type: "show-item",
-      item: { kind: "call", id: "call_2" },
-    });
-    expect(revealMissed(other)).toBe(false);
-    expect(revealMissed(conversationSidebarReducer(missed, { type: "close-item" }))).toBe(false);
+  it("holds a picked file's object URL while a page draws it, collapsed or covered, and lets go after", () => {
+    const local = new File(["x"], "x.txt");
+    const shown = after([show({ kind: "file", file: { local, url: "blob:x" } })]);
+    expect(heldLocalUrl(shown)).toBe("blob:x");
+    expect(heldLocalUrl(after([{ type: "toggle" }], shown))).toBe("blob:x");
+    expect(heldLocalUrl(after([open(agent("a"))], shown))).toBe("blob:x");
+    expect(heldLocalUrl(after([{ type: "back" }], shown))).toBeNull();
+    expect(heldLocalUrl(after([show(file("f"))], shown))).toBeNull();
   });
 });
 
-describe("conversation sidebar agents", () => {
-  it("opens an agent on its line of the Agents tab and folds it back", () => {
-    const open = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
-      type: "show-item",
-      item: { kind: "run", id: "run_1" },
-    });
-    expect(open).toMatchObject({ expanded: true, activeTab: "agents" });
-    expect(openAgentId(open)).toBe("run_1");
-
-    // Opening another folds the first.
-    const other = conversationSidebarReducer(open, {
-      type: "show-item",
-      item: { kind: "run", id: "run_2" },
-    });
-    expect(openAgentId(other)).toBe("run_2");
-
-    const folded = conversationSidebarReducer(other, { type: "close-item" });
-    expect(folded).toMatchObject({ expanded: true, activeTab: "agents" });
-    expect(openAgentId(folded)).toBeNull();
-  });
-
-  it("holds the open agent only while the Agents tab shows, apart from the open call", () => {
-    const run = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
-      type: "show-item",
-      item: { kind: "run", id: "run_1" },
-    });
-    expect(openAgentId({ ...run, activeTab: "tools" })).toBeNull();
-    const call = conversationSidebarReducer(run, {
-      type: "show-item",
-      item: { kind: "call", id: "call_1" },
-    });
-    expect(openToolCallId(call)).toBe("call_1");
-    expect(openAgentId(call)).toBeNull();
-  });
-
-  it("folds the open agent on a tab choice, a reopening and a conversation change", () => {
-    const open = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
-      type: "show-item",
-      item: { kind: "run", id: "run_1" },
-    });
-    expect(
-      openAgentId(conversationSidebarReducer(open, { type: "select-tab", tab: "agents" })),
-    ).toBe(null);
-    const closed = conversationSidebarReducer(open, { type: "toggle" });
-    expect(openAgentId(closed)).toBe("run_1");
-    expect(openAgentId(conversationSidebarReducer(closed, { type: "toggle" }))).toBeNull();
-    expect(
-      openAgentId(conversationSidebarReducer(open, { type: "conversation-change" })),
-    ).toBeNull();
-  });
-
-  it("goes back up the agents an agent was opened from, then to where the first one was", () => {
-    const steps: ConversationSidebarAction[] = [
-      { type: "show-item", item: { kind: "run", id: "lead" }, from: "summary" },
-      { type: "show-item", item: { kind: "run", id: "child", above: ["lead"] }, from: "agent" },
-      {
-        type: "show-item",
-        item: { kind: "run", id: "grandchild", above: ["lead", "child"] },
-        from: "agent",
-      },
-    ];
-    const deep = steps.reduce(conversationSidebarReducer, INITIAL_CONVERSATION_SIDEBAR_STATE);
-    expect(openAgent(deep)).toMatchObject({
-      id: "grandchild",
-      above: ["lead", "child"],
-      from: { id: "child" },
-    });
-
-    const child = conversationSidebarReducer(deep, { type: "back" });
-    expect(openAgent(child)).toMatchObject({ id: "child", above: ["lead"] });
-    const lead = conversationSidebarReducer(child, { type: "back" });
-    expect(openAgent(lead)).toMatchObject({ id: "lead", from: "summary" });
-    expect(conversationSidebarReducer(lead, { type: "back" })).toMatchObject({
-      expanded: true,
-      activeTab: "summary",
-      selectedItem: null,
-    });
-  });
-
-  it("has nowhere to go back to for an agent opened on its own line", () => {
-    const fromLead = [
-      { type: "show-item", item: { kind: "run", id: "lead" }, from: "summary" },
-      { type: "show-item", item: { kind: "run", id: "other" } },
-    ] satisfies ConversationSidebarAction[];
-    const other = fromLead.reduce<ConversationSidebarState>(
-      conversationSidebarReducer,
-      INITIAL_CONVERSATION_SIDEBAR_STATE,
+describe("the tab the panel opens on", () => {
+  type Count = number | null | undefined;
+  const first = (agents: Count, files: Count) =>
+    firstTab(
+      [
+        { id: "agents", count: agents },
+        { id: "files", count: files },
+        { id: "conversation", count: undefined },
+      ],
+      true,
     );
-    expect(openAgent(other)).toEqual({ id: "other", above: [], from: undefined });
-    expect(openAgentId(conversationSidebarReducer(other, { type: "back" }))).toBeNull();
+
+  it("is the first that holds something, else Conversation", () => {
+    expect(first(2, 3)).toBe("agents");
+    expect(first(0, 3)).toBe("files");
+    expect(first(0, 0)).toBe("conversation");
   });
 
-  it("keeps the way back through a file opened from the agent, and drops it with the agent", () => {
-    const steps: ConversationSidebarAction[] = [
-      { type: "show-item", item: { kind: "run", id: "lead" }, from: "summary" },
-      { type: "show-file", file: file("file_a"), from: "agents" },
-      { type: "close-file" },
-    ];
-    const back = steps.reduce(conversationSidebarReducer, INITIAL_CONVERSATION_SIDEBAR_STATE);
-    expect(openAgent(back)?.from).toBe("summary");
-    expect(conversationSidebarReducer(back, { type: "close-item" }).selectedItem).toBeNull();
+  it("waits for the counts that decide, and for those alone", () => {
+    expect(first(undefined, undefined)).toBeNull();
+    expect(first(undefined, 3)).toBeNull();
+    expect(first(0, undefined)).toBeNull();
+    expect(first(2, undefined)).toBe("agents");
   });
 
-  it("opens again on the Agents list, the agent open and saying so, when the thread does not hold its line", () => {
-    const open = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
-      type: "show-item",
-      item: { kind: "run", id: "run_1" },
-    });
-    const closed = conversationSidebarReducer(open, { type: "toggle" });
-    const found = conversationSidebarReducer(closed, {
-      type: "revealed",
-      item: { kind: "run", id: "run_1" },
-      found: true,
-    });
-    expect(found.expanded).toBe(false);
-
-    const missed = conversationSidebarReducer(closed, {
-      type: "revealed",
-      item: { kind: "run", id: "run_1" },
-      found: false,
-    });
-    expect(missed).toMatchObject({ expanded: true, activeTab: "agents" });
-    expect(openAgentId(missed)).toBe("run_1");
-    expect(revealMissed(missed)).toBe(true);
-    expect(revealMissed(conversationSidebarReducer(missed, { type: "close-item" }))).toBe(false);
-  });
-
-  it("keeps the way back of an open agent the thread does not hold, and those above it", () => {
-    const steps: ConversationSidebarAction[] = [
-      { type: "show-item", item: { kind: "run", id: "lead" }, from: "summary" },
-      { type: "show-item", item: { kind: "run", id: "child", above: ["lead"] }, from: "agent" },
-    ];
-    const missedOn = (id: string, held: ConversationSidebarState) =>
-      conversationSidebarReducer(held, {
-        type: "revealed",
-        item: { kind: "run", id },
-        found: false,
-      });
-    const lead = missedOn(
-      "lead",
-      conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, steps[0]!),
-    );
-    expect(revealMissed(lead)).toBe(true);
-    expect(openAgent(lead)?.from).toBe("summary");
-    const child = steps.reduce(conversationSidebarReducer, INITIAL_CONVERSATION_SIDEBAR_STATE);
-    expect(openAgent(missedOn("child", child))).toMatchObject({
-      id: "child",
-      above: ["lead"],
-      from: { id: "lead", from: "summary" },
-    });
-    // Another one than the open one was not opened from there.
-    expect(openAgent(missedOn("other", child))).toMatchObject({ id: "other", from: undefined });
+  it("passes over a list that could not be read", () => {
+    expect(first(null, 3)).toBe("files");
+    expect(first(null, null)).toBe("conversation");
   });
 });
 
-describe("conversation sidebar items", () => {
-  it("holds one item open at a time, a call or an agent, each on its own tab", () => {
-    const call = conversationSidebarReducer(INITIAL_CONVERSATION_SIDEBAR_STATE, {
-      type: "show-item",
-      item: { kind: "call", id: "call_1" },
-    });
-    const run = conversationSidebarReducer(call, {
-      type: "show-item",
-      item: { kind: "run", id: "run_1" },
-    });
-    expect(run).toMatchObject({ expanded: true, activeTab: "agents" });
-    expect(openAgentId(run)).toBe("run_1");
-    // The agent took the call's place: back on the Tools tab, no call is open.
-    expect(openToolCallId({ ...run, activeTab: "tools" })).toBeNull();
-    expect(revealMissed({ ...run, activeTab: "tools", revealMissed: true })).toBe(false);
-  });
-});
-
-describe("context tab handed over by a navigation", () => {
+describe("the tab a navigation asks for", () => {
   it("reads back the tab it was given", () => {
     expect(readContextTab(contextTabState("agents"))).toBe("agents");
   });

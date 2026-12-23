@@ -15,7 +15,7 @@ installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 const { render } = await import("../../test/render.tsx");
 const { useRuns } = await import("../use-paginated-runs.ts");
 const { useAllSchedules } = await import("../use-schedules.ts");
-const { useFiles, useFilesPaged } = await import("../use-files.ts");
+const { useFilesPaged } = await import("../use-files.ts");
 const { useAgents, usePackageList } = await import("../use-packages.ts");
 const { useNotifications, useUnreadCount } = await import("../use-notifications.ts");
 
@@ -40,9 +40,9 @@ describe("a list spanning spaces", () => {
     expect(intervalOf(() => useAllSchedules({ spanning: true }), "schedules")).toBeUndefined();
     expect(intervalOf(() => useAgents({ spanning: true }), "agents")).toBeUndefined();
     expect(intervalOf(() => usePackageList("skill", true), "packages")).toBeUndefined();
-    const files = ["get", "/api/orgs/{orgId}/files"];
-    expect(intervalOf(() => useFilesPaged({ spanning: true }), ...files)).toBeUndefined();
-    expect(intervalOf(() => useFiles({ spanning: true }), ...files)).toBeUndefined();
+    expect(
+      intervalOf(() => useFilesPaged({ spanning: true }), "get", "/api/orgs/{orgId}/files"),
+    ).toBeUndefined();
   });
 
   it("keeps polling the notification feed and its count at one pace, across spaces or in one", () => {

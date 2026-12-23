@@ -75,6 +75,32 @@ describe("conversationTools", () => {
     ]);
   });
 
+  it("groups the calls by turn under the start of what the user asked", () => {
+    const { turns } = conversationTools(
+      threadOf([
+        userEntry("u1", `Vérifie\n:skill[Budget]{name=@acme/budget}  ${"x".repeat(300)}`),
+        assistantEntry("a1", [toolCallPart("c1", "get_me")]),
+        turnEndEntry("e1"),
+        userEntry("u2", [
+          { type: "file", uri: "appfile://f", mime_type: "text/csv", name: "ventes.csv" },
+        ]),
+        assistantEntry("a2", "ok"),
+        turnEndEntry("e2"),
+        // Ended runs started this one: no message of the user's.
+        assistantEntry("a3", [toolCallPart("c3", "get_me")]),
+        turnEndEntry("e3"),
+      ]),
+    );
+    expect(turns.map(({ number, calls }) => [number, calls.map((c) => c.item.callId)])).toEqual([
+      [1, ["c1"]],
+      [2, []],
+      [3, ["c3"]],
+    ]);
+    expect(turns[0]!.asked).toStartWith("Vérifie /Budget xxx");
+    expect(turns[0]!.asked.length).toBeLessThanOrEqual(200);
+    expect(turns.slice(1).map(({ asked }) => asked)).toEqual(["ventes.csv", ""]);
+  });
+
   it("reads a call as failed on its error flag or its failure payload", () => {
     const { calls } = conversationTools(
       threadOf(

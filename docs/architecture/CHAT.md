@@ -25,17 +25,18 @@ A call that launched a run is drawn as that run (`nested-run.tsx`), in the threa
 
 ## The agents of a conversation, in its panel
 
-The panel's Agents tab (`conversation-agents-tab.tsx`) lists the runs the conversation launched, each with its sub-agents under it. The Summary counts them the same way.
+The panel's Agents tab (`conversation-agents-tab.tsx`) lists the runs the conversation launched, each with its sub-agents under it; an agent of any level opens as a page over the tab (`conversation-agent-page.tsx`).
 
-- **The totals come from the launched rows** (`sumConversationAgents`): each carries the figures of the runs below it (`sub_runs`), so counting reads no tree. A list that holds only the latest launches says "more than" its count, how many launches it covers, and no number of calls.
+- **The totals come from the server** (`GET /api/orgs/{orgId}/runs/summary`): how many agents, how many still go, their cost and their calls, sub-agents included. No count is made from the rows a page holds.
+- **The list is paged, and a search or a filter is asked of the server** over every level (`context_chat_session_id`); without either it holds the launches alone (`chat_session_id`).
 - **A tree is read for an agent unfolded or open, a transcript for the open one.** Nothing is read while the tab or the panel is closed.
-- **An open agent shows its tool calls, never its journal**, which stays in the thread and on the run's page. Its sub-agents open the same way, in place, and lead back to the agent or the summary they were opened from.
-- **The Tools tab holds the assistant's own calls alone**, then one line counting its agents' calls. The number is left out when one of those runs has none recorded, or still goes: its row is not read again at each call.
+- **An open agent shows its tool calls, never its journal**, which stays in the thread and on the run's page.
+- **The calls page of the Conversation tab holds the assistant's own calls alone**, then one line counting its agents' calls. The number is left out when one of those runs has none recorded, or still goes: the sum is not read again at each call.
 - **A sub-agent's frame refreshes the list and the trees being read** through the shell's own invalidation (`createBroadInvalidator`), whatever its depth: the panel opens no stream and polls nothing.
 
 ## What a conversation reached
 
-Its files (`GET /api/files?context_chat_session_id=`) and its integrations (`listSessionIntegrations`, read from `connection_calls`) cover its own calls and attachments, and those of the runs `RUN_TREES.md` ("Reading a tree") calls a conversation's. A run launched through the MCP server by one of those runs is outside it.
+Its runs (`context_chat_session_id` on the run lists and `GET /api/orgs/{orgId}/runs/summary`), its files (the same filter on the files lists) and its integrations (`listSessionIntegrations`, read from `connection_calls`) cover its own calls and attachments, and those of the runs `RUN_TREES.md` ("Reading a tree") calls a conversation's. A run launched through the MCP server by one of those runs is outside it.
 
 ## What a turn knows before its first tool call
 

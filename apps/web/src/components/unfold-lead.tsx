@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { CSSProperties, ReactNode } from "react";
+import type { CSSProperties } from "react";
 import { ChevronRight } from "lucide-react";
 import { cn } from "@appstrate/ui/cn";
 
@@ -20,17 +20,15 @@ export function LevelIndent({ level }: { level: number }) {
 }
 
 /**
- * The room before a row's identity: its level's indentation, then the button that unfolds it, or
- * what the list draws there for a row with nothing to unfold (`leaf`).
+ * The room before a row's identity: its level's indentation, then the button that unfolds it, left
+ * empty for a row with nothing to unfold.
  */
 export function UnfoldLead({
   level,
   unfold,
-  leaf,
 }: {
   level: number;
   unfold?: { label: string; open: boolean; onToggle: () => void };
-  leaf?: ReactNode;
 }) {
   return (
     <>
@@ -51,9 +49,7 @@ export function UnfoldLead({
           />
         </button>
       ) : (
-        <span aria-hidden className="flex size-6 items-center justify-center">
-          {leaf}
-        </span>
+        <span aria-hidden className="size-6 shrink-0" />
       )}
     </>
   );

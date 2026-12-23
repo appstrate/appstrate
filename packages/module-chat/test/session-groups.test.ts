@@ -1,26 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import { groupSessionsByDate, sessionGroupKey } from "../src/ui/session-groups.ts";
-import type { SessionSummary } from "../src/ui/sessions.ts";
+import { groupByDate, sessionGroupKey } from "../src/ui/session-groups.ts";
 
 // Wednesday 2026-11-18 15:30 local.
 const now = new Date(2026, 10, 18, 15, 30);
 const at = (y: number, m: number, d: number, h = 0, min = 0) =>
   new Date(y, m - 1, d, h, min).toISOString();
 
-function row(id: string, updatedAt: string): SessionSummary {
-  return {
-    id,
-    title: id,
-    generating: false,
-    unread: false,
-    updatedAt,
-    spaceId: null,
-    restricted: false,
-    space_ids: [],
-  };
-}
+const row = (id: string, at: string) => ({ id, at });
 
 describe("sessionGroupKey", () => {
   it("cuts at local midnight", () => {
@@ -43,22 +31,23 @@ describe("sessionGroupKey", () => {
   });
 });
 
-describe("groupSessionsByDate", () => {
+describe("groupByDate", () => {
   it("returns only non-empty groups, in display order, keeping row order", () => {
-    const groups = groupSessionsByDate(
+    const groups = groupByDate(
       [
         row("a", at(2026, 11, 18, 9)),
         row("b", at(2026, 11, 18, 8)),
         row("c", at(2026, 11, 17, 12)),
         row("d", at(2026, 1, 1)),
       ],
+      (r) => r.at,
       now,
     );
     expect(groups.map((g) => g.key)).toEqual(["today", "yesterday", "older"]);
-    expect(groups[0]!.sessions.map((s) => s.id)).toEqual(["a", "b"]);
+    expect(groups[0]!.rows.map((r) => r.id)).toEqual(["a", "b"]);
   });
 
-  it("is empty for no sessions", () => {
-    expect(groupSessionsByDate([], now)).toEqual([]);
+  it("is empty for no rows", () => {
+    expect(groupByDate([], String, now)).toEqual([]);
   });
 });

@@ -13,14 +13,12 @@ export interface RunUnfolding {
   below: (root: EnrichedRun) => RunsBelow;
 }
 
-const NONE: string[] = [];
-
 /** Which runs of a list of roots are unfolded, and what is under them: one read per unfolded root. */
 export function useUnfoldedRuns(
   roots: readonly EnrichedRun[],
-  { enabled = true, initial = NONE }: { enabled?: boolean; initial?: string[] } = {},
+  { enabled = true }: { enabled?: boolean } = {},
 ): RunUnfolding | undefined {
-  const [unfolded, setUnfolded] = useState(initial);
+  const [unfolded, setUnfolded] = useState<string[]>([]);
   const isUnfolded = (runId: string) => unfolded.includes(runId);
   const open = enabled ? roots.filter((run) => run.sub_runs && isUnfolded(run.id)) : [];
   const trees = useRunTrees(open.map((run) => run.id));

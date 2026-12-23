@@ -1,23 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Date buckets of the conversation list, ChatGPT-style. Keyed on `updatedAt`
- * (the list's own order key) against LOCAL midnights, so "Hier" means the
- * user's yesterday. Boundaries are computed with calendar arithmetic, not
- * `now - 24h`, which would drift across a DST change.
+ * Date buckets of a list, ChatGPT-style: the conversations, the context panel's agents and files.
+ * Cut at LOCAL midnights, so "Hier" means the user's yesterday. Boundaries are computed with
+ * calendar arithmetic, not `now - 24h`, which would drift across a DST change.
  */
-
-import type { SessionSummary } from "./sessions.ts";
 
 /** The date buckets, in display order. */
 export const SESSION_GROUP_KEYS = ["today", "yesterday", "week", "month", "older"] as const;
 
 export type SessionGroupKey = (typeof SESSION_GROUP_KEYS)[number];
 
-export interface SessionGroup {
-  key: SessionGroupKey;
-  sessions: SessionSummary[];
-}
+/** Each bucket's heading, in the `chat` namespace. */
+export const SESSION_GROUP_LABEL_KEY: Record<SessionGroupKey, string> = {
+  today: "threads.group.today",
+  yesterday: "threads.group.yesterday",
+  week: "threads.group.week",
+  month: "threads.group.month",
+  older: "threads.group.older",
+};
 
 /** Local midnight `daysAgo` calendar days before `now`'s day. */
 function startOfDay(now: Date, daysAgo: number): number {
@@ -41,16 +42,20 @@ export function sessionGroupKey(iso: string, now: Date): SessionGroupKey {
 }
 
 /** Non-empty groups in display order; rows keep their incoming order inside each. */
-export function groupSessionsByDate(sessions: SessionSummary[], now: Date): SessionGroup[] {
-  const buckets = new Map<SessionGroupKey, SessionSummary[]>();
-  for (const session of sessions) {
-    const key = sessionGroupKey(session.updatedAt, now);
+export function groupByDate<T>(
+  rows: readonly T[],
+  dateOf: (row: T) => string,
+  now: Date,
+): { key: SessionGroupKey; rows: T[] }[] {
+  const buckets = new Map<SessionGroupKey, T[]>();
+  for (const row of rows) {
+    const key = sessionGroupKey(dateOf(row), now);
     const bucket = buckets.get(key);
-    if (bucket) bucket.push(session);
-    else buckets.set(key, [session]);
+    if (bucket) bucket.push(row);
+    else buckets.set(key, [row]);
   }
   return SESSION_GROUP_KEYS.flatMap((key) => {
     const group = buckets.get(key);
-    return group ? [{ key, sessions: group }] : [];
+    return group ? [{ key, rows: group }] : [];
   });
 }

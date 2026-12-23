@@ -2,7 +2,8 @@
 
 /**
  * One tree of four levels, read as a caller reads it (#2774): the `level` and `root_run_id`
- * filters, the `origin_run` and the `sub_runs` figures of a row, and the files of the conversation that launched it.
+ * filters, the `origin_run` and the `sub_runs` figures of a row, and the runs, their summary and the
+ * files of the conversation that launched it.
  *
  *     root (launched by the conversation)
  *     ├─ middle
@@ -19,7 +20,7 @@
 import { describe, it, expect, beforeEach } from "bun:test";
 import { eq, inArray } from "drizzle-orm";
 import { prefixedId } from "@appstrate/db/ids";
-import { chatSessions, fileLinks, files, runs } from "@appstrate/db/schema";
+import { chatSessions, fileLinks, files, packages, runs } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import {
@@ -28,7 +29,15 @@ import {
   memberContext,
   type TestContext,
 } from "../../helpers/auth.ts";
-import { seedAgent, seedRun, seedSchedule, seedSpace } from "../../helpers/seed.ts";
+import {
+  seedAgent,
+  seedApiKey,
+  seedEndUser,
+  seedPackage,
+  seedRun,
+  seedSchedule,
+  seedSpace,
+} from "../../helpers/seed.ts";
 
 const app = getTestApp();
 
@@ -232,6 +241,201 @@ describe("run tree reads", () => {
         cursor = `&startingAfter=${page.data.at(-1)!.id}`;
       }
       expect(namesOf(seen)).toEqual(MEMBERS);
+    });
+  });
+
+  describe("context_chat_session_id", () => {
+    const CONVERSATION = ["root", ...MEMBERS].sort();
+    const summaryPath = (query: string) => `/api/orgs/${owner.orgId}/runs/summary${query}`;
+
+    async function summary(ctx: TestContext, query: string): Promise<Record<string, unknown>> {
+      const res = await app.request(summaryPath(query), { headers: authHeaders(ctx) });
+      expect(res.status, await res.clone().text()).toBe(200);
+      return (await res.json()) as Record<string, unknown>;
+    }
+
+    /** Every row of the organization's list for `query`, read three at a time. */
+    async function everyPage(ctx: TestContext, query: string): Promise<Row[]> {
+      const rows: Row[] = [];
+      for (let cursor = ""; ;) {
+        const page = await list(ctx, `/api/orgs/${owner.orgId}/runs${query}&limit=3${cursor}`);
+        rows.push(...page.data);
+        if (!page.hasMore) {
+          expect(page.total).toBe(rows.length);
+          return rows;
+        }
+        cursor = `&startingAfter=${page.data.at(-1)!.id}`;
+      }
+    }
+
+    const sumOf = (rows: Row[]) => {
+      const known = (key: string) => rows.map((row) => row[key]).filter((value) => value !== null);
+      const total = (values: unknown[]) => (values as number[]).reduce((sum, n) => sum + n, 0);
+      const statuses = known("cost_pricing_status");
+      return {
+        object: "runs_summary",
+        total: rows.length,
+        active: rows.filter((row) => row.status === "running").length,
+        failed: rows.filter((row) => row.status === "failed" || row.status === "timeout").length,
+        cost: known("cost").length ? total(known("cost")) : null,
+        cost_pricing_status:
+          ["unpriced", "partial", "priced"].find((status) => statuses.includes(status)) ?? null,
+        tool_call_count:
+          known("tool_call_count").length === rows.length ? total(known("tool_call_count")) : null,
+      };
+    };
+
+    it("lists what the conversation launched and every run below, an MCP-launched run aside", async () => {
+      for (const path of bothLists(`?context_chat_session_id=${sessionId}`)) {
+        const page = await list(launcher, path);
+        expect(namesOf(page.data)).toEqual(CONVERSATION);
+        expect(page.total).toBe(8);
+      }
+      for (const path of bothLists(`?chat_session_id=${sessionId}`)) {
+        expect(namesOf((await list(launcher, path)).data)).toEqual(["root"]);
+      }
+    });
+
+    it("composes with the other filters", async () => {
+      await db.update(runs).set({ agentName: "Collector" }).where(eq(runs.id, ids.timedOut));
+      await db.update(runs).set({ agentName: "Collector" }).where(eq(runs.id, ids.alone));
+      for (const [query, names] of [
+        ["status=failed,timeout", ["failed", "timedOut"]],
+        ["q=collector", ["timedOut"]],
+        ["level=root", ["root"]],
+        ["level=sub", MEMBERS],
+        [`root_run_id=${ids.root}&status=running`, ["active"]],
+        [`chat_session_id=${sessionId}`, ["root"]],
+      ] as const) {
+        for (const path of bothLists(`?context_chat_session_id=${sessionId}&${query}`)) {
+          expect(namesOf((await list(launcher, path)).data), query).toEqual([...names]);
+        }
+      }
+    });
+
+    it("answers what the pages of the same filters add up to", async () => {
+      const conversation = `?context_chat_session_id=${sessionId}`;
+      expect(await summary(launcher, conversation)).toEqual({
+        object: "runs_summary",
+        ...BELOW_ROOT,
+        total: 8,
+        cost: 8.9375,
+        tool_call_count: 28,
+      });
+      await db.update(runs).set({ toolCallCount: null }).where(eq(runs.id, ids.failed));
+      // A run outlives its agent, and still counts as one of a package.
+      const gone = await seedAgent({ id: "@runtree/gone", orgId: owner.orgId });
+      await db.update(runs).set({ packageId: gone.id }).where(eq(runs.id, ids.middle));
+      await db.delete(packages).where(eq(packages.id, gone.id));
+      const inline = await seedPackage({
+        id: "@runtree/inline",
+        orgId: owner.orgId,
+        ephemeral: true,
+      });
+      await db.update(runs).set({ packageId: inline.id }).where(eq(runs.id, ids.deepest));
+      for (const [ctx, query] of [
+        [launcher, conversation],
+        [launcher, `${conversation}&status=failed,timeout`],
+        [launcher, `${conversation}&status=running`],
+        [launcher, `${conversation}&level=root`],
+        [launcher, "?kind=package"],
+        [launcher, "?kind=inline"],
+        [owner, "?level=sub"],
+        [owner, "?user=me"],
+        [owner, conversation],
+      ] as const) {
+        const rows = await everyPage(ctx, query);
+        expect(await summary(ctx, query), query).toEqual(sumOf(rows));
+      }
+    });
+
+    it("refuses what only a page takes, and what the lists refuse", async () => {
+      for (const [query, param] of [
+        ["limit=1", "limit"],
+        [`startingAfter=${ids.root}`, "startingAfter"],
+        ["fields=id", "fields"],
+        ["status=broken", "status"],
+        ["session=x", "session"],
+      ]) {
+        const res = await app.request(summaryPath(`?${query}`), { headers: authHeaders(launcher) });
+        expect(res.status, query).toBe(400);
+        expect(await res.json()).toMatchObject({ param });
+      }
+    });
+
+    const holdsNothing = async (ctx: TestContext, id: string) => {
+      const query = `?context_chat_session_id=${id}`;
+      for (const path of bothLists(query)) {
+        expect(await list(ctx, path)).toMatchObject({ data: [], total: 0, hasMore: false });
+      }
+      expect(await summary(ctx, query)).toEqual(sumOf([]));
+    };
+
+    it("answers nothing for a session that is not the caller's", async () => {
+      // `runs:read-all` reads the runs, not whose conversation they belong to.
+      await holdsNothing(owner, sessionId);
+      await holdsNothing(launcher, "chs_unknown");
+      // The caller's own session, of another organization.
+      const elsewhere = await createTestContext({ orgSlug: "runtree-elsewhere" });
+      const foreign = `chs_${crypto.randomUUID()}`;
+      await db
+        .insert(chatSessions)
+        .values({ id: foreign, orgId: elsewhere.orgId, userId: launcher.user.id });
+      await holdsNothing(launcher, foreign);
+    });
+
+    it("answers an end-user nothing, on the session of the key's own member", async () => {
+      const key = await seedApiKey({
+        orgId: owner.orgId,
+        spaceId: owner.defaultSpaceId,
+        createdBy: launcher.user.id,
+        scopes: ["runs:read"],
+      });
+      const endUser = await seedEndUser({ orgId: owner.orgId, spaceId: owner.defaultSpaceId });
+      await db.update(runs).set({ userId: null, endUserId: endUser.id });
+      const read = async (headers: Record<string, string>) =>
+        (
+          (await (
+            await app.request(`/api/runs?context_chat_session_id=${sessionId}`, {
+              headers: { Authorization: `Bearer ${key.rawKey}`, ...headers },
+            })
+          ).json()) as Page
+        ).total;
+      expect(await read({ "Appstrate-User": endUser.id })).toBe(0);
+      await db.update(runs).set({ userId: launcher.user.id, endUserId: null });
+      expect(await read({})).toBe(8);
+    });
+
+    it("keeps each run under its own space's grant", async () => {
+      // An author who reads its own runs only, in a conversation whose runs are another member's.
+      const reader = await memberContext(owner, "member", "operator");
+      const query = `?context_chat_session_id=${sessionId}`;
+      await db
+        .update(chatSessions)
+        .set({ userId: reader.user.id })
+        .where(eq(chatSessions.id, sessionId));
+      await holdsNothing(reader, sessionId);
+      // With `runs:read-all`, all of them.
+      await db
+        .update(chatSessions)
+        .set({ userId: owner.user.id })
+        .where(eq(chatSessions.id, sessionId));
+      expect((await summary(owner, query)).total).toBe(8);
+      // A run of the conversation in a space its author no longer reaches is not counted.
+      const lost = await seedSpace({ orgId: owner.orgId, name: "Lost", visibility: "closed" });
+      await db
+        .update(chatSessions)
+        .set({ userId: launcher.user.id })
+        .where(eq(chatSessions.id, sessionId));
+      await seedRun({
+        packageId: agentId,
+        orgId: owner.orgId,
+        spaceId: lost.id,
+        userId: launcher.user.id,
+        originChatSessionId: sessionId,
+      });
+      expect((await summary(launcher, query)).total).toBe(8);
+      expect(await everyPage(launcher, query)).toHaveLength(8);
     });
   });
 

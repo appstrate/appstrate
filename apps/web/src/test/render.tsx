@@ -96,6 +96,7 @@ export function fileFixture(overrides: Partial<FileDto> & { name: string }): Fil
     runId: null,
     chat_session_id: null,
     packageId: "@acme/reporter",
+    agent_name: null,
     mime: "text/plain",
     size: 12,
     capabilities: {

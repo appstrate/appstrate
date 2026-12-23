@@ -35,14 +35,16 @@ function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-/** `undefined` while no runtime holds conversation `id`, or `enabled` is false. */
+const hold = () => () => {};
+
+/**
+ * `undefined` while no runtime holds conversation `id`. `follow: false` keeps what it says without
+ * drawing again at each change: a closed panel is still seen on its way out.
+ */
 export function useLiveConversation(
   id: string | null,
-  enabled = true,
+  follow = true,
 ): LiveConversation | undefined {
-  const read = React.useCallback(
-    () => (enabled && id !== null ? conversations.get(id) : undefined),
-    [enabled, id],
-  );
-  return React.useSyncExternalStore(subscribe, read, read);
+  const read = React.useCallback(() => (id === null ? undefined : conversations.get(id)), [id]);
+  return React.useSyncExternalStore(follow ? subscribe : hold, read, read);
 }
