@@ -243,6 +243,12 @@ describe("the conversation panel", () => {
     expect((query!.options as { refetchInterval?: unknown }).refetchInterval).toBeUndefined();
   });
 
+  const RUNS_SUM = [
+    "get",
+    "/api/orgs/{orgId}/runs/summary",
+    { params: { path: { orgId: "org_1" }, query: { context_chat_session_id: "chs_1" } } },
+  ];
+
   /** What the panel draws once the query of `path` answered with `data`, under `spaces`. */
   function answered(
     node: React.ReactElement,
@@ -251,6 +257,7 @@ describe("the conversation panel", () => {
     data: unknown,
   ): string {
     const { queryClient } = renderOverview(node, spaces);
+    queryClient.setQueryData(RUNS_SUM, { object: "runs_summary", total: 1, active: 0, failed: 0 });
     const query = queryClient
       .getQueryCache()
       .getAll()
@@ -281,7 +288,8 @@ describe("the conversation panel", () => {
       [fileList, "files:read", "/api/orgs/{orgId}/files", files, "b.md"],
     ];
     for (const [list, permission, path, rows, row] of cases) {
-      const data = { object: "list", hasMore: false, total: rows.length, data: rows };
+      const page = { object: "list", hasMore: false, total: rows.length, data: rows };
+      const data = { pages: [page], pageParams: [undefined] };
       const several = answered(list, both(permission), path, data);
       const single = answered(list, one(permission), path, data);
       expect(several).toContain(row);

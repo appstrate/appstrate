@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ReactElement, ReactNode } from "react";
+import { useId, type ReactElement, type ReactNode } from "react";
 import { SearchIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { groupByDate, SESSION_GROUP_LABEL_KEY } from "@appstrate/module-chat/session-groups";
 import { cn } from "@appstrate/ui/cn";
+import { useNowTick } from "@appstrate/ui/use-now-tick";
 import { Input } from "@appstrate/ui/components/input";
 import { ToggleGroup, ToggleGroupItem } from "@appstrate/ui/components/toggle-group";
+import { KeysetListFooter } from "../../components/list-toolbar";
+
+/** Past this many rows a tab's list has its toolbar and its groups; under it, its rows alone. */
+export const LARGE_LIST = 10;
 
 /**
  * Search and filter over one of the panel's large lists, stuck at the top while it scrolls. Drawn as
@@ -86,5 +92,54 @@ export function PanelGroupHeading({ id, children }: { id?: string; children: Rea
     >
       {children}
     </h3>
+  );
+}
+
+/** A large list's rows under their dates, the latest first; those `first` holds in a group before them. */
+export function PanelGroups<T>({
+  rows,
+  dateOf,
+  first,
+  children,
+}: {
+  rows: readonly T[];
+  dateOf: (row: T) => string;
+  first?: { label: string; holds: (row: T) => boolean };
+  children: (row: T) => ReactNode;
+}) {
+  const { t } = useTranslation("chat");
+  const listId = useId();
+  const now = useNowTick();
+  const held = first ? rows.filter(first.holds) : [];
+  const groups = [
+    ...(first && held.length > 0 ? [{ key: "first", label: first.label, rows: held }] : []),
+    ...groupByDate(
+      rows.filter((row) => !first?.holds(row)),
+      dateOf,
+      new Date(now),
+    ).map(({ key, rows: dated }) => ({ key, label: t(SESSION_GROUP_LABEL_KEY[key]), rows: dated })),
+  ];
+  return groups.map((group) => (
+    <section key={group.key} aria-labelledby={`${listId}-${group.key}`}>
+      <PanelGroupHeading id={`${listId}-${group.key}`}>{group.label}</PanelGroupHeading>
+      {group.rows.map(children)}
+    </section>
+  ));
+}
+
+/** What is loaded of a list of several pages, and the rest to ask for; nothing under a single one. */
+export function PanelListFooter({
+  query,
+  ...props
+}: Pick<Parameters<typeof KeysetListFooter>[0], "loaded" | "total"> & {
+  query: Parameters<typeof KeysetListFooter>[0]["query"] & {
+    data: { pages: readonly unknown[] } | undefined;
+  };
+}) {
+  if (!query.hasNextPage && (query.data?.pages.length ?? 0) < 2) return null;
+  return (
+    <div className="desktop-pointer:[&_button]:h-8 px-4 pb-2 [&_button]:h-11">
+      <KeysetListFooter query={query} {...props} />
+    </div>
   );
 }

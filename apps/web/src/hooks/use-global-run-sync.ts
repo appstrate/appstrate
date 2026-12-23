@@ -47,7 +47,9 @@ export function matchesChatSessionQuery(
   queryKey: readonly unknown[],
   sessionId: string | undefined,
 ): boolean {
-  const [method, path, init] = queryKey;
+  const [method, path] = queryKey;
+  // A keyset-paged read carries a marker before its `init` (`pagedQueryKey`).
+  const init = queryKey[2] === "paged" ? queryKey[3] : queryKey[2];
   if (method === CHAT_SESSIONS_QUERY_KEY[0] && path === CHAT_SESSIONS_QUERY_KEY[1]) return true;
   if (method !== "get") return false;
   if (

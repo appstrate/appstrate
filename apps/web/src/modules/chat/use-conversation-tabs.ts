@@ -36,8 +36,7 @@ function useReadableTabs() {
 }
 
 /** What a tab's list holds: null when it could not be read, undefined while it is not known. */
-const countOf = (query: { data: { total?: number } | undefined; error: unknown }) =>
-  query.data?.total ?? (query.error ? null : undefined);
+const countOf = (total: number | undefined, error: unknown) => total ?? (error ? null : undefined);
 
 /**
  * The panel's tabs with what each holds, and the one it shows (`tab`): the chosen one, else the first
@@ -52,7 +51,11 @@ export function useConversationTabs(
   const readable = useReadableTabs();
   const summary = useConversationRunsSummary(conversationId, active);
   const files = useConversationFiles(conversationId, active);
-  const counts = { agents: countOf(summary), files: countOf(files.query), conversation: undefined };
+  const counts = {
+    agents: countOf(summary.data?.total, summary.error),
+    files: countOf(files.total, files.query.error),
+    conversation: undefined,
+  };
   const tabs = readable.map((tab) => ({ ...tab, count: counts[tab.id] }));
 
   const [opened, setOpened] = useState<{

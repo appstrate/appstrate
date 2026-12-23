@@ -46,7 +46,7 @@ import { NotInThreadNote, ShowInThreadAction } from "./show-in-thread-action";
 import {
   readShown,
   useConversationAgent,
-  useConversationAgentNames,
+  useConversationAgentLines,
 } from "./use-conversation-lists";
 
 /** Opens the whole of a section in place, or its page. */
@@ -247,7 +247,7 @@ function AgentPageSkeleton() {
 
 /**
  * An agent of the conversation, of any level: what became of it, then, each only when there is
- * something to say, its error, its result, its sub-agents, its files and its calls.
+ * something to say, its error, its result, its files, its sub-agents and its calls.
  */
 export function ConversationAgentPage({
   id,
@@ -267,7 +267,8 @@ export function ConversationAgentPage({
 }) {
   const { t } = useTranslation("chat");
   const { query, run, whole } = useConversationAgent(id, active);
-  const names = useConversationAgentNames(active);
+  const lines = useConversationAgentLines(active);
+  const { names } = lines;
   if (!run) {
     return (
       <PanelPage nav={nav}>
@@ -301,14 +302,6 @@ export function ConversationAgentPage({
           </PanelPageTitle>
         </div>
         {whole ? <AgentOutcome run={whole} /> : null}
-        {run.sub_runs ? (
-          <PanelPageSection title={t("context.agents.subAgents")} count={run.sub_runs.total}>
-            <SubAgents
-              of={run}
-              lines={{ active, names, onOpen: (agent) => open({ kind: "agent", id: agent.id }) }}
-            />
-          </PanelPageSection>
-        ) : null}
         <AgentFiles
           runId={id}
           expected={whole?.file_counts.output}
@@ -316,6 +309,14 @@ export function ConversationAgentPage({
           named={names.spanning}
           onSelectFile={(file) => open({ kind: "file", file })}
         />
+        {run.sub_runs ? (
+          <PanelPageSection title={t("context.agents.subAgents")} count={run.sub_runs.total}>
+            <SubAgents
+              of={run}
+              lines={{ ...lines, onOpen: (agent) => open({ kind: "agent", id: agent.id }) }}
+            />
+          </PanelPageSection>
+        ) : null}
         <AgentToolCalls run={run} active={active} />
         <p className="text-muted-foreground px-4 text-xs">
           {[whole?.model_label, run.started_at && formatDateField(run.started_at)]

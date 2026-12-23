@@ -61,15 +61,27 @@ const CALL: PublicTranscriptEntry = {
   parts: [{ type: "tool_call", id: "call_1", name: "read_page", arguments: {} }],
 };
 
+type Query = Record<string, unknown>;
+
 /** What the API answers: the runs launched, those below them, a transcript, the files produced. */
 let api: {
   runs: EnrichedRun[];
   tree?: EnrichedRun[];
+  /** The conversation's agents of every level: as many as it launched by default, null unread. */
+  total?: number | null;
+  /** Those a search or a filter keeps. */
+  matching?: (query: Query) => EnrichedRun[] | Promise<EnrichedRun[]>;
   transcript?: () => { data: PublicTranscriptEntry[]; hasMore: boolean } | null;
   files?: ReturnType<typeof fileFixture>[];
 };
 const page = (data: PublicTranscriptEntry[]) => ({ data, hasMore: false });
 const list = (data: unknown[]) => ({ object: "list", data, total: data.length, hasMore: false });
+/** The page of `runs` a query asks for. */
+const runsPage = (runs: EnrichedRun[], { startingAfter, limit }: Query) => {
+  const from = runs.findIndex(({ id }) => id === startingAfter) + 1;
+  const to = from + Number(limit);
+  return { ...list(runs.slice(from, to)), total: runs.length, hasMore: to < runs.length };
+};
 
 let get: ReturnType<typeof spyOn>;
 const realFetch = globalThis.fetch;
@@ -80,12 +92,17 @@ afterAll(() => orgSlugStore.setState(slugs, true));
 beforeEach(() => {
   // The transcript's stream stays open, silent.
   globalThis.fetch = (() => new Promise(() => {})) as unknown as typeof fetch;
-  const answer = (path: string, rootRunId: string | undefined, id: string | undefined) => {
+  const answer = async (path: string, query: Query, id: string | undefined) => {
     if (path === "/api/runs/{id}/transcript") return api.transcript ? api.transcript() : page([]);
     if (path === "/api/orgs/{orgId}/files") return list(api.files ?? []);
-    if (path === "/api/orgs/{orgId}/runs") return list(rootRunId ? (api.tree ?? []) : api.runs);
+    if (path === "/api/orgs/{orgId}/runs") {
+      if (query.root_run_id) return list(api.tree ?? []);
+      return runsPage(query.chat_session_id ? api.runs : await api.matching!(query), query);
+    }
     if (path === "/api/orgs/{orgId}/runs/summary") {
-      return { object: "runs_summary", total: api.runs.length, active: 0, failed: 0, cost: null };
+      const { total = api.runs.length } = api;
+      if (total === null) throw new Error("boom");
+      return { object: "runs_summary", total, active: 0, failed: 0, cost: null };
     }
     if (path === "/api/orgs/{orgId}/runs/{id}") {
       return [...api.runs, ...(api.tree ?? [])].find((run) => run.id === id);
@@ -94,9 +111,9 @@ beforeEach(() => {
   };
   get = spyOn(client, "GET").mockImplementation((async (
     path: string,
-    { params }: { params: { path?: { id?: string }; query?: { root_run_id?: string } } },
+    { params }: { params: { path?: { id?: string }; query?: Query } },
   ) => ({
-    data: answer(path, params.query?.root_run_id, params.path?.id),
+    data: await answer(path, params.query ?? {}, params.path?.id),
     response: new Response(),
   })) as never);
 });
@@ -106,6 +123,15 @@ afterEach(() => {
   get.mockRestore();
   globalThis.fetch = realFetch;
 });
+
+/** The queries the runs of the organization were asked with, what is not set left out. */
+const asked = () =>
+  (get.mock.calls as unknown as [string, { params: { path: object; query: Query } }][])
+    .filter(([path]) => path === "/api/orgs/{orgId}/runs")
+    .map(([, { params }]) => {
+      expect(params.path).toEqual({ orgId: "org_1" });
+      return JSON.parse(JSON.stringify(params.query)) as Query;
+    });
 
 type Drawn = HTMLElement & Record<string, unknown> & { attributes: ReadonlyMap<string, string> };
 
@@ -148,9 +174,23 @@ async function mountNode(node: ReactNode) {
   await settled();
   const nameOf = (button: Drawn) => button.attributes.get("aria-label") ?? button.textContent ?? "";
   const buttons = () => elementsOf(at).filter(({ tagName }) => tagName === "BUTTON");
+  /** What React runs: the document above dispatches nothing. */
+  const propsOf = (node: Drawn) =>
+    node[Object.keys(node).find((key) => key.startsWith("__reactProps$"))!] as Record<
+      "onClick" | "onChange",
+      (event: object) => void
+    >;
   return {
     queryClient,
     settled,
+    waits: () => elementsOf(at).some(({ attributes }) => attributes.get("aria-busy") === "true"),
+    /** Types in the search field, and lets it pause. */
+    search: async (value: string) => {
+      const field = elementsOf(at).find(({ tagName }) => tagName === "INPUT")!;
+      await act(async () => propsOf(field).onChange({ target: { value } }));
+      await act(() => Bun.sleep(320));
+      await settled();
+    },
     text: () => at.textContent ?? "",
     elements: () => elementsOf(at),
     /** The agents' lines, by name. */
@@ -158,11 +198,12 @@ async function mountNode(node: ReactNode) {
       buttons()
         .filter(({ attributes }) => attributes.has("aria-describedby"))
         .map(nameOf),
-    /** What React runs on a click: the document above dispatches nothing. */
     press: async (label: string) => {
       const button = buttons().find((candidate) => nameOf(candidate).startsWith(label))!;
-      const props = button[Object.keys(button).find((key) => key.startsWith("__reactProps$"))!];
-      await act(async () => (props as { onClick: (event: object) => void }).onClick({}));
+      const event = { preventDefault() {}, stopPropagation() {} };
+      await act(async () =>
+        propsOf(button).onClick({ ...event, nativeEvent: event, currentTarget: button }),
+      );
       await settled();
     },
   };
@@ -305,13 +346,32 @@ describe("a branch of the Agents tab", () => {
     expect(tab.text()).toContain("Sous-agents7");
   });
 
+  it("leads to no page when its first level is whole, whatever is below it", async () => {
+    api = branch(["a", "b", "c", "d", "e"].map((id) => child(id)));
+    api.tree![0]!.sub_runs = makeSubRuns({ total: 4 });
+    api.runs[0]!.sub_runs = makeSubRuns({ total: 9 });
+    const tab = await mountNode(<Panel />);
+    await tab.press(`${UNFOLD}lead`);
+    expect(tab.lines()).toEqual(["lead #42", "a", "b", "c", "d", "e"]);
+    expect(tab.text()).not.toContain("Voir les");
+  });
+
+  it("is read whole in one go on its page, never line by line", async () => {
+    const ids = Array.from({ length: 48 }, (_, i) => `commune_${i + 10}`);
+    api = branch(ids.map((id) => child(id)));
+    const tab = await mountNode(<Panel agent="lead" />);
+    expect(tab.lines()).toEqual(ids);
+    expect(asked().filter((query) => "root_run_id" in query)).toHaveLength(1);
+    const single = (get.mock.calls as unknown[][]).filter(
+      ([path]) => path === "/api/orgs/{orgId}/runs/{id}",
+    );
+    expect(single).toHaveLength(1);
+  });
+
   it("reads its tree once unfolded, and folds back", async () => {
     api = branch([child("a")]);
     const tab = await mountNode(<Panel />);
-    const treeReads = () =>
-      (get.mock.calls as unknown as [string, { params: { query?: object } }][]).filter(
-        ([, { params }]) => "root_run_id" in (params.query ?? {}),
-      ).length;
+    const treeReads = () => asked().filter((query) => "root_run_id" in query).length;
     expect(treeReads()).toBe(0);
     await tab.press(`${UNFOLD}lead`);
     expect(treeReads()).toBe(1);
@@ -336,6 +396,147 @@ describe("a branch of the Agents tab", () => {
     expect(tab.lines()).toEqual(["b"]);
     await tab.press("Retour : Agents");
     expect(tab.lines()).toContain("lead #42");
+  });
+});
+
+describe("a large list of agents", () => {
+  const named = (id: string, over: Partial<EnrichedRun> = {}) =>
+    agentRun({ id, agent_name: id, packageId: `@acme/${id}`, runNumber: null, ...over });
+  const launched = (count: number) => Array.from({ length: count }, (_, i) => named(`run_${i}`));
+  const LAUNCHES = { chat_session_id: "chs_1", limit: 50 };
+  const EVERY_LEVEL = { context_chat_session_id: "chs_1", limit: 50 };
+  const { going, failed, all } = {
+    going: i18n.t("chat:context.agents.filter.going"),
+    failed: i18n.t("chat:context.agents.filter.failed"),
+    all: i18n.t("chat:context.agents.filter.all"),
+  };
+
+  it("asks for the launches alone, fifty at a time, and counts them all", async () => {
+    api = { runs: launched(65), total: 214 };
+    const tab = await mountNode(<Panel />);
+    expect(asked()).toEqual([LAUNCHES]);
+    expect(tab.lines()).toHaveLength(50);
+    expect(tab.text()).toContain("65 lancements");
+    await tab.press(i18n.t("common:pagination.loadMore"));
+    expect(asked()[1]).toEqual({ ...LAUNCHES, startingAfter: "run_49" });
+    expect(tab.lines()).toEqual(api.runs.map(({ id }) => id));
+  });
+
+  it("closes on no pager when one page holds them all", async () => {
+    api = { runs: launched(12) };
+    const text = (await mountNode(<Panel />)).text();
+    expect(text).toContain("12 lancements");
+    expect(text).not.toContain(i18n.t("common:pagination.loadMore"));
+    expect(text).not.toContain("sur 12");
+  });
+
+  it("searches every level, side by side, a sub-agent naming the one that launched it", async () => {
+    const lead = named("lead", { sub_runs: makeSubRuns() });
+    const origin_run = { ...lead, runNumber: 42 } as EnrichedRun["origin_run"];
+    const commune = named("commune", { origin_run_id: "lead", root_run_id: "lead", origin_run });
+    api = { runs: [lead, ...launched(11)], total: 214, matching: () => [commune, lead] };
+    const tab = await mountNode(<Panel />);
+    expect(tab.text()).not.toContain("dans lead");
+    await tab.search(" com ");
+    expect(asked().slice(1)).toEqual([{ ...EVERY_LEVEL, q: "com" }]);
+    expect(tab.lines()).toEqual(["commune", "lead"]);
+    expect(tab.text().split("dans lead")).toHaveLength(2);
+    expect(tab.text()).not.toContain("lancements");
+    expect(tab.elements().some(({ attributes }) => attributes.has("aria-expanded"))).toBe(false);
+    expect(tab.elements().some(({ tagName }) => tagName === "H3")).toBe(false);
+    await tab.search("");
+    expect(tab.lines()).toHaveLength(12);
+  });
+
+  it("asks for each filter's statuses, with the search beside it", async () => {
+    api = { runs: launched(11), matching: () => [] };
+    const tab = await mountNode(<Panel />);
+    await tab.press(going);
+    await tab.press(failed);
+    await tab.search("com");
+    expect(asked().slice(1)).toEqual([
+      { ...EVERY_LEVEL, status: ["pending", "running"] },
+      { ...EVERY_LEVEL, status: ["failed", "timeout"] },
+      { ...EVERY_LEVEL, status: ["failed", "timeout"], q: "com" },
+    ]);
+  });
+
+  it("says what found nothing: the search, or the filter", async () => {
+    api = { runs: launched(11), matching: () => [] };
+    const tab = await mountNode(<Panel />);
+    await tab.press(going);
+    expect(tab.text()).toContain("Aucun agent en cours.");
+    await tab.press(failed);
+    expect(tab.text()).toContain("Aucun agent en échec.");
+    await tab.search("zzz");
+    expect(tab.text()).toContain("Aucun agent ne correspond à cette recherche.");
+    await tab.press(all);
+    expect(tab.text()).toContain("Aucun agent ne correspond à cette recherche.");
+  });
+
+  it("keeps its rows while a search is on its way, as they were drawn, never while a filter is", async () => {
+    let answer: (runs: EnrichedRun[]) => void = () => {};
+    const matching = () => new Promise<EnrichedRun[]>((resolve) => (answer = resolve));
+    api = { runs: [named("lead", { sub_runs: makeSubRuns() }), ...launched(10)], matching };
+    const tab = await mountNode(<Panel />);
+    const answered = async (runs: EnrichedRun[]) => {
+      await act(async () => answer(runs));
+      await tab.settled();
+    };
+    await tab.search("run");
+    expect(tab.lines()).toHaveLength(11);
+    expect(tab.text()).toContain("11 lancements");
+    expect(tab.waits()).toBe(false);
+    await answered([named("run_1")]);
+    expect(tab.lines()).toEqual(["run_1"]);
+    await tab.press(failed);
+    expect(tab.lines()).toEqual([]);
+    expect(tab.waits()).toBe(true);
+    await answered([named("run_2")]);
+    expect(tab.lines()).toEqual(["run_2"]);
+  });
+
+  it("keeps a line unfolded as its agent ends, and changes group", async () => {
+    const lead = (over: Partial<EnrichedRun>) =>
+      named("lead", { sub_runs: makeSubRuns(), ...over });
+    api = {
+      runs: [lead({ status: "running" }), ...launched(10)],
+      tree: [named("commune", { origin_run_id: "lead", root_run_id: "lead" })],
+    };
+    const tab = await mountNode(<Panel />);
+    await tab.press("Afficher les sous-agents de lead");
+    expect(tab.lines().slice(0, 2)).toEqual(["lead", "commune"]);
+    api.runs = [lead({ status: "success" }), ...launched(10)];
+    const queryKey = ["get", "/api/orgs/{orgId}/runs"];
+    await act(() => tab.queryClient.invalidateQueries({ queryKey }));
+    await tab.settled();
+    expect(tab.text()).not.toContain("en cours ·");
+    expect(tab.lines().slice(0, 2)).toEqual(["lead", "commune"]);
+  });
+
+  it("starts anew for another conversation", async () => {
+    let show: (id: string) => void = () => {};
+    function Shown() {
+      const [id, setId] = useState("chs_1");
+      useEffect(() => {
+        show = setId;
+      }, []);
+      return <ConversationAgents conversationId={id} active dispatch={() => {}} />;
+    }
+    api = { runs: launched(11), matching: () => [] };
+    const tab = await mountNode(<Shown />);
+    await tab.press(failed);
+    await act(async () => show("chs_2"));
+    await tab.settled();
+    expect(asked().slice(2)).toEqual([{ ...LAUNCHES, chat_session_id: "chs_2" }]);
+    expect(tab.lines()).toHaveLength(11);
+  });
+
+  it("is drawn as a short one when its size could not be read", async () => {
+    api = { runs: launched(12), total: null };
+    const tab = await mountNode(<Panel />);
+    expect(tab.lines()).toHaveLength(12);
+    expect(tab.elements().some(({ tagName }) => tagName === "INPUT")).toBe(false);
   });
 });
 

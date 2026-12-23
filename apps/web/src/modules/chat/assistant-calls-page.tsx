@@ -74,12 +74,12 @@ function CallRow({
   const { t } = useTranslation("chat");
   const durationMs = call.item.response?.duration_ms;
   return (
-    <div className="hover:bg-muted/50 relative px-4 transition-colors">
+    <div className="hover:bg-muted/50 relative isolate px-4 transition-colors">
       <CallLine
         lead={<CallIcon shown={shown} />}
         control={
           <ActivityTrigger
-            className="text-foreground flex-1 after:absolute after:inset-0"
+            className="text-foreground flex-1 justify-start after:absolute after:inset-0"
             onClick={onOpen}
           >
             <CallName

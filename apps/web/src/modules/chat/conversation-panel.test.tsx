@@ -19,6 +19,7 @@ installFakeStorage({
 
 const { renderInSpace, memberSpaceClient, testSpace } = await import("../../test/space-context.ts");
 const { makeRun, makeSubRuns } = await import("../../test/run-fixture.ts");
+const { fileFixture } = await import("../../test/render.tsx");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { ConversationContext } = await import("./conversation-sidebar.tsx");
 const { ConversationFiles } = await import("./conversation-files-tab.tsx");
@@ -53,7 +54,8 @@ const orgPath = { orgId: "org_1" };
 const runsKey: QueryKey = [
   "get",
   "/api/orgs/{orgId}/runs",
-  { params: { path: orgPath, query: { chat_session_id: "chs_1", limit: 100 } } },
+  "paged",
+  { params: { path: orgPath, query: { chat_session_id: "chs_1", limit: 50 } } },
 ];
 const summaryKey: QueryKey = [
   "get",
@@ -63,6 +65,7 @@ const summaryKey: QueryKey = [
 const filesKey: QueryKey = [
   "get",
   "/api/orgs/{orgId}/files",
+  "paged",
   { params: { path: orgPath, query: { context_chat_session_id: "chs_1", limit: 100 } } },
 ];
 const runKey = (id: string): QueryKey => [
@@ -76,6 +79,11 @@ const list = (data: unknown[], total = data.length) => ({
   data,
   total,
   hasMore: total > data.length,
+});
+/** The first page of a list, of `total`. */
+const paged = (data: unknown[], total?: number) => ({
+  pages: [list(data, total)],
+  pageParams: [undefined],
 });
 const summary = (over: object = {}) => ({
   object: "runs_summary",
@@ -187,7 +195,7 @@ const selected = (html: string) =>
 describe("the panel's tabs", () => {
   const counts = (agents: object, files: number): [QueryKey, unknown][] => [
     [summaryKey, summary(agents)],
-    [filesKey, list([], files)],
+    [filesKey, paged([], files)],
   ];
 
   it("count what each holds, the agents that go beside theirs", () => {
@@ -226,7 +234,7 @@ describe("the panel's tabs", () => {
     const reader = memberSpaceClient([testSpace("spc_a", ["chat:read", "files:read"])]);
     const html = panel(
       [{ type: "select-tab", tab: "agents" }],
-      [[filesKey, list([], 2)]],
+      [[filesKey, paged([], 2)]],
       "chs_1",
       reader,
     );
@@ -309,8 +317,9 @@ describe("the context panel, closed", () => {
 describe("the Agents and Files tabs, open", () => {
   it("keep the rows they hold when a refetch fails", () => {
     const queryClient = memberSpaceClient(spaces);
-    failRead(queryClient, runsKey, list([makeRun({ runNumber: 12 })]));
-    failRead(queryClient, filesKey, list([FILE]));
+    failRead(queryClient, runsKey, paged([makeRun({ runNumber: 12 })]));
+    failRead(queryClient, summaryKey, summary({ total: 1 }));
+    failRead(queryClient, filesKey, paged([fileFixture({ name: "rapport.pdf" })]));
     const html = render(
       <>
         <ConversationAgents conversationId="chs_1" active dispatch={noop} />
@@ -334,7 +343,7 @@ const linesOf = (html: string) =>
 describe("the Agents tab, open", () => {
   function agentsTab(runs: unknown[], { total = runs.length, sum = {} } = {}): string {
     const queryClient = memberSpaceClient(spaces);
-    queryClient.setQueryData(runsKey, list(runs, total));
+    queryClient.setQueryData(runsKey, paged(runs, total));
     queryClient.setQueryData(summaryKey, summary(sum));
     return render(
       <ConversationAgents conversationId="chs_1" active dispatch={noop} />,
@@ -381,6 +390,48 @@ describe("the Agents tab, open", () => {
     expect(html).toContain(`aria-label="${label}"`);
     expect(html.split("size-6 shrink-0").length - 1).toBe(1);
     expect(agentsTab([agentRun()])).not.toContain("size-6 shrink-0");
+  });
+
+  const headings = (html: string) =>
+    [...html.matchAll(/<h3[^>]*>([^<]*)/g)].map(([, heading]) => heading);
+  const SEARCH = `placeholder="${i18n.t("chat:context.agents.search")}"`;
+
+  it("has its search and its dates past ten agents, whatever their level", () => {
+    const today = agentRun({ started_at: new Date().toISOString() });
+    const ten = agentsTab([today], { sum: { total: 10 } });
+    expect(ten).not.toContain(SEARCH);
+    expect(headings(ten)).toEqual([]);
+    const eleven = agentsTab([today], { sum: { total: 11 } });
+    expect(eleven).toContain(SEARCH);
+    expect(headings(eleven)).toEqual(["Aujourd’hui"]);
+    expect(textOf(eleven)).toContain("\n1 lancement\n");
+  });
+
+  it("puts first, in a large list, the launches that go or have a sub-agent that does", () => {
+    const now = new Date().toISOString();
+    const runs = [
+      agentRun({ id: "a", agent_name: "a", started_at: now }),
+      agentRun({ id: "b", agent_name: "b", started_at: now, status: "pending" }),
+      agentRun({ id: "c", agent_name: "c", sub_runs: makeSubRuns({ active: 1 }) }),
+      agentRun({ id: "d", agent_name: "d", started_at: "2020-01-01T10:00:00.000Z" }),
+    ].map((run) => ({ ...run, packageId: `@acme/${run.id}`, runNumber: null }));
+    const html = agentsTab(runs, { sum: { total: 214 } });
+    expect(headings(html)).toEqual(["En cours", "Aujourd’hui", "Plus ancien"]);
+    expect(linesOf(html).map(({ name }) => name)).toEqual(["b", "c", "a", "d"]);
+  });
+
+  it("holds its lines until it knows whether the list is a large one", () => {
+    const queryClient = memberSpaceClient(spaces);
+    const tab = () =>
+      render(<ConversationAgents conversationId="chs_1" active dispatch={noop} />, queryClient);
+    queryClient.setQueryData(runsKey, paged([agentRun()]));
+    expect(linesOf(tab())).toEqual([]);
+    expect(tab()).toContain('role="status"');
+    queryClient.removeQueries({ queryKey: runsKey });
+    queryClient.setQueryData(summaryKey, summary({ total: 214 }));
+    // Known to be: its toolbar stands over the lines on their way.
+    expect(tab()).toContain(SEARCH);
+    expect(tab()).toContain('role="status"');
   });
 
   it("says none was launched yet", () => {
@@ -460,9 +511,26 @@ describe("an agent's page", () => {
     expect(said("cancelled")).toBe(false);
   });
 
+  const titles = (html: string) =>
+    [...html.matchAll(/<h3[^>]*>([^<]*)/g)].map(([, title]) => title);
+
+  it("lists its files before its sub-agents, however many these are", () => {
+    const queryClient = memberSpaceClient(spaces);
+    const run = agentRun({ sub_runs: makeSubRuns({ total: 48 }), result: { output: { n: 3 } } });
+    queryClient.setQueryData(runKey(run.id), run);
+    queryClient.setQueryData(
+      [
+        "get",
+        "/api/orgs/{orgId}/files",
+        { params: { path: orgPath, query: { runId: run.id, limit: 100 } } },
+      ],
+      list([fileFixture({ name: "rapport.md", runId: run.id })]),
+    );
+    const html = render(<ConversationAgentPage id={run.id} {...PAGE_PROPS} />, queryClient);
+    expect(titles(html)).toEqual(["Résultat", "Fichiers", "Sous-agents", "Outils"]);
+  });
+
   it("draws its result, and no section it has nothing for", () => {
-    const titles = (html: string) =>
-      [...html.matchAll(/<h3[^>]*>([^<]*)/g)].map(([, title]) => title);
     const html = agentPage({ result: { output: { total: 3 } } });
     expect(titles(html)).toContain("Résultat");
     // Its calls are on their way until its transcript answers.
@@ -501,7 +569,8 @@ describe("an agent's page", () => {
 
   it("draws the row its list holds until its own read answers, without what that row lacks", () => {
     const queryClient = memberSpaceClient(spaces);
-    queryClient.setQueryData(runsKey, list([agentRun({ status: "failed", error: "quota" })]));
+    const row = agentRun({ status: "failed", error: "quota" });
+    queryClient.setQueryData(runsKey, paged([row]));
     const html = render(<ConversationAgentPage id="run_1" {...PAGE_PROPS} />, queryClient);
     expect(html).toContain("reporter #42");
     expect(html).not.toContain("quota");

@@ -19,18 +19,23 @@ import { RunDuration } from "../../components/run-duration";
 import { RunsReadError } from "../../components/runs-read-error";
 import { SpaceNameOf } from "../../components/space-name";
 import { UnfoldLead } from "../../components/unfold-lead";
+import { useDebouncedValue } from "../../hooks/use-debounced-value";
 import { runsBelow, useRunTree, type TreeRun } from "../../hooks/use-run-tree";
 import { useTranscriptWords } from "../../hooks/use-run-transcript";
 import { isInFlight } from "../../lib/run-timeline";
 import { runReference, shownRunNumber } from "../../lib/run-title";
 import { describeSubRuns } from "../../lib/sub-runs";
 import type { ConversationSidebarAction } from "./conversation-sidebar-state";
+import { LARGE_LIST, PanelGroups, PanelListFooter, PanelListToolbar } from "./panel-list-toolbar";
 import {
   readShown,
   useConversationAgent,
+  useConversationAgentLines,
   useConversationAgentNames,
   useConversationRuns,
   useConversationRunsSummary,
+  type AgentsAsked,
+  type AgentsFilter,
 } from "./use-conversation-lists";
 
 /** A line's box: the room before its tile, then two lines of text. */
@@ -54,9 +59,20 @@ const goes = (run: TreeRun) => isInFlight(run) || (run.sub_runs?.active ?? 0) > 
 
 /**
  * Where an agent stands: « 1 min 34 s · 6 sous-agents · 0,0330 $ » on its line, whose glyph says a
- * success. `onPage`, its status is said whatever it is, and its own part of its tree's cost.
+ * success, then the agent it is `inside` and its space, for a list that names them. `onPage`, its
+ * status is said whatever it is, and its own part of its tree's cost.
  */
-export function AgentFacts({ run, onPage = false }: { run: TreeRun; onPage?: boolean }) {
+export function AgentFacts({
+  run,
+  onPage = false,
+  inside,
+  spaced = false,
+}: {
+  run: TreeRun;
+  onPage?: boolean;
+  inside?: string | undefined;
+  spaced?: boolean;
+}) {
   const { t } = useTranslation("chat");
   const words = useTranscriptWords();
   const { status, sub_runs: below } = run;
@@ -114,28 +130,43 @@ export function AgentFacts({ run, onPage = false }: { run: TreeRun; onPage?: boo
       ]);
     }
   }
-  // A line too narrow breaks between two parts, never inside one.
+  if (inside !== undefined) parts.push(["inside", t("context.agents.inside", { agent: inside })]);
+  if (spaced) {
+    parts.push([
+      "space",
+      <SpaceNameOf
+        spaceId={run.spaceId}
+        className="text-muted-foreground inline-flex max-w-full align-bottom"
+      />,
+    ]);
+  }
+  // A line too narrow breaks between two parts, never inside one but another agent's name.
   return (
     <span className={cn(failed && !onPage && "text-destructive")}>
       {!onPage && status === "success" ? <>{word} </> : null}
-      {parts.map(([key, part], index) => (
-        <Fragment key={key}>
-          <span className={cn(key !== "cost" && "whitespace-nowrap")}>
-            {part}
-            {index < parts.length - 1 ? " ·" : null}
-          </span>{" "}
-        </Fragment>
-      ))}
+      {parts.map(([key, part], index) => {
+        const next = parts[index + 1]?.[0];
+        return (
+          <Fragment key={key}>
+            <span
+              className={cn(
+                key !== "cost" && key !== "inside" && "whitespace-nowrap",
+                // Its tile sets a space apart.
+                next === "space" && "pr-1",
+              )}
+            >
+              {part}
+              {next && next !== "space" ? " ·" : null}
+            </span>{" "}
+          </Fragment>
+        );
+      })}
     </span>
   );
 }
 
 /** What every line of a list of agents is drawn with. */
-interface AgentLines {
-  active: boolean;
-  names: ReturnType<typeof useConversationAgentNames>;
-  onOpen: (run: TreeRun) => void;
-}
+type AgentLines = ReturnType<typeof useConversationAgentLines> & { onOpen: (run: TreeRun) => void };
 
 /** An agent's tile: `size-8` leading its line, larger over its page. */
 export function AgentTile({
@@ -169,6 +200,7 @@ function AgentLine({
   run,
   level = 0,
   gutter = false,
+  inside,
   lines: { names, onOpen },
   unfold,
 }: {
@@ -176,7 +208,9 @@ function AgentLine({
   level?: number;
   /** Some line of the list has a chevron: this one keeps its room. */
   gutter?: boolean;
-  lines: AgentLines;
+  /** The agent that launched it, where the list does not show it. */
+  inside?: string | undefined;
+  lines: Pick<AgentLines, "names" | "onOpen">;
   unfold?: { label: string; open: boolean; onToggle: () => void } | undefined;
 }) {
   const factsId = useId();
@@ -206,8 +240,7 @@ function AgentLine({
             ) : null}
           </span>
           <div id={factsId} className="text-muted-foreground min-h-4 min-w-0 text-xs leading-4">
-            <AgentFacts run={run} />
-            {names.spanning ? <SpaceNameOf spaceId={run.spaceId} className="mt-0.5" /> : null}
+            <AgentFacts run={run} inside={inside} spaced={names.spanning} />
           </div>
         </div>
         <span className="relative flex shrink-0">
@@ -234,7 +267,7 @@ function AgentBranch({
   lines: AgentLines;
 }) {
   const { t } = useTranslation("chat");
-  const [open, setOpen] = useState(false);
+  const open = lines.isUnfolded(run.id);
   const agent = lines.names.agentName(run);
   return (
     <>
@@ -248,7 +281,7 @@ function AgentBranch({
             ? {
                 label: t("context.agents.unfold", { agent }),
                 open,
-                onToggle: () => setOpen(!open),
+                onToggle: () => lines.onToggle(run.id),
               }
             : undefined
         }
@@ -352,15 +385,24 @@ function AgentLinesSkeleton({
   ));
 }
 
-/** A tab's list on its way. */
-export function AgentsSkeleton() {
+/** A tab's list on its way: the whole of it, under its head, dated if it is known to be `large`. */
+export function AgentsSkeleton({
+  launches = true,
+  large = false,
+}: {
+  launches?: boolean;
+  large?: boolean;
+}) {
   return (
     <Waiting>
-      <div className={HEAD_CLASS}>
-        <SkeletonLine className="w-20" />
-        <SkeletonLine className="w-12" />
-      </div>
-      <div className="py-1">
+      {launches ? (
+        <div className={HEAD_CLASS}>
+          <SkeletonLine className="w-20" />
+          <SkeletonLine className="w-12" />
+        </div>
+      ) : null}
+      {launches && large ? <SkeletonLine className="mx-4 mt-3 mb-1 w-20 text-xs" /> : null}
+      <div className={cn(!(launches && large) && "py-1")}>
         <AgentLinesSkeleton />
       </div>
     </Waiting>
@@ -379,7 +421,7 @@ export function AgentLineOf({
 }) {
   const { query, run } = useConversationAgent(runId, active);
   const names = useConversationAgentNames(active);
-  if (run) return <AgentLine run={run} lines={{ active, names, onOpen }} />;
+  if (run) return <AgentLine run={run} lines={{ names, onOpen }} />;
   if (query.error) return <ErrorState error={query.error} compact />;
   return (
     <Waiting>
@@ -390,16 +432,13 @@ export function AgentLineOf({
 
 /** How many agents the assistant launched itself, and what they cost with every one below them. */
 function AgentsHead({
-  conversationId,
-  active,
   launched,
+  sum,
 }: {
-  conversationId: string;
-  active: boolean;
   launched: number;
+  sum: ReturnType<typeof useConversationRunsSummary>["data"];
 }) {
   const { t } = useTranslation("chat");
-  const { data: sum } = useConversationRunsSummary(conversationId, active);
   const spent = sum && {
     cost: sum.cost,
     pricingStatus: sum.cost_pricing_status,
@@ -417,43 +456,147 @@ function AgentsHead({
   );
 }
 
-/** The agents a conversation launched: a line each, its sub-agents under it once unfolded. */
-export function ConversationAgents({
+/** What says there is nothing under each filter. */
+const NONE_KEPT: Record<AgentsFilter, string> = {
+  all: "context.agents.empty",
+  going: "context.agents.noneGoing",
+  failed: "context.agents.noneFailed",
+};
+
+/**
+ * The rows the reader asked for: the launches with their sub-agents to unfold, under their dates in
+ * a large list, or, searched or filtered, the agents of every level that match, side by side.
+ */
+function AgentRows({
+  read: { query, runs, total, launches },
+  asked: { search, filter },
+  large,
+  sum,
+  lines,
+}: {
+  read: ReturnType<typeof useConversationRuns>;
+  asked: AgentsAsked;
+  large: boolean;
+  sum: ReturnType<typeof useConversationRunsSummary>["data"];
+  lines: AgentLines;
+}) {
+  const { t } = useTranslation("chat");
+  if (runs.length === 0) {
+    // Rows kept from the search before this one are none for it, not for the filter.
+    const searched = search !== "" || query.isPlaceholderData;
+    return (
+      <EmptyState
+        message={t(searched ? "context.agents.noMatch" : NONE_KEPT[filter])}
+        icon={LayersIcon}
+        compact
+      />
+    );
+  }
+  const gutter = runs.some((run) => run.sub_runs);
+  const branch = (run: TreeRun) => (
+    <AgentBranch key={run.id} run={run} gutter={gutter} lines={lines} />
+  );
+  return (
+    <>
+      {launches ? <AgentsHead launched={total} sum={sum} /> : null}
+      {launches && large ? (
+        <PanelGroups
+          rows={runs}
+          // Set as the run is created, before it starts.
+          dateOf={(run) => run.started_at ?? ""}
+          first={{ label: t("context.agents.filter.going"), holds: goes }}
+        >
+          {branch}
+        </PanelGroups>
+      ) : (
+        <div className="py-1">
+          {launches
+            ? runs.map(branch)
+            : runs.map((run) => (
+                <AgentLine
+                  key={run.id}
+                  run={run}
+                  inside={run.origin_run ? lines.names.agentName(run.origin_run) : undefined}
+                  lines={lines}
+                />
+              ))}
+        </div>
+      )}
+      <PanelListFooter query={query} loaded={runs.length} total={total} />
+    </>
+  );
+}
+
+const EVERY_LAUNCH: AgentsAsked = { search: "", filter: "all" };
+
+function SavedConversationAgents({
   conversationId,
   active,
   dispatch,
+}: {
+  conversationId: string;
+  active: boolean;
+  dispatch: Dispatch<ConversationSidebarAction>;
+}) {
+  const { t } = useTranslation("chat");
+  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState<AgentsFilter>("all");
+  const settled = useDebouncedValue(search).trim();
+  const summary = useConversationRunsSummary(conversationId, active);
+  const large = (summary.data?.total ?? 0) > LARGE_LIST;
+  // Without its toolbar, nothing would show or undo a search.
+  const asked = large ? { search: settled, filter } : EVERY_LAUNCH;
+  const read = useConversationRuns(conversationId, active, asked);
+  const lines: AgentLines = {
+    ...useConversationAgentLines(active),
+    onOpen: ({ id }) => dispatch({ type: "open-page", page: { kind: "agent", id } }),
+  };
+  const shown = readShown(read.query);
+  return (
+    <div>
+      {large ? (
+        <PanelListToolbar<AgentsFilter>
+          search={search}
+          onSearchChange={setSearch}
+          searchLabel={t("context.agents.search")}
+          filter={filter}
+          onFilterChange={setFilter}
+          filters={[
+            { value: "all", label: t("context.agents.filter.all") },
+            { value: "going", label: t("context.agents.filter.going") },
+            { value: "failed", label: t("context.agents.filter.failed") },
+          ]}
+        />
+      ) : null}
+      {shown === "error" ? (
+        <ErrorState error={read.query.error} compact />
+      ) : shown === "pending" || readShown(summary) === "pending" ? (
+        // Not answered, held while the panel is closed, or not known to be a large list yet.
+        <AgentsSkeleton launches={read.launches} large={large} />
+      ) : (
+        <AgentRows read={read} asked={asked} large={large} sum={summary.data} lines={lines} />
+      )}
+    </div>
+  );
+}
+
+/**
+ * The agents of a conversation: a line for each it launched, its sub-agents under it once unfolded.
+ * A large list is searched and filtered over every level; another conversation starts anew.
+ */
+export function ConversationAgents({
+  conversationId,
+  ...props
 }: {
   conversationId: string | null;
   active: boolean;
   dispatch: Dispatch<ConversationSidebarAction>;
 }) {
   const { t } = useTranslation("chat");
-  const { query, runs, total } = useConversationRuns(conversationId, active);
-  const lines: AgentLines = {
-    active,
-    names: useConversationAgentNames(active && !!conversationId),
-    onOpen: ({ id }) => dispatch({ type: "open-page", page: { kind: "agent", id } }),
-  };
-
   if (!conversationId) {
     return <EmptyState message={t("context.unsaved")} icon={LayersIcon} compact />;
   }
-  const read = readShown(query);
-  if (read === "error") return <ErrorState error={query.error} compact />;
-  // Pending covers a read not yet answered and one held while the panel is closed.
-  if (read === "pending") return <AgentsSkeleton />;
-  if (runs.length === 0) {
-    return <EmptyState message={t("context.agents.empty")} icon={LayersIcon} compact />;
-  }
-  const gutter = runs.some((run) => run.sub_runs);
   return (
-    <>
-      <AgentsHead conversationId={conversationId} active={active} launched={total} />
-      <div className="py-1">
-        {runs.map((run) => (
-          <AgentBranch key={run.id} run={run} gutter={gutter} lines={lines} />
-        ))}
-      </div>
-    </>
+    <SavedConversationAgents key={conversationId} conversationId={conversationId} {...props} />
   );
 }
