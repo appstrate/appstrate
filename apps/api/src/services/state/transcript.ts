@@ -11,6 +11,7 @@ import { chatSessions, packages, runs, transcriptEntries } from "@appstrate/db/s
 import { toPgSafe } from "@appstrate/db/pg-safe";
 import {
   boundText,
+  boundToolResult,
   DEFAULT_TOOL_RESULT_BYTE_LIMIT,
   isTruncationMarker,
 } from "@appstrate/core/bounded-content";
@@ -270,26 +271,45 @@ export async function listTranscriptEntries(
   return rows.map((row) => ({ ...row.entry, id: String(row.id), turn_id: row.turnId }));
 }
 
-/** What a reader of a run is served at most of a text, or of a value a step carries. */
-const RUN_PART_BYTE_LIMIT = 64 * 1024;
+/** What a reader is served at most of a text, of a step's value, or of a conversation's tool result. */
+const SERVED_PART_BYTE_LIMIT = 64 * 1024;
 
 /**
  * A page of `owner`'s entries as its readers are served them, whichever path they read by: the
- * API's page or the live stream. A conversation's are the stored ones. A run's journal shows each
- * tool call's arguments and response at {@link DEFAULT_TOOL_RESULT_BYTE_LIMIT}, where the store
- * keeps what the model read, whole: a page of hundreds of calls stays light, and the page of one
- * call (`toolCallId`) serves it as it is stored.
+ * API's page or the live stream. The store keeps what the model read, whole; a reader is served
+ * less, so that a page of hundreds of calls stays light.
+ *
+ * - A conversation's tool results are cut inside their texts ({@link boundToolResult}): its thread
+ *   draws a card from their other fields.
+ * - A run's calls are cut at {@link DEFAULT_TOOL_RESULT_BYTE_LIMIT}, their arguments as their
+ *   results. The page of one call (`toolCallId`) serves it as it is stored, but only to a reader
+ *   from whom nothing is `withheld`: a call can quote the task, which the others are not given.
  */
 export async function listServedEntries(
-  ...[scope, owner, page, withheld]: Parameters<typeof listTranscriptEntries>
+  scope: OrgScope,
+  owner: TranscriptReadOwner,
+  page: Parameters<typeof listTranscriptEntries>[2],
+  withheld: TranscriptWithheld,
 ): Promise<TranscriptEntry[]> {
   const entries = await listTranscriptEntries(scope, owner, page, withheld);
-  if (!("runId" in owner) || page.toolCallId !== undefined) return entries;
+  const ofRun = "runId" in owner;
+  if (ofRun && page.toolCallId !== undefined && withheld.size === 0) return entries;
   return entries.map((entry) => ({
-    ...boundTranscriptEntry(entry, RUN_PART_BYTE_LIMIT, DEFAULT_TOOL_RESULT_BYTE_LIMIT),
+    ...(ofRun
+      ? boundTranscriptEntry(entry, SERVED_PART_BYTE_LIMIT, DEFAULT_TOOL_RESULT_BYTE_LIMIT)
+      : boundTranscriptEntry(withBoundedResults(entry), SERVED_PART_BYTE_LIMIT)),
     id: entry.id,
     turn_id: entry.turn_id,
   }));
+}
+
+function withBoundedResults(entry: TranscriptEntry): TranscriptEntry {
+  if (entry.kind !== "message" || entry.role !== "tool") return entry;
+  const parts = entry.parts.map((part) => ({
+    ...part,
+    response: boundToolResult(part.response, SERVED_PART_BYTE_LIMIT),
+  }));
+  return { ...entry, parts };
 }
 
 /**
@@ -353,7 +373,7 @@ async function readLastAssistantText(scope: OrgScope, runId: string): Promise<st
       .flatMap((part) => (part.type === "text" ? [part.content] : []))
       .join("")
       .trim();
-    if (text) return boundText(text, RUN_PART_BYTE_LIMIT);
+    if (text) return boundText(text, SERVED_PART_BYTE_LIMIT);
   }
   return null;
 }

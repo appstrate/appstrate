@@ -1730,7 +1730,14 @@ export interface PlatformServices {
       entries: readonly TranscriptEntryBody[],
       tx?: unknown,
     ): Promise<number[]>;
+    /** The entries as stored, whole: what a turn rebuilds the conversation from. */
     list(
+      orgId: string,
+      chatSessionId: string,
+      page: { afterId?: number; limit: number },
+    ): Promise<TranscriptEntry[]>;
+    /** The same entries as a reader is served them, page or live stream: large values cut. */
+    listServed(
       orgId: string,
       chatSessionId: string,
       page: { afterId?: number; limit: number },

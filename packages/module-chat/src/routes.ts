@@ -505,13 +505,13 @@ function createSessionHandlers(deps: ChatPlatformDeps) {
     },
 
     // GET …/sessions/:id/transcript — one page of the conversation's entries, as the API serves
-    // them (no provider state), like `GET /api/runs/{id}/transcript`. `after` is the last
+    // them (large values cut, no provider state), like `GET /api/runs/{id}/transcript`. `after` is the last
     // entry id the caller holds.
     transcript: async (c: Context<ChatEnv>) => {
       parseStrictQuery(c, transcriptPageQuerySchema);
       const session = await getOwnedSession(c.req.param("id")!, sessionScope(c));
       return respondTranscriptPage(c, deps.publicOrigin, (page) =>
-        deps.transcript.list(session.orgId, session.id, page),
+        deps.transcript.listServed(session.orgId, session.id, page),
       );
     },
 

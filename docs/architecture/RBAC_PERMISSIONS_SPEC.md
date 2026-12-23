@@ -818,6 +818,8 @@ Two messages of it carry the agent's definition, and are served on top of that r
 
 Both are served to a reader holding `agents:read` in the run's space, and to every reader of an inline run, whoever launched it: its package is that launch's own request, as its `input` is, and holds no agent's content to keep from a reader of the run. On any other run a reader without `agents:read` gets neither. On a registered agent's run this is the rule `runs.input` follows. A system agent's run (`packages.source = "system"`) is stricter: they are served to nobody, `agents:read` included, as the agent's detail never serves a system agent's prompt, whereas `runs.input` is still served to an `agents:read` reader. A run with no row serves neither.
 
+A reader given neither is also served every tool call cut at 2 KiB, the call it names with `tool_call_id` included: a call can quote the task. A reader given both reads a named call whole.
+
 What the record holds of other resources follows the record's rule, not those resources' doors: the tool calls and their results (a `pin` call's arguments, a `recall_memory` result) and, in the `user` message, the checkpoint and the pinned slots the run was given. `persistence:read` and `persistence:delete` govern the persistence routes (`GET /api/agents/{scope}/{name}/persistence`: `persistence:delete` reads every actor's rows, otherwise the caller's own and the shared ones), not the transcript; `GET /api/runs/{id}` serves `runs.checkpoint` under the same run read. A credential that must not see an actor's persistence must therefore not hold a read of that actor's runs.
 
 ## 7. Credentials other than a cookie

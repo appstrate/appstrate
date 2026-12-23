@@ -11,6 +11,9 @@
  *     {@link TruncationMarker} (`{ __truncated, reason, bytes, limit, preview }`);
  *   - a value JSON cannot serialise becomes `{ __truncated, reason: "non_serialisable" }`.
  *
+ * {@link boundToolResult} is the variant for a tool's result read by its fields: its texts are cut
+ * inside it, where the rule above would replace it whole.
+ *
  * Bounding is idempotent at one budget: a marker, and a text this rule already cut at that budget,
  * are returned unchanged, so a value bounded by its producer and again by its store keeps the
  * original size. Each is recognised by its exact shape, never by a flag a model or a remote
@@ -126,6 +129,58 @@ export function boundText(text: string, limitBytes: number): string {
   return `${buf.subarray(0, cut).toString("utf8")}…(truncated, ${byteLength} bytes)`;
 }
 
+/** Room for the note {@link boundText} ends a cut text with. */
+const CUT_NOTE_BYTES = 64;
+
+/**
+ * A tool's result within `limitBytes`, still a result: the longest text blocks of its `content`
+ * give up their tail first, everything else is kept, so whoever reads the result by its fields
+ * still can. One with too little text to cut, or with no `content`, follows {@link boundContent},
+ * which replaces it by a marker.
+ */
+export function boundToolResult(result: unknown, limitBytes: number): unknown {
+  const whole = boundContent(result, limitBytes);
+  if (whole === result || !isExactMarker(whole) || whole.reason !== "size") return whole;
+  const response = result as Record<string, unknown>;
+  if (!Array.isArray(response.content)) return whole;
+  const content: unknown[] = [...response.content];
+  const texts = content
+    .flatMap((block, index) =>
+      isTextBlock(block) ? [{ index, block, bytes: jsonBytes(block.text) }] : [],
+    )
+    .sort((a, b) => b.bytes - a.bytes);
+  let excess = whole.bytes - limitBytes;
+  for (const { index, block, bytes } of texts) {
+    // A shorter text would only grow by its note.
+    if (excess <= 0 || bytes <= CUT_NOTE_BYTES) break;
+    const kept = headBytesWithin(block.text, bytes - excess - CUT_NOTE_BYTES);
+    const text = boundText(block.text, kept);
+    content[index] = { ...block, text };
+    excess -= bytes - jsonBytes(text);
+  }
+  return excess > 0 ? whole : boundContent({ ...response, content }, limitBytes);
+}
+
+function jsonBytes(text: string): number {
+  return Buffer.byteLength(JSON.stringify(text), "utf8");
+}
+
+/**
+ * The UTF-8 size of the longest head of `text` whose JSON is within `limitBytes`. Searched, not
+ * derived from the text's size: quotes and line breaks take more room in JSON, and a result is
+ * often JSON itself.
+ */
+function headBytesWithin(text: string, limitBytes: number): number {
+  let low = 0;
+  let high = Math.max(0, Math.min(text.length, limitBytes));
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (jsonBytes(text.slice(0, middle)) <= limitBytes) low = middle;
+    else high = middle - 1;
+  }
+  return Buffer.byteLength(text.slice(0, low), "utf8");
+}
+
 /** The suffix of a cut text, read off its tail: a cut's suffix is far shorter than that. */
 const CUT_SUFFIX = /…\(truncated, (\d{1,16}) bytes\)$/;
 const CUT_SUFFIX_TAIL = 64;
@@ -143,6 +198,12 @@ function cutSize(text: string, limitBytes: number): number | undefined {
   const body = Buffer.byteLength(text.slice(0, text.length - match[0].length), "utf8");
   if (original <= limitBytes || body > limitBytes || body < limitBytes - 3) return undefined;
   return original;
+}
+
+function isTextBlock(v: unknown): v is { type: "text"; text: string } {
+  if (typeof v !== "object" || v === null) return false;
+  const o = v as { type?: unknown; text?: unknown };
+  return o.type === "text" && typeof o.text === "string";
 }
 
 function isImageBlock(v: unknown): v is { type: "image"; data: string; mimeType?: unknown } {

@@ -2,7 +2,7 @@
 
 /** What a chat turn records of a platform tool's result (`TranscriptDriverOptions.toolResponse`). */
 
-import { boundContent, boundText, isTruncationMarker } from "@appstrate/core/bounded-content";
+import { boundToolResult } from "@appstrate/core/bounded-content";
 import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
 import { TRANSCRIPT_ENTRY_BYTE_LIMIT } from "@appstrate/core/transcript";
 import type { ToolResponseRecord } from "@appstrate/runner-pi";
@@ -28,60 +28,12 @@ function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((v) => typeof v === "string");
 }
 
-/** What a response may weigh: a transcript entry, less what the entry says of the call beside it. */
-const RESPONSE_BYTE_LIMIT = TRANSCRIPT_ENTRY_BYTE_LIMIT - 16 * 1024;
-
-/** Room for the note `boundText` ends a cut text with, as JSON. */
-const CUT_NOTE_BYTES = 64;
-
-type TextBlock = { type: "text"; text: string };
-
-function isTextBlock(block: unknown): block is TextBlock {
-  return (
-    !!block &&
-    typeof block === "object" &&
-    (block as { type?: unknown }).type === "text" &&
-    typeof (block as { text?: unknown }).text === "string"
-  );
-}
-
 /**
- * `response` within {@link RESPONSE_BYTE_LIMIT}, still a response: over the entry's limit, a
- * 512-byte preview would be stored in its place (`boundContent`), and the next turns would replay
- * that. The longest text blocks give up their tail first; a response with too little text to cut
- * is left to the driver.
+ * What a response may weigh: a transcript entry, less what the entry says of the call beside it.
+ * Over the entry's limit, the store would keep a 512-byte preview in the response's place, and the
+ * next turns would replay that.
  */
-function withinResponseLimit(response: Record<string, unknown>): Record<string, unknown> {
-  const content = response.content;
-  if (!Array.isArray(content)) return response;
-  const texts = content
-    .flatMap((block, index) =>
-      isTextBlock(block) ? [{ index, bytes: Buffer.byteLength(block.text, "utf8") }] : [],
-    )
-    .sort((a, b) => b.bytes - a.bytes);
-  let candidate = response;
-  let excess = 0;
-  // A cut removes at least as many serialised bytes as text bytes: a second pass is rare.
-  for (let pass = 0; pass < 3; pass += 1) {
-    const bounded = boundContent(candidate, RESPONSE_BYTE_LIMIT);
-    if (!isTruncationMarker(bounded) || bounded.reason !== "size") return candidate;
-    excess += bounded.bytes - RESPONSE_BYTE_LIMIT;
-    const cut = [...content];
-    let left = excess;
-    for (const { index, bytes } of texts) {
-      if (left <= 0) break;
-      const keep = Math.max(0, bytes - left - CUT_NOTE_BYTES);
-      cut[index] = {
-        ...(content[index] as TextBlock),
-        text: boundText((content[index] as TextBlock).text, keep),
-      };
-      left -= bytes - keep;
-    }
-    if (left > 0) return response;
-    candidate = { ...response, content: cut };
-  }
-  return candidate;
-}
+const RESPONSE_BYTE_LIMIT = TRANSCRIPT_ENTRY_BYTE_LIMIT - 16 * 1024;
 
 /**
  * The recorded response: the model channel without the in-memory `details`, `persistedContent` in
@@ -115,7 +67,7 @@ export function chatToolResponse(
     recorded.connectOffers = datedConnectOffers(recorded.connectOffers, new Date());
   }
   return {
-    response: withinResponseLimit(recorded),
+    response: boundToolResult(recorded, RESPONSE_BYTE_LIMIT),
     ...(presentation ? { presentation } : {}),
     ...(isStringArray(actedSpaceIds) ? { actedSpaceIds } : {}),
     ...(endedRunId ? { endedRunId } : {}),
