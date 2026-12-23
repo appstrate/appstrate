@@ -82,7 +82,7 @@ import { readJsonBody } from "@appstrate/core/request-body";
 import { CANCELLED_BY_USER } from "@appstrate/core/run-status";
 import { modelGenerationSettingsSchema } from "@appstrate/core/model-generation";
 import { respondTranscriptPage, transcriptPageQuerySchema } from "@appstrate/core/transcript-page";
-import { listTranscriptEntries, runTranscriptWithheld } from "../services/state/transcript.ts";
+import { listServedEntries, runTranscriptWithheld } from "../services/state/transcript.ts";
 
 /**
  * Wire-shape guard for the agent-run body (`POST /agents/{scope}/{name}/run`).
@@ -588,8 +588,8 @@ export function createRunsRouter() {
   );
 
   // GET /api/runs/:id/transcript — one page of the run's transcript, as the API serves entries
-  // (no reasoning signature). `after` is the last entry id the caller holds; the CLI's remote tail
-  // polls with it.
+  // (`listServedEntries`, no provider state). `after` is the last entry id the caller holds; the
+  // CLI's remote tail polls with it.
   router.get("/runs/:id/transcript", requireRunsRead, rateLimit(120), async (c) => {
     const { tool_call_id } = parseStrictQuery(c, runTranscriptQuerySchema);
     const runId = c.req.param("id")!;
@@ -602,7 +602,7 @@ export function createRunsRouter() {
     // Empty reads as absent, as `after` does.
     const toolCallId = tool_call_id || undefined;
     return respondTranscriptPage(c, getPublicAppOrigin(), (page) =>
-      listTranscriptEntries({ orgId: scope.orgId }, { runId }, { ...page, toolCallId }, withheld),
+      listServedEntries({ orgId: scope.orgId }, { runId }, { ...page, toolCallId }, withheld),
     );
   });
 

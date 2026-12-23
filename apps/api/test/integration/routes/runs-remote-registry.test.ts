@@ -1421,12 +1421,16 @@ describe("POST /api/runs/remote — runner protocol version", () => {
     expect(await db.select({ id: runs.id }).from(runs)).toEqual([]);
   });
 
-  it("refuses a launch speaking protocol 1, the one before the transcript", async () => {
-    expect(RUNNER_PROTOCOL_VERSION).toBe("2");
-    const problem = await expectProblem(await launch({ [RUNNER_PROTOCOL_HEADER]: "1" }), 400, {
-      code: "runner_protocol_mismatch",
-    });
-    expect(problem.detail).toContain("runner protocol 1");
+  it("refuses a launch speaking a released protocol before this one", async () => {
+    expect(RUNNER_PROTOCOL_VERSION).toBe("3");
+    for (const released of ["1", "2"]) {
+      const problem = await expectProblem(
+        await launch({ [RUNNER_PROTOCOL_HEADER]: released }),
+        400,
+        { code: "runner_protocol_mismatch" },
+      );
+      expect(problem.detail).toContain(`runner protocol ${released}`);
+    }
     expect(await db.select({ id: runs.id }).from(runs)).toEqual([]);
   });
 

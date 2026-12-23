@@ -11,7 +11,7 @@ import type { TranscriptEntry } from "@appstrate/core/transcript";
 import { parseSkillUri, type SkillAddress } from "@appstrate/core/skill-address";
 import type { ExtensionFactory, Message } from "@appstrate/runner-pi";
 import { cutText, skillBlock } from "../prompt.ts";
-import type { SummaryCheckpoint } from "./transcript-session.ts";
+import type { SummaryCheckpoint } from "@appstrate/runner-pi";
 
 const MAX_TOKENS_PER_SKILL = 5_000;
 const MAX_TOKENS = 25_000;

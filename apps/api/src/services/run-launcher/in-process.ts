@@ -35,6 +35,7 @@ import { getErrorMessage } from "@appstrate/core/errors";
 import { parseManifestIntegrations } from "@appstrate/core/dependencies";
 import { REMOTE_INTEGRATION_CONNECT_DEADLINE_MS } from "@appstrate/core/sidecar-types";
 import { asRecord } from "@appstrate/core/safe-json";
+import { TRANSCRIPT_ENTRY_BYTE_LIMIT } from "@appstrate/core/transcript";
 import { readDeclaredOutputSchema } from "@appstrate/afps-shared/output-schema";
 import { readToolIntegration } from "@appstrate/mcp-transport";
 import type { ExecutionContext } from "@appstrate/afps-runtime/types";
@@ -49,6 +50,7 @@ import {
   type PiRunnerOptions,
   type RunInputFile,
   type WorkspacePort,
+  piSessionId,
 } from "@appstrate/runner-pi";
 import {
   createPiOAuthModelBinding,
@@ -700,12 +702,11 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
             readToolIntegration(definition.descriptor)?.tool === SANDBOX_READ_TOOL,
         )?.definition.descriptor.name ?? null)
       : null;
-    // A run with a workspace has its input files there, not by URI.
     const launchesRuns = holdsTool(tools, PLATFORM_INTEGRATION_ID, "start_run");
     const resources = {
       runId,
       bundle: plan.bundle,
-      files: workspace ? [] : (plan.files ?? []),
+      ...(workspace ? {} : { files: plan.files ?? [] }),
       ...(launchesRuns
         ? {
             readChildResult: (childId: string) => readChildResultText(orgId, runId, childId),
@@ -729,6 +730,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       ...(plan.llmConfig.contextWindow == null ? { contextWindowAssumed: true as const } : {}),
       systemPrompt,
       task,
+      sessionId: piSessionId(orgId, runId),
       ...(workspace ? { workspace: { port: workspace, readToolName } } : { noWorkspace: true }),
       fileUploader: publisher.uploader,
       ...(launchesRuns ? { childRuns: children } : {}),
@@ -755,7 +757,8 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
         : {}),
       modelRetry: getEnv().MODEL_RETRY_ENABLED,
       modelCompaction: getEnv().MODEL_COMPACTION_ENABLED,
-      toolResultByteLimit: getEnv().TOOL_RESULT_BYTE_LIMIT,
+      // What the model reads is stored whole: a later turn starts from it.
+      toolResultByteLimit: TRANSCRIPT_ENTRY_BYTE_LIMIT,
       onDelta: live.delta,
     };
     const runner = deps.createRunner ? deps.createRunner(options) : new PiRunner(options);

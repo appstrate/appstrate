@@ -274,6 +274,11 @@ export interface PiRunnerOptions {
   fileUploader?: FileUploader;
   /** The runs this run launched (`child-runs.ts`). Omitted: a loop that can launch none. */
   childRuns?: ChildRunPort;
+  /**
+   * The conversation this run is a turn of, as its provider is told it (`piSessionId`): the key of
+   * its prompt cache. No two runs at once may share one. Omitted: Pi draws one for the session.
+   */
+  sessionId?: string;
   /** Pi SDK retry on transient 429/5xx. Default `true`; off when an outer layer retries. */
   modelRetry?: boolean;
   /**
@@ -297,7 +302,7 @@ export interface PiRunnerOptions {
   launch?: { startedAt: number; phases: Readonly<Record<string, number>> };
   /**
    * Per-tool-call byte cap on the transcript, applied to a call's arguments and
-   * to its response, before each part's own `TRANSCRIPT_PART_BYTE_LIMIT`. Default `DEFAULT_TOOL_RESULT_BYTE_LIMIT`.
+   * to its response. Default `DEFAULT_TOOL_RESULT_BYTE_LIMIT`.
    */
   toolResultByteLimit?: number;
   /**
@@ -742,7 +747,10 @@ export class PiRunner {
       extensionFactories: [...(this.opts.extensionFactories ?? []), ...harnessExtensions],
       toolBudget: this.opts.toolBudget,
       ...(this.opts.temperature !== undefined ? { temperature: this.opts.temperature } : {}),
-      sessionManager: sdk.SessionManager.inMemory(),
+      sessionManager: sdk.SessionManager.inMemory(
+        cwd,
+        this.opts.sessionId ? { id: this.opts.sessionId } : undefined,
+      ),
       compaction: budget.compaction,
       transport: this.opts.transport ?? "auto",
       // Pi SDK's built-in retry covers transient 429/5xx upstream — including
@@ -843,8 +851,8 @@ export class PiRunner {
       const budgetStart = Date.now();
       const cancelDeadlineNudges = scheduleDeadlineNudges({
         timeoutSeconds,
-        steer: async (text) => (session.isStreaming ? session.steer(text) : undefined),
-        emitStep: (step) => (session.isStreaming ? driver!.emitEntry(step) : undefined),
+        session,
+        emitStep: (step) => driver!.emitEntry(step),
       });
       const timeLeft = (): string | undefined => {
         const elapsed = (Date.now() - budgetStart) / 1000;

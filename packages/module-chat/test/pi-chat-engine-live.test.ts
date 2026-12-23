@@ -109,11 +109,17 @@ interface ConnectorCall {
   name: string;
   arguments: string;
 }
+/** Several calls of one message, after the text it opens on, if any. */
+interface ScriptedCalls {
+  text?: string;
+  calls: ConnectorCall[];
+}
 /**
- * When set, decides the tool call (or none: the answer text) of provider request `step` from that
+ * When set, decides the tool calls (or none: the answer text) of provider request `step` from that
  * request's raw body, in place of `mcpSurface.call`. Reset in `afterEach`.
  */
-let providerScript: ((step: number, body: string) => ConnectorCall | undefined) | null = null;
+let providerScript:
+  ((step: number, body: string) => ConnectorCall | ScriptedCalls | undefined) | null = null;
 
 /**
  * The platform MCP endpoint, serving {@link mcpSurface}. The engine THROWS if its handshake
@@ -159,39 +165,45 @@ async function mcpResponse(req: Request): Promise<Response> {
   );
 }
 
-/** The connector call the stub drives on provider request `step`, if it drives one. */
-function connectorCall(step: number): ConnectorCall | undefined {
-  if (providerScript) return providerScript(step, capture.bodies.at(-1)!);
+/** The calls the stub drives on provider request `step`, if it drives any. */
+function connectorCalls(step: number): ScriptedCalls | undefined {
+  if (providerScript) {
+    const scripted = providerScript(step, capture.bodies.at(-1)!);
+    return scripted && ("calls" in scripted ? scripted : { calls: [scripted] });
+  }
   const call = mcpSurface.call && step <= mcpSurface.call.steps ? mcpSurface.call : undefined;
   return (
     call && {
-      id: `call_connector_${step}`,
-      name: call.name,
-      arguments: JSON.stringify(call.arguments),
+      calls: [
+        {
+          id: `call_connector_${step}`,
+          name: call.name,
+          arguments: JSON.stringify(call.arguments),
+        },
+      ],
     }
   );
 }
 
-/** An OpenAI chat-completions SSE stream: role, text or a tool call, stop + usage. */
-function openAiSse(call?: ConnectorCall): Response {
+/** An OpenAI chat-completions SSE stream: role, text or tool calls, stop + usage. */
+function openAiSse(scripted?: ScriptedCalls): Response {
   const chunk = (delta: unknown, extra = "") =>
     `data: {"id":"c1","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":${JSON.stringify(delta)},"finish_reason":null}]${extra}}\n\n`;
-  const body = call
+  const body = scripted
     ? {
-        tool_calls: [
-          {
-            index: 0,
-            id: call.id,
-            type: "function",
-            function: { name: call.name, arguments: call.arguments },
-          },
-        ],
+        ...(scripted.text ? { content: scripted.text } : {}),
+        tool_calls: scripted.calls.map((call, index) => ({
+          index,
+          id: call.id,
+          type: "function",
+          function: { name: call.name, arguments: call.arguments },
+        })),
       }
     : { content: ANSWER };
   const frames =
     chunk({ role: "assistant" }) +
     chunk(body) +
-    `data: {"id":"c1","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{},"finish_reason":"${call ? "tool_calls" : "stop"}"}],"usage":{"prompt_tokens":12,"completion_tokens":4,"total_tokens":16}}\n\n` +
+    `data: {"id":"c1","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{},"finish_reason":"${scripted ? "tool_calls" : "stop"}"}],"usage":{"prompt_tokens":12,"completion_tokens":4,"total_tokens":16}}\n\n` +
     `data: [DONE]\n\n`;
   return new Response(frames, {
     status: 200,
@@ -199,7 +211,7 @@ function openAiSse(call?: ConnectorCall): Response {
   });
 }
 
-/** An Anthropic Messages SSE stream: one text or tool_use block, its stop reason + usage. */
+/** An Anthropic Messages SSE stream: its text or tool_use blocks, its stop reason + usage. */
 interface AnthropicCompletion {
   input: number;
   output: number;
@@ -209,29 +221,18 @@ interface AnthropicCompletion {
 }
 let anthropicCompletion: ((request: number) => AnthropicCompletion) | undefined;
 
-function anthropicSse(call?: ConnectorCall): Response {
+function anthropicSse(scripted?: ScriptedCalls): Response {
   const completion = anthropicCompletion?.(capture.bodies.length) ?? { input: 12, output: 4 };
-  const block = call
-    ? [
-        {
-          type: "content_block_start",
-          index: 0,
-          content_block: { type: "tool_use", id: call.id, name: call.name, input: {} },
-        },
-        {
-          type: "content_block_delta",
-          index: 0,
-          delta: { type: "input_json_delta", partial_json: call.arguments },
-        },
-      ]
-    : [
-        { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
-        {
-          type: "content_block_delta",
-          index: 0,
-          delta: { type: "text_delta", text: completion.text ?? ANSWER },
-        },
-      ];
+  const text = scripted ? scripted.text : (completion.text ?? ANSWER);
+  const blocks = [
+    ...(text !== undefined
+      ? [{ block: { type: "text", text: "" }, delta: { type: "text_delta", text } }]
+      : []),
+    ...(scripted?.calls ?? []).map((call) => ({
+      block: { type: "tool_use", id: call.id, name: call.name, input: {} },
+      delta: { type: "input_json_delta", partial_json: call.arguments },
+    })),
+  ];
   const events = [
     {
       type: "message_start",
@@ -248,11 +249,16 @@ function anthropicSse(call?: ConnectorCall): Response {
         },
       },
     },
-    ...block,
-    { type: "content_block_stop", index: 0 },
+    ...blocks.flatMap(({ block, delta }, index) => [
+      { type: "content_block_start", index, content_block: block },
+      { type: "content_block_delta", index, delta },
+      { type: "content_block_stop", index },
+    ]),
     {
       type: "message_delta",
-      delta: { stop_reason: completion.truncated ? "max_tokens" : call ? "tool_use" : "end_turn" },
+      delta: {
+        stop_reason: completion.truncated ? "max_tokens" : scripted ? "tool_use" : "end_turn",
+      },
       usage: { output_tokens: completion.output },
     },
     { type: "message_stop" },
@@ -356,34 +362,51 @@ const server = Bun.serve({
       const refusal = refused(capture.bodies.at(-1)!) ?? failingMidStream(path);
       if (refusal) return refusal;
       const step = capture.bodies.length;
-      const call = connectorCall(step);
-      const item = call && {
-        type: "function_call",
-        id: `fc_connector_${step}`,
-        call_id: call.id,
-        name: call.name,
-        arguments: call.arguments,
-      };
-      const events = [
-        ...(item
+      const scripted = connectorCalls(step);
+      const text = scripted ? scripted.text : ANSWER;
+      const items = [
+        ...(text
           ? [
               {
-                type: "response.output_item.added",
-                output_index: 0,
-                item: { ...item, arguments: "" },
+                type: "message",
+                id: `msg_provider_${step}`,
+                role: "assistant",
+                status: "completed",
+                phase: scripted ? "commentary" : "final_answer",
+                content: [{ type: "output_text", text, annotations: [] }],
               },
-              {
-                type: "response.function_call_arguments.delta",
-                item_id: item.id,
-                output_index: 0,
-                delta: item.arguments,
-              },
-              { type: "response.output_item.done", output_index: 0, item },
             ]
           : []),
+        ...(scripted?.calls ?? []).map((call, at) => ({
+          type: "function_call",
+          id: `fc_connector_${step}${at ? `_${at}` : ""}`,
+          call_id: call.id,
+          name: call.name,
+          arguments: call.arguments,
+        })),
+      ];
+      const events = [
+        ...items.flatMap((item, output_index) => [
+          {
+            type: "response.output_item.added",
+            output_index,
+            item: "arguments" in item ? { ...item, arguments: "" } : { ...item, content: [] },
+          },
+          ...("arguments" in item
+            ? [
+                {
+                  type: "response.function_call_arguments.delta",
+                  item_id: item.id,
+                  output_index,
+                  delta: item.arguments,
+                },
+              ]
+            : []),
+          { type: "response.output_item.done", output_index, item },
+        ]),
         {
           type: "response.completed",
-          response: { id: "resp_1", status: "completed", output: item ? [item] : [] },
+          response: { id: "resp_1", status: "completed", output: items },
         },
       ];
       return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), {
@@ -395,7 +418,7 @@ const server = Bun.serve({
       capture.bodies.push(await req.text());
       const refusal = refused(capture.bodies.at(-1)!) ?? failingMidStream(path);
       if (refusal) return refusal;
-      if (!providerPark) return openAiSse(connectorCall(capture.bodies.length));
+      if (!providerPark) return openAiSse(connectorCalls(capture.bodies.length));
       const park = providerPark;
       park.arrived();
       return new Promise<Response>((resolve) => {
@@ -415,7 +438,7 @@ const server = Bun.serve({
       capture.bodies.push(await req.text());
       const refusal = refused(capture.bodies.at(-1)!);
       if (refusal) return refusal;
-      return anthropicSse(connectorCall(capture.bodies.length));
+      return anthropicSse(connectorCalls(capture.bodies.length));
     }
     if (path.startsWith("/api/mcp/")) return mcpResponse(req);
     return new Response("unexpected: " + path, { status: 404 });
@@ -1674,7 +1697,7 @@ describe("runPiChat against a stub provider", () => {
         );
         expect(capture.bodies).toHaveLength(2);
         expect(capture.bodies[1]).toContain(PDF_POINTER);
-        expect(outcome.answerText).toBe(apiShape === "openai-responses" ? "" : ANSWER);
+        expect(outcome.answerText).toBe(ANSWER);
         expect(turnEnd(entries)).not.toHaveProperty("error_category");
         expect(turnEnd(entries)).toMatchObject({ finish_reason: "stop" });
       },
@@ -1861,45 +1884,238 @@ describe("runPiChat against a stub provider", () => {
     expect(capture.bodies[0]).toContain(big.slice(0, 5_000));
   }, 30_000);
 
-  // Providers cache a prompt by its exact prefix, and `transcript_entries.entry` is `jsonb`, which
-  // gives an object's keys back in its own order: the replay must not send that order as new text.
-  it.each([
-    { apiShape: "anthropic-messages", piProvider: "anthropic", messages: "messages" },
-    { apiShape: "openai-responses", piProvider: "openai", messages: "input" },
-    { apiShape: "openai-completions", piProvider: "openai", messages: "messages" },
-  ] as const)(
-    "opens the next turn on the previous turn's last request, byte for byte, on $apiShape",
-    async ({ apiShape, piProvider, messages }) => {
-      const model = { ...orgModel(), apiShape, pi_provider: piProvider };
-      const sent = (body: string): string[] =>
-        (JSON.parse(body) as Record<string, unknown[]>)[messages]!.map((message) =>
-          // The breakpoint moves to the newest message; it is no part of the cached text.
-          JSON.stringify(message, (key, value) => (key === "cache_control" ? undefined : value)),
-        );
-      mcpSurface = { tools: [{ name: "echo", inputSchema: { type: "object", properties: {} } }] };
-      mcpAnswer = () => ({ content: [{ type: "text", text: '{"zeta":1,"a":2}' }] });
-      providerScript = (step) =>
-        step === 1
-          ? {
-              id: "call_1",
-              name: "echo",
-              arguments: '{"zeta":{"bb":1,"a":[{"y":1,"x":2}]},"q":"x","2":0,"10":0}',
-            }
-          : undefined;
-      capture.bodies.length = 0;
-      const { stored, prompt } = await runTurn(() => "bearer", undefined, undefined, { model });
-      const last = sent(capture.bodies.at(-1)!);
-      expect(last.join()).toContain("zeta");
-
-      capture.bodies.length = 0;
-      await runTurn(() => "bearer", undefined, undefined, {
-        model,
-        history: [prompt, ...stored].map(asJsonb),
-        text: "et ensuite ?",
-      });
-      expect(sent(capture.bodies[0]!).slice(0, last.length)).toEqual(last);
+  // Providers cache a prompt by its exact prefix: the first request of a turn must start with the
+  // last request of the turn before, byte for byte.
+  describe.each([
+    {
+      apiShape: "anthropic-messages",
+      piProvider: "anthropic",
+      messages: "messages",
+      reasoning: "claude-sonnet-5-5",
     },
-    30_000,
+    {
+      apiShape: "openai-responses",
+      piProvider: "openai",
+      messages: "input",
+      reasoning: "gpt-6-sol",
+    },
+    {
+      apiShape: "openai-completions",
+      piProvider: "deepseek",
+      messages: "messages",
+      reasoning: "deepseek-flash",
+    },
+  ] as const)(
+    "the prompt cache across turns, on $apiShape",
+    ({ apiShape, piProvider, messages, reasoning }) => {
+      type Wire = Record<string, unknown>;
+      // The breakpoint moves to the newest message; it is no part of the cached text.
+      const text = (value: unknown): string =>
+        JSON.stringify(value, (key, inner) => (key === "cache_control" ? undefined : inner)) ?? "";
+      const sent = (body: string): string[] =>
+        (JSON.parse(body) as Record<string, unknown[]>)[messages]!.map(text);
+      /** What a provider caches before the messages. */
+      const opening = (body: string): string => {
+        const { tools, system, instructions } = JSON.parse(body) as Wire;
+        return text({ tools, system, instructions });
+      };
+
+      const liveModel = (over: Partial<OrgModel> = {}): OrgModel => ({
+        ...orgModel(),
+        apiShape,
+        pi_provider: piProvider,
+        ...over,
+      });
+
+      /** Runs a turn, then one more on what the store gives back of it. */
+      async function acrossTurns(
+        turn: Parameters<typeof runTurn>[3] = {},
+        afterFirst: () => void = () => {},
+      ) {
+        const model = turn.model ?? liveModel();
+        capture.bodies.length = 0;
+        const { stored, prompt } = await runTurn(() => "bearer", undefined, undefined, {
+          ...turn,
+          model,
+        });
+        expect(errored(stored)).toBe(false);
+        const last = capture.bodies.at(-1)!;
+        afterFirst();
+        capture.bodies.length = 0;
+        await runTurn(() => "bearer", undefined, undefined, {
+          ...turn,
+          files: undefined,
+          model,
+          history: [prompt, ...stored].map(asJsonb),
+          text: "et ensuite ?",
+        });
+        return { last, next: capture.bodies[0]!, stored };
+      }
+
+      function expectReused(last: string, next: string) {
+        expect(opening(next)).toBe(opening(last));
+        const before = sent(last);
+        expect(sent(next).slice(0, before.length)).toEqual(before);
+      }
+
+      const tool = (name: string) => ({
+        name,
+        inputSchema: { type: "object" as const, properties: {} },
+      });
+      const says = (value: string) => ({ content: [{ type: "text", text: value }] });
+      /** Calls `calls` on the first request, answers on the next. */
+      const script = (...calls: ConnectorCall[]) => {
+        providerScript = (step) => (step === 1 ? { calls } : undefined);
+      };
+
+      // `transcript_entries.entry` is `jsonb`, which gives an object's keys back in its own order.
+      it("keeps the order of a call's arguments", async () => {
+        mcpSurface = { tools: [tool("echo")] };
+        mcpAnswer = () => says('{"zeta":1,"a":2}');
+        script({
+          id: "call_1",
+          name: "echo",
+          arguments: '{"zeta":{"bb":1,"a":[{"y":1,"x":2}]},"q":"x","2":0,"10":0}',
+        });
+        const { last, next } = await acrossTurns();
+        expect(last).toContain("zeta");
+        expectReused(last, next);
+      }, 30_000);
+
+      const fileRead = (contents: string) => {
+        mcpSurface = { tools: [tool("read")] };
+        mcpAnswer = (_name, { uri }) => ({
+          content: [
+            {
+              type: "resource",
+              resource: { uri: String(uri), mimeType: "text/plain", text: contents },
+            },
+          ],
+        });
+        script({ id: "call_1", name: "read", arguments: '{"uri":"appfile://file_live_text"}' });
+      };
+
+      it("keeps the content of a file read", async () => {
+        fileRead("le contrat du client");
+        const { last, next } = await acrossTurns();
+        expect(last).toContain("le contrat du client");
+        expectReused(last, next);
+      }, 30_000);
+
+      it("keeps a text result over 64 KiB whole", async () => {
+        const long = "é".repeat(100 * 1024);
+        fileRead(long);
+        const { last, next } = await acrossTurns();
+        expect(last).toContain(long);
+        expectReused(last, next);
+      }, 30_000);
+
+      it("keeps two parallel results in the order of their calls, not of their arrival", async () => {
+        mcpSurface = { tools: [tool("slow"), tool("quick")] };
+        const quickDone = Promise.withResolvers<void>();
+        mcpAnswer = async (name) => {
+          if (name === "slow") await quickDone.promise;
+          return says(`from ${name}`);
+        };
+        script(
+          { id: "call_slow", name: "slow", arguments: "{}" },
+          { id: "call_quick", name: "quick", arguments: "{}" },
+        );
+        const { last, next, stored } = await acrossTurns({
+          // The slow call answers only once Pi is done with the quick one.
+          createSession: async (options) => {
+            const { session } = await (await loadPiCodingAgentSdk()).createAgentSession(options);
+            session.subscribe((event) => {
+              if (event.type === "tool_execution_end" && event.toolName === "quick") {
+                quickDone.resolve();
+              }
+            });
+            return { session };
+          },
+        });
+        expect(toolResponses(stored).map(({ id }) => id.split("|")[0])).toEqual([
+          "call_quick",
+          "call_slow",
+        ]);
+        expectReused(last, next);
+      }, 30_000);
+
+      it("keeps a failed call as the model read it", async () => {
+        mcpSurface = { tools: [tool("echo")] };
+        mcpAnswer = () => ({ ...says("refusé par le serveur"), isError: true });
+        script({ id: "call_1", name: "echo", arguments: "{}" });
+        const { last, next } = await acrossTurns();
+        expect(last).toContain("refusé par le serveur");
+        expectReused(last, next);
+      }, 30_000);
+
+      it("keeps the text a message opens its calls with", async () => {
+        mcpSurface = { tools: [tool("echo")] };
+        mcpAnswer = () => says("ok");
+        providerScript = (step) =>
+          step === 1
+            ? { text: "Je regarde.", calls: [{ id: "call_1", name: "echo", arguments: "{}" }] }
+            : undefined;
+        const { last, next } = await acrossTurns();
+        expect(last).toContain("Je regarde.");
+        expectReused(last, next);
+      }, 30_000);
+
+      // Some models are told their effort inside the conversation, one marker per message they wrote.
+      it("keeps the effort each message was asked for", async () => {
+        mcpSurface = { tools: [tool("echo")] };
+        mcpAnswer = () => says("ok");
+        script({ id: "call_1", name: "echo", arguments: "{}" });
+        const { last, next } = await acrossTurns({
+          model: liveModel({
+            pi_dialect: piModelDialect(getPiModel(piProvider, reasoning, apiShape)!),
+            reasoning: true,
+          }),
+          generation: { reasoning_level: "medium" },
+        });
+        expect(last).toMatch(/effort"/);
+        expectReused(last, next);
+      }, 30_000);
+
+      it("keeps a message with an attached file as one text", async () => {
+        const csv = {
+          type: "file",
+          uri: "appfile://file_live_csv",
+          mime_type: "text/csv",
+          name: "ventes.csv",
+        } as const;
+        const { last, next } = await acrossTurns({ text: "résume ce fichier", files: [csv] });
+        expect(last).toContain("ventes.csv");
+        expectReused(last, next);
+      }, 30_000);
+
+      // The image itself is the one accepted loss: the next turn reads a pointer in its place.
+      it("puts a pointer in the place of an image, and keeps the texts around it", async () => {
+        const png =
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+        mcpSurface = { tools: [tool("call_integration_tool")] };
+        mcpAnswer = () => ({
+          content: [
+            { type: "text", text: "avant" },
+            { type: "image", mimeType: "image/png", data: png },
+            { type: "text", text: "après" },
+          ],
+          _meta: { "dev.appstrate/relayed": true },
+        });
+        script({ id: "call_1", name: "call_integration_tool", arguments: '{"tool":"photo"}' });
+        const { last, next } = await acrossTurns({
+          model: liveModel({ input: ["text", "image"] }),
+        });
+        expect(last).toContain(png);
+        expect(next).not.toContain(png);
+        expect(opening(next)).toBe(opening(last));
+        const before = sent(last);
+        const holder = before.findIndex((message) => message.includes("avant"));
+        expect(sent(next).slice(0, holder)).toEqual(before.slice(0, holder));
+        const [result] = JSON.stringify(sent(next)[holder]).match(/avant.*après/)!;
+        expect(result).toContain("[image image/png, 70 bytes");
+      }, 30_000);
+    },
   );
 
   // A message cut short keeps its text alone on replay: its reasoning was never closed, and a call
@@ -2798,8 +3014,12 @@ describe("runPiChat against a stub provider", () => {
       mcpSurface = {
         tools: [{ name: "read", inputSchema: { type: "object", properties: { uri: {} } } }],
       };
-      mcpAnswer = () => ({
-        content: [{ type: "resource", resource: { uri: URI, mimeType: "text/markdown", text } }],
+      mcpAnswer = (_name, { uri }) => ({
+        content: [
+          uri === URI
+            ? { type: "resource", resource: { uri: URI, mimeType: "text/markdown", text } }
+            : { type: "text", text: "A file." },
+        ],
       });
       providerScript = (step) => (step === 1 ? reads(step) : undefined);
       const { after, bodies } = await turnAfter([], { text: "Write a poem" });

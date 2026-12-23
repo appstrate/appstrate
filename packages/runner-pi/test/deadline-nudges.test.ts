@@ -49,6 +49,8 @@ function createFakeTimers(): {
 interface Harness {
   steers: string[];
   events: TranscriptStepEntry[];
+  /** Pi gives the model what is queued, at a turn boundary. */
+  deliver: (...texts: string[]) => void;
   timers: FakeTimer[];
   clearCalls: number[];
   cancel: () => void;
@@ -57,6 +59,7 @@ interface Harness {
 function arm(
   overrides: {
     timeoutSeconds?: number;
+    isStreaming?: boolean;
     steer?: (text: string) => Promise<void>;
     emit?: (step: TranscriptStepEntry) => void | Promise<void>;
   } = {},
@@ -64,13 +67,18 @@ function arm(
   const { timers, setTimer, clearTimer, clearCalls } = createFakeTimers();
   const steers: string[] = [];
   const events: TranscriptStepEntry[] = [];
+  let listener: (event: unknown) => void = () => {};
   const cancel = scheduleDeadlineNudges({
     timeoutSeconds: overrides.timeoutSeconds ?? BUDGET_SECONDS,
-    steer:
-      overrides.steer ??
-      (async (text: string) => {
-        steers.push(text);
-      }),
+    session: {
+      isStreaming: overrides.isStreaming ?? true,
+      steer:
+        overrides.steer ??
+        (async (text: string) => {
+          steers.push(text);
+        }),
+      subscribe: (each) => (listener = each),
+    },
     emitStep:
       overrides.emit ??
       ((step: TranscriptStepEntry) => {
@@ -79,7 +87,14 @@ function arm(
     setTimer,
     clearTimer,
   });
-  return { steers, events, timers, clearCalls, cancel };
+  const deliver = (...texts: string[]) => {
+    for (const text of texts) {
+      const message = { role: "user", content: [{ type: "text", text }] };
+      listener({ type: "message_start", message });
+      listener({ type: "message_end", message });
+    }
+  };
+  return { steers, events, deliver, timers, clearCalls, cancel };
 }
 
 describe("scheduleDeadlineNudges — checkpoints", () => {
@@ -125,10 +140,14 @@ describe("scheduleDeadlineNudges — checkpoints", () => {
     }
   });
 
-  it("records a `deadline` step carrying the steered text alongside each steer", () => {
+  it("records a `deadline` step carrying the steered text as the model is given it", () => {
     const h = arm();
     h.timers[0]!.fire();
+    expect(h.events).toEqual([]);
     h.timers[1]!.fire();
+    h.deliver("another message", ...h.steers);
+    // Pi gives each once: a second message of the same words is not the nudge.
+    h.deliver(...h.steers);
 
     expect(h.events).toEqual([
       {
@@ -144,6 +163,31 @@ describe("scheduleDeadlineNudges — checkpoints", () => {
         data: { message: h.steers[1], fraction: 0.9, remaining_seconds: 60 },
       },
     ]);
+  });
+});
+
+describe("scheduleDeadlineNudges — what the model never read", () => {
+  it("records nothing of a nudge Pi has not delivered", () => {
+    const h = arm();
+    h.timers[0]!.fire();
+    h.cancel();
+    expect(h.steers).toHaveLength(1);
+    expect(h.events).toEqual([]);
+  });
+
+  it("still records a nudge delivered once the checkpoints are stood down", () => {
+    // Queued as the loop settles, it opens with the corrective `output` turn.
+    const h = arm();
+    h.timers[0]!.fire();
+    h.cancel();
+    h.deliver(...h.steers);
+    expect(h.events).toHaveLength(1);
+  });
+
+  it("steers nothing into a session at rest", () => {
+    const h = arm({ isStreaming: false });
+    h.timers[0]!.fire();
+    expect(h.steers).toEqual([]);
   });
 });
 
@@ -177,7 +221,6 @@ describe("scheduleDeadlineNudges — cancellation", () => {
     h.timers[1]!.fire();
 
     expect(h.steers).toHaveLength(1);
-    expect(h.events).toHaveLength(1);
   });
 });
 
@@ -197,32 +240,17 @@ describe("scheduleDeadlineNudges — failure isolation", () => {
     expect(() => h.timers[0]!.fire()).not.toThrow();
   });
 
-  it("still steers when the step write throws", () => {
-    const steers: string[] = [];
-    const h = arm({
-      emit: () => {
+  it("swallows a step write that throws or rejects", async () => {
+    for (const emit of [
+      () => {
         throw new Error("sink closed");
       },
-      steer: async (text) => {
-        steers.push(text);
-      },
-    });
-    h.timers[0]!.fire();
-
-    expect(steers).toHaveLength(1);
-  });
-
-  it("still steers when the step write rejects", async () => {
-    const steers: string[] = [];
-    const h = arm({
-      emit: () => Promise.reject(new Error("sink closed")),
-      steer: async (text) => {
-        steers.push(text);
-      },
-    });
-    h.timers[0]!.fire();
-    await Promise.resolve();
-
-    expect(steers).toHaveLength(1);
+      () => Promise.reject(new Error("sink closed")),
+    ]) {
+      const h = arm({ emit });
+      h.timers[0]!.fire();
+      expect(() => h.deliver(...h.steers)).not.toThrow();
+      await Promise.resolve();
+    }
   });
 });

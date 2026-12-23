@@ -26,7 +26,12 @@ import {
 } from "@appstrate/db/schema";
 import { OAUTH_REFRESH_LEAD_MS, type IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import type { ExecutionContext } from "@appstrate/afps-runtime/types";
-import { PLATFORM_MODEL_TRANSPORT, PiRunner, type PiRunnerOptions } from "@appstrate/runner-pi";
+import {
+  PLATFORM_MODEL_TRANSPORT,
+  piSessionId,
+  PiRunner,
+  type PiRunnerOptions,
+} from "@appstrate/runner-pi";
 import { createLargeResultStore } from "@appstrate/runner-pi/large-result";
 import { forgetProtocolEras } from "@appstrate/mcp-transport/testing";
 import {
@@ -506,7 +511,8 @@ describe("in-process run", () => {
     expect(described).toContain("appstrate://tool-output/");
     expect(described).not.toContain("appfile://");
     expect(described).not.toContain("integration://");
-    expect(described).not.toContain("appstrate://run-input/");
+    // Named whatever the run was launched with: the tools a provider caches do not depend on it.
+    expect(described).toContain("appstrate://run-input/");
 
     // The system prompt travels apart: the one user message is the task, never the instructions.
     const messages = (model.requests[0]!.body as { messages: Array<{ role: string }> }).messages;
@@ -533,6 +539,57 @@ describe("in-process run", () => {
     expect(JSON.stringify(entries[1])).not.toContain("## System");
     expect(JSON.stringify(entries.slice(2))).toContain('"name":"read_resource"');
     expectReleased(runId);
+  });
+
+  it("stores a call's arguments and result as the model wrote and read them", async () => {
+    const runId = await seedPendingRun();
+    const plan = buildPlan();
+    const long = `---\nname: house-style\n---\n${"One sentence. ".repeat(1_000)}`;
+    plan.bundle.packages.get(`${SKILL}@1.0.0` as never)!.files.set("SKILL.md", encode(long));
+    const uri = `skill://${SKILL}/SKILL.md`;
+    // An argument the tool has no use for: refused, and in the model's next request all the same.
+    const wide = { uri, why: "because ".repeat(1_000) };
+    model.turns.push(
+      { toolCall: { name: "read_resource", args: wide } },
+      { toolCall: { name: "read_resource", args: { uri } } },
+      { text: "Done." },
+    );
+
+    await launch(runId, plan);
+
+    expect((await statusOf(runId))?.status).toBe("success");
+    const parts = (await runTranscript(runId)).flatMap((entry) =>
+      entry.kind === "message" ? (entry.parts as Array<Record<string, unknown>>) : [],
+    );
+    expect(parts.find((part) => part.type === "tool_call")?.arguments).toEqual(wide);
+    const text = (content: unknown) =>
+      typeof content === "string"
+        ? content
+        : (content as Array<{ text: string }>).map((block) => block.text).join("\n");
+    const stored = parts
+      .filter((part) => part.type === "tool_call_response")
+      .map((part) => text((part.response as { content: unknown }).content));
+    const { messages } = model.requests[2]!.body as {
+      messages: Array<{ role: string; content: unknown }>;
+    };
+    expect(stored).toEqual(
+      messages.filter((message) => message.role === "tool").map((message) => text(message.content)),
+    );
+    expect(stored[1]).toContain("One sentence. ".repeat(500));
+  });
+
+  it("gives each run a session of its own to its provider, derived from the run", async () => {
+    const sessionIds: Array<string | undefined> = [];
+    const deps: InProcessRunDeps = {
+      createRunner: (options) => {
+        sessionIds.push(options.sessionId);
+        return new PiRunner(options);
+      },
+    };
+    const runIds = [await seedPendingRun(), await seedPendingRun()];
+    for (const runId of runIds) await launch(runId, buildPlan(), { deps });
+    expect(sessionIds).toEqual(runIds.map((runId) => piSessionId(ctx.orgId, runId)));
+    expect(new Set(sessionIds).size).toBe(2);
   });
 
   it("stores the launch's warnings right after the message that launched the run", async () => {
@@ -1664,6 +1721,25 @@ describe("read_resource resolver", () => {
     expect((await resolve(`skill://${SKILL}/SKILL.md`))?.text).toContain(SKILL_TEXT);
     expect(await resolve("appstrate://run-input/notes.txt")).toBeNull();
     expect(await resolve("appfile://file_notaninput1")).toBeNull();
+  });
+});
+
+describe("describeRunResources", () => {
+  it("names the input files of a run without a workspace, whatever they are, and of no other", () => {
+    const run = { runId: "run_mine", bundle: buildBundle(AGENT_MANIFEST) };
+    const file = (name: string, type: string) => ({
+      fileId: `file_${name}`,
+      name,
+      workspaceName: name,
+      type,
+      size: 12,
+    });
+    const described = [[], [file("notes.txt", "text/plain")], [file("photo.png", "image/png")]].map(
+      (files) => describeRunResources({ ...run, files: files as never }),
+    );
+    expect(described[0]).toContain("appstrate://run-input/");
+    expect(new Set(described).size).toBe(1);
+    expect(describeRunResources(run)).not.toContain("appstrate://run-input/");
   });
 });
 

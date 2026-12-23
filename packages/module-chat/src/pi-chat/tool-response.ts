@@ -3,9 +3,8 @@
 /** What a chat turn records of a platform tool's result (`TranscriptDriverOptions.toolResponse`). */
 
 import { boundContent, boundText, isTruncationMarker } from "@appstrate/core/bounded-content";
-import { omitTurnBudgetNote } from "@appstrate/core/chat-turn-metadata";
 import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
-import { TRANSCRIPT_PART_BYTE_LIMIT } from "@appstrate/core/transcript";
+import { TRANSCRIPT_ENTRY_BYTE_LIMIT } from "@appstrate/core/transcript";
 import type { ToolResponseRecord } from "@appstrate/runner-pi";
 import { datedConnectOffers } from "../connect-offer.ts";
 
@@ -29,22 +28,8 @@ function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((v) => typeof v === "string");
 }
 
-/** A failed call's text, the model's turn-budget note left out: it is not the reader's. */
-function errorText(result: unknown): string {
-  if (typeof result === "string") return result;
-  if (result && typeof result === "object") {
-    const content = (result as { content?: unknown }).content;
-    if (Array.isArray(content)) {
-      return omitTurnBudgetNote(content)
-        .map((c) =>
-          c && typeof c === "object" && "text" in c ? String((c as { text: unknown }).text) : "",
-        )
-        .join("");
-    }
-    return JSON.stringify(result);
-  }
-  return result == null ? "" : String(result);
-}
+/** What a response may weigh: a transcript entry, less what the entry says of the call beside it. */
+const RESPONSE_BYTE_LIMIT = TRANSCRIPT_ENTRY_BYTE_LIMIT - 16 * 1024;
 
 /** Room for the note `boundText` ends a cut text with, as JSON. */
 const CUT_NOTE_BYTES = 64;
@@ -61,12 +46,12 @@ function isTextBlock(block: unknown): block is TextBlock {
 }
 
 /**
- * `response` within the transcript's part limit, still a response: over it, the driver would
- * store a 512-byte preview in its place (`boundContent`), and the next turns would replay that.
- * The longest text blocks give up their tail first; a response with too little text to cut is
- * left to the driver.
+ * `response` within {@link RESPONSE_BYTE_LIMIT}, still a response: over the entry's limit, a
+ * 512-byte preview would be stored in its place (`boundContent`), and the next turns would replay
+ * that. The longest text blocks give up their tail first; a response with too little text to cut
+ * is left to the driver.
  */
-function withinPartLimit(response: Record<string, unknown>): Record<string, unknown> {
+function withinResponseLimit(response: Record<string, unknown>): Record<string, unknown> {
   const content = response.content;
   if (!Array.isArray(content)) return response;
   const texts = content
@@ -78,9 +63,9 @@ function withinPartLimit(response: Record<string, unknown>): Record<string, unkn
   let excess = 0;
   // A cut removes at least as many serialised bytes as text bytes: a second pass is rare.
   for (let pass = 0; pass < 3; pass += 1) {
-    const bounded = boundContent(candidate, TRANSCRIPT_PART_BYTE_LIMIT);
+    const bounded = boundContent(candidate, RESPONSE_BYTE_LIMIT);
     if (!isTruncationMarker(bounded) || bounded.reason !== "size") return candidate;
-    excess += bounded.bytes - TRANSCRIPT_PART_BYTE_LIMIT;
+    excess += bounded.bytes - RESPONSE_BYTE_LIMIT;
     const cut = [...content];
     let left = excess;
     for (const { index, bytes } of texts) {
@@ -100,10 +85,11 @@ function withinPartLimit(response: Record<string, unknown>): Record<string, unkn
 
 /**
  * The recorded response: the model channel without the in-memory `details`, `persistedContent` in
- * place of the content when the tool kept a lighter copy, the connect offers dated here, where they
- * are stored, its text cut to the transcript's part limit; a failed call's, its text. The
- * presentation and the spaces a call acted in ride beside it, a failure's included: the card names
- * what the call reached either way. So does the run it returned ended, for the turn alone.
+ * place of the content when it holds bytes the transcript never does, the connect offers dated
+ * here, where they are stored, its text cut to {@link RESPONSE_BYTE_LIMIT}; of a failed call, its
+ * content alone. The presentation and the spaces a call acted in ride beside it, a failure's
+ * included: the card names what the call reached either way. So does the run it returned ended,
+ * for the turn alone.
  */
 export function chatToolResponse(
   _toolName: string,
@@ -111,7 +97,7 @@ export function chatToolResponse(
   isError: boolean,
 ): ToolResponseRecord & { endedRunId?: string } {
   if (result == null || typeof result !== "object" || Array.isArray(result)) {
-    return { response: isError ? errorText(result) : (result ?? null) };
+    return { response: result ?? null };
   }
   const {
     details: _details,
@@ -121,12 +107,15 @@ export function chatToolResponse(
     endedRunId,
     ...rest
   } = result as Record<string, unknown> & { presentation?: ToolPresentation; endedRunId?: string };
-  const recorded = Array.isArray(persistedContent) ? { ...rest, content: persistedContent } : rest;
-  if (!isError && "connectOffers" in recorded) {
+  const content = Array.isArray(persistedContent) ? persistedContent : rest.content;
+  const recorded: Record<string, unknown> = isError
+    ? { content, ...(rest.relayed === true && { relayed: true }) }
+    : { ...rest, content };
+  if ("connectOffers" in recorded) {
     recorded.connectOffers = datedConnectOffers(recorded.connectOffers, new Date());
   }
   return {
-    response: isError ? errorText(recorded) : withinPartLimit(recorded),
+    response: withinResponseLimit(recorded),
     ...(presentation ? { presentation } : {}),
     ...(isStringArray(actedSpaceIds) ? { actedSpaceIds } : {}),
     ...(endedRunId ? { endedRunId } : {}),

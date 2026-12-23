@@ -16,8 +16,12 @@ import {
   createTranscriptDriver,
   derivePiCompactionSettings,
   loadPiCodingAgentSdk,
+  piSessionId,
+  piSummaryTokens,
   PLATFORM_MODEL_TRANSPORT,
   prepareRequestedThinkingLevel,
+  reconstructPiSession,
+  resolveSummaryCheckpoint,
   routeModelRequests,
   settledWithin,
   type PiCodingAgentSdk,
@@ -33,7 +37,7 @@ import type { ChatUsageRecord } from "@appstrate/core/chat-contract";
 import type { InlineRunModel } from "@appstrate/core/start-run-client";
 import type { ConversationLiveHost } from "@appstrate/core/module";
 import {
-  TRANSCRIPT_PART_BYTE_LIMIT,
+  TRANSCRIPT_ENTRY_BYTE_LIMIT,
   type TranscriptEntry,
   type TranscriptEntryBody,
 } from "@appstrate/core/transcript";
@@ -62,17 +66,9 @@ import { loadAttachmentImages, readPromptPdfs, type ReadAttachment } from "./att
 import { createFileRefusal } from "./file-refusal.ts";
 import { createEntryAppender } from "./entry-appender.ts";
 import { createTurnPdfInput } from "./native-pdf.ts";
-import { toolCallKeyOrderExtension } from "./tool-call-key-order.ts";
 import { chatToolResponse } from "./tool-response.ts";
 import { presentedCalls } from "./call-presentation.ts";
-import {
-  buildConversationHistory,
-  piChatSessionId,
-  piSummaryTokens,
-  reconstructPiSession,
-  resolveSummaryCheckpoint,
-  userModelText,
-} from "./transcript-session.ts";
+import { buildConversationHistory, userModelText } from "./transcript-session.ts";
 import { PI_CHAT_AGENT_DIR, PI_CHAT_CWD } from "./resource-loader.ts";
 import { openTurnLargeResults } from "./large-results.ts";
 import {
@@ -352,7 +348,9 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
     const { compactAt } = contextMeasure;
     // The newest summary on the transcript, and the skills given back beside it.
     const summarized = () => {
-      const found = resolveSummaryCheckpoint(transcript);
+      const found = resolveSummaryCheckpoint(transcript, (entryId) =>
+        logger.warn("chat summary ignored: its kept history is not before it", { entryId }),
+      );
       if (!found) return undefined;
       const summaryTokens = piSummaryTokens(sdk, found.text);
       // Pi counts no system prompt in a summary it makes before the turn's first request.
@@ -412,11 +410,10 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
         ? userModelText(prompt, { fileDelivery: delivery, sent: images, pdfReceipts }).join("\n\n")
         : String(prompt.data.text);
     const promptImages = [...(images.get(prompt.id)?.values() ?? [])];
-    const reconstruction = reconstructPiSession(
-      SessionManager,
-      projected,
-      piChatSessionId(input.orgId, input.chatSessionId),
-    );
+    const reconstruction = reconstructPiSession(SessionManager, projected, {
+      cwd: PI_CHAT_CWD,
+      id: piSessionId(input.orgId, input.chatSessionId),
+    });
     const sessionManager = reconstruction.session;
     timings.projectionMs = Date.now() - projectionStartedAt;
     logger.info("Pi chat session reconstructed", {
@@ -444,7 +441,6 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
         ...tools.extensionFactories,
         ...(modelBinding.authMode === "proxy" ? [modelBinding.authExtension] : []),
         summarizedSkillsExtension(() => givenBack),
-        toolCallKeyOrderExtension,
       ],
       toolBudget: largeResults.tokenBudget,
       ...(input.generation.temperature != null
@@ -516,9 +512,9 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
         tokens: sizing.contextWindow,
         ...(modelBinding.windowAssumed ? { assumed: true } : {}),
       },
-      // The chat stores what the model received, up to the transcript's part limit: a tool result
-      // over it keeps the head of its text (`chatToolResponse`), which the next turns replay.
-      toolResultByteLimit: TRANSCRIPT_PART_BYTE_LIMIT,
+      // The chat stores what the model received, up to the entry's own limit: a tool result over it
+      // keeps the head of its text (`chatToolResponse`), which the next turns replay.
+      toolResultByteLimit: TRANSCRIPT_ENTRY_BYTE_LIMIT,
       onEntry: async (entry, source) => {
         if (closed) return;
         let body: TranscriptEntryBody | Promise<TranscriptEntryBody> = entry;

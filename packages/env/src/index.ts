@@ -540,10 +540,9 @@ export const envSchema = z
     SIDECAR_IMAGE: z.string().default("appstrate-sidecar:latest"),
     RUNNER_IMAGE_PI: z.string().default("appstrate-mcp-runner-pi:latest"),
 
-    // The run loops this process hosts (unset byte limit = the runner's 2048 default).
+    // The run loops this process hosts.
     MODEL_RETRY_ENABLED: boolEnv("true"),
     MODEL_COMPACTION_ENABLED: boolEnv("true"),
-    TOOL_RESULT_BYTE_LIMIT: z.coerce.number().int().positive().optional(),
 
     // Runtime-image warm-keeping sweep (Docker sandbox backend only). Every
     // tick: re-pull SIDECAR_IMAGE/RUNNER_IMAGE_PI if they went missing, and

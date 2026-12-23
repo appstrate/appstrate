@@ -9,10 +9,15 @@ import { and, desc, eq, gt, inArray, not, or, sql, type SQL } from "drizzle-orm"
 import { db } from "@appstrate/db/client";
 import { chatSessions, packages, runs, transcriptEntries } from "@appstrate/db/schema";
 import { toPgSafe } from "@appstrate/db/pg-safe";
-import { isTruncationMarker } from "@appstrate/core/bounded-content";
+import {
+  boundText,
+  DEFAULT_TOOL_RESULT_BYTE_LIMIT,
+  isTruncationMarker,
+} from "@appstrate/core/bounded-content";
 import { isPlainObject } from "@appstrate/core/safe-json";
 import {
-  TRANSCRIPT_ENTRY_BYTE_LIMIT,
+  boundTranscriptEntry,
+  fitTranscriptEntry,
   type TranscriptEntry,
   type TranscriptEntryBody,
 } from "@appstrate/core/transcript";
@@ -21,7 +26,6 @@ import { type DbOrTx } from "../../lib/db-helpers.ts";
 import { readsAgentContent } from "../../lib/permissions.ts";
 import type { OrgScope, SpaceScope } from "../../lib/scope.ts";
 import { logger } from "../../lib/logger.ts";
-import { fitTranscriptEntry } from "./transcript-fit.ts";
 
 export type TranscriptStep = Extract<TranscriptEntryBody, { kind: "step" }>;
 
@@ -46,11 +50,11 @@ export function eventRejectedStep(eventType: string, message: string): Transcrip
   return warningStep("event_rejected", message, { event_type: eventType });
 }
 
-/** {@link fitTranscriptEntry}, logged when the entry was over the store's budget. */
+/** {@link fitTranscriptEntry}, logged when the entry was over the limit. */
 function fitEntry(entry: TranscriptEntryBody, owner: TranscriptOwner): TranscriptEntryBody {
   const fitted = fitTranscriptEntry(entry);
-  if (fitted.bytes > TRANSCRIPT_ENTRY_BYTE_LIMIT) {
-    logger.warn("transcript entry over the store's budget: bounded", {
+  if (fitted.partBudgetBytes !== undefined) {
+    logger.warn("transcript entry over the byte limit: bounded", {
       ...owner,
       kind: entry.kind,
       bytes: fitted.bytes,
@@ -266,6 +270,28 @@ export async function listTranscriptEntries(
   return rows.map((row) => ({ ...row.entry, id: String(row.id), turn_id: row.turnId }));
 }
 
+/** What a reader of a run is served at most of a text, or of a value a step carries. */
+const RUN_PART_BYTE_LIMIT = 64 * 1024;
+
+/**
+ * A page of `owner`'s entries as its readers are served them, whichever path they read by: the
+ * API's page or the live stream. A conversation's are the stored ones. A run's journal shows each
+ * tool call's arguments and response at {@link DEFAULT_TOOL_RESULT_BYTE_LIMIT}, where the store
+ * keeps what the model read, whole: a page of hundreds of calls stays light, and the page of one
+ * call (`toolCallId`) serves it as it is stored.
+ */
+export async function listServedEntries(
+  ...[scope, owner, page, withheld]: Parameters<typeof listTranscriptEntries>
+): Promise<TranscriptEntry[]> {
+  const entries = await listTranscriptEntries(scope, owner, page, withheld);
+  if (!("runId" in owner) || page.toolCallId !== undefined) return entries;
+  return entries.map((entry) => ({
+    ...boundTranscriptEntry(entry, RUN_PART_BYTE_LIMIT, DEFAULT_TOOL_RESULT_BYTE_LIMIT),
+    id: entry.id,
+    turn_id: entry.turn_id,
+  }));
+}
+
 /**
  * The `output` the run's last `output` step carries: the payload the agent last meant to deliver
  * (`output` replaces on each call). `null` with no such step, or when the stored value is a
@@ -327,7 +353,7 @@ async function readLastAssistantText(scope: OrgScope, runId: string): Promise<st
       .flatMap((part) => (part.type === "text" ? [part.content] : []))
       .join("")
       .trim();
-    if (text) return text;
+    if (text) return boundText(text, RUN_PART_BYTE_LIMIT);
   }
   return null;
 }

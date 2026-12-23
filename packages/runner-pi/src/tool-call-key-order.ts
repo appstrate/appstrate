@@ -9,7 +9,7 @@
  * call, and all that follows it would be written to the cache again.
  */
 
-import type { ExtensionFactory } from "@appstrate/runner-pi";
+import type { ExtensionFactory } from "./pi-sdk.ts";
 
 function inKeyOrder<T>(value: T): T {
   if (Array.isArray(value)) return value.map(inKeyOrder) as T;

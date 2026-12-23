@@ -11,6 +11,7 @@
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "bun:test";
 import { createNotifyTriggers } from "@appstrate/db/notify";
+import { DEFAULT_TOOL_RESULT_BYTE_LIMIT } from "@appstrate/core/bounded-content";
 import type { PublicTranscriptEntry, TranscriptEntryBody } from "@appstrate/core/transcript";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
@@ -237,6 +238,67 @@ describe("a run's transcript, by who reads it", () => {
     expect(await read("tool_call_id=call_none")).toBe(0);
     // Empty reads as absent, as `after` does.
     expect(await read("tool_call_id=")).toBe(5);
+  });
+
+  it("serves a call's arguments and response bounded on every path, and whole when it is named", async () => {
+    const pkg = await seedAgent({ orgId: ctx.orgId });
+    const { id: runId } = await seedRun({
+      packageId: pkg.id,
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      userId: operator.user.id,
+      status: "success",
+    });
+    const args = { body: "a".repeat(5_000) };
+    const response = { content: [{ type: "text", text: "r".repeat(90_000) }] };
+    await appendTranscriptEntries({ orgId: ctx.orgId }, { runId }, [
+      {
+        kind: "message",
+        role: "assistant",
+        parts: [
+          { type: "text", content: "t".repeat(5_000) },
+          { type: "tool_call", id: "call_1", name: "docs__write", arguments: args },
+        ],
+        finish_reason: "tool_call",
+      },
+      {
+        kind: "message",
+        role: "tool",
+        parts: [{ type: "tool_call_response", id: "call_1", response, is_error: false }],
+      },
+      { kind: "step", type: "log", level: "info", data: { message: "l".repeat(5_000) } },
+    ]);
+    const call = (list: Array<{ parts?: Array<Record<string, unknown>> }>) => {
+      const parts = list.flatMap((entry) => entry.parts ?? []);
+      return {
+        text: parts.find((part) => part.type === "text")?.content,
+        arguments: parts.find((part) => part.type === "tool_call")?.arguments,
+        response: parts.find((part) => part.type === "tool_call_response")?.response,
+      };
+    };
+
+    const bounded = { __truncated: true, limit: DEFAULT_TOOL_RESULT_BYTE_LIMIT };
+    for (const door of [
+      await page(operator, runId),
+      await streamed(operator, runId),
+      await followed(operator, ["runs:read", "agents:read"], runId),
+    ]) {
+      const list = JSON.parse(door.json);
+      expect(call(list)).toMatchObject({
+        text: "t".repeat(5_000),
+        arguments: { ...bounded, bytes: JSON.stringify(args).length },
+        response: { ...bounded, bytes: JSON.stringify(response).length },
+      });
+      expect(list.at(-1).data.message).toHaveLength(5_000);
+    }
+
+    const named = await app.request(`/api/runs/${runId}/transcript?tool_call_id=call_1`, {
+      headers: authHeaders(operator),
+    });
+    expect(call(((await named.json()) as { data: [] }).data)).toMatchObject({
+      arguments: args,
+      response,
+    });
   });
 
   it("gives a reader of the agent's content everything", async () => {

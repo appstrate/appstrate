@@ -505,7 +505,7 @@ function createSessionHandlers(deps: ChatPlatformDeps) {
     },
 
     // GET …/sessions/:id/transcript — one page of the conversation's entries, as the API serves
-    // them (no reasoning signature), like `GET /api/runs/{id}/transcript`. `after` is the last
+    // them (no provider state), like `GET /api/runs/{id}/transcript`. `after` is the last
     // entry id the caller holds.
     transcript: async (c: Context<ChatEnv>) => {
       parseStrictQuery(c, transcriptPageQuerySchema);

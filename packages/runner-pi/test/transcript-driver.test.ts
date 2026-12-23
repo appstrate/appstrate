@@ -26,7 +26,7 @@ import {
   type FakeSession,
 } from "./helpers.ts";
 import {
-  TRANSCRIPT_PART_BYTE_LIMIT,
+  TRANSCRIPT_ENTRY_BYTE_LIMIT,
   transcriptEntryBodySchema,
   type TranscriptEntryBody,
 } from "@appstrate/core/transcript";
@@ -73,7 +73,7 @@ function toolEnd(
 }
 
 describe("transcript driver — assistant messages", () => {
-  it("settles the parts in content order, with reasoning signature and redaction", () => {
+  it("settles the parts in content order, with their signatures, redaction and effort", () => {
     const { session, messages } = drive({
       toolCallStamp: (name, args) =>
         name === "gmail__api_call"
@@ -90,10 +90,11 @@ describe("transcript driver — assistant messages", () => {
       model: "claude-test",
       stopReason: "toolUse",
       usage: USAGE,
+      providerThinkingLevel: "high",
       content: [
         { type: "thinking", thinking: "plan", thinkingSignature: "sig_1" },
         { type: "thinking", thinking: "", redacted: true, thinkingSignature: "opaque" },
-        { type: "text", text: "Looking." },
+        { type: "text", text: "Looking.", textSignature: "msg_1" },
         { type: "text", text: "" },
         { type: "toolCall", id: "call_1", name: "gmail__api_call", arguments: { method: "GET" } },
         { type: "toolCall", id: "call_2", name: "bash", arguments: { cmd: "ls" } },
@@ -107,7 +108,7 @@ describe("transcript driver — assistant messages", () => {
       parts: [
         { type: "reasoning", content: "plan", signature: "sig_1" },
         { type: "reasoning", content: "", redacted: true, signature: "opaque" },
-        { type: "text", content: "Looking." },
+        { type: "text", content: "Looking.", signature: "msg_1" },
         {
           type: "tool_call",
           id: "call_1",
@@ -123,6 +124,7 @@ describe("transcript driver — assistant messages", () => {
       ],
       finish_reason: "tool_call",
       model: "claude-test",
+      effort: "high",
       usage: {
         input_tokens: 10,
         output_tokens: 20,
@@ -244,10 +246,10 @@ describe("transcript driver — assistant messages", () => {
     expect(entries).toEqual([]);
   });
 
-  it("bounds a tool call's arguments at the tool budget, then each part at the part budget", () => {
+  it("bounds a tool call's arguments at the tool budget, and an entry over the limit", () => {
     const { session, messages } = drive({ toolResultByteLimit: 64 });
     const big = { body: "x".repeat(500) };
-    const huge = "y".repeat(TRANSCRIPT_PART_BYTE_LIMIT + 10);
+    const huge = "y".repeat(TRANSCRIPT_ENTRY_BYTE_LIMIT + 10);
     session.endMessage({
       stopReason: "stop",
       content: [
@@ -258,6 +260,20 @@ describe("transcript driver — assistant messages", () => {
     const parts = messages("assistant")[0]!.parts;
     expect(parts[0]).toMatchObject({ arguments: boundContent(big, 64) });
     expect((parts[1] as { content: string }).content).toContain("…(truncated,");
+  });
+
+  it("keeps a long text and long arguments whole while the entry is within the limit", () => {
+    const { session, messages } = drive({ toolResultByteLimit: TRANSCRIPT_ENTRY_BYTE_LIMIT });
+    const args = { body: "x".repeat(150_000) };
+    const text = "y".repeat(150_000);
+    session.endMessage({
+      stopReason: "toolUse",
+      content: [
+        { type: "text", text },
+        { type: "toolCall", id: "c", name: "t", arguments: args },
+      ],
+    });
+    expect(messages("assistant")[0]!.parts).toMatchObject([{ content: text }, { arguments: args }]);
   });
 });
 
@@ -456,6 +472,13 @@ describe("transcript driver — tool responses", () => {
     const result = { body: "z".repeat(1_000) };
     toolEnd(session, "c", result);
     expect(messages("tool")[0]!.parts[0]).toMatchObject({ response: boundContent(result, 64) });
+  });
+
+  it("records what the model reads of a result, without the details Pi keeps beside it", () => {
+    const { session, messages } = drive();
+    const content = [{ type: "text", text: "3 rows" }];
+    toolEnd(session, "c", { content, details: { rows: [1, 2, 3] } });
+    expect(messages("tool")[0]!.parts[0]!.response).toEqual({ content });
   });
 });
 
@@ -1020,7 +1043,7 @@ describe("transcript driver — the `output` tool", () => {
 describe("transcript driver — host entries and delivery", () => {
   it("bounds a host step's data like any entry", async () => {
     const { driver, steps } = drive();
-    await driver.emitStep("warning", "warn", { message: "m", detail: "d".repeat(100_000) });
+    await driver.emitStep("warning", "warn", { message: "m", detail: "d".repeat(600_000) });
     expect(String(steps("warning")[0]!.data.detail)).toContain("…(truncated,");
   });
 

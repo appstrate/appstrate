@@ -27,10 +27,11 @@
  * configuration, rebuilt every turn, not the conversation's history, and the store refuses a
  * `system` message on a conversation.
  *
- * Reasoning signatures. A reasoning part's `signature` (the provider's opaque proof, or the
- * encrypted payload of a fully redacted block) is stored so the loop can hand it back to the
- * model, and never leaves the server: the API serves {@link publicTranscriptEntrySchema}, which
- * {@link toPublicTranscriptEntry} produces.
+ * Provider state. The `signature` of a reasoning part (the provider's opaque proof, or the
+ * encrypted payload of a fully redacted block) and of a text (the item it was, on the wire), and
+ * the `effort` a message was asked for, are stored so the loop can hand the conversation back to
+ * the model as it was, and never leave the server: the API serves
+ * {@link publicTranscriptEntrySchema}, which {@link toPublicTranscriptEntry} produces.
  */
 
 import { z } from "zod";
@@ -42,19 +43,21 @@ import { tokenUsageSchema } from "./token-usage.ts";
 /** `reason` of the `reprompt` step opening a chat turn that runs the conversation launched woke. */
 export const RUNS_ENDED_REASON = "runs_ended";
 
-/** Byte budget of one part of an entry as its producer bounds it (`boundTranscriptEntry`). */
-export const TRANSCRIPT_PART_BYTE_LIMIT = 64 * 1024;
-
 /**
  * Multiple of the part budget a `user` entry's text parts get: what a person wrote is kept as
  * sent, and the send bounds it (`CHAT_MESSAGE_MAX_BYTES`).
  */
-export const TRANSCRIPT_USER_TEXT_BUDGET_FACTOR = 4;
+const USER_TEXT_BUDGET_FACTOR = 4;
 
-/** Byte budget of one stored entry: the store's backstop, past which it bounds again, never drops. */
+/** Byte limit of one stored entry: within it an entry is kept whole ({@link fitTranscriptEntry}). */
 export const TRANSCRIPT_ENTRY_BYTE_LIMIT = 512 * 1024;
 
+/** Smallest part budget an entry over the limit is bounded at. */
+const MIN_PART_BYTES = 256;
+
 const textPartSchema = z.strictObject({ type: z.literal("text"), content: z.string() });
+/** An assistant's text; `signature`: what names it to the provider that wrote it. */
+const storedTextPartSchema = textPartSchema.extend({ signature: z.string().min(1).optional() });
 
 const reasoningShape = {
   type: z.literal("reasoning"),
@@ -143,7 +146,8 @@ export type TranscriptFinishReason = (typeof TRANSCRIPT_FINISH_REASONS)[number];
  * launched a run ({@link runLaunchedStepDataSchema}). `child_run_ended`: runs this run launched
  * ended, and the model was told (`message`, `runs`, `living`: how many descendants still run).
  * `child_run_alert`: one of them still runs, and the model was told that it is `silent` or close to
- * its own `deadline` (`message`, `reason`, `run`).
+ * its own `deadline` (`message`, `reason`, `run`). Both carry `steered: true` when the message was
+ * given by itself to a model at work; without it, consecutive ones were given in one message.
  */
 export const TRANSCRIPT_STEP_TYPES = [
   "compaction",
@@ -190,8 +194,19 @@ const stepShape = {
   data: z.record(z.string(), z.unknown()),
 };
 
-/** The entry union, with `reasoningPart` for reasoning and `extra` on every member. */
-function entrySchema<R extends z.ZodType, X extends z.ZodRawShape>(reasoningPart: R, extra: X) {
+/**
+ * What a message holds for its provider alone: the effort its request asked for, in the
+ * provider's own word. Some models are told it inside the conversation.
+ */
+const storedAssistantShape = { effort: z.string().min(1).optional() };
+
+/** The entry union, with an assistant's own parts and fields, and `extra` on every member. */
+function entrySchema<
+  T extends z.ZodType,
+  R extends z.ZodType,
+  A extends z.ZodRawShape,
+  X extends z.ZodRawShape,
+>(assistant: { text: T; reasoning: R; shape: A }, extra: X) {
   return z.discriminatedUnion("kind", [
     z.discriminatedUnion("role", [
       z
@@ -221,9 +236,10 @@ function entrySchema<R extends z.ZodType, X extends z.ZodRawShape>(reasoningPart
       }),
       z.strictObject({
         ...extra,
+        ...assistant.shape,
         kind: z.literal("message"),
         role: z.literal("assistant"),
-        parts: z.array(z.union([textPartSchema, reasoningPart, toolCallPartSchema])),
+        parts: z.array(z.union([assistant.text, assistant.reasoning, toolCallPartSchema])),
         /**
          * The key its pieces streamed live under (the `message` of the `partial`, `delta` and
          * `settled` frames): the entry replaces that message in progress. Absent when nothing of
@@ -273,10 +289,13 @@ function entrySchema<R extends z.ZodType, X extends z.ZodRawShape>(reasoningPart
 }
 
 /**
- * An entry as a loop produces it and the platform stores it, reasoning signatures included. It
- * carries no id: its position is assigned when it is stored.
+ * An entry as a loop produces it and the platform stores it, provider state included. It carries
+ * no id: its position is assigned when it is stored.
  */
-export const transcriptEntryBodySchema = entrySchema(storedReasoningPartSchema, {});
+export const transcriptEntryBodySchema = entrySchema(
+  { text: storedTextPartSchema, reasoning: storedReasoningPartSchema, shape: storedAssistantShape },
+  {},
+);
 export type TranscriptEntryBody = z.infer<typeof transcriptEntryBodySchema>;
 
 /**
@@ -285,44 +304,82 @@ export type TranscriptEntryBody = z.infer<typeof transcriptEntryBodySchema>;
  */
 export type TranscriptEntry = TranscriptEntryBody & { id: string; turn_id: string };
 
-/** A served entry: its position, its turn and its body without any reasoning `signature`. */
-export const publicTranscriptEntrySchema = entrySchema(publicReasoningPartSchema, {
-  id: z.string().min(1),
-  /** The turn the entry belongs to: the run id for a run's entries, the turn's id in a conversation. */
-  turn_id: z.string().min(1),
-});
+/** A served entry: its position, its turn and its body without its provider's state. */
+export const publicTranscriptEntrySchema = entrySchema(
+  { text: textPartSchema, reasoning: publicReasoningPartSchema, shape: {} },
+  {
+    id: z.string().min(1),
+    /** The turn the entry belongs to: the run id for a run's entries, the turn's id in a conversation. */
+    turn_id: z.string().min(1),
+  },
+);
 export type PublicTranscriptEntry = z.infer<typeof publicTranscriptEntrySchema>;
 
-/** `entry` as the API serves it: every reasoning `signature` removed. */
+/** `entry` as the API serves it: its provider's state removed. */
 export function toPublicTranscriptEntry(entry: TranscriptEntry): PublicTranscriptEntry {
-  // `withoutReasoningSignatures` copies every other key, `id` and `turn_id` included.
-  return withoutReasoningSignatures(entry) as PublicTranscriptEntry;
+  // `withoutProviderState` copies every other key, `id` and `turn_id` included.
+  return withoutProviderState(entry) as PublicTranscriptEntry;
 }
 
-/** `entry` without any reasoning `signature`: what may leave the process that produced it. */
-export function withoutReasoningSignatures(entry: TranscriptEntryBody): TranscriptEntryBody {
+/** `entry` without what only its provider reads: what may leave the process that produced it. */
+export function withoutProviderState(entry: TranscriptEntryBody): TranscriptEntryBody {
   if (entry.kind !== "message" || entry.role !== "assistant") return entry;
+  const { effort: _effort, ...message } = entry;
   return {
-    ...entry,
+    ...message,
     parts: entry.parts.map((part) => {
-      if (part.type !== "reasoning") return part;
+      if (part.type === "tool_call") return part;
       const { signature: _signature, ...rest } = part;
       return rest;
     }),
   };
 }
 
+export interface FittedTranscriptEntry {
+  entry: TranscriptEntryBody;
+  /** The entry's size before it was bounded. */
+  bytes: number;
+  storedBytes: number;
+  /** The part budget the entry was bounded at; absent for an entry kept whole. */
+  partBudgetBytes?: number;
+}
+
+function entryBytes(entry: TranscriptEntryBody): number {
+  return Buffer.byteLength(JSON.stringify(entry), "utf8");
+}
+
+/**
+ * `entry` within {@link TRANSCRIPT_ENTRY_BYTE_LIMIT}, the one size rule of a stored entry, for the
+ * loop that produces it and the store that receives it: whole when it fits, since a later turn
+ * hands it back to the model as it was; else its parts bounded, at halving budgets, until it does.
+ * Never dropped: an entry no budget fits (thousands of parts) is kept at the smallest.
+ */
+export function fitTranscriptEntry(entry: TranscriptEntryBody): FittedTranscriptEntry {
+  const bytes = entryBytes(entry);
+  if (bytes <= TRANSCRIPT_ENTRY_BYTE_LIMIT) return { entry, bytes, storedBytes: bytes };
+  let partBudgetBytes = TRANSCRIPT_ENTRY_BYTE_LIMIT;
+  let bounded = entry;
+  let storedBytes = bytes;
+  while (storedBytes > TRANSCRIPT_ENTRY_BYTE_LIMIT && partBudgetBytes > MIN_PART_BYTES) {
+    partBudgetBytes /= 2;
+    bounded = boundTranscriptEntry(entry, partBudgetBytes);
+    storedBytes = entryBytes(bounded);
+  }
+  return { entry: bounded, bytes, storedBytes, partBudgetBytes };
+}
+
 /**
  * `entry` with each part within `partBudgetBytes`, by the rule of `@appstrate/core/bounded-content`:
  * text and reasoning content, tool arguments, tool responses and each value of a step's `data`.
- * Its structure is kept: same entry, same parts, same keys. A reasoning part whose content is cut
- * loses its `signature`, which only proves the whole text. The exception is a `user` entry's `text`
- * parts, what a person wrote: they get {@link TRANSCRIPT_USER_TEXT_BUDGET_FACTOR} times the budget
- * (256 KiB at {@link TRANSCRIPT_PART_BYTE_LIMIT}, the size a chat message is accepted at).
+ * Its structure is kept: same entry, same parts, same keys. A text or a reasoning part whose
+ * content is cut loses its `signature`, which only names the whole text. Two exceptions: a `user`
+ * entry's `text` parts, what a person wrote, get {@link USER_TEXT_BUDGET_FACTOR} times the budget;
+ * a tool call's arguments and response get `toolBudgetBytes`.
  */
 export function boundTranscriptEntry(
   entry: TranscriptEntryBody,
   partBudgetBytes: number,
+  toolBudgetBytes = partBudgetBytes,
 ): TranscriptEntryBody {
   if (entry.kind === "step") {
     return {
@@ -349,10 +406,7 @@ export function boundTranscriptEntry(
         ...entry,
         parts: entry.parts.map((part) => {
           if (part.type === "text") {
-            const content = boundText(
-              part.content,
-              partBudgetBytes * TRANSCRIPT_USER_TEXT_BUDGET_FACTOR,
-            );
+            const content = boundText(part.content, partBudgetBytes * USER_TEXT_BUDGET_FACTOR);
             return { ...part, content };
           }
           if (part.type === "agent_launch") {
@@ -367,7 +421,6 @@ export function boundTranscriptEntry(
         parts: entry.parts.map((part) => {
           switch (part.type) {
             case "text":
-              return { ...part, content: boundText(part.content, partBudgetBytes) };
             case "reasoning": {
               const content = boundText(part.content, partBudgetBytes);
               if (content === part.content) return part;
@@ -375,7 +428,7 @@ export function boundTranscriptEntry(
               return { ...rest, content };
             }
             case "tool_call":
-              return { ...part, arguments: boundContent(part.arguments, partBudgetBytes) };
+              return { ...part, arguments: boundContent(part.arguments, toolBudgetBytes) };
           }
         }),
       };
@@ -384,7 +437,7 @@ export function boundTranscriptEntry(
         ...entry,
         parts: entry.parts.map((part) => ({
           ...part,
-          response: boundContent(part.response, partBudgetBytes),
+          response: boundContent(part.response, toolBudgetBytes),
         })),
       };
   }
