@@ -94,6 +94,10 @@ interface AgentRunLaunch {
     rerun_from?: string | undefined;
     previous_response_id?: string | undefined;
   };
+  /**
+   * The input, for a route that writes it from what the launched version takes. Absent, `body.input`.
+   */
+  inputFor?: (agent: LoadedPackage) => Record<string, unknown>;
   /** Who receives the run's result, when the launching route knows it. */
   launchedBy?: RunLauncher;
 }
@@ -121,7 +125,8 @@ async function requestedContinuation(
 
 /** Launch the agent for the request's caller; resolves to the created run and its warnings. */
 export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch) {
-  const { agent, version, body, launchedBy } = launch;
+  const { agent, version, inputFor, launchedBy } = launch;
+  let { body } = launch;
   const orgId = c.get("orgId");
   const spaceId = c.get("spaceId");
   const actor = getActor(c);
@@ -142,6 +147,8 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
     agent,
     version,
   );
+
+  if (inputFor) body = { ...body, input: inputFor(effectiveAgent) };
 
   // Same-agent gate for `rerun_from` — replaying another agent's run
   // input is rejected with 409 `rerun_agent_mismatch`.

@@ -10,7 +10,12 @@ import type {
 } from "../../src/services/run-launcher/types.ts";
 import type { ExecutionContext } from "@appstrate/afps-runtime/types";
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
-import type { Bundle, BundlePackage, PackageIdentity } from "@appstrate/afps-runtime/bundle";
+import type {
+  Bundle,
+  BundlePackage,
+  PackageIdentity,
+  RunLauncher,
+} from "@appstrate/afps-runtime/bundle";
 import { _resetCacheForTesting } from "@appstrate/env";
 import {
   _resetSandboxBackendRegistryForTesting,
@@ -320,13 +325,14 @@ describe("buildEnrichedPrompt — core structure", () => {
 
   it("names the launcher the plan gives over the one read on the run's row", () => {
     const { context, plan } = splitLegacy(baseContext());
-    const told = (launchedBy?: "run" | "conversation", onRow?: "run" | "conversation") =>
+    const told = (launchedBy?: RunLauncher, onRow?: RunLauncher) =>
       JSON.stringify(
         buildPlatformPrompt(context, { ...plan, launchedBy }, onRow ? { launchedBy: onRow } : {}),
       );
     const byConversation = "was launched by a conversation";
     expect(told("conversation")).toContain(byConversation);
     expect(told("conversation", "run")).toContain(byConversation);
+    expect(told("application")).toContain("was launched by an application");
     expect(told(undefined, "run")).toContain("was launched by another run");
     expect(told()).not.toContain("was launched by");
   });

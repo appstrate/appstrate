@@ -13,6 +13,23 @@ export interface CompletionToolCall {
 
 export type CompletionAnswer = string | CompletionToolCall | CompletionToolCall[];
 
+/** One `chat.completion.chunk`; the one that says why the answer ended carries its usage. */
+export function completionFrame(
+  delta: Record<string, unknown>,
+  finishReason: "stop" | "tool_calls" | null = null,
+  { id = "chatcmpl-1", model = "scripted" } = {},
+): Record<string, unknown> {
+  return {
+    id,
+    model,
+    object: "chat.completion.chunk",
+    choices: [{ index: 0, delta, finish_reason: finishReason }],
+    ...(finishReason
+      ? { usage: { prompt_tokens: 20, completion_tokens: 10, total_tokens: 30 } }
+      : {}),
+  };
+}
+
 /** The `text/event-stream` body answering `model` with `answer`. */
 export function completionStream(id: string, model: string, answer: CompletionAnswer): string {
   const toolCalls =
@@ -25,17 +42,8 @@ export function completionStream(id: string, model: string, answer: CompletionAn
           function: { name: call.name, arguments: JSON.stringify(call.arguments) },
         }));
   const delta = toolCalls ? { tool_calls: toolCalls } : { content: answer };
-  const frame = {
-    id,
-    model,
-    object: "chat.completion.chunk",
-    choices: [{ index: 0, delta: { role: "assistant", ...delta }, finish_reason: null }],
-  };
-  const end = {
-    ...frame,
-    choices: [{ index: 0, delta: {}, finish_reason: toolCalls ? "tool_calls" : "stop" }],
-    usage: { prompt_tokens: 20, completion_tokens: 10, total_tokens: 30 },
-  };
+  const frame = completionFrame({ role: "assistant", ...delta }, null, { id, model });
+  const end = completionFrame({}, toolCalls ? "tool_calls" : "stop", { id, model });
   return `data: ${JSON.stringify(frame)}\n\ndata: ${JSON.stringify(end)}\n\ndata: [DONE]\n\n`;
 }
 

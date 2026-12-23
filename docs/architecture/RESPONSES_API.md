@@ -1,0 +1,89 @@
+# Responses API
+
+`/api/responses` serves a saved agent in the wire format of OpenAI's Responses API, so that an
+official OpenAI client reaches it unmodified: `baseURL` is `<platform>/api` and the key an Appstrate
+API key. It is a second wire format over the run: it starts with the same launch, reads the same
+transcript under the same rules and cancels with the same cancel. It stores nothing of its own.
+
+| Route                             | Is                                                            |
+| --------------------------------- | ------------------------------------------------------------- |
+| `POST /api/responses`             | `POST /api/agents/{scope}/{name}/run`, then a read of the run |
+| `GET /api/responses/{id}`         | `GET /api/runs/{id}` with its transcript                      |
+| `POST /api/responses/{id}/cancel` | `POST /api/runs/{id}/cancel`                                  |
+
+Code: `apps/api/src/routes/responses.ts` (guards and transport), `apps/api/src/services/responses/`
+(`request.ts` reads a request, `items.ts` projects the transcript, `response.ts` builds the object,
+`follow.ts` follows a run, `held-body.ts` keeps the connection, `error.ts` the refusals, `schema.ts`
+the wire format, from which the OpenAPI schemas are derived).
+
+## Who may call
+
+The guards are those of the run routes, in their order, and the launch shares its rate limit. A
+create also asks for `runs:read` before anything starts, since its answer is a read of the run. A
+credential bound to a space, an API key or an end user's token, needs no header; any other sends
+`X-Space-Id`, as on every space route. The operations are kept out of the MCP catalog: a model launches a run with `start_run`.
+
+## The request
+
+- `model` is `@scope/name`, or `@scope/name@<version>` with the selectors of the launch: a version, a
+  dist-tag, a range or `draft`.
+- `input`, a text or a list of messages, becomes the agent's input: the user messages that end the
+  list, joined by a blank line, go to its `message` field, and what precedes them to its `history`
+  field, a list of `{ role, text }`. Tool calls and reasoning are dropped, images and files refused.
+  The agent's own schema then judges the whole, as at any launch. An agent that declares no `message`
+  is refused, and so are earlier messages when it declares no `history`.
+- `previous_response_id` is the launch parameter of that name (`RUN_TREES.md`), and `input` then holds
+  the new message alone.
+- `stream` and `background` choose the answer, below.
+
+Every other parameter is refused by name with `400 unsupported_parameter`, unless it is null, empty,
+or the one value an agent behaves as anyway. `CREATE_PARAMETERS` in `request.ts` is the table, and a
+test holds it equal to the parameters of the official client. A new parameter of the format is
+therefore refused until somebody decides what it means here.
+
+## The response
+
+| Field                  | From the run                                                                                                                           |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                   | its id                                                                                                                                 |
+| `status`               | `pending` → `queued`, `running` → `in_progress`, `success` → `completed`, `failed` and `timeout` → `failed`, `cancelled` → `cancelled` |
+| `error`                | `server_error` with the platform's reason and the run's error, when `failed`                                                           |
+| `model`                | the agent and the version that ran                                                                                                     |
+| `usage`                | the run's recorded token usage; `reasoning_tokens` is always 0, the platform not counting them apart                                   |
+| `previous_response_id` | the run it continues                                                                                                                   |
+| `output`               | what the caller may read of its transcript                                                                                             |
+
+An output item is a text the agent wrote (`message`) or a tool call (`mcp_call`, whose `server_label`
+is the integration's namespace). The system prompt, the task, reasoning, the platform's steps and what
+`runTranscriptWithheld` withholds are no items. What the run delivered with `output` is the last
+message, as JSON text. An item has the same id and content in the stream, in the final response and in
+a later read: `projectOutput` makes all three.
+
+## The answer, and a client that leaves
+
+- **Waited** (default): the response once the run has ended. The status line and blank characters,
+  which JSON ignores, are sent while it lasts.
+- **Streamed**: the events of the format. Text comes from the live transcript, which any instance
+  broadcasts, and the end from the run's status; what a lost broadcast did not bring is read from the
+  store before the last event. A cancelled run ends its stream with `response.incomplete`, the format
+  having no event for it, and `status: "cancelled"`.
+- **Background**: the queued response at once, or the stream when `stream` is true as well. A stream is
+  not resumed: the response is retrieved instead.
+
+A client that closes its connection before the end cancels the run, unless `background` is true. A
+client that reads nothing for a minute is taken for gone. A platform that stops is not a client that
+leaves. A connection a proxy cuts is one, whatever cut it: the keep-alive passes the limits on silence,
+not a limit on the total length of a request. The official clients have such a limit themselves (10
+minutes by default), after which they send the request again: a longer run needs a larger `timeout`,
+`stream` or `background`.
+
+Access is judged when the request arrives: a right withdrawn meanwhile does not close the answer.
+
+## Refusals
+
+Every refusal on these paths has OpenAI's envelope, `{ error: { message, type, param, code } }`, with
+the platform's `code`. `errorHandler` renders it, so those of the middlewares ahead of the route have it
+too. The official clients send a request again on any 409, 429 or 5xx, unless `x-should-retry` is
+`false`: the platform says so on every refusal that stays what it is, and on a create that failed
+inside, whose run may have started. Once the run is launched the status is 200, and a failure to read
+it to its end is an `error` event, or a body that holds `error` alone.

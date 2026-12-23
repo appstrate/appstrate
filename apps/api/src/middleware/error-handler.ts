@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Error handler middleware — catches ApiError and returns RFC 9457 Problem Details.
+ * Error handler middleware — catches ApiError and returns RFC 9457 Problem Details, or OpenAI's
+ * error body on the paths of the Responses API.
  * Non-ApiError exceptions are logged and converted to a generic 500.
  */
 
@@ -12,6 +13,7 @@ import { VIEW_AS_ACTIVE_HEADER } from "@appstrate/core/permissions";
 import { formatErrorChain } from "@appstrate/core/errors";
 import type { Logger } from "@appstrate/core/logger";
 import { logger } from "../lib/logger.ts";
+import { isResponsesPath, isRetryable, toResponseError } from "../services/responses/error.ts";
 
 /**
  * Hono `app.onError` handler. Converts errors to `application/problem+json` responses.
@@ -65,7 +67,8 @@ export function errorHandler(err: Error, c: Context<AppEnv>, log: Logger = logge
   // chain stays in the log above. For a non-ApiError it is `internalError()`,
   // whose detail is the fixed string "An internal error occurred", so an
   // unhandled failure leaks nothing at all.
-  const body = apiError.toProblemDetail(requestId);
+  const asResponses = isResponsesPath(c.req.path);
+  const body = asResponses ? toResponseError(apiError) : apiError.toProblemDetail(requestId);
 
   // Build response headers — always include problem+json content type and request ID.
   // `Headers` (rather than a plain Record) is load-bearing: `Set-Cookie` is the
@@ -74,9 +77,12 @@ export function errorHandler(err: Error, c: Context<AppEnv>, log: Logger = logge
   // throwing 401 (to bury a stale BA cookie); a Record would coalesce those
   // into a single value and the browser would silently keep the bad cookie.
   const headers = new Headers({
-    "Content-Type": "application/problem+json",
+    "Content-Type": asResponses ? "application/json" : "application/problem+json",
     "Request-Id": requestId,
   });
+  if (asResponses && !isRetryable(apiError, c.req.method, c.req.path)) {
+    headers.set("x-should-retry", "false");
+  }
 
   // A refusal under a role preview must read as the persona's. The success path
   // stamps this in `viewAsTransportGuard`; this one builds a fresh `Response`.
@@ -107,7 +113,7 @@ export function errorHandler(err: Error, c: Context<AppEnv>, log: Logger = logge
 
   // Use new Response() to set application/problem+json — c.json() forces application/json.
   return new Response(JSON.stringify(body), {
-    status: body.status,
+    status: apiError.status,
     headers,
   });
 }

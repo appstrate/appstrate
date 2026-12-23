@@ -145,6 +145,24 @@ describe("platform prompt forms", () => {
       );
     });
 
+    it("tells a run an application called that its last message is the answer, the ones before it being received too", () => {
+      const { contract, ending } = communication({ launchedBy: "application" });
+      expect(contract).toBe(
+        "**Your last message is your answer to the application that called this agent, which decides " +
+          "what its user sees.** The application also receives what you write before it, outside a " +
+          "tool call, but does not take it for the answer.\n\n" +
+          "Every result, finding, question, or error that application needs MUST be in your last " +
+          "message. What the user must receive from this run itself, such as a file, goes through a " +
+          "tool that conveys it.",
+      );
+      expect(ending).toBe(
+        "**A turn without a tool call ends the run.** Once the work is done, end your turn with " +
+          "your result as text and no tool call: this run was launched by an application, and your " +
+          "last message is the result that application receives. Put in it everything that " +
+          "application needs. Never call a tool to say that you are finished.",
+      );
+    });
+
     it("tells every other run that only its tools reach the user", () => {
       const { contract } = communication({});
       expect(contract).toContain("The only way to communicate with the user is by calling a tool.");
@@ -155,6 +173,7 @@ describe("platform prompt forms", () => {
         { launchedBy: "run", outputSchema },
         { launchedBy: "run", launchesRuns: true, outputSchema },
         { launchedBy: "conversation", outputSchema },
+        { launchedBy: "application", outputSchema },
       ] as const) {
         expect(communication(machine).contract).toBe(contract);
       }

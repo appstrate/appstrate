@@ -206,7 +206,7 @@ export type PreviousRunEnd = "cancelled" | "failed" | "timeout";
 
 export type HostedWorkspace = "sandbox" | "none";
 
-export type RunLauncher = "run" | "conversation";
+export type RunLauncher = "run" | "conversation" | "application";
 
 // The context-free-filename vocabulary lives in `@appstrate/core/naming`: three
 // prompts in three packages issue that instruction, and `module-chat` cannot
@@ -238,12 +238,27 @@ export interface PlatformPrompt {
   taskParts: readonly string[];
 }
 
-/** What the prompt calls the launcher that receives a run's last message. */
-const LAUNCHERS: Record<RunLauncher, { by: string; receiver: string }> = {
-  run: { by: "another run", receiver: "the run that launched this one" },
+const receivesLastMessageAlone = (receiver: string) =>
+  `**Your last message, and only that one, goes to ${receiver}.** ` +
+  "The user does not see anything you write as plain text — outside a tool call. The platform may " +
+  "retain it as a debug execution trace for run operators, but what you write before your " +
+  "last message is delivered to no one.\n";
+
+/** What the prompt calls a run's launcher, and what that launcher receives of the run's messages. */
+const LAUNCHERS: Record<RunLauncher, { by: string; receives: string }> = {
+  run: { by: "another run", receives: receivesLastMessageAlone("the run that launched this one") },
   conversation: {
     by: "a conversation",
-    receiver: "the conversation that launched this run, whose assistant answers the user from it",
+    receives: receivesLastMessageAlone(
+      "the conversation that launched this run, whose assistant answers the user from it",
+    ),
+  },
+  application: {
+    by: "an application",
+    receives:
+      "**Your last message is your answer to the application that called this agent, which decides " +
+      "what its user sees.** The application also receives what you write before it, outside a " +
+      "tool call, but does not take it for the answer.\n",
   },
 };
 
@@ -280,7 +295,8 @@ function renderEnding(
 
 /**
  * Who reads what the agent writes: in a hosted run, the user its tool calls and the run's launcher
- * the last message; in the terminal of `appstrate run`, the user every message.
+ * the last message (an application all of them); in the terminal of `appstrate run`, the user
+ * every message.
  */
 function renderAudience(
   opts: Pick<PlatformPromptOptions, "outputSchema" | "launchedBy" | "hostedWorkspace">,
@@ -293,10 +309,7 @@ function renderAudience(
   }
   if (opts.launchedBy && !opts.outputSchema) {
     return [
-      `**Your last message, and only that one, goes to ${LAUNCHERS[opts.launchedBy].receiver}.** ` +
-        "The user does not see anything you write as plain text — outside a tool call. The platform may " +
-        "retain it as a debug execution trace for run operators, but what you write before your " +
-        "last message is delivered to no one.\n",
+      LAUNCHERS[opts.launchedBy].receives,
       `Every result, finding, question, or error that ${opts.launchedBy} needs MUST be in your last message. ` +
         "What the user must receive from this run itself, such as a file, goes through a tool that " +
         "conveys it.\n",

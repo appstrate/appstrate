@@ -21,6 +21,7 @@ duplicating the detail.
 ## Clients
 
 - [**CHAT.md**](./CHAT.md) — Chat and transcripts: the transcript shared with runs, the context a turn starts with, pinned skills.
+- [**RESPONSES_API.md**](./RESPONSES_API.md) — Saved agents behind OpenAI's Responses API (`/api/responses`): what of a run each field gives, the parameters refused, what a client that leaves does to its run.
 - [**CODE_SYNC.md**](./CODE_SYNC.md) — `appstrate code sync`: the skills of an organization in Claude Code and Codex.
 
 ## Models & providers

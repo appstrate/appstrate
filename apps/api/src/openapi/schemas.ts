@@ -65,7 +65,7 @@ import {
   connectionAccessPropSchema,
   spaceIdSchema,
 } from "./paths/integrations.ts";
-import { sseEventSchemas } from "./sse-events.ts";
+import { responseSchemas, sseEventSchemas } from "./sse-events.ts";
 
 const ORG_ROLES = [...orgRoleEnum.enumValues];
 const MODEL_CONFIG_CONNECTION_STATES = [
@@ -3982,6 +3982,7 @@ export const schemas = {
       },
     },
   },
+  ...responseSchemas,
   ...sseEventSchemas,
 } as const;
 

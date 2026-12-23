@@ -204,6 +204,8 @@ const SNAKE_TWIN_EXCEPTIONS = new Set([
   "#/components/schemas/PackageShare/properties/shared_by/properties/user_id",
   // OAuth 2.0 token endpoint (Zone 1, RFC 6749 wire).
   "#/paths/~1api~1auth~1oauth2~1token/post/responses/200/content/application~1json/schema/properties/expires_at",
+  // OpenAI's wire format, which its clients read by these names.
+  "#/components/schemas/Response/properties/created_at",
 ]);
 
 interface Finding {

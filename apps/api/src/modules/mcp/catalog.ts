@@ -115,13 +115,20 @@ const SERVED_SKILLS_PATHS: ReadonlySet<string> = new Set([
   "/api/packages/skills/served/archive",
 ]);
 
+/** A second wire format over the runs, for OpenAI's clients: `start_run` and the run operations are the ones a model is offered. */
+const RESPONSES_API_PATHS: ReadonlySet<string> = new Set([
+  "/api/responses",
+  "/api/responses/{id}",
+  "/api/responses/{id}/cancel",
+]);
+
 /** The run MCP server's mount: an MCP transport, driven by the host of a remote run. */
 const RUN_TOOLS_MCP_PATHS: ReadonlySet<string> = new Set(["/api/runs/{id}/mcp"]);
 
 /**
  * Kept out of the catalog: the MCP module's own routes and the transport's RFC
  * 9728 well-known (no recursive self-invocation), the run MCP server (a transport
- * for the process executing a run, not an operation), the served-skill
+ * for the process executing a run, not an operation), the Responses API, the served-skill
  * routes (the endpoint serves skills through the Skills extension, not as
  * operations), the spec document and its viewer, which `describe`
  * already serves piecewise, and the credential proxy and its tool routes, which
@@ -137,6 +144,7 @@ function isExcludedOperation(method: string, pathTemplate: string): boolean {
     CONNECTION_REQUEST_WRITES.has(`${method} ${pathTemplate}`) ||
     pathTemplate.startsWith("/api/mcp/") ||
     RUN_TOOLS_MCP_PATHS.has(pathTemplate) ||
+    RESPONSES_API_PATHS.has(pathTemplate) ||
     SERVED_SKILLS_PATHS.has(pathTemplate) ||
     pathTemplate.startsWith("/.well-known/oauth-protected-resource") ||
     pathTemplate === "/api/openapi.json" ||

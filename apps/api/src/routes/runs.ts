@@ -4,6 +4,7 @@ import { dispatchOrigin } from "../lib/internal-dispatch.ts";
 import { z } from "zod";
 import { Hono } from "hono";
 import type { Context } from "hono";
+import type { EnrichedRun } from "@appstrate/shared-types";
 import type { AppEnv } from "../types/index.ts";
 import {
   getRun,
@@ -179,7 +180,9 @@ function storedLaunchBody(body: Record<string, unknown>): Record<string, unknown
   return { ...body, warnings: withoutConnectOffers(warnings as ResolutionFieldError[]) };
 }
 
-const runLaunchIdempotency = () => idempotency({ replay: replayRun, storedBody: storedLaunchBody });
+/** The idempotency of a route that launches a run and answers it with a 201. */
+export const runLaunchIdempotency = () =>
+  idempotency({ replay: replayRun, storedBody: storedLaunchBody });
 
 /** The stored 201 body with its run fields re-read; launch-time `warnings` are kept as stored. */
 async function replayRun(c: Context<AppEnv>, response: Response): Promise<Response> {
@@ -296,6 +299,58 @@ export async function respondRun(c: Context<AppEnv>, orgId: string, grants: Spac
   return c.json(fresh);
 }
 
+/**
+ * Cancel the run `runId` for the request's caller; resolves to the run as it ended. The route asks
+ * for `runs:cancel`; which runs the caller may name is judged here.
+ */
+export async function cancelRequestedRun(c: Context<AppEnv>, runId: string): Promise<EnrichedRun> {
+  const scope = getSpaceScope(c);
+
+  const run = await getRun(scope, runId);
+  if (!run) {
+    throw notFound("Run not found");
+  }
+
+  // `runs:cancel` gates the ACTION; visibility gates WHICH rows. A caller
+  // without `runs:read-all` — an end-user holding the OIDC-granted scope, an
+  // operator — cancels only what it may read, and a run it may not read 404s
+  // rather than 403s. Scope alone (org+space) is not enough here.
+  assertRunVisible(c, run);
+
+  // Verify cancellable
+  if (run.status !== "pending" && run.status !== "running") {
+    throw conflict("not_cancellable", "This run cannot be cancelled");
+  }
+
+  const closed = await cancelRun(runId, CANCELLED_BY_USER);
+  // The run's own terminal won the close before the cancellation took
+  // effect: it ended as it finished, and the stop is refused like any stop
+  // of a run that is no longer cancellable.
+  if (!closed) {
+    throw conflict("not_cancellable", "This run cannot be cancelled");
+  }
+
+  await recordAuditFromContext(c, {
+    action: "run.cancelled",
+    resourceType: "run",
+    resourceId: runId,
+    before: { status: run.status },
+    after: { status: "cancelled", packageId: run.packageId },
+  });
+
+  // Return the bare updated run resource — read AFTER synthesiseFinalize so
+  // the response reflects the terminal state (`status: "cancelled"`, cost,
+  // completed_at). Same DTO and serializer as GET /runs/:id.
+  const row = await readRunInRequestSpace(c, runId);
+  if (!row) {
+    // The run was readable above; a miss here means a concurrent delete
+    // raced the finalize. The resource is gone — surface the same 404 a
+    // fresh read would.
+    throw notFound("Run not found");
+  }
+  return row;
+}
+
 export function createRunsRouter() {
   const router = new Hono<AppEnv>();
 
@@ -407,54 +462,9 @@ export function createRunsRouter() {
   // once. Pre-fix, this route wrote `status='cancelled'` and closed the sink
   // directly — no terminal broadcast fired and a billing module never debited
   // credits for cancelled runs that had already burned LLM tokens.
-  router.post("/runs/:id/cancel", requirePermission("runs", "cancel"), async (c) => {
-    const runId = c.req.param("id")!;
-    const scope = getSpaceScope(c);
-
-    const run = await getRun(scope, runId);
-    if (!run) {
-      throw notFound("Run not found");
-    }
-
-    // `runs:cancel` gates the ACTION; visibility gates WHICH rows. A caller
-    // without `runs:read-all` — an end-user holding the OIDC-granted scope, an
-    // operator — cancels only what it may read, and a run it may not read 404s
-    // rather than 403s. Scope alone (org+space) is not enough here.
-    assertRunVisible(c, run);
-
-    // Verify cancellable
-    if (run.status !== "pending" && run.status !== "running") {
-      throw conflict("not_cancellable", "This run cannot be cancelled");
-    }
-
-    const closed = await cancelRun(runId, CANCELLED_BY_USER);
-    // The run's own terminal won the close before the cancellation took
-    // effect: it ended as it finished, and the stop is refused like any stop
-    // of a run that is no longer cancellable.
-    if (!closed) {
-      throw conflict("not_cancellable", "This run cannot be cancelled");
-    }
-
-    await recordAuditFromContext(c, {
-      action: "run.cancelled",
-      resourceType: "run",
-      resourceId: runId,
-      before: { status: run.status },
-      after: { status: "cancelled", packageId: run.packageId },
-    });
-
-    // Return the bare updated run resource — read AFTER synthesiseFinalize so
-    // the response reflects the terminal state (`status: "cancelled"`, cost,
-    // completed_at). Same DTO and serializer as GET /runs/:id.
-    const row = await readRunInRequestSpace(c, runId);
-    if (!row) {
-      // The run was readable above; a miss here means a concurrent delete
-      // raced the finalize. The resource is gone — surface the same 404 a
-      // fresh read would.
-      throw notFound("Run not found");
-    }
-    return c.json(row);
-  });
+  router.post("/runs/:id/cancel", requirePermission("runs", "cancel"), async (c) =>
+    c.json(await cancelRequestedRun(c, c.req.param("id")!)),
+  );
 
   // POST /api/runs/inline — execute an inline (no persisted package) agent.
   // The manifest + prompt travel in the

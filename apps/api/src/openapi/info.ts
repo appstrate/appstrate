@@ -32,6 +32,11 @@ export const openApiInfo = {
     { name: "Auth", description: "Authentication (Better Auth)" },
     { name: "Agents", description: "Agent management" },
     { name: "Runs", description: "Agent runs and logs" },
+    {
+      name: "Responses",
+      description:
+        "Saved agents behind the wire format of OpenAI's Responses API, for its official clients: `baseURL` is `<platform>/api` and the key an Appstrate API key. A response is a run, and its id the run's.",
+    },
     { name: "Schedules", description: "Cron scheduling" },
     { name: "API Keys", description: "API key management for programmatic access" },
     { name: "Packages", description: "Organization skills, agents, and integration packages" },

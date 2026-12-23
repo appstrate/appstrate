@@ -903,7 +903,7 @@ export interface AgentDetail {
    * deployment's default where the space holds no row. Answered by the detail
    * itself so a page that has loaded the agent needs no second call to learn
    * whether it runs. Reading an agent never requires it to be active; `false`
-   * is the state this page exists to repair, and it is why the three execution
+   * is the state this page exists to repair, and it is why the execution
    * doors answer `404 agent_not_active_in_space` while this one answers 200.
    * The agents INDEX carries no such field: it lists the active set, so the
    * answer there would only ever be `true`.
