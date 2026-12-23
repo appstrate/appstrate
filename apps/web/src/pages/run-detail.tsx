@@ -180,7 +180,8 @@ function RunDetailBody() {
   const memoryLoading = memoriesLoading || pinnedLoading;
   const runMemoryCount = (runMemories?.length ?? 0) + (runPinned?.length ?? 0);
   const hasRunMemory = runMemoryCount > 0;
-  const hasDurableResults = hasOutput || (run?.file_counts.output ?? 0) > 0 || hasRunMemory;
+  const hasDurableResults =
+    hasOutput || !!run?.final_message || (run?.file_counts.output ?? 0) > 0 || hasRunMemory;
 
   // Per-run SSE for live metric updates. Status patches
   // come from `useGlobalRunSync` (mounted in the Work shell), which writes

@@ -350,6 +350,8 @@
   "run.sourceAgent": "Agent exécuté",
   "run.resultsProduction": "Productions",
   "run.resultsProductionDescription": "Fichiers et livrables produits par cette exécution.",
+  "run.resultsAnswer": "Réponse",
+  "run.resultsAnswerDescription": "Dernier message de l’agent, qui termine cette exécution.",
   "run.resultsStructuredOutput": "Sortie structurée",
   "run.resultsStructuredOutputDescription": "Données retournées selon le schéma de sortie de l’agent.",
   "run.resultsMemoryChanges": "Mémoire",

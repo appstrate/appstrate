@@ -769,6 +769,19 @@ export function shapeStartRun(
         ["context_files"],
       );
     }
+    // Same rule for what defines an inline run: a model that writes its message in `prompt`
+    // would otherwise launch an agent that never receives it.
+    const inlineOnly = (["manifest", "prompt"] as const).filter((key) => args[key]);
+    if (inlineOnly.length > 0) {
+      return refuseArguments(
+        "invalid_argument",
+        `${inlineOnly.map((key) => `\`${key}\``).join(" and ")} ${inlineOnly.length > 1 ? "are" : "is"} ` +
+          "only supported for kind:'inline': a saved agent runs its own. Pass what this run must " +
+          "work on in `input`, in a field the agent's input schema declares. An agent whose schema " +
+          "declares none receives nothing: add the field to its manifest first.",
+        inlineOnly,
+      );
+    }
     const scope = asString(args.scope);
     const name = asString(args.name);
     if (!scope || !name) {
