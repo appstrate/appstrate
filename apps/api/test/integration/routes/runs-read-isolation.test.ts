@@ -192,17 +192,23 @@ describe("run read isolation between members", () => {
     return ((await res.json()) as RunList).data.map((r) => r.id);
   }
 
-  /** The three per-run surfaces, each answering 404 for a run the caller cannot read. */
+  /** The four per-run surfaces, each answering 404 for a run the caller cannot read. */
   async function statusesFor(
     headers: Record<string, string>,
     runId: string,
   ): Promise<Record<string, number>> {
-    const [detail, transcript, cancel] = await Promise.all([
+    const [detail, transcript, progress, cancel] = await Promise.all([
       app.request(`/api/runs/${runId}`, { headers }),
       app.request(`/api/runs/${runId}/transcript`, { headers }),
+      app.request(`/api/runs/${runId}/progress`, { headers }),
       app.request(`/api/runs/${runId}/cancel`, { method: "POST", headers }),
     ]);
-    return { detail: detail.status, transcript: transcript.status, cancel: cancel.status };
+    return {
+      detail: detail.status,
+      transcript: transcript.status,
+      progress: progress.status,
+      cancel: cancel.status,
+    };
   }
 
   it("lists a member their own runs — manual and scheduled — and nobody else's", async () => {
@@ -310,7 +316,7 @@ describe("run read isolation between members", () => {
     expect(await countersFor(owner)).toEqual({ running_runs: 1, last_run_number: 7 });
   });
 
-  it("404s detail, transcript and cancel on every run a member does not own", async () => {
+  it("404s detail, transcript, progress and cancel on every run a member does not own", async () => {
     for (const [label, runId] of [
       ["colleague", runB],
       ["end-user", runEndUser],
@@ -318,7 +324,7 @@ describe("run read isolation between members", () => {
     ] as const) {
       const statuses = await statusesFor(authHeaders(operatorA), runId);
       expect(`${label}: ${JSON.stringify(statuses)}`).toBe(
-        `${label}: ${JSON.stringify({ detail: 404, transcript: 404, cancel: 404 })}`,
+        `${label}: ${JSON.stringify({ detail: 404, transcript: 404, progress: 404, cancel: 404 })}`,
       );
     }
   });

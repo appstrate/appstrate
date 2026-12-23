@@ -54,6 +54,7 @@ import { ShellHeaderActions } from "../../components/shell-header-slots";
 import { ChatTitleCrumb } from "./chat-title-crumb";
 import { renderSpaces } from "./render-spaces";
 import { useConversationScope } from "./use-conversation-scope";
+import { useReplyFiles } from "./use-conversation-lists";
 import {
   useChatActingSpaceIds,
   useChatCan,
@@ -283,6 +284,7 @@ export function ChatModulePage() {
             onOpenFile={presentFile}
             onOpenThreadItem={presentThreadItem}
             useFileImageSrc={useFileImageSrc}
+            useConversationFiles={useReplyFiles}
             uploadFile={uploadFile}
             t={translate}
             can={can}

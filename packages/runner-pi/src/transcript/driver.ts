@@ -318,7 +318,13 @@ export function createTranscriptDriver(
   };
 
   const emitEntry = (entry: TranscriptEntryBody, source?: object): Promise<void> => {
-    if (entry.kind === "step" && entry.type === "child_run_ended") outputDeferrals = 0;
+    // The model was given news of its child runs, an alert at most once each.
+    if (
+      entry.kind === "step" &&
+      (entry.type === "child_run_ended" || entry.type === "child_run_alert")
+    ) {
+      outputDeferrals = 0;
+    }
     const bounded = boundTranscriptEntry(entry, TRANSCRIPT_PART_BYTE_LIMIT);
     return track(() => options.onEntry(bounded, source));
   };

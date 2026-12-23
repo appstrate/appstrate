@@ -16,8 +16,9 @@
  * a pool uid through the setuid wrapper. Called, it reports what that runner
  * can reach — its own uid and groups, direct egress, the sidecar's control
  * port, the MMDS address, the platform, the config drive,
- * foreign /proc entries, the Python its `pi` runtime resolves, and an allowed
- * and a refused target through its own egress listener. Every verdict is taken here.
+ * foreign /proc entries, the Python, Pi SDK, Node.js and npm its `pi` runtime
+ * resolves, a bash process substitution, and an allowed and a refused target
+ * through its own egress listener. Every verdict is taken here.
  *
  * The same sandbox also boots three more probe runners — two plain-CONNECT
  * runners with disjoint allowlists and one MITM runner — whose tools report
@@ -166,6 +167,13 @@ async function probe() {
     virtual_env: env.VIRTUAL_ENV || "",
     python_prefix: sh('python3 -c "import sys, openpyxl, pip; print(sys.prefix)"'),
     pip: sh("command -v pip"),
+    pi_sdk: (() => { try { return Bun.resolveSync("@earendil-works/pi-coding-agent", __dirname); } catch (err) { return "error:" + err.code; } })(),
+    process_substitution: sh("bash -c 'cat <(echo ok)'"),
+    dev_stdio: sh("readlink /dev/stdin /dev/stdout /dev/stderr | xargs"),
+    node_is_bun: sh("node -p process.versions.bun"),
+    npm: sh("npm --version"),
+    npx: sh("npx --version"),
+    npm_project: sh('cd "$(mktemp -d)" && test "$(npm prefix)" = "$PWD" && echo cwd'),
     workspace: (() => { try { fs.readdirSync("/workspace"); return "listable"; } catch (err) { return "error:" + err.code; } })(),
     proxy_set: proxy ? "yes" : "no",
     proxy_env: proxy ? new URL(proxy).host : "",
@@ -674,6 +682,22 @@ try {
     ["pip", `${venv}/bin/pip`],
   ] as const) {
     if (report[key] !== expected) fail(`pi runner ${key} is ${report[key]}, expected ${expected}`);
+  }
+  for (const [key, expected] of [
+    // Resolved from the bundle the sidecar extracted, not from the image's /bundle.
+    ["pi_sdk", /^\/opt\/pi\/node_modules\//],
+    // init.sh's /dev links, opened by a pool uid under hidepid=2.
+    ["process_substitution", /^ok$/],
+    ["dev_stdio", /^\/proc\/self\/fd\/0 \/proc\/self\/fd\/1 \/proc\/self\/fd\/2$/],
+    ["node_is_bun", /^undefined$/],
+    ["npm", /^\d+\./],
+    ["npx", /^\d+\./],
+    // A parent directory with a `node_modules` would be npm's project instead.
+    ["npm_project", /^cwd$/],
+  ] as const) {
+    if (!expected.test(report[key] ?? "")) {
+      fail(`pi runner ${key} is ${report[key]}, expected ${expected}`);
+    }
   }
   if (report.proxy_set !== "yes") fail("runner has no egress listener");
   if (report.allowed_via_listener !== "200") {

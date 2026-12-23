@@ -145,8 +145,9 @@ export const MAX_STREAMED_BODY_SIZE = 100 * 1024 * 1024;
  */
 export const API_CALL_BODY_FROM_FILE_RULE =
   "Never re-type file contents or base64 into the body: retyped long strings get silently " +
-  "corrupted. Write the complete request body to a workspace file and pass { fromFile } (set " +
-  "Content-Type in headers) — also for a JSON body embedding a file's base64.";
+  "corrupted. Write the complete request body to a workspace file and pass { fromFile } — also " +
+  "for a JSON body embedding a file's base64. A .json file is sent with Content-Type: " +
+  "application/json unless you set one; for any other file, set it in headers.";
 
 const fromFileBodySchema = z.object({
   fromFile: z.string().describe("Workspace-relative path to a file to send as the request body"),
@@ -267,24 +268,33 @@ const requestBodySchema = z.union([
 const BODY_FORM_KEYS = ["fromFile", "fromBytes", "multipart"] as const;
 
 /**
- * The JSON body {@link withJsonBodyAsText} takes, beside the forms the schemas below parse. No
- * array: Pi's validator wraps a lone value in one, which would send a mistaken form as JSON.
+ * The JSON object {@link normalizeJsonBody} turns into text, beside the forms the schemas below
+ * parse. No array: Pi's validator wraps a lone value in one, which would send a mistaken form as
+ * JSON.
  */
 const JSON_BODY_SCHEMA: JSONSchema = {
   type: "object",
   not: { anyOf: BODY_FORM_KEYS.map((key) => ({ required: [key] })) },
 };
 
+/** A `fromFile` path that names a JSON file. The name alone decides: the file is not read. */
+const JSON_FILE_PATH = /\.json$/i;
+
 /**
- * `args` with a JSON body as the text to send, under `Content-Type: application/json` unless the
- * call sets its own: models write a JSON body as an object. Applied before the arguments are
- * parsed, so that past it a body is one of the forms.
+ * `args` with a JSON body under `Content-Type: application/json`, unless the call sets its own:
+ * an object, which models write for a JSON body and which becomes the text to send, or a
+ * `{ fromFile }` naming a `.json` file, whose header models forget. Applied before the arguments
+ * are parsed, so that past it a body is one of the forms.
  */
-export function withJsonBodyAsText(args: unknown): unknown {
+export function normalizeJsonBody(args: unknown): unknown {
   const call = asRecordOrNull(args);
   const body = asRecordOrNull(call?.body);
-  if (!body || BODY_FORM_KEYS.some((key) => key in body)) return args;
-  const sent = { ...call, body: JSON.stringify(body) };
+  if (!body) return args;
+  const isForm = BODY_FORM_KEYS.some((key) => key in body);
+  if (isForm && !(typeof body.fromFile === "string" && JSON_FILE_PATH.test(body.fromFile))) {
+    return args;
+  }
+  const sent = isForm ? call : { ...call, body: JSON.stringify(body) };
   // Headers that are no record are the schema's to refuse.
   const headers = asRecordOrNull(call?.headers ?? {});
   if (!headers || Object.keys(headers).some((name) => name.toLowerCase() === "content-type")) {
@@ -510,6 +520,8 @@ export type ApiCallResponseBody =
       sha256: string;
       /** When `true`, the credential proxy capped the upstream response. Absent means `false`. */
       truncated?: true;
+      /** The start of an error body ({@link errorExcerpt}). */
+      excerpt?: string;
     };
 
 export interface ApiCallResponse {
@@ -618,7 +630,7 @@ export function makeApiCallTool(
       // Note: Uint8Array bodies are valid at the TypeScript level but
       // cannot arrive from the LLM (JSON has no binary type) — the Zod
       // schema covers every variant the LLM can produce.
-      const parsed = apiCallRequestSchema.safeParse(withJsonBodyAsText(args));
+      const parsed = apiCallRequestSchema.safeParse(normalizeJsonBody(args));
       if (!parsed.success) {
         throw new ResolverError("RESOLVER_BODY_INVALID", invalidApiCallArguments(parsed.error));
       }
@@ -1340,6 +1352,28 @@ export function isTextLikeMimeType(contentType: string | null | undefined): bool
   return /;\s*charset=/i.test(contentType);
 }
 
+/** Longest {@link errorExcerpt}: short enough, with its file's descriptor, to cost a run's context little. */
+const ERROR_EXCERPT_CHARS = 500;
+/** Bytes that hold {@link ERROR_EXCERPT_CHARS} whatever the characters: UTF-8 takes at most 4. */
+const ERROR_EXCERPT_BYTES = ERROR_EXCERPT_CHARS * 4;
+
+/**
+ * The start of a text body answered with a 4xx or 5xx, for the descriptor of the file it was
+ * written to: the model reads why its call was refused without opening the file. `body` is the
+ * response, or at least its first {@link ERROR_EXCERPT_BYTES}.
+ */
+export function errorExcerpt(
+  status: number,
+  contentType: string | null | undefined,
+  body: Uint8Array,
+): string | undefined {
+  if (status < 400 || body.byteLength === 0 || !isTextLikeMimeType(contentType)) return undefined;
+  // `stream`: a character the byte cut splits is left out, not replaced.
+  const text = new TextDecoder().decode(body.subarray(0, ERROR_EXCERPT_BYTES), { stream: true });
+  if (text.length <= ERROR_EXCERPT_CHARS) return text;
+  return `${text.slice(0, ERROR_EXCERPT_CHARS).replace(/[\uD800-\uDBFF]$/, "")}…`;
+}
+
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
   const crypto = await import("node:crypto");
   return crypto.createHash("sha256").update(bytes).digest("hex");
@@ -1368,7 +1402,7 @@ async function writeStreamToFile(
   source: ReadableStream<Uint8Array>,
   absPath: string,
   options: { signal?: AbortSignal; maxBytes?: number } = {},
-): Promise<{ size: number; sha256: string }> {
+): Promise<{ size: number; sha256: string; head: Uint8Array }> {
   const crypto = await import("node:crypto");
   await fsPromises.mkdir(nodePath.dirname(absPath), { recursive: true });
 
@@ -1377,6 +1411,8 @@ async function writeStreamToFile(
   const hasher = crypto.createHash("sha256");
   const handle = await fsPromises.open(absPath, "w");
   let size = 0;
+  /** The first bytes, for {@link errorExcerpt}. */
+  let head = new Uint8Array(0);
   const reader = source.getReader();
 
   // Check abort before we start — fast-path for pre-aborted signals.
@@ -1445,10 +1481,13 @@ async function writeStreamToFile(
           { max: MAX_STREAMED_BODY_SIZE, observed: size },
         );
       }
+      if (head.byteLength < ERROR_EXCERPT_BYTES) {
+        head = Buffer.concat([head, value.subarray(0, ERROR_EXCERPT_BYTES)]);
+      }
       hasher.update(value);
       await handle.write(value);
     }
-    return { size, sha256: hasher.digest("hex") };
+    return { size, sha256: hasher.digest("hex"), head };
   } catch (err) {
     // Cancel the reader so the upstream stream is closed cleanly.
     reader.cancel(err).catch(() => {});
@@ -1601,6 +1640,7 @@ export async function serializeFetchResponse(
   ) {
     const safePath = await resolveSafeOutputPath(ctx.workspace, requestedToFileEarly);
     const written = await writeStreamToFile(res.body, safePath, { signal: ctx.signal });
+    const excerpt = errorExcerpt(res.status, contentTypeEarly, written.head);
     return {
       status: res.status,
       headers,
@@ -1610,6 +1650,7 @@ export async function serializeFetchResponse(
         size: written.size,
         mimeType: mimeTypeEarly,
         sha256: written.sha256,
+        ...(excerpt !== undefined ? { excerpt } : {}),
       },
     };
   }
@@ -1623,6 +1664,7 @@ export async function serializeFetchResponse(
   // X-Truncated is set by the credential proxy when it sliced the upstream
   // response at MAX_RESPONSE_SIZE (or the caller-requested X-Max-Response-Size).
   const truncated = res.headers.get("x-truncated")?.toLowerCase() === "true";
+  const excerpt = errorExcerpt(res.status, contentType, bytes);
 
   const requestedToFile = ctx.responseMode?.toFile;
   const requestedInlineLimit = ctx.responseMode?.maxInlineBytes;
@@ -1651,6 +1693,7 @@ export async function serializeFetchResponse(
         ...(sniffed ? { mimeTypeSniffed: true as const } : {}),
         sha256,
         ...(truncated ? { truncated: true as const } : {}),
+        ...(excerpt !== undefined ? { excerpt } : {}),
       },
     };
   }
@@ -1674,6 +1717,7 @@ export async function serializeFetchResponse(
         ...(sniffed ? { mimeTypeSniffed: true as const } : {}),
         sha256,
         ...(truncated ? { truncated: true as const } : {}),
+        ...(excerpt !== undefined ? { excerpt } : {}),
       },
     };
   }

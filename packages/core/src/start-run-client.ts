@@ -184,6 +184,14 @@ type MaterializedManifest =
   | { manifest: Record<string, unknown>; error?: undefined }
   | { manifest?: undefined; error: string };
 
+/**
+ * The least a run gives its `start_run` to launch a child, which inherits the rest. The tool's
+ * description and the chat's prompt, which has a lead run told how to launch its children, both
+ * show it: a lead told another shape has its first calls refused.
+ */
+export const CHILD_RUN_CALL =
+  '{"kind": "inline", "manifest": {"display_name": "…"}, "prompt": "…"}';
+
 /** What `materializeInlineManifest` does, told to whoever composes an inline run. */
 export const INLINE_MANIFEST_RULE =
   "For an inline `start_run`, `manifest` is a PARTIAL canonical AFPS manifest: normally set only a " +

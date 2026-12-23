@@ -126,9 +126,15 @@ function ShownStoredFile({
   onClose: { label: string; onClick: () => void };
 }) {
   const { t } = useTranslation("chat");
-  // A file of another space (a conversation's) is read, copied and downloaded there.
-  const context = otherSpaceFileContext(file.spaceId, useCurrentOrgId(), useCurrentSpaceId());
-  const { data, isLoading, error } = useFile(file.id, context);
+  const orgId = useCurrentOrgId();
+  const currentSpaceId = useCurrentSpaceId();
+  const { data, isLoading, error } = useFile(
+    file.id,
+    otherSpaceFileContext(file.spaceId, orgId, currentSpaceId),
+    { spanning: !file.spaceId },
+  );
+  // A file of another space (a conversation's) is copied and downloaded there, once it is known.
+  const context = otherSpaceFileContext(file.spaceId ?? data?.spaceId, orgId, currentSpaceId);
 
   return (
     <FileArtifact
@@ -137,7 +143,8 @@ function ShownStoredFile({
       file={data}
       isLoading={isLoading}
       error={error}
-      fallbackName={file.name || t("context.file.untitled")}
+      // The name it was opened under may be a link's text: its own replaces it once read.
+      fallbackName={data?.name || file.name || t("context.file.untitled")}
       onClose={onClose}
       className={cn("h-full", FLOATING_FRAME)}
     />

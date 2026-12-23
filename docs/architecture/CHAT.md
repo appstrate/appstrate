@@ -17,7 +17,7 @@ A conversation and a run stay two objects. They share the entry format, the driv
 The context block of the system prompt lists the spaces the turn can act in with the acts allowed in each (`src/space-acts.ts`), then what some of those spaces hold (`src/space-details.ts`).
 
 - **Neutrality wins over detail.** Each section has one character budget, met by lowering the detail of every space at once. No space is cut or placed before another because it did not fit.
-- **A detailed space is a touched space**: its data enters the conversation, which its author can then open only while they reach that space. The personal space is the exception: its data is the author's own, and they cannot lose access to it.
+- **Detailing a space does not touch it.** The block names what the author can use there, is rebuilt from their current access at each turn and is never stored. Only an act, a read or a search result ties a space to the conversation, which its author can then open only while they reach that space. An answer may still name an agent or an integration of a space it did not touch, and stays readable after its author leaves that space.
 - **"Context of every space" is a preference of the user**, kept in the browser and sent with each turn. It says what the user wants loaded, not what the conversation is.
 
 ## Skills

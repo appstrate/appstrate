@@ -571,6 +571,43 @@ describe("LocalIntegrationResolver", () => {
     expect(contentType).not.toContain(",");
   });
 
+  it("sends a .json file body as JSON, unless the agent types it, and no other file", async () => {
+    const workspace = await realpath(await mkdtemp(join(tmpdir(), "afps-local-json-")));
+    const sent: (string | null)[] = [];
+    const integ = makePackage(
+      "@acme/api",
+      "1.0.0",
+      "integration",
+      {},
+      apiKeyIntegrationManifest("@acme/api").integration,
+    );
+    const resolver = new LocalIntegrationResolver({
+      resolveHost: async () => ["203.0.113.7"],
+      creds: { version: 1, integrations: { "@acme/api": { fields: { api_key: "secret" } } } },
+      fetch: ((_url: string, init: RequestInit) => {
+        sent.push(new Headers(init.headers).get("content-type"));
+        return Promise.resolve(new Response("{}", { status: 200 }));
+      }) as typeof fetch,
+    });
+    const [tool] = await resolver.resolve(
+      [{ name: "@acme/api", version: "^1" }],
+      makeBundle(makePackage("@acme/agent", "1.0.0", "agent", {}), [integ]),
+    );
+    try {
+      await writeFile(join(workspace, "record.json"), '{"a":1}');
+      await writeFile(join(workspace, "rows.csv"), "a,b");
+      const ctx = { ...makeCtx().ctx, workspace };
+      const call = { method: "POST", target: "https://api.acme.com/v1/records" };
+      await tool!.execute({ ...call, body: { fromFile: "record.json" } }, ctx);
+      const headers = { "content-type": "application/vnd.api+json" };
+      await tool!.execute({ ...call, headers, body: { fromFile: "record.json" } }, ctx);
+      await tool!.execute({ ...call, body: { fromFile: "rows.csv" } }, ctx);
+      expect(sent).toEqual(["application/json", "application/vnd.api+json", null]);
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
+  });
+
   it("bounds the upstream call by the shared deadline combined with the tool signal", async () => {
     let sent: AbortSignal | undefined;
     const integ = makePackage(
@@ -2072,6 +2109,36 @@ describe("RemoteAppstrateIntegrationResolver", () => {
       expect(received).toEqual([{ contentLength: String(size), bytes: size }]);
     } finally {
       server.stop(true);
+      await rm(workspace, { recursive: true, force: true });
+    }
+  });
+
+  it("sends a .json file body to the platform as JSON, buffered or streamed", async () => {
+    const workspace = await realpath(await mkdtemp(join(tmpdir(), "afps-remote-json-")));
+    const sent: { contentType: string | null; streamed: boolean }[] = [];
+    const tool = await remoteTool(((_url: string, init: RequestInit) => {
+      const headers = new Headers(init.headers);
+      sent.push({
+        contentType: headers.get("content-type"),
+        streamed: headers.has("x-stream-request"),
+      });
+      return Promise.resolve(new Response("{}", { status: 200 }));
+    }) as typeof fetch);
+    try {
+      await writeFile(join(workspace, "small.json"), '{"a":1}');
+      await writeFile(
+        join(workspace, "large.json"),
+        JSON.stringify({ a: "x".repeat(STREAMING_THRESHOLD) }),
+      );
+      const ctx = { ...makeCtx().ctx, workspace };
+      const call = { method: "POST", target: "https://api.acme.com/v1/records" };
+      await tool.execute({ ...call, body: { fromFile: "small.json" } }, ctx);
+      await tool.execute({ ...call, body: { fromFile: "large.json" } }, ctx);
+      expect(sent).toEqual([
+        { contentType: "application/json", streamed: false },
+        { contentType: "application/json", streamed: true },
+      ]);
+    } finally {
       await rm(workspace, { recursive: true, force: true });
     }
   });
