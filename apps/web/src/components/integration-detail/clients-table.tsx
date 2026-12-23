@@ -257,7 +257,9 @@ function OAuthClientModal({
   // rather than in a toast, and — more importantly — stops the form from
   // sending an inferred `""`, which used to register a PUBLIC client from an
   // admin who never declared one and then showed the box ticked on reopen.
-  // An edit is exempt: there an untouched secret field means PRESERVE.
+  // An edit is exempt: there an untouched secret field means PRESERVE. Unless the server changed:
+  // the stored secret belongs to the previous one, so it is asked for again.
+  const serverChanged = existing?.server_changed ?? false;
   const { offered, adopting, secretMissing, submitDisabled } = oauthClientFormState({
     mode,
     adoptableRefs: systemClientRefs,
@@ -266,6 +268,7 @@ function OAuthClientModal({
     clientId,
     clientSecret,
     publicClient,
+    serverChanged,
   });
   // "Reward early, punish late" (same rule as `useAppForm`'s `showError`): the
   // message appears once the admin has touched the field or tried to submit,
@@ -370,7 +373,7 @@ function OAuthClientModal({
               onChange={(e) => setClientSecret(e.target.value)}
               onBlur={() => setSecretTouched(true)}
               disabled={publicClient}
-              placeholder={existing?.has_client_secret ? "••••••••" : ""}
+              placeholder={existing?.has_client_secret && !serverChanged ? "••••••••" : ""}
               data-testid={`oauth-clientsecret-${authKey}`}
             />
           </FormItem>

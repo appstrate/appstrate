@@ -25,10 +25,11 @@ export function parseRunTaskId(taskId: unknown): RunTaskId | undefined {
     : undefined;
 }
 
-/** The task id a `tasks/*` message names; `undefined` for any other method. */
+/** The methods of the Tasks extension this server answers (`TaskStore`). */
+const TASK_METHODS: ReadonlySet<unknown> = new Set(["tasks/get", "tasks/update", "tasks/cancel"]);
+
+/** The task id a message of the Tasks extension names; `undefined` for any other method. */
 export function taskIdOf(message: unknown): { taskId: unknown } | undefined {
   const { method, params } = asRecord(message);
-  return typeof method === "string" && method.startsWith("tasks/")
-    ? { taskId: asRecord(params).taskId }
-    : undefined;
+  return TASK_METHODS.has(method) ? { taskId: asRecord(params).taskId } : undefined;
 }

@@ -21208,7 +21208,7 @@ export interface operations {
             /** @description `application/problem+json`: `insufficient_scope` — an access token bound to an MCP resource lacks a scope the request needs; `WWW-Authenticate` names the scopes to ask for. `forbidden` — any other refusal (no role in the organization or the space, a token bound to another organization or space): no scope would lift it, and no challenge is sent. `application/json`: an `Origin` header that is not an origin of this platform (`APP_URL`, `TRUSTED_ORIGINS`), `null` included: a JSON-RPC error (`-32000`) without an `id`, sent before the credentials are read. A request without the header is not concerned. */
             403: {
                 headers: {
-                    /** @description On `insufficient_scope` only: `Bearer error="insufficient_scope"` with the `scope` the request needs and the `resource_metadata` of the endpoint. */
+                    /** @description On `insufficient_scope` only: `Bearer error="insufficient_scope"` with every MCP `scope`, whichever the token lacks, and the `resource_metadata` of the endpoint. */
                     "WWW-Authenticate"?: string;
                     [name: string]: unknown;
                 };
@@ -21303,7 +21303,7 @@ export interface operations {
             /** @description `application/problem+json`: `insufficient_scope` — an access token bound to an MCP resource lacks a scope the request needs; `WWW-Authenticate` names the scopes to ask for. `forbidden` — any other refusal (no role in the organization or the space, a token bound to another organization or space): no scope would lift it, and no challenge is sent. `application/json`: an `Origin` header that is not an origin of this platform (`APP_URL`, `TRUSTED_ORIGINS`), `null` included: a JSON-RPC error (`-32000`) without an `id`, sent before the credentials are read. A request without the header is not concerned. */
             403: {
                 headers: {
-                    /** @description On `insufficient_scope` only: `Bearer error="insufficient_scope"` with the `scope` the request needs and the `resource_metadata` of the endpoint. */
+                    /** @description On `insufficient_scope` only: `Bearer error="insufficient_scope"` with every MCP `scope`, whichever the token lacks, and the `resource_metadata` of the endpoint. */
                     "WWW-Authenticate"?: string;
                     [name: string]: unknown;
                 };
@@ -21412,7 +21412,7 @@ export interface operations {
             /** @description `application/problem+json`: `insufficient_scope` — an access token bound to an MCP resource lacks a scope the request needs; `WWW-Authenticate` names the scopes to ask for. `forbidden` — any other refusal (no role in the organization or the space, a token bound to another organization or space): no scope would lift it, and no challenge is sent. `application/json`: an `Origin` header that is not an origin of this platform (`APP_URL`, `TRUSTED_ORIGINS`), `null` included: a JSON-RPC error (`-32000`) without an `id`, sent before the credentials are read. A request without the header is not concerned. */
             403: {
                 headers: {
-                    /** @description On `insufficient_scope` only: `Bearer error="insufficient_scope"` with the `scope` the request needs and the `resource_metadata` of the endpoint. */
+                    /** @description On `insufficient_scope` only: `Bearer error="insufficient_scope"` with every MCP `scope`, whichever the token lacks, and the `resource_metadata` of the endpoint. */
                     "WWW-Authenticate"?: string;
                     [name: string]: unknown;
                 };
@@ -21509,7 +21509,7 @@ export interface operations {
             /** @description `application/problem+json`: `insufficient_scope` — an access token bound to an MCP resource lacks a scope the request needs; `WWW-Authenticate` names the scopes to ask for. `forbidden` — any other refusal (no role in the organization or the space, a token bound to another organization or space): no scope would lift it, and no challenge is sent. `application/json`: an `Origin` header that is not an origin of this platform (`APP_URL`, `TRUSTED_ORIGINS`), `null` included: a JSON-RPC error (`-32000`) without an `id`, sent before the credentials are read. A request without the header is not concerned. */
             403: {
                 headers: {
-                    /** @description On `insufficient_scope` only: `Bearer error="insufficient_scope"` with the `scope` the request needs and the `resource_metadata` of the endpoint. */
+                    /** @description On `insufficient_scope` only: `Bearer error="insufficient_scope"` with every MCP `scope`, whichever the token lacks, and the `resource_metadata` of the endpoint. */
                     "WWW-Authenticate"?: string;
                     [name: string]: unknown;
                 };

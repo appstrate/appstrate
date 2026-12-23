@@ -202,14 +202,23 @@ granted, on top of the user's role:
 A request that needs a scope the token lacks is refused before any tool runs,
 with an HTTP `403`: a problem document whose `code` is `insufficient_scope`, and
 a `WWW-Authenticate: Bearer` challenge with `error="insufficient_scope"` and
-`scope` naming every scope the request needs (`mcp:read mcp:invoke` for a tool
-that acts). This is not a tool result. A client that supports it asks the user to
-authorize again with those scopes; the consent page opens unless they already
-approved them for this client. Another client shows an error: authorize the server
-again from the client, with both scopes.
+`scope="mcp:read mcp:invoke"`. It names both scopes whatever the request lacks, as
+the `401` does: a client asks for exactly what the challenge names. This is not a
+tool result. A client that supports it asks the user to authorize again with those
+scopes; the consent page opens unless they already approved them for this client.
+Another client shows an error: authorize the server again from the client, with
+both scopes. A client may only refresh its token, which keeps the scopes it had,
+and never open the consent page: if it does not offer to authorize again, remove
+this server from the client and add it back. The problem document's `detail` says
+so too.
 Claude Code marks the server as needing authentication in `/mcp`; if you pinned
 `oauth.scopes` in its configuration, add the missing scope there first
 ([its documentation](https://code.claude.com/docs/en/mcp#restrict-oauth-scopes)).
+
+With `mcp:read` alone, the tools that act are absent from `tools/list`, so a model
+rarely meets this refusal. The server's instructions and the `read_only_reason`
+field of `get_me` therefore say that the token makes the connection read-only,
+whatever the role, and how to let it act within that role.
 
 Any other `403` comes from the role, the space or the origin, carries no
 challenge, and a new token would not change it.

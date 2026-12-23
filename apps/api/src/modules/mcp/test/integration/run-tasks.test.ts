@@ -11,6 +11,7 @@ import { and, eq } from "drizzle-orm";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { TasksClientExtension } from "@modelcontextprotocol/client/ext/tasks";
 import { transcriptStep } from "@appstrate/afps-runtime/events";
+import { parseMcpPost, serveDualEraPost } from "@appstrate/mcp-transport";
 import { modernMcpRequestInit, MODERN_PROTOCOL_VERSION } from "@appstrate/mcp-transport/testing";
 import { auditEvents, runs } from "@appstrate/db/schema";
 import { getTestApp } from "../../../../../test/helpers/app.ts";
@@ -45,6 +46,7 @@ import {
 import { seedTurn } from "../../../../../test/helpers/conversation-fixtures.ts";
 import {
   seedAgent,
+  seedApiKey,
   seedPublishedVersion,
   seedRun,
   seedSpace,
@@ -52,6 +54,7 @@ import {
 } from "../../../../../test/helpers/seed.ts";
 import { installRuntimeBoundSystemPackages } from "../../../../../test/helpers/runtime-bound-system-packages.ts";
 import { appendTranscriptEntry } from "../../../../services/state/transcript.ts";
+import { logger } from "../../../../lib/logger.ts";
 import { drainAudits } from "../../../../services/audit.ts";
 import { activatePackage } from "../../../../services/space-packages.ts";
 import {
@@ -59,6 +62,8 @@ import {
   setInProcessRunTransport,
 } from "../../../../services/run-launcher/run-transport.ts";
 import { resetOidcGuardsLimiters } from "../../../oidc/auth/guards.ts";
+import { buildRunTaskStore } from "../../run-tasks.ts";
+import type { McpSurface, McpToolContext } from "../../tools.ts";
 
 const app = getTestApp();
 await registerTestPlatformApp();
@@ -411,6 +416,83 @@ describe("start_run as an MCP task", () => {
     expect(task.createdAt).toBe(run.startedAt.toISOString());
     expect(Date.parse(task.lastUpdatedAt as string)).toBeGreaterThan(run.startedAt.getTime());
     expect(task.pollIntervalMs).toBe(10_000);
+  });
+
+  it("reads and cancels under an API key's own scopes", async () => {
+    const key = async (scopes: string[]) => {
+      const { rawKey } = await seedApiKey({
+        orgId: owner.orgId,
+        spaceId: owner.defaultSpaceId,
+        createdBy: owner.user.id,
+        scopes: ["mcp:read", "mcp:invoke", "agents:run", "runs:read-all", ...scopes],
+      });
+      return { Authorization: `Bearer ${rawKey}`, "X-Org-Id": owner.orgId };
+    };
+    const run = await seedOwnRun();
+    const reading = await key([]);
+    expect((await getTask(reading, run.taskId)).status).toBe("working");
+    const { envelope } = await send(reading, "tasks/cancel", { taskId: run.taskId });
+    expect(envelope.error).toMatchObject({ code: -32600 });
+
+    const cancelling = await key(["runs:cancel"]);
+    await result(cancelling, "tasks/cancel", { taskId: run.taskId });
+    expect((await getTask(cancelling, run.taskId)).status).toBe("cancelled");
+  });
+
+  describe("a run route that fails", () => {
+    const run = { id: "run_1", status: "running", started_at: "2026-12-23T10:00:00.000Z" };
+    const taskId = `spc_${"0".repeat(8)}-0000-4000-8000-${"0".repeat(12)}.${run.id}`;
+
+    /** A `tasks/*` request served over run routes that answer as `routes` says. */
+    async function serve(method: string, routes: (path: string) => Response) {
+      const ctx = {
+        origin: "http://localhost",
+        authHeaders: new Headers(),
+        scope: { orgId: owner.orgId, spaceId: taskId.split(".")[0]! },
+        dispatch: async (request: Request) => routes(new URL(request.url).pathname),
+      } as unknown as McpToolContext;
+      const init = modernMcpRequestInit(
+        method,
+        { taskId },
+        { clientCapabilities: { extensions: { [TASKS]: {} } } },
+      );
+      const headers = { ...init.headers, "Mcp-Name": taskId };
+      const request = new Request("http://localhost/mcp", { ...init, headers });
+      const body = await request.clone().arrayBuffer();
+      const response = await serveDualEraPost(
+        {
+          tools: [],
+          serverInfo: { name: "t", version: "0" },
+          options: { tasks: buildRunTaskStore(ctx, { invokes: true } as McpSurface) },
+          request,
+          body,
+          post: parseMcpPost(body),
+        },
+        logger,
+      );
+      return (await response.json()) as JsonRpcEnvelope;
+    }
+    const failing = () => Response.json({ code: "internal_error" }, { status: 500 });
+
+    it("is an internal error, not a task that does not exist", async () => {
+      for (const [method, act] of [
+        ["tasks/get", "read"],
+        ["tasks/cancel", "cancel"],
+      ] as const) {
+        const { error } = await serve(method, failing);
+        expect(error).toEqual({ code: -32603, message: `Could not ${act} the run (HTTP 500).` });
+      }
+    });
+
+    it("leaves a living task without a message when only its progress cannot be read", async () => {
+      const { result: task } = await serve("tasks/get", (path) =>
+        path.endsWith("/progress")
+          ? new Response("Bad gateway", { status: 502 })
+          : Response.json(run),
+      );
+      expect(task).toMatchObject({ taskId, status: "working", lastUpdatedAt: run.started_at });
+      expect(task!.statusMessage).toBeUndefined();
+    });
   });
 
   describe("a task the caller does not reach is not found", () => {

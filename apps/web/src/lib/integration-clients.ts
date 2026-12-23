@@ -237,6 +237,8 @@ export interface OAuthClientFormInput {
   clientId: string;
   clientSecret: string;
   publicClient: boolean;
+  /** The edited client's credentials were saved for another authorization server. */
+  serverChanged: boolean;
 }
 
 /** What the registration form shows and allows, from what the admin has entered so far. */
@@ -246,9 +248,13 @@ export function oauthClientFormState(input: OAuthClientFormInput) {
   return {
     offered,
     adopting,
-    // The API refuses a registration with neither a secret nor a public declaration; an edit keeps the stored one.
+    // The API refuses a registration with neither a secret nor a public declaration. An edit keeps
+    // the stored one, except after a server change: only a secret sent again lifts the mark.
     secretMissing:
-      input.mode === "create" && !adopting && !input.publicClient && input.clientSecret === "",
+      (input.mode === "create" || input.serverChanged) &&
+      !adopting &&
+      !input.publicClient &&
+      input.clientSecret === "",
     submitDisabled: adopting ? input.systemClientRef === "" : input.clientId.trim() === "",
   };
 }

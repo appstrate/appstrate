@@ -11,6 +11,7 @@ import { boundResourceResponse } from "./resource-response.ts";
 import {
   Client as DualEraClient,
   ProtocolError,
+  ProtocolErrorCode,
   SdkError,
   SdkErrorCode,
   SdkHttpError,
@@ -515,7 +516,8 @@ const MAX_LIST_PAGES = 64;
  * The pages of a paginated list, up to one that names no next page. MCP has a client read nothing in
  * a cursor but its presence, and some servers write an empty one on their last page: a page that
  * holds entries and brings no new name ends the list too, left out, as does an empty page naming
- * the cursor it was read with. Throws past {@link MAX_LIST_PAGES} pages.
+ * the cursor it was read with, or the refusal of an empty cursor as invalid params. Throws past
+ * {@link MAX_LIST_PAGES} pages.
  */
 export async function* walkPages<P extends { nextCursor?: string | undefined }>(
   method: string,
@@ -525,7 +527,13 @@ export async function* walkPages<P extends { nextCursor?: string | undefined }>(
   const known = new Set<string>();
   let cursor: string | undefined;
   for (let n = 0; n < MAX_LIST_PAGES; n++) {
-    const page = await read(cursor);
+    let page: P;
+    try {
+      page = await read(cursor);
+    } catch (err) {
+      if (cursor === "" && jsonRpcErrorOf(err)?.code === ProtocolErrorCode.InvalidParams) return;
+      throw err;
+    }
     const names = namesOf(page);
     if (names.length > 0 && names.every((name) => known.has(name))) return;
     yield page;

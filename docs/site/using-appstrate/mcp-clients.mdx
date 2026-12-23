@@ -52,7 +52,7 @@ The client is then held to what you approved (Preview):
 - `mcp:read` alone lets it list and read what your role lets you see. It cannot create, change, delete or launch anything.
 - `mcp:read` with `mcp:invoke` lets it act within your role.
 
-When a client asks for more than it was granted, the server refuses the request (`403`, `insufficient_scope`) and names the scopes it needs. Some clients then reopen the consent page by themselves. Otherwise, authorize the server again from the client; in Claude Code, run `/mcp`, select the server and authenticate. This does not concern API keys, which act within their own scopes.
+When a client asks for more than it was granted, the server refuses the request (`403`, `insufficient_scope`) and names both scopes. Some clients then reopen the consent page by themselves. Otherwise, authorize the server again from the client; in Claude Code, run `/mcp`, select the server and authenticate. If the client does not offer to, remove the server from it and add it back. This does not concern API keys, which act within their own scopes.
 
 ### From a web page
 

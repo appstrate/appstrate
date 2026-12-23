@@ -6,8 +6,8 @@
  *
  *   - `mcp:read` serves the connection and every tool that discovers or reads;
  *   - `mcp:invoke` adds the tools that act, within the user's own role;
- *   - a request the token is short of is an HTTP 403 `insufficient_scope` naming the scopes to
- *     ask for, and no other 403 carries a challenge;
+ *   - a request the token is short of is an HTTP 403 `insufficient_scope` naming both scopes, as
+ *     the 401 does, and no other 403 carries a challenge;
  *   - a session, an API key and the chat's bearer have no such scopes and are served as before.
  */
 
@@ -80,14 +80,17 @@ async function toolNames(headers: Headers_): Promise<string[]> {
   return (envelope.result!.tools as Array<{ name: string }>).map((tool) => tool.name);
 }
 
-/** The refusal of a token short of a scope: its status, code, and challenge for `path`. */
-async function expectStepUp(res: Response, scopes: string, path: string) {
+/** The refusal of a token short of a scope: its status, code, way out, and challenge for `path`. */
+async function expectStepUp(res: Response, path: string) {
   expect(res.status).toBe(403);
-  expect(((await res.json()) as { code: string }).code).toBe("insufficient_scope");
+  const { code, detail } = (await res.json()) as { code: string; detail: string };
+  expect(code).toBe("insufficient_scope");
+  expect(detail).toContain("with the scopes `mcp:read mcp:invoke`");
+  expect(detail).toContain("remove this server from the client and add it back");
   const challenge = res.headers.get("WWW-Authenticate");
   expect(challenge).toStartWith("Bearer ");
   expect(challenge).toContain('error="insufficient_scope"');
-  expect(challenge).toContain(`scope="${scopes}"`);
+  expect(challenge).toContain('scope="mcp:read mcp:invoke"');
   expect(challenge).toContain(
     `resource_metadata="${getEnv().APP_URL}/.well-known/oauth-protected-resource${path}"`,
   );
@@ -145,20 +148,15 @@ describe("scopes of an MCP access token", () => {
     const acting = Object.entries(TOOL_SPACE_RULES).filter(([, r]) => r.scope === "mcp:invoke");
     expect(acting.length).toBeGreaterThan(0);
     for (const [name] of acting) {
-      await expectStepUp(
-        await post(read, toolCall({ name, arguments: {} })),
-        "mcp:read mcp:invoke",
-        path,
-      );
+      await expectStepUp(await post(read, toolCall({ name, arguments: {} })), path);
     }
-    await expectStepUp(await post(read, toolCall(CREATE_SPACE)), "mcp:read mcp:invoke", path);
+    await expectStepUp(await post(read, toolCall(CREATE_SPACE)), path);
     await expectStepUp(
       await post(read, [toolCall({ name: "get_me", arguments: {} }), toolCall(CREATE_SPACE, 2)]),
-      "mcp:read mcp:invoke",
       path,
     );
     const { response } = await modern(read, "tools/call", CREATE_SPACE);
-    await expectStepUp(response, "mcp:read mcp:invoke", path);
+    await expectStepUp(response, path);
     expect(await spaceCount()).toBe(before);
   });
 
@@ -169,33 +167,91 @@ describe("scopes of an MCP access token", () => {
       const { token } = await authorize(request);
       const pinned = inSpace(bearer(ctx, String(token.access_token)), ctx.defaultSpaceId);
       expect(await toolNames(pinned)).not.toContain("invoke_operation");
-      await expectStepUp(
-        await post(pinned, toolCall({ ...CREATE_SPACE })),
-        "mcp:read mcp:invoke",
-        mcpPath(pinned),
-      );
+      await expectStepUp(await post(pinned, toolCall({ ...CREATE_SPACE })), mcpPath(pinned));
     }
   });
 
-  it("without mcp:read, serves nothing and names every scope the request needs", async () => {
+  it("without mcp:read, serves nothing and names both scopes, whatever the request", async () => {
     const { authorize } = await registerMcpClient(app, ctx);
     for (const scope of [NEITHER, "openid mcp:invoke"]) {
       const headers = bearer(ctx, String((await authorize({ scope })).token.access_token));
       for (const method of ["initialize", "tools/list"]) {
         await expectStepUp(
           await post(headers, { jsonrpc: "2.0", id: 1, method, params: {} }),
-          "mcp:read",
           mcpPath(headers),
         );
       }
-      await expectStepUp(
-        await post(headers, toolCall(CREATE_SPACE)),
-        "mcp:read mcp:invoke",
-        mcpPath(headers),
-      );
+      await expectStepUp(await post(headers, toolCall(CREATE_SPACE)), mcpPath(headers));
       const get = await app.request(mcpPath(headers), { headers: mcpHeaders(headers) });
-      await expectStepUp(get, "mcp:read", mcpPath(headers));
+      await expectStepUp(get, mcpPath(headers));
     }
+  });
+
+  it("takes a method that starts like a task's for the unknown method it is", async () => {
+    const read = bearer(ctx, await mintMcpInstanceToken(app, ctx, { scope: READ }));
+    for (const method of ["tasks/list", "tasks/result", "tasks/unknown"]) {
+      const { response, envelope } = await modern(read, method, { taskId: "x" });
+      expect(response.headers.get("WWW-Authenticate")).toBeNull();
+      expect({ method, code: envelope.error?.code }).toEqual({ method, code: -32601 });
+    }
+  });
+
+  it("says a connection is read-only because of its token, whatever the role", async () => {
+    /** What the instructions and `get_me` say of it, on both endpoints. */
+    const told = async (headers: Headers_) => {
+      const said: boolean[] = [];
+      for (const target of [headers, inSpace(headers, ctx.defaultSpaceId)]) {
+        const { envelope: opened } = await rpc(target, {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: {
+            protocolVersion: "2025-11-25",
+            capabilities: {},
+            clientInfo: { name: "t", version: "0" },
+          },
+        });
+        const { envelope: me } = await rpc(target, toolCall({ name: "get_me", arguments: {} }));
+        for (const result of [opened.result!.instructions, me.result!.structuredContent]) {
+          expect(result).toBeDefined();
+          said.push(JSON.stringify(result).includes("read-only because of its access token"));
+        }
+        const { read_only_reason: reason } = me.result!.structuredContent as Record<
+          string,
+          unknown
+        >;
+        expect(typeof reason === "string").toBe(said.at(-1)!);
+      }
+      return said;
+    };
+    const everywhere = [true, true, true, true];
+    const nowhere = [false, false, false, false];
+
+    const { authorize } = await registerMcpClient(app, ctx);
+    const token = async (scope?: string) =>
+      bearer(ctx, String((await authorize(scope ? { scope } : {})).token.access_token));
+    expect(await told(await token(READ))).toEqual(everywhere);
+    expect(await told(await token())).toEqual(nowhere);
+
+    const viewer = await memberContext(ctx, "guest");
+    await seedSpaceMember({
+      spaceId: ctx.defaultSpaceId,
+      userId: viewer.user.id,
+      presetRole: "viewer",
+    });
+    const viewing = bearer(viewer, await mintMcpInstanceToken(app, viewer, { scope: READ }));
+    expect(await told(viewing)).toEqual(everywhere);
+
+    // No client authorizes a key again: its scopes are fixed when it is created.
+    const { rawKey } = await seedApiKey({
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      createdBy: ctx.user.id,
+      scopes: ["mcp:read"],
+    });
+    expect(await told(bearer(ctx, rawKey))).toEqual(nowhere);
+    const chat = loopbackHeaders(ctx, ctx.orgId, { orgRole: "owner", permissions: ["mcp:read"] });
+    expect(await told(chat)).toEqual(nowhere);
   });
 
   it("with mcp:invoke, leaves the user's own role to decide", async () => {

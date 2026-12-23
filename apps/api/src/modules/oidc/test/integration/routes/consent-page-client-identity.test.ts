@@ -11,7 +11,7 @@
 import { afterEach, beforeEach, describe, expect, it, setSystemTime, spyOn } from "bun:test";
 import * as cimdTransport from "@better-auth/cimd/node";
 import { getEnv } from "@appstrate/env";
-import { oauthClient } from "@appstrate/db/schema";
+import { oauthClient, oauthConsent } from "@appstrate/db/schema";
 import { getTestApp } from "../../../../../../test/helpers/app.ts";
 import { createTestContext } from "../../../../../../test/helpers/auth.ts";
 import { db, truncateAll } from "../../../../../../test/helpers/db.ts";
@@ -47,20 +47,17 @@ async function consentPage(query: string): Promise<{ status: number; html: strin
   return { status: res.status, html: (await res.text()).replace(/\s+/g, " ") };
 }
 
-/** "Autoriser", as the browser that received `page` submits it. */
-async function submittedForm(page: Response): Promise<RequestInit> {
+/** The form of "Autoriser" (`accept`) or "Refuser", as the browser that received `page` submits it. */
+async function submittedForm(page: Response, accept: boolean, session = ""): Promise<RequestInit> {
   const csrf = /name="_csrf" value="([^"]+)"/.exec(await page.text())![1]!;
   return {
     method: "POST",
     headers: {
       accept: "text/html",
-      cookie: page.headers
-        .getSetCookie()
-        .map((c) => c.split(";")[0])
-        .join("; "),
+      cookie: [session, ...page.headers.getSetCookie().map((c) => c.split(";")[0])].join("; "),
       "content-type": "application/x-www-form-urlencoded",
     },
-    body: new URLSearchParams({ _csrf: csrf, accept: "true" }).toString(),
+    body: new URLSearchParams({ _csrf: csrf, accept: String(accept) }).toString(),
   };
 }
 
@@ -136,6 +133,28 @@ describe("consent page of a self-registered client", () => {
     }
   });
 
+  it("sends a refusal back to the client, with no code and no consent stored", async () => {
+    const { cookie } = await createTestContext({ orgSlug: "consentrefused" });
+    const clientId = await registerDcr();
+    const query = await signedAuthorizationQuery(app, {
+      clientId,
+      redirectUri: HTTPS_REDIRECT,
+      scope: "openid mcp:read",
+    });
+    const page = await app.request(`/api/oauth/consent${query}`, { headers: { cookie } });
+    const refused = await app.request(
+      `/api/oauth/consent${query}`,
+      await submittedForm(page, false, cookie),
+    );
+    expect(refused.status).toBe(302);
+    const callback = new URL(refused.headers.get("location")!);
+    expect(callback.origin + callback.pathname).toBe(HTTPS_REDIRECT);
+    expect(callback.searchParams.get("error")).toBe("access_denied");
+    expect(callback.searchParams.get("state")).toBe("signed-authorization-query");
+    expect(callback.searchParams.has("code")).toBe(false);
+    expect(await db.select().from(oauthConsent)).toEqual([]);
+  });
+
   it("shows nothing of a request the server did not sign, or signed too long ago", async () => {
     const clientId = await registerDcr();
     const signed = await signedAuthorizationQuery(app, {
@@ -164,7 +183,7 @@ describe("consent page of a self-registered client", () => {
 
     const shown = await app.request(`/api/oauth/consent${signed}`);
     expect(shown.status).toBe(200);
-    const form = await submittedForm(shown);
+    const form = await submittedForm(shown, true);
     setSystemTime(new Date(Date.now() + 3_600_000));
     expect((await consentPage(signed)).status).toBe(400);
     const submitted = await app.request(`/api/oauth/consent${signed}`, form);
