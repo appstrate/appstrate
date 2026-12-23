@@ -140,7 +140,7 @@ describe("Idempotency-Key guard", () => {
 /**
  * Regression: the marker must survive `app.route()`.
  *
- * hono 4.12 `hono-base.js` `route()` re-wraps every handler of the mounted
+ * hono 5 `hono-base.js` `route()` re-wraps every handler of the mounted
  * sub-app whenever that sub-app installed its own `onError()`, stashing the
  * original under the `COMPOSED_HANDLER` property. A property read on the
  * wrapper therefore sees nothing, and the guard used to 400 a header the route

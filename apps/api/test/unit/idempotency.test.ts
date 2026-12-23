@@ -31,7 +31,7 @@ function createApp() {
   });
   app.post("/test", idempotency(), async (c) => {
     callCount++;
-    const body = await c.req.json();
+    const body = await c.req.json<{ name: string }>();
     return c.json({ ok: true, name: body.name, callCount }, 201);
   });
   app.post("/test-500", idempotency(), async () => {

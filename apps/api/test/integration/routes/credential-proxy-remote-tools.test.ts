@@ -1644,28 +1644,31 @@ describe("the typed tools of a remote MCP integration", () => {
 
     it("resolves a name within the resolution deadline, a cold catalog left to its declared names", async () => {
       _setRemoteToolTimeoutsForTesting({ resolveMs: 50 });
+      const answer = Promise.withResolvers<void>();
       await withServer(
-        { tools: ["search"], delayMs: 250, delayedMethod: "tools/list" },
+        { tools: ["search"], hold: { method: "tools/list", until: answer.promise } },
         async (other) => {
           await seedProxyIntegration(ctx, on(other, { tools_policy: { search: {} } }));
           await seedProxyConnection(ctx, ID, "api_key", { token: TOKEN });
 
           const started = Date.now();
-          const { body } = await list({ name: "acme_docs__search" });
-          expect(Date.now() - started).toBeLessThan(200);
+          const { body } = await list({ name: "acme_docs__search" }).finally(answer.resolve);
+          // The server had not answered: only the deadline ended the wait, not the 10 s `listMs`.
+          expect(Date.now() - started).toBeLessThan(5_000);
           expect(body.tools.map((tool) => [tool.name, tool.catalog_unreadable])).toEqual([
             ["acme_docs__search", true],
           ]);
           // The listing runs on for the next one; let it end before the server stops.
-          await Bun.sleep(250);
+          await drainAudits(5_000);
         },
       );
     });
 
     it("registers a listing outliving its request with the audit drain before it ends", async () => {
       _setRemoteToolTimeoutsForTesting({ listingMs: 20 });
+      const answer = Promise.withResolvers<void>();
       await withServer(
-        { tools: ["search"], delayMs: 150, delayedMethod: "tools/list" },
+        { tools: ["search"], hold: { method: "tools/list", until: answer.promise } },
         async (other) => {
           await seedProxyIntegration(ctx, on(other, { tools_policy: { search: {} } }));
           const connectionId = await seedProxyConnection(ctx, ID, "api_key", { token: TOKEN });
@@ -1676,6 +1679,7 @@ describe("the typed tools of a remote MCP integration", () => {
           expect(tools.map((tool) => tool.catalog_unreadable)).toEqual([true]);
           // The answer left; the listing still runs, and shutdown would wait for its row.
           expect(pendingAuditCount()).toBe(before + 1);
+          answer.resolve();
           expect(await journaled(connectionId)).toEqual(["200"]);
         },
       );

@@ -12,7 +12,7 @@
  */
 
 import type { MiddlewareHandler } from "hono";
-import { getConnInfo } from "hono/bun";
+import { getConnInfo } from "@hono/bun";
 import { CLIENT_IP_HEADER, getClientIp, setRequestClientIp } from "../lib/client-ip.ts";
 
 export function clientIp(): MiddlewareHandler {
