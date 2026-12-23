@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Known limit: quirks Pi keys on `model.id` (Mistral's reasoning format,
-// OpenRouter's `anthropic/` prefix) do not fire behind llm-proxy's preset id.
+// OpenRouter's `anthropic/` prefix) do not fire on a wire whose body carries
+// llm-proxy's preset id. Gemini's do: its Pi model keeps the upstream id.
 import {
   calculateCost,
   clampThinkingLevel,
@@ -27,7 +28,7 @@ import type { Api, Model } from "./pi-sdk.ts";
  * and the record's {@link PiModelDialect} — and nothing here reads the registry.
  */
 export interface PiModelSpec {
-  /** Wire id: a preset id through llm-proxy, else the upstream id. */
+  /** Wire id: through llm-proxy, what `llmProxyClientTarget` says; else the upstream id. */
   id: string;
   apiShape: string;
   /** Pi builtin provider key; null for a gateway. */

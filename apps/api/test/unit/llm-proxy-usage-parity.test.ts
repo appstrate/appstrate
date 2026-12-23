@@ -18,13 +18,16 @@
  * executed. This file pins the two together: `piAiReference` is a literal
  * transcription of the library's formula, `libraryFormulaUnchanged` fails if the
  * installed library stops matching that transcription, and every case is
- * asserted against both.
+ * asserted against both. The Gemini wire is held to the library itself: one
+ * stream, read by Pi's own client and by the proxy's tap.
  */
 
 import { describe, it, expect } from "bun:test";
 import { openaiCompletionsAdapter } from "../../src/services/llm-proxy/openai.ts";
 import { openaiResponsesAdapter } from "../../src/services/llm-proxy/openai-responses.ts";
-import { computeCostUsd } from "../../src/services/llm-proxy/metering.ts";
+import { googleGenerativeAiAdapter } from "../../src/services/llm-proxy/google.ts";
+import { computeCostUsd, tapSseUsage } from "../../src/services/llm-proxy/metering.ts";
+import { nativeModel, usageOf } from "../../../../packages/runner-pi/test/pi-payload.ts";
 
 /** The four disjoint buckets, in the platform's own vocabulary. */
 interface Buckets {
@@ -304,4 +307,71 @@ describe("openai-responses usage parity: platform proxy vs pi-ai (runner)", () =
       'event.type === "response.completed" || event.type === "response.incomplete"',
     );
   });
+});
+
+describe("google-generative-ai usage parity: platform proxy vs pi-ai (runner)", () => {
+  const cases: Array<{ name: string; usage: Array<Record<string, number>> }> = [
+    {
+      name: "cached prompt and thinking, cumulative over the chunks",
+      usage: [
+        { promptTokenCount: 90_000, cachedContentTokenCount: 64_000, thoughtsTokenCount: 300 },
+        {
+          promptTokenCount: 90_000,
+          cachedContentTokenCount: 64_000,
+          candidatesTokenCount: 1_200,
+          thoughtsTokenCount: 800,
+          totalTokenCount: 92_000,
+        },
+      ],
+    },
+    { name: "nothing cached", usage: [{ promptTokenCount: 1_200, candidatesTokenCount: 300 }] },
+    {
+      name: "a prompt past the 200k price tier",
+      usage: [
+        {
+          promptTokenCount: 250_000,
+          cachedContentTokenCount: 10_000,
+          candidatesTokenCount: 5_000,
+          thoughtsTokenCount: 700,
+        },
+      ],
+    },
+  ];
+
+  for (const modelId of ["gemini-3.1-pro-preview", "gemini-2.5-flash"]) {
+    for (const { name, usage } of cases) {
+      it(`${modelId}: same tokens and cost — ${name}`, async () => {
+        const record = nativeModel("google", modelId)!;
+        const chunks = usage.map((usageMetadata, i) => ({
+          candidates: [
+            {
+              content: { role: "model", parts: [{ text: "ok" }] },
+              ...(i === usage.length - 1 ? { finishReason: "STOP" } : {}),
+            },
+          ],
+          usageMetadata,
+          modelVersion: modelId,
+        }));
+        const response = () =>
+          new Response(chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\r\n\r\n`).join(""), {
+            headers: { "content-type": "text/event-stream" },
+          });
+        const pi = await usageOf(record, response());
+        const proxy = (await tapSseUsage(response().body!, googleGenerativeAiAdapter))!;
+        expect({
+          input: proxy.inputTokens,
+          output: proxy.outputTokens,
+          cacheRead: proxy.cacheReadTokens ?? 0,
+          cacheWrite: proxy.cacheWriteTokens ?? 0,
+        }).toEqual({
+          input: pi.input,
+          output: pi.output,
+          cacheRead: pi.cacheRead,
+          cacheWrite: pi.cacheWrite,
+        });
+        expect(pi.cost.total).toBeGreaterThan(0);
+        expect(computeCostUsd(proxy, record.cost)).toBeCloseTo(pi.cost.total, 12);
+      });
+    }
+  }
 });

@@ -55,11 +55,9 @@ export async function listModelPresetsAs(auth: AuthContext): Promise<ModelPreset
 /**
  * Protocol families the **CLI** can route through `/api/llm-proxy/*`.
  *
- * Families wired today: `openai-completions`, `openai-responses`,
- * `anthropic-messages` and `mistral-conversations`. Despite its name, `mistral-conversations`
- * (from pi-ai's registry) targets Mistral's OpenAI-compatible
- * `/v1/chat/completions` endpoint — NOT the Beta `/v1/conversations`
- * agentic API. Auth is `Authorization: Bearer` for both OpenAI shapes and Mistral.
+ * Despite its name, `mistral-conversations` (from pi-ai's registry) targets
+ * Mistral's OpenAI-compatible `/v1/chat/completions` endpoint — NOT the Beta
+ * `/v1/conversations` agentic API.
  *
  * Derived from `LLM_PROXY_ROUTES` rather than restated. This paragraph used to
  * argue the opposite — "NOT a shared constant, and deliberately so", the set
@@ -76,14 +74,8 @@ export async function listModelPresetsAs(auth: AuthContext): Promise<ModelPreset
  * shapes the proxy has adapters for — if that ever stops being true, the fix is
  * to intersect HERE and say so, not to spell the membership out by hand again.
  *
- * The Anthropic case takes a side-channel: pi-ai's Anthropic SDK sends
- * `x-api-key` natively, but the platform's auth pipeline reads
- * `Authorization: Bearer` — so the CLI's preset path injects the bearer
- * token via `model.headers["Authorization"]` and passes a placeholder
- * `apiKey` to keep pi-ai happy. The platform's anthropic adapter strips
- * the inbound `x-api-key` (it isn't in HEADERS_TO_FORWARD) and injects
- * the real upstream key from server-side storage, so the placeholder
- * never reaches Anthropic.
+ * The preset path sends the caller's token as `Authorization: Bearer` whatever
+ * the vendor client does with its key (`resolvePresetModel`).
  */
 export const PROXY_SUPPORTED_APIS: ReadonlySet<string> = new Set<string>(
   // Derived from the proxy's own route table rather than restated: a shape the

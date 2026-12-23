@@ -104,10 +104,10 @@ function syntheticAliasErrorResponse(
 
 /**
  * Upper bound on usage-bearing frames retained by {@link tapSseUsage}.
- * Real providers emit at most two (Anthropic: `message_start` + terminal
+ * Most providers emit at most two (Anthropic: `message_start` + terminal
  * `message_delta`; OpenAI-compatible: the terminal frame when
- * `stream_options.include_usage` is set). The cap only guards against a
- * pathological upstream stamping usage on every frame.
+ * `stream_options.include_usage` is set), except Google, whose every chunk
+ * carries the cumulative count: the cap keeps the newest.
  */
 const MAX_RETAINED_USAGE_FRAMES = 64;
 
@@ -131,6 +131,11 @@ const TERMINAL_FRAME_OUTPUT_MARGIN = 4 * 1024 * 1024;
 export function usageFrameBound(maxRequestBytes: number): number {
   return maxRequestBytes + TERMINAL_FRAME_OUTPUT_MARGIN;
 }
+
+/** The blank line ending an SSE frame, LF or CRLF (Google's). */
+const FRAME_DELIMITER = /\r?\n\r?\n/g;
+/** Most characters of a delimiter a chunk can end on without completing it. */
+const DELIMITER_TAIL = 3;
 
 /** Nesting a skeleton keeps: `{"response":{"usage":{"input_tokens_details":{…}}}}`. */
 const SKELETON_MAX_DEPTH = 4;
@@ -235,7 +240,7 @@ export const UPSTREAM_ERROR_LOG_CHARS = 300;
 /**
  * Log fields describing an upstream error body. A vendor 400 can echo prompt
  * fragments, so only the error's `type` / `code` and a truncated `message` are
- * kept — read from `error` (OpenAI, Anthropic) or the root (Mistral); a body
+ * kept — read from `error` (OpenAI, Anthropic, Google) or the root (Mistral); a body
  * with no readable message falls back to a truncated raw excerpt.
  */
 function upstreamErrorLogFields(bodyText: string): Record<string, unknown> {
@@ -268,7 +273,7 @@ function upstreamErrorLogFields(bodyText: string): Record<string, unknown> {
  * stream). Frames are parsed as delimited; only frames that individually
  * yield usage (probed via `adapter.parseSseUsage([frame])`) are retained, in
  * arrival order, and the adapter extracts the final result from that subset —
- * behaviour-identical to scanning every frame for either shipped adapter.
+ * behaviour-identical to scanning every frame for every shipped adapter.
  *
  * IDLE BOUND — the same one {@link guardSseTeardown} applies to the CLIENT
  * branch, and it has to be here too. `tee()` cancels its source only once BOTH
@@ -301,7 +306,7 @@ export async function tapSseUsage(
     if (usageFrames.length >= MAX_RETAINED_USAGE_FRAMES) {
       // Keep the FIRST retained frame (Anthropic's `message_start` seeds
       // input/cache tokens) and the newest tail; drop the oldest intermediate
-      // — both adapters let later frames supersede it.
+      // — every adapter lets later frames supersede it.
       usageFrames.splice(1, 1);
     }
     usageFrames.push(frame);
@@ -327,18 +332,20 @@ export async function tapSseUsage(
       if (value) buffer += decoder.decode(value, { stream: true });
       // Split on SSE frame delimiter (blank line). Keep the tail in the
       // buffer until the next chunk — a frame may straddle chunks.
-      let idx: number;
-      while ((idx = buffer.indexOf("\n\n", scanFrom)) !== -1) {
-        const frame = buffer.slice(0, idx);
+      for (;;) {
+        FRAME_DELIMITER.lastIndex = scanFrom;
+        const delimiter = FRAME_DELIMITER.exec(buffer);
+        if (!delimiter) break;
+        const frame = buffer.slice(0, delimiter.index);
         if (oversized) {
           oversized.push(frame);
           considerOversized(oversized);
           oversized = null;
         } else considerFrame(frame);
-        buffer = buffer.slice(idx + 2);
+        buffer = buffer.slice(delimiter.index + delimiter[0].length);
         scanFrom = 0;
       }
-      scanFrom = Math.max(0, buffer.length - 1);
+      scanFrom = Math.max(0, buffer.length - DELIMITER_TAIL);
       if (oversized || buffer.length > maxFrameChars) {
         if (!oversized) {
           logger.warn("llm-proxy: SSE frame above the usage-frame bound — metering its skeleton", {
@@ -346,9 +353,9 @@ export async function tapSseUsage(
           });
           oversized = frameSkeleton();
         }
-        // The last char may be the first half of the delimiter.
-        oversized.push(buffer.slice(0, -1));
-        buffer = buffer.slice(-1);
+        // The last chars may be the start of the delimiter.
+        oversized.push(buffer.slice(0, -DELIMITER_TAIL));
+        buffer = buffer.slice(-DELIMITER_TAIL);
         scanFrom = 0;
       }
     }

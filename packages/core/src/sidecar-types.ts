@@ -788,6 +788,7 @@ export const MODEL_API_SHAPES = [
   "openai-responses",
   "openai-codex-responses",
   "mistral-conversations",
+  "google-generative-ai",
 ] as const;
 
 /**
@@ -824,20 +825,18 @@ export function isPiModelDialect(value: unknown): value is PiModelDialect {
 
 /**
  * Model-alias swap (LLM-gateway alias pattern). Present only for model aliases.
- * The run's loop is handed the public `alias` as its model id, so every
- * inference request arrives at the platform's LLM proxy with `model: <alias>`.
- * The proxy rewrites it to `<real>` before forwarding upstream, and rewrites
- * the upstream's echoed `model: <real>` back to `<alias>` on the way out —
- * including each streaming chunk. The model therefore only ever sees the
- * alias; the real backing id stays in the proxy (and the platform's private
- * usage ledger).
+ * Every inference request reaches the platform's LLM proxy naming the public
+ * `alias`, in the body or in the URL. The proxy calls `<real>` upstream, and
+ * rewrites the model the upstream names back to `<alias>` on the way out —
+ * including each streaming chunk — so a caller never sees the backing. On a
+ * wire whose URL names the model the run's own loop knows `<real>`: Pi shapes
+ * the request from it, and records and reports the alias.
  *
- * Matching is by exact value at the known JSON locations (top-level `model`,
- * and `message.model` for Anthropic `message_start`), never a blind string
+ * Only known JSON locations are rewritten (`./model-swap`), never a blind string
  * replace — so a model id mentioned inside generated content is never clobbered.
  */
 export interface ModelSwap {
-  /** Public alias id the run's loop sends. */
+  /** Public alias id the caller sends. */
   alias: string;
   /** Real upstream model id forwarded to the provider. */
   real: string;

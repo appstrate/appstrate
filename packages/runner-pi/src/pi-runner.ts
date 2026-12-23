@@ -48,6 +48,7 @@ import type { TokenBudget } from "./large-result/token-budget.ts";
 import { presentationOf } from "./tool-integration.ts";
 import {
   createTranscriptDriver,
+  renameModel,
   type DrivableSession,
   type TranscriptDriver,
   type TranscriptDelta,
@@ -138,6 +139,9 @@ function needsExplicitMap(
  *  - an explicit refusal (`max → null`): the catalog says the model cannot do
  *    it, so Pi's clamp is the correct outcome — forcing a pass-through here
  *    would override a fact the platform itself published.
+ *
+ * So is `max` on Google's wire, whose vocabulary stops at `xhigh`: Pi refuses to
+ * build that request, so the provider would never answer it.
  */
 export function preserveRequestedThinkingLevel(
   model: PiModelConfig,
@@ -147,6 +151,7 @@ export function preserveRequestedThinkingLevel(
   // `?? undefined`-free on purpose: `null` (explicit refusal) is NOT `undefined`
   // and must fall through to "leave the model alone".
   if (model.thinkingLevelMap?.[level] !== undefined) return model;
+  if (level === "max" && model.api === "google-generative-ai") return model;
   return {
     ...model,
     thinkingLevelMap: { ...model.thinkingLevelMap, [level]: level },
@@ -214,6 +219,11 @@ export function prepareRequestedThinkingLevel(
 export interface PiRunnerOptions {
   /** LLM model configuration passed to the Pi SDK. Required. */
   model: PiModelConfig;
+  /**
+   * The model's public name, when {@link model}'s `id` is not it (an alias's backing): what the
+   * transcript records and what an error text says. Default: the id.
+   */
+  modelName?: string;
   /** LLM API key. Registered on the session's model runtime under `model.provider`. */
   apiKey?: string;
   /**
@@ -637,6 +647,12 @@ export class PiRunner {
         settlePending: () => driver?.settle() ?? Promise.resolve(),
         eventSink,
         usage: driver?.usage() ?? zeroUsage,
+        // Pi also throws errors that name the model it was given.
+        buildError: (message, thrown) => ({
+          message: this.namedPublicly(message),
+          stack:
+            thrown instanceof Error && thrown.stack ? this.namedPublicly(thrown.stack) : undefined,
+        }),
         stamp: (result) => {
           if (driver) result.cost = driver.cost();
         },
@@ -667,6 +683,12 @@ export class PiRunner {
     // after it is refused.
     await driver?.settle();
     await eventSink.finalize(result);
+  }
+
+  /** `text` with the id the session requests replaced by {@link PiRunnerOptions.modelName}. */
+  private namedPublicly(text: string): string {
+    const { model, modelName } = this.opts;
+    return modelName === undefined ? text : renameModel(text, model.id, modelName);
   }
 
   /**
@@ -835,6 +857,7 @@ export class PiRunner {
 
       driver = driveRunTranscript(session, internalSink, context.runId, {
         requests,
+        ...(this.opts.modelName !== undefined ? { model: this.opts.modelName } : {}),
         outputRequired,
         contextWindow: {
           tokens: budget.contextWindow,

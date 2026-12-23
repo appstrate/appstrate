@@ -2,7 +2,8 @@
 
 /**
  * The response-side `model` rewrite (real→alias) for non-stream JSON AND
- * streaming SSE (OpenAI top-level + Anthropic `message_start` nesting), plus the
+ * streaming SSE (OpenAI top-level + Anthropic `message_start` nesting + Google's
+ * `modelVersion`), plus the
  * synthetic-error substitution the same stream performs. The hard invariant on
  * the rewrite: a model id mentioned inside generated content is NEVER clobbered
  * (match by value at known paths, not a blind string replace).
@@ -82,6 +83,16 @@ describe("swapResponseModelJson (real→alias)", () => {
     expect(JSON.parse(out).response.model).toBe("appstrate-medium");
   });
 
+  it("names the alias as Google's modelVersion, whatever version served the call", () => {
+    for (const modelVersion of ["deepseek-chat", "deepseek-chat-001", "another-id", null]) {
+      const body = JSON.stringify({ candidates: [], modelVersion });
+      expect(JSON.parse(swapResponseModelJson(body, swap))).toEqual({
+        candidates: [],
+        modelVersion: "appstrate-medium",
+      });
+    }
+  });
+
   it("does NOT clobber the real id when it appears inside content text", () => {
     const out = swapResponseModelJson(
       JSON.stringify({
@@ -145,6 +156,15 @@ describe("createSseModelSwapStream (real→alias, streaming)", () => {
     const out = await pipeSseSplit(input, 40);
     expect(out).not.toContain("deepseek-chat");
     expect(out).toContain(`"model":"appstrate-medium"`);
+  });
+
+  it("rewrites a modelVersion that does not hold the real id, and keeps CRLF frames", async () => {
+    const frame = `data: {"candidates":[],"modelVersion":"dated-001"}\r\n\r\n`;
+    const input = frame + `data: [DONE]\r\n\r\n`;
+    const expected = `data: {"candidates":[],"modelVersion":"appstrate-medium"}\r\n\r\ndata: [DONE]\r\n\r\n`;
+    for (let at = 1; at < input.length; at++) {
+      expect(await pipeSseSplit(input, at)).toBe(expected);
+    }
   });
 
   it("does not clobber the real id mentioned inside a content delta", async () => {
@@ -215,6 +235,31 @@ describe("createSseModelSwapStream (real→alias, streaming)", () => {
     expect(out).not.toContain("quota");
     expect(out).toContain("appstrate-medium");
     expect(out).toContain("upstream_error");
+  });
+
+  it("keeps the status an error frame reports as a number, projected like an HTTP one", async () => {
+    for (const [code, disclosed] of [
+      [503, 503],
+      [429, 429],
+      [529, 502],
+      [422, 400],
+    ]) {
+      const input = `data: {"error":{"code":${code},"message":"deepseek-chat failed","status":"X"}}\r\n\r\n`;
+      const out = await pipeSse(input);
+      expect(out.endsWith("\r\n\r\n")).toBe(true);
+      expect(JSON.parse(out.slice("data: ".length))).toEqual({
+        type: "error",
+        error: {
+          type: "upstream_error",
+          message: `Upstream model error (status ${disclosed})`,
+          model: "appstrate-medium",
+          code: disclosed,
+        },
+      });
+    }
+    // Not a status: nothing is disclosed.
+    const out = await pipeSse(`data: {"error":{"code":"server_error","message":"x"}}\n\n`);
+    expect(JSON.parse(out.slice("data: ".length)).error.code).toBeUndefined();
   });
 
   it("replaces an OpenAI Responses terminal-failure frame (nested response.error)", async () => {

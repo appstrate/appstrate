@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `@appstrate/core/form` exports the rule of what a file field takes, which the launch form and the chat's `continue_run` share: `fileFieldLimits` (`FileFieldLimits`: `multiple`, `accept`, `maxSize`, `maxFiles`), `fileMatchesAccept` (an HTML `accept` attribute) and `fileRefusal` (`type` or `size`).
+- `MODEL_API_SHAPES` and `ModelApiShape` (`@appstrate/core/sidecar-types`) gain `google-generative-ai`, Gemini's wire: its URL names the model, its body does not. A `Record` keyed on the shapes needs the new key.
 - `AuthResolution` (`@appstrate/core/module`) gains the optional `expiresAt`: when the credential an auth strategy verified stops authenticating on its own. The answer a run holds open ends then.
 - `@appstrate/core/retry-after` exports `retryAfterSeconds`: a `Retry-After` header, delay-seconds or HTTP-date, in whole seconds, at most a day.
 - `@appstrate/core/skill-uri` exports `isModelInvocable`: whether a skill's front matter lets the model pick it by itself, which `disable-model-invocation: true` forbids (#2763).
@@ -99,6 +100,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `swapResponseModelJson` and `createSseModelSwapStream` (`@appstrate/core/model-swap`) replace any `modelVersion` with the alias, keep the CRLF line endings of a stream, and give the envelope that replaces an error frame the status the frame reports as a number. `syntheticAliasErrorBody` carries its status as a numeric `error.code` too, without which Google's SDK skips the frame.
 - `shapeStartRun` (`@appstrate/core/start-run-client`) refuses `prompt` and `manifest` for `kind: "agent"` with `invalid_argument`, naming `input` as the place of what the run must work on. They were ignored.
 - **BREAKING** — `scopesContributedByTools`, `requiredScopesForAgent` and `missingScopesForConnection` (`@appstrate/core/integration`) require `blockedTools`, the tools blocked where the act happens: they contribute no scope, nor does a hidden tool or an `api_upload` blocked while its `api_call` is not selected. Pass `[]` when none applies.
 - **BREAKING** — `ConnectionCandidate` (`@appstrate/core/integration`) requires `refusedBroader`, and `ResolutionFieldError.candidate_connections[]` (`@appstrate/core/api-errors`) `refused_broader`: the integration refuses this connection as broader than the agent asks.

@@ -9,6 +9,8 @@
  * one adapter per endpoint and hands it to the shared core.
  */
 
+import type { ProxiedApiShape } from "@appstrate/runner-pi/llm-proxy-routes";
+
 /**
  * Principal that minted the proxy call — mirrors credential-proxy. A `run` is a
  * platform run's own loop, authenticated by its run token; its model is the
@@ -68,15 +70,14 @@ export interface UpstreamUsage {
 
 /**
  * Protocol-specific hooks consumed by the shared core. Each concrete
- * adapter (OpenAI, OpenAI Responses, Anthropic, Mistral) implements these operations;
+ * adapter (OpenAI, OpenAI Responses, Anthropic, Mistral, Google) implements these operations;
  * the core handles routing, auth wrapping, streaming, body rewrite, and
- * metering. Body rewrite (`body.model` substitution) is identical across
- * shapes and lives in `helpers.ts:substituteModelJson` — no adapter hook
- * needed.
+ * metering. Naming the upstream model, in the body or in the URL, follows the
+ * shape's `LLM_PROXY_ROUTES` row — no adapter hook needed.
  */
 export interface LlmProxyAdapter {
   /** Protocol string — must match the route's apiShape and the resolved model's apiShape. */
-  readonly apiShape: string;
+  readonly apiShape: ProxiedApiShape;
   /** Build the upstream request headers: the shared forwarding policy + auth + header guards. */
   buildUpstreamHeaders(incoming: Headers, apiKey: string): Headers;
   /**

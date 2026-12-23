@@ -133,8 +133,9 @@ export interface TranscriptDriverOptions {
   /** The window the model runs against, stamped on each assistant message; `assumed`: the fallback. */
   contextWindow?: { tokens: number; assumed?: boolean };
   /**
-   * The model each assistant message names (its `model`), when the id the loop requests is not
-   * the model's (a proxied chat turn requests the platform's model entry). Default: Pi's.
+   * The model each assistant message names (its `model`), and its error text, when the id the
+   * loop requests is not the model's public name: a proxied turn requests the platform's model
+   * entry, or an alias's backing. Default: Pi's.
    */
   model?: string;
   now?: () => number;
@@ -281,6 +282,13 @@ function modelResult(result: unknown): unknown {
   return isRecord(result) && Array.isArray(result.content) ? { content: result.content } : result;
 }
 
+/** `text` with the model id `from`, whole, named `to`: Pi names the model it requests in its errors. */
+export function renameModel(text: string, from: string, to: string): string {
+  if (from === to || !text.includes(from)) return text;
+  const whole = new RegExp(`(?<![\\w.-])${RegExp.escape(from)}(?![\\w-]|\\.\\w)`, "g");
+  return text.replace(whole, () => to);
+}
+
 export function createTranscriptDriver(
   session: DrivableSession,
   options: TranscriptDriverOptions,
@@ -370,13 +378,17 @@ export function createTranscriptDriver(
   const latch = (message: PiMessage): void => {
     if (latchedMessages.has(message)) return;
     latchedMessages.add(message);
+    const { stopReason, errorMessage, model: requested } = message;
     const turn: SettledTurn = {
-      stopReason: message.stopReason,
-      errorMessage: message.errorMessage,
+      stopReason,
+      errorMessage:
+        errorMessage && requested && options.model
+          ? renameModel(errorMessage, requested, options.model)
+          : errorMessage,
     };
-    const requested = stopRequested();
-    verdict.latch(turn, requested);
-    if (isFailedTurn(turn, requested)) void emitStep("error", "error", failedTurnStepData(turn));
+    const stopping = stopRequested();
+    verdict.latch(turn, stopping);
+    if (isFailedTurn(turn, stopping)) void emitStep("error", "error", failedTurnStepData(turn));
   };
 
   const assistantParts = (message: PiMessage): AssistantPart[] =>

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Unit tests for the three ships-today LLM-proxy adapters.
+ * Unit tests for the LLM-proxy adapters.
  *
  * Covers the pure transformations each adapter performs — model
  * substitution, upstream-header construction, and usage extraction from
@@ -21,10 +21,12 @@ import { openaiCompletionsAdapter } from "../../src/services/llm-proxy/openai.ts
 import { anthropicMessagesAdapter } from "../../src/services/llm-proxy/anthropic.ts";
 import { mistralConversationsAdapter } from "../../src/services/llm-proxy/mistral.ts";
 import { openaiResponsesAdapter } from "../../src/services/llm-proxy/openai-responses.ts";
+import { googleGenerativeAiAdapter } from "../../src/services/llm-proxy/google.ts";
 import { parseProxyRequest } from "../../src/services/llm-proxy/helpers.ts";
+import { refusesApiKey } from "../../src/services/llm-proxy/refused-key.ts";
 
 function rewriteModel(rawBody: Uint8Array, upstreamModelId: string): Uint8Array {
-  return parseProxyRequest(rawBody).rewriteModel(upstreamModelId);
+  return parseProxyRequest(rawBody, "openai-completions").rewriteModel(upstreamModelId);
 }
 
 const enc = new TextEncoder();
@@ -41,6 +43,8 @@ describe("upstream headers — shared forwarding policy", () => {
     "content-type": "text/plain",
     authorization: "Bearer appstrate-caller-token",
     "x-api-key": "ask_caller",
+    "x-goog-api-key": "AIza-caller",
+    "x-goog-user-project": "caller-project",
     cookie: "session=abc",
     "x-forwarded-for": "10.0.0.1",
     "x-appstrate-sidecar-auth": "run-secret",
@@ -52,7 +56,13 @@ describe("upstream headers — shared forwarding policy", () => {
     openaiResponsesAdapter,
     anthropicMessagesAdapter,
     mistralConversationsAdapter,
+    googleGenerativeAiAdapter,
   ];
+  const credentialHeaders = ["authorization", "x-api-key", "x-goog-api-key"];
+  const upstreamCredential: Record<string, Record<string, string>> = {
+    "anthropic-messages": { "x-api-key": "sk-upstream" },
+    "google-generative-ai": { "x-goog-api-key": "sk-upstream" },
+  };
 
   for (const adapter of adapters) {
     it(`${adapter.apiShape}: forwards provider headers, never credentials or platform headers`, () => {
@@ -72,10 +82,12 @@ describe("upstream headers — shared forwarding policy", () => {
         expect(headers.get(name)).toBeNull();
       }
       // The only credential upstream is the platform's own key.
-      const credentials = [headers.get("authorization"), headers.get("x-api-key")].filter(Boolean);
-      expect(credentials).toEqual([
-        adapter === anthropicMessagesAdapter ? "sk-upstream" : "Bearer sk-upstream",
-      ]);
+      const credentials = Object.fromEntries(
+        [...headers].filter(([name]) => credentialHeaders.includes(name)),
+      );
+      expect(credentials).toEqual(
+        upstreamCredential[adapter.apiShape] ?? { authorization: "Bearer sk-upstream" },
+      );
     });
 
     // An anthropic-compatible gateway behind any wire honours the header too.
@@ -702,4 +714,209 @@ describe("openaiCompletionsAdapter — request guard", () => {
     }
     expect(checked).toBeGreaterThan(0);
   }, 30_000);
+});
+
+describe("googleGenerativeAiAdapter", () => {
+  function refusedParam(extra: Record<string, unknown>): string | undefined {
+    try {
+      googleGenerativeAiAdapter.prepareRequest!({ contents: [], ...extra });
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 400) return err.param ?? "(none)";
+      throw err;
+    }
+    return undefined;
+  }
+
+  it("never lets the caller name the project Google bills", () => {
+    const headers = googleGenerativeAiAdapter.buildUpstreamHeaders(
+      new Headers({ "x-goog-user-project": "caller-project", "x-goog-api-client": "sdk/1" }),
+      "AIza-upstream",
+    );
+    expect(headers.get("x-goog-user-project")).toBeNull();
+    expect(headers.get("x-goog-api-client")).toBe("sdk/1");
+  });
+
+  it("needs no body model, streams, and drops the one a caller wrote", () => {
+    const body = { model: "models/other", contents: [{ parts: [{ text: "hi" }] }] };
+    const request = parseProxyRequest(enc.encode(JSON.stringify(body)), "google-generative-ai");
+    expect(request.presetId).toBeUndefined();
+    expect(request.stream).toBe(true);
+    expect(JSON.parse(dec.decode(request.rewriteModel("gemini-real")))).toEqual({
+      contents: body.contents,
+    });
+  });
+
+  it("refuses every tool but function declarations, under both spellings", () => {
+    const declarations = [{ name: "lookup" }];
+    for (const tools of [
+      [{ googleSearch: {} }],
+      [{ google_search: {} }],
+      [{ codeExecution: {} }],
+      [{ url_context: {} }],
+      [{ aToolGoogleShipsLater: {} }],
+      [{ functionDeclarations: declarations, googleSearch: {} }],
+      [{ functionDeclarations: declarations }, { googleMaps: {} }],
+      { googleSearch: {} },
+      ["googleSearch"],
+    ]) {
+      expect({ tools, param: refusedParam({ tools }) }).toEqual({ tools, param: "tools" });
+    }
+    for (const tools of [
+      [{ functionDeclarations: declarations }],
+      [{ function_declarations: declarations }],
+      { functionDeclarations: declarations },
+      [],
+      null,
+    ]) {
+      expect(refusedParam({ tools })).toBeUndefined();
+    }
+  });
+
+  it("refuses an explicit cache, which Google bills by the hour", () => {
+    expect(refusedParam({ cachedContent: "cachedContents/1" })).toBe("cachedContent");
+    expect(refusedParam({ cached_content: "cachedContents/1" })).toBe("cached_content");
+    expect(refusedParam({ cachedContent: null })).toBeUndefined();
+  });
+
+  it("refuses a service tier billed off the standard rate", () => {
+    for (const tier of ["priority", "flex", "SERVICE_TIER_LATER", 3]) {
+      expect(refusedParam({ serviceTier: tier })).toBe("serviceTier");
+      expect(refusedParam({ service_tier: tier })).toBe("serviceTier");
+    }
+    // Under both names at once, neither hides the other.
+    expect(refusedParam({ serviceTier: "standard", service_tier: "priority" })).toBe("serviceTier");
+    for (const serviceTier of ["standard", "unspecified", null]) {
+      expect(refusedParam({ serviceTier })).toBeUndefined();
+    }
+  });
+
+  it("refuses any output but text", () => {
+    for (const key of ["generationConfig", "generation_config"]) {
+      for (const [config, param] of [
+        [{ responseModalities: ["TEXT", "IMAGE"] }, "generationConfig.responseModalities"],
+        [{ response_modalities: ["AUDIO"] }, "generationConfig.responseModalities"],
+        [{ responseModalities: "AUDIO" }, "generationConfig.responseModalities"],
+        [{ speechConfig: { voiceConfig: {} } }, "speechConfig"],
+        [{ speech_config: {} }, "speech_config"],
+        [{ imageConfig: { imageSize: "4K" } }, "imageConfig"],
+        [{ image_config: {} }, "image_config"],
+      ] as const) {
+        expect({ key, config, param: refusedParam({ [key]: config }) }).toEqual({
+          key,
+          config,
+          param,
+        });
+      }
+    }
+    expect(
+      refusedParam({ generationConfig: { responseModalities: ["TEXT"], temperature: 0 } }),
+    ).toBeUndefined();
+  });
+
+  it("splits usage into disjoint buckets, thinking counted as output", () => {
+    const usageMetadata = {
+      promptTokenCount: 1_000,
+      cachedContentTokenCount: 600,
+      candidatesTokenCount: 40,
+      thoughtsTokenCount: 25,
+      totalTokenCount: 1_065,
+    };
+    expect(googleGenerativeAiAdapter.parseJsonUsage({ usageMetadata })).toEqual({
+      inputTokens: 400,
+      outputTokens: 65,
+      cacheReadTokens: 600,
+    });
+  });
+
+  it("leaves a bucket Google did not report absent, and reads no usage as none", () => {
+    const usage = googleGenerativeAiAdapter.parseJsonUsage({
+      usageMetadata: { promptTokenCount: 7 },
+    });
+    expect(usage).toEqual({ inputTokens: 7, outputTokens: 0 });
+    expect("cacheReadTokens" in usage!).toBe(false);
+    for (const body of [null, {}, { usageMetadata: {} }, { usageMetadata: "x" }]) {
+      expect(googleGenerativeAiAdapter.parseJsonUsage(body)).toBeNull();
+    }
+  });
+
+  it("floors negative upstream counts at zero", () => {
+    expect(
+      googleGenerativeAiAdapter.parseJsonUsage({
+        usageMetadata: { promptTokenCount: 5, cachedContentTokenCount: 9, thoughtsTokenCount: -4 },
+      }),
+    ).toEqual({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 9 });
+  });
+
+  it("reads the cumulative usage of the last frame that carries one", () => {
+    const frame = (value: unknown) => `data: ${JSON.stringify(value)}`;
+    expect(
+      googleGenerativeAiAdapter.parseSseUsage([
+        frame({ usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 1 } }),
+        frame({ usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 8 } }),
+        frame({ candidates: [] }),
+      ]),
+    ).toEqual({ inputTokens: 10, outputTokens: 8 });
+  });
+
+  // What Pi puts on the wire for every Gemini record, platform-built.
+  it("lets a Pi-built request through unchanged", async () => {
+    const records = listPiModels("google", "google-generative-ai");
+    expect(records.length).toBeGreaterThan(0);
+    for (const record of records) {
+      const model = buildPiModel({
+        id: record.id,
+        ...recordSpec(record),
+        apiShape: "google-generative-ai",
+        piProvider: "google",
+        baseUrl: "http://127.0.0.1",
+      });
+      const { body } = await captureRequest(model, record.reasoning ? "medium" : undefined);
+      expect(body.tools).toBeDefined();
+      const prepared = structuredClone(body);
+      googleGenerativeAiAdapter.prepareRequest!(prepared);
+      expect(prepared).toEqual(body);
+    }
+  }, 30_000);
+});
+
+describe("refusesApiKey", () => {
+  const error = (details: unknown, status = 400) =>
+    Response.json({ error: { code: status, status: "INVALID_ARGUMENT", details } }, { status });
+
+  it("reads a 401, and Google's 400 naming the key, whose body stays readable", async () => {
+    expect(await refusesApiKey(new Response("no", { status: 401 }))).toBe(true);
+    const refused = error([{ "@type": "ErrorInfo", reason: "API_KEY_INVALID" }]);
+    expect(await refusesApiKey(refused)).toBe(true);
+    expect(await refused.text()).toContain("API_KEY_INVALID");
+  });
+
+  it("never counts another failure, a 400 that merely quotes the reason included", async () => {
+    for (const response of [
+      error([{ reason: "INVALID_PROMPT" }]),
+      error(undefined),
+      error([{ reason: "API_KEY_INVALID" }], 403),
+      Response.json({ error: { message: "you said API_KEY_INVALID" } }, { status: 400 }),
+      new Response("API_KEY_INVALID", { status: 400 }),
+      new Response(null, { status: 400 }),
+    ]) {
+      expect(await refusesApiKey(response)).toBe(false);
+    }
+  });
+
+  it("stops reading a body too long to be the refusal, and leaves it whole", async () => {
+    const chunk = new Uint8Array(32 * 1024).fill(120);
+    let pulled = 0;
+    const response = new Response(
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (++pulled > 100) return controller.close();
+          controller.enqueue(chunk);
+        },
+      }),
+      { status: 400 },
+    );
+    expect(await refusesApiKey(response)).toBe(false);
+    expect(pulled).toBeLessThan(10);
+    expect((await response.arrayBuffer()).byteLength).toBe(100 * chunk.byteLength);
+  });
 });

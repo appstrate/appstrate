@@ -9,8 +9,8 @@
  *   1. Bearer auth only. API keys with `llm-proxy:call` pass. Cookie
  *      sessions refused with 403. Missing scope refused with 403.
  *
- *   2. Request body.model is a preset id — the platform substitutes the
- *      real upstream model id before forwarding. `loadModel()` resolves
+ *   2. Request body.model (a segment of the URL on Gemini's wire) is a preset
+ *      id — the platform substitutes the real upstream model id before forwarding. `loadModel()` resolves
  *      against `org_models` + `model_provider_credentials`.
  *
  *   3. Protocol mismatch (preset.api != route.api) → 400.
@@ -31,7 +31,7 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, spyOn } from "bun:test";
 import type { ModelProviderDefinition } from "@appstrate/core/module";
 import { classifyModelError } from "@appstrate/core/model-error";
-import { isRetryableAssistantError } from "@appstrate/runner-pi";
+import { isRetryableAssistantError, llmProxyClientTarget } from "@appstrate/runner-pi";
 import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { llmUsage, modelProviderCredentials } from "@appstrate/db/schema";
@@ -41,6 +41,7 @@ import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
 import { flushRedis } from "../../helpers/redis.ts";
 import { registerModelProvider } from "../../../src/services/model-providers/registry.ts";
+import { initSystemModelProviderKeys } from "../../../src/services/model-registry.ts";
 import { seedTestModelProviders } from "../../helpers/model-providers.ts";
 import {
   seedApiKey,
@@ -72,6 +73,7 @@ const app = getTestApp();
  */
 const RESPONSES_GATEWAY = "test-gateway-openai-responses";
 const MISTRAL_GATEWAY = "test-gateway-mistral-conversations";
+const GOOGLE_GATEWAY = "test-gateway-google-generative-ai";
 
 function registerShapeGateway(providerId: string, apiShape: ModelProviderDefinition["apiShape"]) {
   registerModelProvider({
@@ -91,6 +93,7 @@ beforeAll(() => {
   seedTestModelProviders();
   registerShapeGateway(RESPONSES_GATEWAY, "openai-responses");
   registerShapeGateway(MISTRAL_GATEWAY, "mistral-conversations");
+  registerShapeGateway(GOOGLE_GATEWAY, "google-generative-ai");
 });
 afterAll(() => seedTestModelProviders());
 
@@ -218,7 +221,7 @@ describe("POST /api/llm-proxy/openai-completions/v1/chat/completions", () => {
 
     expect(captured).not.toBeNull();
     // The proxy forwards directly to the preset's upstream baseUrl —
-    // `joinUpstreamUrl(resolved.baseUrl, upstreamPath)`.
+    // `joinUpstreamUrl(resolved.baseUrl, llmProxyUpstreamPath(…))`.
     expect(captured!.url).toBe("https://api.openai.test/v1/chat/completions");
     const forwardedHeaders = new Headers(captured!.init?.headers as Record<string, string>);
     expect(forwardedHeaders.get("authorization")).toBe("Bearer sk-upstream-42");
@@ -869,7 +872,7 @@ describe("POST /api/llm-proxy/mistral-conversations/v1/chat/completions", () => 
     expect(captured).not.toBeNull();
     // Direct upstream — the Mistral SDK convention appends
     // `/v1/chat/completions` to its serverURL, mirrored by the proxy's
-    // `upstreamPath` ("/v1/chat/completions"). Preset `baseUrl` is bare.
+    // `llmProxyUpstreamPath` ("/v1/chat/completions"). Preset `baseUrl` is bare.
     expect(captured!.url).toBe("https://api.mistral.test/v1/chat/completions");
     expect(captured!.headers.get("Authorization")).toBe("Bearer mistral-upstream-99");
     const forwardedBody = JSON.parse(new TextDecoder().decode(captured!.bodyBytes));
@@ -894,6 +897,224 @@ describe("POST /api/llm-proxy/mistral-conversations/v1/chat/completions", () => 
       }),
     });
     expect(res.status).toBe(400);
+  });
+});
+
+describe("POST /api/llm-proxy/google-generative-ai/{preset}/v1beta/models/{model}:streamGenerateContent", () => {
+  const BACKING = "gemini-SECRET";
+  const CONTENTS = [{ role: "user", parts: [{ text: "hi" }] }];
+
+  beforeEach(async () => {
+    await truncateAll();
+    await flushRedis();
+  });
+  afterEach(() => restoreFetch());
+
+  const googleHarness = (aliased = false) =>
+    buildHarness({
+      providerId: GOOGLE_GATEWAY,
+      apiShape: "google-generative-ai",
+      baseUrl: "https://api.example.com/v1beta",
+      modelId: BACKING,
+      upstreamKey: "AIza-upstream",
+      aliased,
+    });
+
+  /** What Google's SDK sends: `{base}/models/{model}:streamGenerateContent?alt=sse`. */
+  function generate(
+    h: Harness,
+    init: { query?: string; body?: Record<string, unknown>; headers?: Record<string, string> } = {},
+  ) {
+    const url = `/api/llm-proxy/google-generative-ai/${h.presetId}/v1beta/models/any-model:streamGenerateContent`;
+    return app.request(`${url}${init.query ?? "?alt=sse"}`, {
+      method: "POST",
+      headers: authHeaders(h, init.headers),
+      body: JSON.stringify({ contents: CONTENTS, ...init.body }),
+    });
+  }
+
+  function mockGoogle(answer: () => Response) {
+    const calls: Array<{ url: string; headers: Headers; body: unknown }> = [];
+    mockUpstream(async (input, init) => {
+      calls.push({
+        url: String(input),
+        headers: new Headers(init?.headers),
+        body: JSON.parse(new TextDecoder().decode(init?.body as Uint8Array)),
+      });
+      return answer();
+    });
+    return calls;
+  }
+
+  const sse = (...chunks: unknown[]) =>
+    new Response(chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\r\n\r\n`).join(""), {
+      headers: { "content-type": "text/event-stream" },
+    });
+  const answer = () =>
+    sse(
+      {
+        candidates: [{ content: { role: "model", parts: [{ text: "ok" }] } }],
+        usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 1 },
+        modelVersion: `${BACKING}-001`,
+      },
+      {
+        candidates: [{ content: { role: "model", parts: [] }, finishReason: "STOP" }],
+        usageMetadata: {
+          promptTokenCount: 100,
+          cachedContentTokenCount: 30,
+          candidatesTokenCount: 12,
+          thoughtsTokenCount: 8,
+        },
+        modelVersion: `${BACKING}-001`,
+      },
+    );
+  const refusal = (reason: string) =>
+    Response.json(
+      { error: { code: 400, message: "no", status: "INVALID_ARGUMENT", details: [{ reason }] } },
+      { status: 400 },
+    );
+  const failures = async (h: Harness) =>
+    (
+      await db
+        .select({ failures: modelProviderCredentials.refreshFailureCount })
+        .from(modelProviderCredentials)
+        .where(eq(modelProviderCredentials.id, h.credentialId))
+    )[0]!.failures;
+
+  it("calls the preset's real model with the platform's key, and nothing of the caller's address", async () => {
+    const h = await googleHarness();
+    const calls = mockGoogle(answer);
+    const res = await generate(h, {
+      query: "?key=AIza-caller&alt=json&fields=candidates",
+      body: { model: "models/other" },
+      headers: { "x-goog-api-key": "AIza-caller", "x-goog-user-project": "caller-project" },
+    });
+
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe(await answer().text());
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toBe(
+      `https://api.example.com/v1beta/models/${BACKING}:streamGenerateContent?alt=sse`,
+    );
+    expect(calls[0]!.headers.get("x-goog-api-key")).toBe("AIza-upstream");
+    for (const name of ["authorization", "x-goog-user-project", "x-org-id"]) {
+      expect(calls[0]!.headers.get(name)).toBeNull();
+    }
+    expect(calls[0]!.body).toEqual({ contents: CONTENTS });
+
+    const ledger = () => db.select().from(llmUsage).where(eq(llmUsage.orgId, h.ctx.orgId));
+    await waitForRow(ledger);
+    const rows = await ledger();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      api: "google-generative-ai",
+      model: h.presetId,
+      realModel: BACKING,
+      inputTokens: 70,
+      outputTokens: 20,
+      cacheReadTokens: 30,
+    });
+    // 70 × 5/1M + 20 × 15/1M
+    expect(rows[0]!.costUsd).toBeCloseTo(0.00065, 8);
+  });
+
+  it("reads a preset id that needs encoding, as a client builds its URL", async () => {
+    const preset = "house/fast 100%";
+    initSystemModelProviderKeys([
+      {
+        id: "system-google-key",
+        providerId: GOOGLE_GATEWAY,
+        baseUrlOverride: "https://api.example.com/v1beta",
+        apiKey: "AIza-system",
+        models: [{ id: preset, modelId: BACKING, label: "House fast" }],
+      },
+    ]);
+    try {
+      const h = await googleHarness();
+      const calls = mockGoogle(answer);
+      const { baseUrl, id } = llmProxyClientTarget("http://localhost", {
+        id: preset,
+        modelId: BACKING,
+        apiShape: "google-generative-ai",
+      })!;
+      const res = await app.request(`${baseUrl}/models/${id}:streamGenerateContent?alt=sse`, {
+        method: "POST",
+        headers: authHeaders(h),
+        body: JSON.stringify({ contents: CONTENTS }),
+      });
+      expect(res.status).toBe(200);
+      await res.text();
+      expect(calls.map(({ headers }) => headers.get("x-goog-api-key"))).toEqual(["AIza-system"]);
+    } finally {
+      initSystemModelProviderKeys([]);
+    }
+  });
+
+  it("never names an alias's backing, in a stream nor in an error", async () => {
+    const h = await googleHarness(true);
+    mockGoogle(answer);
+    const streamed = await (await generate(h)).text();
+    expect(streamed).not.toContain("SECRET");
+    expect([...(streamed.match(/"modelVersion":"[^"]+"/g) ?? [])]).toEqual(
+      Array(2).fill(`"modelVersion":"${h.presetId}"`),
+    );
+
+    mockGoogle(() =>
+      Response.json(
+        { error: { code: 404, message: `models/${BACKING} is not found`, status: "NOT_FOUND" } },
+        { status: 404 },
+      ),
+    );
+    const refused = await generate(h);
+    expect(refused.status).toBe(404);
+    expect(await refused.json()).toEqual({
+      type: "error",
+      error: {
+        type: "upstream_error",
+        message: "Upstream model error (status 404)",
+        model: h.presetId,
+        code: 404,
+      },
+    });
+  });
+
+  it("counts Google's 400 for a refused key as a refusal of the credential, and no other 400", async () => {
+    const h = await googleHarness();
+    mockGoogle(() => refusal("API_KEY_INVALID"));
+    const refused = await generate(h);
+    expect(refused.status).toBe(400);
+    expect(await refused.text()).toContain("API_KEY_INVALID");
+    expect(await failures(h)).toBe(1);
+
+    mockGoogle(() => refusal("INVALID_PROMPT"));
+    expect((await generate(h)).status).toBe(400);
+    expect(await failures(h)).toBe(1);
+  });
+
+  it("refuses a feature the ledger cannot price before any upstream call", async () => {
+    const h = await googleHarness();
+    const calls = mockGoogle(answer);
+    const res = await generate(h, { body: { tools: [{ google_search: {} }] } });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { param?: string }).param).toBe("tools");
+    expect(calls).toHaveLength(0);
+  });
+
+  it("serves no other method of Google's API", async () => {
+    const h = await googleHarness();
+    const calls = mockGoogle(answer);
+    for (const method of ["generateContent", "countTokens", "streamGenerateContentX"]) {
+      const res = await app.request(
+        `/api/llm-proxy/google-generative-ai/${h.presetId}/v1beta/models/m:${method}`,
+        {
+          method: "POST",
+          headers: authHeaders(h),
+          body: JSON.stringify({ contents: CONTENTS }),
+        },
+      );
+      expect({ method, status: res.status }).toEqual({ method, status: 404 });
+    }
+    expect(calls).toHaveLength(0);
   });
 });
 
@@ -1352,7 +1573,6 @@ describe("POST /api/llm-proxy/* — personal model credentials", () => {
       chatSessionId: null,
       presetId,
       requestId: `req_personal_${crypto.randomUUID()}`,
-      upstreamPath: "/v1/responses",
       incomingHeaders: new Headers(),
       rawBody: new TextEncoder().encode(JSON.stringify({ model: presetId, input: "hi" })),
       fetchImpl,

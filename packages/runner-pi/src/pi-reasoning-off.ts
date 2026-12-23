@@ -28,6 +28,7 @@ function sendsOffParameter(model: Model<Api>): boolean | undefined {
   switch (model.api) {
     case "anthropic-messages":
     case "openai-codex-responses":
+    case "google-generative-ai":
       return true;
     case "openai-responses":
       return model.provider !== "github-copilot";

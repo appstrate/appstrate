@@ -3,22 +3,20 @@
 /**
  * Shared body-manipulation helpers for `/api/llm-proxy/*` adapters.
  *
- * Every protocol family the proxy supports today (OpenAI Chat
- * Completions, OpenAI Responses, Anthropic Messages, Mistral Chat Completions)
- * speaks JSON with a top-level `model` and a `usage` object, and streams via SSE
- * `data: {…}` frames. The transport-level mechanics — JSON parse,
- * `body.model` rewrite, SSE frame extraction — are identical across
- * adapters. Centralising them here keeps each adapter focused on the
- * truly protocol-specific bits (which fields to read out of `usage`,
- * which auth header to set).
+ * Every protocol family the proxy supports speaks JSON and streams via SSE
+ * `data: {…}` frames; all but Google's name the model in the body and report a
+ * `usage` object. The transport-level mechanics — JSON parse, `body.model`
+ * rewrite, SSE frame extraction — are shared by the adapters. Centralising them
+ * here keeps each adapter focused on the truly protocol-specific bits (which
+ * fields to read out of `usage`, which auth header to set).
  *
  * Adapter-specific behaviour stays in the adapter:
  *   - which usage fields to read (`prompt_tokens` vs `input_tokens`, …)
- *   - which auth header to inject (`Authorization` vs `x-api-key`)
+ *   - which auth header to inject (`Authorization` vs `x-api-key`, …)
  *
  * The `parseSseDataFrame` helper filters out OpenAI's `[DONE]`
- * terminator. Anthropic never emits that terminator, so the filter is a
- * no-op there — keeping a single shared helper rather than two near-
+ * terminator. Anthropic and Google never emit that terminator, so the filter
+ * is a no-op there — keeping a single shared helper rather than two near-
  * duplicates.
  */
 
@@ -29,6 +27,7 @@ import {
   DEFAULT_LLM_STREAM_IDLE_TIMEOUT_MS,
 } from "@appstrate/connect/proxy-primitives";
 import { forwardedLlmRequestHeaders } from "@appstrate/connect/llm-request-headers";
+import { LLM_PROXY_ROUTES, type ProxiedApiShape } from "@appstrate/runner-pi/llm-proxy-routes";
 import { invalidRequest } from "../../lib/errors.ts";
 
 /**
@@ -101,14 +100,15 @@ export const LLM_STREAM_IDLE_TIMEOUT_MS =
  * single `JSON.parse` over the raw bytes.
  */
 interface ParsedProxyRequest {
-  /** Caller-supplied preset id (the value of `body.model`). */
-  presetId: string;
-  /** True iff `body.stream === true`. */
+  /** Caller-supplied preset id (the value of `body.model`); absent when the URL names the model. */
+  presetId?: string;
+  /** Whether the reply is a stream: `body.stream === true`, or the URL's own verb. */
   stream: boolean;
   /**
    * Produce a fresh body byte sequence with `model` swapped for
-   * `upstreamModelId`. The optional `mutate` callback receives the parsed body
-   * right before re-encoding — the seam the protocol adapter prepares it through
+   * `upstreamModelId`, or removed when the URL names the model. The optional
+   * `mutate` callback receives the parsed body right before re-encoding — the
+   * seam the protocol adapter prepares it through
    * (`LlmProxyAdapter.prepareRequest`). The rest of the payload is preserved.
    */
   rewriteModel(
@@ -119,10 +119,13 @@ interface ParsedProxyRequest {
 
 /**
  * Parse a `/api/llm-proxy/*` request body once. Throws `invalidRequest`
- * if the payload isn't a JSON object with a non-empty `model` field —
- * the proxy can't route a request without a preset id.
+ * if the payload isn't a JSON object, or lacks the non-empty `model` field
+ * that routes a request of a shape whose body names the model.
  */
-export function parseProxyRequest(rawBody: Uint8Array): ParsedProxyRequest {
+export function parseProxyRequest(
+  rawBody: Uint8Array,
+  apiShape: ProxiedApiShape,
+): ParsedProxyRequest {
   const text = new TextDecoder().decode(rawBody);
   let parsed: unknown;
   try {
@@ -134,6 +137,20 @@ export function parseProxyRequest(rawBody: Uint8Array): ParsedProxyRequest {
     throw invalidRequest("Request body must be a JSON object");
   }
   const obj = parsed as Record<string, unknown>;
+  const encode = (mutate?: (body: Record<string, unknown>) => void): Uint8Array => {
+    mutate?.(obj);
+    return new TextEncoder().encode(JSON.stringify(obj));
+  };
+  if (LLM_PROXY_ROUTES[apiShape].modelIn === "url") {
+    return {
+      stream: true,
+      rewriteModel(_upstreamModelId, mutate) {
+        // Google's body has a `model` too: what the caller wrote there never goes upstream.
+        delete obj["model"];
+        return encode(mutate);
+      },
+    };
+  }
   const model = obj["model"];
   if (typeof model !== "string" || model.length === 0) {
     throw invalidRequest("Request body must include a non-empty `model` field");
@@ -141,13 +158,9 @@ export function parseProxyRequest(rawBody: Uint8Array): ParsedProxyRequest {
   return {
     presetId: model,
     stream: obj["stream"] === true,
-    rewriteModel(
-      upstreamModelId: string,
-      mutate?: (body: Record<string, unknown>) => void,
-    ): Uint8Array {
+    rewriteModel(upstreamModelId, mutate) {
       obj["model"] = upstreamModelId;
-      mutate?.(obj);
-      return new TextEncoder().encode(JSON.stringify(obj));
+      return encode(mutate);
     },
   };
 }

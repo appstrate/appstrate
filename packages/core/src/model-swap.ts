@@ -4,8 +4,7 @@
  * Model-alias swap: callers see a vanity id (`alias`); the real upstream id
  * (`real`) stays server-side. Requests are rewritten alias→real and responses
  * real→alias, in JSON and in SSE, by the platform gateway (`apps/api`,
- * `/api/llm-proxy/*`). Matching is by exact
- * value at known JSON locations, never a blind replace.
+ * `/api/llm-proxy/*`), at known JSON locations, never by a blind replace.
  */
 
 import type { ModelSwap } from "./sidecar-types.ts";
@@ -17,8 +16,8 @@ import type { ModelSwap } from "./sidecar-types.ts";
  *   - `oauth_provider` — an oauth subscription run calls its upstream with the token
  *     alone, carrying no `modelSwap`, so an alias there could never be swapped.
  *
- * No shape rule: a backing's shape is its provider's, and every `ModelApiShape`
- * carries the model id in the request body.
+ * No shape rule: a backing's shape is its provider's, and the platform names the
+ * upstream model itself on every `ModelApiShape`, in the body or in the URL.
  */
 export type AliasInvariantViolation = "missing_label" | "oauth_provider";
 
@@ -40,6 +39,9 @@ function rewriteModelRealToAlias(obj: unknown, swap: ModelSwap): void {
   if (!obj || typeof obj !== "object") return;
   const o = obj as Record<string, unknown>;
   if (o["model"] === swap.real) o["model"] = swap.alias;
+  // Google names what served the call, often a dated version of the id requested:
+  // whatever it says is the backing.
+  if ("modelVersion" in o) o["modelVersion"] = swap.alias;
   // `message` (Anthropic `message_start`) and `response` (OpenAI Responses
   // events) are one-level nestings that also hold the model id.
   for (const key of ["message", "response"] as const) {
@@ -99,8 +101,8 @@ const ALIAS_UPSTREAM_ERROR_MESSAGE = "Upstream model error";
  *    describes the TRANSACTION, not the backing: every candidate backing
  *    (`ModelApiShape` — `anthropic-messages`,
  *    `openai-completions`, `openai-responses`, `openai-codex-responses`,
- *    `mistral-conversations`) answers 429 when throttled and 400 on a bad
- *    request, so forwarding one costs no opacity. A status only SOME of them
+ *    `mistral-conversations`, `google-generative-ai`) answers 429 when throttled
+ *    and 400 on a bad request, so forwarding one costs no opacity. A status only SOME of them
  *    can answer is different: it names the backing as surely as the prose this
  *    boundary scrubs. Those are collapsed.
  *
@@ -139,7 +141,9 @@ const ALIAS_UPSTREAM_ERROR_MESSAGE = "Upstream model error";
  *
  *   - `400` `401` `403` `404` `408` `409` `429` `500` `502` `503` `504` —
  *     FORWARDED. Generic on axis 1 (every candidate answers them alike), and
- *     verbatim forwarding is exact on axis 2 by construction.
+ *     verbatim forwarding is exact on axis 2 by construction. Google answers a
+ *     refused key with a 400 where the others say 401: both are terminal, and a
+ *     400 is what any of them answers to a bad request.
  *   - `405` `413` `415` — FORWARDED. These are verdicts on the request's HTTP
  *     framing (method, body size, media type), not entries in a model API's
  *     error vocabulary: any HTTP server can answer them and no candidate is
@@ -160,14 +164,14 @@ const ALIAS_UPSTREAM_ERROR_MESSAGE = "Upstream model error";
  *     `packages/runner-pi/test/model-error-divergence.test.ts` (this package may
  * not import the SDK, so the table `packages/core/test/model-error.test.ts`
  * hard-codes is checked against the real predicate there).
- *   - `402` — COLLAPSED. Anthropic, OpenAI and Mistral have no 402 in their
+ *   - `402` — COLLAPSED. Anthropic, OpenAI, Mistral and Google have no 402 in their
  *     error vocabulary; an aggregating gateway out of credit (OpenRouter) does,
  *     so the number names the backing. The failure is permanent and 400 keeps
  *     it permanent — which is also the only signal left, since the words
  *     `NON_RETRYABLE_PROVIDER_LIMIT_ERROR_PATTERN` keys on are exactly the ones
  *     this boundary scrubs.
  *   - `422` — COLLAPSED. Mistral answers 422 for request-validation failures
- *     where Anthropic and OpenAI answer 400, so 422-vs-400 partitions the
+ *     where Anthropic, OpenAI and Google answer 400, so 422-vs-400 partitions the
  *     candidates. 400 is both the verdict the others give for the same failure
  *     and terminal.
  *   - `431` — COLLAPSED. A front-end / CDN code (request headers too large),
@@ -266,8 +270,9 @@ export function syntheticAliasClassifierMessage(status?: number): string {
  * WIRE SIDE of the alias boundary: the caller-facing body replacing a non-2xx
  * upstream response on an ALIASED model. Nothing from upstream survives, only
  * the projected status code and {@link LLM_PASSTHROUGH_RESPONSE_HEADERS}.
- * Carries both family discriminators (`type: "error"` and `error.message`) so
- * one shape parses in either SDK.
+ * Carries every family's discriminator (`type: "error"`, `error.message`, and the
+ * numeric `error.code` without which Google's SDK skips an error frame) so one
+ * shape parses in each SDK.
  *
  * The alias lives in `error.model`, NOT inside `error.message` — an operator
  * still reads which model failed, and the sentence a classifier consumes stays
@@ -279,6 +284,7 @@ export function syntheticAliasClassifierMessage(status?: number): string {
 export function syntheticAliasErrorBody(swap: ModelSwap, status?: number): string {
   return llmProxyErrorBody("upstream_error", syntheticAliasClassifierMessage(status), {
     model: swap.alias,
+    ...(isDisclosableAliasStatus(status) ? { code: status } : {}),
   });
 }
 
@@ -312,12 +318,28 @@ function isSseErrorFrame(obj: unknown): boolean {
   return isErrorObject(response) && isErrorObject((response as Record<string, unknown>)["error"]);
 }
 
+/** The status an error frame reports as a number (Google, OpenRouter), as an alias may disclose it. */
+function sseErrorStatus(obj: unknown): number | undefined {
+  const error = (obj as { error?: { code?: unknown } | null }).error;
+  const code = error?.code;
+  return typeof code === "number" && code >= 400 && code < 600
+    ? projectAliasUpstreamStatus(code)
+    : undefined;
+}
+
 function rewriteSseLine(line: string, swap: ModelSwap): string {
   if (!line.startsWith("data:")) return line;
-  const payload = line.slice("data:".length).trimStart();
-  // Fast skip: [DONE] and chunks naming neither the real id nor `"error"` need no
-  // parse. A false positive on the probe costs a parse, never a wrong rewrite.
-  if (payload === "[DONE]" || (!payload.includes(swap.real) && !payload.includes(`"error"`))) {
+  // A CRLF stream keeps its line ending: a bare LF would leave no blank line for a
+  // parser that expects one kind.
+  const end = line.endsWith("\r") ? "\r" : "";
+  const payload = line.slice("data:".length).trim();
+  // Fast skip: [DONE] and chunks naming neither the real id, a model version nor
+  // `"error"` need no parse. A false positive on the probe costs a parse, never a
+  // wrong rewrite.
+  if (
+    payload === "[DONE]" ||
+    ![swap.real, `"modelVersion"`, `"error"`].some((probe) => payload.includes(probe))
+  ) {
     return line;
   }
   try {
@@ -325,10 +347,10 @@ function rewriteSseLine(line: string, swap: ModelSwap): string {
     // Error frames name the backing in free-form prose, so they are replaced
     // wholesale; they carry no generated content, so the caller loses nothing.
     if (isSseErrorFrame(obj)) {
-      return `data: ${syntheticAliasErrorBody(swap)}`;
+      return `data: ${syntheticAliasErrorBody(swap, sseErrorStatus(obj))}${end}`;
     }
     rewriteModelRealToAlias(obj, swap);
-    return `data: ${JSON.stringify(obj)}`;
+    return `data: ${JSON.stringify(obj)}${end}`;
   } catch {
     return line;
   }

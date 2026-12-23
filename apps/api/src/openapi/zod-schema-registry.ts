@@ -912,7 +912,7 @@ export const EXEMPT_REQUEST_BODIES: Record<string, string> = {
   // that table precisely because the proxy passes it through — so the keys are
   // DERIVED from it rather than spelled out a third time beside the mount
   // (`routes/llm-proxy.ts`) and the document (`openapi/paths/llm-proxy.ts`),
-  // both of which already read the table. A fourth shape gets its mount, its
+  // both of which already read the table. A new shape gets its mount, its
   // path entry and this exemption in one edit.
   ...Object.fromEntries(
     (Object.keys(LLM_PROXY_ROUTES) as ProxiedApiShape[]).flatMap((shape) =>
