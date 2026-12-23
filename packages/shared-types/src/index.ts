@@ -209,6 +209,10 @@ export interface RunWireDto {
    * launched with the platform's native `start_run` tool, null on every other run.
    */
   root_run_id: string | null;
+  /** The run this one continues (`previous_response_id` at its launch); null also once it is deleted. */
+  previous_response_id: string | null;
+  /** The run that opened the conversation this run continues; null on a run that continues none. */
+  conversation_id: string | null;
   /**
    * The tool calls the run's assistant messages carry, counted as they are recorded; null = not
    * recorded (a run launched before the count existed), never 0.

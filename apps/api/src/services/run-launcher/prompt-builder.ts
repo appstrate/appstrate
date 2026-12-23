@@ -64,8 +64,9 @@ interface PlatformPromptFacts {
 export function buildPlatformPrompt(
   context: ExecutionContext,
   plan: AppstrateRunPlan,
-  { launchedAt, sharedRoot = "", launchedBy, launchesRuns = false }: PlatformPromptFacts = {},
+  { launchedAt, sharedRoot = "", launchesRuns = false, ...facts }: PlatformPromptFacts = {},
 ): PlatformPrompt {
+  const launchedBy = plan.launchedBy ?? facts.launchedBy;
   const sandbox = specsProvideWorkspace(plan.bundle, localSpecs(plan));
   // Where `placeRunFiles` (`@appstrate/runner-pi`) writes each input file in the workspace.
   const uploads = sandbox

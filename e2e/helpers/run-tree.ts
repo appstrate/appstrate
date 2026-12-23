@@ -25,6 +25,8 @@ const row = (id: string, over: Partial<RunRow>): RunRow => ({
   tool_call_count: 2,
   origin_run_id: null,
   root_run_id: null,
+  previous_response_id: null,
+  conversation_id: null,
   origin_run: null,
   sub_runs: null,
   unread: false,

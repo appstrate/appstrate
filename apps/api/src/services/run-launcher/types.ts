@@ -2,7 +2,7 @@
 
 import type { TokenUsage } from "@appstrate/shared-types";
 import type { ResourceEntry as ToolMeta } from "@appstrate/shared-types";
-import type { Bundle } from "@appstrate/afps-runtime/bundle";
+import type { Bundle, RunLauncher } from "@appstrate/afps-runtime/bundle";
 import type { ResolvedModel } from "../org-models.ts";
 import type { ResolvedAgentResources } from "../run-limits.ts";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
@@ -65,6 +65,8 @@ export interface AppstrateRunPlan {
   runToken: string;
   /** Wall-clock budget of the run loop, in seconds. */
   timeout: number;
+  /** Who receives the run's result, when the launch says it: its row tells a chat and a run only. */
+  launchedBy?: RunLauncher;
   /** Canonical requested/effective allocation resolved before launch. */
   resources: ResolvedAgentResources;
 

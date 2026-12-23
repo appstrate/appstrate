@@ -318,6 +318,19 @@ describe("buildEnrichedPrompt — core structure", () => {
     expect(buildPlatformPrompt(context, plan).task).not.toContain("## Launch");
   });
 
+  it("names the launcher the plan gives over the one read on the run's row", () => {
+    const { context, plan } = splitLegacy(baseContext());
+    const told = (launchedBy?: "run" | "conversation", onRow?: "run" | "conversation") =>
+      JSON.stringify(
+        buildPlatformPrompt(context, { ...plan, launchedBy }, onRow ? { launchedBy: onRow } : {}),
+      );
+    const byConversation = "was launched by a conversation";
+    expect(told("conversation")).toContain(byConversation);
+    expect(told("conversation", "run")).toContain(byConversation);
+    expect(told(undefined, "run")).toContain("was launched by another run");
+    expect(told()).not.toContain("was launched by");
+  });
+
   it("ends the task with the raw prompt, after the run's data and a separator", () => {
     const ctx = baseContext({ rawPrompt: "My custom task instruction.", input: { topic: "x" } });
     const { systemPrompt, task } = buildEnrichedParts(ctx);

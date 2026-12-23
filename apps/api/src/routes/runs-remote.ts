@@ -176,6 +176,13 @@ export const CreateRemoteRunBodySchema = z
     // Run-level, both source shapes. The KEY gate needs the effective manifest:
     // each branch asks it below.
     connection_overrides: connectionOverridesSchema.optional(),
+    /** A rejection: a remote run's loop reads no earlier run. */
+    previous_response_id: z
+      .undefined({
+        error:
+          "`previous_response_id` is not supported for remote runs — launch the agent on the platform to continue a run",
+      })
+      .optional(),
     contextSnapshot: z
       .record(z.string(), z.unknown())
       .optional()

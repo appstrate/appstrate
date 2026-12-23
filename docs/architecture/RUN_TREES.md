@@ -60,6 +60,24 @@ A run whose loop the platform hosts launches child runs with the `start_run` too
   (`summarizeGlobalRuns`), so a client needs no page of them to show a total. A matching sub-run
   counts as a run of its own.
 
+## Continuing a run
+
+`previous_response_id` launches a saved agent on the exchange of one of its finished runs. It is
+another relation than the tree's: a turn may continue a run of any tree, or of none.
+
+- The edge is `runs.previous_run_id`; `runs.conversation_id` is the id of the run that opened the
+  conversation, set on every run that continues one and kept when the previous run is deleted: a
+  run with a `conversation_id` and no `previous_run_id` has lost part of its context.
+- One function judges it for every door, `resolveRunContinuation` (`services/run-continuation.ts`):
+  the launch route and the MCP `start_run` through `launchAgentRun`
+  (`services/agent-run-launch.ts`), and a child launch. Each door states only which runs its
+  caller reads: at the route, those of `GET /api/runs/{id}`; for a child, those of the parent's
+  actor and those the parent launched. An unreadable run answers as a missing one.
+- It returns the turns of the chain, oldest first, read by primary key in one query. `createRun`
+  counts them again under the organization's admission lock, which every deletion of runs takes: a
+  run is never created on a turn deleted since.
+- An inline launch and a remote run refuse it: they have no saved agent, or no platform loop.
+
 ## Launch
 
 `services/run-tree-launch.ts` launches through the services the REST doors call, never through

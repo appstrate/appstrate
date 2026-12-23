@@ -1908,6 +1908,8 @@ export const schemas = {
       "origin_chat_session_id",
       "origin_tool_call_id",
       "root_run_id",
+      "previous_response_id",
+      "conversation_id",
       "tool_call_count",
       "user_name",
       "end_user_name",
@@ -2232,6 +2234,16 @@ export const schemas = {
         type: ["string", "null"],
         description:
           "The root of the run tree this run belongs to. Set only on a run launched by its parent run (`origin_run_id`) through the native `start_run` tool of `@appstrate/platform`; null on every other run, a tree's root included. Set by the platform, never by the caller.",
+      },
+      previous_response_id: {
+        type: ["string", "null"],
+        description:
+          "The run this one continues, as its launch named it. Null on a run that continues none, and once the continued run is deleted: `conversation_id` is then still set.",
+      },
+      conversation_id: {
+        type: ["string", "null"],
+        description:
+          "The conversation this run continues: the id of the run that opened it. Null on a run that continues none, the opening run included, whose own id is the key of the conversation it opens.",
       },
       tool_call_count: {
         type: ["integer", "null"],

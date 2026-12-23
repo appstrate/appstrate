@@ -62,6 +62,15 @@ const runSinkGone = {
   content: problemContent,
 } as const;
 
+/** Of both global run lists, their summary and an agent's runs. */
+const continuedRunFilterParameter = {
+  name: "previous_response_id",
+  in: "query",
+  schema: { type: "string" },
+  description:
+    "Return only the runs that continue this run directly: the next turn of its conversation, or several when it was continued more than once. Composes with every other filter; only runs the caller reads are returned.",
+};
+
 /** The filters of both global run lists and of their summary (`parseGlobalRunFilterQuery`). */
 const runFilterQueryParameters = [
   {
@@ -136,6 +145,7 @@ const runFilterQueryParameters = [
     description:
       "Return only the sub-runs of this root, at every depth (the runs whose `root_run_id` is it); the root itself is not returned, and a run inside a tree is the root of none. Composes with every other filter.",
   },
+  continuedRunFilterParameter,
   {
     name: "space_kind",
     in: "query",
@@ -262,6 +272,8 @@ const runReadResponses = {
           origin_chat_session_id: null,
           origin_tool_call_id: null,
           root_run_id: null,
+          previous_response_id: null,
+          conversation_id: null,
           tool_call_count: 12,
           user_name: "Pierre",
           end_user_name: null,
@@ -322,6 +334,8 @@ const canonicalRunsPaths = {
         "magic-byte sniffing in both forms. " +
         "Send `rerun_from` instead of `input` to replay a previous run's input — same files, " +
         "new overrides — without re-uploading. " +
+        "Send `previous_response_id` beside `input` to continue a finished run of this agent: the " +
+        "new run is the next turn of its conversation. " +
         "The effective model is resolved at run creation with precedence: request `modelId` > " +
         "agent model setting > org default model > system default. Without an explicit `modelId`, " +
         "a change to the org default model between triggers applies to the next run — send " +
@@ -375,7 +389,13 @@ const canonicalRunsPaths = {
                 rerun_from: {
                   type: "string",
                   description:
-                    "Run id whose persisted `input` to replay on this run. Mutually exclusive with `input` (400 if both are sent). The referenced run must be visible in the caller's org + space scope (404 otherwise; end-users can only replay their own runs) and must belong to the agent being triggered (409 `rerun_agent_mismatch`). Staged `upload://` inputs are materialized on the original run and rewritten in its persisted input as durable `appfile://` references, so later reruns reuse the same files without depending on upload retention. Existing `appfile://` inputs remain unchanged. **Limitation:** inline `data:` inputs are NOT replayable — their bytes are materialized into the original run's workspace and stripped from the stored input (only a payload-less marker is persisted), so replaying a run whose input carried an inline file returns 409 `rerun_inline_input_unavailable`. Stage the file with `createUpload` when the input must be replayable.",
+                    "Run id whose persisted `input` to replay on this run. Mutually exclusive with `input` (400 if both are sent). The referenced run must be visible in the caller's org + space scope (404 otherwise; end-users can only replay their own runs) and must belong to the agent being triggered (409 `rerun_agent_mismatch`). Staged `upload://` inputs are materialized on the original run and rewritten in its persisted input as durable `appfile://` references, so later reruns reuse the same files without depending on upload retention. Existing `appfile://` inputs remain unchanged. **Limitation:** inline `data:` inputs are NOT replayable — their bytes are materialized into the original run's workspace and stripped from the stored input (only a payload-less marker is persisted), so replaying a run whose input carried an inline file returns 409 `rerun_inline_input_unavailable`. Stage the file with `createUpload` when the input must be replayable. A run that continued another (`previous_response_id`) is replayed as a continuation of that same run, under the refusals of `previous_response_id`.",
+                },
+                previous_response_id: {
+                  type: "string",
+                  minLength: 1,
+                  description:
+                    "Id of a finished run of this agent to continue, whatever its status: the new run joins its conversation (`conversation_id`). Mutually exclusive with `rerun_from` (400 if both are sent). Refused, in this order and before any run is created or file consumed: 404 when the run is not one the caller reads in this space; 409 `previous_run_agent_mismatch` when it is not a run of this agent; 409 `previous_run_not_finished`; 409 `previous_run_version_mismatch` when this launch resolves to another version than that run's `version_ref`, which the message says how to ask for; 409 `previous_run_context_unavailable` when that run or one it continues was deleted, holds no stored transcript, was executed outside the platform, or is one the caller does not read. A run may be continued more than once: each continuation is its own branch.",
                 },
                 modelId: {
                   type: "string",
@@ -470,6 +490,8 @@ const canonicalRunsPaths = {
                 origin_chat_session_id: null,
                 origin_tool_call_id: null,
                 root_run_id: null,
+                previous_response_id: null,
+                conversation_id: null,
                 tool_call_count: 0,
                 user_name: null,
                 end_user_name: null,
@@ -521,7 +543,7 @@ const canonicalRunsPaths = {
         },
         "409": {
           description:
-            "Concurrent request with the same Idempotency-Key still in flight, the organization's deletion is reserved so no new work is admitted (`org_deleting`), the `rerun_from` run belongs to a different agent (`rerun_agent_mismatch`), the `rerun_from` run's input carried an inline `data:` file whose bytes were materialized and are not replayable (`rerun_inline_input_unavailable` — re-send the file in `input`, preferably as an `upload://` reference), or a declared integration blocks the launch (`missing_integration_connection` — one `errors[]` item per integration, `must_choose_connection` items carrying `candidate_connections`; what does not block is a 201 `warnings[]` item, see LaunchWarnings), or `model_credential_required` (the model has no organization credential and the caller holds no personal credential that serves it), or `sandbox_backend_missing` (the run would carry an integration that runs locally, `@appstrate/sandbox` among them — bound to a connection, or needing none, and active in the space — and this instance has no sandbox backend; judged once its connections resolve, before any credential is decrypted, no run is created; a non-required one the run starts without needs no sandbox)",
+            "Concurrent request with the same Idempotency-Key still in flight, the organization's deletion is reserved so no new work is admitted (`org_deleting`), the `rerun_from` run belongs to a different agent (`rerun_agent_mismatch`), the `rerun_from` run's input carried an inline `data:` file whose bytes were materialized and are not replayable (`rerun_inline_input_unavailable` — re-send the file in `input`, preferably as an `upload://` reference), the run to continue cannot be continued by this launch (`previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_version_mismatch`, `previous_run_context_unavailable` — see `previous_response_id`), or a declared integration blocks the launch (`missing_integration_connection` — one `errors[]` item per integration, `must_choose_connection` items carrying `candidate_connections`; what does not block is a 201 `warnings[]` item, see LaunchWarnings), or `model_credential_required` (the model has no organization credential and the caller holds no personal credential that serves it), or `sandbox_backend_missing` (the run would carry an integration that runs locally, `@appstrate/sandbox` among them — bound to a connection, or needing none, and active in the space — and this instance has no sandbox backend; judged once its connections resolve, before any credential is decrypted, no run is created; a non-required one the run starts without needs no sandbox)",
           headers: REQUEST_ID_ONLY_HEADERS,
           content: connectionConflictContent,
         },
@@ -586,6 +608,7 @@ const canonicalRunsPaths = {
         { $ref: "#/components/parameters/XSpaceId" },
         { $ref: "#/components/parameters/PackageScope" },
         { $ref: "#/components/parameters/PackageName" },
+        continuedRunFilterParameter,
         {
           name: "limit",
           in: "query",
@@ -831,6 +854,8 @@ const canonicalRunsPaths = {
                 origin_chat_session_id: null,
                 origin_tool_call_id: null,
                 root_run_id: null,
+                previous_response_id: null,
+                conversation_id: null,
                 tool_call_count: 0,
                 user_name: null,
                 end_user_name: null,
@@ -1516,6 +1541,8 @@ const canonicalRunsPaths = {
                 origin_chat_session_id: null,
                 origin_tool_call_id: null,
                 root_run_id: null,
+                previous_response_id: null,
+                conversation_id: null,
                 tool_call_count: 12,
                 user_name: "Pierre",
                 end_user_name: null,

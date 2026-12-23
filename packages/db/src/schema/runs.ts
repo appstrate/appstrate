@@ -247,6 +247,13 @@ export const runs = pgTable(
     // root included. Every read of a whole tree goes by it: the cap on living descendants,
     // `readSubRuns`, the `root_run_id` filter of the run lists, `conversationRunIds`.
     rootRunId: text("root_run_id"),
+    // The finished run this one continues (`previous_response_id`): its loop starts from the whole
+    // context of that run's chain. NULL on a first turn, and once the run it names is deleted.
+    previousRunId: text("previous_run_id"),
+    // The run that opened the conversation, on every run that continues another, forks included.
+    // No FK: it outlives that run, so a chain that lost a run (this set, `previous_run_id` NULL) is
+    // told from a first turn (both NULL). The conversation of any run is this, or its own id.
+    conversationId: text("conversation_id"),
     metadata: jsonb("metadata").$type<Record<string, unknown>>(),
     // Per-run dependency version overrides. Shape:
     // { "@scope/skill": "draft" | "<semver|dist-tag>" }. Run-scoped escape
@@ -410,6 +417,11 @@ export const runs = pgTable(
     index("idx_runs_root_run_status")
       .on(table.rootRunId, table.status)
       .where(sql`${table.rootRunId} IS NOT NULL`),
+    // The runs that continue one, newest first (the `previous_response_id` filter of the run lists);
+    // also the FK SET NULL scan.
+    index("idx_runs_previous_run_started")
+      .on(table.previousRunId, table.startedAt)
+      .where(sql`${table.previousRunId} IS NOT NULL`),
     index("idx_runs_org_id").on(table.orgId),
     // Referenced target of the composite tenant-integrity FK on
     // `llm_usage(run_id, org_id)` (CRIT-07): Postgres needs a unique index
@@ -436,9 +448,9 @@ export const runs = pgTable(
       .where(
         sql`${table.bootDeadlineAt} IS NOT NULL AND ${table.sinkClosedAt} IS NULL AND ${table.lastEventSequence} = 0`,
       ),
-    // Tenant-integrity FKs for what launched the run. The live migration uses PostgreSQL's
-    // column-list `SET NULL (origin_chat_session_id)` / `SET NULL (origin_run_id)` so deleting the
-    // origin detaches the run without trying to null the NOT-NULL org_id.
+    // Tenant-integrity FKs for what launched the run and the run it continues. The live migrations
+    // use PostgreSQL's column-list form (`SET NULL (origin_run_id)`) so deleting the row named
+    // detaches the run without trying to null the NOT-NULL org_id.
     // Drizzle cannot express that column list; see the analogous llm_usage FKs.
     foreignKey({
       name: "runs_origin_chat_session_id_org_id_fk",
@@ -453,6 +465,11 @@ export const runs = pgTable(
     foreignKey({
       name: "runs_root_run_id_org_id_fk",
       columns: [table.rootRunId, table.orgId],
+      foreignColumns: [table.id, table.orgId],
+    }).onDelete("set null"),
+    foreignKey({
+      name: "runs_previous_run_id_org_id_fk",
+      columns: [table.previousRunId, table.orgId],
       foreignColumns: [table.id, table.orgId],
     }).onDelete("set null"),
     check("runs_at_most_one_actor", sql`NOT (user_id IS NOT NULL AND end_user_id IS NOT NULL)`),

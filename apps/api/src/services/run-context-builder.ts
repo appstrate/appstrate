@@ -16,6 +16,7 @@ import { getPackageSettingsInForce } from "./package-settings.ts";
 import type { Actor } from "../lib/actor.ts";
 import { buildAgentPackage } from "./bundle-assembly.ts";
 import { getLatestVersionInfo } from "./package-versions.ts";
+import { draftVersionRef } from "./agent-version-resolver.ts";
 import { clampToBackingLevel, requireBoundModel, type ModelCascade } from "./org-models.ts";
 import {
   resolveIntegrationSpawns,
@@ -298,13 +299,8 @@ export async function buildRunContext(params: {
   });
 
   // Step 3: resolve the persisted version display fields.
-  let versionLabel: string | null = params.overrideVersionLabel ?? null;
-  let versionRef = params.overrideVersionLabel ?? "draft";
-  if (!params.overrideVersionLabel && latestVersion) {
-    versionLabel = latestVersion.version;
-    const updatedAt = agent.updatedAt ?? new Date();
-    versionRef = updatedAt > latestVersion.createdAt ? "draft" : latestVersion.version;
-  }
+  const versionLabel = params.overrideVersionLabel ?? latestVersion?.version ?? null;
+  const versionRef = params.overrideVersionLabel ?? draftVersionRef(agent, latestVersion);
 
   // Collapse pinned slot rows to a key→content map. We exclude `checkpoint`
   // (already surfaced as `context.checkpoint` and rendered as `## Checkpoint`)

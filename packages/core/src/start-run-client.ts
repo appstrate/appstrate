@@ -137,7 +137,13 @@ export type StartRunRequest = {
   /** The generation settings the call sets, over the stored ones. */
   generation?: ModelGenerationSettings;
 } & (
-  | { kind: "agent"; packageId: string; version?: string }
+  | {
+      kind: "agent";
+      packageId: string;
+      version?: string;
+      /** The run of this agent to continue, for the launch to judge. */
+      previousResponseId?: string;
+    }
   | {
       kind: "inline";
       manifest: Record<string, unknown>;
@@ -191,6 +197,13 @@ type MaterializedManifest =
  */
 export const CHILD_RUN_CALL =
   '{"kind": "inline", "manifest": {"display_name": "…"}, "prompt": "…"}';
+
+/** When to pass `previous_response_id`, told to every model that launches runs. */
+export const CONTINUE_RUN_RULE =
+  "The `id` of a finished run of the same agent to continue. Set it when the request follows up on " +
+  "what that run did: a correction, a question about its result, the next step of the same work. " +
+  "The new run then knows that run's whole exchange, so `input` says only what is new. Leave it " +
+  "out for a new task, even for the same agent.";
 
 /** What `materializeInlineManifest` does, told to whoever composes an inline run. */
 export const INLINE_MANIFEST_RULE =
@@ -309,6 +322,7 @@ const START_RUN_ARGUMENT_NAMES: ReadonlySet<string> = new Set([
   "context_files",
   "modelId",
   "reasoning_level",
+  "previous_response_id",
 ]);
 
 /**
@@ -719,6 +733,17 @@ export function shapeStartRun(
     return refuseArguments("invalid_argument", model.error, [model.argument]);
   }
 
+  const { previous_response_id: previous } = args;
+  const previousResponseId = asString(previous);
+  if (previous !== undefined && !previousResponseId) {
+    return refuseArguments(
+      "invalid_argument",
+      "`previous_response_id` must be the id of the run to continue, as a string. Omit the " +
+        "argument when the run continues none.",
+      ["previous_response_id"],
+    );
+  }
+
   const contextFiles = contextFilesArg.uris;
   const shared = {
     ...model,
@@ -763,10 +788,25 @@ export function shapeStartRun(
     const version = asString(args.version);
     return {
       ok: true,
-      request: { kind, packageId, ...(version ? { version } : {}), ...shared },
+      request: {
+        kind,
+        packageId,
+        ...(version ? { version } : {}),
+        ...(previousResponseId ? { previousResponseId } : {}),
+        ...shared,
+      },
     };
   }
   if (kind === "inline") {
+    if (previousResponseId) {
+      return refuseArguments(
+        "invalid_argument",
+        "`previous_response_id` is only supported for kind:'agent': it continues a run of a saved " +
+          "agent. Give an inline run what it needs of an earlier one in its `prompt`, and that " +
+          "run's files in `context_files`.",
+        ["previous_response_id"],
+      );
+    }
     const manifest = asRecordOrUndefined(args.manifest);
     if (!manifest) {
       return refuseUnusable(args, ["manifest"], "`manifest` is required for kind:'inline'.");
@@ -840,9 +880,15 @@ function launchCall(
     ...(Object.keys(generation).length > 0 ? { generation } : {}),
   };
   if (request.kind === "agent") {
-    const { packageId, version } = request;
+    const { packageId, version, previousResponseId } = request;
     const query = version ? `?${new URLSearchParams({ version })}` : "";
-    return { path: `/api/agents/${encodePackageIdPath(packageId)}/run${query}`, body: shared };
+    return {
+      path: `/api/agents/${encodePackageIdPath(packageId)}/run${query}`,
+      body: {
+        ...shared,
+        ...(previousResponseId ? { previous_response_id: previousResponseId } : {}),
+      },
+    };
   }
   const { manifest, prompt, contextFiles } = request;
   return {

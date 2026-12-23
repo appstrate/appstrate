@@ -130,17 +130,8 @@ export interface ParsedInput {
  * guards a shape check cannot express (is this dependency spec resolvable, does
  * this run belong to this agent).
  */
-interface RunRequestBody {
+export interface RunRequestBody {
   input?: Record<string, unknown> | undefined;
-  /**
-   * Run id whose persisted `input` to replay verbatim on this run (wire field
-   * `rerun_from`, mutually exclusive with `input`). Consumed staged uploads
-   * are persisted as durable `appfile://` URIs, so a cancelled (or completed)
-   * run can be re-triggered with the same files and different overrides
-   * (`modelId`, `?version`) in one call, no re-upload and no
-   * dependency on upload retention.
-   */
-  rerun_from?: string | undefined;
   /** Nullable on the inline surface only (`null` == "no override"). */
   modelId?: string | null | undefined;
   generation?: ModelGenerationSettings | undefined;
@@ -460,8 +451,18 @@ export function assertDocsWithinCap(files: { size: number }[], maxBytes: number)
  */
 const DOC_STREAM_CONCURRENCY = 4;
 
+/** A run a launch replays: its input, and the run it was itself the continuation of, if any. */
+export interface ReplayedRun {
+  input: Record<string, unknown>;
+  /** `runId` is null once that run is deleted. */
+  continued: { runId: string | null } | null;
+}
+
 /**
- * Resolve `rerun_from` to the prior run's persisted `input` snapshot.
+ * Resolve `rerun_from` (mutually exclusive with `input`) to the prior run's persisted `input`
+ * snapshot, to replay verbatim. Consumed staged uploads are persisted as durable `appfile://` URIs,
+ * so a cancelled (or completed) run can be re-triggered with the same files and different overrides
+ * (`modelId`, `?version`) in one call, no re-upload and no dependency on upload retention.
  *
  * Access control mirrors `GET /api/runs/:id`: the lookup is scoped to the
  * caller's org + space (cross-tenant ids surface as the same not-found
@@ -473,11 +474,19 @@ const DOC_STREAM_CONCURRENCY = 4;
  * the exact same consume + validation pipeline as a fresh request and the JSON
  * is re-validated against the current schema.
  */
-async function resolveRerunInput(
+export async function resolveReplayedRun(
   c: Context<AppEnv>,
-  rerunFrom: string,
-  agentPackageId: string | undefined,
-): Promise<Record<string, unknown>> {
+  body: { input?: unknown; rerun_from?: string | undefined },
+  agentPackageId: string,
+): Promise<ReplayedRun | undefined> {
+  const { rerun_from: rerunFrom } = body;
+  if (rerunFrom === undefined) return undefined;
+  if (body.input !== undefined) {
+    throw invalidRequest(
+      "`input` and `rerun_from` are mutually exclusive — the prior run's input is replayed verbatim",
+      "rerun_from",
+    );
+  }
   if (rerunFrom.length === 0) {
     throw invalidRequest("`rerun_from` must be a run id", "rerun_from");
   }
@@ -486,7 +495,7 @@ async function resolveRerunInput(
     throw notFound(`Run '${rerunFrom}' not found`);
   }
   assertRunVisible(c, prior);
-  if (agentPackageId !== undefined && prior.packageId !== agentPackageId) {
+  if (prior.packageId !== agentPackageId) {
     throw conflict(
       "rerun_agent_mismatch",
       `Run '${rerunFrom}' belongs to a different agent — rerun_from can only replay runs of the agent being triggered`,
@@ -498,7 +507,10 @@ async function resolveRerunInput(
     // is untyped jsonb — never replay a malformed snapshot.
     throw invalidRequest(`Run '${rerunFrom}' has no replayable input`, "rerun_from");
   }
-  return (input as Record<string, unknown> | null) ?? {};
+  return {
+    input: (input as Record<string, unknown> | null) ?? {},
+    continued: prior.conversationId === null ? null : { runId: prior.previousRunId },
+  };
 }
 
 /** Who launches a run: the space it launches in, its actor, and the files that actor may read. */
@@ -537,11 +549,12 @@ interface RunInputOptions {
    * `locked_input_field`.
    */
   lockedFields?: readonly string[];
+  /** The input of the run being replayed ({@link resolveReplayedRun}), in place of the body's. */
+  replayed?: Record<string, unknown>;
 }
 
 /**
- * {@link resolveRunInput} for a launch request: its caller is the request's, and `rerun_from` is
- * resolved to the prior run's input.
+ * {@link resolveRunInput} for a launch request: its caller is the request's.
  *
  * `body` is the ALREADY-VALIDATED body of the calling surface (see
  * {@link RunRequestBody}). The parser does not read the request body itself:
@@ -556,28 +569,10 @@ export async function parseRequestInput(
   body: RunRequestBody,
   runId: string,
   inputSchema?: JSONSchemaObject,
-  opts?: RunInputOptions & {
-    /**
-     * The triggered agent's package id — `rerun_from` is rejected with a 409
-     * when the prior run belongs to a different agent. When omitted, the
-     * same-agent gate is skipped (service-level callers that already verified
-     * ownership).
-     */
-    agentPackageId?: string;
-  },
+  opts?: RunInputOptions,
 ): Promise<ParsedInput> {
   const orgId = c.get("orgId");
   const actor = getActor(c);
-  let replayed: Record<string, unknown> | undefined;
-  if (body.rerun_from !== undefined) {
-    if (body.input !== undefined) {
-      throw invalidRequest(
-        "`input` and `rerun_from` are mutually exclusive — the prior run's input is replayed verbatim",
-        "rerun_from",
-      );
-    }
-    replayed = await resolveRerunInput(c, body.rerun_from, opts?.agentPackageId);
-  }
   return resolveRunInput(
     {
       orgId,
@@ -589,7 +584,7 @@ export async function parseRequestInput(
     body,
     runId,
     inputSchema,
-    { ...opts, replayed },
+    opts,
   );
 }
 
@@ -600,13 +595,10 @@ export async function parseRequestInput(
  */
 export async function resolveRunInput(
   caller: RunInputCaller,
-  body: Omit<RunRequestBody, "rerun_from">,
+  body: RunRequestBody,
   runId: string,
   inputSchema?: JSONSchemaObject,
-  opts?: RunInputOptions & {
-    /** The input of the run being replayed, in place of the body's. */
-    replayed?: Record<string, unknown>;
-  },
+  opts?: RunInputOptions,
 ): Promise<ParsedInput> {
   const { orgId, spaceId, actor } = caller;
   const isRerun = opts?.replayed !== undefined;
@@ -1023,7 +1015,7 @@ export async function resolveRunInput(
   // for a `rerun_from` replay of an already-empty input too: replaying nothing
   // means the same thing. No reader distinguishes `{}` from NULL — the prompt
   // builder normalizes both to `{}` (run-context-builder), the run DTO hides
-  // the input card for both (run-execution-tab), and `resolveRerunInput` coalesces
+  // the input card for both (run-execution-tab), and `resolveReplayedRun` coalesces
   // NULL back to `{}` on the next replay.
   const normalizedInput = Object.keys(input).length > 0 ? input : undefined;
 

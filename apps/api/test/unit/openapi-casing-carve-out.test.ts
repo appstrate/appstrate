@@ -98,6 +98,8 @@ export const CAMEL_CASE_CARVE_OUTS: Record<string, CarveOut> = {
   requestId: REALTIME_FRAMES,
   sessionId: REALTIME_FRAMES,
   rootRunId: REALTIME_FRAMES,
+  previousResponseId: REALTIME_FRAMES,
+  conversationId: REALTIME_FRAMES,
   startedAt: REALTIME_FRAMES,
   completedAt: REALTIME_FRAMES,
   modelError: REALTIME_FRAMES,

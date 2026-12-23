@@ -70,6 +70,8 @@ const RUN_LIST_FIELD_FLAGS = {
   origin_chat_session_id: true,
   origin_tool_call_id: true,
   root_run_id: true,
+  previous_response_id: true,
+  conversation_id: true,
   tool_call_count: true,
   user_name: true,
   end_user_name: true,
@@ -183,6 +185,8 @@ export interface GlobalRunFilters {
   level?: RunLevel;
   /** Only the sub-runs of this root, at every depth; a middle run is the root of none. */
   rootRunId?: string;
+  /** Only the runs that continue this one (`runs.previous_run_id`). */
+  previousRunId?: string;
   /** Only the runs of this package; one the grants do not reach yields no row. */
   packageId?: string;
   /**
@@ -226,6 +230,7 @@ const runFilterQuerySchema = z
     origin_run_id: z.string().optional(),
     level: closedSet(RUN_LEVELS),
     root_run_id: z.string().optional(),
+    previous_response_id: z.string().optional(),
     space_kind: closedSet(SPACE_KINDS),
     // Checked by `parseSpaceIdFilter`.
     spaceId: z.string().optional(),
@@ -259,6 +264,7 @@ function globalRunFilters(query: z.infer<typeof runFilterQuerySchema>): GlobalRu
     originRunId: query.origin_run_id || undefined,
     level: query.level,
     rootRunId: query.root_run_id || undefined,
+    previousRunId: query.previous_response_id || undefined,
     packageId: query.packageId,
     spaceKind: query.space_kind,
     spaceIds: parseSpaceIdFilter(query.spaceId),

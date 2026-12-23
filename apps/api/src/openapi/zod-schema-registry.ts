@@ -256,7 +256,8 @@ const coreSchemas: OpenApiSchemaEntry[] = [
   {
     method: "POST",
     path: "/api/runs/remote",
-    jsonSchema: toJsonSchema(CreateRemoteRunBodySchema),
+    // Declared only to refuse it in words: not a field of the contract.
+    jsonSchema: toJsonSchema(CreateRemoteRunBodySchema.omit({ previous_response_id: true })),
     description: "Create a remote (runner-driven) run",
   },
   {

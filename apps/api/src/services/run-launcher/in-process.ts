@@ -102,6 +102,7 @@ import { runFilePublisher, type RunFilePublisher } from "../run-loop/run-file-pu
 import { PLATFORM_INTEGRATION_ID, providesWorkspace } from "@appstrate/core/integration";
 import { assertOauthRunNotAliased, resolveCredentialDelivery } from "./subscription-run-policy.ts";
 import type { AppstrateRunPlan } from "./types.ts";
+import type { RunContinuation } from "../run-continuation.ts";
 import type { RunSize } from "@appstrate/db/schema";
 
 /**
@@ -233,6 +234,8 @@ interface InProcessRunInput {
   sharedSandbox?: SharedSandbox;
   /** The launch's `warning` steps: stored right after the message that launches the run. */
   launchSteps?: readonly TranscriptStep[];
+  /** The conversation the run continues: the turns its loop starts from. */
+  continuation?: RunContinuation;
   deps?: InProcessRunDeps;
 }
 

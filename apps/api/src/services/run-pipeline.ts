@@ -17,6 +17,7 @@ import { launchChildRun } from "./run-tree-launch.ts";
 import { sharedSandboxRefusal, type SharedSandbox } from "./run-loop/shared-sandbox.ts";
 import type { LaunchOrigin } from "@appstrate/core/module";
 import type { ModelPayer } from "@appstrate/core/model-payer";
+import type { RunLauncher } from "@appstrate/afps-runtime/bundle";
 import { logger } from "../lib/logger.ts";
 import {
   buildRunContext,
@@ -68,6 +69,7 @@ import type { Actor } from "../lib/actor.ts";
 import type { ConnectOfferPolicy } from "../lib/connect-offer-policy.ts";
 import type { LaunchSpacesLookup } from "../lib/launch-spaces.ts";
 import type { FileReference } from "./run-launcher/types.ts";
+import type { RunContinuation } from "./run-continuation.ts";
 import { preflightGateApiError, runPreflightGates } from "./run-preflight-gates.ts";
 import { bundledSkillsFillContextWarnings, skillScriptWarnings } from "./skill-launch-warnings.ts";
 import { timeoutLaunchWarnings } from "./run-limits.ts";
@@ -138,6 +140,10 @@ interface RunPipelineParams {
    * scope is judged against the parent's.
    */
   runTree?: RunTreeLaunch;
+  /** The conversation the run joins (`previous_response_id`), as `resolveRunContinuation` judged it. */
+  continuation?: RunContinuation | undefined;
+  /** Who the run's result goes to, for a door its row does not tell (`AppstrateRunPlan.launchedBy`). */
+  launchedBy?: RunLauncher | undefined;
   /**
    * The resolver's launch-override layer: the caller's per-integration
    * connection sets for THIS run (`run_override`, persisted on
@@ -624,6 +630,7 @@ export async function prepareAndExecuteRun(
         apiKeyId,
         launchOrigin: params.runTree?.origin ?? params.launchOrigin,
         treeParentRunId: params.runTree?.origin.runId,
+        continuation: params.continuation,
         agentScope: agentDenorm.scope,
         agentName: agentDenorm.name,
         dependencyOverrides: params.dependencyOverrides ?? null,
@@ -730,13 +737,14 @@ export async function prepareAndExecuteRun(
     spaceId,
     agent,
     context,
-    plan,
+    plan: params.launchedBy ? { ...plan, launchedBy: params.launchedBy } : plan,
     integrationsUnbound,
     payerUserId,
     launchChild: launchChildRun,
     ...(sharedSandbox ? { sharedSandbox } : {}),
     ...(deadlineAt !== undefined ? { deadlineAt } : {}),
     launchSteps,
+    ...(params.continuation ? { continuation: params.continuation } : {}),
   }).catch((err) => {
     logger.error("Unhandled error in background run", {
       runId,

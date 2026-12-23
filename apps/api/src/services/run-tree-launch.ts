@@ -32,6 +32,7 @@ import { resolveSpaceRole, spacePermissions } from "../lib/space-role.ts";
 import { actorRunSpaces, loadSpaceAccess } from "../lib/space-lookup.ts";
 import { effectivePermissions, orgPermissions, toScopeCeiling } from "../lib/permissions.ts";
 import { agentExecutionBlock } from "../lib/package-access.ts";
+import { readsRun } from "../lib/run-visibility.ts";
 import {
   assertConnectionOverridesAllowed,
   connectionOverridesSchema,
@@ -50,6 +51,7 @@ import { deleteRunWorkspace } from "./run-workspace-storage.ts";
 import { toLaunchOverrides } from "./integration-connection-resolver.ts";
 import type { IntegrationManifestCache } from "./integration-service.ts";
 import { prepareAndExecuteRun, resolveRunPreflight } from "./run-pipeline.ts";
+import { resolveRunContinuation } from "./run-continuation.ts";
 import { runInlinePreflight } from "./inline-run-preflight.ts";
 import {
   assertContextFilesFieldAvailable,
@@ -389,6 +391,19 @@ async function launchNamedChild(
     agent,
     request.version,
   );
+  const continuation =
+    request.previousResponseId === undefined
+      ? undefined
+      : await resolveRunContinuation(
+          { orgId, spaceId },
+          {
+            agent: effective,
+            overrideVersionLabel,
+            previousRunId: request.previousResponseId,
+            // Beside what its actor reads: the runs it launched itself.
+            mayRead: (run) => run.originRunId === caller.runId || readsRun(held, actor, run),
+          },
+        );
   const settings = await getPackageSettingsInForce({ orgId, spaceId }, agent.id);
   assertConnectionOverridesAllowed(
     effective.manifest as unknown as Record<string, unknown>,
@@ -436,6 +451,7 @@ async function launchNamedChild(
       overrideVersionLabel,
       spaceId,
       runTree: treeLaunch(launch, request, null),
+      continuation,
       launchOverrides,
       manifestCache,
     });

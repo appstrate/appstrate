@@ -70,6 +70,8 @@ describe("a run tree's read", () => {
         spaceId: "spc_b",
         scheduleId: null,
         rootRunId,
+        previousResponseId: null,
+        conversationId: null,
         error: null,
         modelError: null,
         startedAt: null,

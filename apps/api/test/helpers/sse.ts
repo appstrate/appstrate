@@ -41,6 +41,8 @@ const NOTIFY_DEFAULTS: Record<string, Record<string, unknown>> = {
     space_id: "spc-default",
     schedule_id: null,
     root_run_id: null,
+    previous_response_id: null,
+    conversation_id: null,
     error: null,
     model_error: null,
     started_at: null,

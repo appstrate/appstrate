@@ -922,6 +922,8 @@ async function loadRunForStream(runId: string, scope: { orgId: string; spaceId: 
       spaceId: runs.spaceId,
       scheduleId: runs.scheduleId,
       rootRunId: runs.rootRunId,
+      previousResponseId: runs.previousRunId,
+      conversationId: runs.conversationId,
       error: runs.error,
       modelErrorCategory: runs.modelErrorCategory,
       modelErrorStatus: runs.modelErrorStatus,
@@ -962,6 +964,8 @@ async function sendInitialRunSnapshot(
       spaceId: row.spaceId,
       scheduleId: row.scheduleId,
       rootRunId: row.rootRunId,
+      previousResponseId: row.previousResponseId,
+      conversationId: row.conversationId,
       error: row.error,
       modelError: row.modelErrorCategory
         ? {
