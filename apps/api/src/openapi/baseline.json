@@ -6234,37 +6234,6 @@
               }
             }
           },
-          "403": {
-            "description": "`application/json`: an `Origin` header that is not an origin of this platform (`APP_URL`, `TRUSTED_ORIGINS`), `null` included: a JSON-RPC error (`-32000`) without an `id`, sent before the credentials are read. A request without the header is not concerned.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "description": "A JSON-RPC 2.0 error envelope.",
-                  "properties": {
-                    "jsonrpc": {
-                      "type": "string",
-                      "enum": ["2.0"]
-                    },
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "integer"
-                        },
-                        "message": {
-                          "type": "string"
-                        },
-                        "data": {}
-                      },
-                      "required": ["code", "message"]
-                    }
-                  },
-                  "required": ["jsonrpc", "error"]
-                }
-              }
-            }
-          },
           "404": {
             "description": "`application/problem+json`: `not_found` — no run with this id, or a platform-origin run. `application/json`: 2026-07-28 requests only: the method is not one this server handles (`-32601`), as a JSON-RPC error carrying the request's `id`.",
             "content": {
@@ -6430,37 +6399,6 @@
         ],
         "security": [],
         "responses": {
-          "403": {
-            "description": "`application/json`: an `Origin` header that is not an origin of this platform (`APP_URL`, `TRUSTED_ORIGINS`), `null` included: a JSON-RPC error (`-32000`) without an `id`, sent before the credentials are read. A request without the header is not concerned.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "description": "A JSON-RPC 2.0 error envelope.",
-                  "properties": {
-                    "jsonrpc": {
-                      "type": "string",
-                      "enum": ["2.0"]
-                    },
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "integer"
-                        },
-                        "message": {
-                          "type": "string"
-                        },
-                        "data": {}
-                      },
-                      "required": ["code", "message"]
-                    }
-                  },
-                  "required": ["jsonrpc", "error"]
-                }
-              }
-            }
-          },
           "405": {
             "description": "`method_not_allowed` — the stateless server has no GET stream; `Allow: POST`.",
             "headers": {

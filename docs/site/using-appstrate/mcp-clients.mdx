@@ -56,7 +56,7 @@ When a client asks for more than it was granted, the server refuses the request 
 
 ### From a web page
 
-A page in a browser can call an MCP endpoint only from the instance's own address or from an origin its operator listed in [`TRUSTED_ORIGINS`](/self-hosting/environment-variables) (Preview). Any other origin is refused with `403`. Clients that are not web pages are not concerned.
+A page in a browser can use an MCP endpoint only from the instance's own address or from an origin its operator listed in [`TRUSTED_ORIGINS`](/self-hosting/environment-variables). From any other origin, the browser does not let the page read the answers (CORS), and a request that relies on the session cookie is refused with `403` (Preview). Clients that are not web pages, hosted ones included, are not concerned.
 
 ### Self-hosting
 
