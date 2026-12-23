@@ -85,6 +85,7 @@ import type { OrgScope, SpaceScope } from "../lib/scope.ts";
 import { actorFromIds, actorInsert, actorFilter, actorOwns } from "../lib/actor.ts";
 import {
   connectionActions,
+  reconnectBlockedBy,
   meConnectionAuthorityFilter,
   OLDEST_FIRST,
   ownRowInSpace,
@@ -2206,12 +2207,22 @@ export async function listIntegrationConnections(
   return rows.map((row) => {
     const rowShares = shares.get(row.id) ?? [];
     const view = connectionViewOf(caller.principal, row, scope.spaceId, rowShares);
+    const actions = actionsOf(row, rowShares);
     return {
       ...serializeIntegrationConnection(row, view),
       owner_name: ownerName(row),
       locked_by: locks.get(row.id)?.layer ?? null,
       locked_by_level: locks.get(row.id)?.level ?? null,
-      allowed_actions: actionsOf(row, rowShares),
+      allowed_actions: actions,
+      ...(actorOwns(actor, row)
+        ? {
+            reconnect_blocked_by: reconnectBlockedBy(
+              row,
+              actions.includes("reconnect"),
+              "this_space",
+            ),
+          }
+        : {}),
       ...(view.owner && row.userId !== null
         ? { shareable_spaces: shareable.get(row.id) ?? [] }
         : {}),

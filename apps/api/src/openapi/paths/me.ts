@@ -32,6 +32,7 @@ import {
   connectionUpdateRequestBody,
   droppedPinEffect,
   integrationConnectionSchema,
+  unidentifiedAccountDescription,
   integrationPackageIdParam,
   lockedBySchema,
   lockedByLevelSchema,
@@ -93,6 +94,8 @@ const meConnectionEntrySchema = {
     "allowed_actions",
     "shareable_spaces",
     "reconnect_space_id",
+    "reconnect_blocked_by",
+    "replacement_space_id",
     "reused_by_agents",
     "locked_by",
     "locked_by_level",
@@ -152,6 +155,16 @@ const meConnectionEntrySchema = {
       type: ["string", "null"],
       description:
         "The space of `org` to start its renewal in (`X-Space-Id` of `POST /api/integrations/{packageId}/auths/{authKey}/connect/session` with `connection_id`): one where the caller holds `integrations:connect`, the integration is placed, and the connection serves. Its own or origin space is preferred. The current connect manifest must declare the auth method. An OAuth method needs a client usable at the connection's scope or support for automatic client provisioning. `null` exactly when `allowed_actions` lacks `reconnect`.",
+    },
+    reconnect_blocked_by: {
+      type: ["string", "null"],
+      enum: ["unidentified_account", "no_space", null],
+      description: `Why \`allowed_actions\` lacks \`reconnect\`; \`null\` exactly when it holds it. ${unidentifiedAccountDescription} \`no_space\`: the caller can start the renewal in no space of \`org\` (\`reconnect_space_id\` states what a space needs).`,
+    },
+    replacement_space_id: {
+      type: ["string", "null"],
+      description:
+        "Set only when `needs_reconnection` is true and `reconnect_space_id` is null: the space of `org` to connect a replacement in (`X-Space-Id` of `POST /api/integrations/{packageId}/auths/{authKey}/connect/session` without `connection_id`), its own or origin space preferred. The caller may create a personal connection there, the integration is placed there and still declares the auth, and its OAuth client there, if it needs one, is available. `null` when no space does. Shares, pins and schedules stay on the original connection.",
     },
     locked_by: lockedBySchema,
     locked_by_level: lockedByLevelSchema,

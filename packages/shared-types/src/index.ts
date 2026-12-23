@@ -645,6 +645,10 @@ export interface MeConnectionEntry {
   shareable_spaces: { id: string; name: string }[];
   /** The space its renewal is started in; `null` exactly when `reconnect` is not allowed. */
   reconnect_space_id: string | null;
+  /** Why `reconnect` is not allowed; `null` exactly when it is. */
+  reconnect_blocked_by: "unidentified_account" | "no_space" | null;
+  /** Dead and not renewable: the space to connect its replacement in, if any. */
+  replacement_space_id: string | null;
   /** What binds it for the whole space; while set, unshare and delete answer 409. */
   locked_by: "admin_pin" | "org_default" | null;
   /** Where that pin or default is stored (`space` | `organization`); `null` when unlocked. */
