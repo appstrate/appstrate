@@ -21,7 +21,7 @@ const providers = [coreProvidersModule, codexModule, claudeCodeModule].flatMap(
 );
 
 function rates(c: Omit<ModelCost, "tiers">): string {
-  return `${c.input}/${c.output}/${c.cacheRead ?? 0}/${c.cacheWrite ?? 0}`;
+  return `${c.input}/${c.output}/${c.cacheRead ?? "-"}/${c.cacheWrite ?? 0}`;
 }
 
 function line(def: ModelProviderDefinition, m: CatalogModelEntry & { id: string }): string {
