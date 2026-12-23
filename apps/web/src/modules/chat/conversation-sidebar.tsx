@@ -242,16 +242,27 @@ function PanelTabs({
   );
 }
 
+const SHOWN_TAB = "[role=tab][aria-selected=true]";
+
 /**
  * The focus follows the pages: to a page's way back as it opens, and on the way back to the control
  * that opened it, scrolled to if the browser lost its place. A focus outside the panel stays there
- * when the pages close. `frame` holds one child per layer, the shown one last: React may not have
- * drawn yet a hidden one opened with it.
+ * when the pages close. A control that leads to another tab goes with its own: the tab that opened
+ * takes the focus. `frame` holds one child per layer, the shown one last: React may not have drawn
+ * yet a hidden one opened with it.
  */
-function usePageFocus(frame: RefObject<HTMLDivElement | null>, pages: readonly StackedPage[]) {
+function usePageFocus(
+  frame: RefObject<HTMLDivElement | null>,
+  pages: readonly StackedPage[],
+  tab: ConversationSidebarTab | undefined,
+) {
   /** The control last used in each layer. */
   const used = useRef<(HTMLElement | null)[]>([]);
   const before = useRef(pages);
+  useEffect(() => {
+    const lost = document.activeElement === document.body && used.current[0]?.isConnected === false;
+    if (lost) frame.current?.querySelector<HTMLElement>(SHOWN_TAB)?.focus();
+  }, [frame, tab]);
   useEffect(() => {
     const previous = before.current;
     before.current = pages;
@@ -267,7 +278,7 @@ function usePageFocus(frame: RefObject<HTMLDivElement | null>, pages: readonly S
     const opener = used.current[pages.length];
     const target = opener?.isConnected
       ? opener
-      : layer.querySelector<HTMLElement>("[data-panel-back], [role=tab][aria-selected=true]");
+      : layer.querySelector<HTMLElement>(`[data-panel-back], ${SHOWN_TAB}`);
     target?.focus();
   }, [frame, pages]);
   return (depth: number) => (event: MouseEvent) => {
@@ -302,7 +313,7 @@ export function ConversationContext({
   const { tabs, tab, going } = useConversationTabs(state.activeTab, conversationId, active);
   const { pages } = state;
   const frame = useRef<HTMLDivElement>(null);
-  const recordUse = usePageFocus(frame, pages);
+  const recordUse = usePageFocus(frame, pages, tab?.id);
   const onClose = closable ? () => dispatch({ type: "toggle" }) : undefined;
   /** A page that names nothing under it stands over the list of calls, or over a tab. */
   const under = (index: number) =>

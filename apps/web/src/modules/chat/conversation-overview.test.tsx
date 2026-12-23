@@ -22,7 +22,8 @@ installFakeStorage({
 
 const { failRead, renderInSpace, memberSpaceClient, testSpace } =
   await import("../../test/space-context.ts");
-const { RUNS_SUMMARY_KEY, makeRun, makeRunsSummary } = await import("../../test/run-fixture.ts");
+const { RUNS_SUMMARY_KEY, makeRun, makeRunsSummary, runsSummaryKey } =
+  await import("../../test/run-fixture.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { formatDuration } = await import("../../lib/format-duration.ts");
 const { ConversationOverview } = await import("./conversation-overview.tsx");
@@ -146,6 +147,8 @@ function seedSession(client: QueryClient, over: Record<string, unknown> = {}) {
     restricted: false,
     space_ids: ["spc_a"],
     usage: {},
+    cost: null,
+    cost_pricing_status: null,
     skills: { discovery: true, pins: [] },
     ...over,
   });
@@ -251,8 +254,13 @@ describe("the Conversation tab", () => {
         { ...measured({}), calls: [toolPart("a"), toolPart("b", { state: "failed" })] },
         measured({}),
       ],
-      { usage: { input_tokens: 1000, cache_read_input_tokens: 17_000, output_tokens: 400 } },
+      {
+        usage: { input_tokens: 1000, cache_read_input_tokens: 17_000, output_tokens: 400 },
+        cost: 0.0123,
+        cost_pricing_status: "priced",
+      },
     );
+    client.setQueryData(RUNS_SUMMARY_KEY, makeRunsSummary());
     client.setQueryData(integrationsKey, {
       object: "list",
       data: [
@@ -266,7 +274,7 @@ describe("the Conversation tab", () => {
     expect(text).toContain("64 k / 128 k tokens");
     expect(html).toContain('role="progressbar"');
     expect(text).toContain("Modèle A · 2 tours");
-    expect(text).toContain("18 k lus · 400 générés");
+    expect(text).toContain("Coût estimé 0,0123 $ 18 k tokens lus · 400 générés");
     expect(text).toContain("Airtable, Gmail");
     expect(text).toContain("2 appels · 1 échec");
     expect(html).toContain('<span class="text-destructive">1 échec</span>');
@@ -337,6 +345,91 @@ describe("the Conversation tab", () => {
     const client = memberSpaceClient(spaces);
     failRead(client, sessionKey);
     expect(textOf(overview(client))).toContain(i18n.t("common:error.generic"));
+  });
+});
+
+describe("what a conversation cost", () => {
+  const paid = {
+    usage: { input_tokens: 1000, output_tokens: 400 },
+    cost: 0.1,
+    cost_pricing_status: "priced",
+  };
+  type Sums = Parameters<typeof makeRunsSummary>[0];
+  /** The conversation, having launched agents of both levels unless told. */
+  function spent(
+    { every, launched, below }: { every?: Sums; launched?: Sums; below?: Sums } = {},
+    session: Record<string, unknown> = paid,
+  ) {
+    const client = stored([{}], session);
+    const priced = { cost_pricing_status: "priced" } as const;
+    const seed = (level: "root" | "sub" | undefined, sums: Sums) =>
+      client.setQueryData(runsSummaryKey(level), makeRunsSummary({ ...priced, ...sums }));
+    seed(undefined, { total: 3, cost: 0.5, ...every });
+    seed("root", { total: 1, cost: 0.2, ...launched });
+    seed("sub", { total: 2, cost: 0.3, ...below });
+    return client;
+  }
+  const shares = (html: string) => [...html.matchAll(/style="flex:([\d.]+)"/g)].map(([, n]) => +n!);
+
+  it("divides the total between the assistant, its agents and theirs", () => {
+    const html = overview(spent());
+    expect(textOf(html)).toContain(
+      "Coût estimé 0,6000 $ Assistant 1 k tokens lus · 400 générés 0,1000 $ " +
+        "1 agent lancé 0,2000 $ 2 sous-agents 0,3000 $",
+    );
+    // The bar is full whatever the amount.
+    expect(shares(html)).toHaveLength(3);
+    expect(shares(html).reduce((sum, share) => sum + share, 0)).toBeCloseTo(1);
+    expect(html).toMatch(/<button[^>]*>1 agent lancé<\/button>/);
+  });
+
+  it("has no line for sub-agents when there is none", () => {
+    const html = overview(
+      spent({ every: { total: 1, cost: 0.2 }, below: { total: 0, cost: null } }),
+    );
+    expect(textOf(html)).toContain("Coût estimé 0,3000 $");
+    expect(textOf(html)).toContain("1 agent lancé 0,2000 $");
+    expect(textOf(html)).not.toContain("sous-agent");
+    expect(shares(html)).toHaveLength(2);
+  });
+
+  it("says the assistant's cost is not known beside its agents' own", () => {
+    const text = textOf(overview(spent({}, { usage: {}, cost: null, cost_pricing_status: null })));
+    expect(text).toContain("Coût estimé 0,5000 $ Assistant — 1 agent lancé 0,2000 $");
+  });
+
+  it("marks a floor: an agent still going, a model without a rate", () => {
+    const going = textOf(overview(spent({ every: { active: 1 }, below: { active: 1 } })));
+    expect(going).toContain("Coût estimé 0,6000 $ *");
+    expect(going).toContain("1 agent lancé 0,2000 $ 2 sous-agents 0,3000 $ *");
+    const unpriced = textOf(
+      overview(spent({}, { ...paid, cost: 0, cost_pricing_status: "unpriced" })),
+    );
+    expect(unpriced).toContain("Coût estimé 0,5000 $ *");
+    expect(unpriced).toContain("400 générés — 1 agent lancé");
+  });
+
+  it("withholds the total until the agents' cost is read, and when it cannot be", () => {
+    const waiting = textOf(overview(stored([{}], paid)));
+    expect(waiting).toContain("Coût estimé");
+    expect(waiting).not.toContain("$");
+    const client = stored([{}], paid);
+    client.setQueryDefaults(RUNS_SUMMARY_KEY, { retryOnMount: false });
+    failRead(client, RUNS_SUMMARY_KEY);
+    const failed = textOf(overview(client));
+    expect(failed).toContain("Coût estimé Assistant 1 k tokens lus · 400 générés 0,1000 $ boom");
+  });
+
+  it("counts the assistant alone for a reader who reads no run", () => {
+    const text = textOf(overview(stored([{}], paid, [testSpace("spc_a", ["chat:read"])])));
+    expect(text).toContain("Coût estimé 0,1000 $ 1 k tokens lus");
+    expect(text).not.toContain("Assistant 1 k");
+  });
+
+  it("is not drawn while nothing was spent", () => {
+    const client = stored([{}]);
+    client.setQueryData(RUNS_SUMMARY_KEY, makeRunsSummary());
+    expect(textOf(overview(client))).not.toContain("Coût estimé");
   });
 });
 

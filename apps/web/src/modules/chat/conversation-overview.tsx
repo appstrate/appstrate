@@ -21,12 +21,11 @@ import { SkeletonLine } from "../../components/skeleton-line";
 import { formatDateField } from "../../lib/format-date";
 import { errorMessage } from "../../lib/mutation-error";
 import { countRights } from "./chat-access";
+import { ConversationCost } from "./conversation-cost";
 import type { ConversationSidebarAction, PanelPage } from "./conversation-sidebar-state";
 import { useChatAccess, type ConversationScope } from "./use-chat-access";
 import { readShown, useConversationIntegrations } from "./use-conversation-lists";
 import { useConversationTools } from "./use-conversation-tools";
-
-type Session = NonNullable<ReturnType<typeof useSessionDetail>["data"]>;
 
 const SECTION_CLASS = "flex flex-col gap-3 px-4 py-4";
 
@@ -94,28 +93,6 @@ function ModelsFact({ models }: Pick<ConversationStats, "models">) {
           </li>
         ))}
       </ul>
-    </OverviewFact>
-  );
-}
-
-/** What every metered call consumed, from the server's ledger. */
-function TokensFact({ usage }: Pick<Session, "usage">) {
-  const { t, i18n } = useTranslation("chat");
-  const read =
-    (usage.input_tokens ?? 0) +
-    (usage.cache_read_input_tokens ?? 0) +
-    (usage.cache_creation_input_tokens ?? 0);
-  const generated = usage.output_tokens ?? 0;
-  if (read + generated === 0) return null;
-  return (
-    <OverviewFact label={t("context.overview.tokens")}>
-      {t("context.overview.tokensReadGenerated", {
-        read: formatCompactTokens(read, i18n.language),
-        generated: formatCompactTokens(generated, i18n.language),
-      })}
-      <span className="text-muted-foreground block text-xs">
-        {t("context.overview.tokensScope")}
-      </span>
     </OverviewFact>
   );
 }
@@ -225,9 +202,13 @@ function OverviewSkeleton() {
         <div className={SECTION_CLASS}>
           <SkeletonLine className="w-24 text-sm" />
           <SkeletonLine className="h-1.5 w-full" />
-          {["w-2/3", "w-3/4", "w-1/2"].map((width) => (
+          {["w-2/3", "w-1/2"].map((width) => (
             <SkeletonLine key={width} className={`text-sm ${width}`} />
           ))}
+        </div>
+        <div className={SECTION_CLASS}>
+          <SkeletonLine className="w-28 text-sm" />
+          <SkeletonLine className="w-1/2 text-xs" />
         </div>
         <div className="py-2">
           {["w-40", "w-28"].map((width) => (
@@ -251,7 +232,7 @@ function OverviewSkeleton() {
 }
 
 /**
- * The Conversation tab: how full its context is and what it used, the assistant's calls and the
+ * The Conversation tab: how full its context is, what it cost, the assistant's calls and the
  * reader's access, each a line opening its page, then its record. One not stored yet has its access alone.
  */
 export function ConversationOverview({
@@ -311,10 +292,15 @@ export function ConversationOverview({
         <ContextGauge stats={stats} />
         <FactGrid columns={1}>
           <ModelsFact models={stats.models} />
-          <TokensFact usage={session.usage} />
           <IntegrationsFact conversationId={conversationId} active={active} />
         </FactGrid>
       </section>
+      <ConversationCost
+        session={session}
+        active={active}
+        className={SECTION_CLASS}
+        onShowAgents={() => dispatch({ type: "select-tab", tab: "agents" })}
+      />
       <div className="py-2">
         <CallsLine calls={tools.calls} onOpen={open("calls")} />
         <AccessLine conversation={session} onOpen={open("access")} />
