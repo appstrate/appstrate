@@ -211,14 +211,7 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
   const windDownGraceMs = input.windDownGraceMs ?? SESSION_ABORT_GRACE_MS;
   const { modelBinding, platformMcp, abortSignal, sink, prompt } = input;
   const model = modelBinding.model;
-  const knownWindow =
-    !modelBinding.windowAssumed && Number.isInteger(model.contextWindow) && model.contextWindow > 0;
-  const largeResults = openTurnLargeResults(
-    { orgId: input.orgId, userId: input.userId },
-    knownWindow
-      ? { budget: { contextWindowTokens: model.contextWindow, reserveTokens: model.maxTokens } }
-      : {},
-  );
+  const largeResults = openTurnLargeResults({ orgId: input.orgId, userId: input.userId });
   const timings: TurnConstructionTimings = {
     mcpHandshakeMs: null,
     sdkLoadMs: null,
@@ -451,6 +444,7 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
         ...(modelBinding.authMode === "proxy" ? [modelBinding.authExtension] : []),
         summarizedSkillsExtension(() => givenBack),
       ],
+      toolBudget: largeResults.tokenBudget,
       ...(input.generation.temperature != null
         ? { temperature: input.generation.temperature }
         : {}),

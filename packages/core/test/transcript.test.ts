@@ -133,6 +133,13 @@ describe("transcriptEntryBodySchema", () => {
     expect(parse({ ...toolResponse, id: "42" }).success).toBe(false);
   });
 
+  it("takes a message's durations as whole milliseconds, each optional", () => {
+    expect(parse({ ...assistant, time_to_first_token_ms: 0, latency_ms: 40 }).success).toBe(true);
+    expect(parse({ ...assistant, time_to_first_token_ms: -1 }).success).toBe(false);
+    expect(parse({ ...assistant, time_to_first_token_ms: 1.5 }).success).toBe(false);
+    expect(parse({ ...toolResponse, time_to_first_token_ms: 1 }).success).toBe(false);
+  });
+
   it("refuses malformed usage", () => {
     expect(parse({ ...assistant, usage: { input_tokens: -1 } }).success).toBe(false);
   });

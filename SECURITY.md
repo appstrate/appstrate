@@ -684,7 +684,7 @@ All backend operations use structured JSON logging (`lib/logger.ts`). Credential
 
 ### Response size limits
 
-An `api_call` response past the credential proxy's size limit is cut, the result saying so, and a text result over the run's inline budget is kept out of the model's context: the agent receives it as a file of its workspace, or, without a workspace, as a link it reads by range (`docs/architecture/SIDECAR.md`). Through the MCP server, an external client's `api_call` body is cut at 32 KiB by default and one result carries at most 256 KiB; the platform's chat, recognised by the bearer the platform mints for it and never by a value a client sends, has larger bounds of its own (`apps/api/src/modules/mcp/result-bounds.ts`). A result the platform cut says what it left out, also under `_meta["dev.appstrate/result-note"]`.
+An `api_call` response past the credential proxy's size limit is cut, the result saying so, and a text result over the inline cap, or for which the model's context has no room, is kept out of the model's context: the agent receives it as a file of its workspace, or, without a workspace, as a link it reads by range (`docs/architecture/SIDECAR.md`). Through the MCP server, an external client's `api_call` body is cut at 32 KiB by default and one result carries at most 256 KiB; the platform's chat, recognised by the bearer the platform mints for it and never by a value a client sends, has larger bounds of its own (`apps/api/src/modules/mcp/result-bounds.ts`). A result the platform cut says what it left out, also under `_meta["dev.appstrate/result-note"]`.
 
 ### Error message sanitization
 

@@ -639,6 +639,7 @@
   "run.turnIndex": "Turn",
   "run.turnContextTokens": "Context (tokens)",
   "run.turnOutputTokens": "Output (tokens)",
+  "run.turnFirstToken": "First token",
   "run.turnLatency": "Latency",
   "run.turnContextShare": "% window",
   "run.turnsPeakRelativeHint": "Context window unknown for this run: bars are relative to the highest value reached, not to the model window.",

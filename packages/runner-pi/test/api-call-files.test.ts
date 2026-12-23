@@ -29,7 +29,7 @@ import {
   withApiCallStatusLine,
 } from "../src/api-call-files.ts";
 import { createLargeResultStore } from "../src/large-result/store.ts";
-import { LOOP_BUDGET_TOKENS } from "../src/large-result/token-budget.ts";
+import { TURN_BUDGET_TOKENS } from "../src/large-result/token-budget.ts";
 import { budgetMcpToolResult } from "../src/large-result/tool-output-spill.ts";
 import { localWorkspacePort } from "../src/workspace-port.ts";
 
@@ -111,14 +111,14 @@ describe("saveApiCallResponse — an error the model must read", () => {
     expect(readFileSync(join(workspace, "page.html"), "utf8")).toBe(page);
   });
 
-  it("stays in the model's view once the run's text budget is spent", async () => {
+  it("stays in the model's view once the turn's text budget is spent", async () => {
     const out = await save(`{"error":"${"x".repeat(5_000)}"}`, ws(), "r.json", {
       status: 500,
       headers: JSON_TYPE,
     });
     const store = createLargeResultStore({ maxBytesPerOwner: 1 << 20, maxTotalBytes: 1 << 20 });
     const budget = store.open({ orgId: "o", spaceId: "s", kind: "run", id: "r" });
-    budget.tokenBudget.record(LOOP_BUDGET_TOKENS);
+    budget.tokenBudget.record(TURN_BUDGET_TOKENS);
     expect(budgetMcpToolResult(out, budget, "test")).toBe(out);
   });
 

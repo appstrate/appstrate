@@ -63,7 +63,7 @@ describe("runTurnRows", () => {
     ]);
   });
 
-  it("reads each request's latency and the window it ran against off its message", () => {
+  it("reads each request's wait for its first token, its latency and the window it ran against off its message", () => {
     const [row] = runTurnRows([
       {
         id: "1",
@@ -72,12 +72,14 @@ describe("runTurnRows", () => {
         role: "assistant",
         parts: [],
         usage: { input_tokens: 10, output_tokens: 1 },
+        time_to_first_token_ms: 800,
         latency_ms: 1200,
         context_window: 200_000,
         context_window_assumed: true,
       },
     ]);
     expect(row).toMatchObject({
+      timeToFirstTokenMs: 800,
       latencyMs: 1200,
       contextWindow: 200_000,
       contextWindowAssumed: true,

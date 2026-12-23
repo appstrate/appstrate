@@ -239,7 +239,19 @@ function entrySchema<R extends z.ZodType, X extends z.ZodRawShape>(reasoningPart
          */
         model: z.string().min(1).optional(),
         usage: tokenUsageSchema.optional(),
-        /** From the model request's first streamed event to its last; absent when unobserved. */
+        /**
+         * From the sending of this message's own request to the first piece the model streamed:
+         * text, reasoning or a tool call, a block counting as soon as it opens. A failed request
+         * and its retry are two messages, each with its own wait: the delay between them is in
+         * neither. Absent when unobserved, or when nothing was streamed.
+         */
+        time_to_first_token_ms: z.number().int().nonnegative().optional(),
+        /**
+         * From the start of the response, as the loop sees it, to its end; absent when unobserved.
+         * That start is the opening of the response, which may precede the first token (the two
+         * durations then overlap), or the first token itself on a route that holds the opening
+         * back, as a subscription's does.
+         */
         latency_ms: z.number().int().nonnegative().optional(),
         /**
          * The window the request ran against, which the prompt in `usage` is a share of. Only the

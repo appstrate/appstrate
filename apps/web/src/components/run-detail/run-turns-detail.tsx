@@ -51,6 +51,9 @@ function TurnsTable({ turns }: { turns: RunTurnRow[] }) {
             <TableHead scope="col" className="h-auto px-0 py-1.5 pr-3 text-right">
               {t("run.turnOutputTokens")}
             </TableHead>
+            <TableHead scope="col" className="h-auto px-0 py-1.5 pr-3 text-right">
+              {t("run.turnFirstToken")}
+            </TableHead>
             <TableHead scope="col" className="h-auto px-0 py-1.5 text-right">
               {t("run.turnLatency")}
             </TableHead>
@@ -87,8 +90,13 @@ function TurnsTable({ turns }: { turns: RunTurnRow[] }) {
                 <TableCell className="px-0 py-1 pr-3 text-right tabular-nums">
                   {formatNumber(turn.outputTokens)}
                 </TableCell>
+                {/* A duration not observed is a dash: a 0 would read as instant. */}
+                <TableCell className="text-muted-foreground px-0 py-1 pr-3 text-right tabular-nums">
+                  {turn.timeToFirstTokenMs !== undefined
+                    ? formatDuration(turn.timeToFirstTokenMs)
+                    : "—"}
+                </TableCell>
                 <TableCell className="text-muted-foreground px-0 py-1 text-right tabular-nums">
-                  {/* Omitted when the turn's start was not observed: a 0 would read as instant. */}
                   {turn.latencyMs !== undefined ? formatDuration(turn.latencyMs) : "—"}
                 </TableCell>
               </TableRow>

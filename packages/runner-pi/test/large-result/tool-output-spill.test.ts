@@ -11,7 +11,7 @@ import { BlobStore } from "../../src/large-result/blob-store.ts";
 import {
   INLINE_CAP_CHARS,
   INLINE_CAP_TOKENS,
-  LOOP_BUDGET_TOKENS,
+  TURN_BUDGET_TOKENS,
   TokenBudget,
 } from "../../src/large-result/token-budget.ts";
 import { budgetMcpToolResult } from "../../src/large-result/tool-output-spill.ts";
@@ -25,6 +25,13 @@ describe("budgetMcpToolResult", () => {
     resource: { uri: "file:///a.txt", mimeType: "text/plain", text: "embedded" },
   };
   const LINK = { type: "resource_link" as const, uri: "file:///b.txt", name: "b.txt" };
+
+  /** The budget of a turn whose context is far from full. */
+  const roomyBudget = () => {
+    const budget = new TokenBudget();
+    budget.startTurn(836_000);
+    return budget;
+  };
 
   /** `text` is `original`'s head and tail around the cut marker, sized to the inline cap. */
   function expectCut(text: string, original: string, reason: string) {
@@ -43,7 +50,7 @@ describe("budgetMcpToolResult", () => {
 
   it("spills an oversized text result to the blob store as one resource_link", () => {
     const big = "line of a very large directory tree\n".repeat(1_000);
-    const tokenBudget = new TokenBudget();
+    const tokenBudget = roomyBudget();
     const blobStore = newStore();
     const result = budgetMcpToolResult(
       { content: [{ type: "text", text: big }] },
@@ -60,11 +67,11 @@ describe("budgetMcpToolResult", () => {
     expect(link.mimeType).toBe("text/plain");
     expect(new TextDecoder().decode(blobStore.read(link.uri)!.bytes)).toBe(big);
     // Spilled content never reached the context: nothing recorded.
-    expect(tokenBudget.consumedTokens()).toBe(0);
+    expect(tokenBudget.turnTokens()).toBe(0);
   });
 
   it("returns a small result untouched and records its tokens", () => {
-    const tokenBudget = new TokenBudget();
+    const tokenBudget = roomyBudget();
     const blobStore = newStore();
     const original = {
       content: [{ type: "text" as const, text: "small" }, IMAGE],
@@ -73,7 +80,7 @@ describe("budgetMcpToolResult", () => {
     const result = budgetMcpToolResult(original, { tokenBudget, blobStore }, "fs__dump");
     expect(result.content).toEqual(original.content);
     expect(result.structuredContent).toEqual({ ok: true });
-    expect(tokenBudget.consumedTokens()).toBe(estimateTokens("small"));
+    expect(tokenBudget.turnTokens()).toBe(estimateTokens("small"));
     expect(blobStore.bytesUsed()).toBe(0);
   });
 
@@ -85,7 +92,7 @@ describe("budgetMcpToolResult", () => {
     const blobStore = newStore();
     const result = budgetMcpToolResult(
       { content: blocks },
-      { tokenBudget: new TokenBudget(), blobStore },
+      { tokenBudget: roomyBudget(), blobStore },
       "fs__dump",
     );
     expect(result.content).toHaveLength(1);
@@ -109,7 +116,7 @@ describe("budgetMcpToolResult", () => {
           LINK,
         ],
       },
-      { tokenBudget: new TokenBudget(), blobStore },
+      { tokenBudget: roomyBudget(), blobStore },
       "fs__dump",
     );
     expect(result.content.map((b) => b.type)).toEqual([
@@ -134,7 +141,7 @@ describe("budgetMcpToolResult", () => {
           { type: "text", text: block },
         ],
       },
-      { tokenBudget: new TokenBudget(), blobStore: newStore() },
+      { tokenBudget: roomyBudget(), blobStore: newStore() },
       "fs__dump",
     );
     expect(result.content[0]!.type).toBe("resource_link");
@@ -146,7 +153,7 @@ describe("budgetMcpToolResult", () => {
     const result = budgetMcpToolResult(
       { content: [{ type: "text", text: json }] },
       {
-        tokenBudget: new TokenBudget(),
+        tokenBudget: roomyBudget(),
         blobStore: newStore(),
       },
       "fs__dump",
@@ -156,7 +163,7 @@ describe("budgetMcpToolResult", () => {
 
   it("never spills an oversized error: keeps head and tail around a marker", () => {
     const error = `${"H".repeat(20_000)}${"m".repeat(5_000)}${"T".repeat(20_000)}`;
-    const tokenBudget = new TokenBudget();
+    const tokenBudget = roomyBudget();
     const blobStore = newStore();
     const result = budgetMcpToolResult(
       { content: [{ type: "text", text: error }, IMAGE], isError: true },
@@ -168,14 +175,14 @@ describe("budgetMcpToolResult", () => {
     expect(result.content.map((b) => b.type)).toEqual(["text", "image"]);
     const text = (result.content[0] as { text: string }).text;
     expectCut(text, error, "error output over the inline cap");
-    expect(tokenBudget.consumedTokens()).toBe(estimateTokens(text));
+    expect(tokenBudget.turnTokens()).toBe(estimateTokens(text));
   });
 
   it("keeps a small error untouched", () => {
     const original = { content: [{ type: "text" as const, text: "boom" }], isError: true };
     const result = budgetMcpToolResult(
       original,
-      { tokenBudget: new TokenBudget(), blobStore: newStore() },
+      { tokenBudget: roomyBudget(), blobStore: newStore() },
       "fs__dump",
     );
     expect(result.content).toEqual(original.content);
@@ -184,7 +191,7 @@ describe("budgetMcpToolResult", () => {
 
   it("cuts the oversized text to the inline cap when the store refuses it, other blocks kept", () => {
     const big = `${"H".repeat(20_000)}${"y".repeat(5_000)}${"T".repeat(20_000)}`;
-    const tokenBudget = new TokenBudget();
+    const tokenBudget = roomyBudget();
     const result = budgetMcpToolResult(
       { content: [IMAGE, { type: "text", text: big }, { type: "text", text: "more" }] },
       { tokenBudget, blobStore: new BlobStore("run-test", { maxTotalBytes: 100 }) },
@@ -193,7 +200,7 @@ describe("budgetMcpToolResult", () => {
     expect(result.content.map((b) => b.type)).toEqual(["image", "text"]);
     const text = (result.content[1] as { text: string }).text;
     expectCut(text, `${big}\nmore`, "spill unavailable: blob store full");
-    expect(tokenBudget.consumedTokens()).toBe(estimateTokens(text));
+    expect(tokenBudget.turnTokens()).toBe(estimateTokens(text));
   });
 
   it("never splits a surrogate pair where it cuts", () => {
@@ -201,7 +208,7 @@ describe("budgetMcpToolResult", () => {
       const error = `${lead}${"😀".repeat(20_000)}`;
       const result = budgetMcpToolResult(
         { content: [{ type: "text", text: error }], isError: true },
-        { tokenBudget: new TokenBudget(), blobStore: newStore() },
+        { tokenBudget: roomyBudget(), blobStore: newStore() },
         "fs__dump",
       );
       const text = (result.content[0] as { text: string }).text;
@@ -210,9 +217,9 @@ describe("budgetMcpToolResult", () => {
     }
   });
 
-  it("once the loop's budget is spent, still delivers a short text and spills the others", () => {
-    const tokenBudget = new TokenBudget();
-    tokenBudget.record(LOOP_BUDGET_TOKENS);
+  it("once the turn's budget is spent, still delivers a short text and spills the others", () => {
+    const tokenBudget = roomyBudget();
+    tokenBudget.record(TURN_BUDGET_TOKENS);
     const deliver = (text: string) =>
       budgetMcpToolResult(
         { content: [{ type: "text", text }] },
@@ -220,13 +227,13 @@ describe("budgetMcpToolResult", () => {
         "fs__dump",
       ).content[0]!.type;
     expect(deliver("w".repeat(256 * 3.5))).toBe("text");
-    expect(tokenBudget.consumedTokens()).toBe(LOOP_BUDGET_TOKENS + 256);
+    expect(tokenBudget.turnTokens()).toBe(TURN_BUDGET_TOKENS + 256);
     expect(deliver("w".repeat(256 * 3.5 + 1))).toBe("resource_link");
   });
 
   it("delivers a text of the cap's size whole", () => {
     const original = { content: [{ type: "text" as const, text: "w".repeat(INLINE_CAP_CHARS) }] };
-    const deps = { tokenBudget: new TokenBudget(), blobStore: newStore() };
+    const deps = { tokenBudget: roomyBudget(), blobStore: newStore() };
     expect(budgetMcpToolResult(original, deps, "fs__dump")).toBe(original);
   });
 });

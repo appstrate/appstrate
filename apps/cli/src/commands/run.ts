@@ -545,6 +545,7 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
       cwd: workspaceDir,
       agentDir: path.join(workspaceDir, ".pi-agent"),
       extensionFactories: [...extensionFactories, ...integrationDocReader(bundle)],
+      toolBudget: null,
       // The process start: the boot time shown covers imports and the warm-up above.
       launch: { startedAt: Math.round(performance.timeOrigin), phases: {} },
       authStoragePath: path.join(workspaceDir, ".pi-auth.json"),
@@ -919,6 +920,7 @@ function integrationDocReader(bundle: Bundle) {
         "characters with the offset to continue from and the total size, or, with `pattern`, the " +
         "lines that contain a literal text.",
       resolve: async (uri) => readBundleResource(bundle, uri),
+      toolBudget: null,
       hasWorkspace: true,
     }),
   ];

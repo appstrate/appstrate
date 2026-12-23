@@ -43,6 +43,7 @@ import {
 } from "./harness-tools.ts";
 import type { WorkspacePort } from "./workspace-port.ts";
 import { createPiSession } from "./pi-session.ts";
+import type { TokenBudget } from "./large-result/token-budget.ts";
 import { presentationOf } from "./tool-integration.ts";
 import {
   createTranscriptDriver,
@@ -235,6 +236,11 @@ export interface PiRunnerOptions {
    * (no extensions).
    */
   extensionFactories?: ExtensionFactory[];
+  /**
+   * The budget the results of {@link extensionFactories}' tools go through (`largeResultFinisher`):
+   * the session reports to it the room its context has. `null`: no result is budgeted.
+   */
+  toolBudget: TokenBudget | null;
   /** Path where the credential store persists. Defaults to `/tmp/pi-auth/auth.json`. */
   authStoragePath?: string;
   /** Pi SDK thinking level. Defaults to `DEFAULT_MODEL_REASONING_LEVEL`. */
@@ -734,6 +740,7 @@ export class PiRunner {
         : { authPath: this.opts.authStoragePath ?? "/tmp/pi-auth/auth.json" },
       ...(apiKey ? { apiKey } : {}),
       extensionFactories: [...(this.opts.extensionFactories ?? []), ...harnessExtensions],
+      toolBudget: this.opts.toolBudget,
       ...(this.opts.temperature !== undefined ? { temperature: this.opts.temperature } : {}),
       sessionManager: sdk.SessionManager.inMemory(),
       compaction: budget.compaction,

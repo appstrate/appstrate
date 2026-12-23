@@ -128,7 +128,11 @@ type Turn =
   /** Answers `text`, holding the answer until `held` settles: before its headers, or after its first frame. */
   | { text: string; held: Promise<unknown>; at: "headers" | "body" }
   /** `name` may pick among the tools the request declares. */
-  | { toolCall: { name: string | ((declared: string[]) => string); args: unknown } }
+  | {
+      toolCall: { name: string | ((declared: string[]) => string); args: unknown };
+      /** What the usage reports of the prompt (100 otherwise). */
+      promptTokens?: number;
+    }
   | { hang: true }
   | { status: number };
 
@@ -178,7 +182,8 @@ function startModelServer(): ModelServer {
         );
       }
       const base = { id: "chatcmpl-1", object: "chat.completion.chunk", created: 0, model: "m" };
-      const usage = { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 };
+      const prompt = ("promptTokens" in turn && turn.promptTokens) || 100;
+      const usage = { prompt_tokens: prompt, completion_tokens: 10, total_tokens: prompt + 10 };
       if ("toolCall" in turn) {
         return sse([
           {
@@ -1986,6 +1991,33 @@ describe("a run whose plan holds a local source", () => {
     expect(JSON.stringify(await statusOf(runId))).not.toContain(token);
     expectReleased(runId);
   });
+
+  it("shows its results while the model's context has room, across a long loop and a summary", async () => {
+    // The tool answers its arguments: 5 000 estimated tokens a call.
+    const read = { name: "shell__exec", args: { part: "r".repeat(17_480) } };
+    model.turns.push(
+      ...Array.from({ length: 22 }, () => ({ toolCall: read })),
+      { toolCall: read, promptTokens: 125_000 },
+      { text: "Goal: read on." },
+      { toolCall: read },
+      { text: "done" },
+    );
+    const { runId, done } = await launchLocal({
+      required: true,
+      tools: { tools: { [LOCAL]: [{ name: "exec" }] } },
+    });
+    await done;
+
+    expect((await statusOf(runId))?.status).toBe("success");
+    expect(model.requests).toHaveLength(26);
+    const notices = (index: number) =>
+      toolMessage(index).split("Result too large to show inline").length - 1;
+    expect(notices(22)).toBe(0);
+    // The context was reported full: its result is kept aside, and Pi summarizes (request 23).
+    expect(notices(24)).toBe(1);
+    // The read after the summary is shown.
+    expect(notices(25)).toBe(1);
+  }, 30_000);
 
   it("delivers the last local call before the run is closed", async () => {
     await seedPackage({

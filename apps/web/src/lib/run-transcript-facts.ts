@@ -24,6 +24,8 @@ export interface RunTurnRow {
   outputTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
+  /** The wait from the request to the first token. Omitted when not observed. */
+  timeToFirstTokenMs?: number;
   /** Omitted when the turn's start was not observed. */
   latencyMs?: number;
   /** The window `contextTokens` is a share of, when stated. Absent when unknown, never zero. */
@@ -47,6 +49,9 @@ export function runTurnRows(entries: readonly PublicTranscriptEntry[]): RunTurnR
       outputTokens: usage.output_tokens ?? 0,
       cacheReadTokens,
       cacheWriteTokens,
+      ...(entry.time_to_first_token_ms !== undefined
+        ? { timeToFirstTokenMs: entry.time_to_first_token_ms }
+        : {}),
       ...(entry.latency_ms !== undefined ? { latencyMs: entry.latency_ms } : {}),
       ...(entry.context_window !== undefined ? { contextWindow: entry.context_window } : {}),
       ...(entry.context_window_assumed ? { contextWindowAssumed: true as const } : {}),

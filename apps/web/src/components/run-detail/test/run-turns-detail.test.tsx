@@ -16,6 +16,7 @@ import agentsFr from "../../../locales/fr/agents.json";
 import i18n, { i18nReady } from "../../../i18n.ts";
 import type { RunTurnRow } from "../../../lib/run-transcript-facts.ts";
 import { formatWindowPercent } from "@appstrate/ui/context-window";
+import { formatDuration } from "../../../lib/format-duration.ts";
 import { formatNumber } from "../../../lib/format-number.ts";
 import { RunTurnsDetail } from "../run-turns-detail.tsx";
 
@@ -91,6 +92,32 @@ describe("TurnsTable with a known context window", () => {
     expect(swapped).toContain(formatWindowPercent(0.95, i18n.language));
     expect(swapped).not.toContain(formatWindowPercent(0.19, i18n.language));
     expect(swapped).toContain('style="width:95%"');
+  });
+});
+
+describe("TurnsTable durations", () => {
+  /** The text of each cell of a turn's row, its index left out. */
+  const cells = (row: RunTurnRow): string[] =>
+    [...render([row]).matchAll(/<td[^>]*>(.*?)<\/td>/g)].map(([, cell]) =>
+      cell!.replace(/<[^>]*>/g, ""),
+    );
+
+  it("shows the wait for the first token before the latency, under its own header", () => {
+    expect(cells({ ...turn(0, 50_000), timeToFirstTokenMs: 820 }).slice(-2)).toEqual([
+      formatDuration(820),
+      formatDuration(1_500),
+    ]);
+    const headers = [...render(TURNS).matchAll(/<th [^>]*scope="col"[^>]*>(.*?)<\/th>/g)];
+    expect(headers.slice(-2).map(([, header]) => header)).toEqual([
+      agentsFr["run.turnFirstToken"],
+      agentsFr["run.turnLatency"],
+    ]);
+  });
+
+  it("shows a dash for a wait not observed, and 0 for one that is", () => {
+    const wait = (row: RunTurnRow) => cells(row).slice(-2)[0];
+    expect(wait(turn(0, 50_000))).toBe("—");
+    expect(wait({ ...turn(0, 50_000), timeToFirstTokenMs: 0 })).toBe(formatDuration(0));
   });
 });
 

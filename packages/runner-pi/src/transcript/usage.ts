@@ -76,22 +76,27 @@ export interface ModelRequestMeter {
    * session's first request.
    */
   subscribe(listener: (request: MeteredRequest) => void): void;
+  /** When a settled request was sent; `undefined` for one the meter did not see. */
+  startedAt(request: MeteredRequest): number | undefined;
   /** Resolves once every request started so far has settled. */
   settled(): Promise<void>;
 }
 
-export function createModelRequestMeter(): ModelRequestMeter {
+export function createModelRequestMeter(now: () => number = Date.now): ModelRequestMeter {
   const listeners: Array<(request: MeteredRequest) => void> = [];
   const inFlight = new Set<Promise<void>>();
+  const starts = new WeakMap<MeteredRequest, number>();
   return {
     install(runtime) {
       const next = runtime.streamSimple.bind(runtime);
       runtime.streamSimple = (model, context, options) => {
+        const startedAt = now();
         const stream = next(model, context, options);
         // Registered now: the result settles with the stream's terminal event, so this runs
         // before the session's own read of that event.
         const settled = stream.result().then(
           (message) => {
+            starts.set(message, startedAt);
             for (const listener of listeners) {
               try {
                 listener(message);
@@ -110,6 +115,7 @@ export function createModelRequestMeter(): ModelRequestMeter {
     subscribe(listener) {
       listeners.push(listener);
     },
+    startedAt: (request) => starts.get(request),
     async settled() {
       await Promise.allSettled([...inFlight]);
     },

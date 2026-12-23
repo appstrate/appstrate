@@ -14,7 +14,7 @@ import type { ModelCost } from "@appstrate/core/module";
 import { createTranscriptDriver, type UsageSnapshot } from "../src/transcript/driver.ts";
 import { createModelRequestMeter, type ModelRequestMeter } from "../src/transcript/usage.ts";
 import { piTokenCostUsd } from "../src/pi-model.ts";
-import { createFakeSession, runAgainstStub, stubGatewayModel } from "./helpers.ts";
+import { createFakeSession, entriesOf, runAgainstStub, stubGatewayModel } from "./helpers.ts";
 
 type Counts = { input: number; output: number; cacheRead: number; cacheWrite: number };
 
@@ -328,5 +328,36 @@ describe("model request meter — a run's session", () => {
     expect(requests).toHaveLength(1);
     expect(sink.finalized?.status).toBe("success");
     expect(sink.finalized?.usage).toMatchObject({ input_tokens: 7, output_tokens: 3 });
+  });
+
+  it("times a real Pi request to its first token, its headers having come before", async () => {
+    const chunk = {
+      id: "chatcmpl_1",
+      object: "chat.completion.chunk",
+      choices: [{ index: 0, delta: { role: "assistant", content: "done" }, finish_reason: "stop" }],
+    };
+    const { sink } = await runAgainstStub({
+      model: stubGatewayModel("openai-completions"),
+      runner: { modelRetry: false },
+      respond: () =>
+        new Response(
+          new ReadableStream({
+            async start(controller) {
+              // A comment opens the response: no token.
+              controller.enqueue(": open\n\n");
+              await Bun.sleep(200);
+              controller.enqueue(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`);
+              controller.close();
+            },
+          }),
+          { headers: { "content-type": "text/event-stream" } },
+        ),
+    });
+
+    const waits = entriesOf(sink.events).flatMap((entry) =>
+      entry.kind === "message" && entry.role === "assistant" ? [entry.time_to_first_token_ms] : [],
+    );
+    expect(waits).toHaveLength(1);
+    expect(waits[0]).toBeGreaterThanOrEqual(195);
   });
 });

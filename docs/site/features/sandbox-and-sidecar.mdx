@@ -58,7 +58,7 @@ Every target, and every redirect hop, is checked three ways: a literal check aga
 
 ### Large results
 
-The text output of a tool above an inline cap, from `api_call` as well as from the tools of an MCP-backed integration, is not pushed into the model's context. It is kept for the run, and the model receives a link it reads in chunks, or, when the run has a workspace, a file under `resources/`. See [Tools](/features/tools#integration-tools). A file or resource that a local integration's tool links to in its result is read with it, up to 1 MiB each and 2 MiB for the whole result (Preview); past that, the result says why it was left out.
+The text output of a tool above an inline cap, or for which the model's context has no room left, from `api_call` as well as from the tools of an MCP-backed integration, is not pushed into the model's context. It is kept for the run, and the model receives a link it reads in chunks, or, when the run has a workspace, a file under `resources/`. See [Tools](/features/tools#integration-tools). A file or resource that a local integration's tool links to in its result is read with it, up to 1 MiB each and 2 MiB for the whole result (Preview); past that, the result says why it was left out.
 
 ## Network policy
 

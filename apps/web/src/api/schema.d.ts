@@ -9920,6 +9920,7 @@ export interface components {
             finish_reason?: "stop" | "length" | "content_filter" | "tool_call" | "compaction" | "error" | "cancelled";
             model?: string;
             usage?: components["schemas"]["TokenUsage"];
+            time_to_first_token_ms?: number;
             latency_ms?: number;
             context_window?: number;
             /** @constant */

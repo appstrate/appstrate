@@ -959,6 +959,7 @@ function makeReadResourceExtension(
     uriDescription:
       "The resource URI. A skill's file sits next to its SKILL.md: replace `SKILL.md` in the skill's URI with the file's path.",
     resolve: async (uri) => largeResults.resolve(uri),
+    toolBudget: largeResults.tokenBudget,
     async render(uri, toolCallId, execSignal) {
       const callSignal = execSignal ?? signal;
       const skillSpace = parseSkillUri(uri)?.spaceId;

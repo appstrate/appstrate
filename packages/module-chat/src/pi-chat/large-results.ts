@@ -17,7 +17,6 @@ import { linkLargeToolResult } from "@appstrate/runner-pi/read-resource-tool";
 import { piChatMaxConcurrency } from "./concurrency.ts";
 
 type LargeResultStore = ReturnType<typeof createLargeResultStore>;
-type TurnBudget = Parameters<LargeResultStore["open"]>[1];
 type KeptText = NonNullable<ReturnType<LargeResultStore["read"]>>;
 
 /**
@@ -62,8 +61,10 @@ export interface LinkedToolResult {
 export interface TurnLargeResults {
   /** The turn's id: the owner segment of its links. */
   readonly id: string;
+  /** What {@link link} spends, and `read_resource`: the turn's session reports its room to it. */
+  readonly tokenBudget: ReturnType<LargeResultStore["open"]>["tokenBudget"];
   /**
-   * The budget-and-link step of one tool result: text over the turn's budget is kept and
+   * The budget-and-link step of one tool result: text over the budget is kept and
    * replaced by a link notice. `source` names what produced it, in the store's logs. Refused
    * once the turn released its links, which a late call would otherwise hold past the turn.
    */
@@ -79,11 +80,11 @@ export interface TurnLargeResults {
 
 /**
  * Open the large results of a new turn of `caller`. Synchronous: a turn awaits nothing more
- * before its first model request. `budget` sizes the turn's token budget on the model's window.
+ * before its first model request.
  */
 export function openTurnLargeResults(
   caller: { orgId: string; userId: string },
-  options: { budget?: TurnBudget; store?: LargeResultStore } = {},
+  options: { store?: LargeResultStore } = {},
 ): TurnLargeResults {
   const kept = options.store ?? chatLargeResultStore();
   const owner = {
@@ -92,10 +93,11 @@ export function openTurnLargeResults(
     userId: caller.userId,
     id: crypto.randomUUID(),
   };
-  const deps = kept.open(owner, options.budget);
+  const deps = kept.open(owner);
   let released = false;
   return {
     id: owner.id,
+    tokenBudget: deps.tokenBudget,
     link(result, source) {
       if (released) throw new Error("This chat turn has ended: its tool results are not kept.");
       const held = new Set(deps.blobStore.list().map((blob) => blob.uri));

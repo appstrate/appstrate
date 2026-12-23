@@ -36,11 +36,9 @@ export type LargeResultOwner =
       id: string;
     };
 
-export type LargeResultBudgetOptions = ConstructorParameters<typeof TokenBudget>[0];
-
 export interface LargeResultStore {
-  /** The owner's budget and blobs, created on first use with `budget`. */
-  open(owner: LargeResultOwner, budget?: LargeResultBudgetOptions): ToolOutputBudgetDeps;
+  /** The owner's budget and blobs, created on first use. */
+  open(owner: LargeResultOwner): ToolOutputBudgetDeps;
   /** The text behind `uri` when `owner` produced it, else `null`. */
   read(owner: LargeResultOwner, uri: string): ResourceText | null;
   /** Drop the owner's blobs and budget. */
@@ -62,13 +60,13 @@ export function createLargeResultStore(options: {
         : [owner.kind, owner.orgId, owner.userId, owner.id],
     );
   return {
-    open(owner, budget) {
+    open(owner) {
       const key = keyOf(owner);
       let scope = scopes.get(key);
       if (!scope) {
         scope = {
           blobStore: new PooledBlobStore(owner.id, options.maxBytesPerOwner, pool),
-          tokenBudget: new TokenBudget(budget),
+          tokenBudget: new TokenBudget(),
         };
         scopes.set(key, scope);
       }

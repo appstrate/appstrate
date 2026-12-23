@@ -552,14 +552,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     if (!host && specs.length > 0) {
       throw new Error(`Run ${runId} has no row its integrations could act for`);
     }
-    const budget = largeResults.open(owner, {
-      ...(plan.llmConfig.contextWindow != null
-        ? { contextWindowTokens: plan.llmConfig.contextWindow }
-        : {}),
-      ...(plan.llmConfig.contextWindow != null && plan.llmConfig.maxTokens != null
-        ? { reserveTokens: plan.llmConfig.maxTokens }
-        : {}),
-    });
+    const budget = largeResults.open(owner);
     const required = requiredIntegrationIds(plan);
     const locals = specs.filter((spec) => spec.sourceKind === "local");
     // An invariant of the launch's verdict (`sandboxMissingFor`, `run-pipeline.ts`): a run
@@ -745,10 +738,12 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
         readResourceToolFactory({
           description: describeRunResources(resources),
           resolve: createRunResourceResolver(resources, largeResults, owner),
+          toolBudget: budget.tokenBudget,
           hasWorkspace: workspace !== null,
         }),
         ...bound.extensions,
       ],
+      toolBudget: budget.tokenBudget,
       modelRequests: bound.modelRequests,
       launch: { startedAt: launchedAt, phases: { tool_sources_ms: sourcesMs } },
       ...(outputSchema ? { outputSchema } : {}),

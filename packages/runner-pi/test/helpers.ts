@@ -283,6 +283,7 @@ export class ScriptedPiRunner extends PiRunner {
       },
       systemPrompt: "you are a test",
       task: "do the test",
+      toolBudget: null,
       ...opts,
     });
   }
@@ -325,6 +326,7 @@ export function createManualMeter(): ModelRequestMeter & {
     subscribe(listener) {
       listeners.push(listener);
     },
+    startedAt: () => undefined,
     async settled() {
       await Promise.allSettled([...inFlight]);
     },
@@ -406,6 +408,7 @@ export async function runAgainstStub(opts: {
       cwd: scratch,
       agentDir: join(scratch, "agent"),
       authStoragePath: join(scratch, "auth.json"),
+      toolBudget: null,
       ...opts.runner,
       model: opts.model(server.url.origin),
     });

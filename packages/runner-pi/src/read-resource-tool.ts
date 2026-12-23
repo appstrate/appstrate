@@ -10,6 +10,7 @@
  * reader (`./large-result/reader.ts`).
  */
 
+import { estimateTokens } from "@appstrate/core/token-budget";
 import type { CallToolResult } from "@appstrate/mcp-transport";
 import {
   CHUNK_REQUEST_PROPERTIES,
@@ -26,6 +27,7 @@ import {
   spillTextIfOverBudget,
   type ToolOutputBudgetDeps,
 } from "./large-result/tool-output-spill.ts";
+import type { TokenBudget } from "./large-result/token-budget.ts";
 import { withApiCallStatusLine } from "./api-call-files.ts";
 import { callToolResultToPi, mcpContentToPi } from "./mcp-forward.ts";
 import { spillResourcesToWorkspace } from "./resource-spill.ts";
@@ -53,6 +55,8 @@ export type ReadResourceToolOptions = {
   description: string;
   uriDescription?: string;
   resolve: ResourceResolver;
+  /** The loop's budget: the text of every read is recorded on it. `null`: the loop has none. */
+  toolBudget: TokenBudget | null;
 } & (
   | {
       /** Told on an unknown URI. */
@@ -77,6 +81,12 @@ const linkNotHeld = (uri: string): string =>
   "gives a new link.";
 
 export function readResourceToolFactory(options: ReadResourceToolOptions): ExtensionFactory {
+  const recorded = (result: ToolExecuteResult): ToolExecuteResult => {
+    for (const block of result.content) {
+      if (block.type === "text") options.toolBudget?.record(estimateTokens(block.text));
+    }
+    return result;
+  };
   return (pi: ExtensionAPI) => {
     pi.registerTool({
       name: READ_RESOURCE_TOOL,
@@ -111,17 +121,17 @@ export function readResourceToolFactory(options: ReadResourceToolOptions): Exten
                 `Call ${READ_RESOURCE_TOOL} again with its \`uri\` alone.`,
             );
           }
-          return options.render(uri, toolCallId, signal);
+          return recorded(await options.render(uri, toolCallId, signal));
         }
         const chunk = readChunk(source, request);
         const summary = chunkSummary(uri, chunk);
-        return {
+        return recorded({
           content: [
             { type: "text" as const, text: JSON.stringify(summary) },
             { type: "text" as const, text: chunk.text },
           ],
           details: summary,
-        };
+        });
       },
     });
   };
