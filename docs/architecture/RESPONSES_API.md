@@ -12,7 +12,7 @@ transcript under the same rules and cancels with the same cancel. It stores noth
 | `POST /api/responses/{id}/cancel` | `POST /api/runs/{id}/cancel`                                  |
 
 Code: `apps/api/src/routes/responses.ts` (guards and transport), `apps/api/src/services/responses/`
-(`request.ts` reads a request, `items.ts` projects the transcript, `response.ts` builds the object,
+(`request.ts` reads a request, `references.ts` the items it names by id, `items.ts` projects the transcript, `response.ts` builds the object,
 `follow.ts` follows a run, `held-body.ts` keeps the connection, `error.ts` the refusals, `schema.ts`
 the wire format, from which the OpenAPI schemas are derived).
 
@@ -30,6 +30,9 @@ credential bound to a space, an API key or an end user's token, needs no header;
 - `input`, a text or a list of messages, becomes the agent's input: the user messages that end the
   list, joined by a blank line, go to its `message` field, and what precedes them to its `history`
   field, a list of `{ role, text }`. Tool calls and reasoning are dropped, images and files refused.
+  An `item_reference`, the way a client sends back an item of a stored response, is first replaced by
+  the item it names (`references.ts`): the item's id names its run, which is read as
+  `GET /api/responses/{id}` reads it, so an item of a run the caller may not read is a missing one.
   The agent's own schema then judges the whole, as at any launch. An agent that declares no `message`
   is refused, and so are earlier messages when it declares no `history`.
 - `previous_response_id` is the launch parameter of that name (`RUN_TREES.md`), and `input` then holds

@@ -158,7 +158,7 @@ The user messages that end the list go to `message`, joined by a blank line when
 | Agent's version                        | Must stay the same     | May change                             |
 | Previous run deleted from the platform | Refused                | Works, the platform's copy is not read |
 
-You can send back the `output` of a response as it is: its tool calls and reasoning items are accepted, and dropped. That is why an agent called this way does not remember what its tools read. The two ways exclude each other: `previous_response_id` with earlier messages in `input` is a `400 invalid_request`.
+You can send back the `output` of a response as it is, or each of its items by its id (`item_reference`, for at most 100 responses in one request): its tool calls and reasoning items are accepted, and dropped. That is why an agent called this way does not remember what its tools read. The two ways exclude each other: `previous_response_id` with earlier messages in `input` is a `400 invalid_request`.
 
 ## Stream
 
@@ -318,7 +318,7 @@ The official clients raise it as an `APIError`, with `status`, `code` and `param
 | 401    | `unauthorized`                                 | No valid key. In the `error` event of a stream, the access was [withdrawn](#stop) before the end of the run                                                           |
 | 403    | `forbidden`                                    | The key lacks `agents:run` or `runs:read`                                                                                                                             |
 | 404    | `agent_not_found`, `agent_not_active_in_space` | No such agent in the key's space, or it is switched off there                                                                                                         |
-| 404    | `not_found`                                    | No such response, or one you may not read                                                                                                                             |
+| 404    | `not_found`                                    | No such response or item, or one you may not read                                                                                                                     |
 | 409    | `previous_run_...`                             | The previous response cannot be continued. See [the refusals](/features/runs#what-can-be-continued)                                                                   |
 | 409    | `missing_integration_connection`               | The agent needs a connection that the caller does not have                                                                                                            |
 | 409    | `not_cancellable`                              | The response to cancel has already ended, and the key may not read it                                                                                                 |
@@ -326,6 +326,20 @@ The official clients raise it as an `APIError`, with `status`, `code` and `param
 | 429    | `too_many_streams`                             | The key already holds 64 answers and realtime streams. Close one, or retry after `Retry-After`                                                                        |
 
 Every other refusal of a [launch](/features/runs#from-the-api) keeps its code here, and all the codes are in [Errors](/api/errors). The official clients send a request again by themselves on a `409`, a `429` or a `5xx`; the platform tells them not to (`x-should-retry: false`) when the same request would be refused again, or could launch a second run.
+
+## Other clients
+
+A library or an application that speaks the Responses API reaches an agent the same way: the base URL, the key, and the agent's name as the model. What it must not send is what an agent already has: a system prompt, tools, a temperature.
+
+| Client                            | What to set                                                                                                                                                                                                                                                                   |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Vercel AI SDK                     | `createOpenAI({ baseURL, apiKey })`, without `system`, `tools` or `temperature`. The messages of `useChat` can be sent back as they are when the agent declares `history`                                                                                                     |
+| OpenAI Agents SDK                 | An `Agent` without `instructions`. In Python, pass the model as `OpenAIResponsesModel(model=..., openai_client=...)`: the SDK reads what precedes the `/` of a plain name as a provider                                                                                       |
+| LangChain                         | `ChatOpenAI` with `use_responses_api=True` (`useResponsesApi: true`), without a system message. To continue a response, pass `previous_response_id` yourself: in Python, `use_previous_response_id` ignores the ids of the platform and sends the history                     |
+| LiteLLM                           | The model `openai/responses/@acme/support`. Both `responses()` and `completion()`, which takes the messages of Chat Completions, work                                                                                                                                         |
+| Open WebUI                        | A connection of type **Responses**, with the agent's name typed in its list of models. In the model's settings, turn **Builtin Tools** off. In the admin settings, give the titles, tags and follow-ups another model, or turn them off: each would launch a run of the agent |
+| LlamaIndex                        | `OpenAIResponses` with `additional_kwargs={"temperature": None, "top_p": None, "truncation": "auto", "store": True}`: it sends its own values otherwise                                                                                                                       |
+| Codex CLI and other coding agents | Not possible: they bring their own tools and instructions                                                                                                                                                                                                                     |
 
 ## What is not supported
 

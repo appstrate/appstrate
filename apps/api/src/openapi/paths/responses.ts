@@ -75,7 +75,7 @@ const EXAMPLE = {
   output: [
     {
       type: "message",
-      id: "msg_4821_0",
+      id: "msg_run_cm1abc123def456_4821_0",
       role: "assistant",
       status: "completed",
       content: [{ type: "output_text", text: "Your order left this morning.", annotations: [] }],
@@ -139,7 +139,7 @@ export const responsesPaths = {
                 },
                 input: {
                   description:
-                    "What the user says: a text, or a list of messages. The user messages that end the list go to the agent's `message` field; the messages before them go to its `history` field, a list of `{ role, text }` objects, and are refused when the agent declares none (`400 agent_has_no_history_input`). Texts only; tool calls and reasoning items are accepted and dropped.",
+                    "What the user says: a text, or a list of messages. The user messages that end the list go to the agent's `message` field; the messages before them go to its `history` field, a list of `{ role, text }` objects, and are refused when the agent declares none (`400 agent_has_no_history_input`). Texts only; tool calls and reasoning items are accepted and dropped. An `item_reference` stands for the item of an earlier response it names, which the caller must be able to read (`404 not_found`).",
                   anyOf: [
                     { type: "string" },
                     { type: "array", items: { type: "object", additionalProperties: true } },

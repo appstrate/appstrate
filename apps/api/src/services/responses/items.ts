@@ -6,8 +6,8 @@
  * run was given and the platform's steps are no items.
  *
  * One projection serves the streamed answer, the waited one and a later read, so an item has the
- * same id and content in all three: its id comes from the key a message streams under, which its
- * stored entry carries, or from the entry itself.
+ * same id and content in all three: its id names the run, then the key a message streams under, which
+ * its stored entry carries, or the entry itself.
  */
 
 import {
@@ -74,6 +74,11 @@ function resultText(response: unknown): string {
     return content.map((block: { text: string }) => block.text).join("\n");
   }
   return JSON.stringify(response) ?? "";
+}
+
+/** The run an item's id names. */
+export function runOfItem(itemId: string): string | undefined {
+  return /^(?:msg|mcp)_(run_[^_]+)(?:_|$)/.exec(itemId)?.[1];
 }
 
 /** `emit` receives, in order, the events that build the items; none for a read of what is stored. */
@@ -224,7 +229,7 @@ export function projectOutput(
       entry.finish_reason && CUT_SHORT.has(entry.finish_reason) ? "incomplete" : "completed";
     let rank = 0;
     entry.parts.forEach((part, position) => {
-      if (part.type === "tool_call") return call(part, `mcp_${entry.id}_${position}`);
+      if (part.type === "tool_call") return call(part, `mcp_${runId}_${entry.id}_${position}`);
       if (part.type !== "text" || !part.content) return;
       const placed = written?.texts[rank] ?? openText(textId(key ?? entry.id, rank));
       rank += 1;
@@ -238,7 +243,7 @@ export function projectOutput(
     writeOldest();
   }
 
-  const textId = (message: string, rank: number) => `msg_${message}_${rank}`;
+  const textId = (message: string, rank: number) => `msg_${runId}_${message}_${rank}`;
 
   return {
     entry(entry) {

@@ -101,10 +101,10 @@ describe("a response's output", () => {
       wrote("m2", [text("Two mails.")]),
     ]);
     expect(output).toEqual([
-      expect.objectContaining({ id: "msg_m1_0", type: "message", status: "completed" }),
+      expect.objectContaining({ id: "msg_run_1_m1_0", type: "message", status: "completed" }),
       {
         type: "mcp_call",
-        id: expect.stringMatching(/^mcp_\d+_2$/),
+        id: expect.stringMatching(/^mcp_run_1_\d+_2$/),
         server_label: "gmail",
         name: "search",
         arguments: '{"q":"x"}',
@@ -113,7 +113,7 @@ describe("a response's output", () => {
         error: null,
         approval_request_id: null,
       },
-      expect.objectContaining({ id: "msg_m2_0" }),
+      expect.objectContaining({ id: "msg_run_1_m2_0" }),
     ]);
     expect(contents(output)).toEqual(["Let me look.", "search", "Two mails."]);
     expect(JSON.stringify(output)).not.toMatch(/thought|prompt|task/);

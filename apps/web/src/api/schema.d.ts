@@ -33801,7 +33801,7 @@ export interface operations {
                 "application/json": {
                     /** @description The saved agent, `@scope/name`, and optionally the version to run: `@scope/name@<version, dist-tag, range or draft>`. Without one, its latest published version. The agent's input schema must hold a text field named `message` (`400 agent_has_no_message_input`). */
                     model: string;
-                    /** @description What the user says: a text, or a list of messages. The user messages that end the list go to the agent's `message` field; the messages before them go to its `history` field, a list of `{ role, text }` objects, and are refused when the agent declares none (`400 agent_has_no_history_input`). Texts only; tool calls and reasoning items are accepted and dropped. */
+                    /** @description What the user says: a text, or a list of messages. The user messages that end the list go to the agent's `message` field; the messages before them go to its `history` field, a list of `{ role, text }` objects, and are refused when the agent declares none (`400 agent_has_no_history_input`). Texts only; tool calls and reasoning items are accepted and dropped. An `item_reference` stands for the item of an earlier response it names, which the caller must be able to read (`404 not_found`). */
                     input: string | {
                         [key: string]: unknown;
                     }[];
@@ -33896,7 +33896,7 @@ export interface operations {
                      *       "output": [
                      *         {
                      *           "type": "message",
-                     *           "id": "msg_4821_0",
+                     *           "id": "msg_run_cm1abc123def456_4821_0",
                      *           "role": "assistant",
                      *           "status": "completed",
                      *           "content": [
@@ -34146,7 +34146,7 @@ export interface operations {
                      *       "output": [
                      *         {
                      *           "type": "message",
-                     *           "id": "msg_4821_0",
+                     *           "id": "msg_run_cm1abc123def456_4821_0",
                      *           "role": "assistant",
                      *           "status": "completed",
                      *           "content": [

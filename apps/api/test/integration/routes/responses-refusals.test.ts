@@ -12,6 +12,7 @@ import type { ResponseCreateParamsBase, ResponseInput } from "openai/resources/r
 import { eq } from "drizzle-orm";
 import { runs } from "@appstrate/db/schema";
 import { authHeaders, memberContext } from "../../helpers/auth.ts";
+import { MAX_REFERENCED_RESPONSES } from "../../../src/services/responses/references.ts";
 import { appendTranscriptEntry } from "../../../src/services/state/transcript.ts";
 import { db } from "../../helpers/db.ts";
 import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
@@ -127,13 +128,43 @@ describe("what the Responses API refuses", () => {
         { code: "invalid_request", param: "input[0].content[0]" },
       ],
       [
-        "a reference to a stored item",
-        [{ type: "item_reference", id: "msg_1" }, said("user", "Hi")],
+        "an item that is no message and no trace of one",
+        [{ type: "compaction", encrypted_content: "x" }, said("user", "Hi")],
         { code: "invalid_request", param: "input[0]" },
       ],
     ];
     it.each(cases)("%s", async (_, input, expected) => {
       expect(await create({ input })).toMatchObject({ status: 400, ...expected });
+    });
+
+    it("a reference to more responses than one request may read", async () => {
+      const ended = await Promise.all(
+        Array.from({ length: MAX_REFERENCED_RESPONSES + 1 }, () =>
+          seedRun({
+            packageId: api.agent,
+            orgId: api.ctx.orgId,
+            spaceId: api.ctx.defaultSpaceId,
+            userId: api.ctx.user.id,
+            status: "success",
+            startedAt: new Date(),
+            completedAt: new Date(),
+            result: { output: "Hello" },
+          }),
+        ),
+      );
+      const input: ResponseInput = [
+        ...ended.map(({ id }) => ({ type: "item_reference" as const, id: `msg_${id}` })),
+        said("user", "Hi"),
+      ];
+      expect(await create({ input })).toMatchObject({
+        status: 400,
+        code: "invalid_request",
+        param: `input[${MAX_REFERENCED_RESPONSES}]`,
+      });
+      // One fewer is read, and refused for what the agent takes.
+      expect(await create({ input: input.slice(1) })).toMatchObject({
+        code: "agent_has_no_history_input",
+      });
     });
 
     it("earlier messages beside `previous_response_id`", async () => {
@@ -337,14 +368,28 @@ describe("what the Responses API refuses", () => {
       const theirs = await applicationClient(api.served, other);
       const elsewhere = await seedSpace({ orgId: api.ctx.orgId, name: "Elsewhere" });
       const neighbour = await applicationClient(api.served, api.ctx, { spaceId: elsewhere.id });
-      const { id } = await api.client.responses.create({ model: api.agent, input: "Hi" });
+      const { id, output } = await api.client.responses.create({ model: api.agent, input: "Hi" });
+      const referring = (item: string, client = api.client) =>
+        create(
+          {
+            input: [
+              { type: "item_reference", id: item },
+              { role: "user", content: "Hi" },
+            ],
+          },
+          client,
+        );
 
       const missing = await refusal(() => theirs.responses.retrieve("run_missing"));
       expect(missing).toMatchObject({ status: 404, code: "not_found" });
+      for (const item of ["msg_1", "msg_run_missing_1_0", `${output[0]!.id}1`]) {
+        expect(await referring(item)).toMatchObject({ status: 404, code: "not_found" });
+      }
       for (const client of [theirs, neighbour]) {
         expect(await refusal(() => client.responses.retrieve(id))).toEqual(missing);
         expect(await refusal(() => client.responses.cancel(id))).toEqual(missing);
         expect(await create({ previous_response_id: id }, client)).toMatchObject({ status: 404 });
+        expect(await referring(output[0]!.id!, client)).toMatchObject({ status: 404 });
       }
       // The run is its owner's still.
       expect((await api.client.responses.retrieve(id)).id).toBe(id);

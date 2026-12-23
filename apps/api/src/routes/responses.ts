@@ -40,6 +40,7 @@ import {
   type RunReader,
 } from "../services/responses/follow.ts";
 import { holdBody } from "../services/responses/held-body.ts";
+import { resolveReferences } from "../services/responses/references.ts";
 import {
   assertSupportedParameters,
   parseCreateRequest,
@@ -270,7 +271,7 @@ export function createResponsesRouter() {
     runLaunchIdempotency(),
     async (c) => {
       const body = await readCreateRequest(c);
-      const input = readInput(body.input);
+      const input = readInput(await resolveReferences(body.input, (runId) => runReader(c, runId)));
       if (body.previous_response_id && input.earlier.length > 0) {
         throw invalidRequest(
           "`previous_response_id` already holds the conversation: send only the new message in `input`",

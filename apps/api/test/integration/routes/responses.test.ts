@@ -157,6 +157,40 @@ describe("the Responses API", () => {
       });
     });
 
+    it("reads an item sent by its id as the item itself", async () => {
+      const talker = await seedServedAgent(api.ctx, "talker", {
+        ...NOTE_TOOL,
+        fields: CONVERSATION_FIELDS,
+        output: { schema: { type: "object", properties: { city: { type: "string" } } } },
+      });
+      script(
+        { name: "note", arguments: { content: "A fact" } },
+        { name: "output", arguments: { data: { city: "Lyon" } } },
+        "Delivered.",
+      );
+      const first = await api.client.responses.create({ model: talker, input: "Which city?" });
+      expect(first.output.map(({ type }) => type)).toContain("mcp_call");
+
+      await api.client.responses.create({
+        model: talker,
+        input: [
+          { role: "user", content: "Which city?" },
+          ...first.output.map(({ id }) => ({ type: "item_reference" as const, id: id! })),
+          { role: "user", content: "And its river?" },
+        ],
+      });
+
+      const [, second] = await db.select().from(runs).orderBy(runs.startedAt);
+      expect(second!.input).toEqual({
+        message: "And its river?",
+        history: [
+          { role: "user", text: "Which city?" },
+          ...texts(first).map((text) => ({ role: "assistant", text })),
+        ],
+      });
+      expect(texts(first)).toContain('{"city":"Lyon"}');
+    });
+
     it("gives the output of an agent that declares one as its last message, in JSON", async () => {
       const typed = await seedServedAgent(api.ctx, "typed", {
         output: { schema: { type: "object", properties: { n: { type: "number" } } } },
