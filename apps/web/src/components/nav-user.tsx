@@ -6,6 +6,7 @@ import { DOCS_URL, SUPPORT_URL } from "@/lib/external-links";
 import { BookOpen, Check, FileText, LifeBuoy, LogOut, Palette, Settings } from "lucide-react";
 import { accountPath } from "../lib/addresses";
 import { useAuth } from "../hooks/use-auth";
+import { useOrganizationMenu } from "../hooks/use-organization-menu";
 import { useViewer } from "../hooks/use-viewer";
 import type { SpaceViewer } from "../lib/identity-tile-props";
 import { useTheme } from "../stores/theme-store";
@@ -30,9 +31,33 @@ function UserAvatar({ viewer, className }: { viewer: SpaceViewer; className: str
   return <IdentityTile seed={viewer.id} label={viewer.name} shape="round" className={className} />;
 }
 
+/** What concerns the organization of the address, headed by its name. */
+function OrganizationSection() {
+  const { t } = useTranslation();
+  const menu = useOrganizationMenu();
+  if (!menu) return null;
+  return (
+    <>
+      <div role="group" aria-label={menu.name}>
+        <DropdownMenuLabel className="text-muted-foreground font-medium md:text-xs">
+          <span className="block min-w-0 truncate md:max-w-64">{menu.name}</span>
+        </DropdownMenuLabel>
+        {menu.items.map(({ to, icon: Icon, labelKey }) => (
+          <DropdownMenuLinkItem key={to} render={<Link to={to} />}>
+            <Icon />
+            {t(labelKey, { ns: "settings" })}
+          </DropdownMenuLinkItem>
+        ))}
+      </div>
+      <DropdownMenuSeparator />
+    </>
+  );
+}
+
 interface NavUserProps {
   /**
-   * `row` is the full-width identity line at the foot of the sidebar (avatar, name, email).
+   * `row` is the full-width identity line at the foot of the sidebar (avatar, name, email), whose
+   * menu also holds the organization's section.
    * `minimal` is the round avatar button at the end of the Instance shell's header, with only
    * the entries that need no organization.
    */
@@ -102,6 +127,7 @@ export function NavUser({ variant }: NavUserProps) {
           </div>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
+        {row && <OrganizationSection />}
         {!minimal && (
           <DropdownMenuLinkItem render={<Link to={accountPath()} />}>
             <Settings />

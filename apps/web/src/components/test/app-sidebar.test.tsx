@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The shell's entries are the same in and out of « Tous les espaces »: the catalogue names no
- * space (its add menu names each deed's), so its entry is judged as its page is, by the route's
- * verdict, and opens without asking for a space.
+ * The one sidebar of the Studio and the chat, and its profile menu. The catalogue names no space
+ * (its add menu names each deed's), so its entry is judged as its page is, by the route's verdict,
+ * and opens without asking for a space.
  */
 
-import { afterAll, describe, expect, it } from "bun:test";
+import { afterAll, afterEach, describe, expect, it } from "bun:test";
 import { SidebarProvider } from "@appstrate/ui/components/sidebar";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 
+const appConfig = { features: {} as Record<string, boolean>, trustedOrigins: [] };
 installFakeStorage({
-  __APP_CONFIG__: { features: {}, trustedOrigins: [] },
+  __APP_CONFIG__: appConfig,
   location: { pathname: "/", origin: "http://localhost" },
   matchMedia: () => ({
     matches: false,
@@ -40,6 +41,8 @@ afterAll(() => {
 
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { AppSidebar } = await import("../app-shell.tsx");
+const { useOrganizationMenu } = await import("../../hooks/use-organization-menu.ts");
+const { render: renderAt } = await import("../../test/render.tsx");
 const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
 
 await i18nReady;
@@ -75,12 +78,7 @@ const sidebar = (overview: boolean, workingReads = false, orgReads = workingRead
   );
 };
 
-/** Whether the Catalogue entry shows: its menu is always drawn, `hidden` when not offered. */
-function catalogueShown(html: string): boolean {
-  const entry = html.indexOf("<span>Catalogue</span>");
-  const menu = html.slice(html.lastIndexOf("<ul", entry), entry);
-  return entry >= 0 && !menu.slice(0, menu.indexOf(">")).includes("hidden");
-}
+const catalogueShown = (html: string) => html.includes("<span>Catalogue</span>");
 
 describe("the sidebar in « Tous les espaces »", () => {
   it("offers the Catalogue where its route opens, across spaces as in one space", () => {
@@ -107,20 +105,90 @@ describe("the sidebar in « Tous les espaces »", () => {
   });
 });
 
-describe("the sidebar of a role without the Studio", () => {
-  it("offers the Catalogue in the chat: it belongs to the organization, not to a product", () => {
-    const html = renderInSpace(
-      <SidebarProvider>
-        <AppSidebar product="chat" />
-      </SidebarProvider>,
-      {
-        spanning: false,
-        queryClient: memberSpaceClient([
-          testSpace("spc_a", ["chat:read", "spaces:read"], "Atelier", { studio: false }),
-        ]),
-      },
+describe("the profile menu's section", () => {
+  afterEach(() => {
+    appConfig.features = {};
+  });
+
+  /** The section as read: its heading, then each entry's label and address. */
+  function Section() {
+    const menu = useOrganizationMenu();
+    return (
+      <pre>
+        {JSON.stringify(
+          menu && [
+            menu.name,
+            ...menu.items.map(({ labelKey, to }) => [i18n.t(labelKey, { ns: "settings" }), to]),
+          ],
+        )}
+      </pre>
     );
-    expect(catalogueShown(html)).toBe(true);
+  }
+  const read = (html: string): unknown => JSON.parse(html.match(/<pre>(.*)<\/pre>/s)?.[1] ?? "");
+  const section = (
+    rest: "dashboard" | "chat",
+    permissions: string[],
+    { studio = true, spanning = false }: { studio?: boolean; spanning?: boolean } = {},
+  ) =>
+    read(
+      renderInSpace(<Section />, {
+        spanning,
+        readSpace: false,
+        rest,
+        queryClient: memberSpaceClient([testSpace("spc_a", permissions, "Atelier", { studio })]),
+      }),
+    );
+
+  it("lists the reader's pages, the catalogue and the settings under the organization's name", () => {
+    appConfig.features = { mcp: true };
+    for (const rest of ["dashboard", "chat"] as const) {
+      expect(section(rest, ["spaces:read"])).toEqual([
+        "Acme",
+        ["Mon accès", "/o/acme/me/access"],
+        ["Connecter une application", "/o/acme/me/apps"],
+        ["Catalogue", "/o/acme/catalogue"],
+        ["Paramètres", "/o/acme/settings"],
+      ]);
+    }
+  });
+
+  it("keeps the catalogue and the settings within reach of a role that shows only the chat", () => {
+    expect(section("chat", ["chat:read", "spaces:read"], { studio: false })).toEqual([
+      "Acme",
+      ["Mon accès", "/o/acme/me/access"],
+      ["Catalogue", "/o/acme/catalogue"],
+      ["Paramètres", "/o/acme/settings"],
+    ]);
+  });
+
+  it("offers « Connecter une application » where either of its modules is loaded", () => {
+    for (const [features, offered] of [
+      [{}, false],
+      [{ oidc: true }, true],
+      [{ mcp: true }, true],
+    ] as const) {
+      appConfig.features = features;
+      const shown = JSON.stringify(section("chat", [])).includes("Connecter une application");
+      expect({ features, shown }).toEqual({ features, shown: offered });
+    }
+  });
+
+  it("leaves the catalogue out for a role its page refuses, in a space and across them", () => {
+    for (const spanning of [false, true]) {
+      expect(section("dashboard", ["runs:read"], { spanning })).toEqual([
+        "Acme",
+        ["Mon accès", "/o/acme/me/access"],
+        ["Paramètres", "/o/acme/settings"],
+      ]);
+    }
+  });
+
+  it("is absent where the address names no organization, as in the Instance shell", () => {
+    const html = renderAt(<Section />, {
+      queryClient: memberSpaceClient([testSpace("spc_a", ["spaces:read"])]),
+      initialEntries: ["/"],
+    });
+    expect(read(html)).toBeNull();
   });
 });
 
@@ -169,16 +237,22 @@ describe("the drawer's footer", () => {
       <SidebarProvider>
         <AppSidebar product={product} />
       </SidebarProvider>,
-      { spanning: false, queryClient: memberSpaceClient([testSpace("spc_a", ["runs:read"])]) },
+      {
+        spanning: false,
+        queryClient: memberSpaceClient([testSpace("spc_a", ["runs:read", "spaces:read"])]),
+      },
     );
 
-  it("carries the same Settings entry in the chat as in Studio, on every format", () => {
+  it("leaves the catalogue and the settings to the navigation and the profile menu", () => {
     for (const product of ["chat", "studio"] as const) {
       const html = render(product);
-      const entry = html.indexOf("<span>Paramètres</span>");
-      expect(entry).toBeGreaterThan(-1);
-      expect(html.slice(html.lastIndexOf("<ul", entry), entry)).not.toContain("max-md:hidden");
+      const foot = html.slice(html.indexOf('data-sidebar="footer"'));
+      expect(foot).toContain('aria-label="Menu utilisateur"');
+      expect(foot).not.toContain('data-sidebar="menu-button"');
     }
+    // The chat's sidebar keeps its room for the conversations.
+    expect(catalogueShown(render("chat"))).toBe(false);
+    expect(render("chat")).not.toContain("/o/acme/settings");
   });
 });
 
