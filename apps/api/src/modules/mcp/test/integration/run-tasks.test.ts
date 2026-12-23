@@ -42,8 +42,10 @@ import {
   scriptModel,
   seedScriptedModel,
 } from "../../../../../test/helpers/scripted-model.ts";
+import { seedTurn } from "../../../../../test/helpers/conversation-fixtures.ts";
 import {
   seedAgent,
+  seedPublishedVersion,
   seedRun,
   seedSpace,
   seedSpaceMember,
@@ -51,6 +53,7 @@ import {
 import { installRuntimeBoundSystemPackages } from "../../../../../test/helpers/runtime-bound-system-packages.ts";
 import { appendTranscriptEntry } from "../../../../services/state/transcript.ts";
 import { drainAudits } from "../../../../services/audit.ts";
+import { activatePackage } from "../../../../services/space-packages.ts";
 import {
   inProcessRunTransport,
   setInProcessRunTransport,
@@ -229,7 +232,7 @@ describe("start_run as an MCP task", () => {
     expect(withoutIds(completed.result)).toEqual(withoutIds(plain));
   }, 30_000);
 
-  it("completes a failed run with isError, over the payload a plain call returns", async () => {
+  it("completes a failed run with the result a plain call returns", async () => {
     scriptRun("failed");
     const params = launchParams();
     const { taskId } = await result(pinned, "tools/call", params);
@@ -238,13 +241,36 @@ describe("start_run as an MCP task", () => {
     const completed = await getTask(pinned, taskId as string);
     expect(completed.status).toBe("completed");
     expect(completed.error).toBeUndefined();
-    const failure = completed.result as Result;
-    expect(failure.isError).toBe(true);
-    expect(failure.structuredContent).toMatchObject({ status: "failed", done: true });
 
-    const plain = await result(pinned, "tools/call", params, false);
-    expect(withoutIds(failure.structuredContent)).toEqual(withoutIds(plain.structuredContent));
-    expect(withoutIds(failure.content)).toEqual(withoutIds(plain.content));
+    const { _meta, ...plain } = await result(pinned, "tools/call", params, false);
+    expect(plain).toMatchObject({ structuredContent: { status: "failed", done: true } });
+    expect(withoutIds(completed.result)).toEqual(withoutIds(plain));
+  }, 30_000);
+
+  it("continues a finished run, the new run being the task", async () => {
+    await seedPublishedVersion(agentId, "1.0.0");
+    await activatePackage({ orgId: owner.orgId, spaceId: owner.defaultSpaceId }, agentId);
+    scriptModel(async () => "Done");
+    const previous = await seedTurn(owner, agentId);
+    const [scope, name] = agentId.split("/");
+    const { taskId } = await result(pinned, "tools/call", {
+      name: "start_run",
+      arguments: {
+        kind: "agent",
+        scope,
+        name,
+        input: { message: "And then?" },
+        previous_response_id: previous.id,
+        modelId,
+      },
+    });
+    const runId = runIdOf(taskId);
+    expect(runId).not.toBe(previous.id);
+    expect(await runEnded(runId)).toMatchObject({ previousRunId: previous.id });
+    expect(await getTask(pinned, taskId as string)).toMatchObject({
+      status: "completed",
+      result: { structuredContent: { id: runId, status: "success" } },
+    });
   }, 30_000);
 
   it("names the integrations a run started without, as a plain call does", async () => {
@@ -281,7 +307,7 @@ describe("start_run as an MCP task", () => {
     for (const { message } of warningsOf(completed)) expect(message).toBeString();
   }, 30_000);
 
-  it("completes a run that ran out of time with isError", async () => {
+  it("completes a run that ran out of time, whose result says so", async () => {
     const { taskId } = await seedOwnRun({
       status: "timeout",
       error: "Run timed out",
@@ -289,7 +315,7 @@ describe("start_run as an MCP task", () => {
     });
     expect(await getTask(pinned, taskId)).toMatchObject({
       status: "completed",
-      result: { isError: true, structuredContent: { status: "timeout", error: "Run timed out" } },
+      result: { isError: false, structuredContent: { status: "timeout", error: "Run timed out" } },
     });
   });
 
@@ -384,8 +410,7 @@ describe("start_run as an MCP task", () => {
     expect(task.statusMessage).toBe("Three of five pages read");
     expect(task.createdAt).toBe(run.startedAt.toISOString());
     expect(Date.parse(task.lastUpdatedAt as string)).toBeGreaterThan(run.startedAt.getTime());
-    // Half its age.
-    expect(task.pollIntervalMs).toBeWithin(20_000, 25_000);
+    expect(task.pollIntervalMs).toBe(10_000);
   });
 
   describe("a task the caller does not reach is not found", () => {

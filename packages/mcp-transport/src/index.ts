@@ -71,6 +71,7 @@ export {
   jsonRpcErrorOf,
   stoppedOutcome,
   toolCallEnd,
+  walkPages,
   wrapClient,
   type AppstrateMcpClient,
   type ListedSkillEntry,

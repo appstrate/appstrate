@@ -1990,10 +1990,7 @@ const INLINE_ONLY_START_RUN_PROPERTIES: Record<string, object> = {
   },
 };
 
-/**
- * How a run's routes are reached: trusted in-process dispatch, with the caller's auth and the
- * self-dispatch marker (same as `invoke_operation`).
- */
+/** Reaches a run's routes in-process, with the caller's auth, as `invoke_operation` does. */
 export function startRunClient(ctx: McpToolContext, signal?: AbortSignal) {
   return {
     origin: ctx.origin,
@@ -2053,10 +2050,6 @@ function buildStartRunTool(ctx: McpToolContext, inline: boolean): AppstrateToolD
       `. ${START_RUN_WARNINGS_PHRASE}. If its wait ends first, it ` +
       `returns \`done:false\` with the run \`id\`. ${chat ? START_RUN_CHAT_RESUME : START_RUN_RESUME_INSTRUCTION} ` +
       "After `done:true`, do NOT call `getRun` to wait; the run is over. " +
-      (chat
-        ? ""
-        : "Unless `wait` is `0`, a client that supports MCP tasks follows the run itself and " +
-          "brings back this same result when it ends. ") +
       "File deliverables: every file the run publishes, with its `publish_file` tool or, with a " +
       "workspace, by writing it under `outputs/`, is returned here as a `resource_link`" +
       (inline
@@ -2291,7 +2284,6 @@ function buildStartRunTool(ctx: McpToolContext, inline: boolean): AppstrateToolD
       outcome: "invoked",
     });
 
-    // A client that takes tasks follows the run itself, from the run's own state.
     if (waitSeconds > 0 && extra.createTask) return extra.createTask(launch.launchRecord);
 
     const stopProgress = startRunProgress(ctx, extra, runId);

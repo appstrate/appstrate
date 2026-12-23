@@ -695,13 +695,9 @@ describe("remote MCP tool source: start-up, deadline and close", () => {
       ],
       [
         {
-          callError: {
-            code: -32021,
-            message: "Not supported",
-            data: { requiredCapabilities: { sampling: {} } },
-          },
+          callError: { code: -32021, message: "Not supported" },
         },
-        /requires client capabilities the platform does not have \(sampling\)/,
+        /requires a client capability the platform does not have/,
       ],
       [
         {

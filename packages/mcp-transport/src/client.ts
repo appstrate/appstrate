@@ -41,7 +41,7 @@ import {
   type ExcludedTool,
   type ToolListPage,
 } from "./tool-list.ts";
-import { serverOutputValidator } from "./output-schema-compiler.ts";
+import { compileOutputSchema } from "./output-schema-compiler.ts";
 import { sanitiseDetail } from "./sanitize.ts";
 import type { AppstrateTool } from "./surface.ts";
 
@@ -310,7 +310,6 @@ async function connectAttempt(
     fetch: observedFetch,
   });
   const client = new DualEraClient(options.clientInfo ?? DEFAULT_CLIENT_INFO, {
-    jsonSchemaValidator: serverOutputValidator,
     versionNegotiation: {
       // Pin mode never falls back: a probe that is not modern evidence fails the connect.
       mode: era === "modern" ? { pin: MODERN_PROTOCOL_VERSION } : "auto",
@@ -512,32 +511,26 @@ export type ListedSkillEntry = Omit<SkillEntry, "resources"> & {
 const MAX_LIST_PAGES = 64;
 
 /**
- * Takes each page of `method`'s list until one names no next page. A cursor already followed leads
- * back into the list, as the empty one of a server that writes `nextCursor` on every page does: the
- * list ends there, that page left out, when `idsOf` it holds nothing new, and throws otherwise. It
- * throws past {@link MAX_LIST_PAGES} pages too.
+ * The pages of a paginated list, up to one that names no next page. A page that holds entries and
+ * brings no new name ends the list too, left out: MCP has a client read nothing in a cursor but its
+ * presence, and some servers write an empty one on their last page. Throws past
+ * {@link MAX_LIST_PAGES} pages.
  */
-async function walkPages<P extends { nextCursor?: string | undefined }>(
+export async function* walkPages<P extends { nextCursor?: string | undefined }>(
   method: string,
   read: (cursor: string | undefined) => Promise<P>,
-  idsOf: (page: P) => string[],
-  take: (page: P) => void,
-): Promise<void> {
+  namesOf: (page: P) => string[],
+): AsyncGenerator<P, void> {
   const known = new Set<string>();
-  const followed = new Set<string>();
   let cursor: string | undefined;
   for (let n = 0; n < MAX_LIST_PAGES; n++) {
     const page = await read(cursor);
-    if (cursor !== undefined) followed.add(cursor);
+    const names = namesOf(page);
+    if (names.length > 0 && names.every((name) => known.has(name))) return;
+    yield page;
     cursor = page.nextCursor;
-    const ids = idsOf(page);
-    if (cursor !== undefined && followed.has(cursor)) {
-      if (ids.every((id) => known.has(id))) return;
-      throw new Error(`${method} repeated its cursor '${cursor}': the listing would never end`);
-    }
-    take(page);
     if (cursor === undefined) return;
-    for (const id of ids) known.add(id);
+    for (const name of names) known.add(name);
   }
   throw new Error(`${method} did not end within ${MAX_LIST_PAGES} pages`);
 }
@@ -599,10 +592,10 @@ export async function connectMcpClient(
   options: McpTransportClientOptions = {},
 ): Promise<AppstrateMcpClient> {
   const { roots } = options;
-  const client = new DualEraClient(options.clientInfo ?? DEFAULT_CLIENT_INFO, {
-    jsonSchemaValidator: serverOutputValidator,
-    ...(roots ? { capabilities: { roots: { listChanged: false } } } : {}),
-  });
+  const client = new DualEraClient(
+    options.clientInfo ?? DEFAULT_CLIENT_INFO,
+    roots ? { capabilities: { roots: { listChanged: false } } } : undefined,
+  );
   if (roots) client.setRequestHandler("roots/list", () => ({ roots }));
   try {
     await client.connect(transport, options.signal ? { signal: options.signal } : undefined);
@@ -643,33 +636,37 @@ export function wrapClient(
         options,
       ),
     );
-  /**
-   * A walk that fails leaves the definitions as they were; a call made mid-walk sees them. Refused,
-   * with no partial list, where {@link walkPages} does, past {@link MAX_LISTED_TOOLS} tools or
-   * {@link MAX_LISTED_TOOLS_BYTES} bytes.
-   */
+  /** A walk that fails leaves the definitions as they were; a call made mid-walk sees them. */
   const walkTools = async (options: SessionRequestOptions) => {
     const tools: AppstrateTool[] = [];
     const excluded: ExcludedTool[] = [];
     let bytes = 0;
-    await walkPages(
+    const pages = walkPages(
       "tools/list",
       (cursor) => listToolsPage(cursor, options),
       (page) => [...page.tools, ...page.excluded].map(({ name }) => name),
-      (page) => {
-        tools.push(...page.tools);
-        excluded.push(...page.excluded);
-        if (tools.length + excluded.length > MAX_LISTED_TOOLS) {
-          throw new Error(`tools/list holds more than ${MAX_LISTED_TOOLS} tools`);
-        }
-        bytes += new TextEncoder().encode(JSON.stringify(page.tools)).length;
-        if (bytes > MAX_LISTED_TOOLS_BYTES) {
-          throw new Error(
-            `tools/list holds more than ${MAX_LISTED_TOOLS_BYTES} bytes of descriptors`,
-          );
-        }
-      },
     );
+    for await (const page of pages) {
+      excluded.push(...page.excluded);
+      for (const tool of page.tools) {
+        // The SDK refuses every call of a tool whose results it cannot validate.
+        const output = checksOutputs && tool.outputSchema && compileOutputSchema(tool.outputSchema);
+        if (!output || output.ok) tools.push(tool);
+        else {
+          const reason = sanitiseDetail(`outputSchema does not compile: ${output.error}`);
+          excluded.push({ name: tool.name, reason });
+        }
+      }
+      if (tools.length + excluded.length > MAX_LISTED_TOOLS) {
+        throw new Error(`tools/list holds more than ${MAX_LISTED_TOOLS} tools`);
+      }
+      bytes += new TextEncoder().encode(JSON.stringify(page.tools)).length;
+      if (bytes > MAX_LISTED_TOOLS_BYTES) {
+        throw new Error(
+          `tools/list holds more than ${MAX_LISTED_TOOLS_BYTES} bytes of descriptors`,
+        );
+      }
+    }
     listed = new Map(tools.map((tool) => [tool.name, learned(tool)]));
     return { tools, excluded };
   };
@@ -718,10 +715,10 @@ export function wrapClient(
     params: Record<string, unknown>,
     signal: AbortSignal | undefined,
     readPage: (raw: unknown) => { items: T[]; nextCursor?: string | undefined },
-    idOf: (item: T) => string,
+    nameOf: (item: T) => string,
   ): Promise<T[]> => {
     const items: T[] = [];
-    await walkPages(
+    const pages = walkPages(
       method,
       async (cursor) =>
         readPage(
@@ -731,9 +728,9 @@ export function wrapClient(
             requestOptions(signal),
           ),
         ),
-      (page) => page.items.map(idOf),
-      (page) => items.push(...page.items),
+      (page) => page.items.map(nameOf),
     );
+    for await (const page of pages) items.push(...page.items);
     return items;
   };
   // The SDK sends a method outside the spec only with a result schema.

@@ -3,21 +3,15 @@
 /**
  * Generic resource-server auth-challenge registry.
  *
- * The platform auth pipeline owns the `/api/*` 401 (missing/invalid
- * credential). RFC 9728 §5.1 / the MCP authorization spec want a protected
- * resource to answer it with a `WWW-Authenticate: Bearer
- * resource_metadata="…", scope="…"` challenge so a client can discover the
- * authorization server and start an OAuth flow.
+ * RFC 9728 §5.1 / the MCP authorization spec want a protected resource to
+ * answer a 401 with a `WWW-Authenticate: Bearer resource_metadata="…",
+ * scope="…"` challenge so a client can discover the authorization server and
+ * start an OAuth flow. A resource server registers that challenge for its path
+ * prefix here, and a single responder middleware attaches it.
  *
- * Rather than special-case one path inside the shared auth code, a resource
- * server registers a challenge for its path prefix here, and a single generic
- * responder middleware attaches the header to any 401 it produces on a
- * matching path. Any future protected resource reuses this with one
- * `registerAuthChallenge` call — no edits to the auth pipeline.
- *
- * A 403 is never challenged here. Its status does not say why it was refused,
- * and `insufficient_scope` asks the user for a wider token: only the code that
- * found the token short of a scope may send it, as a header of its own error.
+ * A 403 is never challenged here: `insufficient_scope` asks the user for a wider
+ * token, so only the code that found the token short of a scope may send it, as
+ * a header of its own error.
  *
  * Independently of the registry, the responder also guarantees the RFC 6750
  * §3 baseline: every 401 it sees carries at least a generic
@@ -42,10 +36,7 @@ interface AuthChallengeArgs {
    * PRM URL) for the concrete resource that was requested, not just the prefix.
    */
   path: string;
-  /**
-   * The request carried a bearer credential, which was refused: the challenge owes
-   * `error="invalid_token"`. Without one it SHOULD carry no error code (RFC 6750 §3.1).
-   */
+  /** The challenge says `error="invalid_token"` when true, and no error otherwise. */
   credentialPresented: boolean;
 }
 

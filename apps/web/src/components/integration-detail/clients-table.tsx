@@ -161,16 +161,19 @@ export function OAuthClientRedirectFields({
   );
 }
 
-/** Why an edited client whose server changed awaits a save, and what that save needs. */
+/** Why an edited client whose server changed awaits a save, for which server, and what it needs. */
 export function OAuthClientServerNotice({
   existing,
+  authDecl,
   publicClient,
 }: {
   existing: IntegrationClient | undefined;
+  authDecl?: IntegrationManifestAuth;
   publicClient: boolean;
 }) {
   const { t } = useTranslation("settings");
   if (!existing?.server_changed) return null;
+  const { issuer, token_endpoint: tokenEndpoint } = authDecl ?? {};
   return (
     <Alert
       variant="warning"
@@ -185,6 +188,14 @@ export function OAuthClientServerNotice({
           publicClient
             ? "integration.oauthClient.serverChangedPublic"
             : "integration.oauthClient.serverChangedSecret",
+        )}
+        {issuer && (
+          <p className="break-all">{t("integration.oauthClient.newIssuer", { issuer })}</p>
+        )}
+        {tokenEndpoint && (
+          <p className="break-all">
+            {t("integration.oauthClient.newTokenHost", { host: new URL(tokenEndpoint).host })}
+          </p>
         )}
       </AlertDescription>
     </Alert>
@@ -275,11 +286,7 @@ function OAuthClientModal({
       );
       create.mutate({ params: { path: { packageId, authKey } }, body }, { onSuccess: onClose });
     } else {
-      const body = oauthClientUpdateBody(target.existing, {
-        clientSecret,
-        publicClient,
-        redirectUri,
-      });
+      const body = oauthClientUpdateBody({ clientSecret, publicClient, redirectUri });
       update.mutate(
         { params: { path: { packageId, clientId: target.existing.client_ref } }, body },
         { onSuccess: onClose },
@@ -329,7 +336,11 @@ function OAuthClientModal({
       )}
       {!adopting && (
         <>
-          <OAuthClientServerNotice existing={existing} publicClient={publicClient} />
+          <OAuthClientServerNotice
+            existing={existing}
+            authDecl={authDecl}
+            publicClient={publicClient}
+          />
           <FormItem id={`cid-${authKey}`} label={t("oauthClients.clientIdColumn")}>
             <Input
               value={clientId}

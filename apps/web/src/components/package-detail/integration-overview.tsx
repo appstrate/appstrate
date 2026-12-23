@@ -95,7 +95,6 @@ export function IntegrationOverview({
     authMethodLabel(auth, detail.auths, t(`integration.auth.type.${auth.type}`));
   const prepared = (auth: IntegrationAuthStatus) =>
     auth.type !== "oauth2" || isOauthAuthConnectable(auth);
-  // The lists the connect action reads for the same methods, from one cache.
   const clientLists = useSpaceClientLists(
     packageId,
     detail.active

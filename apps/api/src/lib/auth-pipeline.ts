@@ -124,17 +124,13 @@ function oauthRateLimitResponse(path: string, res: Response): Response {
 export function applyAuthPipeline(app: Hono<AppEnv>, opts: AuthPipelineOptions): void {
   const { publicPaths, authStrategies } = opts;
 
-  // Ahead of authentication: MCP requires the `Origin` of every connection to be checked. The CORS
-  // middleware the caller mounts first has already answered a preflight. Same patterns as the
-  // routes, so a path that reaches one cannot miss its guard.
+  // MCP requires the `Origin` of every connection to be checked. Same patterns as the routes, so
+  // a path that reaches one cannot miss its guard.
   const originGuard = mcpOriginGuard();
   app.use(`${MCP_RESOURCE_PREFIX}/*`, originGuard);
   app.use("/api/runs/:id/mcp", originGuard);
 
-  // Resource-server auth-challenge responder: attaches a registered
-  // `WWW-Authenticate` to a 401/403 on a matching path (RFC 9728 §5.1 / MCP
-  // spec). Mounted ahead of auth so it wraps both the auth 401 and route 403 below.
-  // Generic + no-op when nothing is registered.
+  // Ahead of auth, to add its `WWW-Authenticate` to the 401 auth answers.
   app.use("*", authChallengeResponder());
 
   // Mount Better Auth handler — handles signup, signin, session, etc.

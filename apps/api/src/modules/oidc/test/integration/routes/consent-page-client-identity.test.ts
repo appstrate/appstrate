@@ -47,6 +47,23 @@ async function consentPage(query: string): Promise<{ status: number; html: strin
   return { status: res.status, html: (await res.text()).replace(/\s+/g, " ") };
 }
 
+/** "Autoriser", as the browser that received `page` submits it. */
+async function submittedForm(page: Response): Promise<RequestInit> {
+  const csrf = /name="_csrf" value="([^"]+)"/.exec(await page.text())![1]!;
+  return {
+    method: "POST",
+    headers: {
+      accept: "text/html",
+      cookie: page.headers
+        .getSetCookie()
+        .map((c) => c.split(";")[0])
+        .join("; "),
+      "content-type": "application/x-www-form-urlencoded",
+    },
+    body: new URLSearchParams({ _csrf: csrf, accept: "true" }).toString(),
+  };
+}
+
 describe("consent page of a self-registered client", () => {
   beforeEach(async () => {
     await truncateAll();
@@ -145,9 +162,14 @@ describe("consent page of a self-registered client", () => {
       expect(html).not.toContain('class="allow"');
     }
 
-    expect((await consentPage(signed)).status).toBe(200);
+    const shown = await app.request(`/api/oauth/consent${signed}`);
+    expect(shown.status).toBe(200);
+    const form = await submittedForm(shown);
     setSystemTime(new Date(Date.now() + 3_600_000));
     expect((await consentPage(signed)).status).toBe(400);
+    const submitted = await app.request(`/api/oauth/consent${signed}`, form);
+    expect(submitted.status).toBe(400);
+    expect(submitted.headers.get("content-type")).toContain("text/html");
   });
 });
 

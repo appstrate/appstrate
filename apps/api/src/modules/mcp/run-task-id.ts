@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The id of the MCP task a run is: its space, then the run. A run is read inside a space and
- * `tasks/*` carries nothing else, so the id names the one to enter. Both halves are ASCII without
- * a space, under 128 characters together, as the `Mcp-Name` header takes them.
+ * The id of the MCP task a run is: the space to read it in, then the run, as the `Mcp-Name` header
+ * takes it (ASCII, no space).
  */
 
 import { SPACE_ID_RE } from "@appstrate/db/ids";

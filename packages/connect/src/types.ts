@@ -83,7 +83,7 @@ export interface ResolvedOAuthClient {
   tokenEndpointAuthMethod?: TokenEndpointAuthMethod;
   /** The server chosen per connection the client is bound to (AFPS §7.3). */
   issuer?: string;
-  /** The server an administrator entered these credentials for; absent, it was not recorded. */
+  /** The server these credentials were entered for; absent, not recorded. */
   registeredAt?: ClientServer;
 }
 

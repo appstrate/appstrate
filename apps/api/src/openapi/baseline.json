@@ -11426,7 +11426,7 @@
                     },
                     "last_refresh_error": {
                       "type": ["string", "null"],
-                      "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `oauth_client_server_changed` when the refresh was not sent, the credentials having been saved for another authorization server than the integration's current one: saving them again clears it too. `null` when none."
+                      "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none."
                     },
                     "last_refresh_error_at": {
                       "type": ["string", "null"],
@@ -11470,6 +11470,24 @@
           },
           "409": {
             "description": "`system_client_already_adopted`: this organization already adopted that platform client for this auth. `oauth_client_enforced`: the organization enforces its default client, and the new one would not reach every team space.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`authorization_server_unreachable`: the integration declares its authorization server by `issuer` alone, and that server's metadata (RFC 8414) gave no token endpoint within 5 seconds, so the server the credentials belong to is not known. Nothing was saved, and the same call may succeed later.",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -11626,7 +11644,7 @@
                     },
                     "last_refresh_error": {
                       "type": ["string", "null"],
-                      "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `oauth_client_server_changed` when the refresh was not sent, the credentials having been saved for another authorization server than the integration's current one: saving them again clears it too. `null` when none."
+                      "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none."
                     },
                     "last_refresh_error_at": {
                       "type": ["string", "null"],
@@ -11667,6 +11685,24 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "description": "`authorization_server_unreachable`: the integration declares its authorization server by `issuer` alone, and that server's metadata (RFC 8414) gave no token endpoint within 5 seconds, so the server the credentials belong to is not known. Nothing was saved, and the same call may succeed later.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
           }
         }
       },
@@ -12130,7 +12166,7 @@
                           },
                           "server_changed": {
                             "type": "boolean",
-                            "description": "True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin), or, when it declares an `issuer` alone, when the last token refresh was stopped for that reason: they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration when listed, its `issuer` metadata not read: a token endpoint moved in that metadata alone shows once a refresh was stopped. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded."
+                            "description": "True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin): they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration alone, its `issuer` metadata not read: a token endpoint moved in that metadata does not show here, but the connect is refused all the same. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded."
                           },
                           "client_id": {
                             "type": ["string", "null"],
@@ -12142,7 +12178,7 @@
                           },
                           "last_refresh_error": {
                             "type": ["string", "null"],
-                            "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `oauth_client_server_changed` when the refresh was not sent, the credentials having been saved for another authorization server than the integration's current one: saving them again clears it too. `null` when none."
+                            "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none."
                           },
                           "last_refresh_error_at": {
                             "type": ["string", "null"],
@@ -12395,7 +12431,7 @@
                           },
                           "server_changed": {
                             "type": "boolean",
-                            "description": "True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin), or, when it declares an `issuer` alone, when the last token refresh was stopped for that reason: they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration when listed, its `issuer` metadata not read: a token endpoint moved in that metadata alone shows once a refresh was stopped. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded."
+                            "description": "True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin): they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration alone, its `issuer` metadata not read: a token endpoint moved in that metadata does not show here, but the connect is refused all the same. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded."
                           },
                           "client_id": {
                             "type": ["string", "null"],
@@ -12407,7 +12443,7 @@
                           },
                           "last_refresh_error": {
                             "type": ["string", "null"],
-                            "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `oauth_client_server_changed` when the refresh was not sent, the credentials having been saved for another authorization server than the integration's current one: saving them again clears it too. `null` when none."
+                            "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none."
                           },
                           "last_refresh_error_at": {
                             "type": ["string", "null"],
@@ -16188,7 +16224,7 @@
                           },
                           "server_changed": {
                             "type": "boolean",
-                            "description": "True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin), or, when it declares an `issuer` alone, when the last token refresh was stopped for that reason: they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration when listed, its `issuer` metadata not read: a token endpoint moved in that metadata alone shows once a refresh was stopped. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded."
+                            "description": "True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin): they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration alone, its `issuer` metadata not read: a token endpoint moved in that metadata does not show here, but the connect is refused all the same. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded."
                           },
                           "client_id": {
                             "type": ["string", "null"],
@@ -16200,7 +16236,7 @@
                           },
                           "last_refresh_error": {
                             "type": ["string", "null"],
-                            "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `oauth_client_server_changed` when the refresh was not sent, the credentials having been saved for another authorization server than the integration's current one: saving them again clears it too. `null` when none."
+                            "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none."
                           },
                           "last_refresh_error_at": {
                             "type": ["string", "null"],
@@ -16449,7 +16485,7 @@
                           },
                           "server_changed": {
                             "type": "boolean",
-                            "description": "True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin), or, when it declares an `issuer` alone, when the last token refresh was stopped for that reason: they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration when listed, its `issuer` metadata not read: a token endpoint moved in that metadata alone shows once a refresh was stopped. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded."
+                            "description": "True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin): they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration alone, its `issuer` metadata not read: a token endpoint moved in that metadata does not show here, but the connect is refused all the same. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded."
                           },
                           "client_id": {
                             "type": ["string", "null"],
@@ -16461,7 +16497,7 @@
                           },
                           "last_refresh_error": {
                             "type": ["string", "null"],
-                            "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `oauth_client_server_changed` when the refresh was not sent, the credentials having been saved for another authorization server than the integration's current one: saving them again clears it too. `null` when none."
+                            "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none."
                           },
                           "last_refresh_error_at": {
                             "type": ["string", "null"],
@@ -16727,7 +16763,7 @@
                           },
                           "server_changed": {
                             "type": "boolean",
-                            "description": "True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin), or, when it declares an `issuer` alone, when the last token refresh was stopped for that reason: they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration when listed, its `issuer` metadata not read: a token endpoint moved in that metadata alone shows once a refresh was stopped. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded."
+                            "description": "True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin): they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration alone, its `issuer` metadata not read: a token endpoint moved in that metadata does not show here, but the connect is refused all the same. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded."
                           },
                           "client_id": {
                             "type": ["string", "null"],
@@ -16739,7 +16775,7 @@
                           },
                           "last_refresh_error": {
                             "type": ["string", "null"],
-                            "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `oauth_client_server_changed` when the refresh was not sent, the credentials having been saved for another authorization server than the integration's current one: saving them again clears it too. `null` when none."
+                            "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none."
                           },
                           "last_refresh_error_at": {
                             "type": ["string", "null"],
@@ -17010,7 +17046,7 @@
                           },
                           "server_changed": {
                             "type": "boolean",
-                            "description": "True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin), or, when it declares an `issuer` alone, when the last token refresh was stopped for that reason: they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration when listed, its `issuer` metadata not read: a token endpoint moved in that metadata alone shows once a refresh was stopped. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded."
+                            "description": "True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin): they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration alone, its `issuer` metadata not read: a token endpoint moved in that metadata does not show here, but the connect is refused all the same. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded."
                           },
                           "client_id": {
                             "type": ["string", "null"],
@@ -17022,7 +17058,7 @@
                           },
                           "last_refresh_error": {
                             "type": ["string", "null"],
-                            "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `oauth_client_server_changed` when the refresh was not sent, the credentials having been saved for another authorization server than the integration's current one: saving them again clears it too. `null` when none."
+                            "description": "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none."
                           },
                           "last_refresh_error_at": {
                             "type": ["string", "null"],
@@ -41325,11 +41361,10 @@
                               "x-extensible-enum": [
                                 "output_schema",
                                 "schema_documentation",
-                                "schema_references",
                                 "input_schema"
                               ]
                             },
-                            "description": "`remote` only, when the server's schemas exceeded the size or the validation-cost bound: the steps applied, in order, so the schemas shown are partial. `output_schema`: dropped; `schema_documentation`: documentation keywords (descriptions, titles, examples, annotations) stripped from `input_schema`; `schema_references`: each `$ref` of `input_schema`, then its `format` and `multipleOf` if need be, written out in its `description`, the definitions staying readable and the server validating what they constrain; `input_schema`: replaced by an empty object schema, the server validating the arguments."
+                            "description": "`remote` only, when the server's schemas exceeded the size bound: the steps applied, in order, so the schemas shown are partial. `output_schema`: dropped; `schema_documentation`: documentation keywords (descriptions, titles, examples, annotations) stripped from `input_schema`; `input_schema`: replaced by an empty object schema, the server validating the arguments."
                           },
                           "catalog_unreadable": {
                             "type": "boolean",
@@ -41916,7 +41951,7 @@
             "$ref": "#/components/responses/RateLimited"
           },
           "502": {
-            "description": "`bad_gateway` — the MCP server failed the exchange (`Proxy-Status` error `http_protocol_error`, with `received-status=<status>` when it answered), a 403 without `insufficient_scope` to a call carrying no credential included, or answered what is not a final result (malformed, a request for more input, a task), `detail` saying which; `upstream_authentication_required` — it asked for a credential (`upstream_status`: 401, or 403 with `error=\"insufficient_scope\"`) of an integration declaring no `auths`: declare the authentication its provider documents on the integration (`Proxy-Status: appstrate; error=http_protocol_error; received-status=<401|403>`; nothing is flagged); `upstream_connection_required` — it asked for a credential (`upstream_status`: 401, or 403 with `error=\"insufficient_scope\"`) of an integration whose connection is optional, called without one since none is in reach: connect an account on the integration (`errors[0]` is the `not_connected` item, its `required_scopes` gaining the challenge's `scope` values the auth's `scope_catalog` declares, all of them without a catalog, with a `connect_url` under `X-Appstrate-Connect-Offers: 1`; the same `Proxy-Status`; nothing is flagged); `upstream_credential_rejected` — it refused the connection's credential (`upstream_status`: 401 or 403, `Proxy-Status: appstrate; received-status=<401|403>`; `credential: { status, cause, detail, failures?, max_failures? }` when the proxy's forced refresh judged the rejection, as `X-Appstrate-Credential-Status` states it on `/proxy`: `needs_reconnection` — the connection is now flagged and its owner must reconnect it, `in_use` — it stays in use); `upstream_mcp_error` — it answered a JSON-RPC error other than a -32602 to the `tools/call` (a -32602 to the handshake included: MCP's answer to an unsupported protocol version; `mcp_error: { code, message }`, its message untrusted text; `detail` names the client capabilities a -32021 requires and the page a -32042 has the user open, an address the platform did not check; `Proxy-Status` error `http_protocol_error` and `received-status=<status>`, the HTTP status it came in); `upstream_response_too_large` — the tool ran, but its answer exceeds the exchange bound (at most 2 MiB, lower when the proxy's `max_response_bytes` is), answered as JSON or as an event stream (`http_response_body_size`); the proxy's own `upstream_unresolvable` (`Proxy-Status` error `dns_error`), `upstream_unreachable` (`destination_unavailable`) and `credential_unusable` (`proxy_configuration_error`).",
+            "description": "`bad_gateway` — the MCP server failed the exchange (`Proxy-Status` error `http_protocol_error`, with `received-status=<status>` when it answered), a 403 without `insufficient_scope` to a call carrying no credential included, or answered what is not a final result (malformed, a request for more input, a task), `detail` saying which; `upstream_authentication_required` — it asked for a credential (`upstream_status`: 401, or 403 with `error=\"insufficient_scope\"`) of an integration declaring no `auths`: declare the authentication its provider documents on the integration (`Proxy-Status: appstrate; error=http_protocol_error; received-status=<401|403>`; nothing is flagged); `upstream_connection_required` — it asked for a credential (`upstream_status`: 401, or 403 with `error=\"insufficient_scope\"`) of an integration whose connection is optional, called without one since none is in reach: connect an account on the integration (`errors[0]` is the `not_connected` item, its `required_scopes` gaining the challenge's `scope` values the auth's `scope_catalog` declares, all of them without a catalog, with a `connect_url` under `X-Appstrate-Connect-Offers: 1`; the same `Proxy-Status`; nothing is flagged); `upstream_credential_rejected` — it refused the connection's credential (`upstream_status`: 401 or 403, `Proxy-Status: appstrate; received-status=<401|403>`; `credential: { status, cause, detail, failures?, max_failures? }` when the proxy's forced refresh judged the rejection, as `X-Appstrate-Credential-Status` states it on `/proxy`: `needs_reconnection` — the connection is now flagged and its owner must reconnect it, `in_use` — it stays in use); `upstream_mcp_error` — it answered a JSON-RPC error other than a -32602 to the `tools/call` (a -32602 to the handshake included: MCP's answer to an unsupported protocol version; `mcp_error: { code, message }`, its message untrusted text; `detail` says when a -32021 requires a client capability the platform does not have, and names the page a -32042 has the user open, an address the platform did not check; `Proxy-Status` error `http_protocol_error` and `received-status=<status>`, the HTTP status it came in); `upstream_response_too_large` — the tool ran, but its answer exceeds the exchange bound (at most 2 MiB, lower when the proxy's `max_response_bytes` is), answered as JSON or as an event stream (`http_response_body_size`); the proxy's own `upstream_unresolvable` (`Proxy-Status` error `dns_error`), `upstream_unreachable` (`destination_unavailable`) and `credential_unusable` (`proxy_configuration_error`).",
             "headers": {
               "Proxy-Status": {
                 "description": "RFC 9209. `appstrate; received-status=<n>`: the upstream's response, relayed. `appstrate; error=<type>` (RFC 9209 §2.3 error type): the proxy's own response.",

@@ -7198,7 +7198,7 @@
         },
         "ioc_registered_server_is_manual": {
           "name": "ioc_registered_server_is_manual",
-          "value": "(\"integration_oauth_clients\".\"registered_issuer\" IS NULL AND \"integration_oauth_clients\".\"registered_token_origin\" IS NULL) OR (\"integration_oauth_clients\".\"system_client_ref\" IS NULL AND NOT \"integration_oauth_clients\".\"auto_provisioned\")"
+          "value": "(\"integration_oauth_clients\".\"registered_issuer\" IS NULL AND \"integration_oauth_clients\".\"registered_token_origin\" IS NULL) OR (\"integration_oauth_clients\".\"registered_token_origin\" IS NOT NULL AND \"integration_oauth_clients\".\"system_client_ref\" IS NULL AND NOT \"integration_oauth_clients\".\"auto_provisioned\")"
         }
       },
       "isRLSEnabled": false

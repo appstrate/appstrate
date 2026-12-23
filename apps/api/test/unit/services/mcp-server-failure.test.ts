@@ -37,15 +37,11 @@ describe("mcpServerFailure — what the server says it requires", () => {
     mcpServerFailure(new ProtocolError(code, "Refused", data), { ...input, toolCall: true })
       .message;
 
-  it("names the missing capabilities, and nothing that is not shaped as a name", () => {
-    const said = (requiredCapabilities: unknown) => detailOf(-32021, { requiredCapabilities });
-    expect(said({ sampling: {}, elicitation: { form: {}, url: {} } })).toContain(
-      "(sampling, elicitation.form, elicitation.url)",
-    );
-    const many = Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`c${i}`, {}]));
-    expect(said(many)).toContain("c9)");
-    for (const unreadable of [{ "any other sentence": {} }, {}, ["x"], "x", undefined]) {
-      expect(said(unreadable)).toContain("the platform does not have: the same call");
+  it("says that the platform lacks a capability, and repeats nothing the server named", () => {
+    for (const data of [{ requiredCapabilities: { sampling: {} } }, undefined]) {
+      expect(detailOf(-32021, data)).toEndWith(
+        " The server requires a client capability the platform does not have: the same call gets the same answer, whatever the connection.",
+      );
     }
   });
 

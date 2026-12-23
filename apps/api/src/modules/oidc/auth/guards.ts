@@ -712,8 +712,8 @@ export function oidcGuardsPlugin() {
                     "opaque access tokens that the Appstrate Bearer auth strategy cannot verify.",
                 });
               }
-              // Self-service (DCR / CIMD) clients carry the connecting user's
-              // full authority, so their tokens MUST be confined to a SINGLE
+              // Self-service (DCR / CIMD) clients act for the connecting
+              // user, so their tokens MUST be confined to a SINGLE
               // protected resource (one per-org or per-space MCP endpoint,
               // `/api/mcp/o/:org` or `/api/mcp/o/:org/s/:space`) — never the
               // broad platform audience (`APP_URL` / `APP_URL/api/auth`), which

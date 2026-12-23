@@ -481,47 +481,25 @@ describe("access", () => {
 });
 
 describe("oauthClientUpdateBody", () => {
-  const PUBLIC = client("pub", { token_endpoint_auth_method: "none", has_client_secret: false });
   const form = { clientSecret: "", publicClient: false, redirectUri: "" };
   const CB = "https://x.example.test/cb";
 
   it("sends a confidential client's secret only once typed", () => {
-    expect(oauthClientUpdateBody(client("a"), { ...form, redirectUri: CB })).toEqual({
-      redirect_uri: CB,
-    });
-    expect(oauthClientUpdateBody(client("a"), { ...form, clientSecret: "shh" })).toEqual({
+    expect(oauthClientUpdateBody({ ...form, redirectUri: CB })).toEqual({ redirect_uri: CB });
+    expect(oauthClientUpdateBody({ ...form, clientSecret: "shh" })).toEqual({
       redirect_uri: null,
       client_secret: "shh",
     });
   });
 
-  it("declares a client public when it becomes so, or when saved with nothing else changed", () => {
+  it("declares a public client with every edit", () => {
     const declared = { token_endpoint_auth_method: "none", client_secret: "" } as const;
     const saved = { ...form, publicClient: true };
-    expect(oauthClientUpdateBody(client("a"), { ...saved, redirectUri: CB })).toEqual({
+    expect(oauthClientUpdateBody(saved)).toEqual({ redirect_uri: null, ...declared });
+    expect(oauthClientUpdateBody({ ...saved, redirectUri: CB })).toEqual({
       redirect_uri: CB,
       ...declared,
     });
-    expect(oauthClientUpdateBody(PUBLIC, saved)).toEqual({ redirect_uri: null, ...declared });
-    // The redirect URI alone: the credentials are not saved again.
-    expect(oauthClientUpdateBody(PUBLIC, { ...saved, redirectUri: CB })).toEqual({
-      redirect_uri: CB,
-    });
-  });
-
-  it("saves a public client's credentials with any edit once its server changed", () => {
-    expect(
-      oauthClientUpdateBody(
-        { ...PUBLIC, server_changed: true },
-        { ...form, publicClient: true, redirectUri: CB },
-      ),
-    ).toEqual({ redirect_uri: CB, token_endpoint_auth_method: "none", client_secret: "" });
-  });
-
-  it("leaves a confidential client's redirect URI editable without its secret, server changed or not", () => {
-    expect(
-      oauthClientUpdateBody(client("a", { server_changed: true }), { ...form, redirectUri: CB }),
-    ).toEqual({ redirect_uri: CB });
   });
 });
 

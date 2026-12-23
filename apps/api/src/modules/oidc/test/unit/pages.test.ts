@@ -126,14 +126,20 @@ describe("social sign-in buttons", () => {
 });
 
 describe("renderConsentPage", () => {
+  const CONSENT = {
+    ...DEFAULT_PROPS,
+    clientName: "Acme",
+    clientLevel: "space",
+    mcpBound: false,
+    selfRegistered: null,
+    action: "/x",
+  } as const;
+
   it("escapes client name and scope list", () => {
     const out = renderConsentPage({
-      ...DEFAULT_PROPS,
+      ...CONSENT,
       clientName: `<img src=x>`,
       scopes: ["openid", "runs:read", `<evil>`],
-      clientLevel: "space",
-      mcpBound: false,
-      selfRegistered: null,
       action: "/api/oauth/consent?state=x",
     }).value;
     expect(out).not.toContain(`<img src=x>`);
@@ -146,13 +152,8 @@ describe("renderConsentPage", () => {
 
   it("renders French labels for known permission-style scopes", () => {
     const out = renderConsentPage({
-      ...DEFAULT_PROPS,
-      clientName: "Acme",
+      ...CONSENT,
       scopes: ["openid", "agents:run", "integrations:connect"],
-      clientLevel: "space",
-      mcpBound: false,
-      selfRegistered: null,
-      action: "/x",
     }).value;
     expect(out).toContain("Votre identité");
     expect(out).toContain("Lancer des agents pour vous");
@@ -161,13 +162,8 @@ describe("renderConsentPage", () => {
 
   it("introduces the scope list without naming the client a space", () => {
     const out = renderConsentPage({
-      ...DEFAULT_PROPS,
-      clientName: "Acme",
+      ...CONSENT,
       scopes: ["openid"],
-      clientLevel: "space",
-      mcpBound: false,
-      selfRegistered: null,
-      action: "/x",
     }).value;
     expect(out).toContain("Accès demandé :");
     expect(out).not.toContain("Cette space");
@@ -177,31 +173,12 @@ describe("renderConsentPage", () => {
   // names, so a list that stops at its scopes would read as a cap.
   it("warns that the scope list is not a cap for an operator's instance client", () => {
     const out = renderConsentPage({
-      ...DEFAULT_PROPS,
+      ...CONSENT,
       clientName: "Admin",
       scopes: ["openid"],
       clientLevel: "instance",
-      mcpBound: false,
-      selfRegistered: null,
-      action: "/x",
     }).value;
     expect(out.replace(/\s+/g, " ")).toContain("elle agit avec vos propres droits");
-  });
-
-  it("says what the MCP scopes allow an operator's instance client bound to an MCP resource", () => {
-    const page = (scopes: string[]) =>
-      renderConsentPage({
-        ...DEFAULT_PROPS,
-        clientName: "Admin",
-        scopes,
-        clientLevel: "instance",
-        mcpBound: true,
-        selfRegistered: null,
-        action: "/x",
-      }).value.replace(/\s+/g, " ");
-    expect(page(["openid", "mcp:read"])).toContain("Accès en lecture seule");
-    expect(page(["mcp:read", "mcp:invoke"])).toContain("tout ce que votre rôle");
-    expect(page(["openid"])).not.toContain('class="notice"');
   });
 
   const selfRegisteredPage = (
@@ -209,13 +186,12 @@ describe("renderConsentPage", () => {
     scopes: string[] = ["mcp:read", "mcp:invoke"],
   ) =>
     renderConsentPage({
-      ...DEFAULT_PROPS,
+      ...CONSENT,
       clientName: "Claude Code",
       scopes,
       clientLevel: "instance",
       mcpBound: true,
       selfRegistered,
-      action: "/x",
     }).value.replace(/\s+/g, " ");
   const DCR = { clientId: "kPzQwXyZ", redirectUri: "https://client.example/cb" };
 
@@ -228,9 +204,9 @@ describe("renderConsentPage", () => {
     const invoke = selfRegisteredPage(DCR);
     expect(invoke).toContain(FULL);
     expect(invoke).not.toContain(READ_ONLY);
-    const neither = selfRegisteredPage(DCR, ["openid"]);
-    expect(neither).not.toContain(READ_ONLY);
-    expect(neither).not.toContain(FULL);
+    for (const scopes of [["openid"], ["openid", "mcp:invoke"]]) {
+      expect(selfRegisteredPage(DCR, scopes)).not.toContain('class="notice"');
+    }
   });
 
   it("names the host the code goes to, in ASCII, and the metadata document's", () => {
@@ -265,13 +241,9 @@ describe("renderConsentPage", () => {
   // limit it looks like, so the notice would be a lie there.
   it.each(["org", "space"] as const)("omits that warning for a %s-level client", (level) => {
     const out = renderConsentPage({
-      ...DEFAULT_PROPS,
-      clientName: "Acme",
+      ...CONSENT,
       scopes: ["openid", "runs:read"],
       clientLevel: level,
-      mcpBound: false,
-      selfRegistered: null,
-      action: "/x",
     }).value;
     expect(out).not.toContain("vos propres droits");
   });

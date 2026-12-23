@@ -286,8 +286,8 @@ async function exchangeFailureVerdict(
       return new RefreshVerdictError("dead", "refresh_token_revoked", { cause: err });
     case "client_rejected":
     case "misconfigured": {
-      // A manifest or client defect (RFC 6749 §5.2), or a client whose credentials were entered for
-      // another server (nothing was sent): a reconnect cannot fix it, so never counted.
+      // A manifest or client defect (RFC 6749 §5.2, or credentials of another server, not sent): a
+      // reconnect cannot fix it, so never counted.
       logger.error("Integration refresh refused — the OAuth client or request was rejected", {
         ...log,
         oauthError: err.oauthError,

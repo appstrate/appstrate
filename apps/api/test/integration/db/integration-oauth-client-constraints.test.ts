@@ -180,12 +180,12 @@ describe("integration OAuth client constraints", () => {
     await insert({ ...auto, clientId: "auto-4", orgId: other.orgId });
   });
 
-  it("records the server credentials were entered for on an administrator's own client alone", async () => {
+  it("records the server credentials were entered for on an administrator's own client alone, with its token origin", async () => {
     const registeredTokenOrigin = "https://idp.example.com";
     await insert({ ...own, registeredTokenOrigin });
     for (const values of [
       { registeredTokenOrigin },
-      { registeredIssuer: registeredTokenOrigin },
+      { ...own, registeredIssuer: registeredTokenOrigin },
       { ...auto, registeredTokenOrigin },
     ]) {
       expect(await violation(insert(values))).toEqual({

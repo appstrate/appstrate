@@ -115,20 +115,15 @@ interface AuthenticatedPost {
 }
 
 /**
- * The Origin rule of the Streamable HTTP transport: a present `Origin` that is not trusted is a
- * 403, `null` included, in a JSON-RPC error that has no `id`. A client that is not a browser sends
- * none. It covers every request of an endpoint, so the endpoint applies it ahead of its
- * authentication, which {@link serveModernPost} and {@link serveDualEraPost} run behind.
- *
- * `trustedOrigins` are the web origins whose pages may call the endpoint, as a browser sends them
- * (`scheme://host[:port]`); empty when no page calls it. The whole origin is compared: the SDK's
- * `originValidationResponse` compares the hostname alone, so every port and scheme of a trusted
- * host would pass.
+ * The Origin rule of the Streamable HTTP transport, for an endpoint to apply to every request ahead
+ * of its authentication: a present `Origin` outside `trustedOrigins` (`scheme://host[:port]`) is a
+ * 403, in a JSON-RPC error that has no `id`.
  */
 export function untrustedOriginRefusal(
   request: Request,
   trustedOrigins: readonly string[],
 ): Response | undefined {
+  // Not the SDK's `originValidationResponse`: it compares host names only, not scheme and port.
   const origin = request.headers.get("origin");
   if (origin === null || trustedOrigins.includes(origin)) return undefined;
   return Response.json(

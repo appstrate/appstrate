@@ -156,11 +156,8 @@ interface RawRegistrationResponse {
   registration_client_uri?: unknown;
 }
 
-/**
- * OIDC Dynamic Client Registration §2 `application_type`, which an MCP client states: the server
- * holds the redirect URI to the rules of the type (`https` off localhost for `web`, a loopback
- * address for `native`), and assumes `web` when it is omitted.
- */
+// OIDC Dynamic Client Registration §2: the server holds the redirect URI to the rules of the type
+// (`https` off localhost for `web`, a loopback address for `native`), `web` when omitted.
 function applicationType(redirectUri: string): "native" | "web" {
   return isLoopbackHost(new URL(redirectUri).hostname) ? "native" : "web";
 }

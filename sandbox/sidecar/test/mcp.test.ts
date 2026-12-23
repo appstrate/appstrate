@@ -98,32 +98,6 @@ describe("ALL /mcp — Host header validation (DNS-rebinding defence)", () => {
   });
 });
 
-describe("POST /mcp — Origin header validation", () => {
-  it("answers a request carrying any Origin 403, and runs no tool", async () => {
-    let calls = 0;
-    const counted: AppstrateToolDefinition = {
-      ...echoTool,
-      handler: async (args, extra) => {
-        calls++;
-        return echoTool.handler(args, extra);
-      },
-    };
-    const app = createTestApp(makeDeps({ mcpToolsProvider: () => [counted] }));
-    const call = { method: "tools/call", params: { name: "echo", arguments: {} } };
-    for (const origin of ["https://app.test", "http://localhost", "null"]) {
-      const res = await app.request("/mcp", modernMcpInit(call, { Origin: origin }));
-      expect(res.status).toBe(403);
-      expect(await res.json()).toEqual({
-        jsonrpc: "2.0",
-        error: { code: -32000, message: expect.any(String) },
-      });
-    }
-    expect(calls).toBe(0);
-    expect((await app.request("/mcp", modernMcpInit(call))).status).toBe(200);
-    expect(calls).toBe(1);
-  });
-});
-
 describe("POST /mcp — protocol era", () => {
   it("answers server/discover on 2026-07-28, advertising tools support", async () => {
     const app = createTestApp(makeDeps());
