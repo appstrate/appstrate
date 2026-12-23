@@ -481,25 +481,29 @@ describe("access", () => {
 });
 
 describe("oauthClientUpdateBody", () => {
+  const PUBLIC = client("pub", { token_endpoint_auth_method: "none", has_client_secret: false });
   const form = { clientSecret: "", publicClient: false, redirectUri: "" };
   const CB = "https://x.example.test/cb";
 
   it("sends a confidential client's secret only once typed", () => {
-    expect(oauthClientUpdateBody({ ...form, redirectUri: CB })).toEqual({ redirect_uri: CB });
-    expect(oauthClientUpdateBody({ ...form, clientSecret: "shh" })).toEqual({
+    expect(oauthClientUpdateBody(client("a"), { ...form, redirectUri: CB })).toEqual({
+      redirect_uri: CB,
+    });
+    expect(oauthClientUpdateBody(client("a"), { ...form, clientSecret: "shh" })).toEqual({
       redirect_uri: null,
       client_secret: "shh",
     });
   });
 
-  it("declares a public client with every edit", () => {
+  it("saves a public client's credentials, except with an edit of its redirect URI alone", () => {
     const declared = { token_endpoint_auth_method: "none", client_secret: "" } as const;
-    const saved = { ...form, publicClient: true };
-    expect(oauthClientUpdateBody(saved)).toEqual({ redirect_uri: null, ...declared });
-    expect(oauthClientUpdateBody({ ...saved, redirectUri: CB })).toEqual({
-      redirect_uri: CB,
-      ...declared,
-    });
+    const moved = { ...form, publicClient: true, redirectUri: CB };
+    const all = { redirect_uri: CB, ...declared };
+    expect(oauthClientUpdateBody(PUBLIC, moved)).toEqual({ redirect_uri: CB });
+    // It becomes public, is saved as it is, or its server changed.
+    expect(oauthClientUpdateBody(client("a"), moved)).toEqual(all);
+    expect(oauthClientUpdateBody({ ...PUBLIC, redirect_uri: CB }, moved)).toEqual(all);
+    expect(oauthClientUpdateBody({ ...PUBLIC, server_changed: true }, moved)).toEqual(all);
   });
 });
 

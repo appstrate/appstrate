@@ -2,8 +2,8 @@
 
 import { describe, it, expect } from "bun:test";
 import { ProtocolErrorCode, type CallToolResult } from "@modelcontextprotocol/client";
-import { type AppstrateToolDefinition } from "../src/index.ts";
-import { createInProcessPair } from "../src/testing.ts";
+import { connectMcpClient, type AppstrateToolDefinition } from "../src/index.ts";
+import { createInProcessPair, inProcessTransport } from "../src/testing.ts";
 
 const outputSchema = {
   type: "object" as const,
@@ -58,7 +58,7 @@ describe("createInProcessPair — declared outputSchema", () => {
   });
 });
 
-describe("createInProcessPair — the outputSchema engine", () => {
+describe("the outputSchema engine", () => {
   const returning = (name: string, outputSchema: Record<string, unknown>, value: unknown) =>
     ({
       descriptor: { name, inputSchema: { type: "object" }, outputSchema },
@@ -79,17 +79,20 @@ describe("createInProcessPair — the outputSchema engine", () => {
 
   it("validates each tool against its own schema when two declare the same $id", async () => {
     const $id = "https://example.com/out";
-    const pair = await createInProcessPair([
+    const transport = await inProcessTransport([
       returning("a", { $id, type: "object", required: ["a"] }, { a: 1 }),
       returning("b", { $id, type: "object", required: ["b"] }, { b: 1 }),
     ]);
+    const client = await connectMcpClient(transport);
     try {
+      // From here the client validates the results the server validated.
+      await client.listTools();
       for (const name of ["a", "b"]) {
-        const result = await pair.client.callTool({ name, arguments: {} });
+        const result = await client.callTool({ name, arguments: {} });
         expect(result.structuredContent).toEqual({ [name]: 1 });
       }
     } finally {
-      await pair.close();
+      await client.close();
     }
   });
 });

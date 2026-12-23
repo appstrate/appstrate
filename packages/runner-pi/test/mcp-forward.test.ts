@@ -109,6 +109,23 @@ describe("mcpToolForwardFactory", () => {
     expect(check(schema, { n: 1, optional: {} })).toStartWith("- optional: ");
   });
 
+  it("converts the values of a map, and those of an optional list or object", () => {
+    const optional = (schema: object) => ({ anyOf: [schema, { type: "null" }] });
+    const schema = object(
+      {
+        headers: { type: "object", additionalProperties: { type: "string" } },
+        tags: optional({ type: "array", items: { type: "string" } }),
+        filter: optional(object({ on: { type: "boolean" } })),
+      },
+      { additionalProperties: false },
+    );
+    expect(
+      check(schema, { headers: { "X-Size": 100 }, tags: "a", filter: { on: "true" } }),
+    ).toEqual({ headers: { "X-Size": "100" }, tags: ["a"], filter: { on: true } });
+    expect(check(schema, { tags: null, filter: null })).toEqual({ tags: null, filter: null });
+    expect(check(schema, { other: 1 })).toStartWith("- other: ");
+  });
+
   it("leaves to the server what it does not check", () => {
     const string = { type: "string" };
     const schema = object(
@@ -118,7 +135,11 @@ describe("mcpToolForwardFactory", () => {
         tuple: { type: "array", prefixItems: [string], items: { type: "integer" } },
         id: { type: "string", pattern: "^a", format: "uri" },
       },
-      { additionalProperties: false, $defs: { code: { type: "integer" } } },
+      {
+        patternProperties: { "^x-": string },
+        additionalProperties: false,
+        $defs: { code: { type: "integer" } },
+      },
     );
     const args = { union: { b: 1 }, ref: "x", tuple: ["a", 1], id: "b", other: true };
     expect(check(schema, args)).toEqual(args);

@@ -1114,8 +1114,8 @@ function declaredServer(manifest: IntegrationManifest, authKey: string): NamedSe
 
 /**
  * The columns of the server credentials saved now are entered for: the {@link declaredServer}, its
- * token endpoint discovered (503 without one) from an issuer-only declaration. None for a system
- * integration, whose manifest changes with the platform.
+ * token endpoint discovered from an issuer-only declaration, the save refused without one. None for
+ * a system integration, whose manifest changes with the platform.
  */
 async function serverEnteredFor(
   packageId: string,
@@ -1136,14 +1136,20 @@ async function serverEnteredFor(
       egressFetchImpl(),
       AbortSignal.timeout(SERVER_DISCOVERY_DEADLINE_MS),
     );
-    ({ tokenEndpoint } = await resolveOAuthEndpoints({ issuer, fetchImpl }));
+    const discovered = await resolveOAuthEndpoints({ issuer, fetchImpl });
+    if (discovered.metadataUnreachable) {
+      throw authorizationServerUnreachable(
+        packageId,
+        authKey,
+        "its metadata (RFC 8414) did not answer, so the credentials were not saved; retry shortly",
+      );
+    }
+    ({ tokenEndpoint } = discovered);
   }
   const server = clientServerOf({ issuer, tokenEndpoint });
   if (server === null) {
-    throw authorizationServerUnreachable(
-      packageId,
-      authKey,
-      "its metadata (RFC 8414) gave no token endpoint, so the credentials were not saved; retry shortly, or declare the auth's token_endpoint in the integration's manifest",
+    throw invalidRequest(
+      `The authorization server ${issuer} of '${packageId}' auth '${authKey}' publishes no token endpoint in its metadata (RFC 8414), so the credentials were not saved: declare the auth's token_endpoint in the integration's manifest.`,
     );
   }
   return { registeredIssuer: server.issuer, registeredTokenOrigin: server.tokenOrigin };

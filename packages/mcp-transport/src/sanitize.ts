@@ -275,7 +275,7 @@ function stripSchemaDocumentation(schema: unknown, depth = 0): unknown {
  * `additionalProperties` and `unevaluatedProperties` go with a dropped `patternProperties`: they
  * would refuse the keys it admitted. Names under a {@link SCHEMA_MAP_KEYWORDS} keyword are not
  * keywords (a property named `pattern` stays). Past {@link MAX_SCHEMA_DEPTH} a subtree becomes
- * `{}`: no pattern reaches a provider unwalked.
+ * `{}` rather than being sent unwalked.
  */
 function withoutRegexKeywords(schema: unknown, depth = 0): unknown {
   if (!isSchemaObject(schema)) return schema;

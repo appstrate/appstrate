@@ -41,7 +41,7 @@ import {
   type ExcludedTool,
   type ToolListPage,
 } from "./tool-list.ts";
-import { compileOutputSchema } from "./output-schema-compiler.ts";
+import { compileOutputSchema, outputSchemaValidator } from "./output-schema-compiler.ts";
 import { sanitiseDetail } from "./sanitize.ts";
 import type { AppstrateTool } from "./surface.ts";
 
@@ -310,6 +310,7 @@ async function connectAttempt(
     fetch: observedFetch,
   });
   const client = new DualEraClient(options.clientInfo ?? DEFAULT_CLIENT_INFO, {
+    jsonSchemaValidator: outputSchemaValidator,
     versionNegotiation: {
       // Pin mode never falls back: a probe that is not modern evidence fails the connect.
       mode: era === "modern" ? { pin: MODERN_PROTOCOL_VERSION } : "auto",
@@ -511,10 +512,10 @@ export type ListedSkillEntry = Omit<SkillEntry, "resources"> & {
 const MAX_LIST_PAGES = 64;
 
 /**
- * The pages of a paginated list, up to one that names no next page. A page that holds entries and
- * brings no new name ends the list too, left out: MCP has a client read nothing in a cursor but its
- * presence, and some servers write an empty one on their last page. Throws past
- * {@link MAX_LIST_PAGES} pages.
+ * The pages of a paginated list, up to one that names no next page. MCP has a client read nothing in
+ * a cursor but its presence, and some servers write an empty one on their last page: a page that
+ * holds entries and brings no new name ends the list too, left out, as does an empty page naming
+ * the cursor it was read with. Throws past {@link MAX_LIST_PAGES} pages.
  */
 export async function* walkPages<P extends { nextCursor?: string | undefined }>(
   method: string,
@@ -528,8 +529,9 @@ export async function* walkPages<P extends { nextCursor?: string | undefined }>(
     const names = namesOf(page);
     if (names.length > 0 && names.every((name) => known.has(name))) return;
     yield page;
-    cursor = page.nextCursor;
-    if (cursor === undefined) return;
+    const next = page.nextCursor;
+    if (next === undefined || (names.length === 0 && next === cursor)) return;
+    cursor = next;
     for (const name of names) known.add(name);
   }
   throw new Error(`${method} did not end within ${MAX_LIST_PAGES} pages`);
@@ -592,10 +594,10 @@ export async function connectMcpClient(
   options: McpTransportClientOptions = {},
 ): Promise<AppstrateMcpClient> {
   const { roots } = options;
-  const client = new DualEraClient(
-    options.clientInfo ?? DEFAULT_CLIENT_INFO,
-    roots ? { capabilities: { roots: { listChanged: false } } } : undefined,
-  );
+  const client = new DualEraClient(options.clientInfo ?? DEFAULT_CLIENT_INFO, {
+    jsonSchemaValidator: outputSchemaValidator,
+    ...(roots ? { capabilities: { roots: { listChanged: false } } } : {}),
+  });
   if (roots) client.setRequestHandler("roots/list", () => ({ roots }));
   try {
     await client.connect(transport, options.signal ? { signal: options.signal } : undefined);

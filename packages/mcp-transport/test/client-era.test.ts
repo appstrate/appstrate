@@ -1284,11 +1284,22 @@ describe("tools/list pagination", () => {
     }
   });
 
+  it("ends an empty list whose page names the cursor it was read with", async () => {
+    let asked = 0;
+    const client = await rawServer(() => (asked++, { tools: [], nextCursor: "" }));
+    try {
+      expect((await client.listTools()).tools).toEqual([]);
+      expect(asked).toBe(2);
+    } finally {
+      await client.close();
+    }
+  });
+
   it("refuses a server still paginating past 64 pages, with no partial list", async () => {
     let page = 0;
     // A page without entries does not end the list.
-    for (const tools of [() => [tool(page++)], () => []]) {
-      const client = await rawServer(() => ({ tools: tools(), nextCursor: "next" }));
+    for (const tools of [() => [tool(page)], () => []]) {
+      const client = await rawServer(() => ({ tools: tools(), nextCursor: `${++page}` }));
       try {
         await expect(client.listTools()).rejects.toThrow("tools/list did not end within 64 pages");
       } finally {
