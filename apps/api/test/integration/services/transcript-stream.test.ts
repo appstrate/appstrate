@@ -141,7 +141,7 @@ describe("startTranscriptStream", () => {
     });
     await Bun.sleep(300);
     await appendTranscriptEntries({ orgId: ctx.orgId }, { runId }, [say("Hello")]);
-    const key = host.endMessage()!;
+    const key = host.endMessage();
     host.settled(key);
     await Bun.sleep(100);
     release();
