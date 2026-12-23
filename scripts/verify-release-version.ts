@@ -334,7 +334,7 @@ export const gitTags: TagLister = () => {
  * LOOK, and passing on that is how a version gate stops comparing without
  * saying so.
  */
-export function parseGitTags(exitCode: number, stdout: string, stderr: string): string[] {
+export function parseGitTags(exitCode: number | null, stdout: string, stderr: string): string[] {
   if (exitCode !== 0) {
     throw new Error(`git tag --list failed (exit ${exitCode}): ${stderr.trim()}`);
   }
