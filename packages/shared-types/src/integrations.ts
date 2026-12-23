@@ -137,6 +137,11 @@ export interface IntegrationConnection extends ConnectionReach {
   variables: Record<string, string> | null;
   /** Actions the caller may take on this row. Present on the list surfaces only, like `owner_name`. */
   allowed_actions?: ConnectionAction[];
+  /**
+   * Why `reconnect` is not allowed from the listing's space; `null` when it is. The owner's, on the
+   * list surfaces only.
+   */
+  reconnect_blocked_by?: "unidentified_account" | "this_space" | null;
   /** Spaces the caller may share this row into. The owner's, on the list surfaces only. */
   shareable_spaces?: { id: string; name: string }[];
   createdAt: string;

@@ -208,19 +208,6 @@ export function connectionRowConfigures(
   return grantedForRow(spaces, conn.space?.id ?? null, "integrations:configure");
 }
 
-/** Whether the reader opens an integration's page in this space and may connect an account there. */
-export function connectsInSpace(
-  spaces: readonly ListedSpace[] | undefined,
-  spaceId: string,
-): boolean {
-  const opens = routeAdmits("/o/:org/s/:space/integrations/:scope/:name");
-  return admittedIn(
-    spaces,
-    spaceId,
-    (can, space) => can("integrations:connect") && opens(can, space),
-  );
-}
-
 /**
  * For a page whose address names no organization: judged by that organization's listing alone, in
  * any of its spaces for a package's page (`readsAcrossSpaces`).

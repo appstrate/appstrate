@@ -5,7 +5,7 @@ import { Card } from "@appstrate/ui/components/card";
 import { Fragment, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
-import { Boxes, Unplug, Pencil, RefreshCw, Settings2, Trash2 } from "lucide-react";
+import { Boxes, Unplug, Pencil, Settings2, Trash2 } from "lucide-react";
 import { DropdownMenuLabel, DropdownMenuLinkItem } from "@appstrate/ui/components/dropdown-menu";
 import { cn } from "@appstrate/ui/cn";
 import { SkeletonLine } from "../../components/skeleton-line";
@@ -14,7 +14,6 @@ import { useMyConnections, useRenameMeConnection } from "../../hooks/use-me-conn
 import { useSetConnectionAccess, useConnectionShare } from "../../hooks/use-integrations";
 import { connectionDateRows } from "../../components/integration-connect/connection-date-rows";
 import { connectionShareTargets } from "../../lib/connection-share-targets";
-import type { MenuAction } from "../../lib/menu-action";
 import type { ReachAccess } from "../../lib/reach-axes";
 import { EmptyState, EmptyStateAction } from "../../components/page-states";
 import { ItemList } from "../../components/item-list";
@@ -28,7 +27,7 @@ import {
   ConnectionStatusBadge,
 } from "../../components/integration-connect/connection-status-badge";
 import { ConnectionDeleteConfirm } from "../../components/integration-connect/connection-delete-confirm";
-import { reconnectWithScopesAction } from "../../components/integration-connect/reconnect-with-scopes";
+import { accountRenewal } from "../../components/integration-connect/account-renewal";
 import type { MeConnectionEntry, MeConnectionSourceGroup } from "@appstrate/shared-types";
 import { useLastOrgStudioPath } from "../../hooks/use-can-reach";
 import { useConsumedSearchParam } from "../../hooks/use-consumed-search-param";
@@ -36,8 +35,7 @@ import { useOrg } from "../../hooks/use-org";
 import { organizationConnectionRulesHref } from "../../lib/settings-section-href";
 import { connectionLockHintKey } from "../../components/integration-connect/connection-ownership";
 import { useSpacesByOrg, type SpaceListing } from "../../hooks/use-spaces";
-import { connectionRowConfigures, connectsInSpace } from "../../lib/space-lists";
-import { isSpaceId, packageRest, studioPath } from "../../lib/addresses";
+import { connectionRowConfigures } from "../../lib/space-lists";
 import { connectionsByOrg } from "../../lib/connection-rows";
 import { CONNECTION_PARAM } from "../../lib/notification-row";
 import { useHostedConnectPopup } from "../../components/integration-connect/use-hosted-connect-popup";
@@ -47,53 +45,6 @@ import { ConnectionShareEditor } from "../../components/integration-connect/conn
 // ─────────────────────────────────────────────
 // Connection row (integration connection)
 // ─────────────────────────────────────────────
-
-/**
- * What a connection to renew asks of its owner, in view: the action itself, or that it cannot be
- * renewed from here (the server gives no reason), and the way to where its account is connected again.
- */
-function ConnectionRepair({
-  action,
-  pending,
-  connectAgain,
-}: {
-  /** `null`: the connection cannot be renewed from here. */
-  action: MenuAction | null;
-  pending: boolean;
-  /** `null`: no page the reader opens connects it. */
-  connectAgain: { href: string; space: string } | null;
-}) {
-  const { t } = useTranslation("settings");
-  if (action) {
-    const Icon = action.icon;
-    return (
-      <PendingButton
-        variant="outline"
-        size="sm"
-        className="self-start"
-        pending={pending}
-        onClick={action.onSelect}
-        data-testid={action.testId}
-      >
-        <Icon />
-        {action.label}
-      </PendingButton>
-    );
-  }
-  return (
-    <p className="text-sm">
-      {t("connections.notRenewable")}
-      {connectAgain && (
-        <>
-          {" "}
-          <Link to={connectAgain.href} className="text-primary hover:underline">
-            {t("connections.connectAgain", { space: connectAgain.space })}
-          </Link>
-        </>
-      )}
-    </p>
-  );
-}
 
 /** Brings the row a link asked for into view and gives it the focus. */
 const revealRow = (row: HTMLElement | null) => {
@@ -142,45 +93,17 @@ function ConnectionRow({
   const lockHint = lockKey ? t(lockKey) : null;
   const canRename = conn.allowed_actions.includes("rename");
   const { openPopup, isPending: reconnecting } = useHostedConnectPopup();
-  const reconnectSpaceId = conn.reconnect_space_id;
-  const reconnect: MenuAction = {
-    id: "reconnect",
-    label: t("btn.reconnect", { ns: "common" }),
-    icon: RefreshCw,
-    onSelect: () =>
-      reconnectSpaceId &&
-      void openPopup({
-        packageId,
-        authKey: conn.auth_key,
-        connectionId: conn.connection_id,
-        space: { orgId: conn.org.id, spaceId: reconnectSpaceId },
-      }),
-    hidden: reconnectSpaceId === null,
-    testId: `connection-reconnect-${conn.connection_id}`,
-  };
-  const reconnectWithScopes = reconnectWithScopesAction({
-    label: t("integration.connection.reconnectWithScopes"),
-    openPopup,
-    enabled: reconnectSpaceId !== null,
-    packageId,
-    authKey: conn.auth_key,
-    connectionId: conn.connection_id,
-    scopes: conn.requested_scopes,
-    space: reconnectSpaceId ? { orgId: conn.org.id, spaceId: reconnectSpaceId } : undefined,
-    testId: `connection-reconnect-scopes-${conn.connection_id}`,
-  });
-  // What the row's state asks for stands on the row, not in its menu.
-  const asksScopes = conn.requested_scopes.length > 0;
-  const repair = asksScopes ? reconnectWithScopes : conn.needs_reconnection ? reconnect : null;
-  // Its account is connected again where it was connected.
-  const home = conn.space ?? conn.origin_space;
-  const connectAgain =
-    org && home && isSpaceId(home.id) && connectsInSpace(spaces, home.id)
-      ? {
-          href: `${studioPath({ org: org.slug, space: home.id }, packageRest("integration", packageId))}#connections`,
-          space: home.name,
-        }
-      : null;
+  const renewal = accountRenewal(conn, packageId, openPopup, t);
+  // The renewal the row's state asks for stands on the row, not in its menu; a refused one stays there.
+  const asked =
+    conn.requested_scopes.length > 0
+      ? "reconnect-scopes"
+      : conn.needs_reconnection
+        ? "reconnect"
+        : null;
+  const repair = renewal.actions.find(
+    ({ id, hidden, reason }) => id === asked && !hidden && !reason,
+  );
   const canShare = conn.allowed_actions.includes("share");
   const canShareAllTeamSpaces = conn.allowed_actions.includes("share_all_team_spaces");
   const shareTargets = connectionShareTargets(spaces, conn.shareable_spaces, conn.shared_spaces);
@@ -271,11 +194,17 @@ function ConnectionRow({
         </div>
 
         {repair && (
-          <ConnectionRepair
-            action={repair.hidden ? null : repair}
+          <PendingButton
+            variant="outline"
+            size="sm"
+            className="self-start"
             pending={reconnecting}
-            connectAgain={connectAgain}
-          />
+            onClick={repair.onSelect}
+            data-testid={repair.testId}
+          >
+            <repair.icon />
+            {repair.label}
+          </PendingButton>
         )}
 
         {/* Detail rows */}
@@ -325,7 +254,7 @@ function ConnectionRow({
             onSelect: () => setRenameOpen(true),
             hidden: !canRename,
           },
-          ...(repair === reconnect ? [] : [reconnect]),
+          ...renewal.actions.filter((action) => action !== repair),
           {
             id: "delete",
             label: t("integration.connection.delete"),
@@ -336,6 +265,11 @@ function ConnectionRow({
           },
         ]}
       >
+        {renewal.note && (
+          <DropdownMenuLabel className="text-muted-foreground max-w-64 text-xs font-normal">
+            {renewal.note}
+          </DropdownMenuLabel>
+        )}
         {/* Said in the menu, where the dead item is: a disabled item takes no hover. */}
         {lockHint && (
           <DropdownMenuLabel className="text-muted-foreground max-w-64 text-xs font-normal">

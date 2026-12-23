@@ -3,7 +3,7 @@
 /**
  * « Mes connexions » opened on one connection (`?connection=<id>`), mounted: its integration unfolds,
  * its row comes into view with the focus and a mark, once; the reader folds and leaves it freely.
- * What that row then offers to repair the connection.
+ * Which renewal that row then draws, and which stay in its menu.
  */
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
@@ -24,7 +24,6 @@ const { default: i18n, i18nReady } = await import("../../../i18n.ts");
 const { useMyConnections } = await import("../../../hooks/use-me-connections.ts");
 const { mountNode } = await import("../../../test/mount-node.tsx");
 const { TableRowActions } = await import("../../../components/table-row-actions.tsx");
-const { testSpace } = await import("../../../test/space-context.ts");
 const { AccountConnectionsPage } = await import("../connections.tsx");
 
 await i18nReady;
@@ -56,6 +55,8 @@ const connection = (
   allowed_actions: [],
   shareable_spaces: [],
   reconnect_space_id: null,
+  reconnect_blocked_by: "no_space",
+  replacement_space_id: null,
   locked_by: null,
   locked_by_level: null,
   reused_by_agents: 0,
@@ -122,7 +123,7 @@ afterEach(() => {
 
 const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 5))));
 
-async function open(search: string, spaces: readonly unknown[] = []) {
+async function open(search: string) {
   let address = "";
   let answer = () => {};
   listed = new Promise((resolve) => (answer = resolve));
@@ -138,7 +139,7 @@ async function open(search: string, spaces: readonly unknown[] = []) {
       <Address />
       <AccountConnectionsPage />
     </>,
-    spaces,
+    [],
     `/account/connections${search}`,
   );
   unmount = page.unmount;
@@ -281,51 +282,49 @@ describe("« Mes connexions » on one connection", () => {
 });
 
 describe("a connection to repair", () => {
-  const RENEWABLE = { reconnect_space_id: "spc_a", allowed_actions: ["reconnect" as const] };
+  const RENEWABLE = {
+    reconnect_space_id: "spc_a",
+    reconnect_blocked_by: null,
+    allowed_actions: ["reconnect" as const],
+  };
   const HEALTHY = { needs_reconnection: false };
-  const ORIGIN = { origin_space: { id: "spc_a", name: "Atelier" } };
-  const CONNECTS = [testSpace("spc_a", ["integrations:read", "integrations:connect"])];
-  const NOT_RENEWABLE = "Cette connexion ne peut pas être renouvelée d'ici.";
-  const TAB = "/o/acme/s/spc_a/integrations/@acme/notes#connections";
 
   type Fiber = { type: unknown; return: Fiber | null; memoizedProps: unknown };
-  /** The reconnections the row's « … » menu holds, closed: read where React keeps its actions. */
-  function inMenu(elements: readonly object[]): string[] {
+  /** What the row's « … » menu holds to repair it, closed: read where React keeps its actions. */
+  function inMenu(elements: readonly object[]) {
     for (const element of elements) {
       const key = Object.keys(element).find((name) => name.startsWith("__reactFiber$"))!;
       let fiber: Fiber | null = (element as Record<string, Fiber>)[key]!;
       while (fiber && fiber.type !== TableRowActions) fiber = fiber.return;
       if (!fiber) continue;
       const { actions = [] } = fiber.memoizedProps as Parameters<typeof TableRowActions>[0];
-      return actions
-        .filter(({ id, hidden }) => id.startsWith("reconnect") && !hidden)
-        .map(({ id }) => id);
+      return actions.filter(({ id, hidden }) => /^re(connect|placement)/.test(id) && !hidden);
     }
     throw new Error("The row has no menu");
   }
 
-  /** The row of the one connection `over` describes: what repairs it, its text and its links. */
-  async function row(over: Partial<MeConnectionEntry>, spaces: readonly unknown[] = CONNECTS) {
+  /** The row of the one connection `over` describes: what repairs it there and in its menu. */
+  async function row(over: Partial<MeConnectionEntry>) {
     groups = [group("@acme/notes", "Notes", [connection("conn_1", "sam@notes", over)])];
-    const page = await open("?connection=conn_1", spaces);
+    const page = await open("?connection=conn_1");
     const own = page.row("sam@notes")!;
     const inside = page.elements().filter((element) => own.contains(element));
+    const actions = inMenu(inside);
     return {
-      menu: inMenu(inside),
+      menu: actions.map(({ id }) => id),
+      refusal: actions.find(({ id }) => id === "reconnect")?.reason,
       text: own.textContent ?? "",
       repairs: inside
         .map(({ attributes }) => attributes.get("data-testid"))
-        .filter((id) => id?.startsWith("connection-reconnect")),
-      links: inside.flatMap(({ attributes }) => attributes.get("href") ?? []),
+        .filter((id) => id && /^connection-re(connect|placement)/.test(id)),
     };
   }
 
   it("draws « Reconnecter » on the row of a dead one that can be renewed", async () => {
-    const { text, repairs, menu } = await row({ ...RENEWABLE, ...ORIGIN });
+    const { text, repairs, menu } = await row(RENEWABLE);
     expect(repairs).toEqual(["connection-reconnect-conn_1"]);
     expect(menu).toEqual([]);
     expect(text).toContain("Reconnecter");
-    expect(text).not.toContain(NOT_RENEWABLE);
   });
 
   it("draws the reconnection with the scopes asked for, dead or not", async () => {
@@ -340,50 +339,26 @@ describe("a connection to repair", () => {
     }
   });
 
-  it("draws nothing on a healthy one, whose menu renews it when it can be", async () => {
-    for (const over of [HEALTHY, { ...HEALTHY, ...RENEWABLE }]) {
-      const { text, repairs, links, menu } = await row({ ...over, ...ORIGIN });
-      expect(repairs).toEqual([]);
-      expect(menu).toEqual("reconnect_space_id" in over ? ["reconnect"] : []);
-      expect(text).not.toContain(NOT_RENEWABLE);
-      expect(links).toEqual([]);
-      unmount();
-    }
+  it("draws nothing on a healthy one, whose menu renews it", async () => {
+    const { repairs, menu, refusal } = await row({ ...HEALTHY, ...RENEWABLE });
+    expect(repairs).toEqual([]);
+    expect(menu).toEqual(["reconnect"]);
+    expect(refusal).toBeUndefined();
   });
 
-  it("says one that cannot be renewed from here is, without a cause, and where to connect again", async () => {
-    const asked = { ...HEALTHY, requested_scopes: ["mail.send"] };
-    const home = { space: ORIGIN.origin_space };
-    for (const over of [ORIGIN, home, { ...asked, ...ORIGIN }]) {
-      const { text, repairs, links } = await row(over);
-      expect(repairs).toEqual([]);
-      expect(text).toContain(`${NOT_RENEWABLE} Connecter le compte de nouveau dans Atelier`);
-      expect(links).toEqual([TAB]);
-      unmount();
-    }
-    await i18n.changeLanguage("en");
-    try {
-      expect((await row(ORIGIN)).text).toContain(
-        "This connection cannot be renewed from here. Connect the account again in Atelier",
-      );
-    } finally {
-      unmount();
-      await i18n.changeLanguage("fr");
-    }
-  });
-
-  it("gives no way where it knows no space, or none where the reader may connect", async () => {
-    const cases: [Partial<MeConnectionEntry>, readonly unknown[]][] = [
-      [{}, CONNECTS],
-      [ORIGIN, []],
-      [ORIGIN, [testSpace("spc_a", ["integrations:read"])]],
-      [ORIGIN, [testSpace("spc_a", ["integrations:connect"])]],
-      [ORIGIN, [testSpace("spc_a", []), testSpace("spc_b", CONNECTS[0]!.permissions)]],
+  it("leaves a refused renewal in the menu with its reason, beside the replacement of a dead one", async () => {
+    const asked = { requested_scopes: ["mail.send"] };
+    const cases: [Partial<MeConnectionEntry>, string[]][] = [
+      [{}, ["reconnect"]],
+      [asked, ["reconnect"]],
+      [{ ...HEALTHY, ...asked }, ["reconnect"]],
+      [{ replacement_space_id: "spc_b" }, ["reconnect", "replacement"]],
     ];
-    for (const [over, spaces] of cases) {
-      const { text, links } = await row(over, spaces);
-      expect(text).toContain(NOT_RENEWABLE);
-      expect(links).toEqual([]);
+    for (const [over, menu] of cases) {
+      const shown = await row(over);
+      expect(shown.repairs).toEqual([]);
+      expect(shown.menu).toEqual(menu);
+      expect(shown.refusal).toContain("Aucun de vos espaces");
       unmount();
     }
   });

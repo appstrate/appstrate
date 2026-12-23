@@ -17084,6 +17084,11 @@ export interface operations {
                                 /** Format: date-time */
                                 updatedAt: string;
                                 /**
+                                 * @description Why `allowed_actions` lacks `reconnect`; `null` when it holds it. `unidentified_account`: the service gave no account id when it was connected, so a renewal could not be checked against the same account; no change of rights lifts it. `this_space`: the renewal cannot start from the request space: the caller lacks `integrations:connect` there, the integration no longer declares the connection's auth, or no OAuth client available there serves it (another space may, see `reconnect_space_id` of `GET /api/me/connections`). Present only on a row the caller owns.
+                                 * @enum {string|null}
+                                 */
+                                reconnect_blocked_by?: "unidentified_account" | "this_space" | null;
+                                /**
                                  * Format: date-time
                                  * @description When the newest call journaled with the connection was made (its `called_at`, else when it was recorded): a request dispatched with the connection by a run, a chat or the credential proxy, whatever the upstream answered; token refreshes are not journaled. For a user whose credential is confined to nothing (a dashboard session), the newest call made in any space. For a credential confined to an organization or to spaces (an API key, a space-pinned token), the newest call made within that organization and those spaces, as `GET /api/me/connections/{connectionId}/calls` lists them to it. `null` when no call is recorded, which does not prove the connection was never used: a call made before the journal recorded its context (runs, chat) has no row. Present only on a row the caller owns, or on every row when the caller holds `integrations:configure` in the request space (the permission that reads the space's call journal, `GET /api/integrations/calls`); absent otherwise. On a row the caller owns, the rules above apply. On a row the caller does not own, it covers only the calls made in the request space, the ones `GET /api/integrations/calls` lists.
                                  */
@@ -18059,6 +18064,11 @@ export interface operations {
                             createdAt: string;
                             /** Format: date-time */
                             updatedAt: string;
+                            /**
+                             * @description Why `allowed_actions` lacks `reconnect`; `null` when it holds it. `unidentified_account`: the service gave no account id when it was connected, so a renewal could not be checked against the same account; no change of rights lifts it. `this_space`: the renewal cannot start from the request space: the caller lacks `integrations:connect` there, the integration no longer declares the connection's auth, or no OAuth client available there serves it (another space may, see `reconnect_space_id` of `GET /api/me/connections`). Present only on a row the caller owns.
+                             * @enum {string|null}
+                             */
+                            reconnect_blocked_by?: "unidentified_account" | "this_space" | null;
                             /**
                              * Format: date-time
                              * @description When the newest call journaled with the connection was made (its `called_at`, else when it was recorded): a request dispatched with the connection by a run, a chat or the credential proxy, whatever the upstream answered; token refreshes are not journaled. For a user whose credential is confined to nothing (a dashboard session), the newest call made in any space. For a credential confined to an organization or to spaces (an API key, a space-pinned token), the newest call made within that organization and those spaces, as `GET /api/me/connections/{connectionId}/calls` lists them to it. `null` when no call is recorded, which does not prove the connection was never used: a call made before the journal recorded its context (runs, chat) has no row. Present only on a row the caller owns, or on every row when the caller holds `integrations:configure` in the request space (the permission that reads the space's call journal, `GET /api/integrations/calls`); absent otherwise. On a row the caller owns, the rules above apply. On a row the caller does not own, it covers only the calls made in the request space, the ones `GET /api/integrations/calls` lists.
@@ -19220,6 +19230,11 @@ export interface operations {
                                 createdAt: string;
                                 /** Format: date-time */
                                 updatedAt: string;
+                                /**
+                                 * @description Why `allowed_actions` lacks `reconnect`; `null` when it holds it. `unidentified_account`: the service gave no account id when it was connected, so a renewal could not be checked against the same account; no change of rights lifts it. `this_space`: the renewal cannot start from the request space: the caller lacks `integrations:connect` there, the integration no longer declares the connection's auth, or no OAuth client available there serves it (another space may, see `reconnect_space_id` of `GET /api/me/connections`). Present only on a row the caller owns.
+                                 * @enum {string|null}
+                                 */
+                                reconnect_blocked_by?: "unidentified_account" | "this_space" | null;
                                 /**
                                  * Format: date-time
                                  * @description When the newest call journaled with the connection was made (its `called_at`, else when it was recorded): a request dispatched with the connection by a run, a chat or the credential proxy, whatever the upstream answered; token refreshes are not journaled. For a user whose credential is confined to nothing (a dashboard session), the newest call made in any space. For a credential confined to an organization or to spaces (an API key, a space-pinned token), the newest call made within that organization and those spaces, as `GET /api/me/connections/{connectionId}/calls` lists them to it. `null` when no call is recorded, which does not prove the connection was never used: a call made before the journal recorded its context (runs, chat) has no row. Present only on a row the caller owns, or on every row when the caller holds `integrations:configure` in the request space (the permission that reads the space's call journal, `GET /api/integrations/calls`); absent otherwise. On a row the caller owns, the rules above apply. On a row the caller does not own, it covers only the calls made in the request space, the ones `GET /api/integrations/calls` lists.
@@ -21210,6 +21225,13 @@ export interface operations {
                                 }[];
                                 /** @description The space of `org` to start its renewal in (`X-Space-Id` of `POST /api/integrations/{packageId}/auths/{authKey}/connect/session` with `connection_id`): one where the caller holds `integrations:connect`, the integration is placed, and the connection serves. Its own or origin space is preferred. The current connect manifest must declare the auth method. An OAuth method needs a client usable at the connection's scope or support for automatic client provisioning. `null` exactly when `allowed_actions` lacks `reconnect`. */
                                 reconnect_space_id: string | null;
+                                /**
+                                 * @description Why `allowed_actions` lacks `reconnect`; `null` exactly when it holds it. `unidentified_account`: the service gave no account id when it was connected, so a renewal could not be checked against the same account; no change of rights lifts it. `no_space`: the caller can start the renewal in no space of `org` (`reconnect_space_id` states what a space needs).
+                                 * @enum {string|null}
+                                 */
+                                reconnect_blocked_by: "unidentified_account" | "no_space" | null;
+                                /** @description Set only when `needs_reconnection` is true and `reconnect_space_id` is null: the space of `org` to connect a replacement in (`X-Space-Id` of `POST /api/integrations/{packageId}/auths/{authKey}/connect/session` without `connection_id`), its own or origin space preferred. The caller may create a personal connection there, the integration is placed there and still declares the auth, and its OAuth client there, if it needs one, is available. `null` when no space does. Shares, pins and schedules stay on the original connection. */
+                                replacement_space_id: string | null;
                                 /**
                                  * @description What binds this connection for every member of the space: `admin_pin` when an admin pin names it (takes precedence), `org_default` when an org default does; null when unlocked. While locked, unsharing or deleting it is refused with 409 `connection_pinned` until an admin removes it from the pin or default.
                                  * @enum {string|null}

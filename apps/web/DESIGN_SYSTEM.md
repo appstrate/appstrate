@@ -199,14 +199,14 @@ they start with `packages/` or `e2e/`.
     « Mes connexions » (`/account/connections`) lives here: it lists every connection the reader
     owns across all their organizations, each row judged (its pins, its shares) in its own
     organization's space listing, the rows of one integration headed by organization when several
-    share it; its link into the Studio opens the organization the home would (the last one
-    opened, in its last scope). `?connection=<id>` (a connection's notices lead there) unfolds that
-    connection's integration once, brings its row into view, focused and ringed until the focus
-    goes elsewhere in the page; one the list no longer holds is said gone in a notice above it. A connection to reconnect, or that a server asked more
-    scopes of, has that one action on the row as a button, not in its « … » menu; one that cannot
-    be renewed from there says so, without a cause (the server names none), with a link to connect
-    its account again on the integration's « Connexions » tab in the space it was connected from,
-    where the reader may connect there.
+    share it. `?connection=<id>` (a connection's notices lead there) unfolds that connection's
+    integration once, brings its row into view, focused and ringed until the focus goes elsewhere in
+    the page; one the list no longer holds is said gone in a notice above it. A connection to
+    reconnect, or that a server asked more scopes of, has that one action on the row as a button, not
+    in its « … » menu. A « Reconnecter » the server refuses stays in the menu, greyed with the reason
+    (`accountRenewal`; the integration page's rows do the same, `reconnectBlockedKey`), and a dead
+    one also gets « Créer une connexion de remplacement » when a space takes it. The page's link
+    into the Studio opens the organization the home would (the last one opened, in its last scope).
   - **Organization** (`shells/organization-shell.tsx`): every address of an organization outside a
     space, three layouts on one rail, the route picking one: the layout is declared on the tree
     (`handle.organizationLayout`, absent for the settings'), read with `useRouteHandle`. The **catalogue** (`/o/<org>/catalogue/…`,
