@@ -30,13 +30,13 @@
     "@appstrate/module-observability": "workspace:*",
     "@appstrate/runner-pi": "workspace:*",
     "@appstrate/shared-types": "workspace:*",
-    "@better-auth/cimd": "1.7.30",
-    "@better-auth/core": "1.7.30",
-    "@better-auth/oauth-provider": "1.7.30",
+    "@better-auth/cimd": "1.7.31",
+    "@better-auth/core": "1.7.31",
+    "@better-auth/oauth-provider": "1.7.31",
     "@hono/swagger-ui": "^0.6.3",
     "@iconify-json/lucide": "^1.2.166",
     "ajv": "^8.20.0",
-    "better-auth": "1.7.30",
+    "better-auth": "1.7.31",
     "bullmq": "^6.7.14",
     "cron-parser": "^5.10.7",
     "drizzle-orm": "^0.45.4",
@@ -53,7 +53,7 @@
   "devDependencies": {
     "@aws-sdk/client-s3": "^3.1189.0",
     "@earendil-works/pi-coding-agent": "1.10.0",
-    "@modelcontextprotocol/client": "^2.5.0",
+    "@modelcontextprotocol/client": "^2.6.0",
     "@types/bun": "latest",
     "@types/nodemailer": "^8.0.2"
   }
