@@ -19,6 +19,7 @@ import {
   type ServerNotification,
   type Tool,
 } from "@modelcontextprotocol/server";
+import type { TaskStore, TaskToolResult } from "@modelcontextprotocol/server/ext/tasks";
 import { compileOutputSchema, type CompiledOutputSchema } from "./output-schema-compiler.ts";
 
 /** What a handler may read from the request it serves, mapped from the SDK's request context. */
@@ -28,6 +29,12 @@ export interface AppstrateRequestExtra {
   /** The request's `_meta` (`progressToken`, and the client's own keys). */
   _meta?: { progressToken?: string | number; [key: string]: unknown };
   sendNotification: (notification: ServerNotification) => Promise<void>;
+  /**
+   * A `tools/call` only: has the server's task store make `context` a task, whose handle the
+   * handler returns in place of its result. Absent when the request does not declare the Tasks
+   * extension or the server serves none.
+   */
+  createTask?: (context: Record<string, unknown>) => Promise<TaskToolResult>;
 }
 
 /**
@@ -151,6 +158,13 @@ export interface McpServerOptions {
   /** Prompt provider — when omitted, no `prompts/*` capability is advertised. */
   prompts?: AppstratePromptProvider;
   /**
+   * Task store: when given, a 2026-07-28 server declares `io.modelcontextprotocol/tasks`, answers
+   * `tasks/get`, `tasks/update` and `tasks/cancel` from it, and gives a tool
+   * `AppstrateRequestExtra.createTask`. It is built for one caller, so it decides itself what that
+   * caller may reach: `undefined` or `false` for a task it may not.
+   */
+  tasks?: TaskStore;
+  /**
    * Server `instructions` returned by `initialize` and `server/discover`. MCP clients
    * (Claude Code, Cursor, VSCode, Goose) inject this into the system prompt
    * before the model sees any tool schema — the canonical place for
@@ -202,6 +216,10 @@ function assertToolOutput(
     );
   }
 }
+
+/** Whether a handler answered with a task handle (`createTask`) rather than a tool result. */
+const isTaskHandle = (result: CallToolResult): result is TaskToolResult =>
+  (result as { resultType?: unknown }).resultType === "task";
 
 /** Params and result of each MCP method the surface serves. */
 interface McpMethods {
@@ -303,6 +321,15 @@ export function createMcpSurface(
         throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Unknown tool: ${name}`);
       }
       const result = await reg.handler(args ?? {}, extra);
+      if (isTaskHandle(result)) {
+        // The tool has no result yet: the task's own, once completed, is what `outputSchema`
+        // describes.
+        if (extra.createTask) return result;
+        throw new ProtocolError(
+          ProtocolErrorCode.InternalError,
+          `Tool ${name} answered with a task to a request that takes none`,
+        );
+      }
       const schema = reg.descriptor.outputSchema;
       if (schema && !result.isError) {
         assertToolOutput(name, compiledOutput(schema), result);

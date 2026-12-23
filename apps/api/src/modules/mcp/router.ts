@@ -118,6 +118,7 @@ import {
   SERVED_WITHOUT_CONNECTION_DISTINCTION,
   WARNING_CODES_PHRASE,
 } from "../../lib/launch-warnings-text.ts";
+import { buildRunTaskStore } from "./run-tasks.ts";
 import { buildOperationIndex, buildOrgWideOperationIndex, operationIdGranted } from "./catalog.ts";
 import { buildSkillServer } from "./skills.ts";
 import { chatCallerKey } from "./result-bounds.ts";
@@ -177,7 +178,7 @@ function isCanonicalOrgId(org: string | undefined): org is string {
 // JSON-RPC envelope-granularity limit per caller per minute. Sized for
 // interactive agent loops (search → describe → invoke, repeated) while still
 // bounding cheap abuse of search/describe, which touch no rate-limited route.
-const MCP_RATE_LIMIT_PER_MIN = 120;
+export const MCP_RATE_LIMIT_PER_MIN = 120;
 
 /**
  * Server `instructions` injected into the client's system prompt, returned by
@@ -892,6 +893,8 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
       spaces: orgSpaces?.reachable ?? [{ id: scope.spaceId, name: c.get("space")!.name, surface }],
       namesSpace: orgSpaces !== undefined,
     });
+    // `start_run` answers with a task to a client that takes one, and only it does.
+    const tasks = surface.runs ? buildRunTaskStore(toolCtx, surface) : undefined;
     // Any audit insert the tool layer triggered is already tracked (see
     // `observe` above) and flushed at shutdown, not here.
     return serveDualEraPost(
@@ -909,6 +912,7 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
           resources,
           skills: skills.provider,
           prompts,
+          tasks,
         },
         request: c.req.raw,
         trustedOrigins: getAppConfig().trustedOrigins,

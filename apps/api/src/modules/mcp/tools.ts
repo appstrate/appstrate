@@ -56,8 +56,10 @@ import {
   START_RUN_CHAT_RESUME,
   START_RUN_RESUME_INSTRUCTION,
   takeStartRunWait,
+  type StartRunClientOptions,
   type StartRunFile,
   type StartRunLaunch,
+  type StartRunStep,
 } from "@appstrate/core/start-run-client";
 import type { ResolutionFieldError } from "@appstrate/core/api-errors";
 import type { PublicTranscriptEntry, TranscriptStepLevel } from "@appstrate/core/transcript";
@@ -1824,19 +1826,22 @@ function entryLine(
   return { level: "info", text };
 }
 
-/** `Run <id> [<level>] <message>` on one line, message cut to its cap; `null` for nothing to show. */
-function logProgressMessage(runId: string, entry: PublicTranscriptEntry): string | null {
-  const said = entryLine(entry);
-  if (!said) return null;
-  const line = said.text.replace(/\s+/g, " ").trim();
-  if (line === "") return null;
+/** What a run says, on one line cut to its cap; `null` for nothing to show. */
+export function progressLine(text: string | undefined): string | null {
+  const line = text?.replace(/\s+/g, " ").trim();
+  if (!line) return null;
   // Counted and cut in code points, so a character outside the BMP is never split.
   const chars = [...line];
-  const message =
-    chars.length > START_RUN_LOG_MESSAGE_MAX_CHARS
-      ? `${chars.slice(0, START_RUN_LOG_MESSAGE_MAX_CHARS - 1).join("")}…`
-      : line;
-  return `Run ${runId} [${said.level}] ${message}`;
+  return chars.length > START_RUN_LOG_MESSAGE_MAX_CHARS
+    ? `${chars.slice(0, START_RUN_LOG_MESSAGE_MAX_CHARS - 1).join("")}…`
+    : line;
+}
+
+/** `Run <id> [<level>] <message>`; `null` for nothing to show. */
+function logProgressMessage(runId: string, entry: PublicTranscriptEntry): string | null {
+  const said = entryLine(entry);
+  const message = progressLine(said?.text);
+  return said && message ? `Run ${runId} [${said.level}] ${message}` : null;
 }
 
 /**
@@ -1984,6 +1989,43 @@ const INLINE_ONLY_START_RUN_PROPERTIES: Record<string, object> = {
   },
 };
 
+/**
+ * How a run's routes are reached: trusted in-process dispatch, with the caller's auth and the
+ * self-dispatch marker (same as `invoke_operation`).
+ */
+export function startRunClient(ctx: McpToolContext, signal?: AbortSignal) {
+  return {
+    origin: ctx.origin,
+    headers: dispatchHeaders(ctx.authHeaders),
+    fetch: ((input, init) =>
+      ctx.dispatch(
+        input instanceof Request ? new Request(input, init) : new Request(input.toString(), init),
+      )) as typeof fetch,
+    signal,
+  } satisfies StartRunClientOptions;
+}
+
+/** The space a launch acted in, named on its result whatever its outcome. */
+const runSpace = (ctx: McpToolContext) =>
+  ctx.orgSpaces ? { space: spaceRef(ctx.orgSpaces.current) } : {};
+
+/** What `start_run` returns for the last step of a launched run. */
+export async function startRunResult(
+  ctx: McpToolContext,
+  step: StartRunStep,
+  client: StartRunClientOptions,
+): Promise<CallToolResult> {
+  const { step: final, files } = await enrichTerminalStartRunStep(step, client);
+  const result = jsonResult({ ...final.payload, ...runSpace(ctx) }, final.isError);
+  // Each published file is also an MCP `resource_link` block (spec 2025-06-18), read with
+  // `resources/read` or chained by URI; a run still going gets its next step as text.
+  const blocks =
+    final.payload.done === false
+      ? [{ type: "text" as const, text: START_RUN_LONG_POLL_RESUME }]
+      : files.map(fileResourceLink);
+  return blocks.length > 0 ? { ...result, content: [...result.content, ...blocks] } : result;
+}
+
 function buildStartRunTool(ctx: McpToolContext, inline: boolean): AppstrateToolDefinition {
   // The route is the gate; this only decides what the model is told.
   // Inline-only descriptor spans are absent, not contradicted, for a caller
@@ -2010,6 +2052,10 @@ function buildStartRunTool(ctx: McpToolContext, inline: boolean): AppstrateToolD
       `. ${START_RUN_WARNINGS_PHRASE}. If its wait ends first, it ` +
       `returns \`done:false\` with the run \`id\`. ${chat ? START_RUN_CHAT_RESUME : START_RUN_RESUME_INSTRUCTION} ` +
       "After `done:true`, do NOT call `getRun` to wait; the run is over. " +
+      (chat
+        ? ""
+        : "Unless `wait` is `0`, a client that supports MCP tasks follows the run itself and " +
+          "brings back this same result when it ends. ") +
       "File deliverables: every file the run publishes, with its `publish_file` tool or, with a " +
       "workspace, by writing it under `outputs/`, is returned here as a `resource_link`" +
       (inline
@@ -2185,22 +2231,11 @@ function buildStartRunTool(ctx: McpToolContext, inline: boolean): AppstrateToolD
       START_RUN_MAX_WAIT_SECONDS,
     );
 
-    // Trusted in-process dispatch: forward the caller's auth + the self-dispatch
-    // marker (same as invoke_operation), and route the launch and poll fetches
-    // back through the platform app. `launchStartRun` (shared with the chat
-    // paths) owns the launch body construction + validation for both kinds.
-    const forwarded = dispatchHeaders(ctx.authHeaders);
-    const dispatchFetch = ((input, init) => {
-      const request =
-        input instanceof Request ? new Request(input, init) : new Request(input.toString(), init);
-      return ctx.dispatch(request);
-    }) as typeof fetch;
-
+    // `launchStartRun` (shared with the chat paths) owns the launch body construction +
+    // validation for both kinds.
+    const client = startRunClient(ctx, signal);
     const launched = await launchStartRun(call.args, {
-      origin: ctx.origin,
-      headers: forwarded,
-      fetch: dispatchFetch,
-      signal,
+      ...client,
       // The external MCP surface hands the link to the human driving its
       // client (see `RUN_CONNECT_OFFERS_HEADER`). One thing that is NOT obvious
       // from there: an agent run configured with the Appstrate MCP integration
@@ -2212,8 +2247,6 @@ function buildStartRunTool(ctx: McpToolContext, inline: boolean): AppstrateToolD
       // 409 keeps its links: a started run's `warnings` lose theirs (below).
       connectOffers: true,
     });
-    // Success or failure, the result names the space it was launched in.
-    const space = ctx.orgSpaces ? { space: spaceRef(ctx.orgSpaces.current) } : {};
     if (!launched.ok) {
       // A payload carrying a numeric `status` reached the route: it rejected the
       // request (bad input, unconnected integration, no published version, …) or
@@ -2234,7 +2267,10 @@ function buildStartRunTool(ctx: McpToolContext, inline: boolean): AppstrateToolD
           args.kind === "inline" ? s.surface.composes : s.surface.runs,
         ),
       );
-      return jsonResult({ ...payload, ...(projected && { body: projected.body }), ...space }, true);
+      return jsonResult(
+        { ...payload, ...(projected && { body: projected.body }), ...runSpace(ctx) },
+        true,
+      );
     }
 
     // Any caller of this handler (an agent run included) may persist what it returns; the
@@ -2250,15 +2286,12 @@ function buildStartRunTool(ctx: McpToolContext, inline: boolean): AppstrateToolD
       outcome: "invoked",
     });
 
+    // A client that takes tasks follows the run itself, from the run's own state.
+    if (waitSeconds > 0 && extra.createTask) return extra.createTask(launch.launchRecord);
+
     const stopProgress = startRunProgress(ctx, extra, runId);
-    const waitOpts = {
-      origin: ctx.origin,
-      headers: forwarded,
-      fetch: dispatchFetch,
-      signal,
-    };
     const waited = await waitForStartRunCompletion(launch, {
-      ...waitOpts,
+      ...client,
       maxMs: waitSeconds * 1000,
     }).then(
       (result) => {
@@ -2283,15 +2316,7 @@ function buildStartRunTool(ctx: McpToolContext, inline: boolean): AppstrateToolD
         : { runStatus: String(waitedStatus) }),
     });
 
-    const { step: final, files } = await enrichTerminalStartRunStep(waited, waitOpts);
-    const result = jsonResult({ ...final.payload, ...space }, final.isError);
-    // Each published file is also an MCP `resource_link` block (spec 2025-06-18), read with
-    // `resources/read` or chained by URI; a run still going gets its next step as text.
-    const blocks =
-      final.payload.done === false
-        ? [{ type: "text" as const, text: START_RUN_LONG_POLL_RESUME }]
-        : files.map(fileResourceLink);
-    return blocks.length > 0 ? { ...result, content: [...result.content, ...blocks] } : result;
+    return startRunResult(ctx, waited, client);
   };
 
   return { descriptor, handler };

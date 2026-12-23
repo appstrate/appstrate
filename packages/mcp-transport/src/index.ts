@@ -28,6 +28,7 @@ export type {
   AppstrateTool,
   AppstrateToolDefinition,
 } from "./surface.ts";
+export type { DetailedTask, Task, TaskStore } from "@modelcontextprotocol/server/ext/tasks";
 
 /** Fire-and-forget: a failed send (client gone) goes to `onError`, never fails the handler. */
 export function notifyDetached(

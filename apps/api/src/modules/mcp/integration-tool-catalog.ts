@@ -102,8 +102,10 @@ const remoteToolUsage = (bounds: ResultBounds) =>
   "`upstream_invalid_params` for its arguments or tool name, else `upstream_mcp_error`, " +
   "either with its `mcp_error.code` and `message`) or with its own `isError` tool result. When " +
   "it has an `output_schema`, its `structuredContent` follows it. A `schema_reduced` lists " +
-  "what was cut from the server's schemas to fit the size bound: `output_schema` (none " +
-  "shown), `schema_documentation` (descriptions, titles, examples and annotations dropped), " +
+  "what was cut from the server's schemas to fit the size or the validation-cost bound: " +
+  "`output_schema` (none shown), `schema_documentation` (descriptions, titles, examples and " +
+  "annotations dropped), `schema_references` (each `$ref` is written out in its " +
+  "`description`; the definitions stay readable), " +
   "`input_schema` (arguments not shown; the server validates them). The `connection_id` of " +
   "call_integration_tool names the connection; without it the proxy chooses as for an " +
   "`api_call`, and `must_choose_connection` lists the candidates in " +

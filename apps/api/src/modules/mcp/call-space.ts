@@ -8,6 +8,7 @@ import type { McpScope } from "../../lib/audiences.ts";
 import { getCatalog, type CatalogOperation } from "./catalog.ts";
 import type { McpToolName, McpSurface } from "./tools.ts";
 import type { OrgWideSpaces } from "./spaces.ts";
+import { taskIdOf } from "./run-task-id.ts";
 
 /**
  * Each root tool declares its admission grant, the source of its destination, and the scope an
@@ -44,10 +45,14 @@ export const TOOL_SPACE_RULES = {
   }
 >;
 
-/** Every scope a POST needs: `mcp:read` to be served, plus those of the tools it calls. */
+/**
+ * Every scope a POST needs: `mcp:read` to be served, plus those of the tools it calls. A task is a
+ * run `start_run` launched, read and cancelled as `invoke_operation` does: `tasks/*` needs theirs.
+ */
 export function scopesOfPost(payload: unknown): McpScope[] {
   const needed = new Set<McpScope>(["mcp:read"]);
   for (const message of Array.isArray(payload) ? payload : [payload]) {
+    if (taskIdOf(message)) needed.add(TOOL_SPACE_RULES.start_run.scope);
     const { method, params } = asRecord(message);
     const { name } = asRecord(params);
     if (method !== "tools/call" || typeof name !== "string") continue;

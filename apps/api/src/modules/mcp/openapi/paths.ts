@@ -57,18 +57,29 @@ const MCP_TOOLS_DESCRIPTION =
   "MCP path to the " +
   "credential proxy: `/api/credential-proxy/proxy` is not an operation `invoke_operation` serves.";
 
+/** Runs as MCP tasks, shared by the organization and space endpoints. */
+const MCP_TASKS_DESCRIPTION =
+  "Where `start_run` is declared, `server/discover` offers the Tasks extension " +
+  "(`io.modelcontextprotocol/tasks`, MCP 2026-07-28 only). To a request that declares it, " +
+  "`start_run` answers a task handle once the run is launched, unless `wait` is `0`. The task is " +
+  "the run: `tasks/get` answers its state, then the result `start_run` would have returned " +
+  "(`isError: true` when the run failed or timed out; its `warnings` those about integrations, " +
+  "with a title as `message`), and `tasks/cancel` is `cancelRun`, " +
+  "acknowledged on a run that already ended. A task the caller may not read is a JSON-RPC " +
+  "`-32602` `Task not found`, as an unknown one is. ";
+
 /** Permissions and the refusal shapes, shared by the organization and space endpoints. */
 const MCP_REFUSALS_DESCRIPTION =
   "Requires the `mcp:read` permission (and `mcp:invoke` to call operations). An OAuth access " +
   "token bound to an MCP resource also needs the scope of the same name: with `mcp:read` alone it " +
-  "discovers and reads, and a `tools/call` naming a tool that acts is an HTTP 403 " +
-  "`insufficient_scope`; with `mcp:invoke` the caller's own role decides, not the token. " +
+  "discovers and reads, and a `tools/call` naming a tool that acts, or a `tasks/*` request, is an " +
+  "HTTP 403 `insufficient_scope`; with `mcp:invoke` the caller's own role decides, not the token. " +
   "A refused tool " +
   "call (missing, unknown or invalid argument, unknown operation or space, missing grant) is " +
   "a `tools/call` result with `isError: true` whose text is `{ code, error, … }`; an " +
   "operation the route answered with an HTTP error is returned as `{ status, body }` with " +
   "`isError: true`, except a 403 the caller's permissions explain, which is a `not_granted` " +
-  "refusal. Only an unknown tool name is a JSON-RPC `-32602`.";
+  "refusal. For `tools/call`, only an unknown tool name is a JSON-RPC `-32602`.";
 
 /**
  * The 403 of a caller who may not enter, and the one challenge among them: RFC 6750
@@ -111,6 +122,7 @@ const orgEndpoint = {
       "role. Describe an operation before choosing its destination. Organization-level operations " +
       "need no space. A space-dependent call can name its destination in its operation arguments. " +
       "When the destination is still open, pass one of the reachable ids as `space_id`. " +
+      MCP_TASKS_DESCRIPTION +
       MCP_REFUSALS_DESCRIPTION,
     security: [{ bearerJwt: [] }, { bearerApiKey: [] }, { cookieAuth: [] }],
     parameters: [orgPathParameter],
@@ -265,6 +277,7 @@ const SPACE_ENDPOINT_DESCRIPTION =
   "caps it like a space API key: no organization-level permission (member management, " +
   "organization settings) is in its reach, another space cannot be named (a 403), and neither " +
   "the user's other spaces nor their other organizations are listed. " +
+  MCP_TASKS_DESCRIPTION +
   MCP_REFUSALS_DESCRIPTION;
 
 const SPACE_ENDPOINT_GET_DESCRIPTION =

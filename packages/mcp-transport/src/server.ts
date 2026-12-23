@@ -10,13 +10,15 @@ import { z } from "zod";
 import {
   createMcpHandler,
   isLegacyRequest,
-  Server,
+  McpServer,
   type CallToolResult,
   type Implementation,
+  type Server,
   type ServerCapabilities,
   type ServerContext,
   type ServerNotification,
 } from "@modelcontextprotocol/server";
+import { declaresTasksExtension, TasksExtension } from "@modelcontextprotocol/server/ext/tasks";
 import type { Logger } from "@appstrate/core/logger";
 import { serveAuthenticatedPost, withBody, type McpPost } from "./streamable-post.ts";
 import {
@@ -30,11 +32,17 @@ import {
 /** Skills results are per caller and no `list_changed` tells a client to refetch. */
 const SKILLS_CACHE = { ttlMs: 0, cacheScope: "private" } as const;
 
-function requestExtra(ctx: ServerContext): AppstrateRequestExtra {
+function requestExtra(
+  ctx: ServerContext,
+  tasks: TasksExtension | undefined,
+): AppstrateRequestExtra {
   return {
     signal: ctx.mcpReq.signal,
     _meta: ctx.mcpReq._meta,
     sendNotification: (notification: ServerNotification) => ctx.mcpReq.notify(notification),
+    ...(tasks && declaresTasksExtension(ctx)
+      ? { createTask: (context: Record<string, unknown>) => tasks.create(ctx, { context }) }
+      : {}),
   };
 }
 
@@ -50,9 +58,13 @@ export function createServer(
   options: McpServerOptions,
 ): Server {
   const surface = createMcpSurface(tools, options);
-  const server = new Server(serverInfo, {
+  // The store is the caller's own and applies their rights itself: no principal to bind a task to.
+  const tasks = options.tasks && new TasksExtension(options.tasks, { principal: () => undefined });
+  // An extension installs on an `McpServer` only; every method is registered on the server below it.
+  const { server } = new McpServer(serverInfo, {
     capabilities: surface.capabilities as ServerCapabilities,
     instructions: surface.instructions,
+    extensions: tasks ? [tasks] : [],
   });
 
   // The SDK parsed each handler's params; `methodEntries` erases their per-method types.
@@ -61,7 +73,8 @@ export function createServer(
     ...rest: unknown[]
   ) => void;
   for (const [method, handler] of methodEntries(surface)) {
-    const serve = (params: unknown, ctx: ServerContext) => handler(params, requestExtra(ctx));
+    const serve = (params: unknown, ctx: ServerContext) =>
+      handler(params, requestExtra(ctx, tasks));
     if (method === "skills/list" || method === "skills/get") {
       // Not the SDK's `SkillsExtension`, which serves skill files from a resource template of its
       // own. The SDK adds cache fields to spec results only; 2026-07-28 requires them of `skills/*`.
@@ -157,8 +170,10 @@ export async function serveDualEraPost(
   input: AuthenticatedPost,
   logger: Pick<Logger, "debug" | "warn">,
 ): Promise<Response> {
-  const { tools, serverInfo, options, request, body, post } = input;
+  const { tools, serverInfo, request, body, post } = input;
   if (post === null || (await isLegacyRequest(request, post.payload))) {
+    // The Tasks extension belongs to 2026-07-28: a 2025 client is neither offered nor served it.
+    const options = { ...input.options, tasks: undefined };
     return (
       untrustedOriginRefusal(input) ??
       serveAuthenticatedPost(createServer(tools, serverInfo, options), request, body, post)
