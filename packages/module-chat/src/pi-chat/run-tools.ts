@@ -16,6 +16,7 @@ import {
 } from "@appstrate/core/start-run-client";
 import { isFileField, type SchemaWrapper } from "@appstrate/core/form";
 import { partitionInputFields } from "@appstrate/core/input-resolution";
+import { RUN_LAUNCH_WARNING_CODES } from "@appstrate/core/integration";
 import {
   defaultMcpSpaceId,
   projectActiveInSpaces,
@@ -59,10 +60,15 @@ interface LaunchSpace {
   eligible: () => readonly TurnSpace[];
 }
 
-/** What a call launches, by the arguments of `start_run`, or why it launches nothing. */
-type RunPlan = { refusal: Payload } | { args: Payload; at: LaunchSpace };
+const ANSWER_TO_VALUES = ["user", "you"] as const;
+type AnswerTo = (typeof ANSWER_TO_VALUES)[number];
 
-const ANSWER_TO_VALUES = ["user", "you"];
+/**
+ * What a call launches, by the arguments of `start_run`, and who its answer is for (an inline run
+ * has none to say), or why it launches nothing.
+ */
+type RunPlan = { refusal: Payload } | { args: Payload; at: LaunchSpace; answerTo?: AnswerTo };
+
 const ANSWER_TO_DESCRIPTION =
   "`user`: the user reads the agent's answer as it is and your turn ends there, you can write " +
   "nothing more. `you`: the answer comes back to you and you go on; choose it whenever you still " +
@@ -164,7 +170,7 @@ function planStart(
       ? explicit
       : defaultMcpSpaceId(organization.spaces, organization.originSpaceId, inline);
   const at = launchSpace(organization, spaceId, inline);
-  return "refusal" in at ? at : { args, at };
+  return "refusal" in at ? at : { args, at, answerTo: answerTo as AnswerTo | undefined };
 }
 
 /** An agent's input as `GET /api/packages/agents/{scope}/{name}` serves it to a launcher. */
@@ -228,7 +234,7 @@ async function inputRefusal(
 
 async function planContinue(
   ctx: RunToolsContext,
-  call: { agent: string; message?: string; answer_to: string },
+  call: { agent: string; message?: string; answer_to: AnswerTo },
   signal: AbortSignal,
 ): Promise<RunPlan> {
   const { agent, message: written } = call;
@@ -304,14 +310,38 @@ async function planContinue(
   }
   const refusal = await inputRefusal(ctx, run, withStartRun, signal);
   if (refusal) return { refusal };
-  return { args: { ...continuation, input: { message } }, at };
+  return { args: { ...continuation, input: { message } }, at, answerTo: call.answer_to };
+}
+
+/** What a shown answer tells the model, which goes on when another call of its message was not. */
+const SHOWN_ANSWER_NOTE = "The user has read this answer, as the agent wrote it.";
+
+/**
+ * The agent's answer when the user reads it as it is, `undefined` when it goes back to the model:
+ * the one place that decides. Only a text the run succeeded in giving whole is shown, and never
+ * under a warning about an integration, which the user must be told; the warnings about the run
+ * itself are for the agent's author.
+ */
+function answerShown(answerTo: AnswerTo | undefined, payload: Payload): string | undefined {
+  if (answerTo !== "user" || payload.done !== true || payload.status !== "success")
+    return undefined;
+  if (payload.truncated === true) return undefined;
+  const warnings = (payload.warnings ?? []) as { code?: string }[];
+  const aboutRun: readonly (string | undefined)[] = RUN_LAUNCH_WARNING_CODES;
+  if (!warnings.every(({ code }) => aboutRun.includes(code))) return undefined;
+  const { message, ...data } = (payload.result ?? {}) as Payload;
+  if (typeof message !== "string" || !message.trim() || Object.keys(data).length > 0) {
+    return undefined;
+  }
+  return message;
 }
 
 /**
  * A run tool: `plan` settles the call, then the run is launched, waited for as long as asked and
- * the turn allows, and the payload the wait ended on returned. Meanwhile the platform records the
- * run in the turn's transcript (a `run_launched` step naming this call), and a reader follows the
- * run's own transcript.
+ * the turn allows, and the payload the wait ended on returned. An answer the user reads as it is
+ * asks the loop to end, which it does when every call of the message asks so. Meanwhile the
+ * platform records the run in the turn's transcript (a `run_launched` step naming this call), and
+ * a reader follows the run's own transcript.
  */
 function runToolExtension(
   ctx: RunToolsContext,
@@ -369,14 +399,21 @@ function runToolExtension(
         }
         // The final step is the call's response, the budget note appended to its `content`.
         const { id, done } = finalPayload;
+        const result = toPiToolResult(finalPayload, scope);
+        // Read off the redacted payload: the text the reader is drawn.
+        const shownAnswer = answerShown(planned.answerTo, result.details as Payload);
+        let nextStep: string | undefined;
+        if (shownAnswer !== undefined) nextStep = SHOWN_ANSWER_NOTE;
+        else if (done === false) nextStep = START_RUN_CHAT_RESUME;
         return withTurnBudgetNote(
           {
-            ...toPiToolResult(finalPayload, scope),
+            ...result,
             actedSpaceIds: [space.id],
             ...(done === true && typeof id === "string" && { endedRunId: id }),
+            ...(shownAnswer !== undefined && { shownAnswer, terminate: true }),
           },
           turnBudget,
-          done === false ? START_RUN_CHAT_RESUME : undefined,
+          nextStep,
         );
       },
     });

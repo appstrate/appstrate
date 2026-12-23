@@ -39,7 +39,10 @@ export interface PiToolResult {
   actedSpaceIds?: readonly string[];
   /** The run the call returned ended, whose end its stored response tells; never stored itself. */
   endedRunId?: string;
-  terminate?: boolean;
+  /** The agent's answer the user reads as it is: its stored response says `shownToUser` instead. */
+  shownAnswer?: string;
+  /** Asks the loop to end the turn, which it does when every result of the message asks. Never stored. */
+  terminate?: true;
   /**
    * The platform marked the result relayed (`_meta["dev.appstrate/relayed"]`): a third party
    * wrote it whole, so it was passed on verbatim. Persisted beside `connectOffers` (same
@@ -107,7 +110,8 @@ export interface PiTurnBudget {
  * so the payload stops being the only text part. The block is marked
  * (`isTurnBudgetNoteBlock`); readers that want the payload alone drop it by that marker.
  *
- * `nextStep`, what the result asks of the model, opens the note: it is not the reader's either.
+ * `nextStep`, what the result asks or tells the model alone, opens the note: it is not the
+ * reader's either.
  */
 export function withTurnBudgetNote(
   result: PiToolResult,

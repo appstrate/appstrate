@@ -294,6 +294,7 @@ describe("pi chat turn teardown", () => {
           }
           await session.agent.finishTurn?.({
             message: { stopReason: "toolUse", content: [{ type: "toolCall" }] },
+            toolResults: [{ toolCallId: "call_1" }],
           });
         },
         subscribe: (fn: (event: unknown) => void) => {

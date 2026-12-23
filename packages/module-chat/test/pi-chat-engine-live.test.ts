@@ -40,6 +40,11 @@ import { runPiChat, type PiChatInput } from "../src/pi-chat/engine.ts";
 import { buildPlatformMcpTools } from "../src/pi-chat/mcp-tools.ts";
 import type { TurnSpaces } from "../src/pi-chat/turn-spaces.ts";
 import type { AgentRun } from "../src/run-reconcile.ts";
+import { shownAnswerOf } from "../src/ui/run-events.ts";
+import {
+  CONNECTION_RESOLUTION_WARNING_CODES,
+  RUN_LAUNCH_WARNING_CODES,
+} from "@appstrate/core/integration";
 import { chatLargeResultStore, openTurnLargeResults } from "../src/pi-chat/large-results.ts";
 import { createLargeResultStore } from "@appstrate/runner-pi/large-result";
 import { logger } from "../src/logger.ts";
@@ -694,6 +699,117 @@ const toolResponses = (entries: TranscriptEntryBody[]) =>
   entries.flatMap((entry) =>
     entry.kind === "message" && entry.role === "tool" ? entry.parts : [],
   );
+
+const RUNNER = ["mcp:read", "mcp:invoke", "agents:run", "runs:read"];
+const RUN_SPACES: TurnSpaces["spaces"] = [
+  { id: "spc_live", name: "Live", role: "operator", permissions: RUNNER },
+  { id: "spc_other", name: "Other", role: "operator", permissions: RUNNER },
+  { id: "spc_reader", name: "Reader", role: "viewer", permissions: ["mcp:read", "runs:read"] },
+];
+const START_RUN: StubSurface["tools"][number] = {
+  name: "start_run",
+  description: "Launch a run.",
+  inputSchema: {
+    type: "object",
+    properties: { kind: { type: "string" }, space_id: { type: "string" } },
+    required: ["kind"],
+  },
+};
+
+const agentRun = (id: string, over: Partial<AgentRun> = {}): AgentRun => ({
+  id,
+  packageId: "@acme/brand",
+  spaceId: "spc_other",
+  versionRef: "1.2.0",
+  status: "success",
+  ...over,
+});
+/** An agent's input as its detail serves it. */
+const agentInputOf = (
+  properties: Record<string, unknown>,
+  {
+    required = [],
+    values = {},
+    locked = [],
+  }: Record<"required" | "locked", string[]> & {
+    values: Record<string, unknown>;
+  } = { required: [], values: {}, locked: [] },
+) => ({
+  schema: { type: "object", properties, required },
+  values: {},
+  locked_fields: locked,
+  in_force: { values, sources: {} },
+});
+
+/** How a run the platform launches ends; it succeeds on a text when nothing says otherwise. */
+interface RunOutcome {
+  status?: string;
+  result?: unknown;
+  error?: string;
+  warnings?: { code: string; field?: string; message: string }[];
+}
+
+/**
+ * The platform the run tools launch on, holding `runs`, the oldest first; `outcomes` says how an
+ * agent's runs end, by its name.
+ */
+function runPlatform({
+  runs = [],
+  agentInput = agentInputOf({ message: { type: "string" } }),
+  detailRefusal,
+  outcomes = {},
+}: {
+  runs?: AgentRun[];
+  agentInput?: unknown;
+  detailRefusal?: { status: number; code: string };
+  outcomes?: Record<string, RunOutcome>;
+}) {
+  const held = [...runs];
+  const launches: { url: string; space: string | null; body: unknown }[] = [];
+  const details: { url: string; space: string | null }[] = [];
+  const touched: string[] = [];
+  const outcomeOf = (packageId: string) => outcomes[packageId.split("/")[1]!] ?? {};
+  const platformFetch = (async (target: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const req = new Request(target, init);
+    const { pathname, search } = new URL(req.url);
+    const space = req.headers.get("x-space-id");
+    if (pathname.startsWith("/api/mcp/")) return fetch(req);
+    if (pathname.startsWith("/api/packages/agents/")) {
+      details.push({ url: pathname + search, space });
+      return detailRefusal
+        ? Response.json(detailRefusal, { status: detailRefusal.status })
+        : Response.json({ input: agentInput });
+    }
+    const packageId = /^\/api\/agents\/(@[^/]+\/[^/]+)\/run$/.exec(pathname)?.[1];
+    if (packageId) {
+      launches.push({ url: pathname + search, space, body: await req.json().catch(() => null) });
+      const id = `run_new_${launches.length}`;
+      const { status = "success", warnings = [] } = outcomeOf(packageId);
+      held.push(agentRun(id, { packageId, spaceId: space!, status }));
+      return Response.json({ id, packageId, status: "pending", warnings }, { status: 201 });
+    }
+    const read = held.find(({ id }) => pathname === `/api/runs/${id}`);
+    if (!read) return Response.json({ data: [] });
+    const { result = { message: `Answer of ${read.id}` }, error } = outcomeOf(read.packageId);
+    return Response.json({ ...read, result, error });
+  }) as typeof fetch;
+  const organization: TurnSpaces = {
+    spaces: RUN_SPACES,
+    touch: async (space) => void touched.push(space),
+    fileSpace: async () => undefined,
+    lastRuns: async (agent) => {
+      const last = new Map<string, AgentRun>();
+      for (const one of held) {
+        if (one.packageId === agent || one.packageId.endsWith(`/${agent}`)) {
+          last.delete(one.packageId);
+          last.set(one.packageId, one);
+        }
+      }
+      return [...last.values()].reverse();
+    },
+  };
+  return { fetch: platformFetch, organization, launches, details, touched };
+}
 
 describe("runPiChat against a stub provider", () => {
   it("records a full turn, mints a fresh bearer, bills nothing inline, frees the slot", async () => {
@@ -2066,6 +2182,43 @@ describe("runPiChat against a stub provider", () => {
       }, 30_000);
 
       // Some models are told their effort inside the conversation, one marker per message they wrote.
+      it("keeps an agent's answer the user read, on the turns after the one it ended", async () => {
+        const model = liveModel();
+        const agent = runPlatform({ runs: [agentRun("run_1")] });
+        mcpSurface = { tools: [START_RUN] };
+        script({
+          id: "call_1",
+          name: "continue_run",
+          arguments: '{"agent":"brand","answer_to":"user"}',
+        });
+        let history: TranscriptEntry[] = [];
+        const turn = async (text: string) => {
+          capture.bodies.length = 0;
+          const { stored, prompt } = await runTurn(() => "bearer", undefined, agent.fetch, {
+            model,
+            organization: agent.organization,
+            history,
+            text,
+          });
+          expect(errored(stored)).toBe(false);
+          expect(capture.bodies).toHaveLength(1);
+          history = [...history, prompt, ...stored].map(asJsonb);
+          return capture.bodies[0]!;
+        };
+        const ended = await turn("demande-lui");
+        providerScript = null;
+        const next = await turn("et ensuite ?");
+        const later = await turn("merci");
+        expectReused(ended, next);
+        expectReused(next, later);
+        // The answer, then the user's message: nothing stands between them.
+        const [asked, answer, followUp] = sent(next).slice(-3);
+        expect(asked).toContain("continue_run");
+        expect(answer).toContain("Answer of run_new_1");
+        expect(answer).toContain("The user has read this answer, as the agent wrote it.");
+        expect(followUp).toContain("et ensuite ?");
+      }, 30_000);
+
       it("keeps the effort each message was asked for", async () => {
         mcpSurface = { tools: [tool("echo")] };
         mcpAnswer = () => says("ok");
@@ -3212,126 +3365,62 @@ describe("runPiChat against a stub provider", () => {
 });
 
 describe("the run tools of a turn", () => {
-  const RUNNER = ["mcp:read", "mcp:invoke", "agents:run", "runs:read"];
-  const SPACES: TurnSpaces["spaces"] = [
-    { id: "spc_live", name: "Live", role: "operator", permissions: RUNNER },
-    { id: "spc_other", name: "Other", role: "operator", permissions: RUNNER },
-    { id: "spc_reader", name: "Reader", role: "viewer", permissions: ["mcp:read", "runs:read"] },
-  ];
-  const START_RUN: StubSurface["tools"][number] = {
-    name: "start_run",
-    description: "Launch a run.",
-    inputSchema: {
-      type: "object",
-      properties: { kind: { type: "string" }, space_id: { type: "string" } },
-      required: ["kind"],
-    },
-  };
   const named = (name: string) => ({ name, inputSchema: { type: "object" as const } });
   const text = { type: "string" };
 
-  const run = (id: string, over: Partial<AgentRun> = {}): AgentRun => ({
-    id,
-    packageId: "@acme/brand",
-    spaceId: "spc_other",
-    versionRef: "1.2.0",
-    status: "success",
-    ...over,
-  });
-  /** An agent's input as its detail serves it. */
-  const input = (
-    properties: Record<string, unknown>,
-    {
-      required = [],
-      values = {},
-      locked = [],
-    }: Record<"required" | "locked", string[]> & {
-      values: Record<string, unknown>;
-    } = { required: [], values: {}, locked: [] },
-  ) => ({
-    schema: { type: "object", properties, required },
-    values: {},
-    locked_fields: locked,
-    in_force: { values, sources: {} },
-  });
+  const run = agentRun;
+  const input = agentInputOf;
 
-  type Call = [tool: "start_run" | "continue_run", args: Record<string, unknown>];
+  type Call = [tool: "start_run" | "continue_run" | "search", args: Record<string, unknown>];
 
   /**
-   * One turn whose model makes `calls`, one a step, over a platform holding `runs`, the oldest
-   * first: what it launched, read and touched, and what each call returned.
+   * One turn whose model makes `steps`, one message each: what it launched, read and touched, what
+   * each call returned, what it stored.
    */
   async function turnOf(
-    calls: Call[],
+    steps: (Call | { text?: string; calls: Call[] })[],
     {
-      runs = [],
-      agentInput = input({ message: text }),
+      runs,
+      agentInput,
       detailRefusal,
+      outcomes,
       ...turn
-    }: {
-      runs?: AgentRun[];
-      agentInput?: unknown;
-      detailRefusal?: { status: number; code: string };
-    } & Pick<NonNullable<Parameters<typeof runTurn>[3]>, "text" | "files" | "wokenBy"> = {},
+    }: NonNullable<Parameters<typeof runPlatform>[0]> &
+      Pick<NonNullable<Parameters<typeof runTurn>[3]>, "text" | "files" | "wokenBy"> = {},
   ) {
     capture.bodies.length = 0;
     mcpSurface = { tools: [named("search"), START_RUN, named("read")] };
+    const messages = steps.map((step) => (Array.isArray(step) ? { calls: [step] } : step));
     providerScript = (step) => {
-      const call = calls[step - 1];
-      return call && { id: `call_${step}`, name: call[0], arguments: JSON.stringify(call[1]) };
+      const message = messages[step - 1];
+      return (
+        message && {
+          ...message,
+          calls: message.calls.map(([name, args], at) => ({
+            id: `call_${step}_${at}`,
+            name,
+            arguments: JSON.stringify(args),
+          })),
+        }
+      );
     };
-    const held = [...runs];
-    const launches: { url: string; space: string | null; body: unknown }[] = [];
-    const details: { url: string; space: string | null }[] = [];
-    const touched: string[] = [];
-    const platform = (async (target: Parameters<typeof fetch>[0], init?: RequestInit) => {
-      const req = new Request(target, init);
-      const { pathname, search } = new URL(req.url);
-      const space = req.headers.get("x-space-id");
-      if (pathname.startsWith("/api/mcp/")) return fetch(req);
-      if (pathname.startsWith("/api/packages/agents/")) {
-        details.push({ url: pathname + search, space });
-        return detailRefusal
-          ? Response.json(detailRefusal, { status: detailRefusal.status })
-          : Response.json({ input: agentInput });
-      }
-      const launched = /^\/api\/agents\/(@[^/]+\/[^/]+)\/run$/.exec(pathname)?.[1];
-      if (launched) {
-        launches.push({ url: pathname + search, space, body: await req.json().catch(() => null) });
-        const id = `run_new_${launches.length}`;
-        held.push(run(id, { packageId: launched, spaceId: space! }));
-        return Response.json({ id, packageId: launched, status: "pending" }, { status: 201 });
-      }
-      const read = held.find(({ id }) => pathname === `/api/runs/${id}`);
-      if (read) return Response.json({ ...read, result: { message: `Answer of ${read.id}` } });
-      return Response.json({ data: [] });
-    }) as typeof fetch;
-    const { entries } = await runTurn(() => "run-tools", undefined, platform, {
+    const platform = runPlatform({ runs, agentInput, detailRefusal, outcomes });
+    const { entries, outcome } = await runTurn(() => "run-tools", undefined, platform.fetch, {
       ...turn,
-      organization: {
-        spaces: SPACES,
-        touch: async (space) => void touched.push(space),
-        fileSpace: async () => undefined,
-        lastRuns: async (agent) => {
-          const last = new Map<string, AgentRun>();
-          for (const one of held) {
-            if (one.packageId === agent || one.packageId.endsWith(`/${agent}`)) {
-              last.delete(one.packageId);
-              last.set(one.packageId, one);
-            }
-          }
-          return [...last.values()].reverse();
-        },
-      },
+      organization: platform.organization,
     });
     expect(errored(entries)).toBe(false);
-    const results = toolResponses(entries).map((part): Record<string, unknown> => {
-      const answer = (part.response as { content: { text: string }[] }).content[0]!.text;
+    const responses = toolResponses(entries).map(
+      (part) => part.response as { content: { text: string }[]; shownToUser?: true },
+    );
+    const results = responses.map(({ content }): Record<string, unknown> => {
+      const answer = content[0]!.text;
       // The loop's own refusal of a call that breaks its tool's schema is prose.
       return answer.startsWith("{") ? JSON.parse(answer) : { refused: answer };
     });
-    expect(results).toHaveLength(calls.length);
-    return { launches, details, touched, results };
+    expect(results).toHaveLength(messages.flatMap(({ calls }) => calls).length);
+    const { launches, details, touched } = platform;
+    return { launches, details, touched, results, responses, entries, outcome };
   }
 
   const toBrand: Call = ["continue_run", { agent: "brand", answer_to: "you" }];
@@ -3638,4 +3727,167 @@ describe("the run tools of a turn", () => {
     expect(results[0]!.refused).toStartWith('Validation failed for tool "start_run"');
     expect(launches).toEqual([]);
   }, 30_000);
+
+  describe("an answer the user reads as it is", () => {
+    const ask = (agent: string, answer_to: "user" | "you" = "user"): Call => [
+      "continue_run",
+      { agent, answer_to },
+    ];
+    const runs = [run("run_1"), run("run_2", { packageId: "@acme/legal" })];
+    const NOTE = "The user has read this answer, as the agent wrote it.";
+    const shown = ({ responses }: Awaited<ReturnType<typeof turnOf>>) =>
+      responses.map(({ shownToUser }) => shownToUser === true);
+
+    it.each<[string, Call]>([
+      ["continue_run", ask("brand")],
+      [
+        "start_run",
+        [
+          "start_run",
+          { kind: "agent", scope: "@acme", name: "brand", answer_to: "user", space_id: "spc_live" },
+        ],
+      ],
+    ])(
+      "ends the turn on the answer of a %s, asking the model nothing more",
+      async (_tool, call) => {
+        const turn = await turnOf([call], { runs });
+        expect(capture.bodies).toHaveLength(1);
+        expect(
+          turn.entries.map((entry) => (entry.kind === "step" ? entry.type : entry.role)),
+        ).toEqual(["assistant", "tool", "turn_end"]);
+        expect(turnEnd(turn.entries)).toMatchObject({
+          finish_reason: "stop",
+          step_count: 1,
+          tool_step_budget_reached: false,
+        });
+        expect(turn.outcome).toEqual({
+          finishReason: "stop",
+          answerText: "Answer of run_new_1",
+        });
+        const [response] = turn.responses;
+        expect(Object.keys(response!).sort()).toEqual(["content", "shownToUser"]);
+        expect(response!.shownToUser).toBe(true);
+        // The payload stays the first block; the note is the model's alone, with its budget.
+        expect(turn.results[0]).toMatchObject({ result: { message: "Answer of run_new_1" } });
+        expect(response!.content).toHaveLength(2);
+        expect(response!.content[1]!.text).toStartWith(`${NOTE}\n[turn budget]`);
+        expect(shownAnswerOf(response)).toBe("Answer of run_new_1");
+      },
+      30_000,
+    );
+
+    it("is shown under the warnings meant for the agent's author", async () => {
+      const warnings = RUN_LAUNCH_WARNING_CODES.map((code) => ({ code, message: code }));
+      const turn = await turnOf([ask("brand")], { runs, outcomes: { brand: { warnings } } });
+      expect(shown(turn)).toEqual([true]);
+      expect(turn.results[0]!.warnings).toEqual(warnings);
+      expect(capture.bodies).toHaveLength(1);
+    }, 30_000);
+
+    it.each<[reason: string, call: Call, outcome?: RunOutcome]>([
+      ["the model asked for it", ask("brand", "you")],
+      ["the run failed", ask("brand"), { status: "failed", error: "Boom" }],
+      ["the run was cancelled", ask("brand"), { status: "cancelled" }],
+      ["the run timed out", ask("brand"), { status: "timeout" }],
+      ["it is structured data", ask("brand"), { result: { total: 3 } }],
+      ["it holds data beside its text", ask("brand"), { result: { message: "Oui", total: 3 } }],
+      ["its text is blank", ask("brand"), { result: { message: " \n" } }],
+      ["the run gave none", ask("brand"), { result: null }],
+      ["it is cut", ask("brand"), { result: { message: "é".repeat(20_000) } }],
+      ...CONNECTION_RESOLUTION_WARNING_CODES.map((code): [string, Call, RunOutcome] => [
+        `an integration is missing (${code})`,
+        ask("brand"),
+        { warnings: [{ code, field: "integrations.@acme/crm", message: "No connection." }] },
+      ]),
+      [
+        "the run is not finished",
+        [
+          "start_run",
+          {
+            kind: "agent",
+            scope: "@acme",
+            name: "brand",
+            answer_to: "user",
+            space_id: "spc_live",
+            wait: 0,
+          },
+        ],
+      ],
+    ])(
+      "goes back to the model when %s",
+      async (_reason, call, outcome = {}) => {
+        const turn = await turnOf([call], { runs, outcomes: { brand: outcome } });
+        expect(turn.launches).toHaveLength(1);
+        expect(shown(turn)).toEqual([false]);
+        expect(capture.bodies).toHaveLength(2);
+        expect(capture.bodies[1]).not.toContain(NOTE);
+        expect(turn.outcome).toEqual({ finishReason: "stop", answerText: ANSWER });
+      },
+      30_000,
+    );
+
+    it("ends the turn when both calls of a message are shown", async () => {
+      const turn = await turnOf([{ calls: [ask("brand"), ask("legal")] }], { runs });
+      expect(shown(turn)).toEqual([true, true]);
+      expect(capture.bodies).toHaveLength(1);
+      expect(turn.outcome.answerText.split("\n\n").sort()).toEqual([
+        "Answer of run_new_1",
+        "Answer of run_new_2",
+      ]);
+    }, 30_000);
+
+    it.each<[string, Call, RunOutcome]>([
+      ["failed", ask("legal"), { status: "failed", error: "Boom" }],
+      ["is for the model", ask("legal", "you"), {}],
+    ])(
+      "goes on when the other call of the message %s, the model told what was read",
+      async (_, other, legal) => {
+        const turn = await turnOf([{ calls: [ask("brand"), other] }], {
+          runs,
+          outcomes: { legal },
+        });
+        const read = turn.results.map(({ packageId }) => packageId === "@acme/brand");
+        expect(read.toSorted()).toEqual([false, true]);
+        expect(shown(turn)).toEqual(read);
+        expect(capture.bodies).toHaveLength(2);
+        const sent = (
+          JSON.parse(capture.bodies[1]!) as { messages: { role: string; content: unknown }[] }
+        ).messages.filter(({ role }) => role === "tool");
+        expect(sent.map(({ content }) => JSON.stringify(content).includes(NOTE))).toEqual([
+          true,
+          false,
+        ]);
+        expect(turn.outcome.answerText).toBe(ANSWER);
+      },
+      30_000,
+    );
+
+    it("leaves the turn's text to what the model wrote beside its call", async () => {
+      const turn = await turnOf([{ text: "Je lui demande.", calls: [ask("brand")] }], { runs });
+      expect(shown(turn)).toEqual([true]);
+      expect(turn.outcome.answerText).toBe("Je lui demande.");
+    }, 30_000);
+
+    const searches = Array.from({ length: CHAT_TOOL_STEP_BUDGET - 1 }, (): Call => ["search", {}]);
+
+    it("ends the turn on the last step of its budget, which is not reached", async () => {
+      const turn = await turnOf([...searches, ask("brand")], { runs });
+      expect(shown(turn).at(-1)).toBe(true);
+      expect(capture.bodies).toHaveLength(CHAT_TOOL_STEP_BUDGET);
+      expect(stepsOf(turn.entries, "reprompt")).toEqual([]);
+      expect(turnEnd(turn.entries)).toMatchObject({
+        finish_reason: "stop",
+        tool_step_budget_reached: false,
+      });
+    }, 30_000);
+
+    it("leaves the budget its closing call when another call of that step was not shown", async () => {
+      const turn = await turnOf([...searches, { calls: [ask("brand"), ask("legal", "you")] }], {
+        runs,
+      });
+      expect(capture.bodies).toHaveLength(CHAT_MAX_STEPS);
+      expect(stepsOf(turn.entries, "reprompt")).toHaveLength(1);
+      expect(turnEnd(turn.entries)).toMatchObject({ tool_step_budget_reached: true });
+    }, 30_000);
+  });
 });

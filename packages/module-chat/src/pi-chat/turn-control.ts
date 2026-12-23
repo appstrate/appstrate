@@ -20,6 +20,7 @@ export type TurnDecision = { action: "continue" } | { action: "end" };
 /** The slice of a completed model call (`AgentTurnContext`) the step cap reads. */
 export interface FinishedTurn {
   message: { stopReason?: string; content: readonly { type: string }[] };
+  toolResults: readonly { toolCallId: string }[];
 }
 
 /** The slice of the Pi `AgentSession` the step cap drives. */
@@ -58,6 +59,8 @@ interface StepCapController {
 export function createStepCapController(options: {
   /** Model calls completed so far in this turn (`TranscriptDriver.modelCalls`). */
   modelCallCount: () => number;
+  /** Whether a call's result asked the loop to end (`PiToolResult.terminate`). */
+  asksToEnd: (toolCallId: string) => boolean;
   /** Model calls allowed to use tools. Defaults to the shared chat budget. */
   budget?: number;
 }): StepCapController {
@@ -79,7 +82,10 @@ export function createStepCapController(options: {
         if (stopReason === "error" || stopReason === "aborted") return decision;
         // The cap fires only on a call the loop would follow with another.
         const asksForTools = content.some((block) => block.type === "toolCall");
-        if (!asksForTools || options.modelCallCount() < budget) return decision;
+        const ends =
+          !asksForTools ||
+          turn.toolResults.every(({ toolCallId }) => options.asksToEnd(toolCallId));
+        if (ends || options.modelCallCount() < budget) return decision;
         fired = true;
         return { action: "end" };
       };
