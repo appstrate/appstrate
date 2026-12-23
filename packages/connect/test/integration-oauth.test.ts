@@ -498,53 +498,33 @@ describe("initiateIntegrationOAuth", () => {
     expect(stored?.integration?.tokenEndpoint).toBe("https://manual.example.com/token");
   });
 
-  it("throws a transient error when no endpoint can be resolved", async () => {
-    let err: unknown = null;
-    try {
-      await initiateIntegrationOAuth(store, {
-        packageId: "@x/y",
-        authKey: "a",
-        clientId: "c",
-        clientRef: "client-ref",
-        redirectUri: "http://localhost:3000/cb",
-        orgId: "o",
-        spaceId: "a",
-        actor: { type: "user", id: "u" },
-      });
-    } catch (e) {
-      err = e;
-    }
+  const AUTHORIZE = { authorizationEndpoint: "https://idp.example.com/authorize" };
+  const UNREACHABLE = { metadataUnreachable: true } as const;
+  it.each([
+    ["nothing names an endpoint", {}, "misconfigured", "authorization_endpoint"],
+    ["nothing names the token endpoint", AUTHORIZE, "misconfigured", "token_endpoint"],
+    ["no metadata answered", UNREACHABLE, "transient", "authorization_endpoint"],
+    [
+      "no metadata answered the token endpoint",
+      { ...AUTHORIZE, ...UNREACHABLE },
+      "transient",
+      "token_endpoint",
+    ],
+  ] as const)("throws when %s", async (_case, endpoints, kind, missing) => {
+    const err = await initiateIntegrationOAuth(store, {
+      packageId: "@x/y",
+      authKey: "a",
+      clientId: "c",
+      clientRef: "client-ref",
+      redirectUri: "http://localhost:3000/cb",
+      orgId: "o",
+      spaceId: "a",
+      actor: { type: "user", id: "u" },
+      discover: async () => endpoints,
+    }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(OAuthCallbackError);
-    expect((err as OAuthCallbackError).kind).toBe("transient");
-  });
-
-  it("throws a transient error when the token_endpoint specifically cannot be resolved", async () => {
-    // Discovery yields an authorization_endpoint but no token_endpoint — the
-    // distinct guard for the missing token endpoint (not the authorize one).
-    const discover = (async () => ({
-      authorizationEndpoint: "https://idp.example.com/authorize",
-      tokenEndpoint: undefined,
-    })) as never;
-    let err: unknown = null;
-    try {
-      await initiateIntegrationOAuth(store, {
-        packageId: "@x/y",
-        authKey: "a",
-        clientId: "c",
-        clientRef: "client-ref",
-        redirectUri: "http://localhost:3000/cb",
-        orgId: "o",
-        spaceId: "a",
-        actor: { type: "user", id: "u" },
-        issuer: "https://idp.example.com",
-        discover,
-      });
-    } catch (e) {
-      err = e;
-    }
-    expect(err).toBeInstanceOf(OAuthCallbackError);
-    expect((err as OAuthCallbackError).kind).toBe("transient");
-    expect((err as OAuthCallbackError).message).toContain("token_endpoint");
+    expect((err as OAuthCallbackError).kind).toBe(kind);
+    expect((err as OAuthCallbackError).message).toContain(`No ${missing} resolved`);
   });
 });
 

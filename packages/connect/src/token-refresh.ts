@@ -68,9 +68,9 @@ export interface RefreshContext {
  *   sent (no `oauthError`). The grant may be intact: callers MUST NOT flag
  *   the connection nor count it as a transient failure.
  *
- * - `"misconfigured"`: the request is wrong whatever the grant (`invalid_scope`,
- *   `unsupported_grant_type`): a manifest or client defect. Same
- *   treatment as `"client_rejected"`: never flag, never count.
+ * - `"misconfigured"`: the request is wrong whatever the grant (its scope or resource, for
+ *   example): a manifest or client defect. Same treatment as `"client_rejected"`: never flag,
+ *   never count.
  */
 export class RefreshError extends Error {
   constructor(

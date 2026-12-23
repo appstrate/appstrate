@@ -154,7 +154,7 @@ const EMITTED_OUT_OF_SIGHT = [
   // `services/integration-oauth-provisioning.ts`), on a `variables.<name>` field.
   "authorization_server_unavailable",
   "authorization_server_mismatch",
-  // The provisioning refusal of `assertProvisionableServer`
+  // The refusal of `assertAdvertisesPkceS256`
   // (`services/integration-oauth-provisioning.ts`).
   "authorization_server_pkce_unsupported",
   // The agent's `api_call` limit (`limitRefusal` in `services/credential-proxy/core.ts`).
