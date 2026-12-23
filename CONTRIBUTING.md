@@ -96,14 +96,14 @@ stamps disagree.
 | `bun run verify:openapi`       | OpenAPI spec validation                                        |
 | `bun run audit:deps`           | Known-CVE scan of `bun.lock` — CI job, not part of `check`     |
 
-**Working on the Firecracker execution backend?** It's an opt-in built-in module (`apps/api/src/modules/firecracker/`, not in the default `MODULES`). The privileged engine runs as the `appstrate-runner` daemon (`bun run firecracker:runner`) and needs a Linux KVM host (`/dev/kvm`) — on macOS, run it inside a Lima VM with nested virtualization. Guest artifacts build via `bun run firecracker:build:{kernel,rootfs}`. Architecture + dev workflow: [`docs/architecture/FIRECRACKER.md`](./docs/architecture/FIRECRACKER.md).
+**Working on the Firecracker execution backend?** It's an opt-in built-in module (`apps/api/src/modules/firecracker/`, not in the default `MODULES`). The privileged engine runs as the `appstrate-runner` daemon (`bun run firecracker:runner`) and needs a Linux KVM host (`/dev/kvm`) — on macOS, run it inside a Lima VM with nested virtualization. Guest artifacts build via `bun run firecracker:build`. Architecture + dev workflow: [`docs/architecture/FIRECRACKER.md`](./docs/architecture/FIRECRACKER.md).
 
 ### Branch Naming
 
-- `feat/short-description` — New features
-- `fix/short-description` — Bug fixes
-- `docs/short-description` — Documentation
-- `refactor/short-description` — Refactoring
+- `feat/<short-description>` — New features
+- `fix/<short-description>` — Bug fixes
+- `docs/<short-description>` — Documentation
+- `refactor/<short-description>` — Refactoring
 
 ### Commit Messages
 

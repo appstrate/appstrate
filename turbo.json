@@ -328,6 +328,10 @@
         "package.json"
       ]
     },
+    // `cache: false`: it reads the whole tree (a document may name any file) in about a second.
+    "//#verify:docs": {
+      "cache": false
+    },
     // `cache: false`, like most siblings: the run is a spawn of a cached
     // binary against 18 files and finishes in milliseconds, so a cache entry
     // would buy nothing and could only ever hide a finding.

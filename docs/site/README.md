@@ -19,6 +19,7 @@ A page here summarises in a sentence and links to GitHub.
 ## Rules
 
 - English prose. No em dash and no double hyphen as punctuation (flags inside code are fine).
+- A paragraph holds one idea and at most 120 words. A page that needs more than a dozen sections is two pages.
 - Every page has `title` and `description` frontmatter and is listed in its folder's `meta.json`.
 - Internal links are site paths from the root (`/features/agents`, never `/docs/features/agents`),
   repository files are GitHub URLs. The build fails on a `/docs/...` link, a dead link or a missing anchor.
@@ -26,6 +27,8 @@ A page here summarises in a sentence and links to GitHub.
 - Escape `{`, `}` and bare `<` outside code fences (MDX).
 - The docs follow `main`, the cloud and `get.appstrate.dev` follow the latest release. Mark what `main` has and the release lacks in one of two spellings, and no other: `<Callout type="info" title="Preview">` (one sentence naming the feature, no version or PR number), or `(Preview)` in a sentence or table cell. Prove it with `git merge-base --is-ancestor <sha> <last release tag>` (exit 1 means Preview). API operations the cloud does not serve yet are marked by the build.
 - The pull request that adds the feature adds its note. The pull request that prepares a release removes every note, since a release is cut from `main` and contains it all; a limit or a condition a note states moves into the text. That pull request is not ready while this prints a line: `grep -rnE 'title="Preview"|\(Preview\)' docs/site --include='*.mdx'`.
+- `bun run verify:docs` (in `bun run check`) holds what a machine can read of this: the frontmatter, `meta.json`,
+  the dashes, the paragraphs, the endpoints and repository paths a page names, and the codes of `api/errors.mdx`.
 - Verify a claim against the code before writing it. A command, a default, an endpoint or a name
   that cannot be checked does not belong in the docs.
 
@@ -59,7 +62,7 @@ Cloudflare Pages project `appstrate-docs`, which serves `docs.appstrate.com`.
   once `appstrate.com/docs/*` forwards to this host.
 - **Error URIs.** The API's `type: https://docs.appstrate.dev/errors/<code>` is answered by
   `docs/web/functions/errors/[[path]].ts`, which redirects to the matching `code-<code>` anchor of
-  `/api/errors`.
+  the page [`api/errors.mdx`](./api/errors.mdx).
 
 ## Keeping the docs true
 

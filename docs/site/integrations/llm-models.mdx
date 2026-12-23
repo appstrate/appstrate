@@ -88,7 +88,7 @@ A provider's offer comes from the model registry that ships with your platform v
 
 A connection belongs to the organization (the default) or to one member. A personal connection is created with `"owner_type": "user"` on `POST /api/model-provider-credentials`, which takes the `model-provider-credentials:connect` permission, and joins a configuration like any other (`config_id`). It serves only its owner's own calls. Members manage theirs under **Settings › Me here › My model keys**.
 
-Each configuration is provided by exactly one side: `provided_by` on `POST` and `PATCH /api/model-configs`, `organization` (the default) or `members`. Only the connections of that side serve its models.
+Each configuration is provided by exactly one side: `provided_by` on `POST /api/model-configs` and `PATCH /api/model-configs/{id}`, `organization` (the default) or `members`. Only the connections of that side serve its models.
 
 - **`organization`**: the organization's connections serve every caller. A personal connection serves nothing there: adding, testing or reconnecting one is refused with `409 model_config_provided_by_organization`.
 - **`members`**: each member's own connection serves that member's calls. An organization connection serves nothing there, and adding, testing or reconnecting one is refused with `409 model_config_provided_by_members`.

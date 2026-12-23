@@ -45,7 +45,7 @@ bun run dev
 | `bun install`            | Install dependencies (use `--frozen-lockfile` in CI)                                                                                        |
 | `bun run dev`            | Start API (:3000) + Vite build --watch (turborepo)                                                                                          |
 | `bun test`               | Run all tests (bun:test). Docker-dependent tests skip unless `TEST_DOCKER=1` — always on in CI                                              |
-| `bun run check`          | The quality gate — 22 task names in one turbo invocation. The list, and the steps that lie: § "Quality Gate — and the signals it lies with" |
+| `bun run check`          | The quality gate — 23 task names in one turbo invocation. The list, and the steps that lie: § "Quality Gate — and the signals it lies with" |
 | `bun run build`          | Build everything (turbo build)                                                                                                              |
 | `bun run db:generate`    | Generate Drizzle migrations from schema changes                                                                                             |
 | `bun run db:migrate`     | Apply migrations manually (rarely needed — boot migrates on start)                                                                          |
@@ -165,8 +165,8 @@ User Browser (BrowserRouter SPA)  Platform (Bun + Hono :3000)
      |-- GET /api/integrations/ ----->|-- routes/integrations.ts → OAuth2 flow / API key
      |      connect/start (browser),  |     storage
      |      POST .../connect/submit   |
-     |-- POST /api/agents/{scope}/ -->|-- validate → create run → executeAgentInBackground()
-     |      {name}/run                |-- run gate → Pi loop IN THIS PROCESS (run-launcher/in-process.ts)
+     |-- POST .../{name}/run -------->|-- validate → create run → executeAgentInBackground()
+     |                                |-- run gate → Pi loop IN THIS PROCESS (run-launcher/in-process.ts)
      |                                |     tool sources: @appstrate/platform, {ns}__api_call and
      |                                |     remote MCP (credential proxy core), local → sandbox
      |<-- SSE (replay + live) --------|-- the run's transcript, paged then live
@@ -350,22 +350,24 @@ runbook Phase 2a).
 its steps report false green or false red locally, and each one below has cost
 real time. Establish which you are looking at BEFORE changing code.
 
-The tasks, in the order `package.json` lists them — **22 task names** in one turbo invocation, and
+The tasks, in the order `package.json` lists them — **23 task names** in one turbo invocation, and
 this is the copy kept in step with it: `turbo typecheck lint format:check` plus
 `verify:openapi`, `verify:api-types`, `verify:type-coverage`, `verify:compose-defaults`,
-`verify:release-version`, `verify:env-docs`, `verify:workflows`, `detect:breaking`,
+`verify:release-version`, `verify:env-docs`, `verify:docs`, `verify:workflows`, `detect:breaking`,
 `build:system-packages:check`, `lint:manifest-casing`, `conformance:check`,
 `verify:module-isolation`, `verify:module-sql-boundary`, `verify:license-headers`,
 `typecheck:scripts`, `verify:module-contract`, `verify:dead-code`, `verify:no-migration-dml`,
 `verify:overrides`.
 turbo fans those out to **42** actual tasks (`typecheck` alone runs in 21 workspaces) — count them
-with `bunx turbo run <the 22 names> --dry=json`, never by reading this line.
+with `bunx turbo run <the 23 names> --dry=json`, never by reading this line.
 There is no `turbo check` task — the root script drives turbo directly.
 
-Two steps surprise people. `verify:release-version` fails when the `${APPSTRATE_VERSION:-…}`
-fallback baked into the shipped compose files falls behind the newest `v*` tag, and `verify:env-docs` fails when `docs/ENV.md` drifts from
-the `@appstrate/env` schema or `.env.example`. Both are release/ops correctness, not code style —
-do not "fix" either by editing the gate.
+Three steps surprise people. `verify:release-version` fails when the `${APPSTRATE_VERSION:-…}`
+fallback baked into the shipped compose files falls behind the newest `v*` tag, `verify:env-docs`
+fails when `docs/ENV.md` drifts from the `@appstrate/env` schema or `.env.example`, and
+`verify:docs` fails when a change to the code makes a Markdown file wrong: a file it names that
+moved, an endpoint the spec no longer has, a refusal code the errors page lacks
+(`scripts/verify-docs.ts`). Correct the document — do not "fix" any of them by editing the gate.
 
 `verify:workflows` is the narrowest: `actionlint` over `.github/workflows`, the
 one language in this repo no other task reads. It downloads a version-pinned,
@@ -462,7 +464,7 @@ import { createTestContext, authHeaders, type TestContext } from "../../helpers/
 
 const app = getTestApp();
 
-describe("GET /api/my-resource", () => {
+describe("GET /api/agents", () => {
   let ctx: TestContext;
 
   beforeEach(async () => {
@@ -471,7 +473,7 @@ describe("GET /api/my-resource", () => {
   });
 
   it("returns 200 with data", async () => {
-    const res = await app.request("/api/my-resource", {
+    const res = await app.request("/api/agents", {
       headers: authHeaders(ctx),
     });
     expect(res.status).toBe(200);

@@ -42,7 +42,7 @@ A sandbox's control URL is `http://127.0.0.1:<port>/<instance key>/sandboxes/<id
 
 ## Dev loop
 
-- **macOS / Lima + smoke suite**: `bun run test:firecracker` — creates the `appstrate-fc-dev` Lima VM (nested KVM), then starts a real sandbox through the daemon app and calls one integration tool through its control relay (`scripts/dev/`). On Linux/CI it runs the smoke suite directly.
+- **macOS / Lima + smoke suite**: `bun run test:firecracker` — creates the `appstrate-fc-dev` Lima VM (nested KVM), then starts a real sandbox through the daemon app and calls one integration tool through its control relay (`apps/api/src/modules/firecracker/scripts/dev/`). On Linux/CI it runs the smoke suite directly.
 - **Iterating on `guest/`** (supervisor, init): `bun run firecracker:build`, then `FIRECRACKER_ARTIFACTS_LOCAL=1` to skip the boot-time artifact resolver.
 - **Manual daemon**: `bun run firecracker:runner` (the CLI install path is preferred for anything but development).
 

@@ -8,7 +8,7 @@ Extracted from the root `AGENTS.md` § "Quality Gate — and the signals it lies
 short version. This file holds the full record: what knip does and does not derive, which hypotheses
 were measured and refuted, and the only two shapes of `ignore*` that qualify. Read it before touching
 `knip.config.ts`. It also holds the record of a red `codecov/patch` that no test can fix
-(§ "`codecov/patch` red on comment lines"); read that before writing tests to turn it green.
+(the last two sections); read them before writing tests to turn it green.
 
 ## What is out of scope — the published packages
 
@@ -164,3 +164,23 @@ Its `line_coverage` is a list of `[line, state]` pairs, where `0` is hit and `1`
 and look at the missed lines. If they are comments, a test will not turn them green. Keep comment
 churn inside function bodies small: delete a comment that became obsolete rather than reword it, and
 change only the line that became false.
+
+## `codecov/patch` red on the boot path — the `public-origin` flag
+
+The `Run public-origin regression` step of `test.yml` boots the whole platform to exercise one OIDC
+route. Bun instruments every file that boot loads, so the upload carries 0-hit lines for code the
+step never exercises. Codecov unions the sessions per line, and a line the `unit` session does not
+even emit stays missing: patch coverage is understated for every PR that touches a file the boot
+path loads. Measured on #1173:
+
+| file               | `unit` session      | `public-origin` session | Codecov union         |
+| ------------------ | ------------------- | ----------------------- | --------------------- |
+| `chat-stream.ts`   | 252 lines / 239 hit | **408** / 31            | 411 lines, 172 missed |
+| `model-binding.ts` | 92 / 92 (100%)      | **112** / 10            | 114 lines, 22 missed  |
+
+**Do not scope the flag with `flags.public-origin.paths`.** `paths` discards the session's positive
+contributions for the excluded files too. A scope limited to the OIDC module dropped 494 files that
+carry real hits, among them files of the four `component_management` components on `target: auto`
+(rbac, credentials, orchestrator, run-state): four red no-regression floors in exchange for one
+understated number. The fix belongs where the noise is produced, in what the coverage run
+instruments.

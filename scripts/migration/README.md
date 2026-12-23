@@ -20,7 +20,7 @@ and its section here (`docs/NO_TRANSITIONAL_CODE.md`, "How to retire", step 4): 
 section are at tag `v1.0.0-beta.75`, those of `0041`, `0043`, `0044`, `0045`, `0051`, `0059` and
 `0065` at tag `v1.0.0-beta.74`. Their Log rows stay. Kept from below the floor:
 
-- `0004`: its boot probe (`apps/api/src/lib/boot-guards/oauth-resources-probe.ts`) names it, for a
+- `0004`: its boot probe (`apps/api/src/lib/boot-guards/schema-invariants.ts`) names it, for a
   state a database of any release can be in;
 - `0055`, `0061`, `0067`: `0074` imports them, and they go with it.
 

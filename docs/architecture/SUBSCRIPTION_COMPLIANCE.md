@@ -81,7 +81,7 @@ is Pi's own.
 
 Nothing rewrites the body. The platform's model-alias feature is **rejected for
 oauth-subscription providers** at alias creation and update
-(`POST`/`PUT /api/models` → 400), again fail-closed at run launch
+(`POST /api/models`, `PATCH /api/models/{id}` → 400), again fail-closed at run launch
 (`assertOauthRunNotAliased`), and refused by the subscription chat resolver —
 so no alias ever reaches this path. Aliases remain available on API-key
 providers, whose runs are served by the platform LLM proxy, which does the

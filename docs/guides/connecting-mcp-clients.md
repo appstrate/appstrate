@@ -164,7 +164,7 @@ What happens under the hood:
 > a `not_granted` refusal that also carries `status` and `body`.
 >
 > To confine a client to one space, use the space's URL,
-> `/api/mcp/o/<org>/s/<spc_…>`. It must name a space of the org where you hold
+> `/api/mcp/o/<org>/s/<space>`. It must name a space of the org where you hold
 > a role: the connection is then pinned, `space_id` is not declared, and every
 > call enters that space. The space's URL is its own OAuth resource. A token
 > for it is accepted on that URL only: not on the organization's endpoint and

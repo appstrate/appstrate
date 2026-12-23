@@ -6,7 +6,7 @@ selects a strategy purely from the manifest. This guide maps each declaration to
 strategy it selects, shows the minimal manifest for each, and covers the surrounding
 v2 model (sources, delivery vocabulary, per-tool policy, scope catalog).
 
-> Spec: [`afps-spec/spec.md`](https://github.com/afps-spec/afps-spec/blob/main/spec.md) §3.5 + §7.1–§7.12.
+> Spec: [the AFPS specification](https://github.com/afps-spec/afps-spec/blob/main/spec.md) §3.5 + §7.1–§7.12.
 > Canonical examples: [`afps-spec/examples/integration-oauth2`](https://github.com/afps-spec/afps-spec/blob/main/examples/integration-oauth2/manifest.json),
 > [`integration-apikey`](https://github.com/afps-spec/afps-spec/blob/main/examples/integration-apikey/manifest.json),
 > [`integration-basic`](https://github.com/afps-spec/afps-spec/blob/main/examples/integration-basic/manifest.json).

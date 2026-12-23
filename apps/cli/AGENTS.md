@@ -6,7 +6,7 @@ You are an AI coding agent (Claude Code, Cursor, Codex, Gemini CLI, …) and a h
 
 Appstrate is a platform for running autonomous AI agents in sandboxed containers. Its REST API is the single source of truth, fully documented in OpenAPI 3.1 (never quote an endpoint count — ask the instance: `appstrate openapi list --json | jq length`). The `appstrate` CLI is a thin, authenticated wrapper around that API:
 
-- **`appstrate api`** — `curl`-compatible HTTP passthrough. Replace `curl https://app/api/x` with `appstrate api /api/x`. The CLI injects `Authorization: Bearer <jwt>` + `X-Org-Id` + `X-Space-Id` from the OS keyring; you never see the bearer. Headless alternative: when `APPSTRATE_API_KEY` (+ `APPSTRATE_INSTANCE`) is set, that `apst_…` key is the bearer instead, no profile is needed, and the key's own org and space apply — no `X-Org-Id` / `X-Space-Id` is injected.
+- **`appstrate api`** — `curl`-compatible HTTP passthrough. Replace `curl https://app/api/x` with `appstrate api /api/runs`. The CLI injects `Authorization: Bearer <jwt>` + `X-Org-Id` + `X-Space-Id` from the OS keyring; you never see the bearer. Headless alternative: when `APPSTRATE_API_KEY` (+ `APPSTRATE_INSTANCE`) is set, that `apst_…` key is the bearer instead, no profile is needed, and the key's own org and space apply — no `X-Org-Id` / `X-Space-Id` is injected.
 - **`appstrate openapi`** — schema explorer. `list` + `show` + `export` let you discover the available endpoints without dumping the whole spec into your context window.
 - **`appstrate org`** — pin which organization the profile targets (`X-Org-Id`).
 - **`appstrate space`** — pin which space the profile targets (`X-Space-Id`). Required for space-scoped routes (agents, runs, schedules, …).
@@ -84,18 +84,18 @@ The realtime SSE streams (`GET /api/realtime/runs/{id}`, `GET /api/realtime/tran
 
 Most curl flags work identically (there is no `-N`: response chunks are written through as they arrive). Highlights:
 
-| You want                  | Write                                              |
-| ------------------------- | -------------------------------------------------- |
-| Method inferred as GET    | `appstrate api /api/x`                             |
-| POST with JSON body       | `appstrate api POST /api/x -d @body.json`          |
-| POST with body from stdin | `echo '…' \| appstrate api POST /api/x -d @-`      |
-| Multipart upload          | `appstrate api POST /api/x -F 'file=@pkg.zip'`     |
-| Custom header (one-off)   | `appstrate api -H 'X-Foo: bar' …`                  |
-| Fail on HTTP ≥ 400        | `appstrate api --fail-with-body …`                 |
-| Timeout the whole call    | `appstrate api --max-time 30 …`                    |
-| Retry with backoff        | `appstrate api --retry 5 …`                        |
-| Status-code only, no body | `appstrate api -w '%{http_code}\n' -o /dev/null …` |
-| Follow redirects          | `appstrate api -L …` (any host, see below)         |
+| You want                  | Write                                                        |
+| ------------------------- | ------------------------------------------------------------ |
+| Method inferred as GET    | `appstrate api /api/runs`                                    |
+| POST with JSON body       | `appstrate api POST /api/webhooks -d @body.json`             |
+| POST with body from stdin | `echo '…' \| appstrate api POST /api/webhooks -d @-`         |
+| Multipart upload          | `appstrate api POST /api/packages/import -F 'file=@pkg.zip'` |
+| Custom header (one-off)   | `appstrate api -H 'X-Foo: bar' …`                            |
+| Fail on HTTP ≥ 400        | `appstrate api --fail-with-body …`                           |
+| Timeout the whole call    | `appstrate api --max-time 30 …`                              |
+| Retry with backoff        | `appstrate api --retry 5 …`                                  |
+| Status-code only, no body | `appstrate api -w '%{http_code}\n' -o /dev/null …`           |
+| Follow redirects          | `appstrate api -L …` (any host, see below)                   |
 
 **Differences from curl** (intentional, security-driven):
 

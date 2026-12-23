@@ -632,7 +632,7 @@ Representative limits, all read from the route registrations:
 | `POST /api/runs/inline` · `/api/runs/inline/validate`             | `INLINE_RUN_LIMITS.rate_per_min` (60)                   | Per user or API key |
 | `POST /api/runs/remote`                                           | `PLATFORM_RUN_LIMITS.per_org_global_rate_per_min` (200) | Per user or API key |
 | `POST /api/uploads`                                               | 20/minute                                               | Per user or API key |
-| `PUT /api/uploads` (signed upload sink)                           | 60/minute                                               | Per IP              |
+| `PUT /api/uploads/_content` (signed upload sink)                  | 60/minute                                               | Per IP              |
 | `POST /api/auth/bootstrap/redeem`                                 | 5/minute                                                | Per IP              |
 | `POST /api/models/test` · `/api/model-provider-credentials/test`  | 5/minute                                                | Per user or API key |
 | `GET /api/runs/{id}/transcript` · `GET /api/files/{id}/content`   | 120/minute                                              | Per user or API key |

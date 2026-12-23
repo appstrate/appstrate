@@ -165,7 +165,7 @@ appstrate login --profile prod --instance https://app.my.io
 - **Zero orgs** (fresh signup, dashboard onboarding skipped) → offer inline creation (`POST /api/orgs`) which also provisions a default space + hello-world agent server-side.
 - **≥2 orgs** → interactive picker.
 
-The pinned org id is written to `config.toml` and automatically sent as `X-Org-Id` on every subsequent `appstrate api` call, so `appstrate api GET /api/me` works immediately after a fresh login with no extra flags.
+The pinned org id is written to `config.toml` and automatically sent as `X-Org-Id` on every subsequent `appstrate api` call, so `appstrate api GET /api/me/context` works immediately after a fresh login with no extra flags.
 
 **Space pinning after login**: after the org pin succeeds, the CLI cascades into `GET /api/spaces` and branches:
 
@@ -209,7 +209,7 @@ Logout also cleans the skill installations recorded as belonging to that profile
 
 This immediately changes the generated source directory, not an already loaded Claude session. Run `claude plugin update appstrate@appstrate`, then start a fresh session to apply the installed copy. The next marketplace sync follows the active profile: deleting the default profile may select another configured profile and install its skills; without a configured profile, the setup plugin remains.
 
-The dashboard's **Account › Authorized apps** page (`/account/devices`, backed by `GET /api/auth/access-grants`) lets you revoke individual sessions. Org admins can revoke a member's CLI sessions via `GET/DELETE /api/orgs/:orgId/access-grants[/:grantId]` (requires the `access-grants:read|delete` RBAC grant — owners + admins by default), unless the member also belongs to another organization.
+The dashboard's **Account › Authorized apps** page (`/account/devices`, backed by `GET /api/auth/access-grants`) lets you revoke individual sessions. Org admins can revoke a member's CLI sessions via `GET /api/orgs/{orgId}/access-grants` and `DELETE /api/orgs/{orgId}/access-grants/{grantId}` (requires the `access-grants:read|delete` RBAC grant — owners + admins by default), unless the member also belongs to another organization.
 
 ---
 
@@ -634,12 +634,12 @@ appstrate openapi export -o schema.json             # dump to file
 **`list` output** — one colored line per operation:
 
 ```
-GET    /api/runs — List runs [runs]
-POST   /api/runs — Create a run [runs]
-GET    /api/runs/{id} — Get a run [runs]
-DELETE /api/runs/{id} — Cancel a run [runs]
-GET    /api/deprecated — Legacy endpoint [legacy] [deprecated]
+GET    /api/agents — List all agents [Agents]
+POST   /api/agents/{scope}/{name}/run — Execute an agent [Runs]
+POST   /api/runs/{id}/cancel — Cancel a run [Runs]
 ```
+
+A deprecated operation ends with `[deprecated]`.
 
 Colors are suppressed when stdout is not a TTY, or when `NO_COLOR` is set in the environment (respects [no-color.org](https://no-color.org)).
 
@@ -656,7 +656,7 @@ Curl-like authenticated HTTP passthrough. Purpose-built so coding agents (Claude
 ```sh
 appstrate api GET /api/agents
 appstrate api /api/agents                         # method inferred
-appstrate api POST /api/agents/abc/run -d '@req.json'
+appstrate api POST /api/agents/@acme/email-sorter/run -d '@req.json'
 appstrate api https://app.example.com/api/health  # absolute URL ok if origin matches profile
 ```
 
@@ -681,33 +681,33 @@ appstrate api GET /api/agents
 
 Every row below is a direct drop-in: an agent can replace `curl` with `appstrate api` and strip the hostname. All flags work identically.
 
-| curl                            | `appstrate api`                       | Notes                                             |
-| ------------------------------- | ------------------------------------- | ------------------------------------------------- |
-| `curl https://app/api/x`        | `appstrate api /api/x`                | method defaults to GET                            |
-| `curl -X POST -d @body …`       | `appstrate api POST /api/x -d @body`  | literal `/ @file / @-` for stdin                  |
-| `curl -F 'file=@pkg.zip'`       | `appstrate api -F 'file=@pkg.zip'`    | `;type=mime` supported                            |
-| `curl -H 'X-Foo: bar'`          | `appstrate api -H 'X-Foo: bar'`       | repeatable; wins over defaults                    |
-| `curl --data-urlencode 'k=v w'` | same                                  | repeatable; 5 curl forms incl. `@file` / `@-`     |
-| `curl -G --data-urlencode …`    | `appstrate api -G --data-urlencode …` | `-G` projects values into the query string        |
-| `curl -T file`                  | `appstrate api -T file /x`            | PUT by default; `-T -` for stdin                  |
-| `curl -i`                       | `appstrate api -i`                    | status line + headers on stdout                   |
-| `curl -I`                       | `appstrate api -I`                    | HEAD only                                         |
-| `curl -L`                       | `appstrate api -L`                    | cross-origin: `Authorization` dropped, `-H` kept  |
-| `curl -k`                       | `appstrate api -k`                    | skip TLS verification (this request)              |
-| `curl -o out`                   | `appstrate api -o out`                | body → file                                       |
-| `curl -s` / `-sS`               | `appstrate api -s` / `-sS`            | silence / silence-but-errors                      |
-| `curl -f` / `--fail-with-body`  | same                                  | `-f` suppresses body; `--fail-with-body` keeps it |
-| `curl -v`                       | `appstrate api -v`                    | `Authorization` always `[REDACTED]`               |
-| `curl -w '%{http_code}\n'`      | `appstrate api -w '%{http_code}\n'`   | see write-out vars below                          |
-| `curl --connect-timeout N`      | `appstrate api --connect-timeout N`   | exit 28 on timeout                                |
-| `curl --max-time N`             | `appstrate api --max-time N`          | exit 28                                           |
-| `curl --retry N`                | `appstrate api --retry N`             | 408/429/5xx; exp. backoff; Retry-After honored    |
-| `curl --retry-connrefused`      | same                                  | off by default (matches curl)                     |
-| `curl --compressed`             | `appstrate api --compressed`          | advertise gzip/deflate/br                         |
-| `curl -r 0-1023`                | `appstrate api -r 0-1023`             | `Range: bytes=…`                                  |
-| `curl -A 'UA'`                  | `appstrate api -A 'UA'`               | shortcut; `-H` still wins                         |
-| `curl -e https://ref`           | `appstrate api -e https://ref`        | Referer shortcut                                  |
-| `curl -b 'k=v'`                 | `appstrate api -b 'k=v'`              | literal only; cookie-jar files rejected           |
+| curl                            | `appstrate api`                             | Notes                                             |
+| ------------------------------- | ------------------------------------------- | ------------------------------------------------- |
+| `curl https://app/api/runs`     | `appstrate api /api/runs`                   | method defaults to GET                            |
+| `curl -X POST -d @body …`       | `appstrate api POST /api/webhooks -d @body` | literal `/ @file / @-` for stdin                  |
+| `curl -F 'file=@pkg.zip'`       | `appstrate api -F 'file=@pkg.zip'`          | `;type=mime` supported                            |
+| `curl -H 'X-Foo: bar'`          | `appstrate api -H 'X-Foo: bar'`             | repeatable; wins over defaults                    |
+| `curl --data-urlencode 'k=v w'` | same                                        | repeatable; 5 curl forms incl. `@file` / `@-`     |
+| `curl -G --data-urlencode …`    | `appstrate api -G --data-urlencode …`       | `-G` projects values into the query string        |
+| `curl -T file`                  | `appstrate api -T file /x`                  | PUT by default; `-T -` for stdin                  |
+| `curl -i`                       | `appstrate api -i`                          | status line + headers on stdout                   |
+| `curl -I`                       | `appstrate api -I`                          | HEAD only                                         |
+| `curl -L`                       | `appstrate api -L`                          | cross-origin: `Authorization` dropped, `-H` kept  |
+| `curl -k`                       | `appstrate api -k`                          | skip TLS verification (this request)              |
+| `curl -o out`                   | `appstrate api -o out`                      | body → file                                       |
+| `curl -s` / `-sS`               | `appstrate api -s` / `-sS`                  | silence / silence-but-errors                      |
+| `curl -f` / `--fail-with-body`  | same                                        | `-f` suppresses body; `--fail-with-body` keeps it |
+| `curl -v`                       | `appstrate api -v`                          | `Authorization` always `[REDACTED]`               |
+| `curl -w '%{http_code}\n'`      | `appstrate api -w '%{http_code}\n'`         | see write-out vars below                          |
+| `curl --connect-timeout N`      | `appstrate api --connect-timeout N`         | exit 28 on timeout                                |
+| `curl --max-time N`             | `appstrate api --max-time N`                | exit 28                                           |
+| `curl --retry N`                | `appstrate api --retry N`                   | 408/429/5xx; exp. backoff; Retry-After honored    |
+| `curl --retry-connrefused`      | same                                        | off by default (matches curl)                     |
+| `curl --compressed`             | `appstrate api --compressed`                | advertise gzip/deflate/br                         |
+| `curl -r 0-1023`                | `appstrate api -r 0-1023`                   | `Range: bytes=…`                                  |
+| `curl -A 'UA'`                  | `appstrate api -A 'UA'`                     | shortcut; `-H` still wins                         |
+| `curl -e https://ref`           | `appstrate api -e https://ref`              | Referer shortcut                                  |
+| `curl -b 'k=v'`                 | `appstrate api -b 'k=v'`                    | literal only; cookie-jar files rejected           |
 
 **About `-L`.** A `Location` is chosen by the server and is never re-validated against your profile origin, so following it is opt-in. On a cross-origin hop the runtime drops `Authorization` and `Cookie`, but every custom `-H` header you pass — plus `X-Org-Id` / `X-Space-Id` — is forwarded to that host. Don't pass a second credential via `-H` and assume `-L` is safe. Without `-L`, a 3xx is surfaced un-followed (usually an empty body, exit 0) and the CLI prints a hint on stderr naming the `Location`.
 

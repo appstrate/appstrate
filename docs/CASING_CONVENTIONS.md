@@ -45,7 +45,7 @@ Everything that crosses HTTP in JSON or sits at rest in canonical formats.
 - OpenAPI components (`apps/api/src/openapi/schemas.ts`, `paths/*.ts`, every module's OpenAPI contribution)
 - OAuth2 wire fields (RFC 6749: `client_id`, `redirect_uri`, `access_token`, `refresh_token`, etc.)
 - SQL identifiers (via Drizzle `text("snake_name")` aliases and explicit constraint names)
-- AFPS spec Zod schemas (`afps-spec/packages/schema/src/schemas.ts`)
+- AFPS spec Zod schemas ([`schemas.ts`](https://github.com/afps-spec/afps-spec/blob/main/packages/schema/src/schemas.ts) of `@afps-spec/schema`)
 - Appstrate validators (`packages/core/src/{validation,integration,mcp-server,form}.ts`)
 
 **Sub-exception — `form.ts` RJSF vendor keys**: `mapAfpsToRjsf` in `packages/core/src/form.ts` reads the canonical snake_case wrappers only (`file_constraints`, `ui_hints`, `property_order`, `max_size`); writeback is always snake_case. RJSF vendor-namespaced keys (`ui:order`, `ui:widget`, `ui:placeholder`) and RJSF widget options (`accept`, `maxSize`, `multiple`, `maxFiles`) are third-party APIs and intentionally camelCase — out of scope for Zone 1.
@@ -342,7 +342,7 @@ Reason: SIEM queries (Datadog, Splunk) need stable field names.
 **Files**:
 
 - `packages/shared-types/src/index.ts` (`ApiKeyInfo`, `SpaceInfo`, `EndUserInfo`)
-- `apps/api/src/lib/list-response.ts` (`listResponse`, the list envelope)
+- `packages/core/src/list-query.ts` (`listResponse`, the list envelope)
 - `apps/api/src/openapi/schemas.ts` + `paths/{api-keys,spaces,end-users}.ts`
 - Webhook module CRUD surface (`apps/api/src/modules/webhooks/`, its `openapi/`)
 
@@ -516,7 +516,7 @@ This is the single canonical contract for frontend, SDK, github-action, and MCP 
 
 ### Manifest fields (AFPS — all snake_case)
 
-Authority: `afps-spec/packages/schema/src/schemas.ts`; Appstrate extensions are validated by `packages/core/src/{validation,integration,mcp-server}.ts`.
+Authority: [`schemas.ts`](https://github.com/afps-spec/afps-spec/blob/main/packages/schema/src/schemas.ts) of `@afps-spec/schema`; Appstrate extensions are validated by `packages/core/src/{validation,integration,mcp-server}.ts`.
 
 **Common** (every package type): `name`, `version`, `type`, `display_name`, `description`, `long_description`, `keywords`, `license`, `author`, `repository`, `homepage`, `documentation`, `support`, `icon`, `icons[].{src, theme, …}`, `screenshots`, `privacy_policies`, `compatibility.{platforms, runtimes, clients}`, `schema_version`, `dependencies`, `_meta`
 

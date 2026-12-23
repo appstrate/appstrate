@@ -984,28 +984,28 @@ while the open one's same requests get out.
 
 Files under `apps/api/src/modules/firecracker/`:
 
-| Path                                         | Contents                                                          |
-| -------------------------------------------- | ----------------------------------------------------------------- |
-| `index.ts`                                   | Module manifest + one `firecracker` `sandboxBackends()` entry     |
-| `remote-env.ts`                              | Platform-side client env (`FIRECRACKER_RUNNER_*`, lazy)           |
-| `remote-sandbox-backend.ts`                  | `RemoteFirecrackerSandboxBackend` — the `SandboxBackend` client   |
-| `control-forwarder.ts`                       | Platform loopback forwarder: control URL → daemon relay           |
-| `orchestrator.ts`                            | `FirecrackerOrchestrator` — the daemon's in-process engine        |
-| `jail.ts`                                    | Jailer launch: chroot, per-VM uid, cgroup bounds                  |
-| `credential-split.ts`                        | Splits the sidecar env between the config drive and MMDS          |
-| `host-net.ts` / `subnet.ts` / `vm-config.ts` | Host TAP/nftables, /30 allocator, VM + guest config               |
-| `guest/`                                     | In-guest supervisor, init, runner-exec wrapper, wire types        |
-| `runner/protocol.ts`                         | Frozen wire schemas + route map (shared both sides)               |
-| `runner/relay.ts`                            | Control-path HTTP relay (forwarder + daemon route)                |
-| `runner/env.ts`                              | Daemon-side `FIRECRACKER_RUNNER_*` schema                         |
-| `runner/host-env.ts`                         | Engine-side `FIRECRACKER_*` schema (daemon-only)                  |
-| `runner/artifacts.ts`                        | Boot-time guest-artifact resolver (download + verify + install)   |
-| `runner/net-probe.ts`                        | Boot-time guest→platform path probe (health `guestPathVerified`)  |
-| `runner/logger.ts`                           | Env-free pino logger for the daemon closure (no `@appstrate/env`) |
-| `runner/server.ts`                           | Hono app factory (DI engine — unit-testable)                      |
-| `runner/daemon.ts`                           | Entrypoint (`bun run firecracker:runner`)                         |
-| `scripts/`                                   | Kernel/rootfs build (`Dockerfile.rootfs`, `build-*.sh`)           |
-| `scripts/dev/`                               | Lima dev VM + smoke suite                                         |
+| Path                                            | Contents                                                          |
+| ----------------------------------------------- | ----------------------------------------------------------------- |
+| `index.ts`                                      | Module manifest + one `firecracker` `sandboxBackends()` entry     |
+| `remote-env.ts`                                 | Platform-side client env (`FIRECRACKER_RUNNER_*`, lazy)           |
+| `remote-sandbox-backend.ts`                     | `RemoteFirecrackerSandboxBackend` — the `SandboxBackend` client   |
+| `control-forwarder.ts`                          | Platform loopback forwarder: control URL → daemon relay           |
+| `orchestrator.ts`                               | `FirecrackerOrchestrator` — the daemon's in-process engine        |
+| `jail.ts`                                       | Jailer launch: chroot, per-VM uid, cgroup bounds                  |
+| `credential-split.ts`                           | Splits the sidecar env between the config drive and MMDS          |
+| `host-net.ts` / `subnet.ts` / `vm-config.ts`    | Host TAP/nftables, /30 allocator, VM + guest config               |
+| `guest/`                                        | In-guest supervisor, init, runner-exec wrapper, wire types        |
+| `runner/protocol.ts`                            | Frozen wire schemas + route map (shared both sides)               |
+| `runner/relay.ts`                               | Control-path HTTP relay (forwarder + daemon route)                |
+| `runner/env.ts`                                 | Daemon-side `FIRECRACKER_RUNNER_*` schema                         |
+| `runner/host-env.ts`                            | Engine-side `FIRECRACKER_*` schema (daemon-only)                  |
+| `runner/artifacts.ts`                           | Boot-time guest-artifact resolver (download + verify + install)   |
+| `runner/net-probe.ts`                           | Boot-time guest→platform path probe (health `guestPathVerified`)  |
+| `runner/logger.ts`                              | Env-free pino logger for the daemon closure (no `@appstrate/env`) |
+| `runner/server.ts`                              | Hono app factory (DI engine — unit-testable)                      |
+| `runner/daemon.ts`                              | Entrypoint (`bun run firecracker:runner`)                         |
+| `scripts/`                                      | Kernel/rootfs build (`Dockerfile.rootfs`, `build-*.sh`)           |
+| `apps/api/src/modules/firecracker/scripts/dev/` | Lima dev VM + smoke suite                                         |
 
 ## Known limitations
 

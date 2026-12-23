@@ -170,8 +170,8 @@ appstrate api GET /api/agents
 appstrate api /api/agents                                        # method inferred
 appstrate api GET /api/runs -q limit=5 -q user=me                # query parameters
 echo '{"input":{"query":"hi"}}' | appstrate api POST '/api/agents/@acme/email-sorter/run' -d @-
-appstrate api POST /api/x -d @body.json
-appstrate api POST /api/x -F 'file=@pkg.zip'
+appstrate api POST /api/webhooks -d @body.json
+appstrate api POST /api/packages/import -F 'file=@pkg.zip'
 ```
 
 Most curl flags behave as in curl: `-H`, `-d`, `-F`, `-G`, `-i`, `-I`, `-o`, `-s`, `-f` and `--fail-with-body`, `-v` (the token stays redacted), `-w`, `--retry`, `--max-time`, `-L`. `-q, --query 'k=v'` (repeatable) adds a query parameter, unlike curl's `-q`. Three differences are deliberate. There is no `-u`, because you never handle the token. A URL on another origin than the instance (your profile's, or `APPSTRATE_INSTANCE` with an API key) is refused. Cookie-jar files are refused. The curl-aligned exit codes (22 and 25 for HTTP errors, 28 for timeouts, and so on) are in the [CLI README](https://github.com/appstrate/appstrate/blob/main/apps/cli/README.md#appstrate-api).
