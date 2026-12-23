@@ -19,6 +19,16 @@ const image = (bytes: number, tag = "i"): Block => ({
 });
 const text = (t: string): Block => ({ type: "text", text: t });
 const toolResult = (...content: Block[]): Msg => ({ role: "toolResult", content });
+const assistant: Msg = { role: "assistant", content: [text("next")] };
+/** One LLM turn per argument: the images its tools returned, then the assistant's reply. */
+const turns = (...sizes: number[][]): Msg[] =>
+  sizes.flatMap((images) => [...images.map((bytes) => toolResult(image(bytes))), assistant]);
+/** The images still sent out of all of them, oldest first: `x` dropped, `o` sent. */
+const sent = (messages: Msg[], budget: number) =>
+  (dropOldInlineImages(messages, budget) ?? messages)
+    .flatMap((m) => m.content)
+    .flatMap((b) => (b.type === "image" ? ["o"] : isOmitted(b) ? ["x"] : []))
+    .join("");
 const isOmitted = (b: Block | undefined) =>
   b?.type === "text" && b.text.startsWith("[image omitted from this request");
 
@@ -49,14 +59,29 @@ describe("dropOldInlineImages", () => {
     expect(out[0]!.content[2]).toEqual(text("pointer a"));
   });
 
-  it("drops every image older than the first one that does not fit", () => {
-    const out = dropOldInlineImages(
-      [toolResult(image(1)), toolResult(image(9)), toolResult(image(5))],
-      10,
-    )!;
-    expect(isOmitted(out[1]!.content[0])).toBe(true);
-    expect(isOmitted(out[0]!.content[0])).toBe(true);
-    expect(out[2]!.content[0]!.type).toBe("image");
+  it("drops every image older than the last one dropped, however small", () => {
+    expect(sent(turns([1], [9], [5]), 10)).toBe("xxo");
+  });
+
+  it("drops earlier turns' images down to half the budget, then none until it is reached again", () => {
+    const sizes = Array.from({ length: 12 }, () => [2]);
+    const history = sizes.map((_, n) => sent(turns(...sizes.slice(0, n + 1)), 10));
+    expect(history.slice(4, 9)).toEqual(["ooooo", "xxxxoo", "xxxxooo", "xxxxoooo", "xxxxooooo"]);
+    expect(history[9]).toBe("xxxxxxxxoo");
+  });
+
+  it("sends every image of the current turn that fits the budget, unseen by the model yet", () => {
+    // Together they pass the half the earlier turns are cut down to: only the earlier ones go.
+    expect(sent(turns([2], [2], [3, 3, 3]), 10)).toBe("xxooo");
+    // Beyond the budget by themselves: the newest that fit.
+    expect(sent(turns([2], [4, 4, 4]), 10)).toBe("xxoo");
+  });
+
+  it("changes nothing it sent before on a turn that stays within the budget", () => {
+    const messages = turns([3], [3], [3], [3], [3]);
+    const before = dropOldInlineImages(messages, 10)!;
+    const after = dropOldInlineImages([...messages, ...turns([3])], 10)!;
+    expect(after.slice(0, before.length)).toEqual(before);
   });
 
   it("keeps the later image of two in one tool result and drops the earlier", () => {
@@ -65,16 +90,18 @@ describe("dropOldInlineImages", () => {
     expect(out[0]!.content[1]).toEqual(image(6, "b"));
   });
 
-  it("never brings back an image dropped on an earlier turn", () => {
-    const messages = [toolResult(image(3)), toolResult(image(7)), toolResult(image(9))];
-    const first = dropOldInlineImages(messages, 10)!;
-    const second = dropOldInlineImages([...messages, toolResult(image(2))], 10)!;
-    first.forEach((message, i) =>
-      message.content.forEach((block, j) => {
-        if (isOmitted(block)) expect(isOmitted(second[i]!.content[j])).toBe(true);
-      }),
-    );
-    expect(first.flatMap((m) => m.content).filter(isOmitted)).toHaveLength(2);
+  it("never brings back a dropped image nor sends more than the budget, whatever the sizes", () => {
+    const sizes = [[3], [7, 1], [9], [2, 2, 2], [], [12], [1], [4, 6], [5], [5, 5, 5], [1], [1]];
+    let previous = "";
+    sizes.forEach((_, n) => {
+      const upTo = sizes.slice(0, n + 1);
+      const now = sent(turns(...upTo), 10);
+      [...previous].forEach((mark, i) => mark === "x" && expect(now[i]).toBe("x"));
+      const bytes = upTo.flat().filter((_size, i) => now[i] === "o");
+      const total = bytes.reduce((sum, size) => sum + size, 0);
+      expect(total <= 10 || bytes.length === 1, `turn ${n}: ${bytes}`).toBe(true);
+      previous = now;
+    });
   });
 
   it("keeps the newest image even when it alone exceeds the budget", () => {
