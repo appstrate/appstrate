@@ -248,6 +248,11 @@ which proxies a real upstream response:
   `response.incomplete` with a nested `response.error`) → replaced in-stream,
   with the status the frame reports when it reports one as a number (Google).
   Frames carrying `choices` are content and stay on the exact-field path.
+- **Anything else in an SSE stream**: only what SSE defines leaves, with data that
+  is a JSON object or `[DONE]`. A bare error body (Google's SDK reads one mid-stream),
+  an HTML page or prose is replaced by one error frame, at the status it reports,
+  or 502 when it reports none. Comments are emptied, and an `event:`, `id:` or
+  `retry:` line that holds the upstream id is dropped.
 - **Response headers** → reduced to the shared allowlist
   (`LLM_PASSTHROUGH_RESPONSE_HEADERS`: content-type, retry/RateLimit family,
   x-request-id); `server`, `cf-ray`, `anthropic-*`, `openai-organization`, …

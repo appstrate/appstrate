@@ -7,6 +7,7 @@
  * `/api/llm-proxy/*`), at known JSON locations, never by a blind replace.
  */
 
+import { asRecordOrNull, isPlainObject } from "./safe-json.ts";
 import type { ModelSwap } from "./sidecar-types.ts";
 
 /**
@@ -301,10 +302,6 @@ export function llmProxyErrorBody(
   return JSON.stringify({ type: "error", error: { type, message, ...extra } });
 }
 
-function isErrorObject(value: unknown): boolean {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 // An error frame is Anthropic's `{"type":"error"}`, an OpenAI-family top-level
 // `error` object, or the OpenAI Responses nesting `{"response":{"error":{…}}}`.
 // The `choices` guard keeps a hybrid frame that also carries generated content on
@@ -313,9 +310,9 @@ function isSseErrorFrame(obj: unknown): boolean {
   if (!obj || typeof obj !== "object") return false;
   const o = obj as Record<string, unknown>;
   if (o["type"] === "error") return true;
-  if (isErrorObject(o["error"]) && !("choices" in o)) return true;
+  if (isPlainObject(o["error"]) && !("choices" in o)) return true;
   const response = o["response"];
-  return isErrorObject(response) && isErrorObject((response as Record<string, unknown>)["error"]);
+  return isPlainObject(response) && isPlainObject(response["error"]);
 }
 
 /** The status an error frame reports as a number (Google, OpenRouter), as an alias may disclose it. */
@@ -327,61 +324,102 @@ function sseErrorStatus(obj: unknown): number | undefined {
     : undefined;
 }
 
-function rewriteSseLine(line: string, swap: ModelSwap): string {
-  if (!line.startsWith("data:")) return line;
-  // A CRLF stream keeps its line ending: a bare LF would leave no blank line for a
-  // parser that expects one kind.
-  const end = line.endsWith("\r") ? "\r" : "";
-  const payload = line.slice("data:".length).trim();
-  // Fast skip: [DONE] and chunks naming neither the real id, a model version nor
-  // `"error"` need no parse. A false positive on the probe costs a parse, never a
-  // wrong rewrite.
-  if (
-    payload === "[DONE]" ||
-    ![swap.real, `"modelVersion"`, `"error"`].some((probe) => payload.includes(probe))
-  ) {
-    return line;
-  }
+const SSE_DATA_LINE = /^data(?::|\r?$)/;
+const SSE_NAMED_LINE = /^(?:event|id|retry)(?::|\r?$)/;
+
+/** Whether SSE defines `line`: a field, a comment, or nothing but whitespace. */
+const isSseLine = (line: string): boolean =>
+  SSE_DATA_LINE.test(line) || SSE_NAMED_LINE.test(line) || /^(?::|\s*$)/.test(line);
+
+function parseRecord(text: string): Record<string, unknown> | null {
   try {
-    const obj = JSON.parse(payload);
-    // Error frames name the backing in free-form prose, so they are replaced
-    // wholesale; they carry no generated content, so the caller loses nothing.
-    if (isSseErrorFrame(obj)) {
-      return `data: ${syntheticAliasErrorBody(swap, sseErrorStatus(obj))}${end}`;
-    }
-    rewriteModelRealToAlias(obj, swap);
-    return `data: ${JSON.stringify(obj)}${end}`;
+    return asRecordOrNull(JSON.parse(text));
   } catch {
-    return line;
+    return null;
   }
 }
 
 /**
- * Streaming (SSE) transform: rewrite `model` real→alias in each `data:` frame.
- * Line-buffered so a frame split across chunk boundaries is still rewritten.
+ * Streaming (SSE) transform: rewrite `model` real→alias in each event's data, and let
+ * out only what SSE defines and the protocol's JSON. Anything else (a bare error body,
+ * a proxy's HTML page, prose) may name the backing: ONE error frame stands for it.
+ *
+ * It works on whole events, held until their blank line as every client holds them,
+ * because an error body can spread over several lines.
  */
 export function createSseModelSwapStream(swap: ModelSwap): TransformStream<Uint8Array, Uint8Array> {
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   let buffer = "";
+  let event: string[] = [];
+  let namesEvents = false;
+  let failed = false;
+
+  /** What stands for `lines`, the last one being what follows the event's last newline. */
+  function rewriteEvent(lines: string[]): string {
+    const end = lines[0]!.endsWith("\r") ? "\r" : "";
+    namesEvents ||= lines.some((line) => line.startsWith("event:"));
+    const stray = lines.filter((line) => !isSseLine(line));
+    const data = lines
+      .filter((line) => SSE_DATA_LINE.test(line))
+      .map((line) => line.slice("data:".length))
+      .join("\n")
+      .trim();
+    const isEmpty = data === "" || data === "[DONE]";
+    const frame = isEmpty ? null : parseRecord(data);
+
+    if (stray.length > 0 || (!isEmpty && !frame)) {
+      if (failed) return "";
+      failed = true;
+      const body = parseRecord([data, ...stray].join("\n")) ?? parseRecord(stray.join("\n"));
+      // Google's SDK skips an error without a status, so an unread one is a failed hop.
+      const status = (body && sseErrorStatus(body)) ?? ALIAS_COLLAPSED_TRANSIENT_UPSTREAM_STATUS;
+      // Anthropic's clients read an event by its name; Google's reads only one that opens on `data:`.
+      const name = namesEvents ? `event: error${end}\n` : "";
+      return `${name}data: ${syntheticAliasErrorBody(swap, status)}${end}\n${end}\n`;
+    }
+
+    const kept = lines
+      // A comment is free prose and a client reads none: only its arrival counts.
+      .map((line) => (line.startsWith(":") ? `:${line.endsWith("\r") ? "\r" : ""}` : line))
+      .filter((line) => !(SSE_NAMED_LINE.test(line) && line.includes(swap.real)));
+    let rewritten: string | undefined;
+    if (isSseErrorFrame(frame)) {
+      // An error names the backing in free-form prose and carries no generated content.
+      rewritten = syntheticAliasErrorBody(swap, sseErrorStatus(frame));
+    } else if (data.includes(swap.real) || data.includes(`"modelVersion"`)) {
+      rewriteModelRealToAlias(frame, swap);
+      rewritten = JSON.stringify(frame);
+    }
+    if (rewritten === undefined) return kept.join("\n");
+    const at = kept.findIndex((line) => SSE_DATA_LINE.test(line));
+    const cr = kept[at]!.endsWith("\r") ? "\r" : "";
+    const others = kept.filter((line) => !SSE_DATA_LINE.test(line));
+    return others.toSpliced(at, 0, `data: ${rewritten}${cr}`).join("\n");
+  }
+
+  function takeLine(line: string): string {
+    event.push(line);
+    const ends = line === "" || line === "\r";
+    // A comment between two events is a heartbeat, worth nothing late.
+    const isHeartbeat = event.length === 1 && line.startsWith(":");
+    if (!ends && !isHeartbeat) return "";
+    const lines = [...event, ""];
+    event = [];
+    return rewriteEvent(lines);
+  }
+
   return new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
       buffer += decoder.decode(chunk, { stream: true });
-      const newlineEnd = buffer.lastIndexOf("\n");
-      if (newlineEnd === -1) return; // no complete line yet — keep buffering
-      const ready = buffer.slice(0, newlineEnd + 1);
-      buffer = buffer.slice(newlineEnd + 1);
-      // `ready` ends in "\n", so split's last element is "" and rewriteSseLine
-      // returns it untouched — hence no trailing-element guard.
-      const rewritten = ready
-        .split("\n")
-        .map((line) => rewriteSseLine(line, swap))
-        .join("\n");
-      controller.enqueue(encoder.encode(rewritten));
+      const lines = buffer.split("\n");
+      buffer = lines.pop()!;
+      const ready = lines.map(takeLine).join("");
+      if (ready) controller.enqueue(encoder.encode(ready));
     },
     flush(controller) {
-      buffer += decoder.decode();
-      if (buffer) controller.enqueue(encoder.encode(rewriteSseLine(buffer, swap)));
+      const rest = rewriteEvent([...event, buffer + decoder.decode()]);
+      if (rest) controller.enqueue(encoder.encode(rest));
     },
   });
 }

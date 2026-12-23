@@ -1076,6 +1076,20 @@ describe("POST /api/llm-proxy/google-generative-ai/{preset}/v1beta/models/{model
         code: 404,
       },
     });
+
+    // A bare error body in a stream already answered 200, as Google's SDK reads one.
+    const [chunk] = (await answer().text()).split("\r\n\r\n");
+    mockGoogle(
+      () =>
+        new Response(
+          `${chunk}\r\n\r\n${JSON.stringify({ error: { code: 503, message: `${BACKING} is overloaded.` } }, null, 2)}`,
+          { headers: { "content-type": "text/event-stream" } },
+        ),
+    );
+    const broken = await (await generate(h)).text();
+    expect(broken).not.toContain("SECRET");
+    expect(broken).not.toContain("overloaded");
+    expect(broken).toContain("Upstream model error (status 503)");
   });
 
   it("counts Google's 400 for a refused key as a refusal of the credential, and no other 400", async () => {

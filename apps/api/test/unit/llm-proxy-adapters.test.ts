@@ -800,6 +800,10 @@ describe("googleGenerativeAiAdapter", () => {
         [{ speech_config: {} }, "speech_config"],
         [{ imageConfig: { imageSize: "4K" } }, "imageConfig"],
         [{ image_config: {} }, "image_config"],
+        [{ responseFormat: [{ text: {} }, { audio: {} }] }, "generationConfig.responseFormat"],
+        [{ response_format: { image: {} } }, "generationConfig.responseFormat"],
+        [[{ responseModalities: ["IMAGE"] }], "generationConfig"],
+        ["IMAGE", "generationConfig"],
       ] as const) {
         expect({ key, config, param: refusedParam({ [key]: config }) }).toEqual({
           key,
@@ -809,8 +813,108 @@ describe("googleGenerativeAiAdapter", () => {
       }
     }
     expect(
-      refusedParam({ generationConfig: { responseModalities: ["TEXT"], temperature: 0 } }),
+      refusedParam({
+        generationConfig: {
+          responseModalities: ["TEXT"],
+          responseFormat: [{ text: {} }],
+          temperature: 0,
+        },
+      }),
     ).toBeUndefined();
+  });
+
+  describe("input media", () => {
+    /** Every place a request holds a part, under both spellings. */
+    const PLACES: ReadonlyArray<[string, (part: unknown) => Record<string, unknown>]> = [
+      ["contents", (part) => ({ contents: [{ parts: [{ text: "hi" }] }, { parts: [part] }] })],
+      ["a lone content and a lone part", (part) => ({ contents: { parts: part } })],
+      ["systemInstruction", (part) => ({ systemInstruction: { parts: [part] } })],
+      ["system_instruction", (part) => ({ system_instruction: { parts: [part] } })],
+      [
+        "functionResponse",
+        (part) => ({ contents: [{ parts: [{ functionResponse: { parts: [part] } }] }] }),
+      ],
+      [
+        "function_response",
+        (part) => ({ contents: [{ parts: [{ function_response: { parts: [part] } }] }] }),
+      ],
+    ];
+    const refusedParams = (part: unknown) =>
+      Object.fromEntries(PLACES.map(([place, body]) => [place, refusedParam(body(part))]));
+    const everywhere = (param: string | undefined) =>
+      Object.fromEntries(PLACES.map(([place]) => [place, param]));
+
+    it("refuses what Google may price above text, or whose type is not given", () => {
+      for (const mimeType of [
+        "audio/mp3",
+        "AUDIO/L16;codec=pcm;rate=24000",
+        " audio/wav",
+        "video/mp4",
+        "Video/webm; codecs=opus",
+        "application/ogg",
+        "application/octet-stream",
+        "",
+        3,
+        null,
+        undefined,
+      ]) {
+        for (const part of [
+          { inlineData: { mimeType, data: "AAAA" } },
+          { inline_data: { mime_type: mimeType, data: "AAAA" } },
+        ]) {
+          expect({ part, params: refusedParams(part) }).toEqual({
+            part,
+            params: everywhere("inlineData.mimeType"),
+          });
+        }
+      }
+      // Under both names at once, neither hides the other.
+      for (const part of [
+        { inlineData: { mimeType: "image/png", mime_type: "audio/mp3" } },
+        { inlineData: { mimeType: "image/png" }, inline_data: { mimeType: "audio/mp3" } },
+      ]) {
+        expect(refusedParams(part)).toEqual(everywhere("inlineData.mimeType"));
+      }
+    });
+
+    it("refuses a file named by its address, whatever its type", () => {
+      expect(refusedParams({ fileData: { fileUri: "files/1", mimeType: "image/png" } })).toEqual(
+        everywhere("fileData"),
+      );
+      expect(refusedParams({ file_data: { file_uri: "https://youtu.be/x" } })).toEqual(
+        everywhere("file_data"),
+      );
+    });
+
+    it("passes images, text and documents, and what a tool call only mentions", () => {
+      for (const part of [
+        { text: "hi" },
+        { inlineData: { mimeType: "image/png", data: "AAAA" } },
+        { inline_data: { mime_type: "Application/PDF", data: "AAAA" } },
+        { inlineData: { mimeType: "text/csv; charset=utf-8", data: "AAAA" } },
+        { inlineData: null, fileData: null },
+        { functionCall: { name: "f", args: { fileData: "x", inlineData: "audio/mp3" } } },
+        { functionResponse: { name: "f", response: { fileData: { mimeType: "audio/mp3" } } } },
+      ]) {
+        expect({ part, params: refusedParams(part) }).toEqual({
+          part,
+          params: everywhere(undefined),
+        });
+      }
+    });
+
+    it("refuses a value it cannot look into", () => {
+      const audio = { inlineData: { mimeType: "audio/mp3" } };
+      expect(refusedParam({ contents: [[{ parts: [audio] }]] })).toBe("contents");
+      expect(refusedParam({ systemInstruction: "hi" })).toBe("systemInstruction");
+      expect(refusedParam({ contents: [{ parts: [[audio]] }] })).toBe("parts");
+      expect(refusedParams({ inlineData: [{ mimeType: "audio/mp3" }] })).toEqual(
+        everywhere("inlineData"),
+      );
+      expect(refusedParams({ functionResponse: [{ parts: [audio] }] })).toEqual(
+        everywhere("functionResponse"),
+      );
+    });
   });
 
   it("splits usage into disjoint buckets, thinking counted as output", () => {

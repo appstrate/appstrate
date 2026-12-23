@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { classifyModelError } from "@appstrate/core/model-error";
-import { syntheticAliasErrorBody } from "@appstrate/core/model-swap";
+import { createSseModelSwapStream, syntheticAliasErrorBody } from "@appstrate/core/model-swap";
 import { buildPiModel } from "../src/pi-model.ts";
 import { renameModel } from "../src/transcript/driver.ts";
 import {
@@ -115,6 +115,30 @@ describe("PiRunner on a model whose public name is not the id it requests", () =
     expect(classifyModelError({ message }).category).toBe(
       status === 429 ? "rate_limited" : "upstream_unavailable",
     );
+  });
+
+  it.each([
+    ["on one line", undefined],
+    ["pretty-printed", 2],
+  ])("reads the proxy's error in place of a bare one mid-stream, %s", async (_case, indent) => {
+    const chunk = { candidates: [{ content: { role: "model", parts: [{ text: "Look" }] } }] };
+    const bare = {
+      error: { code: 503, message: `The model models/${BACKING} is busy.`, status: "UNAVAILABLE" },
+    };
+    const upstream = `data: ${JSON.stringify(chunk)}\r\n\r\n${JSON.stringify(bare, null, indent)}\n`;
+    const { sink } = await runAlias(
+      () =>
+        new Response(
+          new Response(upstream).body!.pipeThrough(
+            createSseModelSwapStream({ alias: ALIAS, real: BACKING }),
+          ),
+          { headers: { "content-type": "text/event-stream" } },
+        ),
+    );
+    const message = sink.finalized!.error!.message;
+    expect(message).toContain("Upstream model error (status 503)");
+    expect(message).not.toContain("busy");
+    expect(classifyModelError({ message }).category).toBe("upstream_unavailable");
   });
 
   it("renames a whole id only", () => {

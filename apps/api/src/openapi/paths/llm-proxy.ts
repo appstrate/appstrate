@@ -426,7 +426,9 @@ export const llmProxyPaths = {
         "`usageMetadata` for accounting. What Google bills outside these tokens is refused " +
         "with a 400, under its camelCase or snake_case name: tools other than " +
         "`functionDeclarations`, `cachedContent`, a `serviceTier` other than `standard`, " +
-        "and any output but text (`responseModalities`, `speechConfig`, `imageConfig`).\n\n" +
+        "any output but text (`responseModalities`, `responseFormat`, `speechConfig`, " +
+        "`imageConfig`), and media not priced like text: `fileData`, and an `inlineData` " +
+        "of audio, of video or without a `mimeType`.\n\n" +
         "Authentication: bearer only — API key with the `llm-proxy:call` " +
         "scope (headless) or an OIDC-issued JWT (interactive CLI device-flow, " +
         "dashboard access token), in `Authorization`. Cookie sessions are rejected.",
