@@ -37,6 +37,7 @@ import { ApiError, conflict, notFound, type ResolutionFieldError } from "../../l
 import { logger } from "../../lib/logger.ts";
 import { isProxyRefusal, proxyProblem } from "../../lib/proxy-status.ts";
 import type { SpaceScope } from "../../lib/scope.ts";
+import { trackAudit } from "../audit.ts";
 import { attachConnectOffers } from "../connect/preflight-connect-offer.ts";
 import {
   assertIntegrationActive,
@@ -575,7 +576,11 @@ export async function listRemoteTools(
       return catalog;
     };
     try {
-      described = await untilAborted(catalogCache.get(key, load), input.signal);
+      // Tracked whole: it may outlive the request, and writes its snapshot after its journal row.
+      described = await untilAborted(
+        catalogCache.get(key, () => trackAudit(load())),
+        input.signal,
+      );
     } catch (err) {
       if (snapshotFailure !== undefined) {
         throw snapshotFailure;
