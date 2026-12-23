@@ -8,30 +8,94 @@
 
 import { UNKNOWN_INPUT_MODALITIES } from "@appstrate/runner-pi/model-input";
 
-export interface WireParts {
-  text: string;
-  image: string;
-  /** Absent: the chat has no PDF wire format for this API. */
-  pdf?: string;
+export type FileKind = "image" | "pdf";
+
+export interface PdfFile {
+  name: string;
+  data: string;
 }
 
+/** One entry of a message's content, as an API's payload writes it. */
+type WirePart = Record<string, unknown>;
+
+/** How an API's payload tells its content parts apart, and how the chat writes its own. */
+export interface WireParts {
+  /** The text of a text part; undefined for any other part. */
+  textOf(part: WirePart): string | undefined;
+  /** The file a part carries; undefined for any other part. */
+  fileKindOf(part: WirePart): FileKind | undefined;
+  writeText(text: string): WirePart;
+  /** Absent: the chat has no PDF wire format for this API. */
+  writePdf?(file: PdfFile): WirePart;
+}
+export type PdfWireParts = Required<WireParts>;
+
+/** The formats whose parts name what they are in `type`. */
+function typedParts(text: string, image: string): WireParts;
+function typedParts(
+  text: string,
+  image: string,
+  pdf: string,
+  pdfBody: (file: PdfFile) => WirePart,
+): PdfWireParts;
+function typedParts(
+  text: string,
+  image: string,
+  pdf?: string,
+  pdfBody?: (file: PdfFile) => WirePart,
+): WireParts {
+  return {
+    textOf: ({ type, text: value }) =>
+      type === text && typeof value === "string" ? value : undefined,
+    fileKindOf({ type }) {
+      if (type === image) return "image";
+      return pdf !== undefined && type === pdf ? "pdf" : undefined;
+    },
+    writeText: (value) => ({ type: text, text: value }),
+    ...(pdfBody ? { writePdf: (file: PdfFile) => ({ type: pdf, ...pdfBody(file) }) } : {}),
+  };
+}
+
+const PDF_MIME = "application/pdf";
+const dataUrl = (file: PdfFile) => `data:${PDF_MIME};base64,${file.data}`;
+const namedDataUrl = (file: PdfFile) => ({ filename: file.name, file_data: dataUrl(file) });
+
+const RESPONSES_PARTS = typedParts("input_text", "input_image", "input_file", namedDataUrl);
+
+/** Gemini's parts have no `type`: their key says what they are, and a file its media type. */
+const GEMINI_PARTS: PdfWireParts = {
+  textOf: ({ text }) => (typeof text === "string" ? text : undefined),
+  fileKindOf({ inlineData }) {
+    const mimeType = (inlineData as { mimeType?: string } | undefined)?.mimeType;
+    if (mimeType === PDF_MIME) return "pdf";
+    return mimeType?.startsWith("image/") ? "image" : undefined;
+  },
+  writeText: (text) => ({ text }),
+  writePdf: ({ data }) => ({ inlineData: { mimeType: PDF_MIME, data } }),
+};
+
 /**
- * The content part types each API's payload carries: pi-ai's converters write the text and the
- * images, `pi-chat/native-pdf.ts` the PDFs. Appstrate's Mistral Conversations adapter has no PDF
- * encoder, so PDFs are not sent to it. An API missing here is sent no PDF, and none of its parts is
+ * The content parts each API's payload carries: pi-ai's converters write the text and the images,
+ * `pi-chat/native-pdf.ts` the PDFs. Appstrate's Mistral Conversations adapter has no PDF encoder,
+ * so PDFs are not sent to it. An API missing here is sent no PDF, and none of its parts is
  * recognised as a file.
  */
 export const WIRE_PARTS = {
-  "openai-responses": { text: "input_text", image: "input_image", pdf: "input_file" },
-  "openai-codex-responses": { text: "input_text", image: "input_image", pdf: "input_file" },
-  "anthropic-messages": { text: "text", image: "image", pdf: "document" },
-  "openai-completions": { text: "text", image: "image_url", pdf: "file" },
-  "mistral-conversations": { text: "text", image: "image_url" },
-} as const satisfies Record<string, WireParts>;
+  "openai-responses": RESPONSES_PARTS,
+  "openai-codex-responses": RESPONSES_PARTS,
+  "anthropic-messages": typedParts("text", "image", "document", ({ data }) => ({
+    source: { type: "base64", media_type: PDF_MIME, data },
+  })),
+  "openai-completions": typedParts("text", "image_url", "file", (file) => ({
+    file: namedDataUrl(file),
+  })),
+  "mistral-conversations": typedParts("text", "image_url"),
+  "google-generative-ai": GEMINI_PARTS,
+} satisfies Record<string, WireParts>;
 
 type WireApi = keyof typeof WIRE_PARTS;
 export type PdfWireApi = {
-  [K in WireApi]: (typeof WIRE_PARTS)[K] extends { pdf: string } ? K : never;
+  [K in WireApi]: (typeof WIRE_PARTS)[K] extends PdfWireParts ? K : never;
 }[WireApi];
 
 export function wireParts(api: string | null | undefined): WireParts | undefined {
@@ -41,7 +105,25 @@ export function wireParts(api: string | null | undefined): WireParts | undefined
 }
 
 export function hasPdfWireFormat(api: string): api is PdfWireApi {
-  return wireParts(api)?.pdf !== undefined;
+  return wireParts(api)?.writePdf !== undefined;
+}
+
+/**
+ * A `functionResponse`, Gemini's tool result, as pi-ai writes it. Its text is a string, under
+ * `error` when the tool failed; `parts` takes files only.
+ */
+export interface GeminiToolResult {
+  id?: string;
+  response: { output: string } | { error: string };
+  parts?: WirePart[];
+}
+
+export function toolResultText({ response }: GeminiToolResult): string {
+  return "error" in response ? response.error : response.output;
+}
+
+export function withToolResultText(result: GeminiToolResult, text: string): GeminiToolResult {
+  return { ...result, response: "error" in result.response ? { error: text } : { output: text } };
 }
 
 /** What one turn sends the model, computed once per turn. */

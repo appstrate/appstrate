@@ -6,7 +6,18 @@
 import { describe, expect, it } from "bun:test";
 import { payloadTooLarge } from "@appstrate/core/api-errors";
 import type { ExtensionAPI } from "@appstrate/runner-pi";
+import { fileDelivery } from "../src/file-input.ts";
 import { createFileRefusal } from "../src/pi-chat/file-refusal.ts";
+import { createTurnPdfInput } from "../src/pi-chat/native-pdf.ts";
+import {
+  GEMINI_2_5,
+  GEMINI_4,
+  GEMINI_API,
+  requestHook,
+  sendToGemini,
+  toolStep,
+  userMessage,
+} from "./gemini-request.ts";
 
 const IMAGE_POINTER = "[image withheld: the provider rejected the request carrying it]";
 const PDF_POINTER = "[PDF withheld: the provider rejected the request carrying it]";
@@ -179,7 +190,7 @@ describe("which failures are replayed", () => {
   it("reads only the API's own part types, and nothing on an API it has none for", () => {
     expect(harness("anthropic-messages").fail(completionsImage, "400 bad")).toBe(false);
     expect(harness("mistral-conversations").fail(withBoth, "400 bad")).toBe(false);
-    const { send, fail } = harness("google-generative-ai");
+    const { send, fail } = harness("bedrock-converse-stream");
     expect(fail(withImage, "400 bad")).toBe(false);
     expect(send(withImage)).toBe(withImage);
   });
@@ -362,5 +373,202 @@ describe("a request carrying an image and a PDF", () => {
     expect(settle()).toBeUndefined();
     expect(refusal.withheldKinds()).toEqual([]);
     expect(refusal.originalError()).toBe("400 first");
+  });
+});
+
+describe("on Gemini", () => {
+  const IMAGE_DATA = "AAAA";
+  const PDF_DATA = btoa("%PDF-1.7\nrefused");
+  const say = (value: string) => ({ type: "text" as const, text: value });
+  const png = { type: "image" as const, mimeType: "image/png", data: IMAGE_DATA };
+  const wirePng = { inlineData: { mimeType: "image/png", data: IMAGE_DATA } };
+  /** Google's refusal of a request, with the content type its streaming endpoint gives it. */
+  const refuse = (code: number, status: string, message: string, details?: object[]) => () =>
+    new Response(JSON.stringify({ error: { code, message, status, details } }, null, 2), {
+      status: code,
+      headers: { "content-type": "text/event-stream" },
+    });
+  const INVALID_IMAGE = refuse(
+    400,
+    "INVALID_ARGUMENT",
+    "Unable to process input image. Please retry or report in https://developers.generativeai.google/guide/troubleshooting",
+  );
+
+  /** A chat turn on `model`: Pi's requests through the turn's two hooks, in the engine's order. */
+  function turnOn(
+    model: string,
+    content: (pdfReference: string) => Parameters<typeof toolStep>[1][number]["content"],
+  ) {
+    const delivery = fileDelivery({ api: GEMINI_API, input: ["text", "image"] });
+    const pdfs = createTurnPdfInput({ api: GEMINI_API }, delivery);
+    const receipt = pdfs.add({ name: "a.pdf", data: PDF_DATA }, "call_a");
+    const turn = harness(GEMINI_API);
+    // The arguments and the tool's own JSON look like files: neither is one.
+    const lookalike = { inlineData: { mimeType: "image/png", data: "ARGS" } };
+    const messages = [
+      userMessage([say("Look"), png]),
+      ...toolStep(model, [
+        {
+          id: "call_a",
+          name: "read",
+          args: { parts: [lookalike] },
+          content: content("reference" in receipt ? receipt.reference : ""),
+        },
+      ]),
+    ];
+    const send = async (answer = INVALID_IMAGE) => {
+      const sent = await sendToGemini(
+        model,
+        messages,
+        [requestHook(pdfs.extension), turn.send],
+        answer(),
+      );
+      expect(sent.contents[1]!.parts[0]!.functionCall).toMatchObject({
+        args: { parts: [lookalike] },
+      });
+      return sent;
+    };
+    return { ...turn, send };
+  }
+
+  it("withholds the PDF, then the image, wherever the model takes a tool's files", async () => {
+    for (const model of [GEMINI_4, GEMINI_2_5]) {
+      const { send, end, settle, refusal } = turnOn(model, (reference) => [
+        say("seen"),
+        png,
+        say(reference),
+      ]);
+      const id = model === GEMINI_4 ? { id: "call_a" } : {};
+      const answer = (text: string, files: object[]) =>
+        model === GEMINI_4
+          ? [
+              {
+                role: "user",
+                parts: [
+                  {
+                    functionResponse: {
+                      name: "read",
+                      response: { output: text },
+                      ...(files.length ? { parts: files } : {}),
+                      ...id,
+                    },
+                  },
+                ],
+              },
+            ]
+          : [
+              {
+                role: "user",
+                parts: [{ functionResponse: { name: "read", response: { output: "seen" } } }],
+              },
+            ];
+
+      const first = await send();
+      expect(JSON.stringify(first.contents)).toContain(PDF_DATA);
+      end("error", first.error, "google");
+      expect(settle()).toEqual(REPLAY);
+
+      const withoutPdf = await send();
+      expect(withoutPdf.contents[0]!.parts).toEqual([{ text: "Look" }, wirePng]);
+      expect(withoutPdf.contents.slice(2)).toEqual([
+        ...answer(`seen\n${PDF_POINTER}`, [wirePng]),
+        ...(model === GEMINI_4
+          ? []
+          : [
+              {
+                role: "user",
+                parts: [{ text: "Tool result image:" }, wirePng, { text: PDF_POINTER }],
+              },
+            ]),
+      ]);
+      end("error", withoutPdf.error, "google");
+      expect(settle()).toEqual(REPLAY);
+
+      const withoutFiles = await send();
+      expect(withoutFiles.contents[0]!.parts).toEqual([{ text: "Look" }, { text: IMAGE_POINTER }]);
+      expect(withoutFiles.contents.slice(2)).toEqual([
+        ...answer(`seen\n${IMAGE_POINTER}\n${PDF_POINTER}`, []),
+        ...(model === GEMINI_4
+          ? []
+          : [
+              {
+                role: "user",
+                parts: [
+                  { text: "Tool result image:" },
+                  { text: IMAGE_POINTER },
+                  { text: PDF_POINTER },
+                ],
+              },
+            ]),
+      ]);
+      end("stop");
+      expect(refusal.withheldKinds().sort()).toEqual(["image", "pdf"]);
+    }
+  });
+
+  it("reads no file in a tool call's arguments nor in a tool's own JSON", () => {
+    const part = { inlineData: { mimeType: "image/png", data: IMAGE_DATA } };
+    const payload = {
+      contents: [
+        {
+          role: "model",
+          parts: [{ functionCall: { name: "x", args: { parts: [part], content: [part] } } }],
+        },
+        {
+          role: "user",
+          parts: [
+            {
+              functionResponse: {
+                name: "x",
+                response: { output: JSON.stringify(part), parts: [part] },
+              },
+            },
+          ],
+        },
+      ],
+      config: { tools: [part] },
+    };
+    expect(harness(GEMINI_API).fail(payload, "400 bad")).toBe(false);
+  });
+
+  it("replays an invalid file, never a refused key, a quota, an overflow or an outage", async () => {
+    const cases: [boolean, () => Response][] = [
+      [true, INVALID_IMAGE],
+      [true, refuse(400, "INVALID_ARGUMENT", "The document has no pages.")],
+      [
+        false,
+        refuse(400, "INVALID_ARGUMENT", "API key not valid. Please pass a valid API key.", [
+          {
+            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+            reason: "API_KEY_INVALID",
+            domain: "googleapis.com",
+          },
+        ]),
+      ],
+      [
+        false,
+        refuse(
+          429,
+          "RESOURCE_EXHAUSTED",
+          "You exceeded your current quota, please check your plan and billing details.",
+        ),
+      ],
+      [false, refuse(429, "RESOURCE_EXHAUSTED", "Resource has been exhausted (e.g. check quota).")],
+      [
+        false,
+        refuse(
+          400,
+          "INVALID_ARGUMENT",
+          "The input token count (1196265) exceeds the maximum number of tokens allowed (1048575).",
+        ),
+      ],
+      [false, refuse(503, "UNAVAILABLE", "The model is overloaded. Please try again later.")],
+    ];
+    for (const [replayed, answer] of cases) {
+      const { send, end, settle } = turnOn(GEMINI_4, () => [say("plain")]);
+      const { error } = await send(answer);
+      end("error", error, "google");
+      expect([error, settle() !== undefined]).toEqual([error, replayed]);
+    }
   });
 });

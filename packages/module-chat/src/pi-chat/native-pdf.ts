@@ -3,7 +3,16 @@
 import { sanitizeFilename } from "@appstrate/core/naming";
 import { TURN_PDF_MAX_BYTES } from "../attachment-limits.ts";
 import type { ExtensionFactory } from "@appstrate/runner-pi";
-import { WIRE_PARTS, type FileDelivery, type PdfWireApi } from "../file-input.ts";
+import {
+  toolResultText,
+  WIRE_PARTS,
+  withToolResultText,
+  type FileDelivery,
+  type GeminiToolResult,
+  type PdfFile,
+  type PdfWireApi,
+  type PdfWireParts,
+} from "../file-input.ts";
 import { logger } from "../logger.ts";
 
 /** A one-turn reference to a PDF, swapped for the file itself at serialization. */
@@ -17,11 +26,6 @@ const PDF_NOT_SENT = {
   format: `This model's chat adapter has no PDF input format. ${INLINE_RUN_HINT}`,
   textOnly: `This model is declared without image input, so it reads no PDF. ${INLINE_RUN_HINT}`,
 };
-
-interface PdfFile {
-  name: string;
-  data: string;
-}
 
 /**
  * A delivered PDF gets only a reference, placed in the in-memory Pi message and swapped at
@@ -47,32 +51,42 @@ interface StoredFile extends PdfFile {
 type Block = { type?: unknown; text?: unknown; cache_control?: unknown; [key: string]: unknown };
 type Message = Record<string, unknown>;
 
+type Owns = (file: StoredFile) => boolean;
+
+/** The files a tool call supplied, or the user message without an id. */
+const from =
+  (source?: string): Owns =>
+  (file) =>
+    file.source === source;
+
 /**
  * Removes the references from an item's text blocks and returns the files the item owns;
  * `undefined` when the item carries no reference.
  */
-type Strip = (
-  blocks: Block[],
-  source: string | undefined,
-) => { blocks: Block[]; files: StoredFile[] } | undefined;
-
-/** The API's part types (`WIRE_PARTS`): what an encoder reads text as and writes a PDF as. */
-type Parts = (typeof WIRE_PARTS)[PdfWireApi];
+type Strip = (blocks: Block[], owns: Owns) => { blocks: Block[]; files: StoredFile[] } | undefined;
 
 interface PdfEncoder {
+  /** Where the payload keeps its conversation. */
+  conversation: "input" | "messages" | "contents";
   /** The tool call id as the API writes it on the wire. */
   source(toolCallId: string): string;
-  encode(payload: Message, strip: Strip, parts: Parts, compat: unknown): Message | undefined;
+  encode(items: Message[], strip: Strip, parts: PdfWireParts, compat: unknown): Message[];
 }
 
-const toBlocks = (content: unknown, textType: string): Block[] | undefined =>
+const toBlocks = (content: unknown, parts: PdfWireParts): Block[] | undefined =>
   typeof content === "string"
-    ? [{ type: textType, text: content }]
+    ? [parts.writeText(content)]
     : Array.isArray(content)
       ? content
       : undefined;
 
-const dataUrl = (file: StoredFile) => `data:application/pdf;base64,${file.data}`;
+const sameBlocks = (a: Block[], b: Block[]) =>
+  a.length === b.length && a.every((block, i) => block === b[i]);
+
+/** A tool result's text once its references are gone; what stands in when nothing is left. */
+const resultText = (taken: NonNullable<ReturnType<Strip>>, empty: string) =>
+  taken.blocks.map((block) => block.text).join("\n") ||
+  (taken.files.length ? "(see attached PDF)" : empty);
 
 const cacheMark = (blocks: Block[]) => blocks.find((block) => block?.cache_control)?.cache_control;
 
@@ -92,63 +106,42 @@ const TOOL_OUTPUT_TYPES = new Set<unknown>(["function_call_output", "custom_tool
 const RESPONSES: PdfEncoder = {
   // Pi pairs Responses calls as "call_id|item_id"; only call_id goes on the wire.
   source: (id) => id.split("|", 1)[0]!,
-  encode(payload, strip, parts) {
-    if (!Array.isArray(payload.input)) return;
-    const input = (payload.input as Message[]).map((item) => {
+  conversation: "input",
+  encode: (items, strip, parts) =>
+    items.map((item) => {
       const user = item?.role === "user";
       if (!user && !TOOL_OUTPUT_TYPES.has(item?.type)) return item;
       const key = user ? "content" : "output";
-      const blocks = toBlocks(item[key], parts.text);
-      const taken = blocks && strip(blocks, user ? undefined : String(item.call_id));
+      const blocks = toBlocks(item[key], parts);
+      const taken = blocks && strip(blocks, from(user ? undefined : String(item.call_id)));
       if (!taken) return item;
-      const files = taken.files.map((file) => ({
-        type: parts.pdf,
-        filename: file.name,
-        file_data: dataUrl(file),
-      }));
-      return { ...item, [key]: [...taken.blocks, ...files] };
-    });
-    return { ...payload, input };
-  },
+      return { ...item, [key]: [...taken.blocks, ...taken.files.map(parts.writePdf)] };
+    }),
 };
-
-const anthropicDocument = (parts: Parts) => (file: StoredFile) => ({
-  type: parts.pdf,
-  source: { type: "base64", media_type: "application/pdf", data: file.data },
-});
 
 const ANTHROPIC: PdfEncoder = {
   // pi-ai normalizes only another model's tool call ids; this turn's reach the wire unchanged.
   source: (id) => id,
-  encode(payload, strip, parts) {
-    if (!Array.isArray(payload.messages)) return;
-    const document = anthropicDocument(parts);
-    const messages = (payload.messages as Message[]).map((message) => {
-      const blocks = message?.role === "user" && toBlocks(message.content, parts.text);
+  conversation: "messages",
+  encode: (items, strip, parts) =>
+    items.map((message) => {
+      const blocks = message?.role === "user" && toBlocks(message.content, parts);
       if (!blocks) return message;
       // pi-ai merges a step's tool results into one user message of tool_result blocks.
       const withResults = blocks.map((block) => {
-        const inner = block?.type === "tool_result" && toBlocks(block.content, parts.text);
-        const taken = inner && strip(inner, String(block.tool_use_id));
+        const inner = block?.type === "tool_result" && toBlocks(block.content, parts);
+        const taken = inner && strip(inner, from(String(block.tool_use_id)));
         if (!taken) return block;
-        const content = [...taken.blocks, ...taken.files.map(document)];
+        const content = [...taken.blocks, ...taken.files.map(parts.writePdf)];
         return { ...block, content: content.length ? content : "" };
       });
-      const taken = strip(withResults, undefined);
-      const next = taken ? [...taken.blocks, ...taken.files.map(document)] : withResults;
-      if (next.length === blocks.length && next.every((block, i) => block === blocks[i])) {
-        return message;
-      }
+      const taken = strip(withResults, from());
+      const next = taken ? [...taken.blocks, ...taken.files.map(parts.writePdf)] : withResults;
+      if (sameBlocks(next, blocks)) return message;
       return { ...message, content: keepCacheMark(blocks, next, () => true) };
-    });
-    return { ...payload, messages };
-  },
+    }),
 };
 
-const completionsFile = (parts: Parts) => (file: StoredFile) => ({
-  type: parts.pdf,
-  file: { filename: file.name, file_data: dataUrl(file) },
-});
 /** The caption of pi-ai's user message for tool images, which a tool's PDFs join. */
 const TOOL_IMAGES_CAPTION = "Attached image(s) from tool result:";
 
@@ -161,33 +154,30 @@ const requiresAssistantAfterToolResult = (compat: unknown) =>
 const COMPLETIONS: PdfEncoder = {
   // pi-ai normalizes only another model's tool call ids; this turn's reach the wire unchanged.
   source: (id) => id,
-  encode(payload, strip, parts, compat) {
-    if (!Array.isArray(payload.messages)) return;
-    const file = completionsFile(parts);
-    const isText = (block: Block) => block?.type === parts.text;
-    const input = [...(payload.messages as Message[])];
+  conversation: "messages",
+  encode(items, strip, parts, compat) {
+    const isText = (block: Block) => parts.textOf(block) !== undefined;
+    const input = [...items];
     const bridged = requiresAssistantAfterToolResult(compat);
     const messages: Message[] = [];
     let files: Block[] = [];
     for (let i = 0; i < input.length; i++) {
       const message = input[i]!;
       const tool = message?.role === "tool";
-      const blocks = (tool || message?.role === "user") && toBlocks(message.content, parts.text);
+      const blocks = (tool || message?.role === "user") && toBlocks(message.content, parts);
       const source = tool ? String(message.tool_call_id) : undefined;
-      const taken = blocks && strip(blocks, source);
+      const taken = blocks && strip(blocks, from(source));
       if (!blocks || !taken) messages.push(message);
       else if (!tool) {
-        const content = [...taken.blocks, ...taken.files.map(file)];
+        const content = [...taken.blocks, ...taken.files.map(parts.writePdf)];
         messages.push({ ...message, content: keepCacheMark(blocks, content, isText) });
       } else {
-        files.push(...taken.files.map(file));
-        const text =
-          taken.blocks.map((block) => block.text).join("\n") ||
-          (taken.files.length ? "(see attached PDF)" : "(no tool output)");
+        files.push(...taken.files.map(parts.writePdf));
+        const text = resultText(taken, "(no tool output)");
         const mark = cacheMark(blocks);
         messages.push({
           ...message,
-          content: mark ? [{ type: parts.text, text, cache_control: mark }] : text,
+          content: mark ? [{ ...parts.writeText(text), cache_control: mark }] : text,
         });
       }
       if (!tool || !files.length || input[i + 1]?.role === "tool") continue;
@@ -204,7 +194,7 @@ const COMPLETIONS: PdfEncoder = {
       } else {
         // pi-ai marks the last message: a marked tool message hands its mark to the new last one.
         const last = messages.at(-1)!;
-        const lastBlocks = toBlocks(last.content, parts.text)!;
+        const lastBlocks = toBlocks(last.content, parts)!;
         const mark = cacheMark(lastBlocks);
         if (mark) {
           const text = lastBlocks.map((block) => block.text).join("\n");
@@ -213,7 +203,7 @@ const COMPLETIONS: PdfEncoder = {
         if (bridged) {
           messages.push({ role: "assistant", content: "I have processed the tool results." });
         }
-        const caption = { type: parts.text, text: "Attached PDF(s) from tool result:" };
+        const caption = parts.writeText("Attached PDF(s) from tool result:");
         messages.push({
           role: "user",
           content: [mark ? { ...caption, cache_control: mark } : caption, ...files],
@@ -221,7 +211,64 @@ const COMPLETIONS: PdfEncoder = {
       }
       files = [];
     }
-    return { ...payload, messages };
+    return messages;
+  },
+};
+
+/** The caption of pi-ai's user turn for tool images, on a model whose tool results hold none. */
+const GEMINI_TOOL_IMAGE_CAPTION = "Tool result image:";
+
+const GEMINI: PdfEncoder = {
+  // pi-ai normalizes only another model's tool call ids; this turn's reach the wire unchanged.
+  source: (id) => id,
+  conversation: "contents",
+  encode(items, strip, parts) {
+    const input = [...items];
+    const contents: Message[] = [];
+    const delivered = new Set<StoredFile>();
+    // A result without its call's id is told apart by the reference itself: it is unique, and the
+    // result of its own call is the first to carry it.
+    const unclaimed: Owns = (file) => file.source !== undefined && !delivered.has(file);
+    for (let i = 0; i < input.length; i++) {
+      const content = input[i]!;
+      if (content.role !== "user") {
+        contents.push(content);
+        continue;
+      }
+      const blocks = content.parts as Block[];
+      const detached: Block[] = [];
+      const withResults = blocks.map((block) => {
+        const result = block.functionResponse as GeminiToolResult | undefined;
+        const taken =
+          result &&
+          strip(
+            [parts.writeText(toolResultText(result))],
+            result.id === undefined ? unclaimed : from(result.id),
+          );
+        if (!taken) return block;
+        for (const file of taken.files) delivered.add(file);
+        const files = taken.files.map(parts.writePdf);
+        const functionResponse = withToolResultText(result, resultText(taken, ""));
+        // Every model pi-ai sends the call ids to takes files inside a result. One it sends none
+        // to does when pi-ai put an image there; else its files go in a user turn.
+        if (files.length && (result.id !== undefined || result.parts)) {
+          functionResponse.parts = [...(result.parts ?? []), ...files];
+        } else detached.push(...files);
+        return { ...block, functionResponse };
+      });
+      const taken = strip(withResults, from());
+      const next = taken ? [...taken.blocks, ...taken.files.map(parts.writePdf)] : withResults;
+      contents.push(sameBlocks(next, blocks) ? content : { ...content, parts: next });
+      if (!detached.length) continue;
+      const images = input[i + 1];
+      const imageParts = images?.role === "user" ? (images.parts as Block[]) : [];
+      if (imageParts[0]?.text === GEMINI_TOOL_IMAGE_CAPTION) {
+        input[i + 1] = { ...images, parts: [...imageParts, ...detached] };
+      } else {
+        contents.push({ role: "user", parts: [parts.writeText("Tool result PDF:"), ...detached] });
+      }
+    }
+    return contents;
   },
 };
 
@@ -230,6 +277,7 @@ const ENCODERS = {
   "openai-codex-responses": RESPONSES,
   "anthropic-messages": ANTHROPIC,
   "openai-completions": COMPLETIONS,
+  "google-generative-ai": GEMINI,
 } satisfies Record<PdfWireApi, PdfEncoder>;
 
 /**
@@ -244,7 +292,7 @@ export function createTurnPdfInput(
   // `pdf` holds only for an API with a PDF wire format.
   const api = delivery.pdf ? (model.api as PdfWireApi) : undefined;
   const encoder: PdfEncoder | undefined = api && ENCODERS[api];
-  const parts = api && WIRE_PARTS[api];
+  const parts: PdfWireParts | undefined = api && WIRE_PARTS[api];
   const unsupported = api
     ? undefined
     : delivery.image
@@ -254,16 +302,15 @@ export function createTurnPdfInput(
   let remainingBytes = TURN_PDF_MAX_BYTES;
   let warned = false;
 
-  const strip: Strip = (blocks, source) => {
+  const strip: Strip = (blocks, owns) => {
     const owned = new Set<StoredFile>();
     let changed = false;
     const kept = blocks.flatMap((block) => {
-      if (block?.type !== parts?.text || typeof block.text !== "string") return [block];
-      if (!block.text.includes(REFERENCE_PREFIX)) return [block];
+      let text = block && parts?.textOf(block);
+      if (!text?.includes(REFERENCE_PREFIX)) return [block];
       changed = true;
-      let text: string = block.text;
       for (const file of files) {
-        if (file.source !== source || !text.includes(file.receipt.reference)) continue;
+        if (!owns(file) || !text.includes(file.receipt.reference)) continue;
         owned.add(file);
         text = text.replaceAll(file.receipt.reference, "");
       }
@@ -300,8 +347,11 @@ export function createTurnPdfInput(
     extension(pi) {
       pi.on("before_provider_request", ({ payload }) => {
         if (!encoder || !parts || !files.length || !payload || typeof payload !== "object") return;
+        const key = encoder.conversation;
+        const items = (payload as Message)[key];
+        if (!Array.isArray(items)) return;
         try {
-          return encoder.encode(payload as Message, strip, parts, model.compat);
+          return { ...payload, [key]: encoder.encode(items, strip, parts, model.compat) };
         } catch (error) {
           // Pi would send the payload unchanged on a throw: never a reference as text.
           if (!warned) {
@@ -311,7 +361,8 @@ export function createTurnPdfInput(
               error: error instanceof Error ? error.message : String(error),
             });
           }
-          return JSON.parse(JSON.stringify(payload).replace(REFERENCE, "")) as Message;
+          // The conversation alone is plain JSON: a Gemini payload also holds the abort signal.
+          return { ...payload, [key]: JSON.parse(JSON.stringify(items).replace(REFERENCE, "")) };
         }
       });
     },

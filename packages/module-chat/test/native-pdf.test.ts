@@ -7,6 +7,17 @@ import type { ExtensionAPI } from "@appstrate/runner-pi";
 import { fileDelivery } from "../src/file-input.ts";
 import { logger } from "../src/logger.ts";
 import { createTurnPdfInput, type TurnPdfInput } from "../src/pi-chat/native-pdf.ts";
+import {
+  GEMINI_2_5,
+  GEMINI_4,
+  GEMINI_API,
+  GEMINI_MODELS,
+  requestHook,
+  sendToGemini,
+  toolStep,
+  userMessage,
+  type GeminiPart,
+} from "./gemini-request.ts";
 
 type Payload = Record<string, unknown[]>;
 
@@ -364,4 +375,222 @@ describe("openai-completions", () => {
     expect(wire).toHaveLength(items.length);
     items.forEach((item, i) => expect(wire[i]).toBe(item));
   });
+});
+
+describe("google-generative-ai", () => {
+  const GEMINI: TestModel = { api: GEMINI_API, input: ["text", "image"] };
+  const wirePdf = (data = pdf.data) => ({ inlineData: { mimeType: "application/pdf", data } });
+  const png = { type: "image" as const, mimeType: "image/png", data: "AAAA" };
+  const wirePng = { inlineData: { mimeType: "image/png", data: "AAAA" } };
+  const say = (value: string) => ({ type: "text" as const, text: value });
+  const other = { ...pdf, data: btoa("%PDF-1.7\nother") };
+  const user = (...parts: GeminiPart[]) => ({ role: "user", parts });
+  /** A tool result as Pi writes it, the call's id only where Pi sends one. */
+  const result = (model: string, id: string, response: object, ...parts: GeminiPart[]) => ({
+    functionResponse: {
+      name: "read",
+      response,
+      ...(parts.length ? { parts } : {}),
+      ...(model === GEMINI_4 ? { id } : {}),
+    },
+  });
+
+  /** The turns Pi puts on the wire after the model's last one, with this turn's PDFs. */
+  async function sendTail(
+    model: string,
+    turn: TurnPdfInput,
+    messages: Parameters<typeof sendToGemini>[1],
+  ) {
+    const { contents } = await sendToGemini(model, messages, [requestHook(turn.extension)]);
+    expect(JSON.stringify(contents)).not.toContain("[pdf:");
+    return contents.slice(contents.findLastIndex(({ role }) => role === "model") + 1);
+  }
+  const step = (
+    model: string,
+    ...results: {
+      id: string;
+      content: (typeof png | ReturnType<typeof say>)[];
+      isError?: boolean;
+    }[]
+  ) => [
+    userMessage("go"),
+    ...toolStep(
+      model,
+      results.map((call) => ({ name: "read", ...call })),
+    ),
+  ];
+
+  it.each([GEMINI_4, GEMINI_2_5])(
+    "puts the user's PDF after the parts of its turn (%s)",
+    async (model) => {
+      const turn = turnFor(GEMINI);
+      const receipt = turn.add(pdf);
+      const sent = await sendTail(model, turn, [
+        userMessage("earlier"),
+        ...toolStep(model, [{ id: "call_0", name: "read", content: [say("plain")] }]),
+        userMessage([say("Inspect the contract"), say(ref(receipt)), png]),
+      ]);
+      expect(sent).toEqual([
+        user(result(model, "call_0", { output: "plain" })),
+        user({ text: "Inspect the contract" }, wirePng, wirePdf()),
+      ]);
+    },
+  );
+
+  it("puts a tool's PDF inside its result on Gemini 4, in a user turn after it on Gemini 2.5", async () => {
+    for (const [model, content, output] of [
+      [GEMINI_4, [say(RECEIPT)], RECEIPT],
+      [GEMINI_2_5, [say(RECEIPT)], RECEIPT],
+      [GEMINI_4, [], "(see attached PDF)"],
+      [GEMINI_2_5, [], "(see attached PDF)"],
+    ] as const) {
+      const turn = turnFor(GEMINI);
+      const reference = say(ref(turn.add(pdf, "call_a")));
+      const messages = step(model, { id: "call_a", content: [reference, ...content] });
+      expect(await sendTail(model, turn, [...messages, userMessage("closing")])).toEqual([
+        ...(model === GEMINI_4
+          ? [user(result(model, "call_a", { output }, wirePdf()))]
+          : [
+              user(result(model, "call_a", { output })),
+              user({ text: "Tool result PDF:" }, wirePdf()),
+            ]),
+        user({ text: "closing" }),
+      ]);
+    }
+  });
+
+  it("joins the image Pi sends for the same result, on every bundled model", async () => {
+    expect(GEMINI_MODELS).toEqual(expect.arrayContaining([GEMINI_4, GEMINI_2_5]));
+    const nested = new Set<boolean>();
+    for (const model of GEMINI_MODELS) {
+      const turn = turnFor(GEMINI);
+      const reference = say(ref(turn.add(pdf, "call_a")));
+      const messages = step(model, { id: "call_a", content: [say("seen"), png, reference] });
+      const sent = await sendTail(model, turn, messages);
+      const [{ functionResponse }] = sent[0]!.parts as [
+        { functionResponse: { id?: string; parts?: GeminiPart[] } },
+      ];
+      const turnParts = sent[1]?.parts;
+      expect(functionResponse.parts ?? turnParts?.slice(1)).toEqual([wirePng, wirePdf()]);
+      expect(sent).toHaveLength(functionResponse.parts ? 1 : 2);
+      nested.add(functionResponse.parts !== undefined);
+      // What the encoder reads to place a PDF alone: a result with its call's id takes files.
+      if (functionResponse.id !== undefined) expect(functionResponse.parts).toBeDefined();
+      // Pi writes this caption: renamed, the PDF gets a turn of its own and this fails.
+      else if (turnParts) expect(turnParts[0]).toEqual({ text: "Tool result image:" });
+    }
+    expect(nested.size).toBe(2);
+  }, 30_000);
+
+  it.each([GEMINI_4, GEMINI_2_5])(
+    "keeps the PDFs of two parallel calls of one tool apart (%s)",
+    async (model) => {
+      const turn = turnFor(GEMINI);
+      // Answered in the other order than called.
+      const second = say(ref(turn.add(other, "call_b")));
+      const first = say(ref(turn.add(pdf, "call_a")));
+      const messages = step(
+        model,
+        { id: "call_a", content: [first, say("A")] },
+        // The other call's reference is not this one's file.
+        { id: "call_b", content: [second, say("B"), first] },
+      );
+      const sent = await sendTail(model, turn, messages);
+      if (model === GEMINI_4) {
+        expect(sent).toEqual([
+          user(
+            result(model, "call_a", { output: "A" }, wirePdf()),
+            result(model, "call_b", { output: "B" }, wirePdf(other.data)),
+          ),
+        ]);
+      } else {
+        expect(sent).toEqual([
+          user(result(model, "call_a", { output: "A" }), result(model, "call_b", { output: "B" })),
+          user({ text: "Tool result PDF:" }, wirePdf(), wirePdf(other.data)),
+        ]);
+      }
+    },
+  );
+
+  it.each([GEMINI_4, GEMINI_2_5])(
+    "keeps a failed tool's text under `error` (%s)",
+    async (model) => {
+      const turn = turnFor(GEMINI);
+      const reference = say(ref(turn.add(pdf, "call_a")));
+      const [answer] = await sendTail(
+        model,
+        turn,
+        step(model, { id: "call_a", content: [reference, say("partial")], isError: true }),
+      );
+      const files = model === GEMINI_4 ? [wirePdf()] : [];
+      expect(answer).toEqual(user(result(model, "call_a", { error: "partial" }, ...files)));
+    },
+  );
+
+  it.each([GEMINI_4, GEMINI_2_5])("drops a reference its item does not own (%s)", async (model) => {
+    const turn = turnFor(GEMINI);
+    const attached = say(ref(turn.add(pdf)));
+    const tool = say(ref(turn.add(pdf, "call_gone")));
+    const messages = step(model, { id: "call_a", content: [say("A"), attached] });
+    // A tool's reference copied into a user message, a user's into a tool result.
+    expect(await sendTail(model, turn, [...messages, userMessage([say("next"), tool])])).toEqual([
+      user(result(model, "call_a", { output: "A" })),
+      user({ text: "next" }),
+    ]);
+  });
+
+  it("changes nothing else of the request", async () => {
+    for (const model of [GEMINI_4, GEMINI_2_5]) {
+      const turn = turnFor(GEMINI);
+      const reference = say(ref(turn.add(pdf, "call_b")));
+      const seen: unknown[] = [];
+      const spy = (payload: unknown) => (seen.push(payload), payload);
+      const messages = [
+        ...step(model, { id: "call_a", content: [say("A"), png] }),
+        ...toolStep(model, [
+          { id: "call_b", name: "read", content: [reference], args: { note: "x" } },
+        ]),
+      ];
+      await sendToGemini(model, messages, [spy, requestHook(turn.extension), spy]);
+      const [before, after] = seen as { contents: unknown[]; config: unknown }[];
+      const untouched = before!.contents.length - 1;
+      expect(JSON.stringify(before)).toContain("thoughtSignature");
+      for (let i = 0; i < untouched; i++) expect(after!.contents[i]).toBe(before!.contents[i]);
+      expect(after!.config).toBe(before!.config);
+    }
+  });
+
+  it.each([GEMINI_4, GEMINI_2_5])(
+    "sends no reference and no PDF when the encoder throws (%s)",
+    async (model) => {
+      const turn = turnFor(GEMINI);
+      const attached = say(ref(turn.add(pdf)));
+      const tool = say(ref(turn.add(pdf, "call_a")));
+      type Payload = { contents: unknown[] };
+      const breakTurns = (payload: unknown) => ({
+        ...(payload as Payload),
+        contents: [null, ...(payload as Payload).contents],
+      });
+      const mendTurns = (payload: unknown) => ({
+        ...(payload as Payload),
+        contents: (payload as Payload).contents.slice(1),
+      });
+      const warn = spyOn(logger, "warn").mockImplementation(() => {});
+      try {
+        const { contents } = await sendToGemini(
+          model,
+          [
+            userMessage([say("Read"), attached]),
+            ...toolStep(model, [{ id: "call_a", name: "read", content: [say("A"), tool] }]),
+          ],
+          [breakTurns, requestHook(turn.extension), mendTurns],
+        );
+        expect(contents[0]).toEqual(user({ text: "Read" }, { text: "" }));
+        expect(contents.at(-1)).toEqual(user(result(model, "call_a", { output: "A\n" })));
+        expect(warn).toHaveBeenCalledTimes(1);
+      } finally {
+        warn.mockRestore();
+      }
+    },
+  );
 });
