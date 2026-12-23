@@ -2139,10 +2139,6 @@ const canonicalRunsPaths = {
       responses: {
         ...runToolsMcpResponses,
         "401": runSinkUnauthorized,
-        "404": {
-          description: "`not_found` — no run with this id, or a platform-origin run.",
-          content: problemContent,
-        },
         "409": {
           description:
             "`message_replayed` — this `webhook-id` was already used for this run. Each id is " +

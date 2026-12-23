@@ -78,6 +78,7 @@ interface GrantRow {
     space_name: string | null;
   } | null;
   session_count: number;
+  read_only: boolean | null;
   lastUsedAt: string | null;
   createdAt: string;
   user?: { id: string; email: string | null };
@@ -135,7 +136,7 @@ async function orgGrants(cookie: string, orgId: string): Promise<GrantRow[]> {
   return ((await res.json()) as { data: GrantRow[] }).data;
 }
 
-function refresh(clientId: string, refreshToken: string, resource: string) {
+function refresh(clientId: string, refreshToken: string, resource: string, scope?: string) {
   return app.request("/api/auth/oauth2/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -144,6 +145,7 @@ function refresh(clientId: string, refreshToken: string, resource: string) {
       refresh_token: refreshToken,
       client_id: clientId,
       resource,
+      ...(scope ? { scope } : {}),
     }).toString(),
   });
 }
@@ -189,12 +191,12 @@ describe("MCP access grants", () => {
     await db.delete(oauthResource).where(like(oauthResource.identifier, `${orgResource}%`));
   });
 
-  async function connect(cookie: string, clientId: string, resource = orgResource) {
+  async function connect(cookie: string, clientId: string, resource = orgResource, scope = SCOPE) {
     return authorizationCodeFlow(app, {
       cookie,
       clientId,
       redirectUri: REDIRECT_URI,
-      scope: SCOPE,
+      scope,
       resource,
     });
   }
@@ -355,6 +357,36 @@ describe("MCP access grants", () => {
       });
       expect(((await all.json()) as { revoked_count: number }).revoked_count).toBe(1);
       expect((await mcpInitialize(orgPath, String(token.access_token))).status).toBe(401);
+    });
+
+    it("says which grants only read, from the scopes of their live authorizations", async () => {
+      const reads = "openid offline_access mcp:read";
+      const reader = await registerClient("Reader");
+      const actor = await registerClient("Actor");
+      const both = await registerClient("Both");
+      const narrowed = await registerClient("Narrowed");
+      const unrecorded = await registerClient("Unrecorded");
+      await connect(ctx.cookie, reader, orgResource, reads);
+      await connect(ctx.cookie, actor);
+      await connect(ctx.cookie, both);
+      await connect(ctx.cookie, both, orgResource, reads);
+      // The rotated-out refresh token keeps its row, which still names `mcp:invoke`.
+      const { token } = await connect(ctx.cookie, narrowed);
+      const rotated = await refresh(narrowed, String(token.refresh_token), orgResource, reads);
+      expect(rotated.status).toBe(200);
+      await connect(ctx.cookie, unrecorded, orgResource, "openid mcp:read");
+
+      const readOnly = (grants: GrantRow[]) =>
+        Object.fromEntries(grants.map((g) => [g.client_name, g.read_only]));
+      const expected = {
+        Reader: true,
+        Actor: false,
+        Both: false,
+        Narrowed: true,
+        Unrecorded: null,
+      };
+      expect(readOnly(await myGrants(ctx.cookie))).toEqual(expected);
+      expect(readOnly(await orgGrants(ctx.cookie, ctx.orgId))).toEqual(expected);
     });
 
     it("drops a grant whose space was deleted", async () => {

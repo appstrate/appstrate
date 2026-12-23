@@ -646,7 +646,7 @@ const clientFingerprintAndRefreshErrorProps = {
   last_refresh_error: {
     type: ["string", "null"],
     description:
-      "The RFC 6749 `error` code of the last token-refresh failure blamed on this client, cleared by the next refresh through it that succeeds. `null` when none.",
+      "The RFC 6749 `error` code of the last token-refresh failure the authorization server blamed on this client, cleared by the next refresh through it that succeeds. `null` when none.",
   },
   last_refresh_error_at: { type: ["string", "null"], format: "date-time" },
 } as const;
@@ -758,6 +758,7 @@ export const integrationClientsListSchema = {
           "default_in_use",
           "system_client_ref",
           "available",
+          "server_changed",
           "client_id",
           "client_id_fingerprint",
           "last_refresh_error",
@@ -781,6 +782,11 @@ export const integrationClientsListSchema = {
             type: "boolean",
             description:
               "False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise.",
+          },
+          server_changed: {
+            type: "boolean",
+            description:
+              "True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin): they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration alone, its `issuer` metadata not read: a token endpoint that only this metadata names does not show here, but the connect is refused all the same. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded.",
           },
           client_id: {
             type: ["string", "null"],
@@ -969,7 +975,7 @@ const oauthClientCreateBodySchema = {
 const oauthClientUpdateBodySchema = {
   type: "object",
   description:
-    "Merge semantics (RFC 7396): an absent field is left unchanged. `client_secret` and `token_endpoint_auth_method` are written together: sending neither keeps both. There is no `client_id`: the connections a client minted refresh only with the `client_id` their tokens were issued to, so a new `client_id` is a new client — register it, make it the default, then delete this one.",
+    "Merge semantics (RFC 7396): an absent field is left unchanged. `client_secret` and `token_endpoint_auth_method` are written together: sending neither keeps both. Sending a `client_secret`, or `token_endpoint_auth_method: none`, saves the credentials for the authorization server the integration declares now; no other edit does. There is no `client_id`: the connections a client minted refresh only with the `client_id` their tokens were issued to, so a new `client_id` is a new client — register it, make it the default, then delete this one.",
   properties: {
     client_secret: {
       type: "string",
@@ -1401,7 +1407,7 @@ const CONNECT_LOGIN_502 =
 const UNUSABLE_OAUTH_CLIENT_403 =
   "the auth's OAuth client cannot be used: one whose secret cannot be decrypted is `forbidden` (403).";
 const NO_USABLE_OAUTH_CLIENT_409 =
-  "None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); several clients reaching the space and none its default (no choice of its own, no organization default reaching it) is `oauth_client_default_missing`. A reconnect through a client that does not reach every space the connection is used in is `client_reach_too_narrow`; its extension member `space_ids` names those spaces. While an organization pin or the organization's default names the connection, a client of the organization off the team axis (`all_team_spaces` false) is refused the same way, with `space_ids` empty. Without a `client_ref`, a reconnect the default cannot serve keeps the connection's current client when that one serves it, and otherwise answers the default's refusal.";
+  "None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); several clients reaching the space and none its default (no choice of its own, no organization default reaching it) is `oauth_client_default_missing`. A client whose credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin) is `oauth_client_server_changed`, before anything is sent there: an administrator checks the new server, then saves the credentials again (`PATCH .../oauth-clients/{clientId}`). A reconnect through a client that does not reach every space the connection is used in is `client_reach_too_narrow`; its extension member `space_ids` names those spaces. While an organization pin or the organization's default names the connection, a client of the organization off the team axis (`all_team_spaces` false) is refused the same way, with `space_ids` empty. Without a `client_ref`, a reconnect the default cannot serve keeps the connection's current client when that one serves it, and otherwise answers the default's refusal.";
 const CONNECT_LOGIN_403 = `oauth2 declaring \`connect.login\`: ${UNUSABLE_OAUTH_CLIENT_403}`;
 /** An oauth2 `connect.login` whose chosen OAuth client is gone by the token request, on both connect surfaces. */
 const CONNECT_LOGIN_409 = {
@@ -1419,6 +1425,12 @@ const connectLogin502Headers = {
 } as const;
 const problemJson = {
   "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
+} as const;
+const SAVE_CREDENTIALS_503 = {
+  description:
+    "`authorization_server_unreachable`: the integration declares its authorization server by `issuer` alone, and that server's metadata (RFC 8414) did not answer within 5 seconds, so the server the credentials belong to is not known. Nothing was saved, and the same call may succeed later.",
+  headers: STD_RESPONSE_HEADERS,
+  content: problemJson,
 } as const;
 /** Where a block applies. */
 const toolPolicyLevelSchema = {
@@ -2425,6 +2437,7 @@ export const integrationsPaths = {
             },
           },
         },
+        "503": SAVE_CREDENTIALS_503,
       },
     },
   },
@@ -2465,6 +2478,7 @@ export const integrationsPaths = {
         "400": { $ref: "#/components/responses/ValidationError" },
         "403": { $ref: "#/components/responses/Forbidden" },
         "404": { $ref: "#/components/responses/NotFound" },
+        "503": SAVE_CREDENTIALS_503,
       },
     },
     delete: {
@@ -2958,7 +2972,7 @@ export const integrationsPaths = {
         },
         "409": {
           description:
-            "The space has no OAuth client usable for this auth: none registered (`oauth_client_not_registered`) or several reaching it and none its default (`oauth_client_default_missing`) (HTML error page). The page says the failure is permanent and to ask an administrator, while the operator-facing detail naming the exact remedy stays on the server log — this route carries no session. For an auth whose client is pre-registered the link stays reusable, so a retry after the administrator registers one needs no re-mint and the page says to open the link again. For an auth that auto-provisions its client at the authorization server (DCR) the link is burned — reaching this refusal means a registration was already attempted upstream, and a reusable link would replay it on every click — so the page says to request a new connection link instead.",
+            "The space has no OAuth client usable for this auth: none registered (`oauth_client_not_registered`) or several reaching it and none its default (`oauth_client_default_missing`) (HTML error page). The page says the failure is permanent and to ask an administrator, while the operator-facing detail naming the exact remedy stays on the server log — this route carries no session. For an auth whose client is pre-registered the link stays reusable, so a retry after the administrator registers one needs no re-mint and the page says to open the link again. For an auth that auto-provisions its client at the authorization server (DCR) the link is burned — reaching this refusal means a registration was already attempted upstream, and a reusable link would replay it on every click — so the page says to request a new connection link instead. A client whose credentials were saved for another authorization server than the integration's current one (`oauth_client_server_changed`) is named on the page: once an administrator has saved them again, the same link works.",
           content: htmlErrorPage,
         },
         "410": {

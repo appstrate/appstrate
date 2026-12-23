@@ -206,6 +206,15 @@ function completionOf(html: string): Record<string, unknown> {
  * used.
  */
 async function refresh(ctx: TestContext, connectionId: string): Promise<void> {
+  expect((await refreshOutcome(ctx, connectionId)).status).toBe("refreshed");
+}
+
+/** `pinned`: what another version of the manifest, the one a run pinned, declares of the auth. */
+async function refreshOutcome(
+  ctx: TestContext,
+  connectionId: string,
+  pinned: Partial<AfpsManifestAuth> = {},
+) {
   const row = (
     await db
       .select()
@@ -215,18 +224,17 @@ async function refresh(ctx: TestContext, connectionId: string): Promise<void> {
   )[0]!;
   const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
   const { manifest, auth } = await readIntegrationAuth(scope, INTEGRATION, AUTH_KEY);
-  const outcome = await refreshConnectionCredential({
+  return refreshConnectionCredential({
     connection: { ...row, credentialRevision: (await readCredentialRevision(connectionId))! },
     integrationId: INTEGRATION,
     manifest: manifest as IntegrationManifest,
-    authDef: auth as AfpsManifestAuth,
+    authDef: { ...auth, ...pinned } as AfpsManifestAuth,
     trigger: {
       kind: "rejected",
       revision: null,
       reach: { spaceId: scope.spaceId, actor: { type: "user", id: ctx.user.id } },
     },
   });
-  expect(outcome.status).toBe("refreshed");
 }
 
 /** The single connection row, or null. */
@@ -1103,5 +1111,398 @@ describe("integration OAuth2 flow (conformant provider)", () => {
     // The callback page names the machine-readable code so an operator can act
     // on it — a generic sentence alone is what sent the last one to support.
     expect(html).toContain("invalid_client");
+  });
+
+  // ─── A registered client belongs to one authorization server ───────────
+
+  describe("credentials entered for one authorization server", () => {
+    const CREDENTIALS = { clientId: "cid", clientSecret: "shh" };
+    let other: StrictAuthorizationServer;
+    let issuerServer: ReturnType<typeof Bun.serve> | undefined;
+
+    beforeEach(async () => {
+      const options: StrictAuthorizationServerOptions = {
+        ...CREDENTIALS,
+        acceptedAuthMethods: ["client_secret_post"],
+        expiresIn: 60,
+      };
+      startProvider(options);
+      other = createStrictAuthorizationServer({ subject: "account-1", ...options });
+      await setup(ctx, provider, { tokenEndpointAuthMethod: "client_secret_post" }, CREDENTIALS);
+    });
+
+    afterEach(() => {
+      other.stop();
+      issuerServer?.stop(true);
+      issuerServer = undefined;
+    });
+
+    /** Edit the auth the connects read; `undefined` removes a member. */
+    async function editAuth(
+      members: Record<string, string | string[] | undefined>,
+      manifest: Record<string, unknown> = {},
+    ): Promise<void> {
+      const [pkg] = await db.select().from(packages).where(eq(packages.id, INTEGRATION));
+      const draft = structuredClone(pkg!.draftManifest) as {
+        auths: Record<string, Record<string, unknown>>;
+      };
+      Object.assign(draft.auths[AUTH_KEY]!, members);
+      Object.assign(draft, manifest);
+      await db
+        .update(packages)
+        .set({ draftManifest: JSON.parse(JSON.stringify(draft)) })
+        .where(eq(packages.id, INTEGRATION));
+    }
+
+    const useServer = (server: StrictAuthorizationServer) =>
+      editAuth({
+        authorization_endpoint: server.authorizationEndpoint,
+        token_endpoint: server.tokenEndpoint,
+      });
+
+    /** An issuer on its own origin whose metadata sends to `server`; `down` answers 503. */
+    function startIssuer(
+      server: StrictAuthorizationServer,
+      metadata: Record<string, unknown> = {},
+    ) {
+      const state = { down: false, requests: 0 };
+      issuerServer = Bun.serve({
+        port: 0,
+        hostname: "127.0.0.1",
+        fetch: (req) => {
+          state.requests += 1;
+          return state.down
+            ? new Response("unavailable", { status: 503 })
+            : Response.json({
+                issuer: new URL(req.url).origin,
+                authorization_endpoint: server.authorizationEndpoint,
+                token_endpoint: server.tokenEndpoint,
+                code_challenge_methods_supported: ["S256"],
+                ...metadata,
+              });
+        },
+      });
+      return { url: `http://127.0.0.1:${issuerServer.port}`, state };
+    }
+
+    const startConnect = () =>
+      app.request(`/api/integrations/${INTEGRATION}/auths/${AUTH_KEY}/connect/oauth2`, {
+        method: "POST",
+        headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+        body: "{}",
+      });
+
+    async function clientRow() {
+      const [row] = await db
+        .select()
+        .from(integrationOauthClients)
+        .where(eq(integrationOauthClients.integrationId, INTEGRATION));
+      return row!;
+    }
+
+    async function editClient(body: Record<string, unknown>, status = 200) {
+      const res = await app.request(
+        `/api/integrations/${INTEGRATION}/oauth-clients/${(await clientRow()).id}`,
+        {
+          method: "PATCH",
+          headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        },
+      );
+      expect(res.status).toBe(status);
+      return (await res.json()) as { code?: string };
+    }
+
+    const originOf = (server: StrictAuthorizationServer) => new URL(server.tokenEndpoint).origin;
+
+    it("sends nobody to another server until the credentials are saved again", async () => {
+      await useServer(other);
+      const refused = await startConnect();
+      expect(refused.status).toBe(409);
+      const problem = (await refused.json()) as { code: string; detail: string };
+      expect(problem.code).toBe("oauth_client_server_changed");
+      expect(problem.detail).toContain(originOf(provider));
+      expect(problem.detail).toContain(originOf(other));
+      expect(problem.detail).toContain("saves the client's credentials again");
+
+      // An edit of anything else says nothing of the server.
+      await editClient({ redirect_uri: null });
+      await editClient({ token_endpoint_auth_method: "client_secret_post" });
+      expect((await startConnect()).status).toBe(409);
+
+      await editClient({ client_secret: "shh" });
+      await consentAndCallback(await beginConnect(ctx));
+      expect(await storedConnection()).not.toBeNull();
+      expect(provider.tokenRequests).toHaveLength(0);
+      expect(other.tokenRequests.map((r) => r.status)).toEqual([200]);
+    });
+
+    describe("what the client lists say", () => {
+      /** `server_changed` of the client on the space's list, then on the organization's. */
+      async function serverChanged(): Promise<boolean[]> {
+        return Promise.all(
+          ["integrations", "org-integrations"].map(async (level) => {
+            const res = await app.request(
+              `/api/${level}/${INTEGRATION}/auths/${AUTH_KEY}/clients`,
+              { headers: authHeaders(ctx) },
+            );
+            expect(res.status).toBe(200);
+            const { data } = (await res.json()) as { data: { server_changed: boolean }[] };
+            expect(data).toHaveLength(1);
+            return data[0]!.server_changed;
+          }),
+        );
+      }
+
+      it("names the change until the credentials are saved again", async () => {
+        expect(await serverChanged()).toEqual([false, false]);
+        await useServer(other);
+        expect(await serverChanged()).toEqual([true, true]);
+        await editClient({ redirect_uri: null });
+        expect(await serverChanged()).toEqual([true, true]);
+        await editClient({ client_secret: "shh" });
+        expect(await serverChanged()).toEqual([false, false]);
+      });
+
+      it("reads the declaration alone: an issuer's metadata is not fetched", async () => {
+        const issuer = startIssuer(provider);
+        const declared = { authorization_endpoint: undefined, token_endpoint: undefined };
+        await editAuth({ issuer: issuer.url, ...declared });
+        await editClient({ client_secret: "shh" });
+        const fetched = issuer.state.requests;
+        expect(await serverChanged()).toEqual([false, false]);
+        await editAuth({ issuer: "https://other-issuer.example.com", ...declared });
+        expect(await serverChanged()).toEqual([true, true]);
+        expect(issuer.state.requests).toBe(fetched);
+      });
+
+      it("does not judge the client on the version a run pinned", async () => {
+        await consentAndCallback(await beginConnect(ctx));
+        const connection = (await storedConnection())!;
+        expect(
+          await refreshOutcome(ctx, connection.id, { token_endpoint: other.tokenEndpoint }),
+        ).toMatchObject({ status: "retry", cause: "oauth_client_rejected" });
+        expect(other.tokenRequests).toHaveLength(0);
+        expect((await clientRow()).lastRefreshError).toBeNull();
+        expect(await serverChanged()).toEqual([false, false]);
+      });
+
+      it("claims nothing for a client whose server was not recorded", async () => {
+        await db
+          .update(integrationOauthClients)
+          .set({ registeredIssuer: null, registeredTokenOrigin: null });
+        await useServer(other);
+        expect(await serverChanged()).toEqual([false, false]);
+      });
+    });
+
+    it("counts a public client's declaration as saving its credentials", async () => {
+      await useServer(other);
+      await editClient({ token_endpoint_auth_method: "none", client_secret: "" });
+      expect(await clientRow()).toMatchObject({ registeredTokenOrigin: originOf(other) });
+      expect((await startConnect()).status).toBe(200);
+    });
+
+    it("judges a declared token endpoint without asking the issuer", async () => {
+      const issuer = startIssuer(provider);
+      await editAuth({ issuer: issuer.url });
+      await useServer(other);
+      expect((await startConnect()).status).toBe(409);
+      expect(issuer.state.requests).toBe(0);
+    });
+
+    it("stays usable when only the path of the token endpoint changes", async () => {
+      await editAuth({ token_endpoint: `${originOf(provider)}/v2/token` });
+      expect((await startConnect()).status).toBe(200);
+    });
+
+    it("refuses nothing for a client whose server was not recorded", async () => {
+      await db
+        .update(integrationOauthClients)
+        .set({ registeredIssuer: null, registeredTokenOrigin: null });
+      await useServer(other);
+      expect((await startConnect()).status).toBe(200);
+    });
+
+    it("exchanges no code once the credentials belong to another server", async () => {
+      const authUrl = await beginConnect(ctx);
+      await useServer(other);
+      await editClient({ client_secret: "shh" });
+      const html = await consentAndCallback(authUrl);
+      expect(html).toContain("registered for another authorization server");
+      expect(provider.tokenRequests).toHaveLength(0);
+      expect(other.tokenRequests).toHaveLength(0);
+      expect(await storedConnection()).toBeNull();
+    });
+
+    it("refreshes nothing at another server and holds the client responsible, not the connection", async () => {
+      await consentAndCallback(await beginConnect(ctx));
+      const connection = (await storedConnection())!;
+      await useServer(other);
+
+      const outcome = await refreshOutcome(ctx, connection.id);
+      expect(outcome).toMatchObject({ status: "retry", cause: "oauth_client_rejected" });
+      expect(other.tokenRequests).toHaveLength(0);
+      expect(provider.tokenRequests).toHaveLength(1);
+      expect(await storedConnection()).toMatchObject({
+        needsReconnection: false,
+        refreshFailureCount: 0,
+        credentialsEncrypted: connection.credentialsEncrypted,
+      });
+      // The RFC 6749 error of a token endpoint: none answered.
+      expect((await clientRow()).lastRefreshError).toBeNull();
+    });
+
+    it("records a declared issuer with the token endpoint its metadata names", async () => {
+      const issuer = startIssuer(provider);
+      await editAuth({
+        issuer: issuer.url,
+        authorization_endpoint: undefined,
+        token_endpoint: undefined,
+      });
+      // The same token endpoint origin, now read from an issuer: the same server.
+      expect((await startConnect()).status).toBe(200);
+
+      await editClient({ client_secret: "shh" });
+      expect(await clientRow()).toMatchObject({
+        registeredIssuer: issuer.url,
+        registeredTokenOrigin: originOf(provider),
+      });
+      // The issuer stands, its declared token endpoint moves.
+      await useServer(other);
+      expect((await startConnect()).status).toBe(409);
+    });
+
+    it("sends nobody to the token endpoint only another server's metadata names", async () => {
+      const issuer = startIssuer(other);
+      await editAuth({
+        issuer: issuer.url,
+        authorization_endpoint: undefined,
+        token_endpoint: undefined,
+      });
+      const refused = await startConnect();
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toMatchObject({ code: "oauth_client_server_changed" });
+    });
+
+    it("saves nothing when the declared issuer publishes no token endpoint", async () => {
+      const issuer = startIssuer(provider, { token_endpoint: undefined });
+      await editAuth({
+        issuer: issuer.url,
+        authorization_endpoint: undefined,
+        token_endpoint: undefined,
+      });
+      const before = await clientRow();
+      // Not an outage: the integration's manifest is what to correct.
+      const refused = await editClient({ client_secret: "other" }, 400);
+      expect(refused).toMatchObject({ detail: expect.stringContaining("token_endpoint") });
+      expect(await clientRow()).toEqual(before);
+    });
+
+    it("saves nothing while the declared issuer does not answer", async () => {
+      const issuer = startIssuer(provider);
+      issuer.state.down = true;
+      await editAuth({
+        issuer: issuer.url,
+        authorization_endpoint: undefined,
+        token_endpoint: undefined,
+      });
+      const before = await clientRow();
+      const refused = await editClient({ client_secret: "other", redirect_uri: null }, 503);
+      expect(refused.code).toBe("authorization_server_unreachable");
+      const created = await app.request(
+        `/api/integrations/${INTEGRATION}/auths/${AUTH_KEY}/oauth-clients`,
+        {
+          method: "POST",
+          headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+          body: JSON.stringify({ client_id: "cid-2", client_secret: "shh" }),
+        },
+      );
+      expect(created.status).toBe(503);
+      expect(await db.select().from(integrationOauthClients)).toEqual([before]);
+
+      issuer.state.down = false;
+      await editClient({ client_secret: "shh" });
+      expect(await clientRow()).toMatchObject({ registeredTokenOrigin: originOf(provider) });
+    });
+
+    it("leaves the record alone when the auth names no fixed server", async () => {
+      const before = await clientRow();
+      const variables = {
+        schema: {
+          type: "object",
+          properties: { base_url: { type: "string", format: "uri", pattern: "^https://" } },
+          required: ["base_url"],
+        },
+      };
+      await editAuth(
+        {
+          issuer: "{$variable.base_url}",
+          authorization_endpoint: undefined,
+          token_endpoint: undefined,
+          token_endpoint_auth_method: "none",
+          authorized_uris: ["{$variable.base_url}/**"],
+        },
+        { schema_version: "0.3", variables },
+      );
+      await editClient({ client_secret: "shh" });
+      expect(await clientRow()).toMatchObject({
+        registeredIssuer: before.registeredIssuer,
+        registeredTokenOrigin: before.registeredTokenOrigin,
+      });
+    });
+
+    // ─── An error response is held to the checks of a code ────────────────
+
+    describe("an authorization error response", () => {
+      const callback = async (path: string) => {
+        const res = await app.request(`/api/integrations/callback${path}`, {
+          headers: { "Accept-Language": "en" },
+        });
+        expect(res.status).toBe(200);
+        return res.text();
+      };
+      const begin = async () => new URL(await beginConnect(ctx)).searchParams.get("state")!;
+
+      it("tells a user who cancelled what the provider answered, once", async () => {
+        const state = await begin();
+        expect(await callback(`?error=access_denied&state=${state}`)).toContain(
+          "OAuth error: access_denied",
+        );
+        expect(await callback(`?error=access_denied&state=${state}`)).not.toContain(
+          "access_denied",
+        );
+      });
+
+      it("shows no text that is not an OAuth error code", async () => {
+        const text = encodeURIComponent("Your account is suspended, call 555-0100");
+        const html = await callback(`?error=${text}&state=${await begin()}`);
+        expect(html).not.toContain("555-0100");
+        expect(html).toContain("refused the authorization request");
+      });
+
+      it("is not shown as the provider's when another server sent it", async () => {
+        const issuer = startIssuer(provider, {
+          authorization_response_iss_parameter_supported: true,
+        });
+        await editAuth({ issuer: issuer.url });
+        await editClient({ client_secret: "shh" });
+        const own = encodeURIComponent(issuer.url);
+        const foreign = encodeURIComponent("https://other-issuer.example.com");
+
+        for (const path of [
+          `?error=access_denied&iss=${foreign}&state=${await begin()}`,
+          `?error=access_denied&state=${await begin()}`,
+          `/${"A".repeat(22)}?error=access_denied&iss=${own}&state=${await begin()}`,
+        ]) {
+          const html = await callback(path);
+          expect(html).toContain("did not come from the authorization server");
+          expect(html).not.toContain("access_denied");
+        }
+        expect(await callback(`?error=access_denied&iss=${own}&state=${await begin()}`)).toContain(
+          "OAuth error: access_denied",
+        );
+      });
+    });
   });
 });

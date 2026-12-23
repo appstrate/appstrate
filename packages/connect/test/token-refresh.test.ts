@@ -507,3 +507,43 @@ describe("performTokenRequest — a general token request", () => {
     expect(await kind(503, { error: "temporarily_unavailable" })).toBe("transient");
   });
 });
+
+describe("performTokenRequest — credentials entered for another authorization server", () => {
+  const grant = { grant_type: "refresh_token", refresh_token: "rt_abc" };
+  const recorded = { issuer: "https://idp.example.com", tokenOrigin: "https://idp.example.com" };
+
+  async function send(server: Partial<RefreshContext>) {
+    let sent = 0;
+    const outcome = await performTokenRequest(
+      {
+        ...ctx,
+        ...server,
+        fetchImpl: asFetch(async () => {
+          sent += 1;
+          return Response.json({ access_token: "AT" });
+        }),
+      },
+      grant,
+      { label: "refresh" },
+    ).catch((e: unknown) => e);
+    return { outcome, sent };
+  }
+
+  it("sends nothing, and blames the client", async () => {
+    for (const server of [
+      { registeredAt: recorded, tokenEndpoint: "https://other.example.com/token" },
+      { registeredAt: recorded, issuer: "https://idp.example.com/realms/b" },
+    ]) {
+      const { outcome, sent } = await send(server);
+      expect(sent).toBe(0);
+      expect(outcome).toBeInstanceOf(RefreshError);
+      expect(outcome).toMatchObject({ kind: "client_rejected", oauthError: undefined });
+    }
+  });
+
+  it("sends the request to the server they were entered for", async () => {
+    const { outcome, sent } = await send({ registeredAt: recorded, issuer: recorded.issuer });
+    expect(sent).toBe(1);
+    expect(outcome).toMatchObject({ parsed: { accessToken: "AT" } });
+  });
+});

@@ -57,6 +57,7 @@ import {
   type AfpsManifestAuth,
 } from "./integration-manifest-helpers.ts";
 import {
+  authorizationServerUnreachable,
   createAutoProvisionedClient,
   getAutoProvisionedClient,
   loadConnectDefaults,
@@ -101,16 +102,6 @@ function provisioningFailed(packageId: string, authKey: string, reason: string, 
   return forbidden(
     `Could not automatically provision an OAuth client for '${packageId}' auth '${authKey}'${status ? ` (HTTP ${status})` : ""}: ${reason}`,
   );
-}
-
-/** An authorization server that did not answer: retryable, unlike a refusal of its metadata. */
-function authorizationServerUnreachable(packageId: string, authKey: string, reason: string) {
-  return new ApiError({
-    status: 503,
-    code: "authorization_server_unreachable",
-    title: "Authorization Server Unreachable",
-    detail: `The authorization server of '${packageId}' auth '${authKey}' could not be reached: ${reason}`,
-  });
 }
 
 async function readRemoteResourceMetadata(

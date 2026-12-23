@@ -491,6 +491,7 @@ describe("platform OAuth client adoption", () => {
           available: false,
           client_id: null,
           client_id_fingerprint: null,
+          server_changed: false,
         }),
       ]);
 

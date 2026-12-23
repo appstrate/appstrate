@@ -11,6 +11,7 @@ import { boundResourceResponse } from "./resource-response.ts";
 import {
   Client as DualEraClient,
   ProtocolError,
+  ProtocolErrorCode,
   SdkError,
   SdkErrorCode,
   SdkHttpError,
@@ -35,7 +36,13 @@ import { createCache } from "@appstrate/core/cache";
 import { findCause } from "@appstrate/core/error-cause";
 import type { SkillEntry, SkillResource } from "@appstrate/core/skill-uri";
 import { z } from "zod";
-import { readToolListPage, type ExcludedTool, type ToolListPage } from "./tool-list.ts";
+import {
+  headerParameters,
+  readToolListPage,
+  type ExcludedTool,
+  type ToolListPage,
+} from "./tool-list.ts";
+import { compileOutputSchema, outputSchemaValidator } from "./output-schema-compiler.ts";
 import { sanitiseDetail } from "./sanitize.ts";
 import type { AppstrateTool } from "./surface.ts";
 
@@ -120,27 +127,26 @@ export interface AppstrateMcpClient {
   getInstructions(): string | undefined;
   getProtocol(): McpProtocol | undefined;
   /**
-   * Every `tools/list` page; throws, with no partial list, on a server repeating its cursor,
-   * still paginating past {@link MAX_TOOL_PAGES}, or listing past {@link MAX_LISTED_TOOLS} tools or
-   * {@link MAX_LISTED_TOOLS_BYTES} bytes.
+   * Every `tools/list` page; throws, with no partial list, where {@link walkPages} does, and
+   * past {@link MAX_LISTED_TOOLS} tools or {@link MAX_LISTED_TOOLS_BYTES} bytes. From this call
+   * on, the session checks each result against the `outputSchema` its tool was listed with.
    */
   listTools(options?: {
     signal?: AbortSignal;
   }): Promise<{ tools: AppstrateTool[]; excluded: ExcludedTool[] }>;
-  /**
-   * One `tools/list` page: the first without `cursor`, else the page `cursor` names. Read only:
-   * calls keep validating against the definitions of the last complete {@link listTools}.
-   */
+  /** One `tools/list` page: the first without `cursor`, else the page `cursor` names. */
   listToolsPage(options?: { cursor?: string; signal?: AbortSignal }): Promise<ToolListPage>;
   /**
-   * The output is validated against the tool's definition from this session's last listing; a
-   * modern call made before any listing is validated and mirrored only through the SDK's own
-   * recovery. `meta` is sent as the request's `_meta`.
+   * On a modern connection, the parameters the tool declares with `x-mcp-header` are mirrored as
+   * headers, from the definition this session listed, page by page or whole. `meta` is sent as
+   * the request's `_meta`.
    */
   callTool(
     args: { name: string; arguments?: Record<string, unknown> },
     options?: {
       meta?: Record<string, unknown>;
+      /** The tool's {@link headerParameters}, for a session that did not list it. */
+      headerParameters?: AppstrateTool["inputSchema"];
       signal?: AbortSignal;
       timeoutMs?: number;
       /** Requests progress; `timeoutMs` then restarts on each notification. */
@@ -154,15 +160,15 @@ export interface AppstrateMcpClient {
   /**
    * Every `skills/list` page of the Skills extension (SEP-2640), `meta` sent as each request's
    * `_meta` (a provider parameter). Throws, with no partial list, on an answer that is not a list
-   * of entries, a server repeating its cursor, or one still paginating past {@link MAX_LIST_PAGES}.
+   * of entries, and where {@link walkPages} does.
    */
   listSkills(options?: {
     meta?: Record<string, unknown>;
     signal?: AbortSignal;
   }): Promise<{ skills: ListedSkillEntry[] }>;
   /**
-   * Every `prompts/list` page. Throws, with no partial list, on a malformed page, a server
-   * repeating its cursor, or one still paginating past {@link MAX_LIST_PAGES}.
+   * Every `prompts/list` page. Throws, with no partial list, on a malformed page, and where
+   * {@link walkPages} does.
    */
   listPrompts(options?: { signal?: AbortSignal }): Promise<{ prompts: Prompt[] }>;
   /** One `prompts/get`: a name the server does not serve is its `-32602` error. */
@@ -305,6 +311,7 @@ async function connectAttempt(
     fetch: observedFetch,
   });
   const client = new DualEraClient(options.clientInfo ?? DEFAULT_CLIENT_INFO, {
+    jsonSchemaValidator: outputSchemaValidator,
     versionNegotiation: {
       // Pin mode never falls back: a probe that is not modern evidence fails the connect.
       mode: era === "modern" ? { pin: MODERN_PROTOCOL_VERSION } : "auto",
@@ -363,13 +370,32 @@ export function jsonRpcErrorOf(err: unknown): { code: number; message: string } 
 }
 
 /**
- * The SDK's refusal of a malformed answer (`InvalidResult`): the SDK's text, which may quote keys
- * or values the server wrote, sanitised to one bounded line.
+ * What the server answered when the SDK could not take it as the request's result, as what
+ * follows the server's name in a sentence: a malformed result, one of a type this client did not
+ * announce, or a request for input it cannot fulfil. One bounded line, what it quotes of the
+ * server sanitised.
  */
 export function invalidResultOf(err: unknown): string | undefined {
-  return err instanceof SdkError && err.code === SdkErrorCode.InvalidResult
-    ? sanitiseDetail(err.message)
-    : undefined;
+  if (!(err instanceof SdkError)) return undefined;
+  switch (err.code) {
+    case SdkErrorCode.InvalidResult:
+      return `answered a malformed result: ${sanitiseDetail(err.message)}`;
+    case SdkErrorCode.UnsupportedResultType: {
+      const type = sanitiseDetail(String((err.data as { resultType?: unknown }).resultType));
+      return type === "task"
+        ? "answered with a task, which this client did not announce it can follow: the server may " +
+            "be running it, and its result cannot be read. Calling again could run it twice."
+        : `answered with a result of type '${type}', which this client does not support. The same call gets the same answer.`;
+    }
+    case SdkErrorCode.CapabilityNotSupported:
+    case SdkErrorCode.InputRequiredRoundsExceeded:
+      return (
+        "asked for more input before completing the call, which this client cannot give. " +
+        "The same call gets the same answer; arguments that leave nothing to ask may pass."
+      );
+    default:
+      return undefined;
+  }
 }
 
 /**
@@ -387,7 +413,7 @@ export function stoppedOutcome(
 
 /** How a `tools/call` ended, as a call journal records it. */
 export type ToolCallEnd =
-  /** Answered; `error` when the tool failed: `isError`, a JSON-RPC error, a malformed result. */
+  /** Answered; `error` when the tool failed: `isError`, a JSON-RPC error, an unusable result. */
   | { error: boolean }
   /** No answer was read: why when the call itself tells, and what ended it. */
   | { error: null; outcome: "upstream_timeout" | "cancelled" | undefined; cause: unknown };
@@ -411,6 +437,8 @@ export async function toolCallEnd(
 /** The HTTP status a refused connect or call carries, from the SDK's data or its message. */
 export function httpStatusOf(err: unknown): number | undefined {
   if (err instanceof SdkHttpError) return err.status;
+  // The server answered the request: a status its text quotes is not the exchange's.
+  if (isMcpProtocolError(err) || invalidResultOf(err) !== undefined) return undefined;
   const msg = err instanceof Error ? err.message : String(err);
   const match = /\b(?:HTTP|status(?: code)?)[:\s]*(\d{3})\b/i.exec(msg);
   return match ? Number(match[1]) : undefined;
@@ -459,9 +487,6 @@ interface SessionRequestOptions {
   resetTimeoutOnProgress?: boolean;
 }
 
-const MAX_TOOL_PAGES = 64;
-
-/**
 /**
  * Tools one listing may hold, excluded entries included. The platform keeps at most 500 per
  * integration in its reports (`OBSERVED_TOOLS_MAX_COUNT`); the largest public MCP servers list a
@@ -484,8 +509,41 @@ export type ListedSkillEntry = Omit<SkillEntry, "resources"> & {
   resources: SkillResource[] | "dynamic";
 };
 
-/** Ceiling on the pages of one paginated list (`skills/list`, `prompts/list`). */
+/** Ceiling on the pages of one paginated list. */
 const MAX_LIST_PAGES = 64;
+
+/**
+ * The pages of a paginated list, up to one that names no next page. MCP has a client read nothing in
+ * a cursor but its presence, and some servers write an empty one on their last page: a page that
+ * holds entries and brings no new name ends the list too, left out, as does an empty page naming
+ * the cursor it was read with, or the refusal of an empty cursor as invalid params. Throws past
+ * {@link MAX_LIST_PAGES} pages.
+ */
+export async function* walkPages<P extends { nextCursor?: string | undefined }>(
+  method: string,
+  read: (cursor: string | undefined) => Promise<P>,
+  namesOf: (page: P) => string[],
+): AsyncGenerator<P, void> {
+  const known = new Set<string>();
+  let cursor: string | undefined;
+  for (let n = 0; n < MAX_LIST_PAGES; n++) {
+    let page: P;
+    try {
+      page = await read(cursor);
+    } catch (err) {
+      if (cursor === "" && jsonRpcErrorOf(err)?.code === ProtocolErrorCode.InvalidParams) return;
+      throw err;
+    }
+    const names = namesOf(page);
+    if (names.length > 0 && names.every((name) => known.has(name))) return;
+    yield page;
+    const next = page.nextCursor;
+    if (next === undefined || (names.length === 0 && next === cursor)) return;
+    cursor = next;
+    for (const name of names) known.add(name);
+  }
+  throw new Error(`${method} did not end within ${MAX_LIST_PAGES} pages`);
+}
 
 function isSkillEntry(value: unknown): value is ListedSkillEntry {
   const entry = value as Partial<ListedSkillEntry> | null;
@@ -544,10 +602,10 @@ export async function connectMcpClient(
   options: McpTransportClientOptions = {},
 ): Promise<AppstrateMcpClient> {
   const { roots } = options;
-  const client = new DualEraClient(
-    options.clientInfo ?? DEFAULT_CLIENT_INFO,
-    roots ? { capabilities: { roots: { listChanged: false } } } : undefined,
-  );
+  const client = new DualEraClient(options.clientInfo ?? DEFAULT_CLIENT_INFO, {
+    jsonSchemaValidator: outputSchemaValidator,
+    ...(roots ? { capabilities: { roots: { listChanged: false } } } : {}),
+  });
   if (roots) client.setRequestHandler("roots/list", () => ({ roots }));
   try {
     await client.connect(transport, options.signal ? { signal: options.signal } : undefined);
@@ -566,7 +624,11 @@ export function wrapClient(
   maxTotalMs: number = MCP_PROGRESS_CALL_MAX_TOTAL_MS,
 ): AppstrateMcpClient {
   let closed = false;
-  let listed = new Map<string, AppstrateTool>();
+  let listed = new Map<string, Pick<AppstrateTool, "name" | "inputSchema" | "outputSchema">>();
+  /** Set by `listTools()`; without it, a call needs its tool's mirrored parameters alone. */
+  let checksOutputs = false;
+  const learned = (tool: AppstrateTool) =>
+    checksOutputs ? tool : { name: tool.name, inputSchema: headerParameters(tool.inputSchema) };
   const signalOption = (signal: AbortSignal | undefined) => (signal ? { signal } : {});
   const requestOptions = (signal: AbortSignal | undefined) => ({
     ...signalOption(signal),
@@ -579,25 +641,32 @@ export function wrapClient(
   ): Promise<ToolListPage> =>
     readToolListPage(
       await client.request(
-        { method: "tools/list", params: cursor ? { cursor } : {} },
+        { method: "tools/list", params: cursor === undefined ? {} : { cursor } },
         ToolListPageSchema,
         options,
       ),
     );
-  /**
-   * A walk that fails leaves the definitions as they were; a call made mid-walk sees them. Refused,
-   * with no partial list, past {@link MAX_TOOL_PAGES} pages, {@link MAX_LISTED_TOOLS} tools or
-   * {@link MAX_LISTED_TOOLS_BYTES} bytes.
-   */
+  /** A walk that fails leaves the definitions as they were; a call made mid-walk sees them. */
   const walkTools = async (options: SessionRequestOptions) => {
     const tools: AppstrateTool[] = [];
     const excluded: ExcludedTool[] = [];
     let bytes = 0;
-    let cursor: string | undefined;
-    for (let n = 0; n < MAX_TOOL_PAGES; n++) {
-      const page = await listToolsPage(cursor, options);
-      tools.push(...page.tools);
+    const pages = walkPages(
+      "tools/list",
+      (cursor) => listToolsPage(cursor, options),
+      (page) => [...page.tools, ...page.excluded].map(({ name }) => name),
+    );
+    for await (const page of pages) {
       excluded.push(...page.excluded);
+      for (const tool of page.tools) {
+        // The SDK refuses every call of a tool whose results it cannot validate.
+        const output = checksOutputs && tool.outputSchema && compileOutputSchema(tool.outputSchema);
+        if (!output || output.ok) tools.push(tool);
+        else {
+          const reason = sanitiseDetail(`outputSchema does not compile: ${output.error}`);
+          excluded.push({ name: tool.name, reason });
+        }
+      }
       if (tools.length + excluded.length > MAX_LISTED_TOOLS) {
         throw new Error(`tools/list holds more than ${MAX_LISTED_TOOLS} tools`);
       }
@@ -607,37 +676,33 @@ export function wrapClient(
           `tools/list holds more than ${MAX_LISTED_TOOLS_BYTES} bytes of descriptors`,
         );
       }
-      if (page.nextCursor === undefined) {
-        listed = new Map(tools.map((tool) => [tool.name, tool]));
-        return { tools, excluded };
-      }
-      if (page.nextCursor === cursor) {
-        throw new Error(`tools/list repeated its cursor '${cursor}': the listing would never end`);
-      }
-      cursor = page.nextCursor;
     }
-    throw new Error(`tools/list did not end within ${MAX_TOOL_PAGES} pages`);
+    listed = new Map(tools.map((tool) => [tool.name, learned(tool)]));
+    return { tools, excluded };
   };
   const callTool = async (
     args: { name: string; arguments?: Record<string, unknown>; _meta?: Record<string, unknown> },
     options: SessionRequestOptions,
+    given: AppstrateTool["inputSchema"] = { type: "object" },
   ): Promise<CallToolResult> => {
-    const send = (definition: AppstrateTool | undefined) =>
+    const send = () =>
       client.callTool(args, {
         ...options,
-        // The v2 `Tool` types schemas as JSON values; the definition is the listed wire object.
-        ...(definition ? { toolDefinition: definition as never } : {}),
+        // Always given: without one, the SDK recovers from a `HeaderMismatch` by itself, over an
+        // unbounded listing. It types schemas as JSON values; this is the listed wire object.
+        toolDefinition: (listed.get(args.name) ?? {
+          name: args.name,
+          inputSchema: given,
+        }) as never,
       }) as Promise<CallToolResult>;
-    const definition = listed.get(args.name);
     try {
-      return await send(definition);
+      return await send();
     } catch (err) {
       // On a modern connection `HeaderMismatch` (SEP-2243) refuses the call before the tool runs:
-      // the definition is stale, so it is refreshed and the call resent once with it (never without,
-      // which would start the SDK's own resend). On a legacy one -32020 may follow a run call.
+      // the definition is missing or stale, so the tools are listed and the call resent once. On
+      // a legacy one -32020 may follow a run call.
       if (
         client.getProtocolEra() !== "modern" ||
-        !definition ||
         (err as { code?: unknown } | null)?.code !== HEADER_MISMATCH
       ) {
         throw err;
@@ -650,36 +715,33 @@ export function wrapClient(
       } catch {
         throw err;
       }
-      const refreshed = listed.get(args.name);
-      if (!refreshed) throw err;
-      return await send(refreshed);
+      if (!listed.has(args.name)) throw err;
+      return await send();
     }
   };
-  /** Every page of a cursor-paginated list; `method` names the list in its errors. */
+  /** Every item of a list paginated by {@link walkPages}. */
   const listAll = async <T>(
     method: string,
     params: Record<string, unknown>,
     signal: AbortSignal | undefined,
     readPage: (raw: unknown) => { items: T[]; nextCursor?: string | undefined },
+    nameOf: (item: T) => string,
   ): Promise<T[]> => {
     const items: T[] = [];
-    let cursor: string | undefined;
-    for (let n = 0; n < MAX_LIST_PAGES; n++) {
-      const page = readPage(
-        await request(
-          method,
-          { ...(cursor === undefined ? {} : { cursor }), ...params },
-          requestOptions(signal),
+    const pages = walkPages(
+      method,
+      async (cursor) =>
+        readPage(
+          await request(
+            method,
+            { ...(cursor === undefined ? {} : { cursor }), ...params },
+            requestOptions(signal),
+          ),
         ),
-      );
-      items.push(...page.items);
-      if (page.nextCursor === undefined) return items;
-      if (page.nextCursor === cursor) {
-        throw new Error(`${method} repeated its cursor '${cursor}': the listing would never end`);
-      }
-      cursor = page.nextCursor;
-    }
-    throw new Error(`${method} did not end within ${MAX_LIST_PAGES} pages`);
+      (page) => page.items.map(nameOf),
+    );
+    for await (const page of pages) items.push(...page.items);
+    return items;
   };
   // The SDK sends a method outside the spec only with a result schema.
   const request = (
@@ -701,11 +763,14 @@ export function wrapClient(
     },
     async listTools(options) {
       live();
+      checksOutputs = true;
       return walkTools(signalOption(options?.signal));
     },
     async listToolsPage(options) {
       live();
-      return listToolsPage(options?.cursor, signalOption(options?.signal));
+      const page = await listToolsPage(options?.cursor, signalOption(options?.signal));
+      for (const tool of page.tools) listed.set(tool.name, learned(tool));
+      return page;
     },
     async callTool({ name, arguments: input }, options) {
       live();
@@ -713,7 +778,11 @@ export function wrapClient(
       const timeout = options?.timeoutMs ?? defaultTimeoutMs;
       const timeoutOption = timeout ? { timeout } : {};
       if (!options?.onProgress) {
-        return callTool(args, { ...signalOption(options?.signal), ...timeoutOption });
+        return callTool(
+          args,
+          { ...signalOption(options?.signal), ...timeoutOption },
+          options?.headerParameters,
+        );
       }
       // With progress, `timeout` is an idle timeout: the total is capped by `maxTotalMs`
       // through the signal, so the SDK's cancel path tells the server (a
@@ -733,12 +802,16 @@ export function wrapClient(
         ? AbortSignal.any([options.signal, total.signal])
         : total.signal;
       try {
-        return await callTool(args, {
-          onprogress: options.onProgress,
-          resetTimeoutOnProgress: true,
-          signal,
-          ...timeoutOption,
-        });
+        return await callTool(
+          args,
+          {
+            onprogress: options.onProgress,
+            resetTimeoutOnProgress: true,
+            signal,
+            ...timeoutOption,
+          },
+          options.headerParameters,
+        );
       } finally {
         clearTimeout(timer);
       }
@@ -761,13 +834,20 @@ export function wrapClient(
         options?.meta ? { _meta: options.meta } : {},
         options?.signal,
         readSkillPage,
+        (skill) => skill.uri,
       );
       return { skills };
     },
     async listPrompts(options) {
       live();
       return {
-        prompts: await listAll<Prompt>("prompts/list", {}, options?.signal, readPromptPage),
+        prompts: await listAll<Prompt>(
+          "prompts/list",
+          {},
+          options?.signal,
+          readPromptPage,
+          (prompt) => prompt.name,
+        ),
       };
     },
     async getPrompt(args, options) {

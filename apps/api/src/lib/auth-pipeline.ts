@@ -26,6 +26,7 @@ import { db } from "@appstrate/db/client";
 import { organizations } from "@appstrate/db/schema";
 import { API_KEY_PREFIX, validateApiKey } from "../services/api-keys.ts";
 import { requireOrgContext } from "../middleware/org-context.ts";
+import { mcpOriginGuard } from "../middleware/mcp-origin.ts";
 import { requirePlatformRealm } from "../middleware/realm-guard.ts";
 import { beginAuthorization } from "../middleware/stream-authorization.ts";
 import { apiKeyCredential, sessionCredential } from "../services/realtime.ts";
@@ -40,7 +41,7 @@ import {
 } from "./auth-cookies.ts";
 import { authChallengeResponder } from "./auth-challenges.ts";
 import { enforceResourceAudience } from "./protected-resources.ts";
-import { mcpBindingOfPath } from "./audiences.ts";
+import { MCP_RESOURCE_PREFIX, mcpBindingOfPath } from "./audiences.ts";
 import { dispatchPin } from "./internal-dispatch.ts";
 import { adoptViewAs, orgHalfFor, resolveViewAs, viewAsTransportGuard } from "./view-as.ts";
 import { principalGrants } from "./principal-permissions.ts";
@@ -123,10 +124,10 @@ function oauthRateLimitResponse(path: string, res: Response): Response {
 export function applyAuthPipeline(app: Hono<AppEnv>, opts: AuthPipelineOptions): void {
   const { publicPaths, authStrategies } = opts;
 
-  // Resource-server auth-challenge responder: attaches a registered
-  // `WWW-Authenticate` to a 401/403 on a matching path (RFC 9728 §5.1 / MCP
-  // spec). Mounted first so it wraps both the auth 401 and route 403 below.
-  // Generic + no-op when nothing is registered.
+  // Not on `/api/runs/:id/mcp`: a run's signature authenticates it, never the session cookie.
+  app.use(`${MCP_RESOURCE_PREFIX}/*`, mcpOriginGuard());
+
+  // Ahead of auth, to add its `WWW-Authenticate` to the 401 auth answers.
   app.use("*", authChallengeResponder());
 
   // Mount Better Auth handler — handles signup, signin, session, etc.

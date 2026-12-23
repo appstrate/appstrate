@@ -11,6 +11,7 @@ import {
   type TokenErrorKind,
 } from "./token-utils.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
+import { servesClient, type ClientServer } from "./client-server.ts";
 import { oauthEgressFetch } from "./oauth-egress.ts";
 
 export interface RefreshContext {
@@ -24,6 +25,9 @@ export interface RefreshContext {
   clientSecret: string;
   /** Token endpoint client-auth method (`token_endpoint_auth_method`). */
   tokenEndpointAuthMethod?: OAuthTokenAuthMethod;
+  /** The server the credentials were entered for, compared with `issuer` and `tokenEndpoint`. */
+  registeredAt?: ClientServer;
+  issuer?: string;
   /**
    * RFC 8707 `resource` the token was requested for. A refresh is a token request, so it binds
    * the new token to the same resource (AFPS §8.6, RFC 8707 §2.2).
@@ -60,7 +64,8 @@ export interface RefreshContext {
  *   agent request (wrong header name, wrong auth scheme, wrong endpoint).
  *
  * - `"client_rejected"`: the server rejected the client itself (`invalid_client`
- *   or `unauthorized_client`). The grant may be intact: callers MUST NOT flag
+ *   or `unauthorized_client`), or its credentials were entered for another server and nothing was
+ *   sent (no `oauthError`). The grant may be intact: callers MUST NOT flag
  *   the connection nor count it as a transient failure.
  *
  * - `"misconfigured"`: the request is wrong whatever the grant (`invalid_scope`,
@@ -124,6 +129,12 @@ export async function performTokenRequest(
   const owned = PLATFORM_OWNED_PARAMS.filter((name) => Object.hasOwn(grant, name));
   if (owned.length > 0) {
     throw new Error(`${opts.label}: the grant carries platform-owned ${owned.join(", ")}`);
+  }
+  if (!servesClient(ctx.registeredAt, ctx)) {
+    throw new RefreshError(
+      `${opts.label} not sent: the OAuth client's credentials were entered for another authorization server than ${ctx.tokenEndpoint}`,
+      "client_rejected",
+    );
   }
   // AFPS default for `token_endpoint_auth_method` is
   // `client_secret_basic` (RFC 8414 §2 / RFC 7591 §2). When the manifest

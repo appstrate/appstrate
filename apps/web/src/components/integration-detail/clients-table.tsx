@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, KeyRound, Plus } from "lucide-react";
 import { acquiresByConnectLogin } from "@appstrate/core/integration";
+import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
 import { Input } from "@appstrate/ui/components/input";
 import { Label } from "@appstrate/ui/components/label";
@@ -57,6 +58,7 @@ import {
   initialClientOrigin,
   oauthClientCreateBody,
   oauthClientFormState,
+  oauthClientUpdateBody,
   WHOLE_ORGANIZATION_ACCESS,
   type ClientOrigin,
   type ClientRow,
@@ -159,6 +161,47 @@ export function OAuthClientRedirectFields({
   );
 }
 
+/** Why an edited client whose server changed awaits a save, for which server, and what it needs. */
+export function OAuthClientServerNotice({
+  existing,
+  authDecl,
+  publicClient,
+}: {
+  existing: IntegrationClient | undefined;
+  authDecl?: IntegrationManifestAuth;
+  publicClient: boolean;
+}) {
+  const { t } = useTranslation("settings");
+  if (!existing?.server_changed) return null;
+  const { issuer, token_endpoint: tokenEndpoint } = authDecl ?? {};
+  return (
+    <Alert
+      variant="warning"
+      size="sm"
+      role="note"
+      className="sm:col-span-2"
+      data-testid={`oauth-client-server-notice-${existing.client_ref}`}
+    >
+      <AlertTitle>{t("integration.clients.serverChanged")}</AlertTitle>
+      <AlertDescription>
+        {t(
+          publicClient
+            ? "integration.oauthClient.serverChangedPublic"
+            : "integration.oauthClient.serverChangedSecret",
+        )}
+        {issuer && (
+          <p className="break-all">{t("integration.oauthClient.newIssuer", { issuer })}</p>
+        )}
+        {tokenEndpoint && (
+          <p className="break-all">
+            {t("integration.oauthClient.newTokenHost", { host: new URL(tokenEndpoint).host })}
+          </p>
+        )}
+      </AlertDescription>
+    </Alert>
+  );
+}
+
 /** What the modal does: register a client, or edit one. */
 type OAuthClientTarget =
   | {
@@ -214,7 +257,9 @@ function OAuthClientModal({
   // rather than in a toast, and — more importantly — stops the form from
   // sending an inferred `""`, which used to register a PUBLIC client from an
   // admin who never declared one and then showed the box ticked on reopen.
-  // An edit is exempt: there an untouched secret field means PRESERVE.
+  // An edit is exempt: there an untouched secret field means PRESERVE. Unless the server changed:
+  // the stored secret belongs to the previous one, so it is asked for again.
+  const serverChanged = existing?.server_changed ?? false;
   const { offered, adopting, secretMissing, submitDisabled } = oauthClientFormState({
     mode,
     adoptableRefs: systemClientRefs,
@@ -223,6 +268,7 @@ function OAuthClientModal({
     clientId,
     clientSecret,
     publicClient,
+    serverChanged,
   });
   // "Reward early, punish late" (same rule as `useAppForm`'s `showError`): the
   // message appears once the admin has touched the field or tried to submit,
@@ -234,12 +280,6 @@ function OAuthClientModal({
     e.preventDefault();
     setAttempted(true);
     if (secretMissing) return;
-    // Declared, not inferred: the server records `none` instead of guessing
-    // from a blank secret. And on an edit an untouched secret field is OMITTED
-    // rather than sent as `""` — sending it would clear the stored credential
-    // and flip a confidential client public, for an edit that only meant to
-    // change the redirect URI.
-    const method = publicClient ? { token_endpoint_auth_method: "none" as const } : {};
     if (target.mode === "create") {
       const body = oauthClientCreateBody(
         adopting
@@ -249,17 +289,11 @@ function OAuthClientModal({
       );
       create.mutate({ params: { path: { packageId, authKey } }, body }, { onSuccess: onClose });
     } else {
-      // PATCH: `client_id` is immutable and never sent; a cleared redirect URI
-      // is `null`; an untouched secret field is OMITTED rather than sent as `""`.
-      const body = {
-        ...method,
-        redirect_uri: redirectUri || null,
-        ...(publicClient
-          ? { client_secret: "" }
-          : clientSecret
-            ? { client_secret: clientSecret }
-            : {}),
-      };
+      const body = oauthClientUpdateBody(target.existing, {
+        clientSecret,
+        publicClient,
+        redirectUri,
+      });
       update.mutate(
         { params: { path: { packageId, clientId: target.existing.client_ref } }, body },
         { onSuccess: onClose },
@@ -309,6 +343,11 @@ function OAuthClientModal({
       )}
       {!adopting && (
         <>
+          <OAuthClientServerNotice
+            existing={existing}
+            authDecl={authDecl}
+            publicClient={publicClient}
+          />
           <FormItem id={`cid-${authKey}`} label={t("oauthClients.clientIdColumn")}>
             <Input
               value={clientId}
@@ -334,7 +373,7 @@ function OAuthClientModal({
               onChange={(e) => setClientSecret(e.target.value)}
               onBlur={() => setSecretTouched(true)}
               disabled={publicClient}
-              placeholder={existing?.has_client_secret ? "••••••••" : ""}
+              placeholder={existing?.has_client_secret && !serverChanged ? "••••••••" : ""}
               data-testid={`oauth-clientsecret-${authKey}`}
             />
           </FormItem>

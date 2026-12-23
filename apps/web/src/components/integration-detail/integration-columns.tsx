@@ -16,23 +16,19 @@
  * rather than one row component holding both.
  */
 
-import { Badge } from "@appstrate/ui/components/badge";
-import { InfoTip } from "@appstrate/ui/components/info-tip";
 import { useTranslation } from "react-i18next";
 import { Pencil, Share2, Trash2 } from "lucide-react";
 import type { DataColumn } from "../data-table";
 import { TableRowActions } from "../table-row-actions";
 import { rowActionsColumn } from "../row-actions-column";
-import { CellText } from "../table-cells";
 import { isConnectionOwnedBy } from "../integration-connect/connection-ownership";
 import type { ConnectionAuthContext } from "../../lib/integration-presentation";
 import type { GrantSource } from "../integration-connect/scope-summary-text";
 import type { ConnectionRow } from "../../lib/connection-rows";
 import { useRowSpacesColumn } from "../space-column";
-import { formatDateField } from "../../lib/format-date";
 import { useCurrentSpaceId } from "../../hooks/use-scope";
 import { clientDisplayName, defaultBadges, type ClientRow } from "../../lib/integration-clients";
-import { AccessCell, ConnectionsCell, DefaultInCell } from "./client-cells";
+import { AccessCell, ClientCell, ConnectionsCell, DefaultInCell } from "./client-cells";
 import {
   AccountCell,
   ActivityCell,
@@ -82,50 +78,7 @@ export function useIntegrationClientColumns({
       header: t("oauthClients.clientIdColumn"),
       width: 200,
       elastic: true,
-      cell: ({ client }) => {
-        const name = clientDisplayName(client);
-        return (
-          <span className="flex min-w-0 items-center gap-2">
-            <CellText title={name} className="min-w-0 text-sm">
-              {name}
-            </CellText>
-            {client.system_client_ref !== null && (
-              <Badge variant="secondary" className="shrink-0">
-                {t("integration.clients.platformBadge")}
-              </Badge>
-            )}
-            {!client.available && (
-              <>
-                <Badge
-                  variant="failed"
-                  className="shrink-0"
-                  data-testid={`oauth-client-unavailable-${client.client_ref}`}
-                >
-                  {t("integration.clients.unavailable")}
-                </Badge>
-                <InfoTip>{t("integration.clients.unavailableHint")}</InfoTip>
-              </>
-            )}
-            {client.last_refresh_error !== null && (
-              <>
-                <Badge
-                  variant="warning"
-                  className="shrink-0"
-                  data-testid={`oauth-client-refresh-error-${client.client_ref}`}
-                >
-                  {t("integration.clients.refreshError", { code: client.last_refresh_error })}
-                </Badge>
-                <InfoTip>
-                  {t("integration.clients.refreshErrorHint", {
-                    code: client.last_refresh_error,
-                    date: formatDateField(client.last_refresh_error_at, "datetime"),
-                  })}
-                </InfoTip>
-              </>
-            )}
-          </span>
-        );
-      },
+      cell: ({ client }) => <ClientCell client={client} />,
     },
     {
       id: "access",

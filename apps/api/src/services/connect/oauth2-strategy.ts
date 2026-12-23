@@ -21,6 +21,7 @@ import {
   RefreshError,
   resolveOAuthEndpoints,
   oauthEgressFetch,
+  servesClient,
   SsrfBlockedError,
   withOfflineAccess,
   type RefreshExchangeResult,
@@ -57,6 +58,7 @@ import {
   resolveClientChoice,
   resolveConnectClient,
   type IntegrationOAuthClientWithSecret,
+  type ResolvedConnectClient,
   type ResolvedOAuthConnect,
 } from "../oauth-clients.ts";
 import {
@@ -300,6 +302,34 @@ function grantRefusal(err: unknown): unknown {
   return err;
 }
 
+function serverLabel(issuer: string | null | undefined, tokenEndpoint: string): string {
+  return issuer ? `${issuer} (token endpoint on ${tokenEndpoint})` : tokenEndpoint;
+}
+
+/**
+ * Refuse a client whose credentials were entered for another server than the auth declares. A token
+ * endpoint nothing names is left to the flow, which refuses it by itself.
+ */
+async function assertClientOfServer(
+  ctx: ConnectContext,
+  { issuer, token_endpoint: declared }: AfpsManifestAuth,
+  { clientRef, registeredAt }: ResolvedConnectClient,
+): Promise<void> {
+  if (!registeredAt) return;
+  const tokenEndpoint = declared ?? (await resolveOAuthEndpoints({ issuer })).tokenEndpoint;
+  if (!tokenEndpoint || servesClient(registeredAt, { issuer, tokenEndpoint })) return;
+  throw new ApiError({
+    status: 409,
+    code: "oauth_client_server_changed",
+    title: "OAuth Client Server Changed",
+    detail:
+      `The credentials of OAuth client '${clientRef}' were entered for the authorization server ` +
+      `${serverLabel(registeredAt.issuer, registeredAt.tokenOrigin)}, but '${ctx.integrationId}' ` +
+      `auth '${ctx.authKey}' now uses ${serverLabel(issuer, tokenEndpoint)}: they are not sent there. ` +
+      `An administrator checks the new server, then saves the client's credentials again.`,
+  });
+}
+
 /**
  * The OAuth client of a connect: the caller's choice, else the space's default. A reconnect the
  * default cannot serve (unresolvable, or refused by `assertReconnectClientReach`) goes through the
@@ -323,6 +353,7 @@ async function connectClientFor(
       choice,
     );
     const client = resolveConnectClient(ctx.integrationId, ctx.authKey, manifest, auth, resolved);
+    await assertClientOfServer(ctx, auth, client);
     if (ctx.target) await assertReconnectClientReach(ctx.scope, ctx.target.id, client.clientRef);
     return { resolved, client };
   };
@@ -651,8 +682,8 @@ export class OAuth2Strategy implements IntegrationConnectStrategy {
           : {}),
       });
     } catch (err) {
-      // Every other throw is the request refused before sending (a malformed grant, an
-      // incoherent client); only the egress guard's refusal of a built request is also unsent.
+      // Every other throw is the request refused before sending (a malformed grant, an incoherent
+      // client), as is the egress guard's. A client saved again since it was picked counts as sent.
       if (err instanceof RefreshError && !(err.cause instanceof SsrfBlockedError)) {
         ctx.onGrantPresented?.();
       }

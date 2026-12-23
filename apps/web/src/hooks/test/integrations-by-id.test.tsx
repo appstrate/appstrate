@@ -106,4 +106,16 @@ describe("integrations by id", () => {
     for (const key of keys) expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
     qc.clear();
   });
+
+  it("invalidates both client lists, which judge each client against the integration's manifest", async () => {
+    const qc = new QueryClient();
+    const keys = [
+      ["get", "/api/integrations/{packageId}/auths/{authKey}/clients", {}],
+      ["get", "/api/org-integrations/{scope}/{name}/auths/{authKey}/clients", {}],
+    ];
+    for (const key of keys) qc.setQueryData(key, { data: [] });
+    await invalidateIntegrationQueries(qc);
+    expect(keys.map((key) => qc.getQueryState(key)?.isInvalidated)).toEqual([true, true]);
+    qc.clear();
+  });
 });

@@ -16,9 +16,9 @@
  *
  * This module is the single defence applied to every third-party tool
  * before it reaches the agent's LLM. It is deliberately conservative:
- * we strip control characters, cap field lengths, drop the keywords a
- * validator would run as regular expressions, and never trust upstream
- * content beyond the limits documented here.
+ * we strip control characters, cap field lengths, state an input schema's
+ * regular expressions in words, and never trust upstream content beyond
+ * the limits documented here.
  *
  * Limits:
  *   - Tool description ≤ 2048 bytes.
@@ -267,17 +267,15 @@ function stripSchemaDocumentation(schema: unknown, depth = 0): unknown {
 }
 
 /**
- * `schema` without `pattern` and `patternProperties`, at every schema position. A validator runs
- * them as regular expressions on the value it checks, and the agent loop validates a tool call's
- * arguments in the platform process, on the event loop every run shares: a third-party pattern
- * that backtracks exponentially (`^(a+)+$`) would hold it for seconds on a 30-character argument.
- * The server that declared them still enforces them.
+ * `schema` without `pattern` and `patternProperties`, at every schema position: a model provider
+ * refuses the whole request over a regular expression outside the dialect it supports. The server
+ * that declared them still enforces them.
  *
  * A dropped `pattern` is restated in its schema's `description`, for the model to follow.
  * `additionalProperties` and `unevaluatedProperties` go with a dropped `patternProperties`: they
  * would refuse the keys it admitted. Names under a {@link SCHEMA_MAP_KEYWORDS} keyword are not
  * keywords (a property named `pattern` stays). Past {@link MAX_SCHEMA_DEPTH} a subtree becomes
- * `{}`: no pattern reaches a validator unwalked.
+ * `{}` rather than being sent unwalked.
  */
 function withoutRegexKeywords(schema: unknown, depth = 0): unknown {
   if (!isSchemaObject(schema)) return schema;
@@ -329,7 +327,7 @@ const INPUT_SCHEMA_WITHHELD_NOTE =
 /**
  * Sanitise a single MCP tool descriptor. Returns a fresh copy —
  * never mutates the input — with all known injection vectors stripped,
- * length caps enforced and no regular expression left in either schema
+ * length caps enforced and no regular expression left in the input schema
  * ({@link withoutRegexKeywords}).
  *
  * The sanitised `inputSchema` and `outputSchema` share a budget of
@@ -355,13 +353,13 @@ export function sanitiseToolDescriptor(tool: AppstrateTool): {
   reduced: ToolDescriptorReduction[];
 } {
   let description = sanitiseTextField(tool.description, MAX_TOOL_DESCRIPTION_BYTES);
-  const sanitiseSchema = (schema: unknown) =>
-    withoutRegexKeywords(sanitiseSchemaDescriptions(schema));
-  let inputSchema = sanitiseSchema(tool.inputSchema) as AppstrateTool["inputSchema"];
+  let inputSchema = withoutRegexKeywords(
+    sanitiseSchemaDescriptions(tool.inputSchema),
+  ) as AppstrateTool["inputSchema"];
   let outputSchema =
     tool.outputSchema === undefined
       ? undefined
-      : (sanitiseSchema(tool.outputSchema) as AppstrateTool["outputSchema"]);
+      : (sanitiseSchemaDescriptions(tool.outputSchema) as AppstrateTool["outputSchema"]);
   const reduced: ToolDescriptorReduction[] = [];
   if (!fitsSchemaBudget(inputSchema, outputSchema)) {
     // The output schema is the first to go: the input schema is reduced only as far as it must

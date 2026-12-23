@@ -2,6 +2,7 @@
 
 import { MAX_REQUIRED_SCOPES } from "@appstrate/core/www-authenticate";
 import { TOOL_DESCRIPTOR_REDUCTIONS } from "@appstrate/mcp-transport";
+import { extensibleEnum } from "../extensible-enum.ts";
 import { PROXY_STATUS_HEADER, STD_RESPONSE_HEADERS } from "../headers.ts";
 import { problemContent } from "../responses.ts";
 import { proxyConnectionVerdictProperties } from "./integrations.ts";
@@ -738,7 +739,7 @@ const integrationToolSchema = {
     },
     schema_reduced: {
       type: "array",
-      items: { type: "string", enum: [...TOOL_DESCRIPTOR_REDUCTIONS] },
+      items: extensibleEnum(TOOL_DESCRIPTOR_REDUCTIONS),
       description:
         "`remote` only, when the server's schemas exceeded the size bound: the steps applied, in " +
         "order, so the schemas shown are partial. `output_schema`: dropped; " +
@@ -1282,7 +1283,9 @@ export const credentialProxyPaths = {
           description:
             "`bad_gateway` — the MCP server failed the exchange (`Proxy-Status` error " +
             "`http_protocol_error`, with `received-status=<status>` when it answered), a 403 " +
-            "without `insufficient_scope` to a call carrying no credential included; " +
+            "without `insufficient_scope` to a call carrying no credential included, or answered " +
+            "what is not a final result (malformed, a request for more input, a task), `detail` " +
+            "saying which; " +
             "`upstream_authentication_required` — it asked for a credential (`upstream_status`: " +
             '401, or 403 with `error="insufficient_scope"`) of an integration declaring no ' +
             "`auths`: declare the authentication its " +
@@ -1304,7 +1307,9 @@ export const credentialProxyPaths = {
             "reconnect it, `in_use` — it stays in use); `upstream_mcp_error` — it answered a " +
             "JSON-RPC error other than a -32602 to the `tools/call` (a -32602 to the handshake " +
             "included: MCP's answer to an unsupported protocol version; `mcp_error: { code, " +
-            "message }`, its message untrusted text; `Proxy-Status` error `http_protocol_error` " +
+            "message }`, its message untrusted text; `detail` says when a -32021 requires a client " +
+            "capability the platform does not have, and names the page a -32042 has the user open, " +
+            "an address the platform did not check; `Proxy-Status` error `http_protocol_error` " +
             "and `received-status=<status>`, the HTTP status it came in); " +
             "`upstream_response_too_large` — the tool " +
             "ran, but its answer exceeds the exchange bound (at most 2 MiB, lower when the " +

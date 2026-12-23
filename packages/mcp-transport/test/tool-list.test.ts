@@ -12,7 +12,7 @@ import {
 const object = { type: "object" };
 
 describe("readToolListPage — the definitions a run can serve", () => {
-  it("keeps each one verbatim, an outputSchema of any compilable root included", () => {
+  it("keeps each one verbatim, an outputSchema of any root included", () => {
     const tools = [
       { name: "plain", inputSchema: object },
       { name: "nullable", inputSchema: object, outputSchema: { type: ["null", "object"] } },
@@ -53,11 +53,6 @@ describe("readToolListPage — the definitions a run can serve", () => {
       "inputSchema.properties: ",
     ],
     ["a null required", { inputSchema: { ...object, required: null } }, "inputSchema.required: "],
-    [
-      "an outputSchema no engine compiles",
-      { inputSchema: object, outputSchema: { type: "string", pattern: "(" } },
-      "outputSchema does not compile: ",
-    ],
   ])("excludes %s, naming the member at fault on one bounded line", (_label, entry, reason) => {
     const page = readToolListPage({ tools: [{ name: "bad", ...entry }] });
     expect(page.tools).toEqual([]);

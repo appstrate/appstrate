@@ -409,3 +409,59 @@ describe("an OAuth client whose last refresh the provider refused", () => {
     );
   });
 });
+
+describe("an OAuth client whose credentials belong to another server", () => {
+  const BADGE = "oauth-client-server-changed-icl_a";
+
+  it("says so in a short label", async () => {
+    for (const [lang, label] of [
+      ["fr", "Serveur changé"],
+      ["en", "Server changed"],
+    ] as const) {
+      await i18n.changeLanguage(lang);
+      const html = renderToStaticMarkup(<>{clientCell()(clientRow({ server_changed: true }))}</>);
+      expect(html).toContain(BADGE);
+      expect(html).toContain(`>${label}<`);
+    }
+  });
+
+  it("CONTROL: says nothing for a client of the integration's own server", async () => {
+    expect(renderToStaticMarkup(<>{clientCell()(clientRow())}</>)).not.toContain(BADGE);
+  });
+});
+
+describe("the OAuth client's name and its badges", () => {
+  const BADGED = {
+    platform: ADOPTED,
+    unavailable: UNAVAILABLE,
+    refused: { last_refresh_error: "invalid_client", last_refresh_error_at: null },
+    "server changed": { server_changed: true },
+  } satisfies Record<string, ClientOverrides>;
+
+  it.each(Object.entries(BADGED))(
+    "gives the name a line of its own above a badge that shrinks (%s)",
+    async (_, over) => {
+      await i18n.changeLanguage("fr");
+      const html = renderToStaticMarkup(<>{clientCell()(clientRow(over))}</>);
+      const [name, badges, ...rest] = html.split('data-slot="client-badges"');
+      expect(rest).toEqual([]);
+      expect(name).toContain("truncate");
+      expect(name).not.toContain("rounded-full");
+      // The info button alone keeps its size: a long label ends in an ellipsis, whole on hover.
+      const labels = [
+        ...badges!.matchAll(/<div class="([^"]*rounded-full[^"]*)"[^>]*title="([^"]*)"/g),
+      ];
+      expect(labels.length).toBeGreaterThan(0);
+      for (const [, classes, title] of labels) {
+        expect(classes).toContain("min-w-0");
+        expect(classes).not.toContain("shrink-0");
+        expect(badges).toContain(`<span class="truncate">${title}</span>`);
+      }
+    },
+  );
+
+  it("keeps a client without a badge on one line", () => {
+    const html = renderToStaticMarkup(<>{clientCell()(clientRow())}</>);
+    expect(html).not.toContain('data-slot="client-badges"');
+  });
+});

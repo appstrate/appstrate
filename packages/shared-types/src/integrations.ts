@@ -245,7 +245,7 @@ export interface IntegrationOAuthClient {
   client_id: string | null;
   /** An adopted platform client's opaque `sys_…` fingerprint; `null` for an own client or once unavailable. */
   client_id_fingerprint: string | null;
-  /** The last refresh failure blamed on this client, cleared by the next successful refresh; `null` if none. */
+  /** The last refresh failure the provider blamed on this client, cleared by the next success; `null` if none. */
   last_refresh_error: string | null;
   last_refresh_error_at: string | null;
   /** True when the client carries a secret (confidential client). */

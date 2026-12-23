@@ -107,8 +107,9 @@ What happens under the hood:
    - **DCR** (RFC 7591 Dynamic Client Registration) — the fallback for clients
      that can't host a metadata document. Self-service registration is bounded
      to identity + MCP scopes and rate-limited.
-4. The user logs in and consents in the browser; the client receives an access
-   token **audience-bound** to the resource it asked for (RFC 8707): the org's
+4. The user logs in and consents in the browser (see
+   [The consent page](#the-consent-page)); the client receives an access token
+   **audience-bound** to the resource it asked for (RFC 8707): the org's
    endpoint, `https://YOUR_INSTANCE/api/mcp/o/<orgId>`, or one space's endpoint,
    `https://YOUR_INSTANCE/api/mcp/o/<orgId>/s/<spc_…>`. Each endpoint rejects
    any token not issued for it, and the token is rejected on every OTHER
@@ -152,7 +153,8 @@ What happens under the hood:
 > another space. `credential_proxy_closed` is final in the same way: the space
 > named by `space` closes `call_integration_tool` and the `integration_tool`
 > kind of `search` and `describe` to every role. Only
-> an unknown tool name is a JSON-RPC `-32602`.
+> an unknown tool name is a JSON-RPC `-32602`. A token short of a scope never
+> reaches the tool: see [What the token may do](#what-the-token-may-do).
 >
 > A refusal is about the call itself. An operation the route answered with an
 > HTTP error (an `invoke_operation` call, or a `start_run` launch the route
@@ -186,6 +188,61 @@ What happens under the hood:
 > none, so the model takes `space_id` from it or asks. The CLI's pinned space
 > (`appstrate space switch`) is the default of its REST commands only.
 
+### What the token may do
+
+An OAuth token issued for an MCP endpoint is held to the MCP scopes it was
+granted, on top of the user's role:
+
+| Granted scopes            | What the client can do                                                                                                               |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `mcp:read`                | List and read: `get_me`, `search`, `describe`, `read`, `list_files`, skills and resources, within what the user's role lets them see |
+| `mcp:read` + `mcp:invoke` | Act too, within the user's role                                                                                                      |
+| Without `mcp:read`        | Nothing: every request is refused                                                                                                    |
+
+A request that needs a scope the token lacks is refused before any tool runs,
+with an HTTP `403`: a problem document whose `code` is `insufficient_scope`, and
+a `WWW-Authenticate: Bearer` challenge with `error="insufficient_scope"` and
+`scope="mcp:read mcp:invoke"`. It names both scopes whatever the request lacks, as
+the `401` does: a client asks for exactly what the challenge names. This is not a
+tool result. A client that supports it asks the user to authorize again with those
+scopes; the consent page opens unless they already approved them for this client.
+Another client shows an error: authorize the server again from the client, with
+both scopes. A client may only refresh its token, which keeps the scopes it had,
+and never open the consent page: if it does not offer to authorize again, remove
+this server from the client and add it back. The problem document's `detail` says
+so too.
+Claude Code marks the server as needing authentication in `/mcp`; if you pinned
+`oauth.scopes` in its configuration, add the missing scope there first
+([its documentation](https://code.claude.com/docs/en/mcp#restrict-oauth-scopes)).
+
+With `mcp:read` alone, the tools that act are absent from `tools/list`, so a model
+rarely meets this refusal. The server's instructions and the `read_only_reason`
+field of `get_me` therefore say that the token makes the connection read-only,
+whatever the role, and how to let it act within that role.
+
+Any other `403` comes from the role or the space, carries no challenge, and a
+new token would not change it.
+
+API keys and dashboard sessions are not concerned: a key acts within its own
+scopes, a session within the user's role, and neither receives this challenge.
+
+### The consent page
+
+A client that registered itself (CIMD or DCR) chooses the name it shows. The
+consent page therefore also shows:
+
+- the host the access is sent to (the redirect URI's);
+- for a CIMD client, the host that publishes its metadata document;
+- what each scope allows, and whether the access is read-only or covers
+  everything the user's role allows in the organization or the space.
+
+It warns when the access is sent to a program on the user's device (a loopback
+address, or a private scheme such as `cursor://`) and asks to authorize only a
+connection the user has just started. Command-line clients work this way, so the
+warning is expected right after starting a sign-in from one. An authorization link
+that expired or was altered gets an error page: start the connection again from
+the client.
+
 ### Self-hosting requirements for Path B
 
 - The instance must be reachable over **HTTPS** at the configured `APP_URL`
@@ -208,10 +265,11 @@ What happens under the hood:
   token. A token issued for any other resource (another org's endpoint, another
   space's endpoint) is rejected with `401` (inbound), and an MCP token presented
   to any other platform route is also rejected with `401` (outbound
-  confinement). An OAuth MCP client carries the connecting user's full authority
-  but can exercise it **only** through the MCP surface of the org, or the space,
-  it authenticated for — the token cannot be lifted and replayed against the
-  rest of the REST API or against another organization. Self-service (CIMD/DCR) clients are additionally
+  confinement). An OAuth MCP client acts within the connecting user's role and the
+  scopes it was granted (see [What the token may do](#what-the-token-may-do)), and
+  **only** through the MCP surface of the org, or the space, it authenticated
+  for — the token cannot be lifted and replayed against the rest of the REST API
+  or against another organization. Self-service (CIMD/DCR) clients are additionally
   forbidden at the token endpoint from requesting any audience other than a
   protected resource, so they can never obtain a platform-wide token in the first
   place. Cookie- and API-key-authenticated callers carry no token audience and
@@ -226,6 +284,17 @@ What happens under the hood:
   scopes (never core action scopes), PKCE is required, and the registration
   endpoint is rate-limited per IP. The browser consent screen and the user's own
   permissions remain the real authorization gate.
+- **Browser origins:** a request that relies on the session cookie (a cookie and
+  no bearer token) and carries an `Origin` header is served only when that origin
+  is one of the platform's: `APP_URL`, or an entry of `TRUSTED_ORIGINS`. Any other
+  value, `null` included, gets a `403` before the credentials are read. A request
+  with an access token or an API key is judged by it alone, and one with no
+  credential gets the usual `401`, whatever their `Origin`. MCP asks for a `403`
+  on every invalid `Origin`; the platform limits it to the cookie, the only
+  credential a browser attaches by itself, because a hosted client may send an
+  origin of its own with its token. A web page of your own still needs its origin
+  in [`TRUSTED_ORIGINS`](../ENV.md), whatever its credential: CORS lets no other
+  page read an answer.
 
 ---
 
@@ -266,15 +335,15 @@ is still a `start_run` call, which your client may ask you to approve.
 The server declares the MCP Skills extension (`io.modelcontextprotocol/skills`,
 SEP-2640) in `capabilities.extensions` of its `server/discover` result (2026-07-28)
 or its `initialize` result (2025), together with the `resources` capability.
-Claude Code (v2.1.331+, public beta) loads a server's skills natively only from
-a server that speaks 2026-07-28 and declares the extension: a connected
-Appstrate server offers its skills as `/<server-name>:<skill>`, with no plugin
-and no sync. Whether they load depends on Claude Code (surface, plan,
-administrator settings); its [MCP documentation](https://code.claude.com/docs/en/mcp)
-has the current conditions. When signed in on a Team or Enterprise plan, MCP
-skills are off until an administrator turns them on (for servers other than
-claude.ai connectors, by setting `disableDirectMcpSkills` to `false` in managed
-settings).
+Claude Code loads a server's skills natively only from a server that speaks
+2026-07-28 and declares the extension: a connected Appstrate server offers its
+skills as `/<server-name>:<skill>`, with no plugin and no sync. Whether they load
+depends on its version, your plan and the kind of session, and an administrator
+may have to turn them on: its
+[MCP documentation](https://code.claude.com/docs/en/mcp#use-skills-from-mcp-servers)
+has the current conditions.
+
+What the server exposes:
 
 - **`skills/list`** returns the published definition of every skill you may
   read in the spaces the connection reaches (the space of a space URL, every
@@ -349,13 +418,14 @@ Code `deny` permission rule on the server's skills, in `/permissions`:
 command, the part before `:` in the `/` menu: for the Appstrate plugin's server
 it is `plugin_appstrate_appstrate` (`Skill(mcp__plugin_appstrate_appstrate__*)`,
 `Skill(plugin_appstrate_appstrate:<skill>)`), and for a server added by hand it
-is the name given to `claude mcp add`. Alternatively, drop the plugin and add
-the server by hand
-with `claude mcp add` (native skills only, no synced files). An administrator
-can turn MCP skills off for the organization with the `disableDirectMcpSkills`
-managed setting. The sync stays: it also feeds the targets MCP skills do not
-reach (`appstrate code sync --target codex` and `--target claude-user`) and the
-setups where Claude Code does not load MCP skills.
+is the name given to `claude mcp add`. The plugin's copy is the one to keep:
+Claude Code ignores [some features](https://code.claude.com/docs/en/skills#skills-from-mcp-servers)
+in a server's. Without the plugin, add the server by hand with `claude mcp add`
+(native skills only, no synced files). An administrator can turn MCP skills off
+for the organization with the `disableDirectMcpSkills` managed setting. The sync
+stays: it also feeds the targets MCP skills do not reach (`appstrate code sync
+--target codex` and `--target claude-user`) and the setups where Claude Code does
+not load MCP skills.
 
 ## The tool surface
 
@@ -440,9 +510,49 @@ without closing its HTTP connection (MCP SDK clients: their per-call timeout
 only sends `notifications/cancelled` in a new POST, which a stateless server
 cannot match to the call) leaves the server waiting until the wait ends; the
 run itself is unaffected, so read it back with `getRun` rather than launching
-it again. The MCP tasks extension (`io.modelcontextprotocol/tasks`), which
-would let a client poll a long call natively, is the future target for long
-runs; Appstrate does not implement it yet.
+it again. A client that supports MCP tasks avoids this: see below.
+
+### Runs as tasks
+
+A client that declares the MCP tasks extension (`io.modelcontextprotocol/tasks`)
+does not hold the `start_run` call open. The server offers the extension in
+`server/discover`, on 2026-07-28 only, to a caller who is offered `start_run`.
+
+- **Launch.** `start_run` answers with a task as soon as the run is launched. A
+  `wait` above `0` has no other effect; `wait: 0` returns the run right after the
+  launch, with no task. A launch the platform refuses is the same tool error as
+  without tasks.
+- **Follow.** The client polls `tasks/get`. A run still going is `working`, and
+  `statusMessage` is its latest `log` line, else the tool it is calling.
+  Respect `pollIntervalMs`: the polls count against the endpoint's limit of 120
+  requests a minute per caller.
+- **Result.** When the run ends, the task is `completed` and its `result` is what
+  `start_run` returns for a finished run, one that failed or timed out included. A
+  cancelled run is a `cancelled` task, with no result. The task has no time limit
+  of its own; the run keeps its own timeout.
+- **Cancel.** `tasks/cancel` cancels the run, as `cancelRun` does, and needs
+  `runs:cancel`. On a run that already ended, it is acknowledged and changes
+  nothing.
+- **Warnings.** The result's `warnings` name the integrations the run started
+  without, or used without a connection, with the reason's code and title. The
+  full sentences, and the warnings about the run itself
+  (`skill_scripts_need_sandbox`, `skills_fill_context`, `timeout_capped`), are only
+  in the `statusMessage` of the answer that creates the task. A client may not
+  show it.
+- **Access.** The task is the run: it appears in the dashboard, outlives the
+  client's connection, and can be read again later by whoever may read the run.
+  `tasks/*` needs `mcp:invoke`. A task you may not read answers `-32602`
+  `Task not found`, as an unknown one does. A run asks its client for nothing, so
+  `tasks/update` is acknowledged and ignored.
+
+Nothing changes for a client that does not declare the extension, for a 2025
+client and for the dashboard's chat: `start_run` waits within `wait`, as above.
+
+Claude Code supports MCP tasks, under the conditions its
+[documentation](https://code.claude.com/docs/en/mcp#mcp-tasks-that-run-on-the-server)
+lists. Stopping the task there cancels the run; exiting Claude Code does not.
+
+### Integration tools outside a run
 
 `call_integration_tool` and the `integration_tool` kind of `search` and
 `describe` are the credential proxy
@@ -662,7 +772,17 @@ role. Runs keep their connections there:
   authentication its provider documents on the integration), the server asking
   for a credential of an integration whose connection is optional, called
   without one because you have none in reach, `upstream_connection_required`,
-  any other server fault `bad_gateway`. Either refusal answers a `401`, or a
+  any other server fault `bad_gateway`. Its `detail` says when the server
+  answered something other than the tool's result. Under `bad_gateway`: a
+  malformed result; a request for more input, which the platform cannot give (the
+  same call gets the same answer, but arguments that leave nothing to ask may
+  pass); or a task, which the platform cannot follow (the tool may be running, so
+  calling again could run it twice). Under `upstream_mcp_error`: -32021, a client
+  capability the server requires and the platform does not have; and -32042, a step
+  the user has to complete on a page of the provider before the call can succeed,
+  with the page's address when it is an `https:` one. The platform did not check
+  that address: show it to the user, who alone decides to open it. `upstream_credential_rejected`, `upstream_authentication_required` and
+  `upstream_connection_required` answer a `401`, or a
   `403` whose challenge says `insufficient_scope`; a bare `403` is
   `bad_gateway`. Connect an account on the integration, through
   `errors[0].connect_url` when present. Outside a run, only a Streamable HTTP

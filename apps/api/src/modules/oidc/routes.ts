@@ -36,6 +36,7 @@ import { logger } from "../../lib/logger.ts";
 import { EncryptionKeyUnavailableError } from "../../lib/stored-credential.ts";
 import { getClientIp } from "../../lib/client-ip.ts";
 import { appendSetCookies, getSessionForwardingCookies } from "../../lib/auth-cookies.ts";
+import { parseMcpResourceUri } from "../../lib/audiences.ts";
 import { getPublicAppOrigin } from "../../lib/public-url.ts";
 import { db } from "@appstrate/db/client";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@appstrate/db/password-policy";
@@ -93,7 +94,7 @@ import {
   type SocialProviderId,
 } from "./services/social.ts";
 import { isBlockedHost, resolveAndCheckHost } from "@appstrate/core/ssrf";
-import { getOidcAuthApi } from "./auth/api.ts";
+import { getOidcAuthApi, isSignedAuthorizationRequest } from "./auth/api.ts";
 import {
   BA_MAGIC_LINK_VERIFY_PATH,
   CREDENTIAL_CHANGE_REVOCATION_FAILED,
@@ -2130,20 +2131,70 @@ export function createOidcRouter() {
       "L'identifiant de l'espace est manquant. Veuillez relancer la connexion depuis l'espace.",
   };
 
-  router.get("/api/oauth/consent", rateLimitByIp(60), async (c) => {
+  interface ConsentRequest {
+    ctx: PageContext;
+    /** The signed query, as the provider's consent endpoint takes it. */
+    query: string;
+    params: URLSearchParams;
+    redirectUri: string;
+  }
+
+  /** An authorization request the server signed; an error page for any other. */
+  const loadConsentRequest = async (c: Context<AppEnv>): Promise<ConsentRequest | Response> => {
     const page = await loadPageContext(c, { missingClientId: CONSENT_MISSING_CLIENT });
     if (page instanceof Response) return page;
-    const { url, ctx } = page;
-    const scope = url.searchParams.get("scope") ?? "openid";
+    const { search, searchParams: params } = page.url;
+    const query = search.slice(1);
+    const redirectUri = params.get("redirect_uri");
+    if (redirectUri && (await isSignedAuthorizationRequest(query))) {
+      return { ctx: page.ctx, query, params, redirectUri };
+    }
+    return c.html(
+      renderErrorPage({
+        title: "Page d'autorisation invalide",
+        message:
+          "Cette demande d'autorisation est invalide ou a expiré. Veuillez relancer la connexion depuis l'application.",
+      }).value,
+      400,
+    );
+  };
+
+  const consentPage = async (
+    c: Context<AppEnv>,
+    { ctx, query, params, redirectUri }: ConsentRequest,
+    error?: string,
+  ): Promise<Response> => {
+    const { client } = ctx;
+    const selfRegistered = await isSelfServiceClient(client.clientId);
+    // A token request may name any of these resources, and no other.
+    const resources = params.getAll("resource");
+    const body = renderConsentPage({
+      clientName: client.name ?? client.clientId,
+      scopes: (params.get("scope") ?? "").split(/\s+/).filter(Boolean),
+      clientLevel: client.level,
+      // A self-registered client is granted no other kind of token, whatever its request names.
+      mcpBound:
+        selfRegistered || (resources.length > 0 && resources.every((r) => parseMcpResourceUri(r))),
+      selfRegistered: selfRegistered ? { clientId: client.clientId, redirectUri } : null,
+      action: `/api/oauth/consent?${query}`,
+      branding: ctx.branding,
+      csrfToken: ctx.csrfToken,
+      error,
+    });
+    return c.html(body.value, error ? 403 : 200);
+  };
+
+  router.get("/api/oauth/consent", rateLimitByIp(60), async (c) => {
+    const request = await loadConsentRequest(c);
+    if (request instanceof Response) return request;
 
     // First-party clients skip the consent screen — the user already trusts
     // the platform SPA or an admin-designated first-party app.
-    if (ctx.client.isFirstParty) {
-      const oauthQuery = url.search.startsWith("?") ? url.search.slice(1) : url.search;
+    if (request.ctx.client.isFirstParty) {
       const authApi = getOidcAuthApi();
       try {
         const consentResponse = (await authApi.oauth2Consent({
-          body: { accept: true, oauth_query: oauthQuery },
+          body: { accept: true, oauth_query: request.query },
           request: c.req.raw,
           headers: c.req.raw.headers,
           asResponse: true,
@@ -2162,56 +2213,29 @@ export function createOidcRouter() {
       }
     }
 
-    const scopes = scope.split(/\s+/).filter(Boolean);
-    const body = renderConsentPage({
-      clientName: ctx.client.name ?? ctx.client.clientId,
-      scopes,
-      clientLevel: ctx.client.level,
-      action: `/api/oauth/consent${url.search}`,
-      branding: ctx.branding,
-      csrfToken: ctx.csrfToken,
-    });
-    return c.html(body.value);
+    return consentPage(c, request);
   });
 
   router.post("/api/oauth/consent", rateLimitByIp(60), async (c) => {
-    const page = await loadPageContext(c, { missingClientId: CONSENT_MISSING_CLIENT });
-    if (page instanceof Response) return page;
-    const { url, ctx } = page;
+    const request = await loadConsentRequest(c);
+    if (request instanceof Response) return request;
+    const { ctx, query, params, redirectUri } = request;
 
     const form = await c.req.parseBody();
     if (!verifyCsrfToken(c, readFormString(form, "_csrf"))) {
       // Re-render the consent page instead of returning JSON — the user
       // submitted a form (browser context), not an API call.
-      const scope = url.searchParams.get("scope") ?? "openid";
-      const body = renderConsentPage({
-        clientName: ctx.client.name ?? ctx.client.clientId,
-        scopes: scope.split(/\s+/).filter(Boolean),
-        clientLevel: ctx.client.level,
-        action: `/api/oauth/consent${url.search}`,
-        branding: ctx.branding,
-        csrfToken: ctx.csrfToken,
-        error: "Votre session a expiré. Veuillez réessayer.",
-      });
-      return c.html(body.value, 403);
+      return consentPage(c, request, "Votre session a expiré. Veuillez réessayer.");
     }
 
     const accept = readFormString(form, "accept") === "true";
-    const oauthQuery = url.search.startsWith("?") ? url.search.slice(1) : url.search;
-    if (!oauthQuery) {
-      throw invalidRequest(
-        "consent page must be reached from the OAuth authorize endpoint — missing signed query",
-      );
-    }
-
-    const consentParams = new URLSearchParams(oauthQuery);
     logger.info("oidc: consent decision", {
       module: "oidc",
       audit: true,
       decision: accept ? "accept" : "deny",
-      clientId: consentParams.get("client_id") ?? undefined,
-      scope: consentParams.get("scope") ?? undefined,
-      redirectUri: consentParams.get("redirect_uri") ?? undefined,
+      clientId: ctx.client.clientId,
+      scope: params.get("scope") ?? undefined,
+      redirectUri,
       ip: getClientIp(c),
       userAgent: c.req.header("user-agent") ?? "unknown",
       requestId: c.get("requestId"),
@@ -2221,7 +2245,7 @@ export function createOidcRouter() {
     let consentResponse: Response;
     try {
       consentResponse = (await authApi.oauth2Consent({
-        body: { accept, oauth_query: oauthQuery },
+        body: { accept, oauth_query: query },
         request: c.req.raw,
         headers: c.req.raw.headers,
         asResponse: true,
@@ -2229,7 +2253,7 @@ export function createOidcRouter() {
     } catch (err) {
       if (err instanceof UnverifiedEmailConflictError) {
         const loginPage = renderLoginPage({
-          queryString: `?${oauthQuery}`,
+          queryString: `?${query}`,
           branding: ctx.branding,
           csrfToken: ctx.csrfToken,
           socialProviders: ctx.socialProviders,

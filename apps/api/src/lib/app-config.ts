@@ -61,8 +61,9 @@ export function buildAppConfig(): AppConfig {
           },
         }
       : {}),
-    // The SPA's post-login `?redirect=` allowlist: `APP_URL`'s own origin
-    // (already normalised to one by the env schema) plus `TRUSTED_ORIGINS`.
+    // The SPA's post-login `?redirect=` allowlist, and the origins `mcpOriginGuard`
+    // trusts: `APP_URL`'s own (already normalised to one by the env schema) plus
+    // `TRUSTED_ORIGINS`.
     trustedOrigins: [...new Set([env.APP_URL, ...env.TRUSTED_ORIGINS])],
     version: getVersionInfo(),
   };

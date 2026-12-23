@@ -81,6 +81,7 @@ import {
   type ResolvedConnectionMap,
   type RunIntegrationUnbound,
 } from "@appstrate/core/integration";
+import type { RunIntegrationUnboundWire } from "@appstrate/shared-types";
 import { ApiError, type ResolutionFieldError, type ValidationFieldError } from "../lib/errors.ts";
 import { actorFromIds, actorOwns, type Actor } from "../lib/actor.ts";
 import { CONNECTION_LABEL_MAX } from "../lib/connection-label.ts";
@@ -1540,6 +1541,20 @@ const TITLE_BY_CODE: Record<ResolutionItem["code"], string> = {
   integration_unbound: "Integration Bound To No Connection — Run Proceeds Without It",
   integration_served_without_connection: "Integration Served Without A Connection",
 };
+
+/**
+ * The launch warning a run recorded in `integrations_unbound`, without the detail it did not keep:
+ * its `message` is the code's title.
+ */
+export function recordedLaunchWarning(unbound: RunIntegrationUnboundWire): ResolutionFieldError {
+  const { integration_package_id: integrationId, code, source } = unbound;
+  return translateResolutionError({
+    integrationId,
+    code,
+    ...(source ? { source } : {}),
+    message: TITLE_BY_CODE[code],
+  });
+}
 
 async function buildRequirement(
   entry: ManifestIntegrationEntry,

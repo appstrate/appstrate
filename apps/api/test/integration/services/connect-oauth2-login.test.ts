@@ -23,6 +23,7 @@ import {
   integrationConnections,
   integrationOauthClients,
   orgIntegrationDefaults,
+  packages,
 } from "@appstrate/db/schema";
 import { truncateAll, db } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
@@ -697,6 +698,34 @@ describe("OAuth2Strategy — connect.login acquisition", () => {
     expect((err as ApiError).message).toContain("may have redeemed the submitted grant");
     expect((err as ApiError).extensions?.grant_may_be_redeemed).toBe(true);
     expect(await db.select().from(integrationConnections)).toHaveLength(0);
+  });
+
+  it("sends no grant with credentials entered for another server", async () => {
+    const at = (base: string) =>
+      manifest(base, {
+        name: ORG_CLIENT,
+        auth: { token_endpoint_auth_method: "client_secret_post" },
+      });
+    await seed(at("https://former.example.com"));
+    await createIntegrationOAuthClient(
+      { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+      ORG_CLIENT,
+      "primary",
+      { clientId: "org-client", clientSecret: "org-secret" },
+      { governor: SYSTEM_GOVERNOR },
+    );
+    await db
+      .update(packages)
+      .set({ draftManifest: at(upstream.base) })
+      .where(eq(packages.id, ORG_CLIENT));
+
+    const err = await submit(
+      { refresh_token: "rt-submitted" },
+      { ...connectCtx, integrationId: ORG_CLIENT },
+    );
+
+    expect(err).toMatchObject({ status: 409, code: "oauth_client_server_changed" });
+    expect(upstream.tokenRequests()).toBe(0);
   });
 
   it("refuses an auth whose client secret cannot be decrypted as a 403, without calling the server", async () => {

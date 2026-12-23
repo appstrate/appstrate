@@ -136,10 +136,11 @@ export function sseMessages(text: string): Array<JsonRpcEnvelope & { method?: st
 const INSTANCE_REDIRECT_URI = "http://localhost:9917/callback";
 
 /**
- * A real MCP instance token for `ctx.user` in `ctx.orgId` (a DCR client, the authorization-code
- * flow, the org's MCP audience): the `user` principal an external MCP client holds.
+ * Registers an MCP client (DCR) for the org of `ctx` and returns its id and `authorize`: the
+ * authorization-code flow of `ctx.user`, by default for the org's MCP resource and both MCP scopes.
+ * `scope: undefined` sends a request that names none.
  */
-export async function mintMcpInstanceToken(app: TestAppLike, ctx: TestContext): Promise<string> {
+export async function registerMcpClient(app: TestAppLike, ctx: TestContext) {
   // The org's MCP audience row, as the module writes it when the org is created.
   await mcpModule.events!.onOrgCreate!(ctx.orgId, ctx.user.email);
   // `truncateAll` deleted the signing key the verifier cached: drop the cached key set, which it
@@ -157,14 +158,29 @@ export async function mintMcpInstanceToken(app: TestAppLike, ctx: TestContext): 
     }),
   });
   const { client_id: clientId } = (await registered.json()) as { client_id: string };
-  const { token } = await authorizationCodeFlow(app, {
-    cookie: ctx.cookie,
-    clientId,
-    redirectUri: INSTANCE_REDIRECT_URI,
-    scope: "openid mcp:read mcp:invoke",
-    resource: getMcpOrgResourceUri(ctx.orgId),
-  });
-  return String(token.access_token);
+  const authorize = (request: { scope?: string | undefined; resource?: string } = {}) =>
+    authorizationCodeFlow(app, {
+      cookie: ctx.cookie,
+      clientId,
+      redirectUri: INSTANCE_REDIRECT_URI,
+      scope: "openid mcp:read mcp:invoke",
+      resource: getMcpOrgResourceUri(ctx.orgId),
+      ...request,
+    });
+  return { clientId, authorize };
+}
+
+/**
+ * A real MCP instance token for `ctx.user` in `ctx.orgId`: the `user` principal an external MCP
+ * client holds. See {@link registerMcpClient} for `request`.
+ */
+export async function mintMcpInstanceToken(
+  app: TestAppLike,
+  ctx: TestContext,
+  request: { scope?: string | undefined; resource?: string } = {},
+): Promise<string> {
+  const { authorize } = await registerMcpClient(app, ctx);
+  return String((await authorize(request)).token.access_token);
 }
 
 /**

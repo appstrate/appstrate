@@ -1,8 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import { toolCallEnd, wrapClient, type CallToolResult } from "../src/index.ts";
-import { createInProcessPair } from "../src/testing.ts";
+import {
+  createMcpHttpClient,
+  httpStatusOf,
+  invalidResultOf,
+  toolCallEnd,
+  wrapClient,
+  type CallToolResult,
+} from "../src/index.ts";
+import { createInProcessPair, handlerFetch, modernMcpHandler } from "../src/testing.ts";
 
 /** The end of a call of `tool`, over a real client that gives up after 20 ms. */
 async function endOf(tool: string, signal?: AbortSignal) {
@@ -59,5 +66,52 @@ describe("toolCallEnd", () => {
     expect(await ended(slow)).toMatchObject({ error: null, outcome: "upstream_timeout" });
     const gone = new Error("runner gone");
     expect(await ended(gone)).toEqual({ error: null, outcome: undefined, cause: gone });
+  });
+});
+
+describe("an answer the client cannot take as the call's result", () => {
+  let hosts = 0;
+  /** How a call of a 2026-07-28 server answering `result` ends, and its error. */
+  async function callAnswered(result: object) {
+    const base = modernMcpHandler();
+    const client = await createMcpHttpClient(`http://end-${++hosts}.test.invalid/mcp`, {
+      fetch: handlerFetch(async (request) => {
+        const { id, method } = JSON.parse(await request.clone().text()) as Record<string, unknown>;
+        return method === "tools/call"
+          ? Response.json({ jsonrpc: "2.0", id, result })
+          : base(request);
+      }),
+    });
+    try {
+      const call = client.callTool({ name: "any" });
+      const error = await call.then(
+        () => undefined,
+        (err: unknown) => err,
+      );
+      return { end: await toolCallEnd(call, undefined), error };
+    } finally {
+      await client.close();
+    }
+  }
+
+  it("is a failed call, said as what the server answered and as no HTTP refusal", async () => {
+    const elicit = { method: "elicitation/create", params: { mode: "form", message: "Which?" } };
+    for (const [result, said] of [
+      [
+        { resultType: "input_required", inputRequests: { "HTTP 401": elicit } },
+        /^asked for more input before completing the call/,
+      ],
+      [{ resultType: "task", taskId: "t1", status: "working" }, /^answered with a task/],
+      [
+        { resultType: "HTTP\n401", content: [] },
+        /^answered with a result of type 'HTTP 401', which this client does not support/,
+      ],
+      [{ content: [] }, /^answered a malformed result: /],
+    ] as const) {
+      const { end, error } = await callAnswered(result);
+      expect(end).toEqual({ error: true });
+      expect(invalidResultOf(error)).toMatch(said);
+      expect(httpStatusOf(error)).toBeUndefined();
+    }
   });
 });
