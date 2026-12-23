@@ -276,6 +276,63 @@ describe("the replay", () => {
     expect((send(payload) as typeof payload).messages[0]).toEqual(payload.messages[0]);
   });
 
+  // Pi writes the announcement itself in the Gemini case below.
+  it("drops pi-ai's announcement of a tool's images with them, and no other text", () => {
+    const announced = "(see attached image)";
+    const say = (value: string) => ({ type: "text", text: value });
+    const cache_control = { type: "ephemeral" };
+    const url = { type: "image_url", image_url: { url: "x" } };
+    const anthropic = (content: unknown) => [
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "t", content }] },
+    ];
+    const mistral = (content: unknown) => [{ role: "tool", toolCallId: "t", content }];
+    // Tool messages are text only: the images follow in a user message.
+    const completions = (content: unknown, file: unknown) => [
+      { role: "tool", tool_call_id: "t", content },
+      { role: "user", content: [say("Attached image(s) from tool result:"), file] },
+    ];
+    const pointer = say(IMAGE_POINTER);
+    const cases: [string, unknown[], unknown[]][] = [
+      ["anthropic-messages", anthropic([say(announced), image]), anthropic([pointer])],
+      ["mistral-conversations", mistral([say(announced), url]), mistral([pointer])],
+      [
+        "mistral-conversations",
+        mistral([say(`[tool error] ${announced}`), url]),
+        mistral([say("[tool error]"), pointer]),
+      ],
+      ["openai-completions", completions(announced, url), completions(IMAGE_POINTER, pointer)],
+      [
+        "openai-completions",
+        completions([{ ...say(announced), cache_control }], url),
+        completions([{ ...pointer, cache_control }], pointer),
+      ],
+      [
+        "anthropic-messages",
+        anthropic([say(`Chart ${announced}`), image]),
+        anthropic([say(`Chart ${announced}`), pointer]),
+      ],
+      [
+        "anthropic-messages",
+        [{ role: "user", content: [say(announced), image] }],
+        [{ role: "user", content: [say(announced), pointer] }],
+      ],
+    ];
+    for (const [api, messages, replayed] of cases) {
+      const { send, fail } = harness(api);
+      expect(fail({ messages }, "400 bad image")).toBe(true);
+      expect(send({ messages })).toEqual({ messages: replayed });
+    }
+  });
+
+  it("keeps the announcement of images it still sends", () => {
+    const { send, fail } = harness();
+    const content = [{ type: "text", text: "(see attached image)" }, image];
+    const result = { role: "user", content: [{ type: "tool_result", content }] };
+    const payload = { messages: [result, { role: "user", content: [pdf] }] };
+    fail(payload, "400 bad document");
+    expect((send(payload) as typeof payload).messages[0]).toEqual(result);
+  });
+
   it("succeeds when Pi's own retry of a transiently failed replay succeeds", () => {
     const { refusal, send, end, settle, fail } = harness();
     fail(withImage, "400 Could not process image");
@@ -503,6 +560,21 @@ describe("on Gemini", () => {
       ]);
       end("stop");
       expect(refusal.withheldKinds().sort()).toEqual(["image", "pdf"]);
+    }
+  });
+
+  it("puts the pointer in place of Pi's announcement of a tool's only image", async () => {
+    for (const model of [GEMINI_4, GEMINI_2_5]) {
+      const { send, end, settle } = turnOn(model, () => [png]);
+      const answered = ({ contents }: Awaited<ReturnType<typeof send>>) =>
+        contents[2]!.parts[0]!.functionResponse;
+      const first = await send();
+      expect(answered(first)).toMatchObject({ response: { output: "(see attached image)" } });
+      end("error", first.error, "google");
+      expect(settle()).toEqual(REPLAY);
+      const replayed = await send();
+      expect(answered(replayed)).toMatchObject({ response: { output: IMAGE_POINTER } });
+      expect(JSON.stringify(replayed.contents.slice(2))).not.toContain(IMAGE_DATA);
     }
   });
 

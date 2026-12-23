@@ -32,6 +32,9 @@ const WITHHELD: Record<FileKind, string> = {
   pdf: "[PDF withheld: the provider rejected the request carrying it]",
 };
 
+/** pi-ai's text for a tool result that holds only images; its Mistral adapter marks a failed one. */
+const IMAGES_ANNOUNCED = /^(\[tool error\] )?\(see attached image\)$/;
+
 /** Where a payload keeps its conversation, across the APIs: never its tool schemas. */
 const CONVERSATION_KEYS = ["messages", "input", "contents"];
 /**
@@ -80,11 +83,44 @@ function withhold(value: unknown, kinds: ReadonlySet<FileKind>, parts: WireParts
     const { cache_control } = value as { cache_control?: unknown };
     return { ...parts.writeText(WITHHELD[kind]), ...(cache_control ? { cache_control } : {}) };
   }
-  return rewriteKeys(value, PART_KEYS, (held, key) =>
-    key === "functionResponse"
-      ? withholdFromResult(held as GeminiToolResult, kinds, parts)
-      : withhold(held, kinds, parts),
+  const { role, type } = value as Item;
+  const toolResult = role === "tool" || type === "tool_result";
+  return rewriteKeys(value, PART_KEYS, (held, key) => {
+    if (key === "functionResponse") {
+      return withholdFromResult(held as GeminiToolResult, kinds, parts);
+    }
+    return toolResult && key === "content"
+      ? withholdFromToolContent(held, kinds, parts)
+      : withhold(held, kinds, parts);
+  });
+}
+
+/**
+ * A tool result's text without the announcement of images now withheld. `pointed`: their pointers
+ * are in the same result; else they follow in a user turn, and the text cannot be left empty.
+ */
+function withoutAnnouncement(text: string, kinds: ReadonlySet<FileKind>, pointed: boolean): string {
+  if (!kinds.has("image")) return text;
+  return text.replace(IMAGES_ANNOUNCED, (_, failed: string = "") =>
+    pointed ? failed.trimEnd() : failed + WITHHELD.image,
   );
+}
+
+/** The content of a tool result on the APIs whose parts have a `type`: a text, or parts. */
+function withholdFromToolContent(
+  content: unknown,
+  kinds: ReadonlySet<FileKind>,
+  parts: WireParts,
+): unknown {
+  if (typeof content === "string") return withoutAnnouncement(content, kinds, false);
+  if (!Array.isArray(content)) return content;
+  const pointed = content.some((part) => parts.fileKindOf(part) === "image");
+  return content.flatMap((part) => {
+    const text = parts.textOf(part);
+    if (text === undefined) return [withhold(part, kinds, parts)];
+    const kept = withoutAnnouncement(text, kinds, pointed);
+    return kept || !text ? [{ ...part, ...parts.writeText(kept) }] : [];
+  });
 }
 
 /** A Gemini tool result takes no text among its files: the pointers join its text. */
@@ -100,8 +136,13 @@ function withholdFromResult(
     pointers.push(WITHHELD[kind]);
     return false;
   });
+  const text = withoutAnnouncement(
+    toolResultText(result),
+    kinds,
+    pointers.includes(WITHHELD.image),
+  );
   return {
-    ...withToolResultText(result, [toolResultText(result), ...pointers].join("\n")),
+    ...withToolResultText(result, [...(text ? [text] : []), ...pointers].join("\n")),
     ...(kept.length ? { parts: kept } : {}),
   };
 }
