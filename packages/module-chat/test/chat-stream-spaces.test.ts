@@ -2,8 +2,8 @@
 
 /**
  * A turn across its acting set through `handleChatStream`: the organization endpoint and the
- * ceiling over the spaces the turn acts in, what the context block details and records, the
- * origin space and the limit, the spaces a turn touches, and the skills across spaces.
+ * ceiling over the spaces the turn acts in, what the context block details, the origin space and
+ * the limit, the spaces a turn touches, and the skills across spaces.
  */
 
 import { describe, it, expect, beforeEach, spyOn } from "bun:test";
@@ -15,7 +15,6 @@ import type { ReachableSpaceGrant } from "@appstrate/core/module";
 import { spaceIdRefusal } from "@appstrate/core/mcp-spaces";
 import { seedRun, seedSpace } from "../../../apps/api/test/helpers/seed.ts";
 import type { TestContext } from "../../../apps/api/test/helpers/auth.ts";
-import type { ChatEngine } from "../src/chat-stream.ts";
 import { drainTurns } from "../src/inflight.ts";
 import { mintSessionId } from "../src/session-id.ts";
 import { chatLoopbackStrategy } from "../src/loopback-auth.ts";
@@ -184,36 +183,31 @@ describe("a turn across the acting set", () => {
       expect(await h.touchedSpacesOf(sessionId)).toEqual([]);
     });
 
-    it("details every space when the turn asks, recording each that showed an entry before the model reads it", async () => {
+    it("details every space when the turn asks, and ties none of them to the conversation", async () => {
       const sessionId = mintSessionId();
       const asked: string[] = [];
-      const { engine: scripted, calls } = scriptedEngine();
-      // Queued when inference starts: a touch written later would land after this read.
-      let touchedAtInference: Promise<string[]> | undefined;
-      const engine: ChatEngine = (input) => {
-        touchedAtInference = h.touchedSpacesOf(sessionId);
-        return scripted(input);
-      };
-      const res = await postChat(sessionId, undefined, engine, {
-        dispatch: holding({ [spaceB]: "@acme/beta" }, asked),
-        body: { spaceId: ctx.defaultSpaceId, context_all_spaces: true },
-        reachable: runningInBoth(),
-      });
+      const { res, calls } = await turn(
+        sessionId,
+        {
+          dispatch: holding({ [spaceB]: "@acme/beta" }, asked),
+          body: { spaceId: ctx.defaultSpaceId, context_all_spaces: true },
+        },
+        runningInBoth(),
+      );
       expect(res.status).toBe(202);
       await drainTurns();
       await drainTurns();
       // Gamma is outside the acting set: never read.
       expect(asked.sort()).toEqual([ctx.defaultSpaceId, spaceB].sort());
       expect(calls[0]!.system).toContain("- `@acme/beta` — in Beta");
-      // Beta put an agent into the conversation, recorded before inference; Alpha is its origin.
-      expect(await touchedAtInference).toEqual([spaceB]);
+      expect(await h.touchedSpacesOf(sessionId)).toEqual([]);
     });
 
     it("details every space again in a turn an ended run wakes, as the last send asked", async () => {
       const sessionId = mintSessionId();
       const asked: string[] = [];
       const { engine, calls } = scriptedEngine();
-      // Beta shows nothing, so no turn touches it: only the choice details it.
+      // No turn touches Beta: only the choice details it.
       const overrides = {
         dispatch: holding({ [ctx.defaultSpaceId]: "@acme/alpha" }, asked),
         reachable: runningInBoth(),
@@ -288,42 +282,6 @@ describe("a turn across the acting set", () => {
         expect(calls[0]!.system).not.toContain("@acme/beta");
         expect(await h.touchedSpacesOf(sessionId)).toEqual([]);
       });
-
-      it("is read with every space but, unlike them, never recorded", async () => {
-        const sessionId = mintSessionId();
-        const asked: string[] = [];
-        const res = await postChat(sessionId, undefined, scriptedEngine().engine, {
-          dispatch: holding({ [personalId]: "@acme/mine", [spaceB]: "@acme/beta" }, asked),
-          body: { spaceId: ctx.defaultSpaceId, context_all_spaces: true },
-          reachable: withPersonal,
-        });
-        expect(res.status).toBe(202);
-        await drainTurns();
-        await drainTurns();
-        expect(asked.sort()).toEqual([ctx.defaultSpaceId, spaceB, personalId].sort());
-        expect(await h.touchedSpacesOf(sessionId)).toEqual([spaceB]);
-      });
-    });
-
-    it("records nothing for every space when its claim refuses the turn", async () => {
-      const sessionId = mintSessionId();
-      await ensureSession(sessionId, ctx.orgId, ctx.user.id, [ctx.defaultSpaceId, spaceB]);
-      const { engine, calls } = scriptedEngine();
-      const res = await postChat(sessionId, undefined, engine, {
-        dispatch: holding({ [spaceB]: "@acme/beta" }, []),
-        body: { context_all_spaces: true },
-        reachable: runningInBoth(),
-        resolveChatModel: async () => {
-          await db
-            .update(chatSessions)
-            .set({ activeStreamId: "strm_live" })
-            .where(eq(chatSessions.id, sessionId));
-          return { subscription: false };
-        },
-      });
-      expect(res.status).toBe(409);
-      expect(calls).toEqual([]);
-      expect(await h.touchedSpacesOf(sessionId)).toEqual([]);
     });
 
     it("details a space the conversation touched earlier without being asked", async () => {
@@ -341,22 +299,6 @@ describe("a turn across the acting set", () => {
       await drainTurns();
       expect(asked).toEqual([spaceB]);
       expect(calls[0]!.system).toContain("- `@acme/beta` — in Beta");
-    });
-
-    it("records no space whose details showed no entry", async () => {
-      const sessionId = mintSessionId();
-      const { res } = await turn(
-        sessionId,
-        {
-          dispatch: holding({}, []),
-          body: { spaceId: ctx.defaultSpaceId, context_all_spaces: true },
-        },
-        runningInBoth(),
-      );
-      expect(res.status).toBe(202);
-      await drainTurns();
-      await drainTurns();
-      expect(await h.touchedSpacesOf(sessionId)).toEqual([]);
     });
   });
 

@@ -8,6 +8,10 @@ import {
   turnEnd,
   userEntry,
 } from "../../helpers/chat-transcript.ts";
+import type { paths } from "../../../apps/web/src/api/schema.d.ts";
+
+type FileDto =
+  paths["/api/files"]["get"]["responses"][200]["content"]["application/json"]["data"][number];
 
 test.use({ hasTouch: true });
 
@@ -144,4 +148,67 @@ test("the desktop's settings button opens the panel the phone's \"+\" opens, wit
   await page.setViewportSize({ width: 375, height: 812 });
   await page.getByTestId("composer-plus").tap();
   await rows();
+});
+
+test("a file named in a reply wraps in the column and opens in a panel that shows its name", async ({
+  authedPage: page,
+  orgOnlyClient,
+  browserCtx,
+}) => {
+  const { orgId, defaultSpaceId } = browserCtx.org;
+  const created = await orgOnlyClient.post(`/orgs/${orgId}/chat/sessions`, { title: "Fichier" });
+  expect(created.status()).toBe(201);
+  const { id } = await created.json();
+  const file: FileDto = {
+    object: "file",
+    id: "file_report_01",
+    uri: "appfile://file_report_01",
+    name: "audit_service_facturation_2026_12_22_version_finale_relue.md",
+    spaceId: defaultSpaceId,
+    purpose: "agent_output",
+    runId: null,
+    chat_session_id: id,
+    packageId: null,
+    mime: "text/markdown",
+    size: 45,
+    preview_kind: "text",
+    createdAt: "2026-12-22T10:00:00Z",
+    expiresAt: null,
+    capabilities: { metadata: true, preview: true, download: true, keep: true, delete: true },
+  };
+  await page.route(/\/api\/(?:orgs\/[^/]+\/)?files(?:[/?]|$)/, (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname.endsWith("/content")) return route.fulfill({ body: "Contenu du rapport" });
+    return route.fulfill({
+      json: pathname.endsWith("/files")
+        ? { object: "list", data: [file], hasMore: false }
+        : { ...file, preview_url: "/preview/files/file_report_01" },
+    });
+  });
+  await mockTranscript(page, orgId, id, [
+    userEntry(1, "Fais le rapport"),
+    assistantText(2, `Voir \`${file.name}\`.`),
+    turnEnd(3),
+  ]);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto(addressesOf(browserCtx.org).chat(ALL_SPACES, id));
+
+  // Not `exact`: the backticks the prose style draws around inline code are part of the name.
+  const name = page.getByRole("button", { name: file.name });
+  const [control, paragraph] = [
+    await name.boundingBox(),
+    await page.getByRole("paragraph").filter({ has: name }).boundingBox(),
+  ];
+  if (!control || !paragraph) throw new Error("The reply does not name the file");
+  expect(control.x + control.width).toBeLessThanOrEqual(paragraph.x + paragraph.width + 1);
+
+  await name.tap();
+  await expect(page.getByText("Contenu du rapport")).toBeVisible();
+  const title = await page.getByTitle(file.name, { exact: true }).boundingBox();
+  const copy = await page
+    .getByRole("button", { name: "Copier le contenu", exact: true })
+    .boundingBox();
+  if (!title || !copy) throw new Error("The panel's header is missing");
+  expect(title.width).toBeGreaterThanOrEqual(120);
+  expect(title.y + title.height).toBeLessThanOrEqual(copy.y);
 });

@@ -478,10 +478,14 @@ export function holdTimers() {
     armed.delete(timer);
     disarm(timer as ReturnType<typeof setTimeout>);
   });
+  const between = (from: number, to: number) =>
+    [...armed].filter(([, { ms }]) => ms >= from && ms <= to);
   return {
+    /** Whether a timer of `from` to `to` ms is armed. */
+    armed: (from: number, to = from): boolean => between(from, to).length > 0,
     /** Fires the armed timers of `from` to `to` ms. Throws when there is none. */
     fire(from: number, to = from): void {
-      const due = [...armed].filter(([, { ms }]) => ms >= from && ms <= to);
+      const due = between(from, to);
       if (due.length === 0) throw new Error(`no timer of ${from} to ${to} ms is armed`);
       for (const [timer, { run }] of due) {
         disarm(timer as ReturnType<typeof setTimeout>);

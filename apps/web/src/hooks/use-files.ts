@@ -124,14 +124,16 @@ export async function fetchFilePage(
 /**
  * A single file's metadata with a freshly-minted `preview_url` (short-lived signed token): never
  * cached, refetched on each open. An explicit `context` is asked in ITS space, which the server
- * judges: the current space's grants do not gate it. Under « Tous les espaces » the file is read
- * through the organization's endpoint, which finds its space.
+ * judges: the current space's grants do not gate it. Under « Tous les espaces », or `spanning` (a
+ * file whose space the caller does not know), it is read through the organization's endpoint,
+ * which finds its space.
  */
-export function useFile(id: string, context?: FileContext) {
+export function useFile(id: string, context?: FileContext, { spanning = false } = {}) {
   const scope = useOrgScope();
   const orgId = useCurrentOrgId();
   const { can } = usePermissions();
-  const across = useAllSpaces() && context === undefined;
+  const allSpaces = useAllSpaces();
+  const across = (allSpaces || spanning) && context === undefined;
   const inSpace = $api.useQuery(
     "get",
     "/api/files/{id}",

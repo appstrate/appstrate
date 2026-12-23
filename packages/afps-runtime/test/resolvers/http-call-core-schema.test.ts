@@ -586,6 +586,42 @@ describe("makeApiCallTool execute() — validation errors surface as ResolverErr
     ]);
   });
 
+  it("types a .json file body as JSON, unless the call types it, and no other file", async () => {
+    const sent: ApiCallRequest[] = [];
+    const tool = makeApiCallTool(
+      (req) => {
+        sent.push(req);
+        return noopCall();
+      },
+      { name: "acme_p__api_call", description: "Call it." },
+    );
+    const headersFor = async (fromFile: string, headers?: Record<string, string>) => {
+      await tool.execute(
+        {
+          method: "POST",
+          target: "https://api.example.com/x",
+          ...(headers ? { headers } : {}),
+          body: { fromFile },
+        },
+        makeCtx(),
+      );
+      const { headers: received, body } = sent.pop()!;
+      expect(body).toEqual({ fromFile });
+      return received;
+    };
+    const json = { "Content-Type": "application/json" };
+    expect(await headersFor("out/record.json")).toEqual(json);
+    expect(await headersFor("RECORD.JSON")).toEqual(json);
+    expect(await headersFor("a.json", { "X-Trace": "1" })).toEqual({ "X-Trace": "1", ...json });
+    for (const name of ["Content-Type", "content-type", "CONTENT-TYPE"]) {
+      const typed = { [name]: "application/vnd.api+json" };
+      expect(await headersFor("a.json", typed)).toEqual(typed);
+    }
+    for (const path of ["a.csv", "a.ndjson", "a.json.gz", "a.json/data", "json"]) {
+      expect(await headersFor(path)).toBeUndefined();
+    }
+  });
+
   it("throws ResolverError RESOLVER_BODY_INVALID when fromFile is not a string", async () => {
     const tool = makeTool();
     try {

@@ -39,6 +39,7 @@ import type {
   OpenThreadItem,
   SelectConversation,
   UploadFile,
+  UseConversationFiles,
   UseFileImageSrc,
 } from "./runtime-context.ts";
 export type {
@@ -58,6 +59,7 @@ export type {
   RunFollower,
   SelectConversation,
   ThreadItem,
+  UseConversationFiles,
 } from "./runtime-context.ts";
 export { ChatConversationList, ChatConversationMenu } from "./thread-list.tsx";
 export { ChatTransportProvider, SelectConversationProvider } from "./runtime-context.ts";
@@ -92,6 +94,7 @@ import {
 } from "./model-store.ts";
 import { ComposerTools } from "./composer-tools.tsx";
 import { canPinSkills } from "../capabilities.ts";
+import { hasReply, ReplyFilesProvider } from "./reply-files.ts";
 import { ConversationSkillsProvider, useConversationSkills } from "./use-conversation-skills.ts";
 import {
   useConversationRuntime,
@@ -169,6 +172,8 @@ export interface ChatPageProps {
    * preview hook, the staged uploader, and the translator for user-facing text.
    */
   useFileImageSrc: UseFileImageSrc;
+  /** The conversation's files (see `UseConversationFiles`). Pass a stable hook. */
+  useConversationFiles: UseConversationFiles;
   uploadFile: UploadFile;
   t: ChatTranslate;
   /** The caller's grants (see `ChatCan`). Pass a stable function. */
@@ -210,6 +215,7 @@ export function ChatPage({
   onOpenFile,
   onOpenThreadItem,
   useFileImageSrc,
+  useConversationFiles,
   uploadFile,
   t,
   can,
@@ -326,6 +332,7 @@ export function ChatPage({
       openFile: onOpenFile,
       openThreadItem: onOpenThreadItem,
       useFileImageSrc,
+      useConversationFiles,
       t,
       can,
       canIn,
@@ -350,6 +357,7 @@ export function ChatPage({
       onOpenFile,
       onOpenThreadItem,
       useFileImageSrc,
+      useConversationFiles,
       t,
       can,
       canIn,
@@ -625,11 +633,13 @@ function ConversationInner({
             <ConversationReadBanner onRetry={transcript.retry} retrying={transcript.retrying} />
           ) : null}
           <div className="min-h-0 flex-1">
-            <Thread
-              composerTools={composerTools}
-              initialComposerDraft={initialComposerDraft}
-              messageQueue={messageQueue}
-            />
+            <ReplyFilesProvider conversationId={props.id} active={hasReply(transcript)}>
+              <Thread
+                composerTools={composerTools}
+                initialComposerDraft={initialComposerDraft}
+                messageQueue={messageQueue}
+              />
+            </ReplyFilesProvider>
           </div>
         </div>
       </TurnResendProvider>

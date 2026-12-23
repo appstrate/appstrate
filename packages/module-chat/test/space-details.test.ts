@@ -59,7 +59,7 @@ describe("formatSpaceDetails", () => {
       needsReconnection: false,
       connections: [{ id: connectionId, label, owned }],
     });
-    const { text, shown } = formatSpaceDetails(
+    const text = formatSpaceDetails(
       [
         detail(PERSO, {
           integrations: [gmail("c1", "Pro", true)],
@@ -80,7 +80,6 @@ describe("formatSpaceDetails", () => {
       ],
       0,
     );
-    expect(shown).toEqual(["spc_p", "spc_v"]);
     expect(text.split("\n")).toEqual([
       SPACE_DETAILS_HEADING,
       "As read at the start of this turn, for Perso, Ventes.",
@@ -97,15 +96,6 @@ describe("formatSpaceDetails", () => {
     ]);
   });
 
-  it("shows the entries of a space that has some, and an empty one shows none", () => {
-    const { shown } = formatSpaceDetails(
-      [detail(PERSO, { connectable: ["@appstrate/slack"] }), detail(VENTES)],
-      0,
-    );
-    // An absence discloses nothing of Ventes: only Perso puts data into the conversation.
-    expect(shown).toEqual(["spc_p"]);
-  });
-
   it("is the same text for the same reads, whatever order the entries came in", () => {
     const a = agent("@acme/a");
     const b = agent("@acme/b");
@@ -115,7 +105,7 @@ describe("formatSpaceDetails", () => {
   });
 
   it("counts a list get_me capped instead of listing its first entries, and says what the role does not read", () => {
-    const { text, shown } = formatSpaceDetails(
+    const text = formatSpaceDetails(
       [
         detail(PERSO, {
           agents: [agent("@acme/a")],
@@ -127,7 +117,6 @@ describe("formatSpaceDetails", () => {
       ],
       0,
     );
-    expect(shown).toEqual(["spc_p"]);
     // The entries get_me happened to list first are not put before the others.
     expect(text).not.toContain("@acme/a");
     expect(text).not.toContain("@appstrate/slack");
@@ -140,7 +129,7 @@ describe("formatSpaceDetails", () => {
     expect(text).toContain("Your role does not read the integrations of Ventes.");
     expect(text).not.toContain("- none");
     // An empty list is said, never left for the model to guess.
-    expect(formatSpaceDetails([detail(PERSO)], 0).text).toContain(
+    expect(formatSpaceDetails([detail(PERSO)], 0)).toContain(
       "- none connected, to connect or usable without a connection",
     );
   });
@@ -151,7 +140,7 @@ describe("formatSpaceDetails", () => {
       name: id,
       standing,
     });
-    const { text } = formatSpaceDetails(
+    const text = formatSpaceDetails(
       [
         detail(PERSO, {
           unauthenticated: [open("@a/p", "pending"), open("@a/u", "unread"), open("@a/e", "empty")],
@@ -175,28 +164,26 @@ describe("formatSpaceDetails", () => {
       name: "Docs",
       standing: published ? ("usable" as const) : ("draft" as const),
     });
-    const { text, shown } = formatSpaceDetails(
+    const text = formatSpaceDetails(
       [
         detail(PERSO, { unauthenticated: [open(true)] }),
         detail(VENTES, { unauthenticated: [open(false)] }),
       ],
       0,
     );
-    expect(shown).toEqual(["spc_p", "spc_v"]);
     expect(text).toContain(
       "- `@acme/docs` (Docs) — usable without a connection in Perso; without a connection: draft only (no tool to call outside a run) in Ventes",
     );
     // A capped list is counted, never cut.
     expect(
-      formatSpaceDetails([detail(PERSO, { unauthenticated: [], unauthenticatedTotal: 20 })], 0)
-        .text,
+      formatSpaceDetails([detail(PERSO, { unauthenticated: [], unauthenticatedTotal: 20 })], 0),
     ).toContain(
       "Integrations usable without a connection are only counted where they outnumber what `get_me` lists: Perso (20); `search` with the space's `space_id` finds them, and an integration listed above may also be usable without one there.",
     );
   });
 
   it("words an integration both to connect and usable without a connection as one clause", () => {
-    const { text } = formatSpaceDetails(
+    const text = formatSpaceDetails(
       [
         detail(PERSO, {
           connectable: ["@acme/docs"],
@@ -217,8 +204,8 @@ describe("formatSpaceDetails", () => {
   it("is the same text whatever order the spaces came in, sorted by name", () => {
     const one = detail(VENTES, { agents: [agent("@acme/b")] });
     const two = detail(PERSO, { agents: [agent("@acme/a")] });
-    const { text } = formatSpaceDetails([one, two], 0);
-    expect(formatSpaceDetails([two, one], 0).text).toBe(text);
+    const text = formatSpaceDetails([one, two], 0);
+    expect(formatSpaceDetails([two, one], 0)).toBe(text);
     expect(text).toContain("for Perso, Ventes.");
   });
 
@@ -240,9 +227,8 @@ describe("formatSpaceDetails", () => {
     const three = [many(VENTES), many(LAB), many(PERSO)];
 
     it("leaves the same detail out of every space, never a space or an entry", () => {
-      const { text, shown } = formatSpaceDetails(three, 0);
+      const text = formatSpaceDetails(three, 0);
       expect(text.length).toBeLessThanOrEqual(CHAT_CONTEXT_DETAILS_BUDGET_CHARS);
-      expect(shown).toEqual(["spc_l", "spc_p", "spc_v"]);
       expect(text).toContain("for Lab, Perso, Ventes.");
       expect(text).toContain(
         "Descriptions and connection labels are left out for room: `get_me` with a space's `space_id` gives them.",
@@ -257,8 +243,7 @@ describe("formatSpaceDetails", () => {
     });
 
     it("counts every space alike when even the names do not fit", () => {
-      const { text, shown } = formatSpaceDetails(three, 0, 1_000);
-      expect(shown).toEqual(["spc_l", "spc_p", "spc_v"]);
+      const text = formatSpaceDetails(three, 0, 1_000);
       expect(text.split("\n")).toEqual([
         SPACE_DETAILS_HEADING,
         "As read at the start of this turn, only counted for room: `get_me` with a space's `space_id` lists them.",
@@ -276,7 +261,7 @@ describe("formatSpaceDetails", () => {
         needsReconnection,
         connections: [],
       });
-      const { text } = formatSpaceDetails(
+      const text = formatSpaceDetails(
         [
           detail(PERSO, {
             integrations: [
@@ -294,12 +279,11 @@ describe("formatSpaceDetails", () => {
 
     it("details no space when not even the counts fit", () => {
       const named = formatSpaceDetails(three, 0, 200);
-      expect(named.shown).toEqual([]);
-      expect(named.text.split("\n")).toEqual([
+      expect(named.split("\n")).toEqual([
         SPACE_DETAILS_HEADING,
         "Not detailed here, for room: `get_me` with a space's `space_id` lists what it holds.",
       ]);
-      expect(formatSpaceDetails(three, 0, 10)).toEqual({ text: "", shown: [] });
+      expect(formatSpaceDetails(three, 0, 10)).toBe("");
     });
   });
 });
@@ -501,10 +485,10 @@ describe("the cap on the spaces read", () => {
   });
 
   it("states how many spaces were not read, whatever the level", () => {
-    const { text } = formatSpaceDetails([detail(PERSO, { agents: [agent("@a/x")] })], 3);
+    const text = formatSpaceDetails([detail(PERSO, { agents: [agent("@a/x")] })], 3);
     expect(text).toContain("3 spaces not read; call `get_me` with `space_id` for one of them.");
-    expect(formatSpaceDetails([detail(PERSO)], 1).text).toContain("1 space not read");
-    expect(formatSpaceDetails([detail(PERSO)], 0).text).not.toContain("not read");
-    expect(formatSpaceDetails([], 2).text).toContain("2 spaces not read");
+    expect(formatSpaceDetails([detail(PERSO)], 1)).toContain("1 space not read");
+    expect(formatSpaceDetails([detail(PERSO)], 0)).not.toContain("not read");
+    expect(formatSpaceDetails([], 2)).toContain("2 spaces not read");
   });
 });

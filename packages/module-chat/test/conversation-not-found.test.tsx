@@ -85,6 +85,7 @@ function render(detail: unknown, can: (permission: string) => boolean): string {
           conversationId="chs_gone"
           onConversationChange={() => {}}
           useFileImageSrc={() => null}
+          useConversationFiles={() => []}
           uploadFile={async () => "upload://upl_1"}
           t={(key) => key}
           can={can}
@@ -131,6 +132,7 @@ describe("a conversation URL the caller has no conversation for", () => {
             conversationId={null}
             onConversationChange={() => {}}
             useFileImageSrc={() => null}
+            useConversationFiles={() => []}
             uploadFile={async () => "upload://upl_1"}
             t={(key) => key}
             can={() => true}
@@ -157,6 +159,7 @@ describe("a new conversation", () => {
             conversationId={null}
             onConversationChange={() => {}}
             useFileImageSrc={() => null}
+            useConversationFiles={() => []}
             uploadFile={async () => "upload://upl_1"}
             t={(key) => key}
             can={() => true}

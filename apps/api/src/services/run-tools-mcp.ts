@@ -25,6 +25,7 @@ import {
 } from "@appstrate/mcp-transport";
 import { recallMemoryOutputSchema, runHistoryOutputSchema } from "@appstrate/core/mcp-result";
 import { listResponse } from "@appstrate/core/list-query";
+import { CHILD_RUN_CALL } from "@appstrate/core/start-run-client";
 import { modelReasoningLevelSchema } from "@appstrate/core/model-generation";
 import {
   isRuntimeBoundIntegration,
@@ -192,7 +193,9 @@ const RUN_TOOLS: RunTool[] = [
     name: "log",
     title: "Log progress",
     description:
-      "Send a progress message to the user. Write naturally — the user reads these in real time.",
+      "Log one line at each step of the work, in the same turn as the step's first tool calls: what " +
+      "starts, and what the step before found. The user reads the lines live, and the run or " +
+      "conversation that launched this one reads them to know where it stands.",
     args: z.object({
       level: z
         .enum(["info", "warn", "error"])
@@ -422,7 +425,7 @@ const RUN_TOOLS: RunTool[] = [
     hostedOnly: true,
     description:
       "Launch a child run of this run and get its result. " +
-      '`{"kind": "inline", "manifest": {"display_name": "…"}, "prompt": "…"}` is enough: the child ' +
+      `\`${CHILD_RUN_CALL}\` is enough: the child ` +
       "can do what this run can, except launch runs, with the same tools, skills, connections, model, " +
       'reasoning level and workspace. `kind: "agent"` launches an agent of this space (`scope` + ' +
       "`name`) with its own. A child knows only what this call gives it and receives nothing more once " +

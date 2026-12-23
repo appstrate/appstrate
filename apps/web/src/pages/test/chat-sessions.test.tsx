@@ -129,6 +129,7 @@ function hostWith(granted: string[]): ChatHost {
     openFile: () => {},
     openThreadItem: () => {},
     useFileImageSrc: () => "blob:thumbnail",
+    useConversationFiles: () => [],
     t: (key) => key,
     can: (permission) => granted.includes(permission),
     canIn: (_spaceId, permission) => granted.includes(permission),

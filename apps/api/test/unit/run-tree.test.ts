@@ -264,29 +264,57 @@ describe("inheritDependencies", () => {
     );
   });
 
+  const member = (identity: PackageIdentity, manifest: Record<string, unknown>, flags = "") => ({
+    identity,
+    manifest,
+    files: new Map([["SKILL.md", new TextEncoder().encode(`---\nname: x\n${flags}---\n`)]]),
+    integrity: "sha256-stub",
+  });
+  const bundleOf = (root: ReturnType<typeof member>, ...members: (typeof root)[]): Bundle => ({
+    bundleFormatVersion: "1.0",
+    root: root.identity,
+    packages: new Map([root, ...members].map((m) => [m.identity, m])),
+    integrity: "sha256-stub",
+  });
+
+  it("gives no skill its parent is not told of, unless its parent's agent declares it", () => {
+    const hidden = "disable-model-invocation: true\n";
+    const declaring = (skills: Record<string, string>) =>
+      agentSkills(
+        bundleOf(
+          member("@acme/agent@1.0.0", { type: "agent", dependencies: { skills } }),
+          member("@acme/quote@1.0.0", {
+            type: "skill",
+            dependencies: { skills: { "@acme/rounding": "^1", "@acme/internal": "^1" } },
+          }),
+          member("@acme/rounding@1.0.0", { type: "skill" }),
+          member("@acme/internal@1.0.0", { type: "skill" }, hidden),
+        ),
+      );
+    const child = inherit({}, {}, [], {}, declaring({ "@acme/quote": "^1" }));
+    expect(child.dependencies).toMatchObject({
+      skills: { "@acme/quote": "1.0.0", "@acme/rounding": "1.0.0" },
+    });
+    expect(child.dependencies).not.toHaveProperty(["skills", "@acme/internal"]);
+    expect(child.skills_configuration).toEqual({ "@acme/rounding": { on_demand: true } });
+
+    const declared = declaring({ "@acme/quote": "^1", "@acme/internal": "^1" });
+    expect(inherit({}, {}, [], {}, declared).dependencies).toHaveProperty(
+      ["skills", "@acme/internal"],
+      "1.0.0",
+    );
+  });
+
   it("gives, of a skill its parent's tree holds at two versions, the one its parent uses", () => {
-    const member = (identity: PackageIdentity, manifest: Record<string, unknown>) => ({
-      identity,
-      manifest,
-      files: new Map([["SKILL.md", new TextEncoder().encode("---\nname: x\n---\n")]]),
-      integrity: "sha256-stub",
-    });
-    const root = member("@acme/agent@1.0.0", {
-      type: "agent",
-      dependencies: { skills: { "@acme/tone": "^2", "@acme/house": "^1" } },
-    });
-    const members = [
-      root,
+    const bundle = bundleOf(
+      member("@acme/agent@1.0.0", {
+        type: "agent",
+        dependencies: { skills: { "@acme/tone": "^2", "@acme/house": "^1" } },
+      }),
       member("@acme/tone@2.0.0", { type: "skill" }),
       member("@acme/house@1.0.0", { type: "skill" }),
       member("@acme/tone@1.0.0", { type: "skill" }),
-    ];
-    const bundle: Bundle = {
-      bundleFormatVersion: "1.0",
-      root: root.identity,
-      packages: new Map(members.map((m) => [m.identity, m])),
-      integrity: "sha256-stub",
-    };
+    );
     expect(inherit({}, {}, [], {}, agentSkills(bundle)).dependencies).toMatchObject({
       skills: { "@acme/tone": "2.0.0", "@acme/house": "1.0.0" },
     });

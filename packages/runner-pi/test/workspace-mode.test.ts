@@ -104,6 +104,24 @@ describe("apiCallSurface", () => {
     expect(port.reads).toEqual(["files/in.json"]);
   });
 
+  it("with a workspace: a .json file body is planned as JSON, its bytes unread by the rule", async () => {
+    const surface = apiCallSurface(memoryWorkspace({ "in.json": "not json", "in.csv": "a,b" }));
+    const headersOf = async (fromFile: string, headers?: Record<string, string>) => {
+      const planned = await surface.plan({
+        target: "https://api.test/x",
+        method: "POST",
+        ...(headers ? { headers } : {}),
+        body: { fromFile },
+      });
+      if ("error" in planned) throw new Error(planned.error);
+      return planned.args.headers;
+    };
+    expect(await headersOf("in.json")).toEqual({ "Content-Type": "application/json" });
+    const typed = { "content-type": "application/vnd.api+json" };
+    expect(await headersOf("in.json", typed)).toEqual(typed);
+    expect(await headersOf("in.csv")).toBeUndefined();
+  });
+
   it("without one: the inline schema alone, a file form refused", async () => {
     const surface = apiCallSurface(null);
     expect(surface.upload).toBe(false);

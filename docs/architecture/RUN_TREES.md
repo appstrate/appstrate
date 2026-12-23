@@ -76,13 +76,15 @@ process does not host cannot launch (`409 run_tree_parent_not_hosted`).
 ## Scope of an inline child
 
 An inline child whose manifest names no dependency holds what its parent holds (its integrations,
-their tools, its skills), except `start_run` and `cancel_run`; one that names any holds those only,
-each integration with its parent's tools and configuration where its own sets none: the
+their tools, the skills it is told of), except `start_run` and `cancel_run`; one that names any
+holds those only, each integration with its parent's tools and configuration where its own sets none: the
 integration's `default_tools` may hold one its parent lacks, which would refuse the launch.
 `inheritDependencies` (`services/run-tree.ts`) writes that into the manifest in `launchInlineChild`,
 from the parent's hosted scope: the tools its specs expose, so defaults, blocks and hidden tools are
 already applied and an integration the parent started without is left out, at the versions the
-parent resolved. A skill the parent does not load whole is `on_demand` in the child.
+parent resolved. A skill the parent does not load whole is `on_demand` in the child. One its prompt
+leaves out (`disable-model-invocation: true`, reached only through another skill) is not declared:
+it is in the child's bundle through that skill, as in its parent's.
 The working copies the parent runs (`runs.dependency_overrides` at `draft`) are the
 child's too, and so is the rest of its `integrations_configuration` (`scopes`), `required` aside.
 Where `refuse_broader_connections` is on, a child asking for less than its parent's connection
@@ -187,8 +189,9 @@ read the same way at the `appfile://` URI its result lists (`readChildFile`, `ru
 Descent authorises it, with no `files:read` asked; any other file is "not found", an input of the
 child included. A file that is not text, or over 16 MiB, is refused in words that say which run can
 open it. With `wait: false` the call returns the launch (`id`, `packageId`,
-`status`, `done: false`) and a `message` saying how to wait. Read while the child runs, that URI
-answers that its end will be told (`readChildResultText`). The prompt tells a child with no `output`
+`status`, `done: false`) and a `message` saying how to wait and that this URI says where the child
+stands. Read while the child runs, it answers that (`done: false`, see [Progress](#progress)), never
+an error (`readChildResultText`). The prompt tells a child with no `output`
 tool that its last message is its result, as it tells a run a conversation launched (`launchedBy`),
 and a run that launches runs how it waits (`renderEnding`,
 `@appstrate/afps-runtime` `platform-prompt.ts`). Every text that tells a run to wait names what to
@@ -197,6 +200,30 @@ with nothing to write calls a tool instead.
 
 A launched run receives nothing more: `start_run`'s description, the chat's prompt and its wake-up
 message say to launch a run that needs another's result only after that result has come.
+
+## Progress
+
+`readRunProgress` (`services/run-progress.ts`) says where a run and the runs below it stand: a flat
+list, the run first, then its descendants in launch order. Each carries its status, its times, its
+last five `log` lines cut to 300 characters, when its transcript last grew, and the tool a living run
+is calling (the first call of its last assistant message with no response). At most
+`RUN_PROGRESS_MAX_RUNS` runs are listed, more than a tree may have alive: every living one, then the
+last to have ended; `omitted_runs` counts the rest. Three queries, whatever the size of the tree: the
+rows, the lines, the activity, the last two as one probe per run of the `(run_id, id)` index.
+
+`last_heartbeat_at` is not in it: the pump beats for as long as the process hosts the loop, so it says
+nothing of the agent. Nor is any message text, tool argument or tool response, so there is nothing for
+`runTranscriptWithheld` to take out.
+
+- **`GET /api/runs/{id}/progress`** (`getRunProgress`) follows the read rule of `GET /api/runs/{id}`,
+  passed to the query and asked of every run listed: a descendant the caller may not read is neither
+  listed nor counted. It has no `/api/orgs/{orgId}` twin, as the transcript has none: the chat names
+  the run's space in its call.
+- **The parent** reads it at the child's `appstrate://run-result/<run id>` address
+  (`readChildProgress`), authorised by descent, with each run's `remaining_seconds`. That one comes
+  from the scope the process holds (`HostedRunTreeScope.deadlineAt`): no row stores a run's deadline,
+  so the route does not serve it.
+- **The alert** below carries the same entries.
 
 ## Notices and the waiting parent
 
@@ -229,27 +256,49 @@ The runner gets the children through a port (`ChildRunPort`, `@appstrate/runner-
 - **Settled loop.** After the task's prompt settles, `createChildRunNotices().settle` waits while a
   run is open: a child's entry, or a deeper descendant alive (the tree's rows, walked from the run).
   Each batch of ends ready starts a wake-up turn (`session.prompt`, every tool), recorded as a
-  `child_run_ended` step. Then comes the missing-`output` re-prompt, then the finalize. A loop that
-  delivered its `output` or failed waits no more.
-- **The notice** presents the results as data, not instructions, and says how many runs are still
-  open, or, when none is, to finish the task now. The ends of the notices queued before it count as
-  told: Pi delivers them first, and what it does not deliver is taken back with this one. A result
-  and an `error` are each bounded at `RUN_RESULT_INLINE_MAX_BYTES`.
+  `child_run_ended` step; so does an alert, below. Then comes the missing-`output` re-prompt, then
+  the finalize. A loop that delivered its `output` or failed waits no more.
+- **The notice** presents the results as data, not instructions. While runs are still open it says
+  how many, and to open and check the files these results name, those it can reach, before ending
+  the turn: told only how to wait, a model left the report a result named unread. When none is open,
+  it says to finish the task now. The ends of the notices queued before it count as told: Pi
+  delivers them first, and what it does not deliver is taken back with this one. A result and an
+  `error` are each bounded at `RUN_RESULT_INLINE_MAX_BYTES`.
+- **Alerts.** A parent waiting between its turns (`ChildRunPort.next`) is alerted at most once about
+  each followed child still running, for the first of two reasons. `silent`: it is
+  `running`, holds its run-gate slot, has no run below it alive, and nothing was recorded in its
+  transcript for `SILENCE_MS`, counted from when it took that slot, the first time or back after a
+  wait. `deadline`: less than a tenth of its own time is left, and it ends before the deadline its
+  parent gives any child (`childDeadlineAlertAt`): the parent knows its own.
+- **Looking at the children.** They are looked at inside `next` only: at once for a child already
+  due, then by one timer, armed for the next moment either reason can be true (a child whose loop
+  has not started arms none, `onRunHosted`). A parent is never interrupted by an alert, and one that
+  never waits is told of nothing but ends. A look that needs an alert ends the wait; the parent takes
+  its slot back, then looks again, so what it is told is true as it is told. A look that cannot be
+  read is logged and taken again after 15 s (`LOOK_RETRY_MS`): it is never an end, and never holds
+  back one. An alert needs a slot to be told: when silent children hold every slot of the gate, the
+  parent hears of them only once a slot is free.
+- **Telling an alert.** It is told in a wake-up turn, with the ends ready by then, and recorded as a
+  `child_run_alert` step (level `warn`: `message`, `reason`, `run`). It closes nothing: the child
+  stays open and its end is told as any other. None is told of a child whose end is known or whose
+  cancel is under way. A child a waiting `start_run` call will return is not alerted about: the
+  parent is inside that call.
 - **`output`** is refused while a run is open, naming them (`outputRefusal`). Such a refusal does
   not count toward the tool's refusal limit; as many of them in a row, with no other call succeeding
-  and no end told in between, fail the run.
+  and no end or alert told in between, fail the run.
 - **Time.** The wait counts against the run's own timeout, which ends it at once as `timeout`. The
   heartbeat pump keeps beating, so the watchdog's stall predicate does not fire on a waiting parent.
   A deadline warning is steered into any streaming turn, a wake-up turn included; past the first
   one's mark, each wake-up notice states the time left.
 - **Final answer.** Without `output`, a run's answer is the last text after the last
-  `child_run_ended` step (`readFinalMessage`): what it said before waiting is not one.
+  `child_run_ended` or `child_run_alert` step (`readFinalMessage`): what it said before waiting is
+  not one.
 
 ## Run gate seat
 
 A waiting parent gives its run-gate slot back (`RunSeat.whileWaiting`,
 `services/run-loop/run-gate.ts`): inside a waiting `start_run` call, and settled between turns until
-an end is ready or nothing is left to wait for. When the last of its concurrent waits ends it takes
+an end or an alert is ready, or nothing is left to wait for. When the last of its concurrent waits ends it takes
 a slot back through `RunGate.reacquire`, a priority acquire of the same gate
 (`createConcurrencyGate`'s `priority`), queued ahead of every run not yet started, before its next
 model request. The loops reading a model stream never exceed `RUN_LOOP_MAX_CONCURRENCY`, and a gate
