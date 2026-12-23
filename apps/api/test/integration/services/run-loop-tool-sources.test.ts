@@ -1264,6 +1264,12 @@ describe("api_call tool source", () => {
         if (url.pathname === "/missing-named") {
           return Response.json({ error: "no such item" }, { status: 404 });
         }
+        if (url.pathname === "/throttled") {
+          return Response.json(
+            { error: "slow down" },
+            { status: 429, headers: { "retry-after": "30" } },
+          );
+        }
         if (url.pathname === "/missing-page") {
           return new Response("x".repeat(100_000), {
             status: 404,
@@ -1434,6 +1440,35 @@ describe("api_call tool source", () => {
       { contentType: "application/json", body: '{"a":1,"b":["é"]}' },
       { contentType: "application/json", body: JSON.stringify({ key: TOKEN }) },
     ]);
+  });
+
+  it("sends a .json workspace file as JSON, unless the call types it, and no other file", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "appstrate-api-call-json-"));
+    try {
+      const workspace = localWorkspacePort(dir);
+      const json = new TextEncoder().encode('{"fields":{"name":"é"}}');
+      await workspace.write("out/record.json", json);
+      await workspace.write("out/rows.csv", new TextEncoder().encode("a,b"));
+      const { spec } = await seedRest();
+      await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
+      const { tools } = await open([spec], { workspace });
+      const call = tools.get("rest__api_call")!;
+      const post = { target: `http://127.0.0.1:${upstream.port}/x`, method: "POST" };
+      await call.execute("c1", { ...post, body: { fromFile: "out/record.json" } });
+      await call.execute("c2", {
+        ...post,
+        headers: { "content-type": "application/vnd.api+json" },
+        body: { fromFile: "out/record.json" },
+      });
+      await call.execute("c3", { ...post, body: { fromFile: "out/rows.csv" } });
+      expect(received.map(({ contentType, body }) => ({ contentType, body }))).toEqual([
+        { contentType: "application/json", body: '{"fields":{"name":"é"}}' },
+        { contentType: "application/vnd.api+json", body: '{"fields":{"name":"é"}}' },
+        { contentType: null, body: "a,b" },
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("refuses a body the schema does not admit, non-canonical base64, or one over the cap", async () => {
@@ -1647,6 +1682,13 @@ describe("api_call tool source", () => {
       expect(rest).toEqual([]);
     });
 
+    it("names the wait a throttling upstream asks for", async () => {
+      expect(await textsOf("/throttled")).toEqual([
+        "[api_call status=429 retry_after=30]",
+        '{"error":"slow down"}',
+      ]);
+    });
+
     it("gives the `Location` of a redirect returned unfollowed", async () => {
       expect(await textsOf("/logs")).toEqual([`[api_call status=302 location="${SIGNED_URL}"]`]);
     });
@@ -1699,6 +1741,22 @@ describe("api_call tool source", () => {
           expect(new Uint8Array(readFileSync(join(dir, "out/body")))).toEqual(bytes);
         });
       }
+
+      it("shows the error and the wait of a refused call written to a file", async () => {
+        const texts = await saved("/throttled", "out/items.json");
+        const body = '{"error":"slow down"}';
+        expect(texts.map((text) => JSON.parse(text))).toEqual([
+          {
+            kind: "file",
+            path: "out/items.json",
+            size: body.length,
+            status: 429,
+            retry_after: 30,
+            excerpt: body,
+          },
+        ]);
+        expect(readFileSync(join(dir, "out/items.json"), "utf8")).toBe(body);
+      });
 
       it("says a text was cut beside the file, never in it", async () => {
         await cutting(async () => {

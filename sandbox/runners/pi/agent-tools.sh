@@ -21,6 +21,13 @@
 #                      (`grep --include`, `find -printf`, `date -d '2 days ago'`): a command whose
 #                      errors are discarded then looks like one that found nothing
 #   - jq               JSON on the command line
+#   - nodejs           the Node.js models write scripts and run package CLIs for: the base image's
+#                      `node` is Bun under that name, last on `PATH`, and refuses `node -v`
+#   - npm              `npm install` in the workspace, and `npx` (same package) for a CLI used once
+# Node.js and npm cost about 68 MB uncompressed (Node.js and its ICU data; npm itself is under
+# 7 MB). `npm install -g` fails with EACCES, the user not being root: a CLI is run with `npx`.
+# npm installs into the nearest parent directory that holds a `package.json` or a `node_modules`,
+# so an image must carry neither at `/`: `npm install` in a bare workspace would write there.
 #
 # Python isolation via a virtualenv, `/opt/agent-venv`, which the image puts first on `PATH` and
 # names in `VIRTUAL_ENV` (an `ENV` line in the Dockerfile: a script cannot set the image's
@@ -70,6 +77,8 @@ apk add --no-cache \
     git \
     grep \
     jq \
+    nodejs \
+    npm \
     openssh-client \
     poppler-utils \
     py3-pip \

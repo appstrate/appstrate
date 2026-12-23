@@ -48,6 +48,7 @@ import { getActor } from "../lib/actor.ts";
 import { markAllRunsRead, markRunRead } from "../services/state/run-reads.ts";
 import { requestPayerUserId } from "../services/model-providers/credential-chain.ts";
 import { getSpaceScope } from "../lib/scope.ts";
+import { readRunProgress } from "../services/run-progress.ts";
 import { getInlineRunLimits } from "../services/run-limits.ts";
 import {
   assertContextFilesFieldAvailable,
@@ -590,6 +591,16 @@ export function createRunsRouter() {
     return respondTranscriptPage(c, getPublicAppOrigin(), (page) =>
       listTranscriptEntries({ orgId: scope.orgId }, { runId }, { ...page, toolCallId }, withheld),
     );
+  });
+
+  // GET /api/runs/:id/progress — where the run and the runs launched below it stand, each under the
+  // read rule of `GET /api/runs/:id`.
+  router.get("/runs/:id/progress", requireRunsRead, rateLimit(120), async (c) => {
+    parseStrictQuery(c, z.strictObject({}));
+    const { orgId } = getSpaceScope(c);
+    const progress = await readRunProgress({ orgId }, c.req.param("id")!, runVisibilityFilter(c));
+    if (!progress) throw notFound("Run not found");
+    return c.json(progress);
   });
 
   // POST /api/runs/:id/cancel — cancel a running/pending run

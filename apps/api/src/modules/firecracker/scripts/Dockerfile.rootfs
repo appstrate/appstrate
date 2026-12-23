@@ -6,8 +6,9 @@
 #
 # Composition:
 #   appstrate-mcp-runner-pi (base)  what the `pi` runner image carries — bun,
-#                                   the Pi SDK at the root pin in /node_modules,
-#                                   ripgrep, fd, git, openssh-client
+#                                   the Pi SDK at the root pin in /opt/pi/node_modules,
+#                                   and the agent's tools (agent-tools.sh), Node.js and
+#                                   npm included
 #   appstrate-sidecar               the compiled sidecar binary (single file)
 #   guest bits                      /sbin/appstrate-init (PID 1) + the bun supervisor
 #   nftables + setpriv              in-guest uid firewall + privilege dropping
@@ -48,14 +49,14 @@ WORKDIR /
 # Guest-side tooling:
 #   nftables   the supervisor's uid-scoped firewall
 #   setpriv    drop root → sidecar (1000) without a login shell
-#   nodejs     `server.type: "node"` integration runners (parity with the
-#              docker node runner image — bun is NOT a drop-in for them)
 #   python3    `server.type: "python"` runners (parity with the docker python runner image)
 #   libstdc++, libgcc  `server.type: "binary"` runners (parity with the docker binary runner image)
 #   openssl    the sidecar mints the per-run MITM CA + leaf certs with it
 #              (credential-injected `delivery.http` integrations)
-# busybox (base) already provides ip / mount / pivot_root / poweroff.
-RUN apk add --no-cache nftables setpriv nodejs python3 libstdc++ libgcc openssl \
+# busybox (base) already provides ip / mount / pivot_root / poweroff, and the base's Node.js
+# serves `server.type: "node"` runners (parity with the docker node runner image — bun is NOT a
+# drop-in for them; the self-test below asserts it).
+RUN apk add --no-cache nftables setpriv python3 libstdc++ libgcc openssl \
  # Mount points the init script depends on (the rootfs is read-only at
  # boot, so they must pre-exist): /overlay (tmpfs upper), /rom (old root
  # after pivot), /config (config drive).
@@ -124,6 +125,34 @@ assert not os.access(os.environ[\"IMAGE_SITE\"], os.W_OK)
 assert not os.access(\"/opt/agent-venvs/1101\", os.X_OK)
 "
   '
+SH
+
+# A `pi` runner's SDK. In the guest the sidecar extracts a runner's bundle under its own TMPDIR
+# (/run/appstrate-sidecar/tmp, supervisor.ts), not in the image's /bundle, and Bun looks for
+# `node_modules` in every parent of the importing file: /run is the nearest one Bun can list (the
+# two below are 0711). Not `/`, which npm would then take for the project of every bare directory,
+# /workspace included. The self-test, as a pool uid under the PATH init.sh exports: the SDK
+# resolves from a bundle, `node` is Node.js, npx is there, and npm's project is the directory it
+# is run in.
+RUN <<'SH'
+set -eu
+ln -s /opt/pi/node_modules /run/node_modules
+home="$(mktemp -d)"
+bundle=/run/appstrate-sidecar/tmp/selftest
+mkdir -p "$bundle" "$home/project"
+chmod 711 /run/appstrate-sidecar /run/appstrate-sidecar/tmp
+echo 'import { createBashTool } from "@earendil-works/pi-coding-agent"; if (!createBashTool) process.exit(1);' > "$bundle/index.ts"
+chown -R 1100:1100 "$home"
+setpriv --reuid 1100 --regid 1100 --clear-groups \
+  env HOME="$home" BUNDLE="$bundle" PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+  sh -eu -c '
+    bun --no-install "$BUNDLE/index.ts"
+    test "$(node -p process.versions.bun)" = undefined
+    npx --version > /dev/null
+    cd "$HOME/project"
+    test "$(npm prefix)" = "$HOME/project"
+  '
+rm -r "$home" /run/appstrate-sidecar
 SH
 
 # `server.type: "uv"` runners (uvx alongside, same as the docker runner).

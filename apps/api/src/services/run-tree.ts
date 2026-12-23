@@ -29,7 +29,7 @@ import { getErrorMessage } from "@appstrate/core/errors";
 import { TOOLS_WILDCARD } from "@appstrate/core/dependencies";
 import { asRecord, isPlainObject } from "@appstrate/core/safe-json";
 import type { LaunchOrigin } from "@appstrate/core/module";
-import { bundleSkillMembers, skillsFromBundle, type Bundle } from "@appstrate/afps-runtime/bundle";
+import { skillsFromBundle, type Bundle } from "@appstrate/afps-runtime/bundle";
 import { ApiError, conflict } from "../lib/errors.ts";
 import { logger } from "../lib/logger.ts";
 import type { ResolvedIntegrationVersionMap } from "./integration-service.ts";
@@ -48,20 +48,25 @@ type ApiAccessHoldings = ReadonlyMap<string, ApiAccess>;
 
 /** What a hosted run gives a child, held in memory while its loop runs. */
 export interface HostedRunTreeScope {
+  /** Epoch milliseconds at which the run's loop started. */
+  launchedAt: number;
   /** Epoch milliseconds at which the run's own loop times out. */
   deadlineAt: number;
   /** Its launch's payer, its children's too; the row names one only when their connection serves. */
   payerUserId: string | null;
   /** Every skill identity of its bundle: a skill may be there at several versions. */
   skills: ReadonlySet<string>;
-  /** By package id, the version its agent uses, and whether it is whole in its system prompt. */
+  /**
+   * The skills its system prompt gives its agent, whole (`loaded`) or by name. By package id, at
+   * the version it uses.
+   */
   agentSkills: ReadonlyMap<string, { version: string; loaded: boolean }>;
   tools: ToolHoldings;
   apiAccess: ApiAccessHoldings;
   /** Its manifest's `integrations_configuration`. */
   configuration: Record<string, unknown>;
   /** Its seat at the run gate, given back while a `start_run` call waits. */
-  seat: Pick<RunSeat, "whileWaiting">;
+  seat: Pick<RunSeat, "whileWaiting" | "heldSince">;
   children: Pick<RunTreeWatch, "launch" | "cancel">;
   /** Launches one: the pipeline that launched this run hands it down (`run-pipeline.ts`). */
   launchChild: typeof launchChildRun;
@@ -75,9 +80,11 @@ export function holdsTool(held: ToolHoldings, integrationId: string, tool: strin
 }
 
 const hostedScopes = new Map<string, HostedRunTreeScope>();
+const hostedListeners = new Map<string, () => void>();
 
 export function holdRunTreeScope(runId: string, scope: HostedRunTreeScope): () => void {
   hostedScopes.set(runId, scope);
+  hostedListeners.get(runId)?.();
   return () => {
     if (hostedScopes.get(runId) === scope) hostedScopes.delete(runId);
   };
@@ -93,6 +100,26 @@ export function hostedRunTreeScope(runId: string): HostedRunTreeScope {
   );
 }
 
+/**
+ * Calls `listener` once the loop of `runId` runs in this process, now if it does: a child waits for
+ * its slot first. One listener per run, its parent's watch.
+ */
+export function onRunHosted(runId: string, listener: () => void): () => void {
+  hostedListeners.set(runId, listener);
+  if (hostedScopes.has(runId)) listener();
+  return () => hostedListeners.delete(runId);
+}
+
+/** Since when `runId` holds its slot; `undefined` while it holds none, or is not hosted here. */
+export const slotHeldSince = (runId: string): number | undefined =>
+  hostedScopes.get(runId)?.seat.heldSince();
+
+/** The seconds a run has left; `undefined` when this process does not host it. */
+export function hostedSecondsLeft(runId: string): number | undefined {
+  const scope = hostedScopes.get(runId);
+  return scope && secondsLeft(Infinity, scope.deadlineAt);
+}
+
 export function bundleSkills(bundle: Bundle): Set<string> {
   const skills = new Set<string>();
   for (const [identity, pkg] of bundle.packages) {
@@ -102,13 +129,13 @@ export function bundleSkills(bundle: Bundle): Set<string> {
 }
 
 export function agentSkills(bundle: Bundle): HostedRunTreeScope["agentSkills"] {
-  const loaded = new Set(skillsFromBundle(bundle).loaded.map((skill) => skill.packageId));
-  return new Map(
-    bundleSkillMembers(bundle).map(({ packageId, version }) => [
-      packageId,
-      { version, loaded: loaded.has(packageId) },
-    ]),
-  );
+  const told = skillsFromBundle(bundle);
+  const skills = new Map<string, { version: string; loaded: boolean }>();
+  for (const { packageId, version } of told.loaded)
+    skills.set(packageId, { version, loaded: true });
+  for (const { packageId, version } of told.announced)
+    skills.set(packageId, { version, loaded: false });
+  return skills;
 }
 
 /**
@@ -194,11 +221,11 @@ const SELECTED_ONLY: ReadonlySet<string> = new Set(["start_run", "cancel_run"]);
 
 /**
  * An inline child whose manifest names no dependency holds what its parent holds (its integrations,
- * their tools, its skills); one that names any holds those only. Either way it uses an integration
- * as its parent does: it takes its tools, except `start_run` and `cancel_run`, and the rest of its
- * `integrations_configuration` (`scopes`, not `required`: what the parent cannot run without, its
- * child may), where a field its own sets wins: such a child selects `start_run` there. A skill it
- * inherits that its parent does not load whole is `on_demand`, unless its own
+ * their tools, the skills it is told of); one that names any holds those only. Either way it uses
+ * an integration as its parent does: it takes its tools, except `start_run` and `cancel_run`, and
+ * the rest of its `integrations_configuration` (`scopes`, not `required`: what the parent cannot
+ * run without, its child may), where a field its own sets wins: such a child selects `start_run`
+ * there. A skill it inherits that its parent does not load whole is `on_demand`, unless its own
  * `skills_configuration` says otherwise. `drafts`: the parent's dependencies resolved to their
  * working copy.
  */
@@ -410,6 +437,22 @@ export function childDeadline(parentDeadlineAt: number, now: number = Date.now()
       "This run has no time left to give a child run: it is about to time out, and a child run " +
       `ends ${PARENT_CONCLUSION_MS / 1000} seconds before its parent at the latest.`,
   });
+}
+
+/** A child's timeout is in whole seconds, counted from its start: its deadline is a little off. */
+const DEADLINE_ROUNDING_MS = 2_000;
+
+/**
+ * When a child has a tenth of its own time left. `undefined` when it ends by the deadline its parent
+ * gives any child, of which the parent needs no telling, or when either is not hosted here.
+ */
+export function childDeadlineAlertAt(childId: string, parentId: string): number | undefined {
+  const child = hostedScopes.get(childId);
+  const parent = hostedScopes.get(parentId);
+  if (!child || !parent) return undefined;
+  const given = parent.deadlineAt - PARENT_CONCLUSION_MS;
+  if (child.deadlineAt > given - DEADLINE_ROUNDING_MS) return undefined;
+  return child.deadlineAt - (child.deadlineAt - child.launchedAt) / 10;
 }
 
 export function secondsLeft(

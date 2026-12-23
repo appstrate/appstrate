@@ -40,6 +40,11 @@ export type ReportFallback = "abort" | "console";
 interface ReportOptions {
   mode: ReportMode;
   fallback: ReportFallback;
+  /**
+   * The caller's own input, not the resolved one: the instance puts it over the same stored values,
+   * and refuses one it holds locked.
+   */
+  input: Record<string, unknown>;
   /** Requested sink TTL in seconds. Clamped by the server. */
   ttlSeconds?: number;
   /** `--connection` picks, sent as the body's `connection_overrides`. */
@@ -159,7 +164,7 @@ export async function startReportSession(
   const sink = opts.ttlSeconds ? { sink: { ttl_seconds: opts.ttlSeconds } } : {};
   const baseBody = {
     spaceId: ctx.spaceId,
-    input: {},
+    input: opts.input,
     contextSnapshot: truncateSnapshot(contextSnapshot),
     ...sink,
     ...(opts.connectionOverrides ? { connection_overrides: opts.connectionOverrides } : {}),

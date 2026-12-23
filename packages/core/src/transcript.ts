@@ -142,6 +142,8 @@ export type TranscriptFinishReason = (typeof TRANSCRIPT_FINISH_REASONS)[number];
  * it skips (the schemas are strict). `run_launched` is the platform's: a tool call of this transcript
  * launched a run ({@link runLaunchedStepDataSchema}). `child_run_ended`: runs this run launched
  * ended, and the model was told (`message`, `runs`, `living`: how many descendants still run).
+ * `child_run_alert`: one of them still runs, and the model was told that it is `silent` or close to
+ * its own `deadline` (`message`, `reason`, `run`).
  */
 export const TRANSCRIPT_STEP_TYPES = [
   "compaction",
@@ -157,6 +159,7 @@ export const TRANSCRIPT_STEP_TYPES = [
   "turn_end",
   "run_launched",
   "child_run_ended",
+  "child_run_alert",
 ] as const;
 export type TranscriptStepType = (typeof TRANSCRIPT_STEP_TYPES)[number];
 

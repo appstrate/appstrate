@@ -581,6 +581,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     const sharedWithChildren = owned ?? offered;
     const tools = specTools(specs);
     releaseTreeScope = holdRunTreeScope(runId, {
+      launchedAt,
       deadlineAt: launchedAt + plan.timeout * 1000,
       payerUserId: input.payerUserId,
       skills: bundleSkills(plan.bundle),

@@ -3,6 +3,7 @@
 import * as React from "react";
 import {
   AlertTriangleIcon,
+  BellRingIcon,
   CircleAlertIcon,
   ClockIcon,
   FileOutputIcon,
@@ -42,6 +43,7 @@ const STEP_ICONS: Record<string, LucideIcon> = {
   file_published: FileUpIcon,
   runtime_ready: RocketIcon,
   child_run_ended: GitBranchIcon,
+  child_run_alert: BellRingIcon,
 };
 
 /** A system step on its line: its label, what it says, in the colour of its level. */

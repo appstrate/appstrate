@@ -11,6 +11,7 @@ export function testHost(overrides: Partial<ChatHost> = {}): ChatHost {
     openFile: () => {},
     openThreadItem: () => {},
     useFileImageSrc: () => null,
+    useConversationFiles: () => [],
     t: (key) => key,
     can: () => true,
     canIn: () => true,

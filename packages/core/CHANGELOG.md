@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `@appstrate/core/retry-after` exports `retryAfterSeconds`: a `Retry-After` header, delay-seconds or HTTP-date, in whole seconds, at most a day.
 - `@appstrate/core/skill-uri` exports `isModelInvocable`: whether a skill's front matter lets the model pick it by itself, which `disable-model-invocation: true` forbids (#2763).
 - `@appstrate/core/integration` exports `apiCallGrant`: what a tool selection gets of an `api_call`/`api_upload` pair once names are blocked or hidden (`call`, `upload`, and the `lost` names). `selectedApiCallConfigs`, `hiddenToolNames` and `scopesContributedByTools` read it.
 - `@appstrate/core/list-query` exports `parseStrictQuery`: a request's query read through a strict Zod object, an unknown parameter or an invalid value being one 400 `invalid_request` naming it.
@@ -17,10 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `@appstrate/core/skill-uri` exports `SKILL_ARCHIVE_MAX_SKILLS`, the skills one archive request of the package API names at most, and `@appstrate/core/skill-address` exports `skillDirectory`, the directory of a skill below its space, where that archive holds its files.
 - `@appstrate/core/start-run-client` exports `shapeStartRun` (checks a `start_run` call's arguments and shapes its launch as a `StartRunRequest`, sending nothing; `childRun: true` shapes a child run's inline manifest, given neither a default `output` schema nor `@appstrate/platform`, `callerArguments` names the arguments the caller's own tool declares besides), which `launchStartRun` uses, and `takeStartRunWait` (takes `wait` off a call's arguments, refusing anything but a whole number of seconds). `truncateStartRunPayload` takes an optional second argument, how the reader of the payload reads the rest of a result.
 - `projectStartRunPayload` (`@appstrate/core/start-run-client`) gives `result: { message }` from the run's `final_message` when the run has no `result`.
+- `@appstrate/core/start-run-client` exports `CHILD_RUN_CALL`: the least a run gives its `start_run` to launch a child, as JSON text.
 - `@appstrate/core/start-run-client` exports `START_RUN_CHAT_RESUME`: what a `done:false` result of `start_run` asks of the chat's model.
 - `TEXT_SHAPED_MEDIA_TYPES` (`@appstrate/core/mime`) gains `application/x-sql`.
 - `@appstrate/core/run-status` exports `CANCELLED_BY_USER`: the `error` of a run a member cancelled, which tells it from a child run its parent run cancelled.
 - `TRANSCRIPT_STEP_TYPES` (`@appstrate/core/transcript`) gains `child_run_ended`: runs the run launched with `start_run` ended, and its model was told.
+- `TRANSCRIPT_STEP_TYPES` gains `child_run_alert`: a run the run launched still runs, and its model was told that it is silent or almost out of time (#2775). A `Record` keyed on the step types needs the new key.
 - `@appstrate/core/transcript` exports `RUNS_ENDED_REASON`: the `reason` of the `reprompt` step a chat turn opens on when the platform starts it because runs the conversation launched ended.
 - `@appstrate/core/sidecar-types` exports `SIDECAR_CALLING_RUN_HEADER`, which names the run a request to the sidecar's `/mcp` or `/calls/flush` is made for, by that run's token, when several runs share the sandbox, and `SIDECAR_TOOL_RESULT_MAX_BYTES` (2 MiB), what one tool result weighs at most on the sidecar's `/mcp`.
 - `integrationCallRecordSchema` (`@appstrate/core/sidecar-types`) accepts what a local MCP server's call was, `tool` (`name`, `error`), and the outcome `cancelled`, a call its caller stopped. `observedToolNameSchema` refuses a name holding a NUL character, which Postgres cannot store.

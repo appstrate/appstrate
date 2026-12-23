@@ -15,16 +15,14 @@ export async function backendPid(tx: Pick<typeof db, "execute">): Promise<number
   return toRows<{ pid: number }>(await tx.execute(sql`SELECT pg_backend_pid() AS pid`))[0]!.pid;
 }
 
-/** Resolves once some lock request of another backend waits on `blockerPid`; throws after 5 s. */
-export async function waitsOn(blockerPid: number): Promise<void> {
+/** Resolves once `waiters` other backends wait on `blockerPid` for a lock; throws after 5 s. */
+export async function waitsOn(blockerPid: number, waiters = 1): Promise<void> {
   const deadline = Date.now() + 5000;
   while (Date.now() < deadline) {
     const rows = toRows<{ waiting: boolean }>(
       await db.execute(
-        sql`SELECT EXISTS (
-          SELECT 1 FROM pg_locks
-          WHERE NOT granted AND ${blockerPid} = ANY(pg_blocking_pids(pid))
-        ) AS waiting`,
+        sql`SELECT count(DISTINCT pid) >= ${waiters} AS waiting FROM pg_locks
+          WHERE NOT granted AND ${blockerPid} = ANY(pg_blocking_pids(pid))`,
       ),
     );
     if (rows[0]!.waiting) return;

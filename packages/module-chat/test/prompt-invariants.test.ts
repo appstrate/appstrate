@@ -129,11 +129,11 @@ describe("full persona invariants", () => {
 
   it("gives work on common material to one lead run, whose children share its workspace", () => {
     expect(FULL).toContain("ONE lead run");
-    expect(FULL).toContain("launch each child with a `display_name` and a `prompt` alone");
+    expect(FULL).toContain("Nothing else goes in `manifest`: a child holds its parent's");
     expect(FULL).toContain("read each child's report whole");
     expect(FULL).toContain("check at its source every finding it puts forward");
     expect(FULL).toContain("a run that declares none has 300 seconds");
-    expect(FULL).toContain("hand back paths, never contents");
+    expect(FULL).toContain("names that file in its last message");
     expect(FULL).toContain('{"tools": ["log", "start_run", "cancel_run"]}');
   });
 
@@ -561,12 +561,14 @@ describe("the persona without agent runs", () => {
     // bullet and the metrics rule presuppose it, not the launch.
     expect(READER).toContain("listRuns");
     expect(READER).toContain("Never quote run metrics");
+    expect(READER).toContain("`getRunProgress`");
     expect(READER).not.toContain("start_run");
     // Re-running is the launch half — gone with it.
     expect(READER).not.toContain("or wants to re-run something");
     expect(RUNNER).toContain("or wants to re-run something");
     // And a turn that may not read runs at all is told neither.
     expect(NO_RUNS).not.toContain("Never quote run metrics");
+    expect(NO_RUNS).not.toContain("getRunProgress");
   });
 
   it("is materially shorter than the persona that may run", () => {

@@ -5,7 +5,7 @@
  * the launch route to the finalize, against a scripted model that answers by who is asking.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { eq, isNotNull } from "drizzle-orm";
 import { _resetCacheForTesting as resetEnvCache } from "@appstrate/env";
 import { runs, spacePackages } from "@appstrate/db/schema";
@@ -184,6 +184,45 @@ describe("a run tree, both loops in this process", () => {
       (entry) => entry.kind === "step" && entry.type,
     );
     expect(types).not.toContain("child_run_ended");
+  });
+
+  it("a waiting parent is alerted that its child went silent, and cancels it", async () => {
+    let woken = "";
+    let clock: { mockRestore(): void } | undefined;
+    serve({
+      parent: async ({ body, turn }) => {
+        if (turn === 1) return START_CHILD;
+        if (turn === 2) return "I wait for the count.";
+        if (turn > 3) return "I did without the count.";
+        woken = body;
+        const [child] = await db
+          .select({ id: runs.id })
+          .from(runs)
+          .where(isNotNull(runs.rootRunId));
+        return { name: "cancel_run", arguments: { run_id: child!.id } };
+      },
+      child: async ({ signal }) => {
+        // The watch's timer: five minutes, less what the child took to call its model. The parent
+        // arms it once it waits, after giving its slot back.
+        const silence = [290_000, 299_999] as const;
+        await waitUntil("the watch's timer", () => timers.armed(...silence));
+        const { now } = Date;
+        clock = spyOn(Date, "now").mockImplementation(() => now.call(Date) + 302_000);
+        timers.fire(...silence);
+        return hang(signal);
+      },
+    });
+
+    const parentId = await launchParent(LONG_SECONDS);
+    const parent = await runEnded(parentId).finally(() => clock?.mockRestore());
+    expect(woken).toContain("has recorded nothing for 5 minutes and is still running");
+    expect(await childOf(parentId)).toMatchObject({ status: "cancelled" });
+    expect(parent).toMatchObject({ status: "success", error: null });
+    const steps = (await runTranscript(parentId)).filter((entry) => entry.kind === "step");
+    expect(steps.map(({ type }) => type)).not.toContain("child_run_ended");
+    expect(steps.filter(({ type }) => type === "child_run_alert")).toMatchObject([
+      { level: "warn", data: { reason: "silent", run: { name: "Counter", status: "running" } } },
+    ]);
   });
 
   it("a child out of time ends `timeout` before its parent, which is told and concludes", async () => {
