@@ -85,7 +85,8 @@ they start with `packages/` or `e2e/`.
   (`ShellHeader`, `components/shell-header.tsx`): the leading control is the shell's (the
   sidebar's opener in Work, the brand in Instance, « Retour » on a phone in a rail shell), then the
   trail, the page's slots (`components/shell-header-slots.tsx`) and, at the end, the notification
-  bell whenever the address names an organization. It needs no `SidebarProvider`; Work's
+  bell whenever the address names an organization (§ 7 « Notifications »: every space the reader
+  reaches, whatever the address). It needs no `SidebarProvider`; Work's
   `WorkHeader` (`components/app-shell.tsx`) passes it the opener. **`AppSidebar`** is the Work
   shell's one sidebar for both products (it picks Studio's or the chat's navigation). Never copy a
   shell or the header: a page publishes its trail and fills the slots.
@@ -412,7 +413,9 @@ only the open tab's panel.
    or not placed here (`PackageOffHereAlert`), a schedule the platform disabled. An `Alert`
    (`packages/ui`) — see § 8 « Notice »; its button goes in `action`. What _happened_ (a run's failure, an integration that lost its
    connection mid-run, files not saved) is never a band: it opens the run's
-   overview as a `HealthCard` (`components/run-detail/run-warnings.tsx`).
+   overview as a `HealthCard` (`components/run-detail/run-warnings.tsx`). One exception: the message
+   the run's agent sent the reader, which its notification opens (`?notification=<id>`), stands
+   there in full on every tab (`RunMessageNotice`, an `info` `Alert`), for its recipient alone.
 4. **Tabs**: `HeaderTabBar` (`components/detail-tabs.tsx`, passed to `DetailBar`
    as `tabs`), underlined, an icon each, the tab kept in the URL hash
    (`useTabWithHash`, `hooks/use-tab-with-hash.ts`; it keeps the query string and pushes, so Back
@@ -883,6 +886,15 @@ surface that picks a model uses this component.
   request of the integration as `ConnectionRequestNotice` above the connections list, with
   « Connecter » opening the connect dialog on it (`connectScopes=<auth>&connectionRequest=<id>`,
   `lib/connect-request-params.ts`, the same address its notification leads to).
+- **Notifications** (`components/notification-item.tsx`; what each kind says and where it leads:
+  `notificationRow`, `lib/notification-row.ts`): the tile of the package it is about
+  (`NotificationTile`, a neutral one for none) with the kind's glyph on its corner in the kind's
+  tone, a short title, two lines of detail, then the space, an agent message's sender and the name
+  of what the row opens. The whole row is one link to where the notification is answered (its own
+  page when that is closed to the reader), and following it reads it, a new tab included. An unread
+  row has a dot and the foreground colour, a read one `text-muted-foreground`; a screen reader
+  hears the kind and « non lue ». The bell (`notification-bell.tsx`) lists the 20 latest of every
+  space the reader reaches, under a fixed head with « Toutes · Non lues ».
 - **Packages** (agents, skills, integrations, the organisation catalogue) are one
   list: `components/package-collection.tsx`, with `PackageCard` and
   `packages-table.tsx`. Do not build another.

@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** The bell's « Tout marquer comme lu »: its requests (`markAllReadIn`) and what it refreshes. */
+/** The bell's « Tout marquer comme lu »: its requests (`markAllReadIn`). */
 
 import { describe, expect, it, spyOn } from "bun:test";
 import { createElement } from "react";
-import { QueryClient } from "@tanstack/react-query";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 import type { SpaceScopedInit } from "../../lib/mark-all-read.ts";
 
@@ -15,27 +14,25 @@ const { render } = await import("../../test/render.tsx");
 const { useMarkAllRead } = await import("../use-notifications.ts");
 
 describe("useMarkAllRead", () => {
-  function mount() {
-    const qc = new QueryClient();
+  it("sends one request per space listed, each naming its own", async () => {
+    const put = spyOn(client, "PUT").mockResolvedValue({ data: undefined });
     const box: { mutation?: ReturnType<typeof useMarkAllRead> } = {};
     function Probe() {
       box.mutation = useMarkAllRead();
       return null;
     }
-    render(createElement(Probe), { queryClient: qc });
-    return { qc, mutation: box.mutation! };
-  }
-
-  it("names a space only when one is listed: the working space's request carries none", async () => {
-    const put = spyOn(client, "PUT").mockResolvedValue({ data: undefined });
     try {
-      const { mutation } = mount();
-      await mutation.mutateAsync(null);
-      await mutation.mutateAsync(["spc_b"]);
-      const spaces = put.mock.calls.map(
-        (call) => (call[1] as SpaceScopedInit).params.header["X-Space-Id"],
-      );
-      expect(spaces).toEqual([undefined, "spc_b"]);
+      render(createElement(Probe));
+      await box.mutation!.mutateAsync(["spc_a", "spc_b"]);
+      expect(
+        put.mock.calls.map((call) => [
+          String(call[0]),
+          (call[1] as SpaceScopedInit).params.header["X-Space-Id"],
+        ]),
+      ).toEqual([
+        ["/api/notifications/read-all", "spc_a"],
+        ["/api/notifications/read-all", "spc_b"],
+      ]);
     } finally {
       put.mockRestore();
     }

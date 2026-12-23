@@ -1,7 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { MouseEvent } from "react";
 import type { TFunction } from "i18next";
-import { formatDateField } from "./format-date";
+import {
+  Clock,
+  KeyRound,
+  MessageSquare,
+  Plug,
+  Unplug,
+  Wrench,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 import {
   accountPath,
   isSpaceId,
@@ -21,17 +31,54 @@ import type { paths } from "../api/client";
 export type NotificationItem =
   paths["/api/notifications"]["get"]["responses"]["200"]["content"]["application/json"]["data"][number];
 
-/** What a row says and where it leads (`null` when that page is closed to the caller). */
-interface NotificationRow {
+/** A run's page shows the agent's message this parameter names (`?notification=<id>`). */
+export const NOTIFICATION_PARAM = "notification";
+
+/** What a notification is, whatever package it is about: its glyph, tone and name. */
+interface NotificationKind {
+  icon: LucideIcon;
+  tone: "destructive" | "warning" | "info";
+  /** Locale key: what a screen reader hears for the glyph. */
+  label: string;
+}
+
+const KINDS = {
+  run_failed: { icon: X, tone: "destructive", label: "notifications.kind.runFailed" },
+  run_timeout: { icon: Clock, tone: "warning", label: "notifications.kind.runTimeout" },
+  agent_message: { icon: MessageSquare, tone: "info", label: "notifications.kind.agentMessage" },
+  credential_needs_reconnection: {
+    icon: Unplug,
+    tone: "destructive",
+    label: "notifications.kind.credentialNeedsReconnection",
+  },
+  connection_scopes_requested: {
+    icon: KeyRound,
+    tone: "warning",
+    label: "notifications.kind.connectionScopesRequested",
+  },
+  connection_requested: {
+    icon: Plug,
+    tone: "info",
+    label: "notifications.kind.connectionRequested",
+  },
+  integration_tools_review: {
+    icon: Wrench,
+    tone: "warning",
+    label: "notifications.kind.integrationToolsReview",
+  },
+} as const satisfies Record<NotificationItem["type"] | "run_timeout", NotificationKind>;
+
+/** What a notification says and where it leads, drawn alike by a row and by its own page. */
+export interface NotificationRow {
+  kind: NotificationKind;
   title: string;
-  status: string | null;
-  /** The text an agent sent (`agent_message`). */
-  message: string | null;
-  /** The line under the row: its date, and who sent it for an agent's message. */
-  meta: string;
+  detail: string | null;
+  /** The agent that wrote it, for an agent's message. */
+  sender: string | null;
+  /** Where it is answered; `null` when that page is closed to the reader. */
   target: string | null;
-  /** The locale key of the button leading to `target`. */
-  targetLabel: string;
+  /** The locale key naming what `target` is for. */
+  action: string;
 }
 
 /**
@@ -40,127 +87,158 @@ interface NotificationRow {
  */
 export function notificationRow(
   notification: NotificationItem,
-  agentName: (packageId: string) => string | undefined,
   canReach: (target: string) => boolean,
   t: TFunction<["common", "agents"]>,
   scope: StudioScope,
 ): NotificationRow {
-  const reconnectPath = accountPath("connections");
-  const date = formatDateField(notification.createdAt);
-  const ownScope: StudioScope = isSpaceId(notification.spaceId)
-    ? { org: scope.org, space: notification.spaceId }
-    : scope;
-  if (notification.type === "credential_needs_reconnection") {
-    // The owner's own connections: where a dead connection is reconnected.
-    const dead = notification.payload;
-    return {
-      title: t("notifications.credentialNeedsReconnection", {
-        label: dead?.label ?? "",
-        integration: dead?.integration_name ?? "",
-      }),
-      status: null,
-      message: dead ? t(`notifications.credentialCause.${dead.cause}`) : null,
-      meta: date,
-      target: canReach(reconnectPath) ? reconnectPath : null,
-      targetLabel: "notifications.reconnect",
-    };
+  const reachable = (href: string | null) => (href && canReach(href) ? href : null);
+  const about = notification.subject?.display_name;
+  switch (notification.type) {
+    case "credential_needs_reconnection": {
+      const kind = KINDS.credential_needs_reconnection;
+      const dead = notification.payload;
+      return {
+        kind,
+        title: about
+          ? t("notifications.credentialNeedsReconnection", { integration: about })
+          : t(kind.label),
+        detail: dead && joined(dead.label, t(`notifications.credentialCause.${dead.cause}`)),
+        sender: null,
+        // The owner's own connections: where a connection is reconnected.
+        target: reachable(accountPath("connections")),
+        action: "notifications.reconnect",
+      };
+    }
+    case "connection_scopes_requested": {
+      const kind = KINDS.connection_scopes_requested;
+      return {
+        kind,
+        title: about
+          ? t("notifications.connectionScopesRequested", { integration: about })
+          : t(kind.label),
+        detail: joined(
+          notification.payload?.label,
+          t("notifications.connectionScopesRequestedHint"),
+        ),
+        sender: null,
+        target: reachable(accountPath("connections")),
+        action: "notifications.grantScopes",
+      };
+    }
+    case "connection_requested": {
+      const kind = KINDS.connection_requested;
+      const asked = notification.payload;
+      const ownScope: StudioScope = isSpaceId(notification.spaceId)
+        ? { org: scope.org, space: notification.spaceId }
+        : scope;
+      return {
+        kind,
+        title:
+          about && asked
+            ? t("notifications.connectionRequested", {
+                name: asked.requested_by_name,
+                integration: about,
+              })
+            : t(kind.label),
+        detail: asked && t("notifications.connectionRequestedSet", { name: asked.scope_set_name }),
+        sender: null,
+        // The integration's Connexions tab holds the connect dialog: it opens on the requested set.
+        target: reachable(
+          asked &&
+            `${studioPath(ownScope, packageRest("integration", asked.packageId))}?${connectRequestParams("", asked.auth_key, asked.request_id).toString()}#connections`,
+        ),
+        action: "notifications.connectIntegration",
+      };
+    }
+    case "integration_tools_review": {
+      const kind = KINDS.integration_tools_review;
+      const review = notification.payload;
+      return {
+        kind,
+        title: about
+          ? t("notifications.integrationToolsReview", { integration: about })
+          : t(kind.label),
+        detail: null,
+        sender: null,
+        // The organization decides on the tools on the integration's sheet, its « Outils » tab.
+        target: reachable(review && `${orgPath(scope.org, sheetRest(review.packageId))}#tools`),
+        action: "notifications.reviewTools",
+      };
+    }
+    case "agent_message": {
+      const sent = notification.payload;
+      const agent = about ?? t("runs.deletedAgent", { ns: "agents" });
+      const run = runPath(notification, scope);
+      return {
+        kind: KINDS.agent_message,
+        title: sent?.title ?? agent,
+        detail: sent?.message ?? null,
+        sender: agent,
+        // The run's page shows the message in full.
+        target: reachable(
+          run && `${run}?${new URLSearchParams({ [NOTIFICATION_PARAM]: notification.id })}`,
+        ),
+        action: "notifications.readMessage",
+      };
+    }
+    case "run_failed": {
+      const timedOut = notification.payload?.status === "timeout";
+      return {
+        kind: timedOut ? KINDS.run_timeout : KINDS.run_failed,
+        title: about ?? t("runs.deletedAgent", { ns: "agents" }),
+        detail: t(timedOut ? "notifications.runTimedOut" : "notifications.runFailed"),
+        sender: null,
+        target: reachable(runPath(notification, scope)),
+        action: "notifications.openRun",
+      };
+    }
   }
-  if (notification.type === "connection_scopes_requested") {
-    // The owner's own connections: the row offers to reconnect it with what was asked for.
-    const asked = notification.payload;
-    return {
-      title: t("notifications.connectionScopesRequested", {
-        label: asked?.label ?? "",
-        integration: asked?.integration_name ?? "",
-      }),
-      status: null,
-      message: t("notifications.connectionScopesRequestedHint"),
-      meta: date,
-      target: canReach(reconnectPath) ? reconnectPath : null,
-      targetLabel: "notifications.grantScopes",
-    };
-  }
-  if (notification.type === "connection_requested") {
-    // The integration's Connexions tab holds the connect dialog: it opens on the requested set.
-    const asked = notification.payload;
-    const href = asked
-      ? `${studioPath(ownScope, packageRest("integration", asked.packageId))}?${connectRequestParams("", asked.auth_key, asked.request_id).toString()}#connections`
-      : null;
-    return {
-      title: t("notifications.connectionRequested", {
-        name: asked?.requested_by_name ?? "",
-        integration: asked?.integration_name ?? "",
-      }),
-      status: null,
-      message: asked
-        ? t("notifications.connectionRequestedSet", { name: asked.scope_set_name })
-        : null,
-      meta: date,
-      target: href && canReach(href) ? href : null,
-      targetLabel: "notifications.connectIntegration",
-    };
-  }
-  if (notification.type === "integration_tools_review") {
-    // The organization decides on the tools on the integration's sheet, its « Outils » tab.
-    const review = notification.payload;
-    const href = review ? `${orgPath(scope.org, sheetRest(review.packageId))}#tools` : null;
-    return {
-      title: t("notifications.integrationToolsReview", {
-        name: review?.integration_name ?? review?.packageId ?? "",
-      }),
-      status: null,
-      message: null,
-      meta: date,
-      target: href && canReach(href) ? href : null,
-      targetLabel: "notifications.reviewTools",
-    };
-  }
-  const packageId = notification.payload?.packageId ?? null;
-  const href =
-    packageId && notification.runId
-      ? studioPath(scope, runRest(packageId, notification.runId))
-      : null;
-  const target = href && canReach(href) ? href : null;
-  const liveName = packageId ? agentName(packageId) : undefined;
-  if (notification.type === "agent_message") {
-    // A message the agent sent from its run (`notify`): its own title and text, no status.
-    const sent = notification.payload;
-    const agent =
-      liveName ?? sent?.agent_name ?? packageId ?? t("runs.deletedAgent", { ns: "agents" });
-    return {
-      title: sent?.title ?? agent,
-      status: null,
-      message: sent?.message ?? null,
-      meta: t("notifications.agentMessageFrom", { agent, date }),
-      target,
-      targetLabel: "notifications.openRun",
-    };
-  }
-  // A run that needs attention: it failed or timed out.
-  return {
-    // Live name, else the one stamped on the run (agent switched off or deleted).
-    title:
-      liveName ??
-      notification.payload?.agent_name ??
-      packageId ??
-      t("runs.deletedAgent", { ns: "agents" }),
-    status: notification.payload?.status ?? null,
-    message: null,
-    meta: date,
-    target,
-    targetLabel: "notifications.openRun",
-  };
 }
 
-/** A failed run opens its run, other kinds their own page, retargeted by `linkedSpacePath`. */
+function joined(...parts: (string | undefined)[]): string {
+  return parts.filter(Boolean).join(" · ");
+}
+
+function runPath(
+  {
+    payload,
+    runId,
+  }: Pick<Extract<NotificationItem, { type: "run_failed" | "agent_message" }>, "payload" | "runId">,
+  scope: StudioScope,
+): string | null {
+  return payload?.packageId && runId ? studioPath(scope, runRest(payload.packageId, runId)) : null;
+}
+
+/**
+ * Where a row leads: its target, or the notification's own page when the target is closed to the
+ * reader; retargeted to the notification's space by `linkedSpacePath`.
+ */
 export function notificationHref(
   notification: NotificationItem,
   target: string | null,
   scope: StudioScope,
 ): string {
-  const path =
-    notification.type === "run_failed" && target
-      ? target
-      : studioPath(scope, notificationRest(notification.id));
-  return linkedSpacePath(path, notification.spaceId);
+  return linkedSpacePath(
+    target ?? studioPath(scope, notificationRest(notification.id)),
+    notification.spaceId,
+  );
+}
+
+type PressedKeys = Pick<MouseEvent, "metaKey" | "ctrlKey" | "shiftKey" | "altKey">;
+
+/**
+ * A row's handlers: following it reads the notification however it opens, and `onLeave` runs only
+ * when this tab goes there. A keyboard activation and a click with a modifier both fire `click`;
+ * a middle click fires `auxclick`, as does a right click, which follows nothing.
+ */
+export function followHandlers(onRead: () => void, onLeave?: () => void) {
+  return {
+    onClick: (event: PressedKeys) => {
+      onRead();
+      if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) onLeave?.();
+    },
+    onAuxClick: (event: Pick<MouseEvent, "button">) => {
+      if (event.button === 1) onRead();
+    },
+  };
 }
