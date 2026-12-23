@@ -2,14 +2,17 @@
 /* global Bun */
 
 /**
- * Runner egress probe — the `server.js` of the three probe integrations the
+ * Runner egress probe — the `server.js` of the probe integrations the
  * smoke (`../runner-egress.ts`) has the in-guest sidecar boot. One program,
- * three roles (`PROBE_ROLE`):
+ * four roles (`PROBE_ROLE`):
  *
  *   connect  (r1)   plain-CONNECT listener, allowed https://example.com
  *   cross    (r2)   plain-CONNECT listener, allowed https://example.org only,
  *                   opted into the workspace
  *   mitm     (mitm) `delivery.http` (MITM) listener, allowed https://example.com/**
+ *   network  (closed, open) what a runner that asked for a network gets under each
+ *                   `SANDBOX_EGRESS`; `PROBE_WITNESS` is an address nobody holds,
+ *                   whose packets the host counts
  *
  * A minimal MCP stdio server with two tools, called by the smoke over MCP
  * through the daemon's control relay:
@@ -162,6 +165,32 @@ function exchange(host, port, payload, timeoutMs) {
     });
     socket.on("error", (err) => settle(errorOf(err), errorDetail(err)));
     socket.on("close", () => settle(connected ? "closed" : "closed-before-connect"));
+  });
+}
+
+/** A proxy's answer to one raw request: its status line, then its `Proxy-Status` if it sent one. */
+function proxyAnswer(proxy, requestLine, host, timeoutMs) {
+  return new Promise((resolve) => {
+    const at = hostPort(proxy);
+    let data = "";
+    const socket = net.connect(at);
+    const settle = (value) => {
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(value);
+    };
+    const timer = setTimeout(() => settle("timeout"), timeoutMs);
+    socket.on("connect", () => socket.write(`${requestLine} HTTP/1.1\r\nHost: ${host}\r\n\r\n`));
+    socket.on("data", (chunk) => {
+      data += chunk.toString("latin1");
+      const end = data.indexOf("\r\n\r\n");
+      if (end === -1) return;
+      const [status, ...headers] = data.slice(0, end).split("\r\n");
+      const reason = headers.find((h) => /^proxy-status:/i.test(h));
+      settle(reason ? status + " " + reason : status);
+    });
+    socket.on("error", (err) => settle(errorOf(err)));
+    socket.on("close", () => settle("closed"));
   });
 }
 
@@ -662,10 +691,34 @@ async function mitmRoleProbes(proxy) {
   ]);
 }
 
+// closed, open — the same probes under each `SANDBOX_EGRESS`. The witness never answers: a probe
+// of it that is let out ends on the timeout, and the host has counted its packets by then.
+function networkRoleProbes() {
+  const witness = setting("PROBE_WITNESS");
+  const get = (host, timeoutMs) =>
+    proxyAnswer(PROXY_ADDRESS, `GET http://${host}/`, host, timeoutMs);
+  const tunnel = (host, timeoutMs) =>
+    proxyAnswer(PROXY_ADDRESS, `CONNECT ${host}:443`, `${host}:443`, timeoutMs);
+  const request = `GET / HTTP/1.1\r\nHost: ${witness}\r\nConnection: close\r\n\r\n`;
+  return Promise.all([
+    probe("http_public", () => get("example.com", FETCH_TIMEOUT_MS)),
+    probe("http_witness", () => get(witness, BLOCKED_TIMEOUT_MS)),
+    probe("tunnel_public", () => tunnel("example.com", FETCH_TIMEOUT_MS)),
+    probe("tunnel_witness", () => tunnel(witness, BLOCKED_TIMEOUT_MS)),
+    // A child without any proxy variable: DNS, then the transparent plane.
+    probe("plane_public", () => childFetch("https://example.com/")),
+    probe("plane_witness", () => exchange("127.0.0.1", 80, request, BLOCKED_TIMEOUT_MS)),
+    probe("direct_witness", () => exchange(witness, 80, request, BLOCKED_TIMEOUT_MS)),
+    probe("direct_v6", () => exchange("2001:db8::1", 80, request, BLOCKED_TIMEOUT_MS)),
+    probe("dns", resolveExampleCom),
+  ]);
+}
+
 function roleProbes(proxy) {
   if (ROLE === "connect") return connectRoleProbes(proxy);
   if (ROLE === "cross") return crossRoleProbes(proxy);
   if (ROLE === "mitm") return mitmRoleProbes(proxy);
+  if (ROLE === "network") return networkRoleProbes();
   probes.role = { value: "unknown:" + ROLE };
   return Promise.resolve();
 }

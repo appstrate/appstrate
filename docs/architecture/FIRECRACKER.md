@@ -975,7 +975,10 @@ directly. The suite = artifact build (cached) + firecracker unit tests +
 `apps/api/src/modules/firecracker/scripts/dev/smoke.ts`, which starts one
 sandbox through the real daemon app and engine, calls a probe integration
 tool over MCP through the control relay, checks the relay's refusals, stops
-the sandbox twice and sees a second sandbox removed at its lifetime.
+the sandbox twice and sees a second sandbox removed at its lifetime. Two of its
+probe runners hold what `SANDBOX_EGRESS=closed` and `open` grant: the closed one
+is refused by policy and the host counts none of its packets leaving the guest,
+while the open one's same requests get out.
 
 ## Module layout
 

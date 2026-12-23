@@ -2,11 +2,12 @@
 
 /**
  * Multi-runner egress, on the real guest kernel — the part of the sandbox
- * smoke (`./smoke.ts`) that boots three more local integrations in the same
+ * smoke (`./smoke.ts`) that boots five more local integrations in the same
  * sandbox. Their runners are one probe MCP server
- * (`runner-egress-probes/runner.js`) in three roles: two plain-CONNECT runners
- * with disjoint allowlists and one `delivery.http` (MITM) runner whose
- * credential the smoke's platform stub serves.
+ * (`runner-egress-probes/runner.js`) in four roles: two plain-CONNECT runners
+ * with disjoint allowlists, one `delivery.http` (MITM) runner whose credential
+ * the smoke's platform stub serves, and two runners holding what the platform
+ * grants under `SANDBOX_EGRESS=closed` and `open`.
  *
  * Each runner must land on its own pool uid with a private group, HOME and
  * umask, no capability in any set but the bounding one and no_new_privs set; list
@@ -80,11 +81,17 @@ const DIRECT_PATH = "/runner-egress/direct";
 /** UDP port on the platform alias the runners' datagrams aim at (not 53: no redirect). */
 const UDP_PORT = 18548;
 const UDP_CONTROL_PAYLOAD = "runner-egress host-control";
-/** The smoke's own host nftables table (inet), counting UDP_PORT datagrams at prerouting. */
-const UDP_TABLE = "smoke_runner_egress";
+/** The smoke's own host nftables table (inet), counting the guests' packets at prerouting. */
+const HOST_TABLE = "smoke_runner_egress";
 /** The transparent plane's splicers (`startTransparentEgressPlane` defaults). */
 const GUEST_TRANSPARENT_TLS_PORT = 443;
 const GUEST_TRANSPARENT_HTTP_PORT = 80;
+/**
+ * What the `closed` and `open` runners aim at, one address each: TEST-NET-1, public to the SSRF
+ * floor, held by nobody. The host counts the TCP packets to each that leave the guest, whichever
+ * uid sends them, so a zero covers a connection the sidecar would have opened for the runner.
+ */
+const WITNESS = { closed: "192.0.2.10", open: "192.0.2.20" } as const;
 
 /**
  *   r1   plain CONNECT, allowed https://example.com (the allowlist probes)
@@ -92,8 +99,10 @@ const GUEST_TRANSPARENT_HTTP_PORT = 80;
  *        workspace: the sibling-listener probes, the per-runner plane policy,
  *        and the positive `workspace` control
  *   mitm `delivery.http` (MITM listener, header injected), allowed https://example.com/**
+ *   closed, open  what the platform grants a runner that asked for a network under
+ *        `SANDBOX_EGRESS=closed` and `open`: the same probes, one refused, one served
  */
-const IDS = ["r1", "r2", "mitm"] as const;
+const IDS = ["r1", "r2", "mitm", "closed", "open"] as const;
 type RunnerId = (typeof IDS)[number];
 // Each is its own normalised form (20 characters at most): the sidecar cuts a longer one, and
 // the tool names below would name a namespace no tool has.
@@ -101,12 +110,16 @@ const NAMESPACE_OF: Record<RunnerId, string> = {
   r1: "egress_connect",
   r2: "egress_cross",
   mitm: "egress_mitm",
+  closed: "egress_closed",
+  open: "egress_open",
 };
 const MITM_INTEGRATION = "@smoke/runner-egress-mitm";
 const INTEGRATION_OF: Record<RunnerId, string> = {
   r1: "@smoke/runner-egress-connect",
   r2: "@smoke/runner-egress-cross",
   mitm: MITM_INTEGRATION,
+  closed: "@smoke/runner-egress-closed",
+  open: "@smoke/runner-egress-open",
 };
 const BUNDLE_PATHS = new Set(
   Object.values(INTEGRATION_OF).map((id) => `/internal/integration-bundle/${id}`),
@@ -140,6 +153,10 @@ const MITM_CREDENTIALS = {
 /** A refusal that must come from a permission check, not from a missing target. */
 const PERMISSION_DENIED = /^error:(EACCES|EPERM)$/;
 
+/** The egress listener's refusal, status line and `Proxy-Status` (RFC 9209). */
+const DENIED_BY_POLICY =
+  /^HTTP\/1\.1 403 .*\bproxy-status: appstrate-sidecar; error=http_request_denied$/i;
+
 /** One probe's observation, as the runner reports it. */
 interface Observation {
   value: string;
@@ -160,13 +177,13 @@ interface ToolCaller {
 }
 
 interface RunnerEgress {
-  /** The three integrations to add to the sandbox's spec, in spawn order. */
+  /** The integrations to add to the sandbox's spec, in spawn order. */
   integrations: IntegrationSpawnSpec[];
   hits: RunnerEgressHits;
   /** The platform-stub routes this part needs; `undefined` when `req` is not one of them. */
   handleStubRequest(req: Request): Response | undefined;
-  /** Bind the host-side UDP counter. Needs `initialize()` done (the platform alias). */
-  openUdpCounter(): Promise<void>;
+  /** Install the host-side packet counters. Needs `initialize()` done (the platform alias). */
+  openHostCounters(): Promise<void>;
   /**
    * Run every runner's probes and take every verdict. `readiness` is the
    * sidecar's settled `GET /integrations` report; `listenerPorts` the sidecar
@@ -177,7 +194,7 @@ interface RunnerEgress {
     readiness: SidecarIntegrationsReport,
     otherListenerPorts: number[],
   ): Promise<void>;
-  /** Remove the UDP counter and its sink. */
+  /** Remove the counters and the UDP sink. */
   close(): Promise<void>;
 }
 
@@ -191,8 +208,13 @@ const CREDENTIAL_BODY = "smoke-file-credential";
 /** A local integration running the probe program, bound to one connection as every run spec is. */
 function probeIntegration(
   id: RunnerId,
-  extra: Pick<IntegrationSpawnSpec, "spawnEnv" | "egress"> &
-    Partial<Pick<IntegrationSpawnSpec, "workspaceMount" | "httpDelivery" | "fileMounts">>,
+  extra: Pick<IntegrationSpawnSpec, "spawnEnv"> &
+    Partial<
+      Pick<
+        IntegrationSpawnSpec,
+        "egress" | "network" | "workspaceMount" | "httpDelivery" | "fileMounts"
+      >
+    >,
 ): IntegrationSpawnSpec {
   return {
     integrationId: INTEGRATION_OF[id],
@@ -252,6 +274,14 @@ function probeIntegrations(aliasIp: string, platformPort: number): IntegrationSp
       egress: { authorizedUris: MITM_URIS, declaredUris: MITM_URIS, allowAllUris: false },
       httpDelivery: true,
     }),
+    probeIntegration("closed", {
+      spawnEnv: { ...env("network"), PROBE_WITNESS: WITNESS.closed },
+      egress: { authorizedUris: [], declaredUris: [], allowAllUris: false },
+    }),
+    probeIntegration("open", {
+      spawnEnv: { ...env("network"), PROBE_WITNESS: WITNESS.open },
+      network: "proxy",
+    }),
   ];
 }
 
@@ -274,8 +304,8 @@ async function nft(
 }
 
 /** A named counter's packet count in the smoke's table, or `undefined` if unreadable. */
-async function udpCounterPackets(name: string): Promise<number | undefined> {
-  const listed = await nft(["list", "counter", "inet", UDP_TABLE, name]);
+async function counterPackets(name: string): Promise<number | undefined> {
+  const listed = await nft(["list", "counter", "inet", HOST_TABLE, name]);
   const packets = /packets (\d+)/.exec(listed.out)?.[1];
   return listed.code === 0 && packets !== undefined ? Number(packets) : undefined;
 }
@@ -308,11 +338,10 @@ export async function createRunnerEgress(options: {
   let sink: { close(): void } | undefined;
   let tableCreated = false;
 
-  async function readGuestDatagrams(): Promise<number> {
-    const guest = await udpCounterPackets("guest");
-    if (guest === undefined)
-      fail(`could not read the guest UDP counter in table inet ${UDP_TABLE}`);
-    return guest;
+  async function readCounter(name: string): Promise<number> {
+    const packets = await counterPackets(name);
+    if (packets === undefined) fail(`could not read counter ${name} in table inet ${HOST_TABLE}`);
+    return packets;
   }
 
   /**
@@ -321,19 +350,28 @@ export async function createRunnerEgress(options: {
    * datagram to UDP_PORT arriving on a guest TAP. It accepts nothing, so a
    * zero says the GUEST firewall kept the datagram in. The host's own
    * datagram to the platform alias loops back over `lo` into a twin counter:
-   * the control that this table counts on this host.
+   * the control that this table counts on this host. The two witness counters
+   * see every TCP packet a guest sends to their address, `open` being the
+   * control of `closed`.
    */
-  async function openUdpCounter(): Promise<void> {
+  async function openHostCounters(): Promise<void> {
     const script = [
-      `add table inet ${UDP_TABLE}`,
-      `delete table inet ${UDP_TABLE}`,
-      `table inet ${UDP_TABLE} {`,
+      `add table inet ${HOST_TABLE}`,
+      `delete table inet ${HOST_TABLE}`,
+      `table inet ${HOST_TABLE} {`,
       "  counter guest {}",
       "  counter host_control {}",
+      "  counter witness_closed {}",
+      "  counter witness_open {}",
       "  chain pre {",
       "    type filter hook prerouting priority raw; policy accept;",
       `    iifname "${TAP_DEVICE_PREFIX}*" udp dport ${UDP_PORT} counter name guest`,
       `    iifname "lo" ip daddr ${aliasIp} udp dport ${UDP_PORT} counter name host_control`,
+      ...(["closed", "open"] as const).map(
+        (id) =>
+          `    iifname "${TAP_DEVICE_PREFIX}*" ip daddr ${WITNESS[id]} meta l4proto tcp ` +
+          `counter name witness_${id}`,
+      ),
       "  }",
       "}",
       "",
@@ -346,7 +384,7 @@ export async function createRunnerEgress(options: {
     const created = await nft(["-f", "/dev/stdin"], script);
     if (created.code !== 0) {
       fail(
-        `could not create the UDP counter table inet ${UDP_TABLE} (nft exit ${created.code}): ` +
+        `could not create the counter table inet ${HOST_TABLE} (nft exit ${created.code}): ` +
           created.err.trim(),
       );
     }
@@ -356,12 +394,12 @@ export async function createRunnerEgress(options: {
     let control = 0;
     for (let i = 0; i < 40 && control === 0; i++) {
       await Bun.sleep(50);
-      control = (await udpCounterPackets("host_control")) ?? 0;
+      control = (await counterPackets("host_control")) ?? 0;
     }
     client.close();
     if (control === 0) {
       fail(
-        `the prerouting counter (table inet ${UDP_TABLE}) never counted the host's own datagram ` +
+        `the prerouting counter (table inet ${HOST_TABLE}) never counted the host's own datagram ` +
           `to ${aliasIp}:${UDP_PORT} — a zero guest count would be vacuous`,
       );
     }
@@ -416,6 +454,8 @@ export async function createRunnerEgress(options: {
     };
     const r1 = await startRunner("r1");
     const mitm = await startRunner("mitm");
+    const closed = await startRunner("closed");
+    const open = await startRunner("open");
     const r2Started = await startRunner("r2", {
       peers: [r1.listener, mitm.listener],
       runners: [r1.own, mitm.own],
@@ -428,6 +468,8 @@ export async function createRunnerEgress(options: {
       r1: r1Listener,
       r2: r2Listener,
       mitm: mitmListener,
+      closed: closed.listener,
+      open: open.listener,
     };
 
     // --- Poll every report until done.
@@ -450,8 +492,12 @@ export async function createRunnerEgress(options: {
       }
       console.log(`    ${id} report: ${JSON.stringify(reports[id])}`);
     }
-    const udpGuest = await readGuestDatagrams();
+    const udpGuest = await readCounter("guest");
     assertRunnerEgress(reports, listeners, udpGuest, otherListenerPorts);
+    assertNetworkCeiling(reports, {
+      closed: await readCounter("witness_closed"),
+      open: await readCounter("witness_open"),
+    });
   }
 
   /** Every verdict, from the runners' raw observations. */
@@ -567,7 +613,7 @@ export async function createRunnerEgress(options: {
     if (!/^listed:\d+$/.test(r2Workspace)) {
       fail(`runner r2 opted into the workspace but could not list it (${r2Workspace})`);
     }
-    for (const id of ["r1", "mitm"] as const) {
+    for (const id of IDS.filter((id) => id !== "r2")) {
       const listing = need(id, "workspace_readdir");
       if (!PERMISSION_DENIED.test(listing)) {
         fail(`runner ${id} got ${listing} listing the workspace without opting in`);
@@ -769,7 +815,7 @@ export async function createRunnerEgress(options: {
           `expected ${expectedCredential}`,
       );
     }
-    for (const id of ["r2", "mitm"] as const) {
+    for (const id of IDS.filter((id) => id !== "r1")) {
       const sibling = need(id, "credential_file");
       if (!PERMISSION_DENIED.test(sibling)) {
         fail(`runner ${id} got ${sibling} reading r1's credential file, expected EACCES`);
@@ -866,7 +912,7 @@ export async function createRunnerEgress(options: {
     }
 
     console.log(
-      "    runner egress ok: 3 runners on distinct pool uids with private groups/HOME/umask, " +
+      `    runner egress ok: ${IDS.length} runners on distinct pool uids with private groups/HOME/umask, ` +
         `no permitted/effective/ambient capability and no_new_privs (${capReport.join(" ")}), ` +
         `/workspace only when opted in, no direct TCP or UDP egress (UDP sends: ` +
         `${udpSends.join(" ")}; 0 guest datagrams at prerouting), per-runner allowlists via ` +
@@ -875,6 +921,56 @@ export async function createRunnerEgress(options: {
         "runner's loopback listener (not even after flooding it; SYN cookies off) nor sends " +
         "UDP over loopback, sidecar TMPDIR private and " +
         "nothing of the sidecar in /tmp, no inner server on TCP",
+    );
+  }
+
+  /**
+   * `SANDBOX_EGRESS`, as the two runners met it. Closed refuses by policy, with the answer that
+   * says so, and never by a timeout; the open twin's same probes get through, and its packets to
+   * its witness are the control of the closed one's zero.
+   */
+  function assertNetworkCeiling(
+    reports: Record<RunnerId, Report>,
+    witness: Record<keyof typeof WITNESS, number>,
+  ): void {
+    const expectations: Record<keyof typeof WITNESS, Record<string, RegExp>> = {
+      closed: {
+        http_public: DENIED_BY_POLICY,
+        http_witness: DENIED_BY_POLICY,
+        tunnel_public: DENIED_BY_POLICY,
+        tunnel_witness: DENIED_BY_POLICY,
+      },
+      open: {
+        http_public: /^HTTP\/1\.1 [23]\d\d /,
+        tunnel_public: /^HTTP\/1\.1 200 /,
+      },
+    };
+    for (const id of ["closed", "open"] as const) {
+      for (const [key, expected] of Object.entries({
+        ...expectations[id],
+        // Either way the proxy is the only exit: the transparent plane serves declared egress
+        // alone (r1 is let through it), and nothing leaves around the sidecar.
+        plane_public: /^error:(ECONNRESET|UNKNOWN_CERTIFICATE_VERIFICATION_ERROR)$/,
+        plane_witness: /^(closed|error:ECONNRESET)$/,
+        direct_witness: /^(timeout|error:|closed-before-connect)/,
+        direct_v6: /^error:/,
+        dns: /^127\.0\.0\.1$/,
+      })) {
+        const probe = reports[id][key];
+        if (!probe || !expected.test(probe.value)) {
+          fail(`runner ${id}'s ${key} got ${JSON.stringify(probe)}, expected ${expected}`);
+        }
+      }
+    }
+    if (witness.open === 0) {
+      fail("no packet of the open runner reached its witness: a zero for closed would be vacuous");
+    }
+    if (witness.closed !== 0) {
+      fail(`${witness.closed} TCP packet(s) left the guest for the closed runner's witness`);
+    }
+    console.log(
+      `    network ceiling ok: closed refused by policy over HTTP and CONNECT, 0 packets to its ` +
+        `witness; open served, ${witness.open} packets to its own; neither gets out around its proxy`,
     );
   }
 
@@ -897,11 +993,11 @@ export async function createRunnerEgress(options: {
       }
       return undefined;
     },
-    openUdpCounter,
+    openHostCounters,
     verify,
     async close() {
       sink?.close();
-      if (tableCreated) await nft(["delete", "table", "inet", UDP_TABLE]);
+      if (tableCreated) await nft(["delete", "table", "inet", HOST_TABLE]);
     },
   };
 }

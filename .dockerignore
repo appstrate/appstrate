@@ -51,6 +51,8 @@ docs/
 scripts/
 # The one-off data tasks ship in the image so an operator runs them from it.
 !scripts/migration/
+# `scripts/` is the root one alone: a module's own test harnesses stay out too.
+**/scripts/dev/
 .github/
 .husky/
 **/AGENTS.md
