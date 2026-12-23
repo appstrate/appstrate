@@ -65,9 +65,9 @@ export interface FakeMcpServerOptions {
   /** Answers requests as `text/event-stream` (legacy era only). */
   sse?: boolean;
   /** Answers every `tools/call` with this JSON-RPC error instead of calling the tool. */
-  callError?: { code: number; message: string };
-  /** What answers every `tools/call`, MCP or not. */
-  callResponse?: () => Response;
+  callError?: { code: number; message: string; data?: unknown };
+  /** What answers every `tools/call`, of that request id, MCP or not. */
+  callResponse?: (id: unknown) => Response;
   /**
    * Holds each request of `method` until `until` settles, calling `arrived` as it is received:
    * a test orders exchanges by what the server saw, never by a clock.
@@ -147,7 +147,7 @@ export function startFakeMcpServer(opts: FakeMcpServerOptions = {}): FakeMcpServ
         });
       }
       const call = body ? (JSON.parse(body) as { id?: unknown; method?: string }) : {};
-      if (opts.callResponse && call.method === "tools/call") return opts.callResponse();
+      if (opts.callResponse && call.method === "tools/call") return opts.callResponse(call.id);
       if (opts.callError && call.method === "tools/call") {
         return Response.json({ jsonrpc: "2.0", id: call.id, error: opts.callError });
       }

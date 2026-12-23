@@ -72,6 +72,41 @@ describe("mcpToolForwardFactory", () => {
     ).toEqual({ q: "aaaaa!" });
   });
 
+  it("keeps a recursive input readable to the model, and valid to call", () => {
+    type Filter = { op: string; filters: Filter[] };
+    const branch = (op: string) => ({
+      type: "object",
+      required: ["op", "filters"],
+      properties: {
+        op: { const: op },
+        filters: { type: "array", items: { $ref: "#/$defs/filter" } },
+      },
+    });
+    const exposed = exposeTool(
+      {
+        name: "search",
+        inputSchema: {
+          type: "object",
+          required: ["filter"],
+          properties: { filter: { $ref: "#/$defs/filter" } },
+          $defs: { filter: { anyOf: [branch("and"), branch("or")] } },
+        },
+      },
+      { integrationId: "@acme/docs", namespace: "docs", isTaken: () => false },
+    );
+    if ("exclusion" in exposed) throw new Error(exposed.exclusion);
+    const { tool } = forward(text("found"), { tool: exposed.descriptor });
+    const { $defs } = tool.parameters as { $defs?: { filter?: { anyOf?: unknown[] } } };
+    expect($defs?.filter?.anyOf).toHaveLength(2);
+    expect(JSON.stringify($defs)).toContain("#/$defs/filter");
+    let filter: Filter = { op: "and", filters: [] };
+    for (let depth = 0; depth < 8; depth++) filter = { op: "or", filters: [filter, filter] };
+    const call = { type: "toolCall" as const, id: "call_1", name: tool.name };
+    expect(validateToolArguments(tool as never, { ...call, arguments: { filter } })).toEqual({
+      filter,
+    });
+  });
+
   it("forwards a call to the upstream name", async () => {
     const { tool, calls } = forward(text("found"), { upstreamName: "search" });
     expect(tool.description).toBe("Integration tool: docs__search");

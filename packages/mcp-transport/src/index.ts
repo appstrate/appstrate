@@ -76,7 +76,7 @@ export {
   type ListedSkillEntry,
   type ReceivedProgress,
 } from "./client.ts";
-export type { ExcludedTool } from "./tool-list.ts";
+export { headerParameters, type ExcludedTool } from "./tool-list.ts";
 
 export { parseMcpPost, type McpPost } from "./streamable-post.ts";
 

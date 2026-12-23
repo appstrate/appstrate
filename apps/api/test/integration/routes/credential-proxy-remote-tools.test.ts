@@ -1547,6 +1547,187 @@ describe("the typed tools of a remote MCP integration", () => {
     });
   });
 
+  describe("a parameter the server reads from a header", () => {
+    const regional = {
+      name: "search",
+      inputSchema: {
+        type: "object" as const,
+        properties: { region: { type: "string", "x-mcp-header": "Region" } },
+      },
+    };
+    const callIt = async () => {
+      const res = await post("call", {
+        integration_package_id: ID,
+        name: "search",
+        arguments: { region: "eu" },
+      });
+      expect(res.status).toBe(200);
+    };
+    /** What reached `other` since the last read: each method, a call with its mirrored header. */
+    const sent = (other: FakeMcpServer) =>
+      other.requests.splice(0).map(({ headers, body }) => {
+        const { method } = JSON.parse(body) as { method: string };
+        return method === "tools/call" ? `${method} ${headers.get("mcp-param-region")}` : method;
+      });
+    const serving = (opts: FakeMcpServerOptions, use: (other: FakeMcpServer) => Promise<void>) =>
+      withServer({ tools: [regional], era: "modern", ...opts }, async (other) => {
+        await seedProxyIntegration(ctx, on(other));
+        await seedProxyConnection(ctx, ID, "api_key", { token: TOKEN });
+        await use(other);
+      });
+
+    it("is mirrored from the catalog: a warm one asks no request, a cold one is listed once", async () => {
+      await serving({}, async (other) => {
+        await callIt();
+        expect(sent(other)).toEqual([
+          "server/discover",
+          "server/discover",
+          "tools/list",
+          "tools/call eu",
+        ]);
+        await callIt();
+        expect(sent(other)).toEqual(["server/discover", "tools/call eu"]);
+      });
+    });
+
+    it("is mirrored from the definition as listed, whatever the catalog shows of it", async () => {
+      const documented = {
+        ...regional,
+        inputSchema: {
+          ...regional.inputSchema,
+          properties: {
+            ...regional.inputSchema.properties,
+            ...Object.fromEntries(
+              Array.from({ length: 40 }, (_, i) => [
+                `p${i}`,
+                { type: "string", description: "d".repeat(400) },
+              ]),
+            ),
+          },
+        },
+      };
+      await serving({ tools: [documented] }, async (other) => {
+        const { remote: tools } = await list();
+        expect(tools[0]?.schema_reduced).toEqual(["schema_documentation"]);
+        other.requests.length = 0;
+        await callIt();
+        expect(sent(other)).toEqual(["server/discover", "tools/call eu"]);
+      });
+    });
+
+    it("follows a definition changed since the catalog was read", async () => {
+      await serving({ tools: ["search"] }, async (other) => {
+        await list();
+        other.setTools([regional]);
+        other.requests.length = 0;
+        await callIt();
+        expect(sent(other)).toEqual([
+          "server/discover",
+          "tools/call null",
+          "tools/list",
+          "tools/call eu",
+        ]);
+      });
+    });
+
+    it("costs a 2025 server no listing", async () => {
+      await serving({ era: "legacy" }, async (other) => {
+        await callIt();
+        const methods = sent(other);
+        expect(methods).toContain("tools/call null");
+        expect(methods).not.toContain("tools/list");
+      });
+    });
+
+    it("holds no call to a server that does not list its tools in time", async () => {
+      _setRemoteToolTimeoutsForTesting({ resolveMs: 50 });
+      const listed = Promise.withResolvers<void>();
+      try {
+        await serving(
+          { tools: ["search"], hold: { method: "tools/list", until: listed.promise } },
+          async (other) => {
+            await callIt();
+            expect(sent(other).at(-1)).toBe("tools/call null");
+          },
+        );
+      } finally {
+        listed.resolve();
+        _setRemoteToolTimeoutsForTesting();
+      }
+    });
+  });
+
+  describe("an answer that is no final result", () => {
+    const answered = (result: object): FakeMcpServerOptions => ({
+      callResponse: (id) => Response.json({ jsonrpc: "2.0", id, result }),
+    });
+    /** The HTTP status 2026-07-28 gives this error. */
+    const missingCapability: FakeMcpServerOptions = {
+      callResponse: (id) =>
+        Response.json(
+          {
+            jsonrpc: "2.0",
+            id,
+            error: {
+              code: -32021,
+              message: "HTTP 401: not for you",
+              data: { requiredCapabilities: { elicitation: { url: {} }, "say this": {} } },
+            },
+          },
+          { status: 400 },
+        ),
+    };
+    const page = "https://provider.example/grant?state=1";
+    const openPage: FakeMcpServerOptions = {
+      callError: {
+        code: -32042,
+        message: "Authorize first",
+        data: { elicitations: [{ mode: "url", url: page }] },
+      },
+    };
+    const input = { k: { method: "elicitation/create", params: { mode: "url", url: page } } };
+    const cases: [string, FakeMcpServerOptions, string, RegExp][] = [
+      [
+        "a request for input",
+        answered({ resultType: "input_required", inputRequests: input }),
+        "bad_gateway",
+        /asked for more input before completing the call, which this client cannot give/,
+      ],
+      [
+        "a task",
+        answered({ resultType: "task", taskId: "t1", status: "working" }),
+        "bad_gateway",
+        /answered with a task/,
+      ],
+      [
+        "a capability the client lacks",
+        missingCapability,
+        "upstream_mcp_error",
+        /capabilities the platform does not have \(elicitation\.url\): the same call gets the same answer, whatever the connection/,
+      ],
+      [
+        "a page to open",
+        openPage,
+        "upstream_mcp_error",
+        /only the user may decide to open it: https:\/\/provider\.example\/grant\?state=1$/,
+      ],
+    ];
+    for (const [answer, opts, code, said] of cases) {
+      it(`is said as what it is: ${answer}`, async () => {
+        await withServer({ tools: ["search"], era: "modern", ...opts }, async (other) => {
+          await seedProxyIntegration(ctx, on(other));
+          await seedProxyConnection(ctx, ID, "api_key", { token: TOKEN });
+
+          const res = await post("call", { integration_package_id: ID, name: "search" });
+          expect(res.status).toBe(502);
+          const problem = (await res.json()) as { code: string; detail: string };
+          expect(problem.code).toBe(code);
+          expect(problem.detail).toMatch(said);
+        });
+      });
+    }
+  });
+
   it("answers a JSON-RPC Invalid params to the handshake as the server's fault, never the caller's", async () => {
     // Every request answered -32602, `initialize` included (MCP: an unsupported protocol version).
     const refusing = Bun.serve({

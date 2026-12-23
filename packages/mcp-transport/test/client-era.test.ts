@@ -13,6 +13,7 @@ import { setCacheClock } from "@appstrate/core/cache";
 import {
   connectMcpClient,
   createMcpHttpClient,
+  headerParameters,
   httpStatusOf,
   type AppstrateMcpClient,
   type AppstrateTool,
@@ -723,6 +724,103 @@ describe("createMcpHttpClient — convergence of the era fallback", () => {
   });
 });
 
+describe("createMcpHttpClient — parameters mirrored as headers", () => {
+  const inputSchema = {
+    type: "object" as const,
+    description: "A regional query.",
+    properties: {
+      q: { type: "string", description: "The query." },
+      region: { type: "string", description: "Where.", "x-mcp-header": "Region" },
+      page: { type: "object", properties: { size: { type: "integer", "x-mcp-header": "Size" } } },
+    },
+  };
+  const regional: AppstrateToolDefinition = {
+    descriptor: { name: "regional", inputSchema },
+    handler: async () => ({ content: [{ type: "text", text: "ok" }] }),
+  };
+  const call = { name: "regional", arguments: { q: "x", region: "eu", page: { size: 2 } } };
+
+  /** The mirrored `region` and `page.size` of each `tools/call`, and every method sent. */
+  function mirroring(handler: McpHandler) {
+    const headers: (string | null)[][] = [];
+    const { fetch, seen } = recorded(async (request) => {
+      if ((await request.clone().text()).includes('"tools/call"')) {
+        headers.push(["region", "size"].map((name) => request.headers.get(`mcp-param-${name}`)));
+      }
+      return handler(request);
+    });
+    return { fetch, seen, headers };
+  }
+
+  it("mirrors them on the first call, however the session knows the tool", async () => {
+    const ways: [string[], (client: AppstrateMcpClient) => Promise<object>][] = [
+      [["tools/list"], async (client) => (await client.listTools(), {})],
+      [["tools/list"], async (client) => (await client.listToolsPage(), {})],
+      [[], async () => ({ headerParameters: headerParameters(inputSchema) })],
+    ];
+    for (const [listing, learn] of ways) {
+      const { fetch, seen, headers } = mirroring(modernMcpHandler({ tools: [regional] }));
+      const client = await createMcpHttpClient(freshUrl(), { fetch });
+      try {
+        await client.callTool(call, await learn(client));
+        expect(headers).toEqual([["eu", "2"]]);
+        expect(methods(seen)).toEqual(["server/discover", ...listing, "tools/call"]);
+      } finally {
+        await client.close();
+      }
+    }
+  });
+
+  it("lists once and resends when the session does not know the tool, or was told wrong", async () => {
+    for (const options of [{}, { headerParameters: { type: "object" as const } }]) {
+      const { fetch, seen, headers } = mirroring(modernMcpHandler({ tools: [regional] }));
+      const client = await createMcpHttpClient(freshUrl(), { fetch });
+      try {
+        await client.callTool(call, options);
+        await client.callTool(call, options);
+        // What the session listed wins over what the call says: the second is sent once.
+        expect(headers).toEqual([
+          [null, null],
+          ["eu", "2"],
+          ["eu", "2"],
+        ]);
+        expect(methods(seen).filter((method) => method === "tools/list")).toHaveLength(1);
+      } finally {
+        await client.close();
+      }
+    }
+  });
+
+  it("sends a legacy server neither a header nor a listing, whatever the call says", async () => {
+    const { fetch, seen, headers } = mirroring(legacyMcpHandler({ tools: [regional] }));
+    const client = await createMcpHttpClient(freshUrl(), { fetch });
+    try {
+      const wrong = {
+        type: "object" as const,
+        properties: { q: { type: "number", "x-mcp-header": "Region" } },
+      };
+      const result = await client.callTool(call, { headerParameters: wrong });
+      expect(result.content).toEqual([{ type: "text", text: "ok" }]);
+      expect(headers).toEqual([[null, null]]);
+      expect(methods(seen)).not.toContain("tools/list");
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("keeps of a schema what is mirrored, and nothing of one that mirrors nothing", () => {
+    expect(headerParameters(inputSchema)).toEqual({
+      type: "object",
+      properties: {
+        region: { type: "string", "x-mcp-header": "Region" },
+        page: { type: "object", properties: { size: { type: "integer", "x-mcp-header": "Size" } } },
+      },
+    });
+    const plain = { type: "object" as const, properties: { q: { type: "string" } } };
+    expect(headerParameters(plain)).toEqual({ type: "object" });
+  });
+});
+
 describe("createMcpHttpClient — tools/call retries", () => {
   /** Counts `tools/call` POSTs, answering each as `answer` (the rest as `handler`). */
   const countingCalls = (handler: McpHandler, answer?: (request: Request) => Promise<Response>) => {
@@ -764,7 +862,7 @@ describe("createMcpHttpClient — tools/call retries", () => {
     const { fetch, calls } = countingCalls(modernMcpHandler({ tools: [echo] }), mismatch);
     const client = await createMcpHttpClient(freshUrl(), { fetch });
     try {
-      // Never listed: the SDK's own recovery refetches the list and resends once.
+      // Never listed: the client lists the tools and resends once.
       await expect(client.callTool({ name: "echo", arguments: { msg: "x" } })).rejects.toThrow();
       expect(calls()).toBe(2);
     } finally {
@@ -1061,18 +1159,16 @@ describe("a server's outputSchema is checked within a bound", () => {
     expect(await verdict(counted, { n: Array(200_000).fill("x") })).toBe("accepted");
   });
 
-  it("holds when the SDK lists by itself to recover from a HeaderMismatch", async () => {
-    for (const [schema, value, accepted] of [
-      [costly, {}, true],
-      [patterned, { id: "a" }, true],
-      [patterned, {}, false],
-    ] as const) {
-      const { client, sent } = await serving(schema, () => value, { mismatchFirst: true });
+  it("checks no output of a session that never asked for the whole list", async () => {
+    for (const paged of [true, false]) {
+      const { client, sent } = await serving(patterned, () => ({}), { mismatchFirst: true });
       try {
-        const call = client.callTool({ name: "typed" });
-        if (accepted) expect((await call).structuredContent).toEqual(value);
-        else await expect(call).rejects.toThrow(outsideSchema);
-        expect(sent.slice(1)).toEqual(["tools/call", "tools/list", "tools/call"]);
+        if (paged) await client.listToolsPage();
+        // The listing a HeaderMismatch causes changes nothing to it.
+        expect((await client.callTool({ name: "typed" })).structuredContent).toEqual({});
+        expect(sent.slice(paged ? 2 : 1)).toEqual(["tools/call", "tools/list", "tools/call"]);
+        await client.listTools();
+        await expect(client.callTool({ name: "typed" })).rejects.toThrow(outsideSchema);
       } finally {
         await client.close();
       }
@@ -1208,10 +1304,56 @@ describe("tools/list pagination", () => {
     }
   });
 
-  it("refuses a server repeating its cursor, with no partial list", async () => {
-    const client = await endless(() => "same");
+  it("lists once the tools of a server that names a next page on its last one", async () => {
+    // A tool the client excludes is listed once too.
+    const invalid = { name: "invalid", inputSchema: { type: "object", properties: [] } };
+    for (const pages of [1, 3]) {
+      // The empty cursor names the first page, as no cursor does.
+      const client = await rawServer((_method, params) => {
+        const at = Number(params?.cursor || 0);
+        return {
+          tools: at === 0 ? [tool(0), invalid] : [tool(at)],
+          nextCursor: at + 1 < pages ? String(at + 1) : "",
+        };
+      });
+      try {
+        const { tools, excluded } = await client.listTools();
+        expect(tools.map((t) => t.name)).toEqual(["p0", "p1", "p2"].slice(0, pages));
+        expect(excluded.map((t) => t.name)).toEqual(["invalid"]);
+      } finally {
+        await client.close();
+      }
+    }
+  });
+
+  it("refuses a repeated cursor that brings more tools, with no partial list", async () => {
+    for (const cursor of ["same", ""]) {
+      let page = 0;
+      const client = await rawServer(() => ({ tools: [tool(page++)], nextCursor: cursor }));
+      try {
+        await expect(client.listTools()).rejects.toThrow(
+          `tools/list repeated its cursor '${cursor}'`,
+        );
+      } finally {
+        await client.close();
+      }
+    }
+  });
+
+  it("reads the page an empty cursor names", async () => {
+    const asked: (string | undefined)[] = [];
+    const client = await rawServer((_method, params) => {
+      asked.push(params?.cursor);
+      return params?.cursor === undefined
+        ? { tools: [tool(0)], nextCursor: "" }
+        : { tools: [tool(1)] };
+    });
     try {
-      await expect(client.listTools()).rejects.toThrow("tools/list repeated its cursor 'same'");
+      expect((await client.listTools()).tools.map((t) => t.name)).toEqual(["p0", "p1"]);
+      expect((await client.listToolsPage()).nextCursor).toBe("");
+      const { tools, nextCursor } = await client.listToolsPage({ cursor: "" });
+      expect([tools.map((t) => t.name), nextCursor]).toEqual([["p1"], undefined]);
+      expect(asked).toEqual([undefined, "", undefined, ""]);
     } finally {
       await client.close();
     }

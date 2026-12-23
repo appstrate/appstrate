@@ -69,7 +69,7 @@ app.post("/mcp", async (c) => {
     {
       tools,
       serverInfo: { name: "my-server", version: "1.0" },
-      options: {}, // resources, prompts, skills, instructions
+      options: {}, // resources, prompts, skills, tasks, instructions
       request: c.req.raw,
       trustedOrigins: ["https://app.example.com"],
       body,
@@ -119,6 +119,17 @@ with `data.uri` on both eras (the provider contracts: `src/surface.ts`). On
 2026-07-28, out-of-band errors are logged: a request the SDK refused (4xx) at
 debug, any other as a fault.
 
+**Tasks.** With `options.tasks` (a `TaskStore`), a 2026-07-28 server declares
+`io.modelcontextprotocol/tasks` and answers `tasks/get`, `tasks/update` and
+`tasks/cancel` from the store. A tool called by a request that declares the
+extension receives `extra.createTask(context)` and may return its handle in
+place of a result; for any other request `createTask` is absent. The handle is
+not checked against the tool's `outputSchema`, which describes the task's own
+result once completed: the store must return one that conforms. The store is
+built per request, for one caller, and decides what that caller may reach: it
+answers `undefined` or `false` for any other task. A 2025 client is neither
+offered nor served tasks.
+
 ### `createInProcessPair(tools, options?)`
 
 The same server, in-process, with a v2 SDK `Client` connected to it on the
@@ -166,8 +177,7 @@ documents link here rather than restate it.
 **Tools.** `tools/list` pages are raw requests, never the SDK's `listTools()`
 (which answers `[]` to a server advertising no `tools` capability).
 `listTools()` walks every page, up to 64, and throws past that, or past 1 000
-tools or 8 MiB of descriptors; a server repeating its cursor throws too, never
-a partial list. It answers the usable `tools` and the `excluded` ones, each
+tools or 8 MiB of descriptors, never a partial list. It answers the usable `tools` and the `excluded` ones, each
 with a one-line reason naming what is wrong. One rule, in either era, since
 every reader (the platform's run loop and chat, the sidecar, the CLI, the
 server's tool sync) serves or proposes the tools to a run, whose local tools
@@ -191,20 +201,31 @@ is read, so a page holding one entry whose `inputSchema` root is not
 `type: "object"`, or whose `outputSchema` is not a JSON object (`true`, a
 string), fails `listTools()` as a whole: a host lists no tool of that server.
 The error is the SDK's `InvalidResult`, whose message names the entry at fault
-(`invalidResultOf` reads it as one bounded line). On a 2025 connection (every
+(`invalidResultOf` quotes it in one bounded line). On a 2025 connection (every
 stdio, HTTP+SSE and in-process one is), the page is read entry by entry, and
 such an entry is excluded alone.
 
-The definitions of the session's last complete `listTools()` are handed to
-each `callTool`, installed in one swap once the walk ends: a failed walk
-leaves them untouched, a call made mid-walk sees the previous set, and
-`listToolsPage()` only reads. The SDK validates the output against the tool's
-`outputSchema` in both eras, and on a modern connection mirrors `x-mcp-header`
-parameters. A modern call made before any listing gets both only through the
-SDK's own recovery, so list first (current consumers do). A
-`HeaderMismatch` (-32020) on a modern call refreshes the list and resends the
-call once. On a legacy connection -32020 is the server's own error and is
-never resent.
+A cursor is opaque, the empty string included: a page without `nextCursor`
+ends the list. So does one naming a cursor already followed, when it holds
+nothing new: a server that writes `nextCursor: ""` on its last page answers the
+empty cursor with its first page again, which is not counted twice. If that page
+holds anything new, the listing throws. `listSkills()` and `listPrompts()` follow
+the same rule.
+
+A modern call mirrors the parameters its tool declares with `x-mcp-header`
+(SEP-2243), so it needs that declaration. The session learns it from any
+listing: `listToolsPage()` adds its page's tools, `listTools()` replaces the
+whole set in one swap once the walk ends (a failed walk leaves it untouched, a
+call made mid-walk sees the previous one). A session that lists nothing is
+handed it with the call: `callTool(..., { headerParameters })`, the tool's
+`headerParameters(inputSchema)`, taken before sanitising. A `HeaderMismatch`
+(-32020) on a modern call, its declaration missing or stale, lists the tools
+within the bounds above and resends the call once. On a legacy connection
+nothing is mirrored, and -32020 is the server's own error, never resent.
+
+From its first `listTools()`, a session also validates each result against the
+`outputSchema` its tool was listed with, in both eras. A session that only
+reads pages, or lists nothing, validates none.
 
 That validation goes through `serverOutputValidator`, bounded because the
 server chose both the schema and the value. It leaves `pattern`,

@@ -73,9 +73,8 @@ export function readToolListPage(result: { tools: unknown[]; nextCursor?: unknow
     if (fault === undefined) page.tools.push(entry as AppstrateTool);
     else page.excluded.push({ name: entry.name, reason: sanitiseDetail(fault) });
   }
-  if (typeof result.nextCursor === "string" && result.nextCursor !== "") {
-    page.nextCursor = result.nextCursor;
-  }
+  // Opaque: an empty string is a cursor like any other.
+  if (typeof result.nextCursor === "string") page.nextCursor = result.nextCursor;
   return page;
 }
 
@@ -127,6 +126,28 @@ const OBJECT_VALUED_KEYWORDS = new Set([
   "$defs",
   "definitions",
 ]);
+
+/**
+ * `inputSchema` reduced to the parameters declaring `x-mcp-header`, all a call reads of it to
+ * mirror them (SEP-2243). Taken from the schema as listed: sanitising can drop the declarations.
+ */
+export function headerParameters(
+  inputSchema: AppstrateTool["inputSchema"],
+): AppstrateTool["inputSchema"] {
+  const reduce = (schema: unknown): Record<string, unknown> | undefined => {
+    if (!isPlainObject(schema)) return undefined;
+    if (X_MCP_HEADER_KEY in schema) {
+      return { type: schema.type, [X_MCP_HEADER_KEY]: schema[X_MCP_HEADER_KEY] };
+    }
+    if (!isPlainObject(schema.properties)) return undefined;
+    const kept = Object.entries(schema.properties).flatMap(([name, property]) => {
+      const reduced = reduce(property);
+      return reduced ? [[name, reduced]] : [];
+    });
+    return kept.length > 0 ? { type: "object", properties: Object.fromEntries(kept) } : undefined;
+  };
+  return { ...reduce(inputSchema), type: "object" };
+}
 
 /** The first violated `x-mcp-header` constraint of a schema, or `undefined` when it has none. */
 function xMcpHeaderFault(inputSchema: unknown): string | undefined {

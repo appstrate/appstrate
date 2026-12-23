@@ -653,6 +653,82 @@ describe("remote MCP tool source: start-up, deadline and close", () => {
     }
   });
 
+  it("mirrors a declared parameter as a header on the run's first call, sent once", async () => {
+    const modern = startFakeMcpServer({
+      tools: [
+        {
+          name: "regional",
+          inputSchema: {
+            type: "object",
+            properties: { region: { type: "string", "x-mcp-header": "Region" } },
+          },
+        },
+      ],
+      era: "modern",
+    });
+    try {
+      const { sources, tool } = await openDirect(modern.url, "regional");
+      await tool.execute("c1", { region: "eu" });
+      await sources.close();
+      const sent = modern.requests.filter((r) => r.body.includes('"tools/call"'));
+      expect(sent.map((r) => r.headers.get("mcp-param-region"))).toEqual(["eu"]);
+    } finally {
+      modern.stop();
+    }
+  });
+
+  it("tells the model what a call waits for when the server answers no final result", async () => {
+    const answers: [FakeMcpServerOptions, RegExp][] = [
+      [
+        {
+          callResponse: (id) =>
+            Response.json({
+              jsonrpc: "2.0",
+              id,
+              result: {
+                resultType: "input_required",
+                inputRequests: { k: { method: "elicitation/create", params: { mode: "form" } } },
+              },
+            }),
+        },
+        /asked for more input before completing the call/,
+      ],
+      [
+        {
+          callError: {
+            code: -32021,
+            message: "Not supported",
+            data: { requiredCapabilities: { sampling: {} } },
+          },
+        },
+        /requires client capabilities the platform does not have \(sampling\)/,
+      ],
+      [
+        {
+          callError: {
+            code: -32042,
+            message: "Authorize first",
+            data: { elicitations: [{ mode: "url", url: "https://provider.example/grant?s=1" }] },
+          },
+        },
+        /The user has to complete a step .* https:\/\/provider\.example\/grant\?s=1/,
+      ],
+    ];
+    for (const [answer, said] of answers) {
+      const modern = startFakeMcpServer({ tools: ["search"], era: "modern", ...answer });
+      try {
+        const { sources, tool } = await openDirect(modern.url, "search");
+        const failed = (await tool.execute("c1", {}).catch((e: unknown) => e)) as Error;
+        expect(failed.message).toMatch(said);
+        await sources.close();
+      } finally {
+        modern.stop();
+      }
+      await truncateAll();
+      ctx = await createTestContext({ orgSlug: "acme" });
+    }
+  });
+
   it("journals a call past its own deadline as a timeout, not as cancelled", async () => {
     const { code, start } = UNREADABLE_TOOL_ANSWERS.find((answer) => answer.timesOut)!;
     const other = start("search");
