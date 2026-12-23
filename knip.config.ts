@@ -336,8 +336,10 @@ const config: KnipConfig = {
    * and no host running `bun run check` needs it installed. knip 6 reads
    * `spawn()` call sites as binary uses, which knip 5 did not, so this entry
    * arrived with that bump rather than with the code.
+   *
+   * `pg_dump`: the Postgres client `scripts/db-squash.ts` runs on the operator's machine.
    */
-  ignoreBinaries: ["playwright", "which", "mktemp", "setpriv"],
+  ignoreBinaries: ["playwright", "which", "mktemp", "setpriv", "pg_dump"],
 
   /**
    * `duplicates` reports two exported names bound to one value. Every hit is

@@ -41,6 +41,21 @@ bun run db:generate   # Generate migration from schema changes
 bun run db:migrate    # Apply pending migrations
 ```
 
+### Folding old migrations
+
+The PR that raises the upgrade floor (`docs/NO_TRANSITIONAL_CODE.md`, "How to retire", step 4) can
+fold every migration that floor already contains into one baseline:
+
+```sh
+DATABASE_URL=postgres://… bun run db:squash v1.0.0-beta.75   # the release tag of the new floor
+```
+
+It needs a Postgres 16 server where it may create databases, and `pg_dump` 16 or later. It rewrites
+`drizzle/` only once a fresh install and an upgrade from that release both end on the schema of the
+current chain, and a database below the floor is refused. It then lists the files that still name a
+folded migration. The baseline is written from the chain, so it cannot see what a long-lived database
+is missing: compare production with `scripts/schema-catalog.sql` before releasing it.
+
 ## Schema drift
 
 `drizzle/0000_init.sql` is a squash, and any database created before it — production — never ran
