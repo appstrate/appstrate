@@ -20,9 +20,11 @@ import {
   ZapIcon,
   type LucideIcon,
 } from "lucide-react";
+import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
 import { type PresentationSubject, type ToolPresentation } from "@appstrate/core/mcp-presentation";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+import { runCallLabel } from "./run-call.ts";
 import type { TranscriptTranslate } from "./transcript-text.ts";
 
 type MessageEntry = Extract<PublicTranscriptEntry, { kind: "message" }>;
@@ -88,11 +90,8 @@ function ownTarget(toolName: string, input: unknown): { Icon: LucideIcon; target
   switch (toolName) {
     case "invoke_operation":
       return { Icon: ZapIcon, target: stringField(input, "operation_id") };
-    case "start_run": {
-      const scope = stringField(input, "scope");
-      const name = stringField(input, "name");
-      return { Icon: PlayIcon, target: scope && name ? `${scope}/${name}` : undefined };
-    }
+    case "start_run":
+      return { Icon: PlayIcon, target: runCallLabel(input) };
     case "call_integration_tool":
       return { Icon: PlugIcon, target: integrationToolName(input) };
     case "import_package_file":
@@ -186,7 +185,8 @@ function targetPath(request: unknown): string | undefined {
  * « Gmail · 3 requêtes » for a proxied request, « GitHub · Search issues » for a remote tool (a
  * proxied request's own English label is never shown), else the tool's own name. A sandbox call is
  * identified by its command, pattern or path, and a command the model described reads as that
- * sentence: what the model says it does, so the command is always given with it.
+ * sentence: what the model says it does, so the command is always given with it. A run launching
+ * another reads as the assistant launching one: by the run it names.
  */
 export function showCall(
   call: { toolName: string; args: unknown; presentation?: ToolPresentation | undefined },
@@ -233,6 +233,9 @@ export function showCall(
       };
     }
     case "remote_tool": {
+      if (p.subject.id === PLATFORM_INTEGRATION_ID && call.toolName.endsWith("__start_run")) {
+        return { ...showCall({ toolName: "start_run", args: call.args }, t), subject: p.subject };
+      }
       const sandbox = p.subject.id === SANDBOX_INTEGRATION_ID;
       const idText = sandbox ? workspaceTarget(call.args) : undefined;
       return {

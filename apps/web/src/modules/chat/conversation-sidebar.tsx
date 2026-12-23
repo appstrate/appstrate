@@ -1,46 +1,52 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useRef, type Dispatch, type ReactNode } from "react";
-import { FilesIcon, PanelRightCloseIcon, PanelRightIcon, XIcon } from "lucide-react";
+import {
+  Activity,
+  useEffect,
+  useRef,
+  type Dispatch,
+  type MouseEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import { PanelRightCloseIcon, PanelRightIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { revealThreadItem } from "@appstrate/module-chat/reveal-tool-call";
 import type { ThreadItem } from "@appstrate/module-chat/ui";
 import { cn } from "@appstrate/ui/cn";
 import { Button } from "@appstrate/ui/components/button";
 import { Sheet, SheetContent, SheetTitle } from "@appstrate/ui/components/sheet";
+import { Spinner } from "@appstrate/ui/components/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@appstrate/ui/components/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@appstrate/ui/components/tooltip";
 import { AgentDetailPaneHeader } from "../../components/agent-detail/agent-detail-split";
-import { EmptyState, ErrorState } from "../../components/page-states";
 import { FileArtifact } from "../../components/file-artifact";
-import { TextSkeleton } from "../../components/loading-skeletons";
 import { useFile } from "../../hooks/use-files";
 import { useCurrentSpaceId, useCurrentOrgId } from "../../hooks/use-scope";
-import { useConversationTabs } from "./use-conversation-tabs";
 import { otherSpaceFileContext } from "../../lib/file-link";
 import { localViewableFile } from "../../lib/files";
-import { readShown, useConversationFiles } from "./use-conversation-lists";
-import { ConversationInfo } from "./conversation-info";
-import { ConversationSummary } from "./conversation-summary";
-import { ConversationToolsList } from "./conversation-tools-tab";
-import { ConversationRuns } from "./conversation-runs-tab";
-import { ConversationFileRow } from "./conversation-file-row";
-import { openItemTrigger } from "./use-open-item";
+import { AssistantCallPage } from "./assistant-call-page";
+import { AssistantCallsPage } from "./assistant-calls-page";
+import { ConversationAccessPage } from "./conversation-access-page";
+import { ConversationAgentPage } from "./conversation-agent-page";
+import { AgentsSkeleton, ConversationAgents } from "./conversation-agents-tab";
+import { ConversationFiles } from "./conversation-files-tab";
+import { ConversationOverview } from "./conversation-overview";
+import { PanelCloseButton, PanelPage, type PanelNav } from "./conversation-panel-page";
 import {
-  openRunId,
-  openToolCallId,
-  revealMissed,
-  shownFile,
+  shownPage,
   type ConversationSidebarAction,
   type ConversationSidebarState,
   type ConversationSidebarTab,
   type LocalSidebarFile,
+  type PanelPage as Page,
   type SidebarFile,
-  type SidebarOrigin,
+  type StackedPage,
   type StoredSidebarFile,
 } from "./conversation-sidebar-state";
 import { PanelResizeHandle } from "@/components/panel-resize";
 import { useContextPanelWidth } from "./use-context-panel-width";
+import { useConversationTabs } from "./use-conversation-tabs";
 import { LG_AND_UP, useMediaQuery } from "../../hooks/use-media-query";
 
 const CONVERSATION_CONTEXT_PANEL_ID = "conversation-context-panel";
@@ -48,12 +54,8 @@ const CONVERSATION_CONTEXT_PANEL_ID = "conversation-context-panel";
 /** The room left at the area's right edge for the thread's scrollbar, beside the floating panel. */
 const SCROLLBAR_GUTTER = "1rem";
 
-/**
- * The panel's own frame, ONE block whatever it shows (the tabs over their content, or a previewed
- * file): it floats over the thread, so it is rounder than a page's card and lifted by a light
- * shadow.
- */
-const FLOATING_FRAME = "overflow-hidden rounded-2xl shadow-xs";
+/** What the panel shows, a tab or a page: as tall as its content, up to the room it has. */
+const LAYER_CLASS = "flex min-h-0 flex-1 flex-col";
 
 /** The shell header's one control for the context panel, wherever it is drawn. */
 export function ConversationContextToggle({
@@ -88,43 +90,10 @@ export function ConversationContextToggle({
   );
 }
 
-/** What closing a shown file does, said by its X: back where it was opened from. */
-const FILE_CLOSE_LABEL: Record<SidebarOrigin, string> = {
-  thread: "context.collapse",
-  list: "context.backToFiles",
-  summary: "context.backToSummary",
-  runs: "context.backToRuns",
-};
+/** A page's file: its own header and body fill the page, without a frame of their own. */
+const FILE_CLASS = "h-full rounded-none border-0";
 
-/**
- * The file's frame IS the panel: its header replaces the panel's. Its X closes the panel, or goes
- * back to the file list, the summary or the run the file was opened from.
- */
-export function ShownFile({
-  file,
-  from,
-  onClose,
-}: {
-  file: SidebarFile;
-  from: SidebarOrigin;
-  onClose: () => void;
-}) {
-  const { t } = useTranslation("chat");
-  const close = { label: t(FILE_CLOSE_LABEL[from]), onClick: onClose };
-  return "local" in file ? (
-    <ShownLocalFile file={file} onClose={close} />
-  ) : (
-    <ShownStoredFile file={file} onClose={close} />
-  );
-}
-
-function ShownStoredFile({
-  file,
-  onClose,
-}: {
-  file: StoredSidebarFile;
-  onClose: { label: string; onClick: () => void };
-}) {
+function StoredFile({ file }: { file: StoredSidebarFile }) {
   const { t } = useTranslation("chat");
   const orgId = useCurrentOrgId();
   const currentSpaceId = useCurrentSpaceId();
@@ -133,32 +102,22 @@ function ShownStoredFile({
     otherSpaceFileContext(file.spaceId, orgId, currentSpaceId),
     { spanning: !file.spaceId },
   );
-  // A file of another space (a conversation's) is copied and downloaded there, once it is known.
-  const context = otherSpaceFileContext(file.spaceId ?? data?.spaceId, orgId, currentSpaceId);
 
   return (
     <FileArtifact
       fileId={file.id}
-      context={context}
       file={data}
       isLoading={isLoading}
       error={error}
       // The name it was opened under may be a link's text: its own replaces it once read.
       fallbackName={data?.name || file.name || t("context.file.untitled")}
-      onClose={onClose}
-      className={cn("h-full", FLOATING_FRAME)}
+      className={FILE_CLASS}
     />
   );
 }
 
-/** A file picked in the composer: the same frame over the browser's own copy, nothing to fetch. */
-function ShownLocalFile({
-  file,
-  onClose,
-}: {
-  file: LocalSidebarFile;
-  onClose: { label: string; onClick: () => void };
-}) {
+/** A file picked in the composer: the browser's own copy, nothing to fetch. */
+function LocalFile({ file }: { file: LocalSidebarFile }) {
   const { t } = useTranslation("chat");
   const viewable = localViewableFile(file.local, file.url);
   return (
@@ -168,188 +127,273 @@ function ShownLocalFile({
       isLoading={false}
       error={null}
       fallbackName={file.local.name || t("context.file.untitled")}
-      onClose={onClose}
-      className={cn("h-full", FLOATING_FRAME)}
+      className={FILE_CLASS}
     />
   );
 }
 
-export function ConversationFiles({
-  conversationId,
-  active,
-  onSelect,
-}: {
-  conversationId: string | null;
-  active: boolean;
-  onSelect: (file: StoredSidebarFile) => void;
-}) {
-  const { t } = useTranslation("chat");
-  const { query, files, named } = useConversationFiles(conversationId, active);
-
-  if (!conversationId) {
-    return <EmptyState message={t("context.unsaved")} icon={FilesIcon} compact />;
-  }
-  const read = readShown(query);
-  if (read === "error") return <ErrorState error={query.error} compact />;
-  // Pending covers a read not yet answered and one held while the panel is closed.
-  if (read === "pending") return <TextSkeleton className="p-4" />;
-  if (files.length === 0) {
-    return <EmptyState message={t("context.files.empty")} icon={FilesIcon} compact />;
-  }
-
+export function FilePage({ file, nav }: { file: SidebarFile; nav: PanelNav }) {
   return (
-    <div className="divide-y">
-      {files.map((file) => (
-        <ConversationFileRow key={file.id} file={file} named={named} onSelect={onSelect} />
-      ))}
-    </div>
+    <PanelPage nav={nav}>
+      {"local" in file ? <LocalFile file={file} /> : <StoredFile file={file} />}
+    </PanelPage>
   );
 }
 
-/**
- * The panel's content, in the desktop column or in the phone's sheet: one block, the tabs in its
- * header band (Base UI wires the tab/tabpanel ARIA) over the selected tab's content. The block is as
- * tall as that content, up to the room it has; past it, the content scrolls inside. A shown file
- * replaces the block with the file's own, in the same frame, the whole height.
- */
-function ConversationContext({
-  conversationId,
-  state,
-  dispatch,
-  closable,
-  onShowInThread,
-}: {
+interface ConversationContextProps {
   conversationId: string | null;
   state: ConversationSidebarState;
   dispatch: Dispatch<ConversationSidebarAction>;
   /** The phone's sheet has no header toggle beside it: it carries its own close. */
   closable: boolean;
-  /** "See in the thread": bring a call's or a run's line into view, where the panel leaves room for it. */
+  /** "See in the thread": bring a call's or an agent's line into view, where the panel leaves room for it. */
   onShowInThread: (item: ThreadItem) => void;
-}) {
+}
+
+function OpenPage({
+  page,
+  nav,
+  missing,
+  active,
+  conversationId,
+  dispatch,
+  onShowInThread,
+}: {
+  page: Page;
+  nav: PanelNav;
+  /** The thread does not hold the item it shows. */
+  missing: boolean;
+  active: boolean;
+} & Pick<ConversationContextProps, "conversationId" | "dispatch" | "onShowInThread">) {
+  switch (page.kind) {
+    case "agent":
+      return (
+        <ConversationAgentPage
+          id={page.id}
+          active={active}
+          nav={nav}
+          missing={missing}
+          onShowInThread={() => onShowInThread({ kind: "run", id: page.id })}
+          dispatch={dispatch}
+        />
+      );
+    case "file":
+      return <FilePage file={page.file} nav={nav} />;
+    case "calls":
+      return (
+        <AssistantCallsPage
+          conversationId={conversationId}
+          active={active}
+          nav={nav}
+          dispatch={dispatch}
+        />
+      );
+    case "call":
+      return (
+        <AssistantCallPage
+          conversationId={conversationId}
+          active={active}
+          callId={page.id}
+          nav={nav}
+          missing={missing}
+          onShowInThread={() => onShowInThread({ kind: "call", id: page.id })}
+          dispatch={dispatch}
+        />
+      );
+    case "access":
+      return <ConversationAccessPage conversationId={conversationId} nav={nav} />;
+  }
+}
+
+/** The panel's tabs: their names, what each holds once known, and how many agents go. */
+function PanelTabs({
+  tabs,
+  going,
+}: Pick<ReturnType<typeof useConversationTabs>, "tabs" | "going">) {
+  const { t } = useTranslation(["chat", "agents"]);
+  return (
+    <div className="no-scrollbar scroll-fade-x h-full min-w-0 overflow-x-auto">
+      <TabsList
+        variant="line"
+        aria-label={t("context.label")}
+        className="h-full w-max justify-start"
+      >
+        {tabs.map(({ id, label, count }) => (
+          <TabsTrigger
+            key={id}
+            value={id}
+            className="h-full gap-1.5 px-2 py-0 focus-visible:ring-offset-0 focus-visible:ring-inset"
+          >
+            {label}
+            {typeof count === "number" ? (
+              <span className="text-muted-foreground font-normal tabular-nums">{count}</span>
+            ) : null}
+            {id === "agents" && going > 0 ? (
+              <span className="text-primary flex items-center gap-1 font-normal tabular-nums">
+                <Spinner className="size-3.5" />
+                <span aria-hidden="true">{going}</span>
+                <span className="sr-only">{t("agents:runs.subRunsActive", { count: going })}</span>
+              </span>
+            ) : null}
+          </TabsTrigger>
+        ))}
+      </TabsList>
+    </div>
+  );
+}
+
+const SHOWN_TAB = "[role=tab][aria-selected=true]";
+
+/**
+ * The focus follows the pages: to a page's way back as it opens, and on the way back to the control
+ * that opened it, scrolled to if the browser lost its place. A focus outside the panel stays there
+ * when the pages close. A control that leads to another tab goes with its own: the tab that opened
+ * takes the focus. `frame` holds one child per layer, the shown one last: React may not have drawn
+ * yet a hidden one opened with it.
+ */
+function usePageFocus(
+  frame: RefObject<HTMLDivElement | null>,
+  pages: readonly StackedPage[],
+  tab: ConversationSidebarTab | undefined,
+) {
+  /** The control last used in each layer. */
+  const used = useRef<(HTMLElement | null)[]>([]);
+  const before = useRef(pages);
+  useEffect(() => {
+    const lost = document.activeElement === document.body && used.current[0]?.isConnected === false;
+    if (lost) frame.current?.querySelector<HTMLElement>(SHOWN_TAB)?.focus();
+  }, [frame, tab]);
+  useEffect(() => {
+    const previous = before.current;
+    before.current = pages;
+    const layer = frame.current?.lastElementChild;
+    if (previous === pages || !layer) return;
+    const shown = pages[pages.length - 1];
+    if (shown && !previous.includes(shown)) {
+      layer.querySelector<HTMLElement>("[data-panel-back]")?.focus();
+      return;
+    }
+    const focused = document.activeElement;
+    if (focused && focused !== document.body && !frame.current?.contains(focused)) return;
+    const opener = used.current[pages.length];
+    const target = opener?.isConnected
+      ? opener
+      : layer.querySelector<HTMLElement>(`[data-panel-back], ${SHOWN_TAB}`);
+    target?.focus();
+  }, [frame, pages]);
+  return (depth: number) => (event: MouseEvent) => {
+    used.current[depth] = (event.target as Element).closest<HTMLElement>("button, a");
+  };
+}
+
+function pageKey({ page }: StackedPage, index: number): string {
+  const file = page.kind === "file" ? page.file : null;
+  const shown = file ? ("local" in file ? file.url : file.id) : "id" in page ? page.id : "";
+  return `${index}:${page.kind}:${shown}`;
+}
+
+/**
+ * The panel's content, in the desktop column or in the phone's sheet: one block, the tabs in its
+ * header band (Base UI wires the tab/tabpanel ARIA) over the selected tab's content, or the page
+ * open over it. The tab and the pages under the shown one stay mounted, hidden, so the way back
+ * finds each as it was. The block is as tall as what it shows, up to the room it has; past it, the
+ * content scrolls inside. A file takes the whole height.
+ */
+export function ConversationContext({
+  conversationId,
+  state,
+  dispatch,
+  closable,
+  onShowInThread,
+}: ConversationContextProps) {
   // The desktop column stays mounted while closed (for its transition): its
   // reads wait until it is open. The phone's sheet unmounts its content when closed.
   const active = state.expanded;
   const { t } = useTranslation("chat");
-  const { tabs, activeTab } = useConversationTabs(state.activeTab);
-  // Read from the state, not the readable tabs: a file the thread opens shows
-  // even for a caller whose Files tab is not drawn.
-  const previewedFile = shownFile(state);
-
-  if (previewedFile) {
-    return (
-      <div className="min-h-0 flex-1 p-3">
-        <ShownFile
-          file={previewedFile}
-          from={state.fileFrom}
-          onClose={() => dispatch({ type: "close-file" })}
-        />
-      </div>
-    );
-  }
+  const { tabs, tab, going } = useConversationTabs(state.activeTab, conversationId, active);
+  const { pages } = state;
+  const frame = useRef<HTMLDivElement>(null);
+  const recordUse = usePageFocus(frame, pages, tab?.id);
+  const onClose = closable ? () => dispatch({ type: "toggle" }) : undefined;
+  /** A page that names nothing under it stands over the list of calls, or over a tab. */
+  const under = (index: number) =>
+    pages[index]?.back ??
+    (pages[index - 1]?.page.kind === "calls"
+      ? t("context.calls.title")
+      : (tab ?? tabs[tabs.length - 1]!).label);
 
   return (
-    <div className="flex min-h-0 flex-col p-3">
-      <Tabs
-        value={activeTab.id}
-        onValueChange={(tab) =>
-          dispatch({ type: "select-tab", tab: tab as ConversationSidebarTab })
-        }
+    <div className={cn("flex min-h-0 flex-col p-3", shownPage(state)?.kind === "file" && "flex-1")}>
+      {/* ONE block whatever it shows. It floats over the thread: rounder than a page's card, and lifted. */}
+      <div
+        ref={frame}
         className={cn(
-          "bg-card text-card-foreground flex min-h-0 flex-col gap-0 border",
-          FLOATING_FRAME,
+          "bg-card text-card-foreground overflow-hidden rounded-2xl border shadow-xs",
+          LAYER_CLASS,
         )}
       >
-        {/* One icon per tab, its name as the accessible name and in a tooltip: the tabs fit
-            any panel width. 40 px targets on touch, denser under a mouse. */}
-        <AgentDetailPaneHeader className="justify-between gap-2">
-          <TabsList className="h-auto p-1" aria-label={t("context.label")}>
-            {tabs.map(({ id, Icon, label }) => (
-              <Tooltip key={id}>
-                <TooltipTrigger
-                  render={
-                    <TabsTrigger
-                      value={id}
-                      aria-label={label}
-                      className="desktop-pointer:size-7 size-10 px-0"
-                    />
-                  }
-                >
-                  <Icon aria-hidden="true" className="size-4" />
-                </TooltipTrigger>
-                <TooltipContent side="bottom">{label}</TooltipContent>
-              </Tooltip>
-            ))}
-          </TabsList>
-          {closable ? (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="shrink-0"
-              aria-label={t("context.collapse")}
-              onClick={() => dispatch({ type: "toggle" })}
-            >
-              <XIcon />
-            </Button>
-          ) : null}
-        </AgentDetailPaneHeader>
-        {tabs.map(({ id }) => (
-          <TabsContent key={id} value={id} className="mt-0 min-h-0 overflow-auto">
-            {id === "runs" ? (
-              <ConversationRuns
-                conversationId={conversationId}
+        <Activity mode={pages.length === 0 ? "visible" : "hidden"}>
+          <Tabs
+            value={tab?.id ?? null}
+            onValueChange={(next) =>
+              dispatch({ type: "select-tab", tab: next as ConversationSidebarTab })
+            }
+            className={LAYER_CLASS}
+            onClickCapture={recordUse(0)}
+          >
+            <AgentDetailPaneHeader className="justify-between gap-2 px-2">
+              <PanelTabs tabs={tabs} going={going} />
+              {onClose ? <PanelCloseButton onClose={onClose} /> : null}
+            </AgentDetailPaneHeader>
+            {tab ? (
+              <TabsContent value={tab.id} className="mt-0 min-h-0 overflow-auto">
+                {tab.id === "agents" ? (
+                  <ConversationAgents
+                    conversationId={conversationId}
+                    active={active}
+                    dispatch={dispatch}
+                  />
+                ) : tab.id === "files" ? (
+                  <ConversationFiles
+                    conversationId={conversationId}
+                    active={active}
+                    dispatch={dispatch}
+                  />
+                ) : (
+                  <ConversationOverview
+                    conversationId={conversationId}
+                    active={active}
+                    dispatch={dispatch}
+                  />
+                )}
+              </TabsContent>
+            ) : (
+              <AgentsSkeleton />
+            )}
+          </Tabs>
+        </Activity>
+        {pages.map((entry, index) => (
+          <Activity
+            key={pageKey(entry, index)}
+            mode={index === pages.length - 1 ? "visible" : "hidden"}
+          >
+            <div className={LAYER_CLASS} onClickCapture={recordUse(index + 1)}>
+              <OpenPage
+                page={entry.page}
+                nav={{
+                  back: { label: under(index), onClick: () => dispatch({ type: "back" }) },
+                  onClose,
+                }}
+                missing={state.revealMissed && index === pages.length - 1}
                 active={active}
-                openRunId={openRunId(state)}
-                missing={revealMissed(state)}
-                onOpenChange={(run, open) =>
-                  dispatch(
-                    open
-                      ? { type: "show-item", item: { kind: "run", id: run.id } }
-                      : { type: "close-item" },
-                  )
-                }
-                onShowInThread={(run) => onShowInThread({ kind: "run", id: run.id })}
-                onSelectFile={(file) => dispatch({ type: "show-file", file, from: "runs" })}
-              />
-            ) : null}
-            {id === "files" ? (
-              <ConversationFiles
                 conversationId={conversationId}
-                active={active}
-                onSelect={(file) => dispatch({ type: "show-file", file, from: "list" })}
-              />
-            ) : null}
-            {id === "tools" ? (
-              <ConversationToolsList
-                conversationId={conversationId}
-                active={active}
-                showLookups={state.showLookups}
-                onShowLookupsChange={(show) => dispatch({ type: "show-lookups", show })}
-                openToolCallId={openToolCallId(state)}
-                missing={revealMissed(state)}
-                onOpenChange={(call, open) =>
-                  dispatch(
-                    open
-                      ? { type: "show-item", item: { kind: "call", id: call.item.callId } }
-                      : { type: "close-item" },
-                  )
-                }
-                onShowInThread={(call) => onShowInThread({ kind: "call", id: call.item.callId })}
-              />
-            ) : null}
-            {id === "summary" ? (
-              <ConversationSummary
-                conversationId={conversationId}
-                active={active}
                 dispatch={dispatch}
+                onShowInThread={onShowInThread}
               />
-            ) : null}
-            {id === "info" ? (
-              <ConversationInfo conversationId={conversationId} active={active} />
-            ) : null}
-          </TabsContent>
+            </div>
+          </Activity>
         ))}
-      </Tabs>
+      </div>
     </div>
   );
 }
@@ -372,7 +416,7 @@ export function ConversationSidebar({
   // The line "See in the thread" asked for, while the phone's sheet closes over the thread.
   const pendingReveal = useRef<ThreadItem | null>(null);
   const reveal = (item: ThreadItem) => {
-    // Missed, the panel opens again on the call or the run to say so.
+    // Missed, the panel opens again on the call or the agent to say so.
     dispatch({ type: "revealed", item, found: revealThreadItem(item) });
   };
   const showInThread = (item: ThreadItem) => {
@@ -413,8 +457,8 @@ export function ConversationSidebar({
           inert={!state.expanded}
           className={cn(
             "ease-surface absolute top-0 right-4 flex max-h-full flex-col transition-[opacity,translate]",
-            // A file takes the whole height; the tabs' block is as tall as its content.
-            shownFile(state) && "bottom-0",
+            // A file takes the whole height; any other content, its own.
+            shownPage(state)?.kind === "file" && "bottom-0",
             state.expanded
               ? "duration-base translate-x-0 opacity-100"
               : "duration-fast pointer-events-none translate-x-6 opacity-0",
@@ -457,10 +501,12 @@ export function ConversationSidebar({
             // The panel's header carries the one close control.
             showCloseButton={false}
             className="bg-canvas flex w-[min(92vw,36rem)] flex-col gap-0 p-0 sm:max-w-none"
-            // An item opened from the thread takes the focus; the default otherwise.
-            initialFocus={() =>
-              openItemTrigger(document.getElementById(CONVERSATION_CONTEXT_PANEL_ID)) ?? true
-            }
+            // The way back of the page it opens on, the last of the stack; the default on a tab.
+            initialFocus={() => {
+              const sheet = document.getElementById(CONVERSATION_CONTEXT_PANEL_ID);
+              const ways = sheet?.querySelectorAll<HTMLElement>("[data-panel-back]");
+              return ways?.[ways.length - 1] ?? true;
+            }}
             // The revealed line takes the focus, not the toggle that opened the sheet.
             finalFocus={() => pendingReveal.current === null}
           >

@@ -519,6 +519,7 @@ const NO_MOUNTED_GUARD: ReadonlyArray<AllowlistEntry> = [
   ]),
   ...rowDecided("the run-read grant of each space the caller reaches, read in the handler", [
     [["GET"], "/api/orgs/{orgId}/runs"],
+    [["GET"], "/api/orgs/{orgId}/runs/summary"],
     [["GET"], "/api/orgs/{orgId}/runs/{id}"],
   ]),
   ...rowDecided(

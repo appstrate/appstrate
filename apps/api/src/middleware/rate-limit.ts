@@ -2,6 +2,7 @@
 
 import type { RateLimiterAbstract } from "rate-limiter-flexible";
 import type { Context, Next } from "hono";
+import { routePath } from "hono/route";
 import { parseBearer } from "@appstrate/core/bearer";
 import { parseSignedToken } from "../lib/run-token.ts";
 import type { AppEnv } from "../types/index.ts";
@@ -48,7 +49,7 @@ export function resetRateLimiters(): void {
  * endpoint gets exactly one registered spelling.
  */
 function limiterPath(c: Context<AppEnv>): string {
-  const pattern = c.req.routePath;
+  const pattern = routePath(c);
   return pattern && !pattern.includes("*") ? pattern : c.req.path;
 }
 

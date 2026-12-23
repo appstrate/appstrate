@@ -6,21 +6,22 @@ import { RunList } from "./run-list";
 import { ListToolbar, type FilterSpec } from "./list-toolbar";
 import { NoMatchState } from "./page-states";
 import { useLocalListParams, type ListState } from "../lib/list-params";
+import { useRunLevelFilter } from "../hooks/use-run-level-filter";
 import { useRunStatusFilter } from "../hooks/use-run-status-filter";
 import { useSearchPlaceholder } from "../lib/search-placeholder";
 import { useAdmittingSpaces, useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useRunFacets } from "../hooks/use-run-facets";
 import { readerFiltered } from "../lib/list-filters";
 
-/** One agent's runs (its name is the page's), or one schedule's (named once for every row). */
-type RunScope = { packageId: string } | { scheduleId: string; agentName: string };
+type RunScope = { packageId: string } | { scheduleId: string };
 
 /**
  * The runs of one agent or one schedule, in a detail panel: the same columns,
  * page size and count as the runs page, with search and status filter held by
  * the panel itself. A filtered list that finds nothing offers to clear the
- * filters rather than the panel's own empty state. An agent's runs also take the runs page's
- * period, « Mes runs » and unread filters; a schedule's endpoint takes only status and search.
+ * filters rather than the panel's own empty state. An agent's list starts on every level: a sub-run
+ * of the agent is one of its runs. A schedule's endpoint takes only status and search, and its runs
+ * are roots.
  * In « Tous les espaces » an agent's runs are those of every space the reader reaches, each row
  * naming its space, as on the runs page; a schedule's stay its space's.
  */
@@ -46,17 +47,24 @@ export function ScopedRunList({
   const runSpaces = useAdmittingSpaces("runs");
   const ofAgent = "packageId" in scope;
   const facets = useRunFacets(list, spanning ? runSpaces : null);
-  const filters: FilterSpec[] = ofAgent ? [statusFilter, ...facets.filters] : [statusFilter];
+  const levels = useRunLevelFilter(list, "all");
+  const filters: FilterSpec[] = ofAgent
+    ? [statusFilter, levels.filter, ...facets.filters]
+    : [statusFilter];
   const filtered = !!list.search || readerFiltered(filters);
 
   return (
     <RunList
-      {...("packageId" in scope
-        ? { packageId: scope.packageId, spanning }
-        : { scheduleId: scope.scheduleId, fixedAgentName: scope.agentName })}
+      {...scope}
+      spanning={spanning}
       status={statuses}
       search={list.search}
-      {...(ofAgent && { user: facets.user, period: facets.period, unread: facets.unread })}
+      {...(ofAgent && {
+        user: facets.user,
+        period: facets.period,
+        unread: facets.unread,
+        levels,
+      })}
       toolbar={({ columns }) => (
         <ListToolbar
           columns={columns}

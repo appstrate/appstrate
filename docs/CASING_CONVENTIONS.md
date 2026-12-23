@@ -275,7 +275,7 @@ When adding a JSONB column, decide up front which of the three it is. If a route
 
 **Channels**:
 
-- `run_update` — `operation`, `id`, `packageId`, `status`, `userId`, `endUserId`, `orgId`, `spaceId`, `scheduleId`, `error`, `startedAt`, `completedAt`, `duration`.
+- `run_update` — `operation`, `id`, `packageId`, `status`, `userId`, `endUserId`, `orgId`, `spaceId`, `scheduleId`, `rootRunId`, `error`, `modelError`, `startedAt`, `completedAt`, `duration`.
 - `run_metric` — `runId`, `orgId`, `spaceId`, `packageId`, `tokenUsage`, `costSoFar`, `costPricingStatus`.
 - `connection_update` — `operation`, `id`, `integrationPackageId`, `authKey`, `userId`, `endUserId`, `spaceId`, `needsReconnection`, `deleted`. Actor-scoped server-side via subscriber filter on `userId`/`endUserId`.
 - `chat_session_update` — `sessionId`, `orgId`, `userId` (application-emitted by the chat module).
@@ -556,7 +556,7 @@ Authority: `afps-spec/packages/schema/src/schemas.ts`; Appstrate extensions are 
 **Mirror manifest** (snake_case on wire, projection from snake_case manifest):
 `display_name`, `schema_version`
 
-**Domain fields** (snake_case): `running_runs`, `used_by_agents`, `reused_by_agents`, `has_unarchived_changes`, `version_count`, `created_by`, `created_by_name`, `last_run`, `user_name`, `end_user_name`, `api_key_name`, `schedule_name`, `actor_name`, `actor_type`, `actor_id`, `manifest_name`, `latest_published_version`, `active_version`, `restored_version`, `total_connections`, `auto_installed`, `agent_scope`, `agent_name`, `package_ephemeral`, `inline_manifest`, `inline_prompt`, `final_message`, `runner_name`, `runner_kind`, `model_label`, `version_label`, `model_source`, `version_ref`, `token_usage`, `cost_pricing_status`, `cron_expression`, `connection_overrides`, `dependency_overrides`, `last_run_at`, `next_run_at`, `model_id_override`, `version_override`, `artifact_size`, `dist_tags`, `draft_manifest`, `callback_url`, `started_at`, `completed_at`, `forked_from`, `read_at`
+**Domain fields** (snake_case): `running_runs`, `used_by_agents`, `reused_by_agents`, `has_unarchived_changes`, `version_count`, `created_by`, `created_by_name`, `last_run`, `user_name`, `end_user_name`, `api_key_name`, `schedule_name`, `actor_name`, `actor_type`, `actor_id`, `manifest_name`, `latest_published_version`, `active_version`, `restored_version`, `total_connections`, `auto_installed`, `agent_scope`, `agent_name`, `package_ephemeral`, `inline_manifest`, `inline_prompt`, `final_message`, `runner_name`, `runner_kind`, `model_label`, `version_label`, `model_source`, `version_ref`, `token_usage`, `cost_pricing_status`, `tool_call_count`, `origin_run`, `sub_runs`, `cron_expression`, `connection_overrides`, `dependency_overrides`, `last_run_at`, `next_run_at`, `model_id_override`, `version_override`, `artifact_size`, `dist_tags`, `draft_manifest`, `callback_url`, `started_at`, `completed_at`, `forked_from`, `read_at`
 
 **Generation settings** (snake_case — `ModelGenerationSettings`, `ModelGenerationCapabilities` in `packages/core/src/model-generation.ts`): run DTO `generation`, `generation_override`; space package and organization level `generation`; schedule `generation_config_override`; agent model and launch bodies `generation`. Interior: `temperature`, `reasoning_level`. Capabilities on `OrgModel` and registry models: `generation.{temperature, reasoning.{supported, temperature_compatible, adaptive, levels, off}}`.
 

@@ -3,7 +3,8 @@
 /**
  * Run-event write-through — appends the run's transcript entries and upserts the run's
  * `llm_usage` runner row. It never writes the run row: the ingestion transaction does, once
- * (`persistEventAndAdvance`), with the usage {@link runUsageSnapshot} reads from the event.
+ * (`persistEventAndAdvance`), with the usage {@link runUsageSnapshot} and the tool calls
+ * {@link runToolCallCount} read from the event.
  *
  * A runner row's `cost_usd` is computed HERE, server-side, from the run's
  * kickoff rate snapshot (`runs.model_cost`) and the token counts the runner
@@ -37,6 +38,15 @@ import { scheduleRunMetricBroadcast } from "../run-metric-broadcaster.ts";
  */
 export function runUsageSnapshot(event: RunEvent): TokenUsage | null {
   return readRunMetric(event)?.usage ?? null;
+}
+
+/** The tool calls an event adds to `runs.tool_call_count`: those of the assistant message it appends. */
+export function runToolCallCount(event: RunEvent): number {
+  const transcript = readTranscriptEntryEvent(event);
+  if (!transcript?.ok) return 0;
+  const { entry } = transcript;
+  if (entry.kind !== "message" || entry.role !== "assistant") return 0;
+  return entry.parts.filter((part) => part.type === "tool_call").length;
 }
 
 /**

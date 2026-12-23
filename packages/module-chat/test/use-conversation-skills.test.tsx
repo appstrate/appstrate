@@ -5,7 +5,7 @@
  * to an existing conversation sends the named setting, projected over the latest confirmed row
  * while its PATCH is pending; a new conversation keeps its selection locally and its first turn carries it, and
  * a change made before the row that turn created is read reaches the row by a PATCH.
- * The DOM globals come from `dom-shim.ts`.
+ * The DOM globals come from `plain-document.ts`.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -20,9 +20,9 @@ import {
   type ConversationSkillsState,
 } from "../src/ui/use-conversation-skills.ts";
 import { transportOver } from "./fake-request.ts";
-import { container, installDomShim } from "./dom-shim.ts";
+import { installPlainDocument } from "../../ui/test/plain-document.ts";
 
-installDomShim();
+const container = installPlainDocument();
 
 const ID = "chs_c";
 

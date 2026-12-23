@@ -140,6 +140,8 @@ describe("a conversation's read", () => {
       pins: [{ id: "@acme/tone", status: "injected", chars: 120 }],
     },
     usage: { input_tokens: 0, output_tokens: 0 },
+    cost: null,
+    cost_pricing_status: null,
     createdAt: "",
   };
 

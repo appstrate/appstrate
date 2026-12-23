@@ -412,7 +412,8 @@ export const chatPaths = {
       ],
       responses: {
         "200": {
-          description: "The session and its usage. Its entries: `getChatSessionTranscript`.",
+          description:
+            "The session, its usage and what that cost. Its entries: `getChatSessionTranscript`.",
           headers: stdHeaders,
           content: {
             "application/json": {
@@ -421,12 +422,23 @@ export const chatPaths = {
                   { $ref: "#/components/schemas/ChatSession" },
                   {
                     type: "object",
-                    required: ["usage"],
+                    required: ["usage", "cost", "cost_pricing_status"],
                     properties: {
                       usage: {
                         $ref: "#/components/schemas/TokenUsage",
                         description:
                           "Tokens of every model call metered for the conversation's turns. Runs launched from it are metered to the run.",
+                      },
+                      cost: {
+                        type: ["number", "null"],
+                        description:
+                          "What those calls cost in USD, without the runs launched from the conversation (`GET /api/orgs/{orgId}/runs/summary` adds those up). Null while none was metered.",
+                      },
+                      cost_pricing_status: {
+                        type: ["string", "null"],
+                        enum: ["priced", "partial", "unpriced", null],
+                        description:
+                          "The worst pricing status among those calls, read as a run's `cost_pricing_status`. Null when none carries one.",
                       },
                     },
                   },
@@ -515,7 +527,7 @@ export const chatPaths = {
       tags: ["Chat"],
       summary: "List the integrations a chat session reached",
       description:
-        "Each integration the conversation reached, once, in order of its first call, read from the integration call journal: its own calls (through the credential proxy) and those of the runs it launched (recorded by the platform, or by the run's sidecar for a local integration). A call reached an integration when it was sent to it, whatever its outcome, a catalog listing included. Only calls the journal recorded with their conversation count. Empty when it reached none. The conversation's author only (404 otherwise, as `GET …/sessions/{id}`).",
+        "Each integration the conversation reached, once, in order of its first call, read from the integration call journal: its own calls (through the credential proxy) and those of the runs it launched and of every run of their trees (recorded by the platform, or by the run's sidecar for a local integration). A call reached an integration when it was sent to it, whatever its outcome, a catalog listing included. Only calls the journal recorded with their conversation count. Empty when it reached none. The conversation's author only (404 otherwise, as `GET …/sessions/{id}`).",
       parameters: [
         { $ref: "#/components/parameters/OrgIdPath" },
         { name: "id", in: "path", required: true, schema: { type: "string" } },

@@ -14,6 +14,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, jest } from "bun:test";
 import { QueryClient, QueryObserver, type QueryKey } from "@tanstack/react-query";
+import { pagedQueryKey } from "@appstrate/ui/keyset-paging";
 import { trackReadStarts } from "../../lib/cache-effects";
 import {
   createChatSessionInvalidator,
@@ -44,6 +45,8 @@ const filesForSessionKey = (id: string) => [
   "/api/orgs/{orgId}/files",
   { params: { path: { orgId: "org_1" }, query: { context_chat_session_id: id, limit: 100 } } },
 ];
+const pagedFilesKey = (query: Record<string, unknown>) =>
+  pagedQueryKey("/api/orgs/{orgId}/files", { params: { path: { orgId: "org_1" }, query } });
 const ORG_FILES_KEY = ["get", "/api/orgs/{orgId}/files", { params: { path: { orgId: "org_1" } } }];
 const FILES_FOR_RUN_KEY = [
   "get",
@@ -81,6 +84,14 @@ describe("matchesChatSessionQuery", () => {
     expect(matchesChatSessionQuery(filesForSessionKey("chs_b"), "chs_a")).toBe(false);
     expect(matchesChatSessionQuery(FILES_FOR_RUN_KEY, "chs_a")).toBe(false);
     expect(matchesChatSessionQuery(FILES_GALLERY_KEY, "chs_a")).toBe(false);
+  });
+
+  it("reads the session of a keyset-paged file list, whatever its search and filter", () => {
+    const ofA = { context_chat_session_id: "chs_a", q: "rapport", purpose: "agent_output" };
+    expect(matchesChatSessionQuery(pagedFilesKey(ofA), "chs_a")).toBe(true);
+    expect(matchesChatSessionQuery(pagedFilesKey(ofA), "chs_b")).toBe(false);
+    expect(matchesChatSessionQuery(pagedFilesKey({ limit: 25 }), "chs_a")).toBe(false);
+    expect(matchesChatSessionQuery(pagedFilesKey(ofA), undefined)).toBe(true);
   });
 
   it("leaves the space file route alone, whatever its filter", () => {

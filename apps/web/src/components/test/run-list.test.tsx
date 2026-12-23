@@ -11,7 +11,7 @@ import { paginatedRunsKeys } from "../../lib/query-keys.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 import { memberSpaceClient, renderInSpace, testSpace, TEST_ORG } from "../../test/space-context.ts";
 import { RunList } from "../run-list.tsx";
-import { makeRun } from "../../test/run-fixture.ts";
+import { makeRun, makeSubRuns } from "../../test/run-fixture.ts";
 
 installSpaStorage();
 await i18nReady;
@@ -33,20 +33,10 @@ const renderList = (queryClient: QueryClient) =>
 /** The cache entry `RunList` reads for an agent's first page, left failed by its last fetch. */
 function failedQuery(data: ListEnvelope<EnrichedRun> | undefined): QueryClient {
   const queryClient = readerClient();
-  const key = paginatedRunsKeys.list(
-    TEST_ORG.id,
-    "spc_a",
-    `/agents/${PACKAGE_ID}/runs`,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    25,
-  );
+  const key = paginatedRunsKeys.list(TEST_ORG.id, "spc_a", {
+    endpoint: `/agents/${PACKAGE_ID}/runs`,
+    limit: 25,
+  });
   queryClient.setDefaultOptions({ queries: { retryOnMount: false } });
   if (data) queryClient.setQueryData(key, { pages: [data], pageParams: [undefined] });
   const query = queryClient.getQueryCache().build(queryClient, { queryKey: key });
@@ -89,23 +79,39 @@ describe("RunList inside one agent", () => {
   });
 });
 
+describe("RunList of a schedule", () => {
+  it("unfolds its runs, which are roots, without a level", () => {
+    const queryClient = readerClient();
+    queryClient.setQueryData(
+      paginatedRunsKeys.list(TEST_ORG.id, "spc_a", {
+        endpoint: "/schedules/sch_1/runs",
+        limit: 25,
+      }),
+      {
+        pages: [
+          {
+            object: "list",
+            data: [makeRun({ sub_runs: makeSubRuns({ total: 2 }) })],
+            total: 1,
+            hasMore: false,
+          },
+        ],
+        pageParams: [undefined],
+      },
+    );
+    const html = renderInSpace(<RunList scheduleId="sch_1" />, { queryClient, spanning: false });
+    expect(html).toMatch(/aria-expanded="false"[^>]*aria-label="Sous-runs de /);
+  });
+});
+
 describe("RunList narrowed by the runs page's filters", () => {
   it("reads the list of the chosen agent and period", () => {
     const queryClient = readerClient();
-    const key = paginatedRunsKeys.list(
-      TEST_ORG.id,
-      "spc_a",
-      `/agents/${PACKAGE_ID}/runs`,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      "7d",
-      undefined,
-      undefined,
-      undefined,
-      25,
-    );
+    const key = paginatedRunsKeys.list(TEST_ORG.id, "spc_a", {
+      endpoint: `/agents/${PACKAGE_ID}/runs`,
+      period: "7d",
+      limit: 25,
+    });
     queryClient.setQueryData(key, {
       pages: [
         { object: "list", data: [makeRun({ packageId: PACKAGE_ID })], total: 1, hasMore: false },

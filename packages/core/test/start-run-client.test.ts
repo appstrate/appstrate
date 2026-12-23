@@ -4,6 +4,7 @@ import type { ModelGenerationSettings } from "../src/model-generation.ts";
 import { describe, expect, it } from "bun:test";
 import {
   fetchRunFiles,
+  runProducedFilesPath,
   launchStartRun,
   projectStartRunPayload,
   shapeStartRun,
@@ -484,6 +485,12 @@ describe("start_run client", () => {
       warnings: [],
     });
     expect(urls.some((url) => url.includes("/api/files"))).toBe(false);
+  });
+
+  it("asks for what the run output, never for what it only consumed", () => {
+    const path = runProducedFilesPath("run_abc");
+    expect(path).toContain("runId=run_abc");
+    expect(path).toContain("purpose=agent_output");
   });
 
   it("fetchRunFiles keeps only files this run produced", async () => {

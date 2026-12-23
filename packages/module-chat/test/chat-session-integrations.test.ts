@@ -2,7 +2,7 @@
 
 /**
  * `GET /api/orgs/:orgId/chat/sessions/:id/integrations`: the integrations a conversation reached,
- * read off the call journal — its own calls and those of the runs it launched — each once, in
+ * read off the call journal — its own calls and those of the run trees it launched — each once, in
  * order of first call, for the conversation's author only, never across organizations.
  */
 
@@ -59,7 +59,10 @@ async function journal(
   });
 }
 
-async function launchedRun(ctx: TestContext, chatSessionId: string): Promise<string> {
+async function launchedRun(
+  ctx: TestContext,
+  origin: { originChatSessionId?: string; originRunId?: string; rootRunId?: string },
+): Promise<string> {
   const agent = await seedPackage({ orgId: ctx.orgId, id: `@${ctx.org.slug}/writer-${++seq}` });
   const run = await seedRun({
     packageId: agent.id,
@@ -67,7 +70,7 @@ async function launchedRun(ctx: TestContext, chatSessionId: string): Promise<str
     spaceId: ctx.defaultSpaceId,
     userId: ctx.user.id,
     status: "success",
-    originChatSessionId: chatSessionId,
+    ...origin,
   });
   return run.id;
 }
@@ -106,7 +109,7 @@ describe("chat session integrations", () => {
     });
     const id = await createSession(ctx);
     const other = await createSession(ctx);
-    const runId = await launchedRun(ctx, id);
+    const runId = await launchedRun(ctx, { originChatSessionId: id });
 
     await journal(ctx, "@orgreach/clickup", "2026-11-01T10:02:00Z", { runId });
     await journal(ctx, "@orgreach/gmail", "2026-11-01T10:01:00Z", { chatSessionId: id });
@@ -127,9 +130,25 @@ describe("chat session integrations", () => {
     });
   });
 
+  it("follows the whole tree of a run it launched, not a run launched through the MCP server", async () => {
+    const id = await createSession(ctx);
+    const other = await createSession(ctx);
+    const rootRunId = await launchedRun(ctx, { originChatSessionId: id });
+    const child = await launchedRun(ctx, { originRunId: rootRunId, rootRunId });
+    const grandchild = await launchedRun(ctx, { originRunId: child, rootRunId });
+    const viaMcp = await launchedRun(ctx, { originRunId: rootRunId });
+    await journal(ctx, "@orgreach/clickup", "2026-11-01T10:01:00Z", { runId: child });
+    await journal(ctx, "@orgreach/gmail", "2026-11-01T10:02:00Z", { runId: grandchild });
+    await journal(ctx, "@orgreach/slack", "2026-11-01T10:03:00Z", { runId: viaMcp });
+
+    const listed = (await integrationsOf(ctx, id)) as { data: { id: string }[] };
+    expect(listed.data.map((row) => row.id)).toEqual(["@orgreach/clickup", "@orgreach/gmail"]);
+    expect(await integrationsOf(ctx, other)).toMatchObject({ data: [] });
+  });
+
   it("never counts another organization's rows", async () => {
     const id = await createSession(ctx);
-    const runId = await launchedRun(ctx, id);
+    const runId = await launchedRun(ctx, { originChatSessionId: id });
     const stranger = await createTestContext({ orgSlug: "orgstranger" });
     // Rows naming this conversation and this run, written under another organization.
     await journal(stranger, "@orgstranger/leak", "2026-11-01T10:00:00Z", { chatSessionId: id });

@@ -25,6 +25,7 @@
 
 import {
   and,
+  count,
   eq,
   gt,
   lt,
@@ -35,12 +36,12 @@ import {
   inArray,
   notInArray,
   notExists,
-  exists,
   ilike,
   sql,
   type SQL,
 } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
+import { conversationRunIds } from "@appstrate/db/conversation-runs";
 import {
   files,
   fileLinks,
@@ -61,6 +62,7 @@ import { getEnv } from "@appstrate/env";
 import type { Actor } from "@appstrate/connect";
 import type { SpaceScope } from "../lib/scope.ts";
 import { actorInsert, actorFromIds, actorScopeFilter } from "../lib/actor.ts";
+import { ownConversation } from "../lib/own-conversation.ts";
 import { canReadEveryRun, readsRun } from "../lib/run-visibility.ts";
 import type { SpaceGrant } from "../lib/permissions.ts";
 import { isUniqueViolation, olderThanTimestampCursor, type DbOrTx } from "../lib/db-helpers.ts";
@@ -246,6 +248,8 @@ export interface FileRow {
   sha256: string;
   expiresAt: Date | null;
   createdAt: Date;
+  /** The agent of the run that produced the file, as stamped on that run. */
+  agentName: string | null;
 }
 
 /**
@@ -527,6 +531,11 @@ interface FileDto {
   chat_session_id: string | null;
   packageId: string | null;
   /**
+   * The agent that produced the file, as stamped on its run (`runs.agent_name`). Null for an
+   * upload, `runId` set or not, and once the run is gone.
+   */
+  agent_name: string | null;
+  /**
    * Display name. Degrades to the generic {@link GENERIC_FILE_NAME} when the
    * caller lacks the `metadata` capability (a non-creator run reader of a
    * `user_upload`) — the real filename is never disclosed to them.
@@ -629,6 +638,7 @@ export function toFileDto(
     runId: row.runId,
     chat_session_id: row.chatSessionId,
     packageId: row.packageId,
+    agent_name: row.agentName,
     name: view.name,
     mime: view.mime,
     size: row.size,
@@ -855,7 +865,7 @@ async function commitFileRow(params: {
           sha256: params.sha256,
           expiresAt: params.expiresAt,
         })
-        .returning();
+        .returning(fileSelect);
       await tx
         .update(organizations)
         .set({ filesBytesUsed: sql`${organizations.filesBytesUsed} + ${byteCount}` })
@@ -1175,6 +1185,12 @@ const fileSelect = {
   sha256: files.sha256,
   expiresAt: files.expiresAt,
   createdAt: files.createdAt,
+  // The columns sit in the nested condition, which keeps them qualified in a single-table SELECT
+  // or a RETURNING, where Drizzle strips the table of a top-level one.
+  agentName: sql<string | null>`(select ${runs.agentName} from ${runs} where ${and(
+    eq(runs.id, files.runId),
+    eq(files.purpose, "agent_output"),
+  )})`,
 } as const;
 
 /** Whom each container of a set of rows belongs to, as the container ACL reads it. */
@@ -1530,7 +1546,7 @@ export async function readExactBytes(
 export interface ListFilesFilters {
   purpose?: FilePurpose;
   packageId?: string;
-  runId?: string;
+  runIds?: string[];
   chatSessionId?: string;
   contextChatSessionId?: string;
   search?: string;
@@ -1539,7 +1555,7 @@ export interface ListFilesFilters {
 }
 
 /**
- * The rows of one run in the file gallery. A run's files are not only the ones it PRODUCED
+ * The rows of these runs in the file gallery. A run's files are not only the ones it PRODUCED
  * (`files.run_id = run`, under the gallery's `visible`) — it also CONSUMES files passed as input
  * (`appfile://file_xxx` references in `runs.input`), which may live in another space (a team
  * run reading its launcher's personal upload). The run is the container of its files, so the
@@ -1549,20 +1565,21 @@ export interface ListFilesFilters {
  * space under the rule of every read by id (`resolveFilesAcrossSpaces`), so whoever may read it
  * there sees it and nobody else does.
  *
- * The run is looked up in the listed spaces only, so a run of another org or of a space outside
- * the list resolves to nothing and its input refs never widen the result.
+ * A run is looked up in the listed spaces only, so one of another org or of a space outside the
+ * list resolves to nothing and its input refs never widen the result.
  */
 async function runFilesFilter(
   orgId: string,
   grants: readonly SpaceGrant[],
-  runId: string,
+  runIds: readonly string[],
   visible: SQL,
   actor: Actor,
   access: FileAccess,
 ): Promise<SQL> {
-  const produced = and(visible, eq(files.runId, runId))!;
-  const [run] = await db
+  const permissions = new Map(grants.map((grant) => [grant.spaceId, grant.permissions]));
+  const listed = await db
     .select({
+      id: runs.id,
       input: runs.input,
       spaceId: runs.spaceId,
       userId: runs.userId,
@@ -1571,18 +1588,22 @@ async function runFilesFilter(
     .from(runs)
     .where(
       and(
-        eq(runs.id, runId),
+        inArray(runs.id, runIds),
         eq(runs.orgId, orgId),
-        inArray(
-          runs.spaceId,
-          grants.map((grant) => grant.spaceId),
-        ),
+        inArray(runs.spaceId, [...permissions.keys()]),
       ),
-    )
-    .limit(1);
-  const permissions = run && grants.find((grant) => grant.spaceId === run.spaceId)?.permissions;
-  if (!run || !permissions || !readsRun(permissions, actor, run)) return sql`false`;
-  const inputs = await resolveFilesAcrossSpaces(orgId, actor, extractFileIds(run.input), access);
+    );
+  const read = listed.filter((run) => readsRun(permissions.get(run.spaceId)!, actor, run));
+  if (read.length === 0) return sql`false`;
+  const produced = and(
+    visible,
+    inArray(
+      files.runId,
+      read.map((run) => run.id),
+    ),
+  )!;
+  const inputIds = read.flatMap((run) => extractFileIds(run.input));
+  const inputs = await resolveFilesAcrossSpaces(orgId, actor, inputIds, access);
   if (inputs.length === 0) return produced;
   return or(
     produced,
@@ -1595,67 +1616,45 @@ async function runFilesFilter(
 
 /**
  * Files that make up one conversation's context: direct chat attachments,
- * outputs produced by its runs, and files consumed by those runs. The
- * session ownership check is load-bearing because chat sessions are private
- * even for a member holding `runs:read-all`, who reads the space-wide run list.
+ * outputs produced by its runs, and files consumed by those runs
+ * ({@link conversationRunIds}), its runs read in the listed spaces. Nothing of a conversation
+ * that is not the actor's own ({@link ownConversation}). Three arms rather than an OR, so that each
+ * reads its own index: an OR reads every file of the organization to count them.
  */
-async function chatContextFileFilter(
+function chatContextFileFilter(
   orgId: string,
   spaceIds: string[],
   actor: Actor,
   chatSessionId: string,
-): Promise<SQL> {
-  if (actor.type !== "user") return sql`false`;
-
-  // The owner is part of ownership: someone else's session resolves nothing
-  // rather than erroring, so this can never become a probe for which session ids
-  // exist. A conversation belongs to its author alone, and its runs are read in the
-  // listed spaces.
-  const [session] = await db
-    .select({ id: chatSessions.id })
-    .from(chatSessions)
+): SQL {
+  const conversationRuns = db
+    .select({ id: runs.id })
+    .from(runs)
     .where(
       and(
-        eq(chatSessions.id, chatSessionId),
-        eq(chatSessions.orgId, orgId),
-        eq(chatSessions.userId, actor.id),
+        eq(runs.orgId, orgId),
+        inArray(runs.spaceId, spaceIds),
+        inArray(runs.id, conversationRunIds(orgId, chatSessionId)),
       ),
-    )
-    .limit(1);
-  if (!session) return sql`false`;
-  const runSpaces = inArray(runs.spaceId, spaceIds);
+    );
 
-  return or(
-    eq(files.chatSessionId, chatSessionId),
-    exists(
+  const contextFiles = db
+    .select({ id: files.id })
+    .from(files)
+    .where(and(eq(files.orgId, orgId), eq(files.chatSessionId, chatSessionId)))
+    .unionAll(
       db
-        .select({ id: runs.id })
-        .from(runs)
-        .where(
-          and(
-            eq(files.runId, runs.id),
-            eq(runs.orgId, orgId),
-            runSpaces,
-            eq(runs.originChatSessionId, chatSessionId),
-          ),
-        ),
-    ),
-    exists(
+        .select({ id: files.id })
+        .from(files)
+        .where(and(eq(files.orgId, orgId), inArray(files.runId, conversationRuns))),
+    )
+    .unionAll(
       db
-        .select({ fileId: fileLinks.fileId })
+        .select({ id: fileLinks.fileId })
         .from(fileLinks)
-        .innerJoin(runs, eq(fileLinks.consumerRunId, runs.id))
-        .where(
-          and(
-            eq(fileLinks.fileId, files.id),
-            eq(fileLinks.orgId, orgId),
-            eq(runs.orgId, orgId),
-            runSpaces,
-            eq(runs.originChatSessionId, chatSessionId),
-          ),
-        ),
-    ),
-  )!;
+        .where(and(eq(fileLinks.orgId, orgId), inArray(fileLinks.consumerRunId, conversationRuns))),
+    );
+  return and(ownConversation(orgId, chatSessionId, actor), inArray(files.id, contextFiles))!;
 }
 
 /**
@@ -1687,9 +1686,9 @@ export async function listFilesForActor(
   actor: Actor,
   filters: ListFilesFilters,
   opts: { creatorCanManage?: boolean; fileAccess: FileAccess },
-): Promise<ListEnvelope<FileDto>> {
+): Promise<ListEnvelope<FileDto> & { total: number }> {
   const limit = Math.min(Math.max(filters.limit ?? 20, 1), 100);
-  if (grants.length === 0) return listResponse([], { hasMore: false });
+  if (grants.length === 0) return { ...listResponse([]), total: 0 };
   const fetchLimit = limit + 1;
   const spaceIds = grants.map((g) => g.spaceId);
   const supervised = grants.filter((g) => canReadEveryRun(g.permissions)).map((g) => g.spaceId);
@@ -1738,17 +1737,15 @@ export async function listFilesForActor(
   )!;
   // The rows a cursor may name: a file the caller cannot read is no pivot, as for the run lists.
   // A run's inputs follow their own space (`runFilesFilter`).
-  const readable = filters.runId
-    ? await runFilesFilter(orgId, grants, filters.runId, visible, actor, opts.fileAccess)
+  const readable = filters.runIds
+    ? await runFilesFilter(orgId, grants, filters.runIds, visible, actor, opts.fileAccess)
     : visible;
   const conditions: SQL[] = [readable];
   if (filters.purpose) conditions.push(eq(files.purpose, filters.purpose));
   if (filters.packageId) conditions.push(eq(files.packageId, filters.packageId));
   if (filters.chatSessionId) conditions.push(eq(files.chatSessionId, filters.chatSessionId));
   if (filters.contextChatSessionId) {
-    conditions.push(
-      await chatContextFileFilter(orgId, spaceIds, actor, filters.contextChatSessionId),
-    );
+    conditions.push(chatContextFileFilter(orgId, spaceIds, actor, filters.contextChatSessionId));
   }
   if (filters.search) conditions.push(ilike(files.name, likeContains(filters.search)));
 
@@ -1759,12 +1756,19 @@ export async function listFilesForActor(
     readable,
   );
 
-  const rows = await db
-    .select(fileSelect)
-    .from(files)
-    .where(and(...conditions, boundary))
-    .orderBy(desc(files.createdAt), desc(files.id))
-    .limit(fetchLimit);
+  // `total` counts the whole filtered list, not what follows the cursor.
+  const [[counted], rows] = await Promise.all([
+    db
+      .select({ total: count() })
+      .from(files)
+      .where(and(...conditions)),
+    db
+      .select(fileSelect)
+      .from(files)
+      .where(and(...conditions, boundary))
+      .orderBy(desc(files.createdAt), desc(files.id))
+      .limit(fetchLimit),
+  ]);
 
   const permissionsBySpace = new Map(
     opts.fileAccess.grants.map((grant) => [grant.spaceId, grant.permissions]),
@@ -1779,7 +1783,7 @@ export async function listFilesForActor(
     const capabilities = visibleFileCapabilities(row, actor, permissions, opts.creatorCanManage);
     return toFileDto(row, actor, capabilities);
   });
-  return listResponse(data, { hasMore });
+  return { ...listResponse(data, { hasMore }), total: counted?.total ?? 0 };
 }
 
 // ---------------------------------------------------------------------------

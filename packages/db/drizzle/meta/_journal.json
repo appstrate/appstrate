@@ -1009,6 +1009,13 @@
       "when": 1797930991868,
       "tag": "0143_run_tree",
       "breakpoints": true
+    },
+    {
+      "idx": 144,
+      "version": "7",
+      "when": 1797963028973,
+      "tag": "0144_run_tool_call_count",
+      "breakpoints": true
     }
   ]
 }

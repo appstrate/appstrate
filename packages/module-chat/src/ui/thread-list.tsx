@@ -97,7 +97,7 @@ import {
 } from "@appstrate/ui/components/collapsible";
 import { readCollapsedGroups, setGroupFolded } from "./collapsed-groups.ts";
 import { ConversationGroupSkeleton } from "./conversation-skeleton.tsx";
-import { groupSessionsByDate, type SessionGroupKey } from "./session-groups.ts";
+import { SESSION_GROUP_LABEL_KEY, groupByDate, type SessionGroupKey } from "./session-groups.ts";
 import {
   NEW_CONVERSATION_CLASS,
   NEW_CONVERSATION_ICON_CLASS,
@@ -110,14 +110,6 @@ import { useActiveSession, useSessions } from "./use-sessions.ts";
 
 const SEARCH_DEBOUNCE_MS = 250;
 const SEARCH_MAX_LENGTH = 200;
-
-const GROUP_LABEL_KEY: Record<SessionGroupKey, string> = {
-  today: "threads.group.today",
-  yesterday: "threads.group.yesterday",
-  week: "threads.group.week",
-  month: "threads.group.month",
-  older: "threads.group.older",
-};
 
 /** The folded date groups: read once on mount, written through on each toggle. */
 function useCollapsedGroups() {
@@ -199,7 +191,7 @@ export function ChatConversationList({
   const now = useNowTick();
   const list = sessions ?? [];
   const [collapsedGroups, setFolded] = useCollapsedGroups();
-  const groups = searching ? [] : groupSessionsByDate(list, new Date(now));
+  const groups = searching ? [] : groupByDate(list, (s) => s.updatedAt, new Date(now));
   // Starting a conversation is a write, as are rename and delete; a reader also gets its own empty copy.
   const canWrite = can("chat:write");
   const hasAny = (base.data?.length ?? 0) > 0;
@@ -329,7 +321,7 @@ export function ChatConversationList({
             ? list.map(row)
             : groups.map((group) => {
                 const folded = collapsedGroups.has(group.key);
-                const active = folded ? group.sessions.find((s) => s.id === activeId) : undefined;
+                const active = folded ? group.rows.find((s) => s.id === activeId) : undefined;
                 return (
                   <Collapsible
                     key={group.key}
@@ -341,14 +333,14 @@ export function ChatConversationList({
                       render={<CollapsibleTrigger />}
                       className="group/label desktop-pointer:hover:bg-sidebar-accent desktop-pointer:hover:text-sidebar-accent-foreground desktop-pointer:h-6 desktop-pointer:text-[11px] mt-1 h-10 justify-start gap-1 px-2 text-left text-sm [&>svg]:size-3"
                     >
-                      {t(GROUP_LABEL_KEY[group.key])}
+                      {t(SESSION_GROUP_LABEL_KEY[group.key])}
                       <ChevronDownIcon
                         aria-hidden
                         className="-rotate-90 transition-transform group-data-panel-open/label:rotate-0"
                       />
                     </SidebarGroupLabel>
                     <CollapsibleContent render={<ul className="flex flex-col gap-1" />}>
-                      {group.sessions.map(row)}
+                      {group.rows.map(row)}
                     </CollapsibleContent>
                     {/* A folded group still shows the open conversation, alone under its heading. */}
                     {active && <ul className="flex flex-col gap-1">{row(active)}</ul>}

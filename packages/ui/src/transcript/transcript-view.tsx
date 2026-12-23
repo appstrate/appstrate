@@ -3,7 +3,7 @@
 /**
  * A transcript drawn as a list: its blocks ({@link transcriptBlocks}) virtualised in a scroll
  * container of its own, so a run of thousands of entries mounts only what is in view. Plain props
- * over public entries: the run Journal and the chat's run panel draw it alike.
+ * over public entries, as the run Journal draws it.
  */
 
 import * as React from "react";
@@ -19,7 +19,7 @@ export interface TranscriptViewProps {
   /** What the reader opened or closed, by block or item id; the rest follows {@link openBlocks}. */
   open: Readonly<Record<string, boolean>>;
   onOpenChange: (id: string, open: boolean) => void;
-  /** The transcript still grows: its last activity stays open, a call unanswered runs. */
+  /** The transcript still grows: it is on one of its blocks ({@link BlockRendering.running}). */
   running: boolean;
   /** The entry the reader looks at (a link, its detail): its block opens, its line is marked. */
   focusEntryId?: string | null | undefined;

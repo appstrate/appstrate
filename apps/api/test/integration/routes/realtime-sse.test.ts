@@ -428,6 +428,7 @@ describe("realtime SSE routes (integration)", () => {
         id: run.id,
         status: "success",
         package_id: agentPkg.id,
+        root_run_id: "run_tree_root",
         started_at: "2026-01-01T00:00:00.000Z",
         duration: 1234,
       });
@@ -449,8 +450,30 @@ describe("realtime SSE routes (integration)", () => {
       expect(data.packageId).toBe(agentPkg.id);
       expect(data.startedAt).toBe("2026-01-01T00:00:00.000Z");
       expect(data.duration).toBe(1234);
+      expect(data.rootRunId).toBe("run_tree_root");
       expect(data.scheduleId).toBeNull();
       expect(data.error).toBeNull();
+    });
+
+    it("opens on a snapshot that names the root of the run's tree", async () => {
+      const child = await seedRun({
+        packageId: agentPkg.id,
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        userId: ctx.user.id,
+        originRunId: run.id,
+        rootRunId: run.id,
+      });
+      // The frame of its creation is delivered before the stream opens: only the snapshot is read.
+      await wait();
+
+      const res = await sseRequest(`/api/realtime/runs/${child.id}`, ctx);
+      const [snapshot] = await collectSSEEvents(res.body!, 1, {
+        timeoutMs: 3000,
+        ignoreEvents: ["ping"],
+      });
+      expect(snapshot!.event).toBe("run_update");
+      expect(JSON.parse(snapshot!.data)).toMatchObject({ id: child.id, rootRunId: run.id });
     });
 
     // `run_metric` is the live cost/token channel the run page reads. It was
@@ -1173,6 +1196,7 @@ describe("realtime SSE routes (integration)", () => {
           'org_id', ${ctx.orgId}::text,
           'space_id', ${ctx.defaultSpaceId}::text,
           'schedule_id', NULL,
+          'root_run_id', NULL,
           'error', NULL,
           'model_error', NULL,
           'started_at', NULL,
@@ -1215,6 +1239,7 @@ describe("realtime SSE routes (integration)", () => {
           'org_id', ${ctx.orgId}::text,
           'space_id', ${ctx.defaultSpaceId}::text,
           'schedule_id', NULL,
+          'root_run_id', NULL,
           'error', NULL,
           'model_error', NULL,
           'started_at', NULL,

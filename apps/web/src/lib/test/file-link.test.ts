@@ -6,6 +6,7 @@ import {
   fileReaderPath,
   fileReaderUrl,
   otherSpaceFileContext,
+  ownFileContext,
 } from "../file-link.ts";
 
 const CONTEXT = { orgId: "org_1", spaceId: "spc_1" };
@@ -50,6 +51,12 @@ describe("reader link", () => {
     // No org yet, or no space on the row: nothing to read elsewhere.
     expect(otherSpaceFileContext("spc_2", null, "spc_1")).toBeUndefined();
     expect(otherSpaceFileContext(undefined, "org_1", "spc_1")).toBeUndefined();
+  });
+
+  it("names a known file's own space, the current one included", () => {
+    expect(ownFileContext("spc_1", "org_1")).toEqual(CONTEXT);
+    expect(ownFileContext("spc_1", null)).toBeUndefined();
+    expect(ownFileContext(undefined, "org_1")).toBeUndefined();
   });
 
   it("sends the context as the scoping headers, and nothing without one", () => {

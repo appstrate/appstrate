@@ -105,6 +105,10 @@ A remote-origin run whose inference flows through the system llm-proxy carries B
 
 The predicate is applied by **all three** ledger reads — `computeRunSpend`, `listLlmUsage` (`PlatformServices.usage.list`) and `getSettledFrontierId` (`.settledFrontier`) — so a metering consumer that applies no filter of its own cannot double-count a remote run. Skipping those ids is safe for the cursor: a batch is the next `limit` VISIBLE rows after `afterId`, so an empty batch still means "caught up", and an in-flight remote run's invisible mirror does not pin the frontier.
 
+**A run's cost is its own.** `runs.cost` never includes the runs it launched. What those cost is served beside it, as `sub_runs.cost` and `sub_runs.cost_pricing_status` on the run row: the sum of the cached `runs.cost` of the runs below, at every depth, and the worst of their statuses, by the rule `computeRunSpend` applies to ledger rows (`worstPricingStatus`, `@appstrate/db/worst-pricing-status`). A run still in flight has no cached cost and adds nothing yet. See `RUN_TREES.md`, "Reading a tree".
+
+**A conversation's cost is its own too.** The conversation's read sums the ledger rows of its `chat_session_id` (`loadSessionSpend`, `packages/module-chat/src/routes.ts`), by the same rule; the runs it launched are metered to themselves, and their summary adds them up. No row is in both sums: a ledger row names a run or a conversation, never the two.
+
 ## Settlement (what a cursor consumer may bill)
 
 `settledSql` (`state/runs.ts`): a row is settled when `source <> 'runner'` (proxy/chat rows are immutable at insert) **or** its run reached a terminal status **or** its run row is gone. The last branch is live, not defensive: a runner row is DETACHED to `run_id = NULL` when its run is deleted (FK `ON DELETE SET NULL`), and a detached row can no longer grow. A consumer processes settled rows only and never advances its watermark past the first unsettled row.

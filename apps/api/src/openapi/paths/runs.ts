@@ -22,6 +22,7 @@ import { MAX_WAIT_SECONDS } from "../../lib/run-wait-limits.ts";
 import { runStatusValues, terminalRunStatusValues } from "@appstrate/core/run-status";
 import { TRANSCRIPT_STEP_LEVELS } from "@appstrate/core/transcript";
 import { extensibleEnum } from "../extensible-enum.ts";
+import { RUN_SUMS_PROPERTIES, RUN_SUMS_REQUIRED } from "../schemas.ts";
 import {
   RUN_PROGRESS_MAX_LINE_CHARS,
   RUN_PROGRESS_MAX_LINES,
@@ -61,26 +62,24 @@ const runSinkGone = {
   content: problemContent,
 } as const;
 
-/** The query of `GET /api/runs` and `GET /api/orgs/{orgId}/runs` (`parseGlobalRunListQuery`). */
-const runListQueryParameters = [
+/** The filters of both global run lists and of their summary (`parseGlobalRunFilterQuery`). */
+const runFilterQueryParameters = [
+  {
+    name: "id",
+    in: "query",
+    required: false,
+    style: "form",
+    explode: false,
+    schema: { type: "array", maxItems: 100, items: { type: "string" } },
+    description:
+      "Return only these runs, comma-separated on the wire (`id=run_a,run_b`). An id the caller does not read matches nothing; more than 100 are rejected with `400`. Omit (or send an empty value) for every run.",
+  },
   {
     name: "user",
     in: "query",
     schema: { type: "string", enum: ["me"] },
     description:
       "Filter runs by user. `me` is the only accepted value and returns strictly the runs the caller launched — even where they hold `runs:read-all` — composed with every other filter on this operation. Omit (or send an empty value) for every run the caller may see. Any other value — an arbitrary user id, for instance — is rejected with `400`; it is never ignored, so a filtered response is never silently widened.",
-  },
-  {
-    name: "limit",
-    in: "query",
-    schema: { type: "integer", minimum: 1, maximum: 100, default: 20 },
-  },
-  {
-    name: "startingAfter",
-    in: "query",
-    schema: { type: "string" },
-    description:
-      'Cursor: the id of the last run of the previous page. Follow the `Link; rel="next"` header instead of building it.',
   },
   {
     name: "kind",
@@ -106,7 +105,15 @@ const runListQueryParameters = [
     name: "chat_session_id",
     in: "query",
     schema: { type: "string" },
-    description: "Return only runs launched from this chat session.",
+    description:
+      "Return only the runs this chat session launched itself; `context_chat_session_id` adds those below them.",
+  },
+  {
+    name: "context_chat_session_id",
+    in: "query",
+    schema: { type: "string" },
+    description:
+      "Return every run of this chat session: those it launched and every run of their trees (`root_run_id`), at every depth. A run one of them launched through the MCP server is not among them. Composes with every other filter. Only the session's author is answered; for anyone else, as for an unknown session, no run matches.",
   },
   {
     name: "origin_run_id",
@@ -114,6 +121,20 @@ const runListQueryParameters = [
     schema: { type: "string" },
     description:
       "Return only the runs this run launched with a tool call: its child runs (`start_run`) and the runs its calls to the MCP server launched. Composes with every other filter; a run the caller does not reach launches none it can read.",
+  },
+  {
+    name: "level",
+    in: "query",
+    schema: { type: "string", enum: ["root", "sub"] },
+    description:
+      "Keep one level of the run trees: `root` for the runs that belong to no tree but their own (`root_run_id` null: a plain run, a tree's root, a run launched through the MCP server), `sub` for the runs inside a tree. Omit (or send an empty value) for every run. Any other value is rejected with `400`.",
+  },
+  {
+    name: "root_run_id",
+    in: "query",
+    schema: { type: "string" },
+    description:
+      "Return only the sub-runs of this root, at every depth (the runs whose `root_run_id` is it); the root itself is not returned, and a run inside a tree is the root of none. Composes with every other filter.",
   },
   {
     name: "space_kind",
@@ -126,7 +147,6 @@ const runListQueryParameters = [
   spaceIdFilterParameter("runs", "the page is empty (`total: 0`). Composes with `space_kind`"),
   packageIdFilterParameter("runs", "page"),
   { $ref: "#/components/parameters/RunSearch" },
-  { $ref: "#/components/parameters/RunFields" },
   {
     name: "unread",
     in: "query",
@@ -136,19 +156,33 @@ const runListQueryParameters = [
   },
 ];
 
-/** The page and the refusal both run lists answer. */
-const runListPageResponses = {
-  "200": runListPage,
-  "400": {
-    description:
-      "Invalid query: a parameter the list does not take, an unknown `user` value, a malformed date, …",
-    content: {
-      "application/problem+json": {
-        schema: { $ref: "#/components/schemas/ProblemDetail" },
-      },
-    },
+/** The query of `GET /api/runs` and `GET /api/orgs/{orgId}/runs` (`parseGlobalRunListQuery`). */
+const runListQueryParameters = [
+  ...runFilterQueryParameters,
+  {
+    name: "limit",
+    in: "query",
+    schema: { type: "integer", minimum: 1, maximum: 100, default: 20 },
   },
+  {
+    name: "startingAfter",
+    in: "query",
+    schema: { type: "string" },
+    description:
+      'Cursor: the id of the last run of the previous page. Follow the `Link; rel="next"` header instead of building it.',
+  },
+  { $ref: "#/components/parameters/RunFields" },
+];
+
+/** The refusal of a query by both run lists and their summary. */
+const runQueryRefused = {
+  description:
+    "Invalid query: a parameter the operation does not take, an unknown `user` value, a malformed date, …",
+  content: problemContent,
 };
+
+/** The page and the refusal both run lists answer. */
+const runListPageResponses = { "200": runListPage, "400": runQueryRefused };
 
 /** The `wait` long-poll of both run reads. */
 const runWaitParameter = {
@@ -228,6 +262,7 @@ const runReadResponses = {
           origin_chat_session_id: null,
           origin_tool_call_id: null,
           root_run_id: null,
+          tool_call_count: 12,
           user_name: "Pierre",
           end_user_name: null,
           api_key_name: null,
@@ -239,6 +274,8 @@ const runReadResponses = {
           integrations_unbound: null,
           package_ephemeral: false,
           file_counts: { input: 0, output: 0 },
+          origin_run: null,
+          sub_runs: null,
         },
       },
     },
@@ -433,6 +470,7 @@ const canonicalRunsPaths = {
                 origin_chat_session_id: null,
                 origin_tool_call_id: null,
                 root_run_id: null,
+                tool_call_count: 0,
                 user_name: null,
                 end_user_name: null,
                 api_key_name: null,
@@ -444,6 +482,8 @@ const canonicalRunsPaths = {
                 integrations_unbound: null,
                 package_ephemeral: false,
                 file_counts: { input: 0, output: 0 },
+                origin_run: null,
+                sub_runs: null,
                 warnings: [],
               },
             },
@@ -791,6 +831,7 @@ const canonicalRunsPaths = {
                 origin_chat_session_id: null,
                 origin_tool_call_id: null,
                 root_run_id: null,
+                tool_call_count: 0,
                 user_name: null,
                 end_user_name: null,
                 api_key_name: null,
@@ -802,6 +843,8 @@ const canonicalRunsPaths = {
                 integrations_unbound: null,
                 package_ephemeral: true,
                 file_counts: { input: 0, output: 0 },
+                origin_run: null,
+                sub_runs: null,
                 inline_manifest: {
                   $schema: "https://schemas.afps.dev/v0/agent.schema.json",
                   name: "@inline/summarize-attached-file",
@@ -1030,6 +1073,48 @@ const canonicalRunsPaths = {
       parameters: [{ $ref: "#/components/parameters/OrgIdPath" }, ...runListQueryParameters],
       responses: {
         ...runListPageResponses,
+        "401": { $ref: "#/components/responses/Unauthorized" },
+        "403": { $ref: "#/components/responses/Forbidden" },
+      },
+    },
+  },
+  "/api/orgs/{orgId}/runs/summary": {
+    get: {
+      operationId: "getOrgRunsSummary",
+      "x-appstrate-space": { kind: "aggregate" },
+      tags: ["Runs"],
+      summary: "Add up the runs of a filter across the organization's spaces",
+      description:
+        "What the runs `GET /api/orgs/{orgId}/runs` lists for the same caller and the same filters add up to, whatever their number: how many, how many still go or failed, their cost and their tool calls. Takes that list's filters; `limit`, `startingAfter` and `fields` are rejected with `400`, as is any other query parameter. A sub-run that matches counts as a run of its own. When no run matches, `total`, `active`, `failed` and `tool_call_count` are 0, `cost` and `cost_pricing_status` are null. " +
+        ORG_READ_REACH,
+      parameters: [{ $ref: "#/components/parameters/OrgIdPath" }, ...runFilterQueryParameters],
+      responses: {
+        "200": {
+          description: "What the matching runs add up to.",
+          headers: STD_RESPONSE_HEADERS,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["object", ...RUN_SUMS_REQUIRED],
+                properties: {
+                  object: { type: "string", enum: ["runs_summary"] },
+                  ...RUN_SUMS_PROPERTIES,
+                },
+              },
+              example: {
+                object: "runs_summary",
+                total: 214,
+                active: 5,
+                failed: 3,
+                cost: 4.27,
+                cost_pricing_status: "priced",
+                tool_call_count: 1890,
+              },
+            },
+          },
+        },
+        "400": runQueryRefused,
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": { $ref: "#/components/responses/Forbidden" },
       },
@@ -1431,6 +1516,7 @@ const canonicalRunsPaths = {
                 origin_chat_session_id: null,
                 origin_tool_call_id: null,
                 root_run_id: null,
+                tool_call_count: 12,
                 user_name: "Pierre",
                 end_user_name: null,
                 api_key_name: null,
@@ -1442,6 +1528,8 @@ const canonicalRunsPaths = {
                 integrations_unbound: null,
                 package_ephemeral: false,
                 file_counts: { input: 0, output: 0 },
+                origin_run: null,
+                sub_runs: null,
               },
             },
           },

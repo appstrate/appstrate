@@ -38,7 +38,7 @@ import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript"
 import { useCopyToClipboard } from "@appstrate/ui/use-copy-to-clipboard";
 import { useActionCalls } from "../../hooks/use-integration-usage";
 import { useUrlModal } from "../../hooks/use-url-modal";
-import { useEndedChildren } from "../../hooks/use-run-children";
+import { useLaunchedRunFacts } from "../../hooks/use-run-in-tree";
 import { useNestedRunHost, useTranscriptWords } from "../../hooks/use-run-transcript";
 import { useFillHeight } from "../../hooks/use-fill-height";
 import { triggerBlobDownload } from "../../lib/blob-download";
@@ -50,7 +50,6 @@ import {
   transcriptExport,
   transcriptIsWhole,
 } from "../../lib/run-journal";
-import { launchedRunCount } from "../../lib/run-transcript-facts";
 import { CallDetail } from "../call-detail";
 import { DetailSheet } from "../detail-sheet";
 import { ListToolbar, type FilterSpec } from "../list-toolbar";
@@ -62,22 +61,21 @@ import { TranscriptReadError } from "../transcript-read-error";
 const ENTRY_COMPANIONS = [ACTION_PARAM];
 
 /**
- * Around a run's transcript (its Journal, its detail in the chat's panel): the words it is drawn
- * with, where the runs it names are read (in its own space), how those it launched ended, and the
- * run marked open so a run naming it does not open it again inside itself.
+ * Around a run's transcript (its Journal): the words it is drawn with, where the runs it names are
+ * read (in its own space), what those it launched are at, and the run marked open so a run naming
+ * it does not open it again inside itself.
  */
-export function RunTranscriptScope({
+function RunTranscriptScope({
   run,
   entries,
   children,
 }: {
-  run: { id: string; spaceId: string };
+  run: EnrichedRun;
   entries: readonly PublicTranscriptEntry[];
   children: ReactNode;
 }) {
-  const words = useTranscriptWords();
-  const launched = useMemo(() => launchedRunCount(entries), [entries]);
-  const host = useNestedRunHost(run.spaceId, useEndedChildren(run.id, launched));
+  const words = useTranscriptWords("runs");
+  const host = useNestedRunHost(run.spaceId, useLaunchedRunFacts(run, entries));
   return (
     <TranscriptTextContext value={words}>
       <NestedRunHostContext value={host}>

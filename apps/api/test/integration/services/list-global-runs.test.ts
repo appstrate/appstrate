@@ -108,6 +108,19 @@ describe("listGlobalRuns", () => {
     expect(result.total).toBe(1);
   });
 
+  it("ids lists those runs alone, one nobody knows matching nothing", async () => {
+    const [first, second] = [await seedPackageRun(), await seedPackageRun("failed")];
+    await seedPackageRun();
+
+    const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+    const ids = [first.id, second.id, "run_unknown"];
+    const result = await listSpaceRuns(scope, { ids });
+    expect(result.data.map((run) => run.id).sort()).toEqual([first.id, second.id].sort());
+    expect(result.total).toBe(2);
+    const failed = await listSpaceRuns(scope, { ids, status: ["failed"] });
+    expect(failed.data.map((run) => run.id)).toEqual([second.id]);
+  });
+
   it("returns all runs by default, with packageEphemeral flag", async () => {
     const inline = await seedInlineRun();
     const pkg = await seedPackageRun();

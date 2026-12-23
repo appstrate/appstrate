@@ -20,6 +20,7 @@ const fileSchema = {
     "runId",
     "chat_session_id",
     "packageId",
+    "agent_name",
     "name",
     "mime",
     "size",
@@ -40,6 +41,13 @@ const fileSchema = {
     runId: { type: ["string", "null"], description: "Run container, or null." },
     chat_session_id: { type: ["string", "null"], description: "Chat-session container, or null." },
     packageId: { type: ["string", "null"], description: "Producing agent package id, or null." },
+    agent_name: {
+      type: ["string", "null"],
+      description:
+        "The agent of the run that produced the file, as copied on that run at launch (an inline " +
+        "run's own name included). Null for a `user_upload`, whether a run or a chat session " +
+        "holds it, and once the run is gone.",
+    },
     name: {
       type: "string",
       description:
@@ -165,7 +173,7 @@ const fileListQueryParameters = [
     required: false,
     schema: { type: "string" },
     description:
-      "Filter to the files of this run, for a caller who reads it as its container (its launcher, or `runs:read-all`): those it produced and the inputs it consumed, each input resolved as a file read by id. Anyone else is listed nothing.",
+      "Filter to the files of this run, or of several, comma-separated (`runId=run_a,run_b`, at most 100, else `400`), for a caller who reads the run as its container (its launcher, or `runs:read-all`): those it produced and the inputs it consumed, each input resolved as a file read by id. Anyone else is listed nothing of it.",
   },
   {
     name: "packageId",
@@ -187,7 +195,7 @@ const fileListQueryParameters = [
     required: false,
     schema: { type: "string" },
     description:
-      "Filter to the private conversation context: direct attachments plus files produced or consumed by runs launched from the session.",
+      "Filter to the private conversation context: direct attachments plus files produced or consumed by the runs launched from the session and by every run of their trees (`root_run_id`).",
   },
   {
     name: "q",
@@ -222,11 +230,15 @@ const fileListResponses = {
       "application/json": {
         schema: {
           type: "object",
-          required: ["object", "data", "hasMore"],
+          required: ["object", "data", "hasMore", "total"],
           properties: {
             object: { type: "string", enum: ["list"] },
             data: { type: "array", items: fileSchema },
             hasMore: { type: "boolean" },
+            total: {
+              type: "integer",
+              description: "How many files match the filters, whatever the page and the cursor.",
+            },
           },
         },
       },

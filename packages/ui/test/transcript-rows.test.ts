@@ -99,6 +99,21 @@ describe("transcriptItems", () => {
     expect((settled[2] as ToolCallItem).state).toBe("interrupted");
   });
 
+  it("draws a call its message's error cut short as interrupted, while the transcript goes on", () => {
+    const cut = { ...call("1", "c1", "search"), finish_reason: "error" } as PublicTranscriptEntry;
+    const entries = [cut, step("2", "error", "error"), call("3", "c2", "search")];
+    const items = transcriptItems([...entries, response("4", "c2")], [], { running: true });
+    expect(items.flatMap((item) => (item.kind === "tool" ? [item.state] : []))).toEqual([
+      "interrupted",
+      "success",
+    ]);
+    // Retried, the work goes on in the last activity, not in the one cut short.
+    const blocks = transcriptBlocks(items, { fold: true });
+    expect([...openBlocks(blocks, { open: {}, running: true, autoOpen: true })]).toEqual([
+      "activity:tool:c2",
+    ]);
+  });
+
   it("marks a failed response an error", () => {
     const [item] = transcriptItems([call("1", "c", "x"), response("2", "c", true)], [], {
       running: false,
@@ -220,7 +235,7 @@ describe("transcriptBlocks", () => {
     expect(blocks.map((block) => block.kind)).toEqual([
       "message",
       "activity",
-      "tool",
+      "runs",
       "activity",
       "steps",
       "step",

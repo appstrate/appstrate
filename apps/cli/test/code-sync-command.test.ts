@@ -60,7 +60,7 @@ interface HookOutput {
 }
 
 /** The plugin's `SessionStart` hook, run as Claude Code runs it: its command through `sh -c`. */
-async function runHook(): Promise<{ exitCode: number; stdout: string }> {
+async function runHook(): Promise<{ exitCode: number | null; stdout: string }> {
   const hooks = JSON.parse(await readText(join(pluginRoot(), "hooks", "hooks.json"))) as {
     hooks: { SessionStart: { matcher: string; hooks: { type: string; command: string }[] }[] };
   };

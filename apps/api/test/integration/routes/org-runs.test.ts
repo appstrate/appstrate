@@ -307,6 +307,17 @@ describe("GET /api/orgs/{orgId}/runs", () => {
     expect(bad.status).toBe(400);
   });
 
+  it("narrows to the runs id names, each under its own space's grant", async () => {
+    const asked = [r.unOwner!, r.deuxMember!, r.deuxOwner!, r.ferme!, foreignRun, r.unOwner!];
+    const page = await list(session(member), `?id=${asked.join(",")}&limit=100`);
+    expect(ids(page)).toEqual(sorted(r.unOwner!, r.deuxMember!));
+    expect(page).toMatchObject({ total: 2, hasMore: false });
+    const many = Array.from({ length: 101 }, (_, i) => `run_${i}`).join(",");
+    const bad = await app.request(path(`?id=${many}`), { headers: session(member) });
+    expect(bad.status).toBe(400);
+    expect(await bad.json()).toMatchObject({ param: "id" });
+  });
+
   it("serves a guest its own runs where it holds a row", async () => {
     const guestUser = await createTestUser();
     await addOrgMember(owner.orgId, guestUser.id, "guest");

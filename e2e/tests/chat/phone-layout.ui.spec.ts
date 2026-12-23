@@ -169,6 +169,7 @@ test("a file named in a reply wraps in the column and opens in a panel that show
     runId: null,
     chat_session_id: id,
     packageId: null,
+    agent_name: null,
     mime: "text/markdown",
     size: 45,
     preview_kind: "text",
@@ -181,7 +182,7 @@ test("a file named in a reply wraps in the column and opens in a panel that show
     if (pathname.endsWith("/content")) return route.fulfill({ body: "Contenu du rapport" });
     return route.fulfill({
       json: pathname.endsWith("/files")
-        ? { object: "list", data: [file], hasMore: false }
+        ? { object: "list", data: [file], total: 1, hasMore: false }
         : { ...file, preview_url: "/preview/files/file_report_01" },
     });
   });

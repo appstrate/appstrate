@@ -231,6 +231,8 @@ function ListTabBlocks({
   footerLine = false,
   sectionHeader = false,
   twoLine = false,
+  openFilters,
+  identity,
 }: {
   /** Rows of two lines (an integration's connections: account over its method, owner and scopes). */
   twoLine?: boolean;
@@ -238,6 +240,9 @@ function ListTabBlocks({
   footerLine?: boolean;
   /** The list's own header, title and add action (an integration's connections). */
   sectionHeader?: boolean;
+  openFilters?: number;
+  /** The table's rows lead with their object's identity. */
+  identity?: IdentityRow;
 }) {
   return (
     <>
@@ -247,8 +252,8 @@ function ListTabBlocks({
           <Skeleton className="h-8 w-40" />
         </div>
       )}
-      <ToolbarBlocks columns />
-      <TableBlocks framed twoLine={twoLine} />
+      <ToolbarBlocks columns openFilters={openFilters} />
+      <TableBlocks framed twoLine={twoLine} identity={identity} />
       {footerLine && <SkeletonLine className="mt-4 w-72 text-sm" />}
     </>
   );
@@ -429,6 +434,8 @@ export function PackageDetailSkeleton({ type }: { type: PackageType }) {
             footerLine={type === "integration" && tab === "connections" && !spanning}
             sectionHeader={type === "integration" && tab === "connections"}
             twoLine={type === "integration" && tab === "connections"}
+            openFilters={type === "agent" ? ONE_AGENT_RUN_FILTERS : undefined}
+            identity={type === "agent" ? ONE_AGENT_RUN_ROW : undefined}
           />
         ) : type === "integration" && tab === "usage" ? (
           <IntegrationUsageSkeleton />
@@ -556,7 +563,7 @@ export function ScheduleDetailSkeleton() {
         tab === "settings" ? (
           <RailPanelBlocks rows={1 + SCHEDULE_SETTINGS_SECTIONS.length} />
         ) : tab === "runs" ? (
-          <ListTabBlocks />
+          <ListTabBlocks identity={ONE_AGENT_RUN_ROW} />
         ) : (
           <ScheduleOverviewSkeleton />
         )
@@ -575,6 +582,7 @@ export function ListPageSkeleton({
   titleKey,
   deeds = 1,
   views = false,
+  runs = false,
 }: {
   list?: ViewedList;
   /** The namespaced key of the page's title, published as its crumb like the page does. */
@@ -583,13 +591,36 @@ export function ListPageSkeleton({
   deeds?: 0 | 1 | 2;
   /** The bar ends with the cards-or-table switch. */
   views?: boolean;
+  /** The runs page: its filter row open, its rows a run's. */
+  runs?: boolean;
 }) {
   const { t } = useTranslation(["common", "settings", "agents"]);
   return (
     <Waiting>
       <HeaderBlocks breadcrumbs={titleKey ? [{ label: t(titleKey) }] : []} deeds={deeds} />
-      {list ? <ViewedCollectionBlocks list={list} views={views} /> : <CollectionBlocks columns />}
+      {list ? (
+        <ViewedCollectionBlocks list={list} views={views} />
+      ) : (
+        <CollectionBlocks
+          columns
+          openFilters={runs ? RUN_FILTERS : undefined}
+          identity={runs ? RUN_ROW : undefined}
+        />
+      )}
     </Waiting>
+  );
+}
+
+/** `RunIdentity`'s two lines, after the agent's tile unless the list is one agent's. */
+export function RunIdentitySkeleton({ tile = true }: { tile?: boolean }) {
+  return (
+    <div className="flex min-w-0 flex-1 items-center gap-3">
+      {tile && <Skeleton className="size-8 shrink-0 rounded-lg" />}
+      <div className="min-w-0 flex-1">
+        <SkeletonLine className="w-40 max-w-full text-sm font-medium" />
+        <SkeletonLine className="mt-0.5 w-28 max-w-full text-xs" />
+      </div>
+    </div>
   );
 }
 
@@ -599,7 +630,15 @@ interface IdentityRow {
   media?: string;
   /** The row ends with the agent's run button, taller than the two lines on a touch screen. */
   run?: boolean;
+  /** Drawn instead of `CellPlaceholder`'s lines, by a column that has its own block. */
+  block?: ReactNode;
 }
+
+/** The runs table's rows, and how many filters its toolbar shows open (an agent's tab: no agent, no kind). */
+const RUN_ROW: IdentityRow = { block: <RunIdentitySkeleton /> };
+const ONE_AGENT_RUN_ROW: IdentityRow = { block: <RunIdentitySkeleton tile={false} /> };
+const RUN_FILTERS = 7;
+const ONE_AGENT_RUN_FILTERS = 5;
 
 /** The screens a collection page shows as cards or a table, and the identity row of their table. */
 const IDENTITY_ROWS = {
@@ -637,6 +676,7 @@ function ToolbarBlocks({
   columns = false,
   views = false,
   action = false,
+  openFilters = 0,
 }: {
   /** The filter button: absent on a list that only searches. */
   filters?: boolean;
@@ -644,14 +684,25 @@ function ToolbarBlocks({
   views?: boolean;
   /** An action at the bar's end (`ListToolbar`'s `actions`, `TOOLBAR_ACTION` size). */
   action?: boolean;
+  /** How many filters the row under the bar holds, on a list that opens with one on its default. */
+  openFilters?: number;
 }) {
   return (
-    <div className="mb-3 flex flex-wrap items-center gap-2">
-      <Skeleton className="h-8 min-w-40 flex-1 sm:max-w-[280px]" />
-      {filters && <Skeleton className="h-8 w-[5.5rem]" />}
-      {columns && <Skeleton className="h-8 w-[6.5rem]" />}
-      {views && <Skeleton className="ml-auto h-8 w-[5.25rem]" />}
-      {action && <Skeleton className="ml-auto h-8 w-24" />}
+    <div className="mb-3 flex flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <Skeleton className="h-8 min-w-40 flex-1 sm:max-w-[280px]" />
+        {filters && <Skeleton className="h-8 w-[5.5rem]" />}
+        {columns && <Skeleton className="h-8 w-[6.5rem]" />}
+        {views && <Skeleton className="ml-auto h-8 w-[5.25rem]" />}
+        {action && <Skeleton className="ml-auto h-8 w-24" />}
+      </div>
+      {openFilters > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          {Array.from({ length: openFilters }, (_, i) => (
+            <Skeleton key={i} className="h-8 w-24" />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -692,7 +743,7 @@ function TableBlocks({
         >
           {identity ? (
             <>
-              <CellPlaceholder icon={identity.media} twoLines />
+              {identity.block ?? <CellPlaceholder icon={identity.media} twoLines />}
               {identity.run && (
                 // The run button's box (`size="icon-sm"`), held but not drawn.
                 <span
@@ -723,6 +774,7 @@ function CollectionBlocks({
   views = false,
   columns = false,
   frameless = false,
+  openFilters,
   identity,
 }: {
   /** Inside a surface that is already framed, the table draws no card of its own. */
@@ -739,12 +791,17 @@ function CollectionBlocks({
   views?: boolean;
   /** The table's column menu (a table view only). */
   columns?: boolean;
+  openFilters?: number;
   /** The table's rows lead with their object's identity. */
   identity?: IdentityRow;
 }) {
   return (
     <>
-      <ToolbarBlocks views={views} columns={!cards && (columns || views)} />
+      <ToolbarBlocks
+        views={views}
+        columns={!cards && (columns || views)}
+        openFilters={openFilters}
+      />
       {cards ? (
         files ? (
           <CardGridSkeleton min="12rem" placeholder={<FileTileSkeleton />} />
@@ -1119,11 +1176,7 @@ function RowSpaceNameSkeleton() {
 function RunRowSkeleton({ spanning = false }: { spanning?: boolean }) {
   return (
     <div className="flex min-h-16 items-center gap-3 px-4 py-3">
-      <Skeleton className="size-8 shrink-0 rounded-lg" />
-      <div className="min-w-0 flex-1">
-        <SkeletonLine className="w-40 text-sm font-medium" />
-        <SkeletonLine className="mt-0.5 w-28 text-xs" />
-      </div>
+      <RunIdentitySkeleton />
       {spanning && <RowSpaceNameSkeleton />}
       {/* `RunStatusBadge`'s own wrapper: its line box makes the row's badge column taller than the badge. */}
       <span className="relative shrink-0">

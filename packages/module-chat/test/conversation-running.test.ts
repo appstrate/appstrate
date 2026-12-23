@@ -4,9 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, jest } from "bun:test";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { conversationRunning, useServerSaysIdle } from "../src/ui/conversation-running.ts";
-import { container, installDomShim } from "./dom-shim.ts";
+import { installPlainDocument } from "../../ui/test/plain-document.ts";
 
-installDomShim();
+const container = installPlainDocument();
 
 const base = {
   sending: false,

@@ -20,7 +20,7 @@
  *     because `await next()` resolves normally once onError caught the throw).
  *
  * The route-template assertions FAIL against the pre-fix middleware (which read
- * `c.req.routePath` before `next()`, yielding `/*`) and PASS after.
+ * `routePath(c)` before `next()`, yielding `/*`) and PASS after.
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";

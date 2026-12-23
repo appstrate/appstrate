@@ -66,15 +66,18 @@ export function StructuredOutput({
     ...Object.keys(value).filter((key) => !(key in fields)),
   ];
   return (
-    <FactGrid>
-      {keys.map((key) => (
-        <Fact key={key} label={fields[key]?.title ?? key}>
-          <FactValue value={value[key]} />
-          {fields[key]?.description && (
-            <p className="text-muted-foreground mt-1 text-xs">{fields[key].description}</p>
-          )}
-        </Fact>
-      ))}
-    </FactGrid>
+    // Two columns where its place holds them: a panel is narrow on a wide screen too.
+    <div className="@container">
+      <FactGrid columns={1} className="gap-x-8 gap-y-4 @md:grid-cols-2">
+        {keys.map((key) => (
+          <Fact key={key} label={fields[key]?.title ?? key}>
+            <FactValue value={value[key]} />
+            {fields[key]?.description && (
+              <p className="text-muted-foreground mt-1 text-xs">{fields[key].description}</p>
+            )}
+          </Fact>
+        ))}
+      </FactGrid>
+    </div>
   );
 }

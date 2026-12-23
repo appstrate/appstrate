@@ -34,6 +34,8 @@ const detail: SessionHistory = {
   skills: { skillDiscovery: true, pins: [] },
   createdAt: "",
   usage: { input_tokens: 0, output_tokens: 0 },
+  cost: null,
+  cost_pricing_status: null,
 };
 const list = (rows: SessionSummary[]): SessionsCache => ({
   pages: [{ data: rows, hasMore: false }],

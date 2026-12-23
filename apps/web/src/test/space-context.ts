@@ -2,7 +2,7 @@
 
 import { createElement, type ReactElement } from "react";
 import { ReadSpaceProvider } from "../hooks/read-space.tsx";
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, type QueryKey } from "@tanstack/react-query";
 import { render } from "./render.tsx";
 import { spyOn } from "bun:test";
 import { ALL_SPACES, studioPath, type StudioRest } from "../lib/addresses.ts";
@@ -115,4 +115,11 @@ export function memberSpaceClient(spaces: readonly unknown[]) {
     data: spaces,
   });
   return qc;
+}
+
+/** A read that failed: `data` kept when the cache held some (a refetch that failed). */
+export function failRead(queryClient: QueryClient, queryKey: QueryKey, data?: unknown) {
+  if (data !== undefined) queryClient.setQueryData(queryKey, data);
+  const query = queryClient.getQueryCache().build(queryClient, { queryKey });
+  query.setState({ ...query.state, status: "error", error: new Error("boom") });
 }

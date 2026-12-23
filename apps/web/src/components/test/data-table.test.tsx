@@ -284,3 +284,37 @@ describe("resizing", () => {
     expect(table({ tableId: "narrow" })).toContain("width:96px");
   });
 });
+
+describe("rows under a row", () => {
+  const rowsOf = (html: string) => html.match(/<tr[\s\S]*?<\/tr>/g) ?? [];
+
+  it("draws a column's lead beside the row's link, never inside it", () => {
+    const lead = (row: Row) => (row.id === "a" ? <button type="button">Ouvrir</button> : null);
+    const html = table({ columns: [{ ...COLUMNS[0]!, lead }, ...COLUMNS.slice(1)] });
+    const [, first, second] = rowsOf(html);
+    expect(first).toMatch(/<button type="button">Ouvrir<\/button>[\s\S]*?<a [^>]*aria-label/);
+    expect(first).not.toMatch(/<a [^>]*>(?:(?!<\/a>)[\s\S])*<button/);
+    expect(second).not.toContain("<button");
+  });
+
+  it("repaints a muted row's own ground, which its held cells follow", () => {
+    const [, first, second] = rowsOf(table({ rowMuted: (row) => row.id === "b" }));
+    expect(first).not.toContain("[--dt-surface:");
+    expect(second).toContain("[--dt-surface:");
+  });
+
+  it("holds placeholders, or says one message, right under the row", () => {
+    const loading = rowsOf(
+      table({ rowBelow: (row) => (row.id === "a" ? { placeholders: 2 } : undefined) }),
+    );
+    expect(loading).toHaveLength(5);
+    expect(loading[2]).toContain('aria-hidden="true"');
+    expect(loading[4]).toContain("Beta");
+
+    const failed = rowsOf(
+      table({ rowBelow: (row) => (row.id === "a" ? { message: "Raté" } : undefined) }),
+    );
+    expect(failed[2]).toContain(`colSpan="${COLUMNS.length}"`);
+    expect(failed[2]).toContain("Raté");
+  });
+});

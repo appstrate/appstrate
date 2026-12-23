@@ -11,6 +11,7 @@ import {
   deletePackageRuns,
   listPackageRuns,
   listGlobalRuns,
+  summarizeGlobalRuns,
 } from "../services/state/runs.ts";
 import { resolveAgentRunVersion, versionRefOf } from "../services/agent-version-resolver.ts";
 import { parseRequestInput, type ParsedInput } from "../services/input-parser.ts";
@@ -70,6 +71,7 @@ import { recordAuditFromContext, recordAuditsFromContext } from "../services/aud
 import { currentTraceparent, telemetryTrustsIncomingTrace } from "@appstrate/core/telemetry";
 import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
 import {
+  parseGlobalRunFilterQuery,
   parseGlobalRunListQuery,
   parseRunListFields,
   parseRunListFilters,
@@ -262,6 +264,17 @@ export async function respondRunList(c: Context<AppEnv>, orgId: string, grants: 
   const result = await listGlobalRuns(orgId, grants, { ...filters, actor: getActor(c) });
   setCursorLinkHeader({ c, hasMore: result.hasMore, lastId: result.data.at(-1)?.id });
   return c.json(result);
+}
+
+/** `GET /api/orgs/{orgId}/runs/summary`: what the runs of the same filters add up to. */
+export async function respondRunsSummary(c: Context<AppEnv>, orgId: string, grants: SpaceGrant[]) {
+  const summary = await summarizeGlobalRuns(
+    orgId,
+    grants,
+    parseGlobalRunFilterQuery(c),
+    getActor(c),
+  );
+  return c.json({ object: "runs_summary", ...summary });
 }
 
 const runTranscriptQuerySchema = transcriptPageQuerySchema.extend({

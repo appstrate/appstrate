@@ -2707,6 +2707,7 @@
                   "origin_chat_session_id": null,
                   "origin_tool_call_id": null,
                   "root_run_id": null,
+                  "tool_call_count": 0,
                   "user_name": null,
                   "end_user_name": null,
                   "api_key_name": null,
@@ -2721,6 +2722,8 @@
                     "input": 0,
                     "output": 0
                   },
+                  "origin_run": null,
+                  "sub_runs": null,
                   "warnings": []
                 }
               }
@@ -3219,6 +3222,7 @@
                   "origin_chat_session_id": null,
                   "origin_tool_call_id": null,
                   "root_run_id": null,
+                  "tool_call_count": 0,
                   "user_name": null,
                   "end_user_name": null,
                   "api_key_name": null,
@@ -3233,6 +3237,8 @@
                     "input": 0,
                     "output": 0
                   },
+                  "origin_run": null,
+                  "sub_runs": null,
                   "inline_manifest": {
                     "$schema": "https://schemas.afps.dev/v0/agent.schema.json",
                     "name": "@inline/summarize-attached-file",
@@ -3539,6 +3545,21 @@
             "$ref": "#/components/parameters/AppstrateUser"
           },
           {
+            "name": "id",
+            "in": "query",
+            "required": false,
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "maxItems": 100,
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Return only these runs, comma-separated on the wire (`id=run_a,run_b`). An id the caller does not read matches nothing; more than 100 are rejected with `400`. Omit (or send an empty value) for every run."
+          },
+          {
             "name": "user",
             "in": "query",
             "schema": {
@@ -3546,24 +3567,6 @@
               "enum": ["me"]
             },
             "description": "Filter runs by user. `me` is the only accepted value and returns strictly the runs the caller launched — even where they hold `runs:read-all` — composed with every other filter on this operation. Omit (or send an empty value) for every run the caller may see. Any other value — an arbitrary user id, for instance — is rejected with `400`; it is never ignored, so a filtered response is never silently widened."
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100,
-              "default": 20
-            }
-          },
-          {
-            "name": "startingAfter",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            },
-            "description": "Cursor: the id of the last run of the previous page. Follow the `Link; rel=\"next\"` header instead of building it."
           },
           {
             "name": "kind",
@@ -3601,7 +3604,15 @@
             "schema": {
               "type": "string"
             },
-            "description": "Return only runs launched from this chat session."
+            "description": "Return only the runs this chat session launched itself; `context_chat_session_id` adds those below them."
+          },
+          {
+            "name": "context_chat_session_id",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Return every run of this chat session: those it launched and every run of their trees (`root_run_id`), at every depth. A run one of them launched through the MCP server is not among them. Composes with every other filter. Only the session's author is answered; for anyone else, as for an unknown session, no run matches."
           },
           {
             "name": "origin_run_id",
@@ -3610,6 +3621,23 @@
               "type": "string"
             },
             "description": "Return only the runs this run launched with a tool call: its child runs (`start_run`) and the runs its calls to the MCP server launched. Composes with every other filter; a run the caller does not reach launches none it can read."
+          },
+          {
+            "name": "level",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["root", "sub"]
+            },
+            "description": "Keep one level of the run trees: `root` for the runs that belong to no tree but their own (`root_run_id` null: a plain run, a tree's root, a run launched through the MCP server), `sub` for the runs inside a tree. Omit (or send an empty value) for every run. Any other value is rejected with `400`."
+          },
+          {
+            "name": "root_run_id",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Return only the sub-runs of this root, at every depth (the runs whose `root_run_id` is it); the root itself is not returned, and a run inside a tree is the root of none. Composes with every other filter."
           },
           {
             "name": "space_kind",
@@ -3652,15 +3680,33 @@
             "$ref": "#/components/parameters/RunSearch"
           },
           {
-            "$ref": "#/components/parameters/RunFields"
-          },
-          {
             "name": "unread",
             "in": "query",
             "schema": {
               "type": "boolean"
             },
             "description": "When true, only the runs the caller has not read yet are returned (`unread` on each row). Read state is per recipient: a run finished for a dashboard user is unread for that user only. A value that is neither `true` nor `false` is rejected with `400`."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "startingAfter",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Cursor: the id of the last run of the previous page. Follow the `Link; rel=\"next\"` header instead of building it."
+          },
+          {
+            "$ref": "#/components/parameters/RunFields"
           }
         ],
         "responses": {
@@ -3705,7 +3751,7 @@
             }
           },
           "400": {
-            "description": "Invalid query: a parameter the list does not take, an unknown `user` value, a malformed date, …",
+            "description": "Invalid query: a parameter the operation does not take, an unknown `user` value, a malformed date, …",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3737,6 +3783,21 @@
             "$ref": "#/components/parameters/OrgIdPath"
           },
           {
+            "name": "id",
+            "in": "query",
+            "required": false,
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "maxItems": 100,
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Return only these runs, comma-separated on the wire (`id=run_a,run_b`). An id the caller does not read matches nothing; more than 100 are rejected with `400`. Omit (or send an empty value) for every run."
+          },
+          {
             "name": "user",
             "in": "query",
             "schema": {
@@ -3744,24 +3805,6 @@
               "enum": ["me"]
             },
             "description": "Filter runs by user. `me` is the only accepted value and returns strictly the runs the caller launched — even where they hold `runs:read-all` — composed with every other filter on this operation. Omit (or send an empty value) for every run the caller may see. Any other value — an arbitrary user id, for instance — is rejected with `400`; it is never ignored, so a filtered response is never silently widened."
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100,
-              "default": 20
-            }
-          },
-          {
-            "name": "startingAfter",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            },
-            "description": "Cursor: the id of the last run of the previous page. Follow the `Link; rel=\"next\"` header instead of building it."
           },
           {
             "name": "kind",
@@ -3799,7 +3842,15 @@
             "schema": {
               "type": "string"
             },
-            "description": "Return only runs launched from this chat session."
+            "description": "Return only the runs this chat session launched itself; `context_chat_session_id` adds those below them."
+          },
+          {
+            "name": "context_chat_session_id",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Return every run of this chat session: those it launched and every run of their trees (`root_run_id`), at every depth. A run one of them launched through the MCP server is not among them. Composes with every other filter. Only the session's author is answered; for anyone else, as for an unknown session, no run matches."
           },
           {
             "name": "origin_run_id",
@@ -3808,6 +3859,23 @@
               "type": "string"
             },
             "description": "Return only the runs this run launched with a tool call: its child runs (`start_run`) and the runs its calls to the MCP server launched. Composes with every other filter; a run the caller does not reach launches none it can read."
+          },
+          {
+            "name": "level",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["root", "sub"]
+            },
+            "description": "Keep one level of the run trees: `root` for the runs that belong to no tree but their own (`root_run_id` null: a plain run, a tree's root, a run launched through the MCP server), `sub` for the runs inside a tree. Omit (or send an empty value) for every run. Any other value is rejected with `400`."
+          },
+          {
+            "name": "root_run_id",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Return only the sub-runs of this root, at every depth (the runs whose `root_run_id` is it); the root itself is not returned, and a run inside a tree is the root of none. Composes with every other filter."
           },
           {
             "name": "space_kind",
@@ -3850,15 +3918,33 @@
             "$ref": "#/components/parameters/RunSearch"
           },
           {
-            "$ref": "#/components/parameters/RunFields"
-          },
-          {
             "name": "unread",
             "in": "query",
             "schema": {
               "type": "boolean"
             },
             "description": "When true, only the runs the caller has not read yet are returned (`unread` on each row). Read state is per recipient: a run finished for a dashboard user is unread for that user only. A value that is neither `true` nor `false` is rejected with `400`."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "startingAfter",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Cursor: the id of the last run of the previous page. Follow the `Link; rel=\"next\"` header instead of building it."
+          },
+          {
+            "$ref": "#/components/parameters/RunFields"
           }
         ],
         "responses": {
@@ -3903,7 +3989,255 @@
             }
           },
           "400": {
-            "description": "Invalid query: a parameter the list does not take, an unknown `user` value, a malformed date, …",
+            "description": "Invalid query: a parameter the operation does not take, an unknown `user` value, a malformed date, …",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/orgs/{orgId}/runs/summary": {
+      "get": {
+        "operationId": "getOrgRunsSummary",
+        "x-appstrate-space": {
+          "kind": "aggregate"
+        },
+        "tags": ["Runs"],
+        "summary": "Add up the runs of a filter across the organization's spaces",
+        "description": "What the runs `GET /api/orgs/{orgId}/runs` lists for the same caller and the same filters add up to, whatever their number: how many, how many still go or failed, their cost and their tool calls. Takes that list's filters; `limit`, `startingAfter` and `fields` are rejected with `400`, as is any other query parameter. A sub-run that matches counts as a run of its own. When no run matches, `total`, `active`, `failed` and `tool_call_count` are 0, `cost` and `cost_pricing_status` are null. A space the caller holds no role in (a `closed` space not joined, a `private` space they are not a member of) contributes nothing, and a credential pinned to a space (a space API key, a space-bound MCP token) reaches that space only. No `X-Space-Id`: the organization is the path's. An end-user is refused with `403`.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OrgIdPath"
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "required": false,
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "maxItems": 100,
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Return only these runs, comma-separated on the wire (`id=run_a,run_b`). An id the caller does not read matches nothing; more than 100 are rejected with `400`. Omit (or send an empty value) for every run."
+          },
+          {
+            "name": "user",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["me"]
+            },
+            "description": "Filter runs by user. `me` is the only accepted value and returns strictly the runs the caller launched — even where they hold `runs:read-all` — composed with every other filter on this operation. Omit (or send an empty value) for every run the caller may see. Any other value — an arbitrary user id, for instance — is rejected with `400`; it is never ignored, so a filtered response is never silently widened."
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["all", "package", "inline"]
+            },
+            "description": "Filter runs by kind. Omit (or send an empty value) for every kind. Any value outside the enum is rejected with `400`; it is never ignored, so a filtered response is never silently widened."
+          },
+          {
+            "$ref": "#/components/parameters/RunStatusFilter"
+          },
+          {
+            "name": "start_date",
+            "in": "query",
+            "description": "RFC 3339 date and time with an explicit timezone offset or Z.",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "end_date",
+            "in": "query",
+            "description": "RFC 3339 date and time with an explicit timezone offset or Z.",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "chat_session_id",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Return only the runs this chat session launched itself; `context_chat_session_id` adds those below them."
+          },
+          {
+            "name": "context_chat_session_id",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Return every run of this chat session: those it launched and every run of their trees (`root_run_id`), at every depth. A run one of them launched through the MCP server is not among them. Composes with every other filter. Only the session's author is answered; for anyone else, as for an unknown session, no run matches."
+          },
+          {
+            "name": "origin_run_id",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Return only the runs this run launched with a tool call: its child runs (`start_run`) and the runs its calls to the MCP server launched. Composes with every other filter; a run the caller does not reach launches none it can read."
+          },
+          {
+            "name": "level",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["root", "sub"]
+            },
+            "description": "Keep one level of the run trees: `root` for the runs that belong to no tree but their own (`root_run_id` null: a plain run, a tree's root, a run launched through the MCP server), `sub` for the runs inside a tree. Omit (or send an empty value) for every run. Any other value is rejected with `400`."
+          },
+          {
+            "name": "root_run_id",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Return only the sub-runs of this root, at every depth (the runs whose `root_run_id` is it); the root itself is not returned, and a run inside a tree is the root of none. Composes with every other filter."
+          },
+          {
+            "name": "space_kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["team", "personal"]
+            },
+            "description": "Narrow the list to the runs of team spaces (`team`) or of personal spaces (`personal`) among the spaces the caller reaches. It only narrows, never widens: when no reached space matches, the page is empty (`total: 0`). Omit (or send an empty value) for every reached space. Any value outside the enum is rejected with `400`."
+          },
+          {
+            "name": "spaceId",
+            "in": "query",
+            "required": false,
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "maxItems": 100,
+              "items": {
+                "type": "string",
+                "pattern": "^spc_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+              },
+              "example": ["spc_0b5c7e1a-3f2d-4c6b-9a18-7d4e2f1c5b30"]
+            },
+            "description": "Narrow the runs to those of these spaces, comma-separated on the wire (`spaceId=spc_a,spc_b`). It only narrows, never widens: a space the caller does not reach matches nothing, so when none is reached the page is empty (`total: 0`). Composes with `space_kind`. A value that is not a space id, or more than 100 ids, is rejected with `400`. Omit (or send an empty value) for every reached space."
+          },
+          {
+            "name": "packageId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^@[a-z0-9]([a-z0-9-]*[a-z0-9])?\\/[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+            },
+            "description": "Return only the runs of this agent (`@scope/name`). A package the caller cannot read yields an empty page, not a refusal. A value that is not a package id is rejected with `400`; an empty value reads as absent."
+          },
+          {
+            "$ref": "#/components/parameters/RunSearch"
+          },
+          {
+            "name": "unread",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "When true, only the runs the caller has not read yet are returned (`unread` on each row). Read state is per recipient: a run finished for a dashboard user is unread for that user only. A value that is neither `true` nor `false` is rejected with `400`."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What the matching runs add up to.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "object",
+                    "total",
+                    "active",
+                    "failed",
+                    "cost",
+                    "cost_pricing_status",
+                    "tool_call_count"
+                  ],
+                  "properties": {
+                    "object": {
+                      "type": "string",
+                      "enum": ["runs_summary"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "How many runs."
+                    },
+                    "active": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "Those not terminal yet."
+                    },
+                    "failed": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "Those that ended `failed` or `timeout`."
+                    },
+                    "cost": {
+                      "type": ["number", "null"],
+                      "description": "The sum of their costs in USD. Null when none has a cost; a run's cost is written when it ends."
+                    },
+                    "cost_pricing_status": {
+                      "type": ["string", "null"],
+                      "enum": ["priced", "partial", "unpriced", null],
+                      "description": "The worst `cost_pricing_status` among them: `unpriced`, else `partial`, else `priced`. Null when none carries one."
+                    },
+                    "tool_call_count": {
+                      "type": ["integer", "null"],
+                      "minimum": 0,
+                      "description": "The sum of their `tool_call_count`. Null as soon as one of them has none recorded."
+                    }
+                  }
+                },
+                "example": {
+                  "object": "runs_summary",
+                  "total": 214,
+                  "active": 5,
+                  "failed": 3,
+                  "cost": 4.27,
+                  "cost_pricing_status": "priced",
+                  "tool_call_count": 1890
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query: a parameter the operation does not take, an unknown `user` value, a malformed date, …",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4157,6 +4491,7 @@
                   "origin_chat_session_id": null,
                   "origin_tool_call_id": null,
                   "root_run_id": null,
+                  "tool_call_count": 12,
                   "user_name": "Pierre",
                   "end_user_name": null,
                   "api_key_name": null,
@@ -4170,7 +4505,9 @@
                   "file_counts": {
                     "input": 0,
                     "output": 0
-                  }
+                  },
+                  "origin_run": null,
+                  "sub_runs": null
                 }
               }
             }
@@ -4327,6 +4664,7 @@
                   "origin_chat_session_id": null,
                   "origin_tool_call_id": null,
                   "root_run_id": null,
+                  "tool_call_count": 12,
                   "user_name": "Pierre",
                   "end_user_name": null,
                   "api_key_name": null,
@@ -4340,7 +4678,9 @@
                   "file_counts": {
                     "input": 0,
                     "output": 0
-                  }
+                  },
+                  "origin_run": null,
+                  "sub_runs": null
                 }
               }
             }
@@ -4783,6 +5123,7 @@
                   "origin_chat_session_id": null,
                   "origin_tool_call_id": null,
                   "root_run_id": null,
+                  "tool_call_count": 12,
                   "user_name": "Pierre",
                   "end_user_name": null,
                   "api_key_name": null,
@@ -4796,7 +5137,9 @@
                   "file_counts": {
                     "input": 0,
                     "output": 0
-                  }
+                  },
+                  "origin_run": null,
+                  "sub_runs": null
                 }
               }
             }
@@ -36958,7 +37301,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Filter to the files of this run, for a caller who reads it as its container (its launcher, or `runs:read-all`): those it produced and the inputs it consumed, each input resolved as a file read by id. Anyone else is listed nothing."
+            "description": "Filter to the files of this run, or of several, comma-separated (`runId=run_a,run_b`, at most 100, else `400`), for a caller who reads the run as its container (its launcher, or `runs:read-all`): those it produced and the inputs it consumed, each input resolved as a file read by id. Anyone else is listed nothing of it."
           },
           {
             "name": "packageId",
@@ -36985,7 +37328,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Filter to the private conversation context: direct attachments plus files produced or consumed by runs launched from the session."
+            "description": "Filter to the private conversation context: direct attachments plus files produced or consumed by the runs launched from the session and by every run of their trees (`root_run_id`)."
           },
           {
             "name": "q",
@@ -37037,7 +37380,7 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["object", "data", "hasMore"],
+                  "required": ["object", "data", "hasMore", "total"],
                   "properties": {
                     "object": {
                       "type": "string",
@@ -37056,6 +37399,7 @@
                           "runId",
                           "chat_session_id",
                           "packageId",
+                          "agent_name",
                           "name",
                           "mime",
                           "size",
@@ -37095,6 +37439,10 @@
                           "packageId": {
                             "type": ["string", "null"],
                             "description": "Producing agent package id, or null."
+                          },
+                          "agent_name": {
+                            "type": ["string", "null"],
+                            "description": "The agent of the run that produced the file, as copied on that run at launch (an inline run's own name included). Null for a `user_upload`, whether a run or a chat session holds it, and once the run is gone."
                           },
                           "name": {
                             "type": "string",
@@ -37158,6 +37506,10 @@
                     },
                     "hasMore": {
                       "type": "boolean"
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "How many files match the filters, whatever the page and the cursor."
                     }
                   }
                 }
@@ -37212,7 +37564,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Filter to the files of this run, for a caller who reads it as its container (its launcher, or `runs:read-all`): those it produced and the inputs it consumed, each input resolved as a file read by id. Anyone else is listed nothing."
+            "description": "Filter to the files of this run, or of several, comma-separated (`runId=run_a,run_b`, at most 100, else `400`), for a caller who reads the run as its container (its launcher, or `runs:read-all`): those it produced and the inputs it consumed, each input resolved as a file read by id. Anyone else is listed nothing of it."
           },
           {
             "name": "packageId",
@@ -37239,7 +37591,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Filter to the private conversation context: direct attachments plus files produced or consumed by runs launched from the session."
+            "description": "Filter to the private conversation context: direct attachments plus files produced or consumed by the runs launched from the session and by every run of their trees (`root_run_id`)."
           },
           {
             "name": "q",
@@ -37291,7 +37643,7 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["object", "data", "hasMore"],
+                  "required": ["object", "data", "hasMore", "total"],
                   "properties": {
                     "object": {
                       "type": "string",
@@ -37310,6 +37662,7 @@
                           "runId",
                           "chat_session_id",
                           "packageId",
+                          "agent_name",
                           "name",
                           "mime",
                           "size",
@@ -37349,6 +37702,10 @@
                           "packageId": {
                             "type": ["string", "null"],
                             "description": "Producing agent package id, or null."
+                          },
+                          "agent_name": {
+                            "type": ["string", "null"],
+                            "description": "The agent of the run that produced the file, as copied on that run at launch (an inline run's own name included). Null for a `user_upload`, whether a run or a chat session holds it, and once the run is gone."
                           },
                           "name": {
                             "type": "string",
@@ -37412,6 +37769,10 @@
                     },
                     "hasMore": {
                       "type": "boolean"
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "How many files match the filters, whatever the page and the cursor."
                     }
                   }
                 }
@@ -37479,6 +37840,7 @@
                     "runId",
                     "chat_session_id",
                     "packageId",
+                    "agent_name",
                     "name",
                     "mime",
                     "size",
@@ -37518,6 +37880,10 @@
                     "packageId": {
                       "type": ["string", "null"],
                       "description": "Producing agent package id, or null."
+                    },
+                    "agent_name": {
+                      "type": ["string", "null"],
+                      "description": "The agent of the run that produced the file, as copied on that run at launch (an inline run's own name included). Null for a `user_upload`, whether a run or a chat session holds it, and once the run is gone."
                     },
                     "name": {
                       "type": "string",
@@ -37650,6 +38016,7 @@
                     "runId",
                     "chat_session_id",
                     "packageId",
+                    "agent_name",
                     "name",
                     "mime",
                     "size",
@@ -37689,6 +38056,10 @@
                     "packageId": {
                       "type": ["string", "null"],
                       "description": "Producing agent package id, or null."
+                    },
+                    "agent_name": {
+                      "type": ["string", "null"],
+                      "description": "The agent of the run that produced the file, as copied on that run at launch (an inline run's own name included). Null for a `user_upload`, whether a run or a chat session holds it, and once the run is gone."
                     },
                     "name": {
                       "type": "string",
@@ -37886,6 +38257,7 @@
                     "runId",
                     "chat_session_id",
                     "packageId",
+                    "agent_name",
                     "name",
                     "mime",
                     "size",
@@ -37925,6 +38297,10 @@
                     "packageId": {
                       "type": ["string", "null"],
                       "description": "Producing agent package id, or null."
+                    },
+                    "agent_name": {
+                      "type": ["string", "null"],
+                      "description": "The agent of the run that produced the file, as copied on that run at launch (an inline run's own name included). Null for a `user_upload`, whether a run or a chat session holds it, and once the run is gone."
                     },
                     "name": {
                       "type": "string",
@@ -48315,6 +48691,7 @@
           "origin_chat_session_id",
           "origin_tool_call_id",
           "root_run_id",
+          "tool_call_count",
           "user_name",
           "end_user_name",
           "api_key_name",
@@ -48326,7 +48703,9 @@
           "integrations_unbound",
           "package_ephemeral",
           "unread",
-          "file_counts"
+          "file_counts",
+          "origin_run",
+          "sub_runs"
         ],
         "properties": {
           "id": {
@@ -48674,6 +49053,89 @@
           "root_run_id": {
             "type": ["string", "null"],
             "description": "The root of the run tree this run belongs to. Set only on a run launched by its parent run (`origin_run_id`) through the native `start_run` tool of `@appstrate/platform`; null on every other run, a tree's root included. Set by the platform, never by the caller."
+          },
+          "tool_call_count": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "description": "The tool calls the run's assistant messages carry, counted as its events are recorded; those of its sub-runs are not included (see `sub_runs`). Null = not recorded: the run was launched before the count existed. Never read `null` as 0."
+          },
+          "origin_run": {
+            "type": ["object", "null"],
+            "description": "The run named by `origin_run_id`, for display. Null when no run launched this one, and when the caller may not read that run in the spaces this request covers: the request's own space on `/api/runs*`, agent and schedule routes, every space the caller reaches on `/api/orgs/{orgId}/runs*`. A run launched through the MCP server may have its launcher in another space; `origin_run_id` is then still set.",
+            "required": [
+              "id",
+              "runNumber",
+              "spaceId",
+              "packageId",
+              "agent_name",
+              "package_ephemeral"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "runNumber": {
+                "type": ["integer", "null"]
+              },
+              "spaceId": {
+                "type": "string"
+              },
+              "packageId": {
+                "type": ["string", "null"],
+                "description": "Its agent. Null when that agent has been deleted."
+              },
+              "agent_name": {
+                "type": ["string", "null"],
+                "description": "Its agent's name, copied at launch."
+              },
+              "package_ephemeral": {
+                "type": "boolean",
+                "description": "True for an inline run."
+              }
+            }
+          },
+          "sub_runs": {
+            "type": ["object", "null"],
+            "description": "What the runs below this run in its run tree add up to, at every depth and without the run itself. Null when none is below it. On a tree's root: every run whose `root_run_id` is this run, one whose parent was deleted included; on a run inside a tree: its children and theirs. A run with an `origin_run_id` and no `root_run_id` is counted under no run: it was launched through the MCP server, or the root of its tree was deleted.",
+            "required": [
+              "total",
+              "active",
+              "failed",
+              "cost",
+              "cost_pricing_status",
+              "tool_call_count"
+            ],
+            "properties": {
+              "total": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "How many runs."
+              },
+              "active": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Those not terminal yet."
+              },
+              "failed": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Those that ended `failed` or `timeout`."
+              },
+              "cost": {
+                "type": ["number", "null"],
+                "description": "The sum of their costs in USD. Null when none has a cost; a run's cost is written when it ends."
+              },
+              "cost_pricing_status": {
+                "type": ["string", "null"],
+                "enum": ["priced", "partial", "unpriced", null],
+                "description": "The worst `cost_pricing_status` among them: `unpriced`, else `partial`, else `priced`. Null when none carries one."
+              },
+              "tool_call_count": {
+                "type": ["integer", "null"],
+                "minimum": 0,
+                "description": "The sum of their `tool_call_count`. Null as soon as one of them has none recorded."
+              }
+            }
           },
           "connections_used": {
             "type": ["array", "null"],
@@ -53304,6 +53766,9 @@
           "scheduleId": {
             "type": ["string", "null"]
           },
+          "rootRunId": {
+            "type": ["string", "null"]
+          },
           "error": {
             "type": ["string", "null"]
           },
@@ -53366,6 +53831,7 @@
           "orgId",
           "spaceId",
           "scheduleId",
+          "rootRunId",
           "error",
           "modelError",
           "startedAt",
@@ -55101,6 +55567,89 @@
           "root_run_id": {
             "type": ["string", "null"],
             "description": "The root of the run tree this run belongs to. Set only on a run launched by its parent run (`origin_run_id`) through the native `start_run` tool of `@appstrate/platform`; null on every other run, a tree's root included. Set by the platform, never by the caller."
+          },
+          "tool_call_count": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "description": "The tool calls the run's assistant messages carry, counted as its events are recorded; those of its sub-runs are not included (see `sub_runs`). Null = not recorded: the run was launched before the count existed. Never read `null` as 0."
+          },
+          "origin_run": {
+            "type": ["object", "null"],
+            "description": "The run named by `origin_run_id`, for display. Null when no run launched this one, and when the caller may not read that run in the spaces this request covers: the request's own space on `/api/runs*`, agent and schedule routes, every space the caller reaches on `/api/orgs/{orgId}/runs*`. A run launched through the MCP server may have its launcher in another space; `origin_run_id` is then still set.",
+            "required": [
+              "id",
+              "runNumber",
+              "spaceId",
+              "packageId",
+              "agent_name",
+              "package_ephemeral"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "runNumber": {
+                "type": ["integer", "null"]
+              },
+              "spaceId": {
+                "type": "string"
+              },
+              "packageId": {
+                "type": ["string", "null"],
+                "description": "Its agent. Null when that agent has been deleted."
+              },
+              "agent_name": {
+                "type": ["string", "null"],
+                "description": "Its agent's name, copied at launch."
+              },
+              "package_ephemeral": {
+                "type": "boolean",
+                "description": "True for an inline run."
+              }
+            }
+          },
+          "sub_runs": {
+            "type": ["object", "null"],
+            "description": "What the runs below this run in its run tree add up to, at every depth and without the run itself. Null when none is below it. On a tree's root: every run whose `root_run_id` is this run, one whose parent was deleted included; on a run inside a tree: its children and theirs. A run with an `origin_run_id` and no `root_run_id` is counted under no run: it was launched through the MCP server, or the root of its tree was deleted.",
+            "required": [
+              "total",
+              "active",
+              "failed",
+              "cost",
+              "cost_pricing_status",
+              "tool_call_count"
+            ],
+            "properties": {
+              "total": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "How many runs."
+              },
+              "active": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Those not terminal yet."
+              },
+              "failed": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Those that ended `failed` or `timeout`."
+              },
+              "cost": {
+                "type": ["number", "null"],
+                "description": "The sum of their costs in USD. Null when none has a cost; a run's cost is written when it ends."
+              },
+              "cost_pricing_status": {
+                "type": ["string", "null"],
+                "enum": ["priced", "partial", "unpriced", null],
+                "description": "The worst `cost_pricing_status` among them: `unpriced`, else `partial`, else `priced`. Null when none carries one."
+              },
+              "tool_call_count": {
+                "type": ["integer", "null"],
+                "minimum": 0,
+                "description": "The sum of their `tool_call_count`. Null as soon as one of them has none recorded."
+              }
+            }
           },
           "connections_used": {
             "type": ["array", "null"],

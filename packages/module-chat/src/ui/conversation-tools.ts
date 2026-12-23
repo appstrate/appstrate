@@ -14,7 +14,12 @@ import { presentationMethod } from "@appstrate/ui/transcript/tool-presentation";
 import { transcriptItems, type ToolCallItem } from "@appstrate/ui/transcript/rows";
 import type { ToolPhase } from "@appstrate/ui/transcript/tool-result";
 import { callPhase, callSpaceOf } from "./chat-call.ts";
-import type { AssistantThreadMessage, ChatThreadMessage } from "./chat-thread.ts";
+import type {
+  AssistantThreadMessage,
+  ChatThreadMessage,
+  UserThreadMessage,
+} from "./chat-thread.ts";
+import { userEntryTitleText } from "../message-text.ts";
 
 export interface ConversationToolCall {
   item: ToolCallItem;
@@ -28,9 +33,28 @@ export interface ConversationToolCall {
   spaceId?: string;
 }
 
+interface ConversationTurn {
+  /** 1-based, as its calls' `turn`. */
+  number: number;
+  /** The start of the user's message it answers, on one line; empty when none started it. */
+  asked: string;
+  calls: ConversationToolCall[];
+}
+
 export interface ConversationTools {
   /** In conversation order. */
   calls: ConversationToolCall[];
+  /** Every turn, in conversation order, the ones without a call too. */
+  turns: ConversationTurn[];
+}
+
+/** More than a heading's line shows. */
+const ASKED_MAX_LENGTH = 200;
+
+function askedText({ parts }: UserThreadMessage): string {
+  const text =
+    userEntryTitleText([...parts]) || parts.find((part) => part.type === "file")?.name || "";
+  return text.slice(0, ASKED_MAX_LENGTH).replace(/\s+/g, " ").trim();
 }
 
 /** The panel's lookup, unless it failed: a stamped call, or one presented as a read once its result landed. */
@@ -90,14 +114,18 @@ export function conversationTools(
 ): ConversationTools {
   const cached = byMessages.get(messages);
   if (cached && cached.running === running) return cached.tools;
-  const calls: ConversationToolCall[] = [];
-  let turn = 0;
+  const turns: ConversationTurn[] = [];
   for (const [index, message] of messages.entries()) {
     if (message.role !== "assistant") continue;
-    turn += 1;
-    calls.push(...messageCalls(message, turn, running && index === messages.length - 1));
+    const number = turns.length + 1;
+    const before = messages[index - 1];
+    turns.push({
+      number,
+      asked: before?.role === "user" ? askedText(before) : "",
+      calls: messageCalls(message, number, running && index === messages.length - 1),
+    });
   }
-  const tools = { calls };
+  const tools = { calls: turns.flatMap(({ calls }) => calls), turns };
   byMessages.set(messages, { running, tools });
   return tools;
 }

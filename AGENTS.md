@@ -49,6 +49,7 @@ bun run dev
 | `bun run build`          | Build everything (turbo build)                                                                                                              |
 | `bun run db:generate`    | Generate Drizzle migrations from schema changes                                                                                             |
 | `bun run db:migrate`     | Apply migrations manually (rarely needed — boot migrates on start)                                                                          |
+| `bun run db:squash`      | Fold the migrations up to the upgrade floor into one baseline (`packages/db/README.md`)                                                     |
 | `bun run verify:openapi` | Validate OpenAPI spec (structural + lint, 0 errors required)                                                                                |
 
 ### Docker Compose (Tier 1-3)

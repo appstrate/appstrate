@@ -514,7 +514,7 @@ describe("files service + routes", () => {
     const page = await listFilesIn(
       scope,
       userActor,
-      { runId },
+      { runIds: [runId] },
       new Set([...READS_EVERY_RUN, "files:read"]),
     );
     const ids = page.data.map((d) => d.id);
@@ -529,7 +529,7 @@ describe("files service + routes", () => {
     const otherRun = await seedRunRow(scope);
     await publishStream(scope, otherRun, "other.txt", "other");
 
-    const page = await listFilesIn(scope, userActor, { runId }, READS_EVERY_RUN);
+    const page = await listFilesIn(scope, userActor, { runIds: [runId] }, READS_EVERY_RUN);
     expect(page.data.map((d) => d.id)).toEqual([docB.id]);
   });
 
@@ -547,10 +547,10 @@ describe("files service + routes", () => {
 
     const runId = await seedRunRow(scope, { input: { a: { b: [`appfile://${docA.id}`] } } });
     // The launcher reads its run's files as their container, `runs:read` or not.
-    const page = await listFilesIn(scope, userActor, { runId }, new Set(["files:read"]));
+    const page = await listFilesIn(scope, userActor, { runIds: [runId] }, new Set(["files:read"]));
     expect(page.data.map((d) => d.id)).toContain(docA.id);
     // Without `files:read` in its space, an input is as absent as a missing one.
-    expect((await listFilesIn(scope, userActor, { runId }, NO_GRANTS)).data).toEqual([]);
+    expect((await listFilesIn(scope, userActor, { runIds: [runId] }, NO_GRANTS)).data).toEqual([]);
   });
 
   it("run_id filter lists nothing of a run to a member who neither launched it nor reads every run", async () => {
@@ -583,12 +583,14 @@ describe("files service + routes", () => {
     const { row: output } = await publishStream(scope, runId, "out.txt", "produced");
 
     const readsOwnRuns = new Set(["files:read", "runs:read"]);
-    expect((await listFilesIn(scope, memberActor, { runId }, readsOwnRuns)).data).toEqual([]);
+    expect((await listFilesIn(scope, memberActor, { runIds: [runId] }, readsOwnRuns)).data).toEqual(
+      [],
+    );
     // `runs:read-all` reads the run: its launch upload, output and the member's input.
     const supervising = await listFilesIn(
       scope,
       memberActor,
-      { runId },
+      { runIds: [runId] },
       new Set([...READS_EVERY_RUN, "files:read"]),
     );
     expect(supervising.data.map((d) => d.id).sort()).toEqual(
@@ -617,7 +619,7 @@ describe("files service + routes", () => {
     const runId = await seedRunRow(scope, { input: { file: `appfile://${foreign.id}` } });
     const { row: docB } = await publishStream(scope, runId, "out.txt", "produced");
 
-    const page = await listFilesIn(scope, userActor, { runId }, READS_EVERY_RUN);
+    const page = await listFilesIn(scope, userActor, { runIds: [runId] }, READS_EVERY_RUN);
     const ids = page.data.map((d) => d.id);
     expect(ids).toContain(docB.id);
     expect(ids).not.toContain(foreign.id);
@@ -628,7 +630,7 @@ describe("files service + routes", () => {
     const runId = await seedRunRow(scope, { input: { file: missingUri } });
     const { row: docB } = await publishStream(scope, runId, "out.txt", "produced");
 
-    const page = await listFilesIn(scope, userActor, { runId }, READS_EVERY_RUN);
+    const page = await listFilesIn(scope, userActor, { runIds: [runId] }, READS_EVERY_RUN);
     expect(page.data.map((d) => d.id)).toEqual([docB.id]);
   });
 

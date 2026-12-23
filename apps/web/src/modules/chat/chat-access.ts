@@ -68,48 +68,48 @@ export interface ChatCapability {
 const CHAT_CAPABILITIES: readonly ChatCapability[] = [
   {
     id: "callApi",
-    labelKey: "access.capability.callApi",
+    labelKey: "context.access.capability.callApi",
     held: (_ctx, turn) => turn.invokes,
   },
   {
     // `start_run` is not declared without run-read.
     id: "runAgents",
-    labelKey: "access.capability.runAgents",
+    labelKey: "context.access.capability.runAgents",
     held: (_ctx, turn) => reaches(turn.runLevel, "run"),
   },
   {
     // Creating only: editing is authorized by the agent's HOME space.
     id: "createPackages",
-    labelKey: "access.capability.createPackages",
+    labelKey: "context.access.capability.createPackages",
     held: (ctx) => canAuthorPackages(ctx.can),
   },
   {
     id: "readRuns",
-    labelKey: "access.capability.readRuns",
+    labelKey: "context.access.capability.readRuns",
     held: (_ctx, turn) => reaches(turn.runLevel, "read"),
   },
   {
     // Browsing (`list_files`), not reading: `read` applies the file ACL, not
     // `files:read`. A tool of its own, so no `mcp:invoke`.
     id: "browseFiles",
-    labelKey: "access.capability.browseFiles",
+    labelKey: "context.access.capability.browseFiles",
     held: (ctx) => ctx.can("mcp:read") && ctx.can("files:read"),
   },
   {
     // Connecting is personal; activating (next row) is per space.
     id: "connectIntegrations",
-    labelKey: "access.capability.connectIntegrations",
+    labelKey: "context.access.capability.connectIntegrations",
     held: (ctx, turn) => turn.invokes && ctx.can("integrations:connect"),
   },
   {
     // Not the raw grant: a personal-space owner may activate without it.
     id: "activateIntegrations",
-    labelKey: "access.capability.activateIntegrations",
+    labelKey: "context.access.capability.activateIntegrations",
     held: (ctx, turn) => turn.invokes && mayActivatePackage(ctx.space, "integration"),
   },
   {
     id: "schedule",
-    labelKey: "access.capability.schedule",
+    labelKey: "context.access.capability.schedule",
     held: (ctx, turn) => turn.invokes && ctx.can("schedules:write"),
   },
 ];
@@ -144,11 +144,22 @@ export function resolveChatCapabilities(ctx: ChatAccessContext): ResolvedChatCap
   });
 }
 
+/** The acts granted, and the spaces some of them is granted in. */
+export function countRights(capabilities: readonly ResolvedChatCapability[]): {
+  rights: number;
+  spaces: number;
+} {
+  return {
+    rights: capabilities.filter(({ verdict }) => verdict === "granted").length,
+    spaces: new Set(capabilities.flatMap(({ spaceIds }) => spaceIds)).size,
+  };
+}
+
 /** The standing the summary names: the headline role and the line under the verdicts. */
 interface AccessStanding {
   headline: string;
   line: {
-    key: "access.roleLine" | "access.roleLineOrg" | "access.roleLineIn";
+    key: "context.access.roleLine" | "context.access.roleLineOrg" | "context.access.roleLineIn";
     params: Record<string, string>;
   };
 }
@@ -171,16 +182,16 @@ export function accessStanding(input: {
   if (!overview) {
     return {
       headline: workingRole ?? orgRole,
-      line: { key: "access.roleLine", params: { org: orgRole, space: workingRole ?? "—" } },
+      line: { key: "context.access.roleLine", params: { org: orgRole, space: workingRole ?? "—" } },
     };
   }
   return {
     headline: orgRole,
     line: origin
       ? {
-          key: "access.roleLineIn",
+          key: "context.access.roleLineIn",
           params: { org: orgRole, name: origin.name, space: origin.role ?? "—" },
         }
-      : { key: "access.roleLineOrg", params: { org: orgRole } },
+      : { key: "context.access.roleLineOrg", params: { org: orgRole } },
   };
 }

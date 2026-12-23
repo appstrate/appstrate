@@ -20,11 +20,10 @@ import { runCallOf } from "@appstrate/ui/transcript/run-call";
 import type { ToolCallItem } from "@appstrate/ui/transcript/rows";
 import { render } from "../../test/render.tsx";
 import { ALL_SPACES, parseStudioSpace, runRest, studioPath } from "../../lib/addresses.ts";
-import { ConversationUsage } from "../../modules/chat/conversation-info.tsx";
-import { conversationStats } from "@appstrate/module-chat/conversation-stats";
-import { createChatThread } from "@appstrate/module-chat/chat-thread";
-import chatFr from "../../locales/fr/chat.json";
 import i18n, { i18nReady } from "../../i18n.ts";
+
+await i18nReady;
+await i18n.loadNamespaces("chat");
 
 /** A run the conversation launched, as the thread draws it: its call answered with `response`. */
 function runBlock(
@@ -283,71 +282,5 @@ describe("chat run line", () => {
     const html = card("@inline/shadow");
     expect(html).toContain("lucide-bot");
     expect(html).not.toContain('data-testid="integration-logo-stack"');
-  });
-});
-
-describe("conversation sidebar usage", () => {
-  const session = { usage: {} } as unknown as Parameters<typeof ConversationUsage>[0]["session"];
-  /** One answered turn, measured against a window the model declared or not. */
-  const messages = (windowAssumed: boolean) =>
-    createChatThread()({
-      entries: [
-        {
-          id: "1",
-          turn_id: "trn_1",
-          kind: "message",
-          role: "user",
-          parts: [{ type: "text", content: "salut" }],
-        },
-        {
-          id: "2",
-          turn_id: "trn_1",
-          kind: "message",
-          role: "assistant",
-          parts: [{ type: "text", content: "ok" }],
-        },
-        {
-          id: "3",
-          turn_id: "trn_1",
-          kind: "step",
-          type: "turn_end",
-          level: "info",
-          data: {
-            finish_reason: "stop",
-            model_id: "mdl_a",
-            model_label: "Model A",
-            context: {
-              tokens: 64_000,
-              window: 128_000,
-              compact_at: 100_000,
-              ...(windowAssumed ? { window_assumed: true } : {}),
-            },
-          },
-        },
-      ],
-      live: [],
-      pending: [],
-      running: false,
-    });
-  const usage = (assumed: boolean) => (
-    <ConversationUsage session={session} stats={conversationStats(messages(assumed))} />
-  );
-
-  it("marks an assumed window with ≈ and says why", async () => {
-    await i18nReady;
-    await i18n.changeLanguage("fr");
-    await i18n.loadNamespaces("chat");
-    const html = render(usage(true));
-    expect(html).toContain("≈");
-    expect(html).toContain(chatFr["contextUsage.windowAssumed"].split("{{window}}")[0]!.trim());
-  });
-
-  it("states nothing about the window when the model declared it", async () => {
-    await i18nReady;
-    await i18n.changeLanguage("fr");
-    await i18n.loadNamespaces("chat");
-    const html = render(usage(false));
-    expect(html).not.toContain("≈");
-    expect(html).not.toContain(chatFr["contextUsage.windowAssumed"].split("{{window}}")[0]!.trim());
   });
 });

@@ -25,7 +25,6 @@ import {
   LinkIcon,
   Maximize2Icon,
   Minimize2Icon,
-  XIcon,
 } from "lucide-react";
 import { formatBytes } from "../lib/format-bytes";
 import {
@@ -40,10 +39,10 @@ import {
 import { cn } from "@appstrate/ui/cn";
 import { useCopyToClipboard } from "@appstrate/ui/use-copy-to-clipboard";
 import { useFileDownload, useFileTextCopy } from "../hooks/use-files";
-import { useOrgSlug } from "../hooks/use-scope";
+import { useCurrentOrgId, useOrgSlug } from "../hooks/use-scope";
 import { isSpaceId } from "../lib/addresses";
 import { mimeKind, type LocalViewableFile } from "../lib/files";
-import { fileReaderPath, fileReaderUrl, type FileContext } from "../lib/file-link";
+import { fileReaderPath, fileReaderUrl, ownFileContext } from "../lib/file-link";
 import { MimeIcon } from "@appstrate/ui/components/mime-icon";
 import { ExpiryBadge } from "./file-badges";
 import { FileViewer, type ViewableFile } from "./file-viewer";
@@ -51,13 +50,11 @@ import { FileViewer, type ViewableFile } from "./file-viewer";
 export function FileArtifact({
   fileId,
   file,
-  context,
   isLoading,
   error,
   fallbackName = "",
   showName = true,
   openInNewTab = true,
-  onClose,
   className,
 }: {
   fileId: string;
@@ -69,8 +66,6 @@ export function FileArtifact({
         capabilities: { download: boolean };
       })
     | LocalViewableFile;
-  /** The file's organization and space when not the current ones (the reader page under « Tous les espaces »). */
-  context?: FileContext;
   isLoading: boolean;
   error: unknown;
   /** The name to show before (or without) the fetched DTO. */
@@ -79,12 +74,12 @@ export function FileArtifact({
   showName?: boolean;
   /** Off on the reader page, which that action opens. */
   openInNewTab?: boolean;
-  /** Where the frame IS the container (the chat's side panel): closing it closes that. */
-  onClose?: { label: string; onClick: () => void };
   className?: string;
 }) {
   const { t } = useTranslation("files");
   const frameRef = useRef<HTMLDivElement>(null);
+  const orgId = useCurrentOrgId();
+  const context = ownFileContext(file && "spaceId" in file ? file.spaceId : undefined, orgId);
   const download = useFileDownload(context);
   const copyText = useFileTextCopy(context);
   const copyLink = useCopyToClipboard();
@@ -167,9 +162,6 @@ export function FileArtifact({
               void (fullscreen ? document.exitFullscreen() : frameRef.current?.requestFullscreen())
             }
           />
-          {onClose && (
-            <ArtifactAction icon={XIcon} label={onClose.label} onClick={onClose.onClick} />
-          )}
         </ArtifactActions>
       </ArtifactHeader>
       <ArtifactContent>
