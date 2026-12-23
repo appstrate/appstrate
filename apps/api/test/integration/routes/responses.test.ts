@@ -32,6 +32,9 @@ import { hang, runEnded, scriptModel } from "../../helpers/scripted-model.ts";
 import { seedApiKey, seedEndUser, seedPublishedVersion } from "../../helpers/seed.ts";
 import { MAX_STREAMS_PER_PRINCIPAL } from "../../../src/lib/realtime-limits.ts";
 
+/** A run as it was launched: it may have started by then. */
+const LAUNCHED = expect.stringMatching(/^(queued|in_progress)$/);
+
 /** The error of a response its caller may no longer read. */
 const ACCESS_ENDED = {
   code: "server_error" as const,
@@ -624,7 +627,7 @@ describe("the Responses API", () => {
         await model.asked;
         await createSpace();
         expect(await waiting).toMatchObject({
-          status: "queued",
+          status: LAUNCHED,
           error: { code: "server_error", message: expect.stringContaining("could not be read") },
         });
         expect(await model.finish()).toMatchObject({ status: "success" });
@@ -709,7 +712,7 @@ describe("the Responses API", () => {
         await model.asked;
         await withdraw(held);
         const { id } = await onlyRun();
-        expect(await waiting).toMatchObject({ id, status: "queued", error: ACCESS_ENDED });
+        expect(await waiting).toMatchObject({ id, status: LAUNCHED, error: ACCESS_ENDED });
 
         expect(await model.finish()).toMatchObject({ status: "success" });
       });
