@@ -21,6 +21,7 @@ import {
 } from "../../components/run-cost";
 import { RunCostReadout } from "../../components/run-cost-readout";
 import { RunDuration } from "../../components/run-duration";
+import { RowSpaceTile } from "../../components/run-row";
 import { RunsReadError } from "../../components/runs-read-error";
 import { SpaceNameOf } from "../../components/space-name";
 import { UnfoldLead } from "../../components/unfold-lead";
@@ -63,10 +64,11 @@ const PAGE_TONE: Partial<Record<RunStatus, string>> = {
 const goes = (run: TreeRun) => isInFlight(run) || (run.sub_runs?.active ?? 0) > 0;
 
 /**
- * Where an agent stands: « 1 min 34 s · 6 sous-agents · 0,0330 $ » on its line, whose glyph says a
- * success, then the agent it is `inside` and its space, for a list that names them. While its tree
- * goes, how far it is instead. `onPage`, its status and its duration are said whatever they are, and
- * its own part of its tree's cost.
+ * Where an agent stands: « 1 min 34 s · 0,0330 $ · 6 sous-agents » on its line, whose glyph says a
+ * success, then the agent it is `inside`, for a list that names it. While its tree goes, how far it
+ * is instead. The line cuts what does not fit: what matters least comes last. `onPage` says it all,
+ * on as many lines as it takes: its status and its duration whatever they are, its own part of its
+ * tree's cost, its space when `spaced`.
  */
 export function AgentFacts({
   run,
@@ -114,13 +116,10 @@ export function AgentFacts({
   if (treeGoes) {
     const { active, failed: failures } = describeSubRuns(below, t);
     const over = below.total - below.active - below.failed;
+    if (failures) parts.push(["failed", failures]);
     parts.push(["over", t("context.agents.finished", { count: over, total: below.total })]);
     if (active) parts.push(["active", active]);
-    if (failures) parts.push(["failed", failures]);
   } else {
-    if (!onPage && !failed && below) {
-      parts.push(["below", t("transcript.run.subAgents", { count: below.total })]);
-    }
     const spent = totalRunCost(run);
     if ((onPage || !failed) && !isInFlight(run) && isCostKnown(spent)) {
       const own =
@@ -138,6 +137,9 @@ export function AgentFacts({
         </>,
       ]);
     }
+    if (!onPage && !failed && below) {
+      parts.push(["below", t("transcript.run.subAgents", { count: below.total })]);
+    }
   }
   if (inside !== undefined) parts.push(["inside", t("context.agents.inside", { agent: inside })]);
   if (spaced) {
@@ -149,7 +151,7 @@ export function AgentFacts({
       />,
     ]);
   }
-  // A line too narrow breaks between two parts, never inside one but another agent's name.
+  // A page too narrow breaks between two parts, never inside one.
   return (
     <span className={cn(failed && !onPage && "text-destructive")}>
       {!onPage && status === "success" ? <>{word} </> : null}
@@ -159,7 +161,7 @@ export function AgentFacts({
           <Fragment key={key}>
             <span
               className={cn(
-                key !== "cost" && key !== "inside" && "whitespace-nowrap",
+                key !== "cost" && "whitespace-nowrap",
                 // Its tile sets a space apart.
                 next === "space" && "pr-1",
               )}
@@ -230,6 +232,7 @@ function AgentLine({
       <button
         type="button"
         aria-label={runReference(name, run)}
+        title={runReference(name, run)}
         aria-describedby={factsId}
         onClick={() => onOpen(run)}
         className="hover:bg-muted/50 focus-visible:ring-ring absolute inset-0 z-0 transition-colors focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
@@ -242,14 +245,20 @@ function AgentLine({
       <div className="pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-3">
         <AgentTile run={run} names={names} />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="line-clamp-2 text-sm font-medium break-words">
-            {name}
+          <span className="flex min-w-0 gap-1 text-sm font-medium">
+            <span className="truncate">{name}</span>
             {number !== null ? (
-              <span className="text-muted-foreground font-normal"> #{number}</span>
+              <span className="text-muted-foreground shrink-0 font-normal">#{number}</span>
             ) : null}
           </span>
-          <div id={factsId} className="text-muted-foreground min-h-4 min-w-0 text-xs leading-4">
-            <AgentFacts run={run} inside={inside} spaced={names.spanning} />
+          <div
+            id={factsId}
+            className="text-muted-foreground flex min-h-4 min-w-0 items-center gap-1.5 text-xs leading-4"
+          >
+            <span className="truncate">
+              <AgentFacts run={run} inside={inside} />
+            </span>
+            {names.spanning ? <RowSpaceTile spaceId={run.spaceId} /> : null}
           </div>
         </div>
         <span className="relative flex shrink-0">

@@ -339,9 +339,9 @@ describe("the Agents tab, open", () => {
     expect(textOf(agentsTab([agentRun()]))).toContain("\n1 lancement\n");
   });
 
-  it("says of an agent that is over how long it took, its sub-agents and what it cost with them", () => {
+  it("says of an agent that is over how long it took, what it cost with its sub-agents, and how many", () => {
     const sub_runs = makeSubRuns({ total: 6, cost: 0.3, cost_pricing_status: "priced" });
-    expect(factsOf({ sub_runs })).toBe("terminé 4,2 s · 6 sous-agents · 0,4000 $");
+    expect(factsOf({ sub_runs })).toBe("terminé 4,2 s · 0,4000 $ · 6 sous-agents");
     expect(agentsTab([agentRun()])).toContain('sr-only">terminé');
   });
 
@@ -353,7 +353,7 @@ describe("the Agents tab, open", () => {
 
   it("says where a tree stands while any of it goes", () => {
     const going = makeSubRuns({ total: 48, active: 3, failed: 1 });
-    const facts = "44 sur 48 terminés · 3 en cours · 1 échec";
+    const facts = "1 échec · 44 sur 48 terminés · 3 en cours";
     expect(factsOf({ status: "running", sub_runs: going })).toBe(facts);
     expect(factsOf({ sub_runs: going })).toBe(`terminé ${facts}`);
     expect(factsOf({ status: "failed", sub_runs: going })).toBe(`échoué · ${facts}`);
@@ -422,7 +422,7 @@ describe("the Agents tab, open", () => {
     const line = () => render(<AgentLineOf runId="run_1" active onOpen={noop} />, queryClient);
     expect(line()).toContain('role="status"');
     queryClient.setQueryData(runKey("run_1"), agentRun({ sub_runs: makeSubRuns() }));
-    expect(linesOf(line())[0]!.facts).toBe("terminé 4,2 s · 1 sous-agent · 0,1000 $");
+    expect(linesOf(line())[0]!.facts).toBe("terminé 4,2 s · 0,1000 $ · 1 sous-agent");
     expect(line()).not.toContain("aria-expanded");
   });
 });
@@ -470,7 +470,7 @@ describe("an agent's page", () => {
 
   it("says how it stands itself while its sub-agents go", () => {
     const sub_runs = makeSubRuns({ total: 48, active: 3, failed: 1 });
-    const facts = "44 sur 48 terminés · 3 en cours · 1 échec";
+    const facts = "1 échec · 44 sur 48 terminés · 3 en cours";
     expect(sentenceOf(agentPage({ sub_runs }))).toContain(`terminé · 4,2 s · ${facts}`);
     expect(sentenceOf(agentPage({ status: "running", sub_runs }))).toMatch(
       new RegExp(`en cours · [^·]+ s · ${facts}`),

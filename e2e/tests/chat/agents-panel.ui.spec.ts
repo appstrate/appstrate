@@ -161,13 +161,13 @@ test("Conversation divides its cost, and a share leads to its agents", async ({
   await expect(agents).toBeFocused();
 });
 
-test("an agent keeps its full name, long or beside its sub-agents failed and in flight", async ({
+test("an agent takes two lines, whatever its name and its facts, down to a phone", async ({
   authedPage: page,
   browserCtx,
   orgOnlyClient,
 }) => {
   const long = "Brouillon de réponse aux fournisseurs retenus";
-  const { panel } = await openPanel(
+  await openPanel(
     { page, browserCtx, orgOnlyClient },
     "En cours",
     {
@@ -188,12 +188,16 @@ test("an agent keeps its full name, long or beside its sub-agents failed and in 
       runs.find((run) => run.id === "brouillon")!.agent_name = long;
     },
   );
-  for (const text of ["Veille concurrentielle", long]) {
-    const name = panel.getByText(text).first();
-    await expect(name).toBeVisible();
-    // A name past its two lines would be higher than the box that cuts it.
-    expect(await name.evaluate((box) => box.scrollHeight - box.clientHeight)).toBeLessThanOrEqual(
-      1,
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const heights = await Promise.all(
+      [/^Veille concurrentielle/, long].map(async (name) => {
+        // The panel is a sheet on a phone: its lines come after the thread's.
+        const opener = page.getByRole("button", { name }).last();
+        await expect(opener).toBeVisible();
+        return (await opener.boundingBox())!.height;
+      }),
     );
+    expect(heights).toEqual([52, 52]);
   }
 });

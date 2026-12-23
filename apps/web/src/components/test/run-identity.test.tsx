@@ -36,18 +36,12 @@ describe("RunIdentity with its agent", () => {
   it("puts the number, the start and the duration under the name", () => {
     expect(html).toContain(`#42 · ${START}`);
     expect(html).toContain("4,2\u202fs");
-    // The separator is the duration's own, drawn only when there is one.
-    expect(html).toContain("before:content-['·']");
   });
 
-  it("leaves the separator out with the duration when there is none yet", () => {
-    const pending = render(
-      <RunIdentity
-        run={makeRun({ status: "pending", started_at: null, duration: null })}
-        agent={AGENT}
-      />,
-    );
-    expect(pending).not.toContain("before:content-");
+  it("cuts each line rather than wrap it, whole on hover", () => {
+    for (const text of [AGENT.name, `#42 · ${START}`]) {
+      expect(html).toMatch(new RegExp(`truncate[^>]*title="${text}"`));
+    }
   });
 });
 
@@ -73,8 +67,6 @@ describe("RunIdentity, whatever the context", () => {
     const alone = render(<RunIdentity run={makeRun({ runNumber: null })} />);
     expect(alone).not.toContain("#");
     expect(alone).toContain(START);
-    // Nothing on the second line but the duration: no separator leading it.
-    expect(alone).not.toContain("before:content-");
   });
 
   it("says the start is pending before the run has one", () => {

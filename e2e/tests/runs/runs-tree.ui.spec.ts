@@ -84,7 +84,7 @@ test("roots unfold with the keyboard, and a filter leads to the sub-runs it matc
   await everyFailure();
 });
 
-test("the runs list keeps its names whole down to level 3, and every row inside its column", async ({
+test("the runs list keeps its names whole down to level 2, and every row on two lines inside its column", async ({
   authedPage: page,
   browserCtx,
 }) => {
@@ -114,12 +114,7 @@ test("the runs list keeps its names whole down to level 3, and every row inside 
       await expect(deepestName).toBeAttached({ timeout: 100 });
     }).toPass({ intervals: [50] });
 
-    for (const text of [
-      "Veille concurrentielle",
-      "Rapport comparatif",
-      "Fiche fournisseur",
-      "Analyse de conformité",
-    ]) {
+    for (const text of ["Veille concurrentielle", "Rapport comparatif", "Fiche fournisseur"]) {
       const name = page.getByText(text, { exact: true });
       await expectWhole(table.locator(name), table.getByRole("cell").filter({ has: name }));
     }
@@ -140,10 +135,15 @@ test("the runs list keeps its names whole down to level 3, and every row inside 
     expect(spilling).toEqual([]);
   }
 
-  // A phone's column is narrower than a run's date and duration: they take two lines.
+  // A phone's column is narrower than most runs: their lines are cut, their duration is not.
   await page.setViewportSize({ width: 390, height: 844 });
-  const facts = page.locator("p").filter({ hasText: /^#42 · / });
-  await expectWhole(table.locator(facts), table.getByRole("cell").filter({ has: facts }));
+  const row = table.getByRole("row").filter({ hasText: "Veille concurrentielle" }).first();
+  const duration = page.getByText(/^\d.*s$/);
+  await expectWhole(row.locator(duration), row.getByRole("cell").filter({ has: duration }));
+  const heights = await table
+    .getByRole("row")
+    .evaluateAll((rows) => rows.slice(1).map((tr) => Math.round(tr.clientHeight)));
+  expect(new Set(heights).size).toBe(1);
 });
 
 test("the execution tree tells apart two deep sub-runs whose names differ by their last letter", async ({

@@ -10,13 +10,21 @@ import { MetaBadge } from "./status-badge";
  */
 export function RunProvenanceBadges({
   run,
+  compact = false,
 }: {
   run: Pick<EnrichedRun, "package_ephemeral" | "packageId" | "runOrigin">;
+  /** « Inline » is drawn only once its container reaches 20rem: a run without a number already says it. */
+  compact?: boolean;
 }) {
   const { t } = useTranslation(["agents"]);
   return (
     <>
-      {run.package_ephemeral === true && <MetaBadge label={t("runs.inlineBadge")} />}
+      {run.package_ephemeral === true && (
+        <MetaBadge
+          label={t("runs.inlineBadge")}
+          className={compact ? "@max-xs:sr-only" : undefined}
+        />
+      )}
       {/* `packageId == null` on a non-inline run: the source agent was deleted
           (FK SET NULL); the run survives, its agent page does not. */}
       {run.packageId == null && run.package_ephemeral !== true && (

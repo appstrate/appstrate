@@ -18,11 +18,13 @@ export function MetaBadge({
   label,
   title,
   italic,
+  className,
 }: {
   label: string;
   /** Why the badge is there, for the badge that explains a missing action. */
   title?: string;
   italic?: boolean;
+  className?: string;
 }) {
   return (
     <span
@@ -33,6 +35,7 @@ export function MetaBadge({
         // A badge that explains itself on hover has to stay above a table
         // row's link overlay, or the row takes the hover with the click.
         title && "relative z-10",
+        className,
       )}
     >
       {label}
