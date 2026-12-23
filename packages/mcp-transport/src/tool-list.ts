@@ -6,7 +6,8 @@
  * never proposes a tool a run then drops. In either era, an entry is kept only when a run can serve
  * it: a `Tool` as its 2026-07-28 client reads one, with an input schema the model can be given
  * ({@link RunToolSchema}), valid `x-mcp-header` declarations (SEP-2243: MUST exclude), and an
- * `outputSchema` that compiles. Any other is excluded with its reason.
+ * `outputSchema` that compiles, or is too large to compile here: sanitising drops it, or a call's
+ * result is accepted unvalidated. Any other is excluded with its reason.
  *
  * The header rule mirrors the v2 SDK's `scanXMcpHeaderDeclarations`, which its public entry
  * points do not export. It is applied here rather than left to the SDK's `listTools()` because
@@ -19,6 +20,7 @@ import { isPlainObject } from "@appstrate/core/safe-json";
 import { z } from "zod";
 import { compileOutputSchema } from "./output-schema-compiler.ts";
 import { sanitiseDetail } from "./sanitize.ts";
+import { compiledBytes } from "./schema-cost.ts";
 import type { AppstrateTool } from "./surface.ts";
 
 /** A listed tool a run cannot serve, and why (one sanitised line). */
@@ -46,14 +48,28 @@ const RunToolSchema = ToolSchema.omit({ execution: true, _meta: true }).extend({
 });
 
 /**
+ * Bytes of output schemas compiled per page, at 1 to 3 ms per KiB: a page is read without yielding
+ * the event loop. The tools past it are kept, their output schema unjudged.
+ */
+const MAX_PAGE_COMPILED_BYTES = 128 * 1024;
+
+/**
  * Read a raw `tools/list` result, each entry kept verbatim or excluded. An entry without a name
  * cannot be reported by one, and is skipped.
  */
 export function readToolListPage(result: { tools: unknown[]; nextCursor?: unknown }): ToolListPage {
   const page: ToolListPage = { tools: [], excluded: [] };
+  let bytesLeft = MAX_PAGE_COMPILED_BYTES;
+  const compileFault = (schema: Record<string, unknown>): string | undefined => {
+    const bytes = compiledBytes(schema);
+    if (bytes > bytesLeft) return undefined;
+    bytesLeft -= bytes;
+    const compiled = compileOutputSchema(schema);
+    return compiled.ok ? undefined : `outputSchema does not compile: ${compiled.error}`;
+  };
   for (const entry of result.tools) {
     if (!isPlainObject(entry) || typeof entry.name !== "string" || entry.name === "") continue;
-    const fault = definitionFault(entry);
+    const fault = definitionFault(entry, compileFault);
     if (fault === undefined) page.tools.push(entry as AppstrateTool);
     else page.excluded.push({ name: entry.name, reason: sanitiseDetail(fault) });
   }
@@ -64,7 +80,10 @@ export function readToolListPage(result: { tools: unknown[]; nextCursor?: unknow
 }
 
 /** Why a run cannot serve the definition `entry`, or `undefined`. */
-function definitionFault(entry: Record<string, unknown>): string | undefined {
+function definitionFault(
+  entry: Record<string, unknown>,
+  compileFault: (outputSchema: Record<string, unknown>) => string | undefined,
+): string | undefined {
   const parsed = RunToolSchema.safeParse(entry);
   if (!parsed.success) {
     return parsed.error.issues
@@ -73,8 +92,7 @@ function definitionFault(entry: Record<string, unknown>): string | undefined {
   }
   const headerFault = xMcpHeaderFault(entry.inputSchema);
   if (headerFault !== undefined || parsed.data.outputSchema === undefined) return headerFault;
-  const compiled = compileOutputSchema(parsed.data.outputSchema);
-  return compiled.ok ? undefined : `outputSchema does not compile: ${compiled.error}`;
+  return compileFault(parsed.data.outputSchema);
 }
 
 const X_MCP_HEADER_KEY = "x-mcp-header";

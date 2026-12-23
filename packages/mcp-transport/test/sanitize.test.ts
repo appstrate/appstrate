@@ -10,6 +10,14 @@ import {
   stripReservedResultMeta,
   type AppstrateTool,
 } from "../src/index.ts";
+import { compileOutputSchema } from "../src/testing.ts";
+
+/** Whether `schema` accepts `value`, every keyword checked. */
+function accepts(schema: unknown, value: unknown): boolean {
+  const compiled = compileOutputSchema(schema as Record<string, unknown>);
+  if (!compiled.ok) throw new Error(compiled.error);
+  return compiled.validate(value).valid;
+}
 
 describe("sanitiseTextField", () => {
   it("returns undefined for non-string input", () => {
@@ -317,6 +325,55 @@ describe("sanitiseToolDescriptor — regular expressions", () => {
     });
   });
 
+  it("drops `uniqueItems`, restating it, and keeps a property of that name", () => {
+    expect(
+      inputOf({
+        type: "object",
+        properties: {
+          tags: { type: "array", description: "Labels.", uniqueItems: true },
+          list: { type: "array", uniqueItems: false },
+          uniqueItems: { type: "boolean" },
+        },
+      }),
+    ).toEqual({
+      type: "object",
+      properties: {
+        tags: { type: "array", description: "Labels. Items must be unique." },
+        list: { type: "array" },
+        uniqueItems: { type: "boolean" },
+      },
+    });
+  });
+
+  // Each: a value the declared schema accepts, which it would refuse without its `pattern` alone.
+  it.each<[string, Record<string, unknown>, unknown]>([
+    ["not", { not: { pattern: "^b" } }, "a"],
+    ["oneOf", { oneOf: [{ pattern: "^a" }, { pattern: "^b" }] }, "a"],
+    ["oneOf beside anyOf", { oneOf: [{ pattern: "^a" }, { pattern: "^b" }], anyOf: [true] }, "a"],
+    ["if", { if: { pattern: "^b" }, then: { maxLength: 0 } }, "a"],
+    ["maxContains", { contains: { pattern: "^b" }, maxContains: 1 }, ["b", "a"]],
+    [
+      "unevaluatedProperties",
+      { allOf: [{ patternProperties: { "^x": {} } }], unevaluatedProperties: false },
+      { x: 1 },
+    ],
+  ])("refuses no value the server accepts: %s", (_label, declared, value) => {
+    const schema = { type: "object", properties: { v: declared } };
+    expect(accepts(schema, { v: value })).toBe(true);
+    expect(accepts(inputOf(schema), { v: value })).toBe(true);
+  });
+
+  it("leaves `not`, `oneOf` and `if` to a schema that loses nothing", () => {
+    const schema = {
+      type: "object",
+      properties: {
+        a: { not: { const: 1 }, oneOf: [{ minimum: 0 }, { maximum: -5 }] },
+        b: { if: { type: "string" }, then: { minLength: 1 } },
+      },
+    };
+    expect(inputOf(schema)).toEqual(schema);
+  });
+
   it("bounds the description it restates a pattern in", () => {
     const out = inputOf({
       type: "object",
@@ -464,13 +521,121 @@ describe("sanitiseToolDescriptor — schema budget", () => {
     });
     expect(reduced).toEqual(["schema_documentation", "input_schema"]);
     expect(out.inputSchema).toEqual({ type: "object" });
-    expect(out.description!.startsWith("Input schema withheld, too large to show")).toBe(true);
+    expect(out.description!.startsWith("Input schema withheld, too large or too complex")).toBe(
+      true,
+    );
     expect(out.description).toContain("zzz");
     expect(new TextEncoder().encode(out.description).byteLength).toBeLessThanOrEqual(
       MAX_TOOL_DESCRIPTION_BYTES,
     );
     const bare = sanitiseToolDescriptor({ name: "bare", inputSchema: objectSchema(600) }).tool;
     expect(bare.description).toContain("Input schema withheld");
+  });
+
+  const node = { $ref: "#/$defs/node" };
+  const nodes = { type: "array", items: node };
+  const operator = (op: string) => ({
+    type: "object",
+    required: ["op", "filters"],
+    properties: { op: { const: op }, filters: nodes },
+  });
+
+  it.each<[string, Record<string, unknown>, unknown]>([
+    [
+      "a tree",
+      { type: "object", properties: { name: { type: "string" }, children: nodes } },
+      { name: "a", children: [{ name: "b", children: [] }] },
+    ],
+    [
+      "a filter whose operators are properties",
+      {
+        type: "object",
+        properties: { field: { type: "string" }, and: nodes, or: nodes, not: node },
+      },
+      { and: [{ field: "a" }, { not: { field: "b" } }] },
+    ],
+    [
+      "a filter that is a union of operators sharing a key",
+      { oneOf: [operator("and"), operator("or"), { type: "object", required: ["field"] }] },
+      { op: "and", filters: [{ op: "or", filters: [{ field: "a" }] }] },
+    ],
+  ])(
+    "turns the references of a recursive schema into words, keeping its text: %s",
+    (_l, def, v) => {
+      const inputSchema = {
+        type: "object" as const,
+        required: ["root"],
+        properties: { root: { ...node, description: "Where to start." } },
+        $defs: { node: def },
+      };
+      const { tool: out, reduced } = sanitiseToolDescriptor({
+        name: "query",
+        description: "Queries.",
+        inputSchema,
+      });
+      expect(reduced).toEqual(["schema_references"]);
+      expect(out.description).toBe("Queries.");
+      const worded = JSON.stringify(inputSchema)
+        .replaceAll(
+          '"$ref":"#/$defs/node","description":"Where to start."',
+          '"description":"Defined by #/$defs/node Where to start."',
+        )
+        .replaceAll('"$ref":"#/$defs/node"', '"description":"Defined by #/$defs/node"')
+        .replaceAll('"oneOf"', '"anyOf"');
+      expect(out.inputSchema).toEqual(JSON.parse(worded));
+      expect(accepts(out.inputSchema, { root: v })).toBe(true);
+      expect(accepts(out.inputSchema, {})).toBe(false);
+    },
+  );
+
+  it("drops the documentation too when the words that replace references do not fit", () => {
+    const inputSchema = { ...objectSchema(130, { $ref: "#" }), "x-doc": "x".repeat(2_000) };
+    expect(bytes(inputSchema)).toBeLessThan(MAX_SCHEMA_SERIALISED_BYTES);
+    const { tool: out, reduced } = sanitiseToolDescriptor({ name: "t", inputSchema });
+    expect(bytes(out.inputSchema)).toBeLessThanOrEqual(MAX_SCHEMA_SERIALISED_BYTES);
+    expect(reduced).toEqual(["schema_documentation", "schema_references"]);
+  });
+
+  it("withholds an input schema still too costly without its references", () => {
+    let level: Record<string, unknown> = { type: "object" };
+    for (let i = 0; i < 12; i++) {
+      const own = { type: "object", properties: { next: { type: "object" } } };
+      level = { type: "object", properties: { next: level }, anyOf: [own, own] };
+    }
+    const inputSchema = level as AppstrateTool["inputSchema"];
+    expect(bytes(inputSchema)).toBeLessThan(MAX_SCHEMA_SERIALISED_BYTES);
+    const { tool: out, reduced } = sanitiseToolDescriptor({
+      name: "costly",
+      inputSchema,
+      outputSchema: objectSchema(1),
+    });
+    expect(reduced).toEqual(["schema_references", "input_schema"]);
+    expect(out.inputSchema).toEqual({ type: "object" });
+    expect(out.outputSchema).toEqual(objectSchema(1));
+    expect(out.description).toContain("too complex to show");
+  });
+
+  it("removes an outputSchema within the byte cap but too costly to validate or compile", () => {
+    const recursive = { type: "object", properties: { next: { $ref: "#" } } };
+    const inlined = {
+      type: "object",
+      properties: Object.fromEntries(
+        Array.from({ length: 100 }, (_, i) => [`r${i}`, { $ref: "#/$defs/record" }]),
+      ),
+      $defs: { record: objectSchema(100) },
+    };
+    for (const outputSchema of [recursive, inlined]) {
+      expect(bytes(outputSchema)).toBeLessThan(MAX_SCHEMA_SERIALISED_BYTES);
+      const inputSchema = objectSchema(1);
+      const { tool: out, reduced } = sanitiseToolDescriptor({
+        name: "t",
+        inputSchema,
+        outputSchema,
+      });
+      expect(reduced).toEqual(["output_schema"]);
+      expect("outputSchema" in out).toBe(false);
+      expect(out.inputSchema).toEqual(inputSchema);
+    }
   });
 
   it("keeps a small outputSchema beside an input schema it had to withhold", () => {

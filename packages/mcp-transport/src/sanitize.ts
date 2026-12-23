@@ -16,14 +16,15 @@
  *
  * This module is the single defence applied to every third-party tool
  * before it reaches the agent's LLM. It is deliberately conservative:
- * we strip control characters, cap field lengths, drop the keywords a
- * validator would run as regular expressions, and never trust upstream
+ * we strip control characters, cap field lengths, drop the keywords whose
+ * validation cost only the value bounds, and never trust upstream
  * content beyond the limits documented here.
  *
  * Limits:
  *   - Tool description ≤ 2048 bytes.
  *   - Parameter description ≤ 512 bytes.
  *   - Input + output schema serialised size ≤ 8192 bytes, shared.
+ *   - Evaluations one node of a value costs, per schema: `schema-cost.ts`.
  *
  * A descriptor over the schema budget is degraded, never dropped: its
  * `outputSchema` goes first, then the input schema's documentation keywords,
@@ -42,6 +43,14 @@
 
 import type { CallToolResult } from "@modelcontextprotocol/client";
 import { isPlainObject } from "@appstrate/core/safe-json";
+import {
+  boundedNodes,
+  compiledBytes,
+  evaluationsPerNode,
+  isSchemaObject,
+  REFERENCE_KEYWORDS,
+  type SchemaObject,
+} from "./schema-cost.ts";
 import type { AppstrateTool } from "./surface.ts";
 import { TOOL_INTEGRATION_META_KEY } from "./tool-meta.ts";
 
@@ -187,24 +196,14 @@ function sanitiseToolMeta(meta: AppstrateTool["_meta"]): AppstrateTool["_meta"] 
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-/** The steps {@link sanitiseToolDescriptor} may take to bring a descriptor within the schema budget, in order. */
+/** The steps {@link sanitiseToolDescriptor} may take to bring a descriptor within bounds, in order. */
 export const TOOL_DESCRIPTOR_REDUCTIONS = [
   "output_schema",
   "schema_documentation",
+  "schema_references",
   "input_schema",
 ] as const;
 export type ToolDescriptorReduction = (typeof TOOL_DESCRIPTOR_REDUCTIONS)[number];
-
-/** Keywords that only document a schema: validation never reads them. */
-const DOCUMENTATION_KEYWORDS: ReadonlySet<string> = new Set([
-  "description",
-  "title",
-  "examples",
-  "$comment",
-  "deprecated",
-  "readOnly",
-  "writeOnly",
-]);
 
 /**
  * Keywords whose value maps a name (a property's, a definition's, …) to a schema. Draft-07
@@ -219,35 +218,61 @@ const SCHEMA_MAP_KEYWORDS: ReadonlySet<string> = new Set([
   "dependencies",
 ]);
 
-/** Keywords whose value is a schema or an array of schemas. */
-const SUBSCHEMA_KEYWORDS: ReadonlySet<string> = new Set([
-  "items",
-  "additionalItems",
-  "additionalProperties",
-  "not",
-  "if",
-  "then",
-  "else",
-  "contains",
-  "propertyNames",
-  "unevaluatedItems",
-  "unevaluatedProperties",
-  "allOf",
-  "anyOf",
-  "oneOf",
-  "prefixItems",
-  "contentSchema",
+/** Keywords whose value is data, never a schema. */
+const DATA_KEYWORDS: ReadonlySet<string> = new Set([
+  "enum",
+  "const",
+  "default",
+  "examples",
+  "dependentRequired",
 ]);
 
-function isSchemaObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+/**
+ * The value of `keyword` with `map` applied to each schema it can hold. A name under a
+ * {@link SCHEMA_MAP_KEYWORDS} keyword is not a keyword: a property named `description` or
+ * `pattern` is a schema like any other. An unknown keyword is walked as a schema: a reference can
+ * lead into it (OpenAPI's `components`).
+ */
+function mapSubschemas(
+  keyword: string,
+  value: unknown,
+  map: (subschema: unknown) => unknown,
+): unknown {
+  if (DATA_KEYWORDS.has(keyword)) return value;
+  if (SCHEMA_MAP_KEYWORDS.has(keyword) && isSchemaObject(value)) {
+    return Object.fromEntries(Object.entries(value).map(([name, sub]) => [name, map(sub)]));
+  }
+  return Array.isArray(value) ? value.map(map) : map(value);
 }
+
+/** Keywords that only document a schema: validation never reads them. */
+const DOCUMENTATION_KEYWORDS: ReadonlySet<string> = new Set([
+  "description",
+  "title",
+  "examples",
+  "$comment",
+  "deprecated",
+  "readOnly",
+  "writeOnly",
+]);
+
+/**
+ * Keywords no bound on the schema covers: what they cost depends on the value alone. A regular
+ * expression can backtrack exponentially, and `uniqueItems` compares every pair of items. The
+ * agent loop validates a tool call's arguments in the platform process, on the event loop every
+ * run shares.
+ */
+export const UNBOUNDED_KEYWORDS: ReadonlySet<string> = new Set([
+  "pattern",
+  "patternProperties",
+  "uniqueItems",
+]);
 
 /**
  * `schema` without its documentation keywords ({@link DOCUMENTATION_KEYWORDS} and every `x-*`
- * annotation), at every schema position. Names under a {@link SCHEMA_MAP_KEYWORDS} keyword are
- * not keywords — a property named `description` stays — and every other value (`enum`, `const`,
- * `default`, `required`, …) is kept verbatim. Past {@link MAX_SCHEMA_DEPTH} a subtree is left as is.
+ * annotation), at every schema position ({@link mapSubschemas}). Every other value (`enum`,
+ * `const`, `default`, `required`, …) is kept verbatim. Past {@link MAX_SCHEMA_DEPTH} a subtree is
+ * left as is.
  */
 function stripSchemaDocumentation(schema: unknown, depth = 0): unknown {
   if (!isSchemaObject(schema) || depth >= MAX_SCHEMA_DEPTH) return schema;
@@ -255,95 +280,132 @@ function stripSchemaDocumentation(schema: unknown, depth = 0): unknown {
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(schema)) {
     if (DOCUMENTATION_KEYWORDS.has(key) || key.startsWith("x-")) continue;
-    if (SCHEMA_MAP_KEYWORDS.has(key) && isSchemaObject(value)) {
-      out[key] = Object.fromEntries(Object.entries(value).map(([name, sub]) => [name, strip(sub)]));
-    } else if (SUBSCHEMA_KEYWORDS.has(key)) {
-      out[key] = Array.isArray(value) ? value.map(strip) : strip(value);
-    } else {
-      out[key] = value;
-    }
+    out[key] = mapSubschemas(key, value, strip);
   }
   return out;
 }
 
 /**
- * `schema` without `pattern` and `patternProperties`, at every schema position. A validator runs
- * them as regular expressions on the value it checks, and the agent loop validates a tool call's
- * arguments in the platform process, on the event loop every run shares: a third-party pattern
- * that backtracks exponentially (`^(a+)+$`) would hold it for seconds on a 30-character argument.
- * The server that declared them still enforces them.
+ * `schema` without the `dropped` keywords, at every schema position: it accepts every value it
+ * accepted with them, and the server that declared them still enforces them. A dropped `pattern`,
+ * `uniqueItems` or reference is restated in its schema's `description`, for the model to follow.
+ * Past {@link MAX_SCHEMA_DEPTH} a subtree becomes `{}`: no dropped keyword reaches a validator
+ * unwalked. A property named like a keyword stays ({@link mapSubschemas}).
  *
- * A dropped `pattern` is restated in its schema's `description`, for the model to follow.
- * `additionalProperties` and `unevaluatedProperties` go with a dropped `patternProperties`: they
- * would refuse the keys it admitted. Names under a {@link SCHEMA_MAP_KEYWORDS} keyword are not
- * keywords (a property named `pattern` stays). Past {@link MAX_SCHEMA_DEPTH} a subtree becomes
- * `{}`: no pattern reaches a validator unwalked.
+ * Once anything is dropped, the keywords that refuse a value because a subschema accepts it go
+ * from the whole schema, and `oneOf` becomes `anyOf`: they would refuse more than the server does.
  */
-function withoutRegexKeywords(schema: unknown, depth = 0): unknown {
-  if (!isSchemaObject(schema)) return schema;
-  if (depth >= MAX_SCHEMA_DEPTH) return {};
-  const strip = (sub: unknown) => withoutRegexKeywords(sub, depth + 1);
-  const dropsKeyRules = "patternProperties" in schema;
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(schema)) {
-    if (key === "pattern" || key === "patternProperties") continue;
-    if (dropsKeyRules && (key === "additionalProperties" || key === "unevaluatedProperties")) {
-      continue;
+function withoutKeywords(root: unknown, dropped: ReadonlySet<string>): unknown {
+  let dropsAny = false;
+  const strip = (schema: unknown, depth: number, loosen: boolean): unknown => {
+    if (!isSchemaObject(schema)) return schema;
+    if (depth >= MAX_SCHEMA_DEPTH) {
+      dropsAny = true;
+      return {};
     }
-    if (SCHEMA_MAP_KEYWORDS.has(key) && isSchemaObject(value)) {
-      out[key] = Object.fromEntries(Object.entries(value).map(([name, sub]) => [name, strip(sub)]));
-    } else if (SUBSCHEMA_KEYWORDS.has(key)) {
-      out[key] = Array.isArray(value) ? value.map(strip) : strip(value);
-    } else {
-      out[key] = value;
+    const out: SchemaObject = {};
+    for (const [key, value] of Object.entries(schema)) {
+      if (dropped.has(key)) {
+        dropsAny = true;
+        continue;
+      }
+      if (loosen && (REFUSING_KEYWORDS.has(key) || (key === "oneOf" && "anyOf" in schema)))
+        continue;
+      // It would refuse the keys a dropped `patternProperties` admitted.
+      if (key === "additionalProperties" && "patternProperties" in schema) continue;
+      const kept = loosen && key === "oneOf" ? "anyOf" : key;
+      out[kept] = mapSubschemas(key, value, (sub) => strip(sub, depth + 1, loosen));
     }
-  }
-  if (typeof schema.pattern === "string") {
-    const stated = `Pattern: ${schema.pattern}`;
-    out.description = sanitiseTextField(
-      typeof out.description === "string" ? `${out.description} ${stated}` : stated,
-      MAX_PARAMETER_DESCRIPTION_BYTES,
-    );
-  }
-  return out;
+    const restated = [
+      // Leading, so the length cap cuts the upstream text, never what replaces the schema.
+      ...REFERENCE_KEYWORDS.filter(
+        (key) => dropped.has(key) && typeof schema[key] === "string",
+      ).map((key) => `Defined by ${schema[key]}`),
+      ...(typeof out.description === "string" ? [out.description] : []),
+      ...(dropped.has("pattern") && typeof schema.pattern === "string"
+        ? [`Pattern: ${schema.pattern}`]
+        : []),
+      ...(dropped.has("uniqueItems") && schema.uniqueItems === true
+        ? ["Items must be unique."]
+        : []),
+    ];
+    if (restated.length > 0) {
+      out.description = sanitiseTextField(restated.join(" "), MAX_PARAMETER_DESCRIPTION_BYTES);
+    }
+    return out;
+  };
+  const stripped = strip(root, 0, false);
+  return dropsAny ? strip(root, 0, true) : stripped;
+}
+
+/** Keywords that refuse a value because a subschema accepts it, or because none evaluated it. */
+const REFUSING_KEYWORDS: ReadonlySet<string> = new Set([
+  "not",
+  "if",
+  "then",
+  "else",
+  "maxContains",
+  "unevaluatedProperties",
+  "unevaluatedItems",
+]);
+
+/** A third-party schema with bounded descriptions, {@link withoutKeywords} `dropped`. */
+export function sanitiseSchema(
+  schema: unknown,
+  dropped: ReadonlySet<string> = UNBOUNDED_KEYWORDS,
+): unknown {
+  return withoutKeywords(sanitiseSchemaDescriptions(schema), dropped);
 }
 
 const encoder = new TextEncoder();
 
 /**
  * Whether the serialised schemas fit {@link MAX_SCHEMA_SERIALISED_BYTES}, counted in UTF-8
- * bytes — `String.length` counts UTF-16 code units, so a schema
- * of multibyte characters could carry up to ~4× the intended budget. Both schemas share one
- * budget: they reach the agent together.
+ * bytes — `String.length` counts UTF-16 code units, so a schema of multibyte characters could
+ * carry up to ~4× the intended budget. Both schemas share one budget: they reach the agent
+ * together. One nested too deep to serialise does not fit.
  */
-function fitsSchemaBudget(inputSchema: unknown, outputSchema?: unknown): boolean {
-  let bytes = encoder.encode(JSON.stringify(inputSchema)).byteLength;
-  if (outputSchema !== undefined) bytes += encoder.encode(JSON.stringify(outputSchema)).byteLength;
+function fitsSchemaBudget(...schemas: unknown[]): boolean {
+  let bytes = 0;
+  for (const schema of schemas) {
+    if (boundedNodes(schema, MAX_SCHEMA_SERIALISED_BYTES) === undefined) return false;
+    bytes += encoder.encode(JSON.stringify(schema)).byteLength;
+  }
   return bytes <= MAX_SCHEMA_SERIALISED_BYTES;
+}
+
+function isTooCostly(schema: Record<string, unknown>): boolean {
+  return evaluationsPerNode(schema, UNBOUNDED_KEYWORDS) === Infinity;
 }
 
 /** Leads the description of a tool whose input schema is withheld. */
 const INPUT_SCHEMA_WITHHELD_NOTE =
-  "Input schema withheld, too large to show: the server validates the arguments.";
+  "Input schema withheld, too large or too complex to show: the server validates the arguments.";
 
 /**
  * Sanitise a single MCP tool descriptor. Returns a fresh copy —
  * never mutates the input — with all known injection vectors stripped,
- * length caps enforced and no regular expression left in either schema
- * ({@link withoutRegexKeywords}).
+ * length caps enforced and neither schema left with a keyword of unbounded
+ * cost ({@link UNBOUNDED_KEYWORDS}).
  *
  * The sanitised `inputSchema` and `outputSchema` share a budget of
- * {@link MAX_SCHEMA_SERIALISED_BYTES}. A descriptor over it is degraded, never
- * dropped; `reduced` lists, in this order, the steps taken (empty when none
+ * {@link MAX_SCHEMA_SERIALISED_BYTES}, and each is bounded in what validating a
+ * value against it costs ({@link evaluationsPerNode}). A descriptor over either
+ * is degraded, never dropped; `reduced` lists, in this order, the steps taken (empty when none
  * was needed):
  *   1. `output_schema`: `outputSchema` is removed (optional in MCP).
  *   2. `schema_documentation`: the input schema loses its documentation
  *      keywords. The tool's own description stays.
- *   3. `input_schema`: the input schema becomes `{ type: "object" }` and the
+ *   3. `schema_references`: each reference of an input schema too costly to
+ *      validate becomes words ("Defined by #/$defs/Filter"). The definitions
+ *      stay for the model to read, and a validator evaluates none of them.
+ *   4. `input_schema`: the input schema becomes `{ type: "object" }` and the
  *      description says it was withheld and that the server validates the
  *      arguments.
- * The input schema is reduced only as far as it must fit on its own (step 1
- * goes first), and the output schema is kept whenever it fits beside it.
+ * The input schema is reduced only as far as it must be on its own, and the
+ * output schema is kept whenever it fits beside it. An output schema too costly
+ * to validate, or to compile ({@link compiledBytes}) for a host that serves the
+ * tool on, goes at once.
  *
  * `outputSchema` is sanitised and budgeted alongside `inputSchema`: an
  * untrusted server could hide poisoned `description` fields in it, and it is
@@ -355,36 +417,41 @@ export function sanitiseToolDescriptor(tool: AppstrateTool): {
   reduced: ToolDescriptorReduction[];
 } {
   let description = sanitiseTextField(tool.description, MAX_TOOL_DESCRIPTION_BYTES);
-  const sanitiseSchema = (schema: unknown) =>
-    withoutRegexKeywords(sanitiseSchemaDescriptions(schema));
   let inputSchema = sanitiseSchema(tool.inputSchema) as AppstrateTool["inputSchema"];
   let outputSchema =
     tool.outputSchema === undefined
       ? undefined
       : (sanitiseSchema(tool.outputSchema) as AppstrateTool["outputSchema"]);
   const reduced: ToolDescriptorReduction[] = [];
-  if (!fitsSchemaBudget(inputSchema, outputSchema)) {
-    // The output schema is the first to go: the input schema is reduced only as far as it must
-    // fit on its own, and the output schema stays if it still fits beside the result.
-    if (!fitsSchemaBudget(inputSchema)) {
-      inputSchema = stripSchemaDocumentation(inputSchema) as AppstrateTool["inputSchema"];
-      reduced.push("schema_documentation");
-    }
-    if (!fitsSchemaBudget(inputSchema)) {
-      inputSchema = { type: "object" };
-      // Leading, so the length cap (here, or a renamed tool's) cuts the upstream text, never the note.
-      description = sanitiseTextField(
-        description
-          ? `${INPUT_SCHEMA_WITHHELD_NOTE}\n\n${description}`
-          : INPUT_SCHEMA_WITHHELD_NOTE,
-        MAX_TOOL_DESCRIPTION_BYTES,
-      );
-      reduced.push("input_schema");
-    }
-    if (!fitsSchemaBudget(inputSchema, outputSchema)) {
-      outputSchema = undefined;
-      reduced.unshift("output_schema");
-    }
+  const affordable = (schema: AppstrateTool["inputSchema"]) =>
+    fitsSchemaBudget(schema) && isTooCostly(schema)
+      ? (withoutKeywords(schema, new Set(REFERENCE_KEYWORDS)) as AppstrateTool["inputSchema"])
+      : schema;
+  let documented = inputSchema;
+  inputSchema = affordable(documented);
+  if (!fitsSchemaBudget(inputSchema)) {
+    documented = stripSchemaDocumentation(documented) as AppstrateTool["inputSchema"];
+    inputSchema = affordable(documented);
+    reduced.push("schema_documentation");
+  }
+  if (inputSchema !== documented) reduced.push("schema_references");
+  if (!fitsSchemaBudget(inputSchema) || isTooCostly(inputSchema)) {
+    inputSchema = { type: "object" };
+    // Leading, so the length cap (here, or a renamed tool's) cuts the upstream text, never the note.
+    description = sanitiseTextField(
+      description ? `${INPUT_SCHEMA_WITHHELD_NOTE}\n\n${description}` : INPUT_SCHEMA_WITHHELD_NOTE,
+      MAX_TOOL_DESCRIPTION_BYTES,
+    );
+    reduced.push("input_schema");
+  }
+  if (
+    outputSchema !== undefined &&
+    (!fitsSchemaBudget(inputSchema, outputSchema) ||
+      isTooCostly(outputSchema) ||
+      compiledBytes(outputSchema) === Infinity)
+  ) {
+    outputSchema = undefined;
+    reduced.unshift("output_schema");
   }
   const sanitisedMeta = sanitiseToolMeta(tool._meta);
   const { _meta: _untrustedMeta, outputSchema: _upstreamOutput, ...toolWithoutMeta } = tool;

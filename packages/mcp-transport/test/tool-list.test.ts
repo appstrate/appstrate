@@ -70,6 +70,28 @@ describe("readToolListPage — the definitions a run can serve", () => {
     );
   });
 
+  it("keeps a tool whose outputSchema is over the bound to compile, unjudged", () => {
+    const broken = { type: "string", pattern: "(" };
+    const sized = (length: number) => ({ description: "d".repeat(length), ...broken });
+    const judge = (outputs: Record<string, unknown>[]) => {
+      const page = readToolListPage({
+        tools: outputs.map((outputSchema, i) => ({
+          name: `t${i}`,
+          inputSchema: object,
+          outputSchema,
+        })),
+      });
+      return { kept: page.tools.map(({ name }) => name), excluded: page.excluded.length };
+    };
+    expect(judge([sized(50_000)])).toEqual({ kept: [], excluded: 1 });
+    expect(judge([sized(70_000)])).toEqual({ kept: ["t0"], excluded: 0 });
+    // The bound of the page: the first two schemas leave no room for the third.
+    expect(judge([sized(60_000), sized(60_000), sized(60_000)])).toEqual({
+      kept: ["t2"],
+      excluded: 2,
+    });
+  });
+
   it("skips an entry it cannot report by name", () => {
     expect(readToolListPage({ tools: [null, { inputSchema: object }, { name: "" }] })).toEqual({
       tools: [],

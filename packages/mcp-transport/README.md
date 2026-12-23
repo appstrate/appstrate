@@ -71,6 +71,7 @@ app.post("/mcp", async (c) => {
       serverInfo: { name: "my-server", version: "1.0" },
       options: {}, // resources, prompts, skills, instructions
       request: c.req.raw,
+      trustedOrigins: ["https://app.example.com"],
       body,
       post: parseMcpPost(body),
     },
@@ -92,6 +93,11 @@ One authenticated POST served by the v2 SDK `Server` built from `tools` and
 the providers. Each registered descriptor is validated (non-empty name, valid
 character set, `inputSchema.type === "object"`) and duplicates are rejected;
 a registration error throws to the caller.
+
+A request whose `Origin` header is present and not in `trustedOrigins` (`null`
+included) is answered 403, in a JSON-RPC error without `id`, before any tool
+runs. A client that is not a browser sends no `Origin` and is served. An
+endpoint no web page calls passes `[]`, as the sidecar does.
 
 - `serveModernPost` serves MCP 2026-07-28 alone (`createMcpHandler`, a 2025
   request refused). The sidecar's `/mcp` (`sandbox/sidecar/mcp.ts`), whose one
@@ -174,8 +180,10 @@ private), its `inputSchema.properties` and `required`, if any, are an object
 and an array of strings (JSON Schema's own constraint, which the model
 provider may enforce on the whole request), its `x-mcp-header` declarations
 are valid (SEP-2243) and its `outputSchema`, if any, compiles with the SDK's
-validator. `_meta` is not judged: sanitising drops one that is not an object.
-An entry without a name is skipped.
+validator. A page compiles a bounded amount of schema (`src/tool-list.ts`): a
+tool whose `outputSchema` is over the bound is kept without that check.
+`_meta` is not judged: sanitising drops one that is not an object. An entry
+without a name is skipped.
 
 **Limit: one entry can cost the whole list on 2026-07-28.** On a modern
 connection the SDK checks the page against its wire schema before any entry
@@ -198,6 +206,13 @@ SDK's own recovery, so list first (current consumers do). A
 call once. On a legacy connection -32020 is the server's own error and is
 never resent.
 
+That validation goes through `serverOutputValidator`, bounded because the
+server chose both the schema and the value. It leaves `pattern`,
+`patternProperties`, `uniqueItems` and `format` unchecked. It accepts the
+result unvalidated when the schema is recursive or otherwise over the budget
+below, or when the schema times the size of the value is over its own: MCP
+makes this validation a SHOULD.
+
 Credentials and egress belong to the injected `fetch` (the credential proxy):
 the SDK is never given an auth provider and leaves redirects to it. A fault
 the injected fetch throws during the connect comes back as itself.
@@ -219,13 +234,38 @@ called as above, on the era the connection negotiated.
 
 Turns a listed third-party tool into the one its host serves: named
 `{namespace}__{name}`, sanitised (`sanitiseToolDescriptor`, which leaves an
-`outputSchema` of any root shape as it is, descriptions and regular
-expressions aside), stamped with its integration. Neither schema keeps a
-`pattern` or a `patternProperties`: the agent loop validates a call's
-arguments in the process that hosts every run, where a third-party pattern
-that backtracks exponentially would stall them all. A dropped `pattern` is
-restated in its schema's `description`, and the server still enforces it. It answers `name_collision` instead when no free name is
-left. The definition was judged when its page was read: a host reports a
+`outputSchema` of any root shape as it is, descriptions and the keywords
+below aside), stamped with its integration. It answers `name_collision`
+instead when no free name is left.
+
+The agent loop validates a call's arguments in the process that hosts every
+run, so sanitising bounds what a third-party schema costs to validate:
+
+- **Keywords.** Neither schema keeps a `pattern`, a `patternProperties` or a
+  `uniqueItems`, whose cost depends on the value alone. A dropped `pattern` or
+  `uniqueItems` is restated in its schema's `description`. A schema that loses
+  one also loses the keywords that would then refuse what the server accepts
+  (`not`, `if`, `maxContains`, `unevaluated*`), and its `oneOf` becomes
+  `anyOf`.
+- **Budgets.** Both schemas share 8 KiB, and `evaluationsPerNode`
+  (`src/schema-cost.ts`) bounds how many subschemas one node of a value can be
+  evaluated against. The count errs on the high side: a recursive schema, or a
+  reference other than a plain JSON pointer, is over it. No reference is ever
+  fetched.
+
+A tool over a budget is degraded, never dropped, and the server still
+validates its arguments. `reduced` names the steps taken:
+
+1. `output_schema`: the `outputSchema` is removed.
+2. `schema_documentation`: an input schema over 8 KiB loses its documentation
+   keywords.
+3. `schema_references`: an input schema over the evaluation budget has each
+   reference turned into words (`Defined by #/$defs/Filter`). Its definitions
+   stay for the model to read, and no validator evaluates them.
+4. `input_schema`: an input schema still over a budget becomes
+   `{ type: "object" }`, and the tool's description says so.
+
+The definition was judged when its page was read: a host reports a
 `listTools()` exclusion as `invalid_definition`, its reason as the `detail`.
 Sanitising only drops, truncates or strips, so what it emits is still a
 definition the rule keeps. The sidecar's `McpHost` and the CLI's
@@ -242,7 +282,7 @@ and `forgetProtocolEras()` to reset the per-endpoint era cache between tests.
 `modernMcpRequestInit(method, params, options)` is the 2026-07-28 request a
 test sends a server of its own (`_meta` and the mirrored headers), and
 `compileOutputSchema` the engine a served tool's `structuredContent` is
-checked with.
+checked with, every keyword included: the schema is the platform's own.
 
 ### Re-exports from the SDK
 

@@ -77,6 +77,18 @@ describe("createInProcessPair — the outputSchema engine", () => {
     }
   });
 
+  it("checks a pattern the platform's own schema declares", async () => {
+    const schema = { type: "object", properties: { id: { type: "string", pattern: "^b" } } };
+    const pair = await createInProcessPair([returning("own", schema, { id: "a" })]);
+    try {
+      await expect(pair.client.callTool({ name: "own", arguments: {} })).rejects.toThrow(
+        /outside its outputSchema/,
+      );
+    } finally {
+      await pair.close();
+    }
+  });
+
   it("validates each tool against its own schema when two declare the same $id", async () => {
     const $id = "https://example.com/out";
     const pair = await createInProcessPair([

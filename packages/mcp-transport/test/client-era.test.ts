@@ -980,6 +980,120 @@ describe("tool outputs are validated against the listed outputSchema", () => {
   });
 });
 
+describe("a server's outputSchema is checked within a bound", () => {
+  const outsideSchema = /does not match the tool's output schema/;
+  /** Each definition refers twice to the one below: far more evaluations than the schema holds. */
+  const costly = {
+    $ref: "#/$defs/d16",
+    $defs: {
+      d0: { type: "object", required: ["ok"] },
+      ...Object.fromEntries(
+        Array.from({ length: 16 }, (_, i) => [
+          `d${i + 1}`,
+          { anyOf: [{ $ref: `#/$defs/d${i}` }, { $ref: `#/$defs/d${i}` }] },
+        ]),
+      ),
+    },
+  };
+  const patterned = {
+    type: "object",
+    required: ["id"],
+    properties: { id: { type: "string", pattern: "^b" } },
+  };
+  const counted = {
+    type: "object",
+    properties: { n: { type: "array", items: { type: "number" } } },
+  };
+
+  /** A modern server declaring `outputSchema`, whose calls answer `structured()` unchecked. */
+  async function serving(
+    outputSchema: Record<string, unknown>,
+    structured: () => unknown,
+    options: { mismatchFirst?: boolean } = {},
+  ) {
+    const base = modernMcpHandler({ tools: [echo] });
+    const sent: string[] = [];
+    let refuse = options.mismatchFirst === true;
+    const client = await createMcpHttpClient(freshUrl(), {
+      fetch: handlerFetch(async (request) => {
+        const text = request.method === "POST" ? await request.clone().text() : "";
+        const { id, method } = JSON.parse(text) as { id: number; method: string };
+        sent.push(method);
+        const answer = (result: object) =>
+          Response.json({ jsonrpc: "2.0", id, result: { resultType: "complete", ...result } });
+        if (method === "tools/list") {
+          const tools = [{ name: "typed", inputSchema: { type: "object" }, outputSchema }];
+          return answer({ ttlMs: 0, cacheScope: "public", tools });
+        }
+        if (method !== "tools/call") return base(request);
+        if (refuse) {
+          refuse = false;
+          const error = { code: -32020, message: "Header mismatch" };
+          return Response.json({ jsonrpc: "2.0", id, error }, { status: 400 });
+        }
+        return answer({ content: [], structuredContent: structured() });
+      }),
+    });
+    return { client, sent };
+  }
+
+  it("accepts unvalidated what is over the bound, and still refuses an ordinary mismatch", async () => {
+    let answer: unknown = {};
+    const verdict = async (schema: Record<string, unknown>, value: unknown) => {
+      answer = value;
+      const { client } = await serving(schema, () => answer);
+      try {
+        expect((await client.listTools()).tools).toHaveLength(1);
+        return await client.callTool({ name: "typed" }).then(
+          () => "accepted",
+          (err: Error) => (outsideSchema.test(err.message) ? "refused" : err.message),
+        );
+      } finally {
+        await client.close();
+      }
+    };
+    expect(await verdict(costly, {})).toBe("accepted");
+    // The rest of a schema is checked without its pattern.
+    expect(await verdict(patterned, { id: "a" })).toBe("accepted");
+    expect(await verdict(patterned, {})).toBe("refused");
+    // The bound is on the schema times the value.
+    expect(await verdict(counted, { n: Array(1_000).fill("x") })).toBe("refused");
+    expect(await verdict(counted, { n: Array(200_000).fill("x") })).toBe("accepted");
+  });
+
+  it("holds when the SDK lists by itself to recover from a HeaderMismatch", async () => {
+    for (const [schema, value, accepted] of [
+      [costly, {}, true],
+      [patterned, { id: "a" }, true],
+      [patterned, {}, false],
+    ] as const) {
+      const { client, sent } = await serving(schema, () => value, { mismatchFirst: true });
+      try {
+        const call = client.callTool({ name: "typed" });
+        if (accepted) expect((await call).structuredContent).toEqual(value);
+        else await expect(call).rejects.toThrow(outsideSchema);
+        expect(sent.slice(1)).toEqual(["tools/call", "tools/list", "tools/call"]);
+      } finally {
+        await client.close();
+      }
+    }
+  });
+
+  it("holds over a transport that is not HTTP", async () => {
+    const client = await rawServer((method) =>
+      method === "tools/list"
+        ? { tools: [{ name: "typed", inputSchema: { type: "object" }, outputSchema: costly }] }
+        : { content: [], structuredContent: {} },
+    );
+    try {
+      await client.listTools();
+      expect((await client.callTool({ name: "typed" })).structuredContent).toEqual({});
+    } finally {
+      await client.close();
+    }
+  });
+});
+
 /**
  * A 2025-era server answering raw JSON-RPC in memory, as a local integration may over stdio:
  * `answer(method, params)` is each result but `initialize`'s. The SDK server would refuse to send

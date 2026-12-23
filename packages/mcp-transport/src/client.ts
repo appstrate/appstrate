@@ -36,6 +36,7 @@ import { findCause } from "@appstrate/core/error-cause";
 import type { SkillEntry, SkillResource } from "@appstrate/core/skill-uri";
 import { z } from "zod";
 import { readToolListPage, type ExcludedTool, type ToolListPage } from "./tool-list.ts";
+import { serverOutputValidator } from "./output-schema-compiler.ts";
 import { sanitiseDetail } from "./sanitize.ts";
 import type { AppstrateTool } from "./surface.ts";
 
@@ -305,6 +306,7 @@ async function connectAttempt(
     fetch: observedFetch,
   });
   const client = new DualEraClient(options.clientInfo ?? DEFAULT_CLIENT_INFO, {
+    jsonSchemaValidator: serverOutputValidator,
     versionNegotiation: {
       // Pin mode never falls back: a probe that is not modern evidence fails the connect.
       mode: era === "modern" ? { pin: MODERN_PROTOCOL_VERSION } : "auto",
@@ -544,10 +546,10 @@ export async function connectMcpClient(
   options: McpTransportClientOptions = {},
 ): Promise<AppstrateMcpClient> {
   const { roots } = options;
-  const client = new DualEraClient(
-    options.clientInfo ?? DEFAULT_CLIENT_INFO,
-    roots ? { capabilities: { roots: { listChanged: false } } } : undefined,
-  );
+  const client = new DualEraClient(options.clientInfo ?? DEFAULT_CLIENT_INFO, {
+    jsonSchemaValidator: serverOutputValidator,
+    ...(roots ? { capabilities: { roots: { listChanged: false } } } : {}),
+  });
   if (roots) client.setRequestHandler("roots/list", () => ({ roots }));
   try {
     await client.connect(transport, options.signal ? { signal: options.signal } : undefined);
