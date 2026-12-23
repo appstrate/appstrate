@@ -78,7 +78,6 @@ async function upstreamEndpoint(request: Request): Promise<Response> {
       serverInfo: { name: "upstream", version: "1.0.0" },
       options: {},
       request,
-      trustedOrigins: [],
       body,
       post: parseMcpPost(body),
     },

@@ -443,6 +443,14 @@ describe("an OAuth client whose credentials belong to another server", () => {
     expect(html).not.toContain("oauth_client_server_changed");
   });
 
+  it("says nothing of a refresh stopped for a server that is the client's again", async () => {
+    await i18n.changeLanguage("fr");
+    const html = renderToStaticMarkup(
+      <>{clientCell()(clientRow({ last_refresh_error: "oauth_client_server_changed" }))}</>,
+    );
+    expect(html).not.toContain("client-badges");
+  });
+
   it("CONTROL: says nothing for a client of the integration's own server", async () => {
     expect(renderToStaticMarkup(<>{clientCell()(clientRow())}</>)).not.toContain(BADGE);
   });

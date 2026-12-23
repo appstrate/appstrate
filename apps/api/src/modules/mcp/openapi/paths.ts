@@ -82,14 +82,16 @@ const MCP_REFUSALS_DESCRIPTION =
   "refusal. For `tools/call`, only an unknown tool name is a JSON-RPC `-32602`.";
 
 /**
- * The 403 of a caller who may not enter, and the one challenge among them: RFC 6750
- * `insufficient_scope` asks for a wider token, so it answers only what a wider token would fix.
+ * The 403s of a page of another origin and of a caller who may not enter, and the one challenge
+ * among them: RFC 6750 `insufficient_scope` asks for a wider token, so it answers only what a wider
+ * token would fix.
  */
 const MCP_FORBIDDEN_DESCRIPTION =
   "`application/problem+json`: `insufficient_scope` — an access token bound to an MCP resource " +
   "lacks a scope the request needs; `WWW-Authenticate` names the scopes to ask for. `forbidden` " +
   "— any other refusal (no role in the organization or the space, a token bound to another " +
-  "organization or space): no scope would lift it, and no challenge is sent.";
+  "organization or space): no scope would lift it, and no challenge is sent. " +
+  `\`application/json\`: ${MCP_UNTRUSTED_ORIGIN_DESCRIPTION}.`;
 
 const MCP_FORBIDDEN_HEADERS = {
   "WWW-Authenticate": {
@@ -103,6 +105,12 @@ const MCP_FORBIDDEN_HEADERS = {
         'resource_metadata="https://app.example/.well-known/oauth-protected-resource/api/mcp/o/{org}"',
     },
   },
+} as const;
+
+const mcpForbidden = {
+  description: MCP_FORBIDDEN_DESCRIPTION,
+  headers: MCP_FORBIDDEN_HEADERS,
+  content: { ...mcpUntrustedOriginContent, ...problemContent },
 } as const;
 
 const orgEndpoint = {
@@ -165,11 +173,7 @@ const orgEndpoint = {
         content: { ...mcpTransport400Content, ...problemContent },
       },
       "401": { $ref: "#/components/responses/Unauthorized" },
-      "403": {
-        description: `${MCP_FORBIDDEN_DESCRIPTION} \`application/json\`: ${MCP_UNTRUSTED_ORIGIN_DESCRIPTION}.`,
-        headers: MCP_FORBIDDEN_HEADERS,
-        content: { ...mcpUntrustedOriginContent, ...problemContent },
-      },
+      "403": mcpForbidden,
       ...mcpTransportResponses,
     },
   },
@@ -194,11 +198,7 @@ const orgEndpoint = {
         },
       },
       "401": { $ref: "#/components/responses/Unauthorized" },
-      "403": {
-        description: MCP_FORBIDDEN_DESCRIPTION,
-        headers: MCP_FORBIDDEN_HEADERS,
-        content: problemContent,
-      },
+      "403": mcpForbidden,
       "405": {
         description:
           "`method_not_allowed` — the stateless server has no GET stream; `Allow: POST`.",

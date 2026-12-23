@@ -1272,6 +1272,13 @@ describe("integration OAuth2 flow (conformant provider)", () => {
       });
 
       it("takes a stopped refresh's word for a change only the metadata shows", async () => {
+        const issuer = startIssuer(provider);
+        await editAuth({
+          issuer: issuer.url,
+          authorization_endpoint: undefined,
+          token_endpoint: undefined,
+        });
+        await editClient({ client_secret: "shh" });
         await db
           .update(integrationOauthClients)
           .set({ lastRefreshError: "invalid_client", lastRefreshErrorAt: new Date() });
@@ -1280,6 +1287,23 @@ describe("integration OAuth2 flow (conformant provider)", () => {
           .update(integrationOauthClients)
           .set({ lastRefreshError: "oauth_client_server_changed", lastRefreshErrorAt: new Date() });
         expect(await serverChanged()).toEqual([true, true]);
+      });
+
+      it("trusts a declared token endpoint over a stopped refresh, once it is the client's again", async () => {
+        await consentAndCallback(await beginConnect(ctx));
+        const connection = (await storedConnection())!;
+        await useServer(other);
+        await refreshOutcome(ctx, connection.id);
+        expect((await clientRow()).lastRefreshError).toBe("oauth_client_server_changed");
+        expect(await serverChanged()).toEqual([true, true]);
+
+        await useServer(provider);
+        expect((await clientRow()).lastRefreshError).toBe("oauth_client_server_changed");
+        expect(await serverChanged()).toEqual([false, false]);
+        // What the list now says: the client connects and refreshes.
+        expect((await startConnect()).status).toBe(200);
+        expect(await refreshOutcome(ctx, connection.id)).toMatchObject({ status: "refreshed" });
+        expect((await clientRow()).lastRefreshError).toBeNull();
       });
 
       it("claims nothing for a client whose server was not recorded", async () => {
@@ -1399,6 +1423,30 @@ describe("integration OAuth2 flow (conformant provider)", () => {
         token_endpoint: provider.tokenEndpoint,
       });
       expect((await startConnect()).status).toBe(409);
+    });
+
+    it("asks a system integration's issuer nothing, since nothing is recorded for its clients", async () => {
+      const issuer = startIssuer(provider);
+      await editAuth({
+        issuer: issuer.url,
+        authorization_endpoint: undefined,
+        token_endpoint: undefined,
+      });
+      await db
+        .update(packages)
+        .set({ source: "system", orgId: null, homeSpaceId: null })
+        .where(eq(packages.id, INTEGRATION));
+      await editClient({ client_secret: "shh" });
+      const created = await app.request(
+        `/api/integrations/${INTEGRATION}/auths/${AUTH_KEY}/oauth-clients`,
+        {
+          method: "POST",
+          headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+          body: JSON.stringify({ client_id: "cid-2", client_secret: "shh" }),
+        },
+      );
+      expect(created.status).toBe(201);
+      expect(issuer.state.requests).toBe(0);
     });
 
     it("leaves the record alone when the auth names no fixed server", async () => {

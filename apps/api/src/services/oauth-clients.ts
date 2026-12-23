@@ -1102,12 +1102,20 @@ function declaredServer(manifest: IntegrationManifest, authKey: string): NamedSe
 /**
  * The server credentials saved now are entered for: the {@link declaredServer}, its token endpoint
  * discovered from an issuer-only declaration. A server that does not answer in time leaves the
- * origin unknown, never the save refused.
+ * origin unknown, never the save refused. None for a system integration, whose manifest changes
+ * with the platform.
  */
 async function serverEnteredFor(
+  packageId: string,
   manifest: IntegrationManifest,
   authKey: string,
 ): Promise<ClientServer | null> {
+  const [pkg] = await db
+    .select({ homeSpaceId: packages.homeSpaceId })
+    .from(packages)
+    .where(eq(packages.id, packageId))
+    .limit(1);
+  if (!pkg?.homeSpaceId) return null;
   const declared = declaredServer(manifest, authKey);
   if (declared === null || declared.tokenEndpoint !== undefined) {
     return declared && clientServerOf(declared);
@@ -1203,7 +1211,7 @@ export async function createIntegrationOAuthClient(
   assertRedirectUriNotReserved(input.redirectUri, false);
   const manifest = await loadManifestOrThrow(scope, packageId);
   assertClientAuth(manifest, authKey);
-  const server = await serverEnteredFor(manifest, authKey);
+  const server = await serverEnteredFor(packageId, manifest, authKey);
   return insertNewClient(scope.orgId, packageId, authKey, opts, input, { server });
 }
 
@@ -1295,7 +1303,6 @@ async function insertClient(
       .insert(integrationOauthClients)
       .values({
         ...values,
-        ...(home === null ? { registeredIssuer: null, registeredTokenOrigin: null } : {}),
         orgId,
         allTeamSpaces: access.allTeamSpaces,
         integrationId: packageId,
@@ -1520,7 +1527,9 @@ export async function updateIntegrationOAuthClient(
   const connects = savesCredentials
     ? await readIntegrationManifestForConnect({ orgId }, packageId)
     : null;
-  const server = connects?.ok ? await serverEnteredFor(connects.manifest, read.authKey) : null;
+  const server = connects?.ok
+    ? await serverEnteredFor(packageId, connects.manifest, read.authKey)
+    : null;
   return db.transaction(async (tx) => {
     const home = await lockClientWriteScope(tx, orgId, packageId, read.authKey, "share");
     const existingRow = await loadClientRow(orgId, packageId, clientId, tx, "update");
@@ -1566,15 +1575,14 @@ export async function updateIntegrationOAuthClient(
 
     // Recording the server answers the platform's own refusal; a provider's stands until a refresh
     // succeeds.
-    const recorded =
-      server && home !== null
-        ? {
-            ...registeredServerColumns(server),
-            ...(existingRow.lastRefreshError === CLIENT_SERVER_CHANGED
-              ? { lastRefreshError: null, lastRefreshErrorAt: null }
-              : {}),
-          }
-        : {};
+    const recorded = server
+      ? {
+          ...registeredServerColumns(server),
+          ...(existingRow.lastRefreshError === CLIENT_SERVER_CHANGED
+            ? { lastRefreshError: null, lastRefreshErrorAt: null }
+            : {}),
+        }
+      : {};
     const [row] = await tx
       .update(integrationOauthClients)
       .set({
@@ -2345,16 +2353,19 @@ async function countMintedConnections(
 
 /**
  * Whether the client's credentials wait to be saved again: `declared` is not the server they were
- * entered for, or the last refresh was stopped for that, which also tells a token endpoint moved in
- * the issuer's metadata alone.
+ * entered for. A declared token endpoint settles it, being what a refresh is judged on. Without
+ * one, a refresh stopped for that reason also tells: the endpoint is then in the issuer's metadata,
+ * which is not read here.
  */
 function serverChanged(
   client: IntegrationOAuthClientWithSecret,
   declared: NamedServer | null,
 ): boolean {
   if (client.registeredAt === null) return false;
-  if (client.last_refresh_error === CLIENT_SERVER_CHANGED) return true;
-  return declared !== null && declaresAnotherServer(client.registeredAt, declared);
+  if (declared !== null && declaresAnotherServer(client.registeredAt, declared)) return true;
+  return (
+    declared?.tokenEndpoint === undefined && client.last_refresh_error === CLIENT_SERVER_CHANGED
+  );
 }
 
 function describeClient(

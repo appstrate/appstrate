@@ -61,7 +61,13 @@ A stateless endpoint builds a fresh server per POST. `parseMcpPost` reads the
 body once and tells whether a request asked for progress:
 
 ```ts
-import { parseMcpPost, serveDualEraPost } from "@appstrate/mcp-transport";
+import { parseMcpPost, serveDualEraPost, untrustedOriginRefusal } from "@appstrate/mcp-transport";
+
+// First, ahead of authentication and for every method.
+app.use(
+  "/mcp",
+  async (c, next) => untrustedOriginRefusal(c.req.raw, ["https://app.example.com"]) ?? next(),
+);
 
 app.post("/mcp", async (c) => {
   const body = await c.req.arrayBuffer();
@@ -71,7 +77,6 @@ app.post("/mcp", async (c) => {
       serverInfo: { name: "my-server", version: "1.0" },
       options: {}, // resources, prompts, skills, tasks, instructions
       request: c.req.raw,
-      trustedOrigins: ["https://app.example.com"],
       body,
       post: parseMcpPost(body),
     },
@@ -87,17 +92,23 @@ timeout into an idle timeout.
 
 ## API surface
 
+### `untrustedOriginRefusal(request, trustedOrigins)`
+
+The Origin rule of the Streamable HTTP transport, which covers every connection:
+an endpoint mounts it ahead of its authentication, since the serve functions
+below receive a request that is already authenticated. A request whose `Origin`
+header is present and not in `trustedOrigins` (`null` included) is answered 403,
+in a JSON-RPC error without `id`; any other returns `undefined`. A client that is
+not a browser sends no `Origin`. An endpoint no web page calls passes `[]`, as
+the sidecar does. The platform mounts it in `applyAuthPipeline`
+(`apps/api/src/lib/auth-pipeline.ts`).
+
 ### `serveModernPost(post, logger)` / `serveDualEraPost(post, logger)`
 
 One authenticated POST served by the v2 SDK `Server` built from `tools` and
 the providers. Each registered descriptor is validated (non-empty name, valid
 character set, `inputSchema.type === "object"`) and duplicates are rejected;
 a registration error throws to the caller.
-
-A request whose `Origin` header is present and not in `trustedOrigins` (`null`
-included) is answered 403, in a JSON-RPC error without `id`, before any tool
-runs. A client that is not a browser sends no `Origin` and is served. An
-endpoint no web page calls passes `[]`, as the sidecar does.
 
 - `serveModernPost` serves MCP 2026-07-28 alone (`createMcpHandler`, a 2025
   request refused). The sidecar's `/mcp` (`sandbox/sidecar/mcp.ts`), whose one
@@ -189,9 +200,10 @@ the 2026-07-28 wire deleted: the SDK keeps its per-revision wire schemas
 private), its `inputSchema.properties` and `required`, if any, are an object
 and an array of strings (JSON Schema's own constraint, which the model
 provider may enforce on the whole request), its `x-mcp-header` declarations
-are valid (SEP-2243) and its `outputSchema`, if any, compiles with the SDK's
-validator. A page compiles a bounded amount of schema (`src/tool-list.ts`): a
-tool whose `outputSchema` is over the bound is kept without that check.
+are valid (SEP-2243) and its `outputSchema`, if any, compiles without the
+keywords a server's schema is not checked with (below). A page compiles a
+bounded amount of schema (`src/tool-list.ts`): a tool whose `outputSchema` is
+over the bound is kept without that check.
 `_meta` is not judged: sanitising drops one that is not an object. An entry
 without a name is skipped.
 
@@ -229,10 +241,12 @@ reads pages, or lists nothing, validates none.
 
 That validation goes through `serverOutputValidator`, bounded because the
 server chose both the schema and the value. It leaves `pattern`,
-`patternProperties`, `uniqueItems` and `format` unchecked. It accepts the
-result unvalidated when the schema is recursive or otherwise over the budget
-below, or when the schema times the size of the value is over its own: MCP
-makes this validation a SHOULD.
+`patternProperties`, `uniqueItems`, `dependentRequired`, `dependencies` and
+`format` unchecked, and stops at the first error. It accepts the result
+unvalidated when the schema is recursive, over 32 KiB with what its references
+repeat, or otherwise over the budget below, or when the schema times the size
+of the value is over its own: MCP makes this validation a SHOULD. A schema is
+compiled once per listing.
 
 Credentials and egress belong to the injected `fetch` (the credential proxy):
 the SDK is never given an auth provider and leaves redirects to it. A fault
@@ -263,16 +277,19 @@ The agent loop validates a call's arguments in the process that hosts every
 run, so sanitising bounds what a third-party schema costs to validate:
 
 - **Keywords.** Neither schema keeps a `pattern`, a `patternProperties` or a
-  `uniqueItems`, whose cost depends on the value alone. A dropped `pattern` or
-  `uniqueItems` is restated in its schema's `description`. A schema that loses
-  one also loses the keywords that would then refuse what the server accepts
-  (`not`, `if`, `maxContains`, `unevaluated*`), and its `oneOf` becomes
-  `anyOf`.
+  `uniqueItems`, whose cost depends on the value alone, nor a
+  `dependentRequired` or a `dependencies`, which compile in the square of the
+  names they list. All but `patternProperties` are restated in their schema's
+  `description`. A schema that loses one also loses the keywords that would
+  then refuse what the server accepts (`not`, `if`, `maxContains`,
+  `unevaluated*`), and its `oneOf` becomes `anyOf`.
 - **Budgets.** Both schemas share 8 KiB, and `evaluationsPerNode`
-  (`src/schema-cost.ts`) bounds how many subschemas one node of a value can be
-  evaluated against. The count errs on the high side: a recursive schema, or a
-  reference other than a plain JSON pointer, is over it. No reference is ever
-  fetched.
+  (`src/schema-cost.ts`) bounds what one node of a value can cost: the
+  subschemas it is evaluated against, the entries they list, the text their
+  errors repeat, and a union's branches again for each. The count errs on the
+  high side: a recursive schema, or a reference other than a plain JSON
+  pointer, is over it. No reference is ever fetched. What a value's own keys
+  add to the errors is not bounded: the model writes them.
 
 A tool over a budget is degraded, never dropped, and the server still
 validates its arguments. `reduced` names the steps taken:
@@ -281,8 +298,9 @@ validates its arguments. `reduced` names the steps taken:
 2. `schema_documentation`: an input schema over 8 KiB loses its documentation
    keywords.
 3. `schema_references`: an input schema over the evaluation budget has each
-   reference turned into words (`Defined by #/$defs/Filter`). Its definitions
-   stay for the model to read, and no validator evaluates them.
+   reference turned into words (`Defined by #/$defs/Filter`), then, if it still
+   is, each `format` and `multipleOf`. Its definitions stay for the model to
+   read, and no validator evaluates them.
 4. `input_schema`: an input schema still over a budget becomes
    `{ type: "object" }`, and the tool's description says so.
 

@@ -191,7 +191,7 @@ const accessGrant: Record<string, unknown> = {
     read_only: {
       type: ["boolean", "null"],
       description:
-        "`true` when no live authorization of an MCP grant carries `mcp:invoke`: the client is refused every action. `null` when the grant holds no refresh token, so its scopes are not known, and for a CLI session.",
+        "`true` when no live authorization of an MCP grant carries `mcp:invoke`: the client is granted no action. An access token issued before its scopes were narrowed may still act until it expires, within an hour. `null` when the grant holds no refresh token, so its scopes are not known, and for a CLI session.",
     },
     lastUsedAt: nullableDate,
     createdAt: { type: "string", format: "date-time" },

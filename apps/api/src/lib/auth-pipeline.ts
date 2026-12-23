@@ -26,6 +26,7 @@ import { db } from "@appstrate/db/client";
 import { organizations } from "@appstrate/db/schema";
 import { API_KEY_PREFIX, validateApiKey } from "../services/api-keys.ts";
 import { requireOrgContext } from "../middleware/org-context.ts";
+import { mcpOriginGuard } from "../middleware/mcp-origin.ts";
 import { requirePlatformRealm } from "../middleware/realm-guard.ts";
 import { isEndUserInSpace } from "../services/end-users.ts";
 import { ApiError, unauthorized } from "./errors.ts";
@@ -37,7 +38,7 @@ import {
 } from "./auth-cookies.ts";
 import { authChallengeResponder } from "./auth-challenges.ts";
 import { enforceResourceAudience } from "./protected-resources.ts";
-import { mcpBindingOfPath } from "./audiences.ts";
+import { MCP_RESOURCE_PREFIX, mcpBindingOfPath } from "./audiences.ts";
 import { dispatchPin } from "./internal-dispatch.ts";
 import { adoptViewAs, orgHalfFor, resolveViewAs, viewAsTransportGuard } from "./view-as.ts";
 import { principalGrants } from "./principal-permissions.ts";
@@ -120,9 +121,16 @@ function oauthRateLimitResponse(path: string, res: Response): Response {
 export function applyAuthPipeline(app: Hono<AppEnv>, opts: AuthPipelineOptions): void {
   const { publicPaths, authStrategies } = opts;
 
+  // Ahead of authentication: MCP requires the `Origin` of every connection to be checked. The CORS
+  // middleware the caller mounts first has already answered a preflight. Same patterns as the
+  // routes, so a path that reaches one cannot miss its guard.
+  const originGuard = mcpOriginGuard();
+  app.use(`${MCP_RESOURCE_PREFIX}/*`, originGuard);
+  app.use("/api/runs/:id/mcp", originGuard);
+
   // Resource-server auth-challenge responder: attaches a registered
   // `WWW-Authenticate` to a 401/403 on a matching path (RFC 9728 §5.1 / MCP
-  // spec). Mounted first so it wraps both the auth 401 and route 403 below.
+  // spec). Mounted ahead of auth so it wraps both the auth 401 and route 403 below.
   // Generic + no-op when nothing is registered.
   app.use("*", authChallengeResponder());
 

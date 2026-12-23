@@ -132,6 +132,7 @@ describe("renderConsentPage", () => {
       clientName: `<img src=x>`,
       scopes: ["openid", "runs:read", `<evil>`],
       clientLevel: "space",
+      mcpBound: false,
       selfRegistered: null,
       action: "/api/oauth/consent?state=x",
     }).value;
@@ -149,6 +150,7 @@ describe("renderConsentPage", () => {
       clientName: "Acme",
       scopes: ["openid", "agents:run", "integrations:connect"],
       clientLevel: "space",
+      mcpBound: false,
       selfRegistered: null,
       action: "/x",
     }).value;
@@ -163,6 +165,7 @@ describe("renderConsentPage", () => {
       clientName: "Acme",
       scopes: ["openid"],
       clientLevel: "space",
+      mcpBound: false,
       selfRegistered: null,
       action: "/x",
     }).value;
@@ -178,10 +181,27 @@ describe("renderConsentPage", () => {
       clientName: "Admin",
       scopes: ["openid"],
       clientLevel: "instance",
+      mcpBound: false,
       selfRegistered: null,
       action: "/x",
     }).value;
     expect(out.replace(/\s+/g, " ")).toContain("elle agit avec vos propres droits");
+  });
+
+  it("says what the MCP scopes allow an operator's instance client bound to an MCP resource", () => {
+    const page = (scopes: string[]) =>
+      renderConsentPage({
+        ...DEFAULT_PROPS,
+        clientName: "Admin",
+        scopes,
+        clientLevel: "instance",
+        mcpBound: true,
+        selfRegistered: null,
+        action: "/x",
+      }).value.replace(/\s+/g, " ");
+    expect(page(["openid", "mcp:read"])).toContain("Accès en lecture seule");
+    expect(page(["mcp:read", "mcp:invoke"])).toContain("tout ce que votre rôle");
+    expect(page(["openid"])).not.toContain('class="notice"');
   });
 
   const selfRegisteredPage = (
@@ -193,6 +213,7 @@ describe("renderConsentPage", () => {
       clientName: "Claude Code",
       scopes,
       clientLevel: "instance",
+      mcpBound: true,
       selfRegistered,
       action: "/x",
     }).value.replace(/\s+/g, " ");
@@ -248,6 +269,7 @@ describe("renderConsentPage", () => {
       clientName: "Acme",
       scopes: ["openid", "runs:read"],
       clientLevel: level,
+      mcpBound: false,
       selfRegistered: null,
       action: "/x",
     }).value;
@@ -294,6 +316,7 @@ describe("page branding + CSRF", () => {
       clientName: "Acme",
       scopes: ["openid"],
       clientLevel: "space",
+      mcpBound: false,
       selfRegistered: null,
       action: "/api/oauth/consent",
       csrfToken: "tok_consent",
@@ -337,6 +360,7 @@ describe("page branding + CSRF", () => {
       clientName: "Acme",
       scopes: ["openid"],
       clientLevel: "space",
+      mcpBound: false,
       selfRegistered: null,
       action: "/x",
       branding,

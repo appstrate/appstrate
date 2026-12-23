@@ -6732,7 +6732,7 @@ export interface components {
             };
             /** @description Live authorizations held under the grant (devices sharing one MCP client). */
             session_count: number;
-            /** @description `true` when no live authorization of an MCP grant carries `mcp:invoke`: the client is refused every action. `null` when the grant holds no refresh token, so its scopes are not known, and for a CLI session. */
+            /** @description `true` when no live authorization of an MCP grant carries `mcp:invoke`: the client is granted no action. An access token issued before its scopes were narrowed may still act until it expires, within an hour. `null` when the grant holds no refresh token, so its scopes are not known, and for a CLI session. */
             read_only: boolean | null;
             /** Format: date-time */
             lastUsedAt: string | null;
@@ -8226,7 +8226,7 @@ export interface components {
             };
             /** @description Live authorizations held under the grant (devices sharing one MCP client). */
             session_count: number;
-            /** @description `true` when no live authorization of an MCP grant carries `mcp:invoke`: the client is refused every action. `null` when the grant holds no refresh token, so its scopes are not known, and for a CLI session. */
+            /** @description `true` when no live authorization of an MCP grant carries `mcp:invoke`: the client is granted no action. An access token issued before its scopes were narrowed may still act until it expires, within an hour. `null` when the grant holds no refresh token, so its scopes are not known, and for a CLI session. */
             read_only: boolean | null;
             /** Format: date-time */
             lastUsedAt: string | null;
@@ -15102,7 +15102,7 @@ export interface operations {
                             output_schema?: {
                                 [key: string]: unknown;
                             };
-                            /** @description `remote` only, when the server's schemas exceeded the size or the validation-cost bound: the steps applied, in order, so the schemas shown are partial. `output_schema`: dropped; `schema_documentation`: documentation keywords (descriptions, titles, examples, annotations) stripped from `input_schema`; `schema_references`: each `$ref` of `input_schema` written out in its `description`, the definitions staying readable and the server validating what they constrain; `input_schema`: replaced by an empty object schema, the server validating the arguments. */
+                            /** @description `remote` only, when the server's schemas exceeded the size or the validation-cost bound: the steps applied, in order, so the schemas shown are partial. `output_schema`: dropped; `schema_documentation`: documentation keywords (descriptions, titles, examples, annotations) stripped from `input_schema`; `schema_references`: each `$ref` of `input_schema`, then its `format` and `multipleOf` if need be, written out in its `description`, the definitions staying readable and the server validating what they constrain; `input_schema`: replaced by an empty object schema, the server validating the arguments. */
                             schema_reduced?: ("output_schema" | "schema_documentation" | "schema_references" | "input_schema")[];
                             /**
                              * @description `remote` only: the server's `tools/list` could not be read, or not within the listing's wait (20 s, 5 s when resolving a `name`), so the tool is a declared name, without description and with an empty object schema.
@@ -17280,7 +17280,7 @@ export interface operations {
                             system_client_ref: string | null;
                             /** @description False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise. */
                             available: boolean;
-                            /** @description True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin), or when the last token refresh was stopped for that reason: they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration when listed, its `issuer` metadata not read: a token endpoint moved in that metadata alone shows once a refresh was stopped. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded. */
+                            /** @description True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin), or, when it declares an `issuer` alone, when the last token refresh was stopped for that reason: they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration when listed, its `issuer` metadata not read: a token endpoint moved in that metadata alone shows once a refresh was stopped. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded. */
                             server_changed: boolean;
                             /** @description The registered OAuth client_id; `null` for a client that adopts a platform client (the real client_id is a deployment secret, see `client_id_fingerprint`). Display-only; the connect/refresh keyspace is `client_ref`. */
                             client_id: string | null;
@@ -17767,7 +17767,7 @@ export interface operations {
                             system_client_ref: string | null;
                             /** @description False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise. */
                             available: boolean;
-                            /** @description True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin), or when the last token refresh was stopped for that reason: they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration when listed, its `issuer` metadata not read: a token endpoint moved in that metadata alone shows once a refresh was stopped. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded. */
+                            /** @description True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin), or, when it declares an `issuer` alone, when the last token refresh was stopped for that reason: they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration when listed, its `issuer` metadata not read: a token endpoint moved in that metadata alone shows once a refresh was stopped. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded. */
                             server_changed: boolean;
                             /** @description The registered OAuth client_id; `null` for a client that adopts a platform client (the real client_id is a deployment secret, see `client_id_fingerprint`). Display-only; the connect/refresh keyspace is `client_ref`. */
                             client_id: string | null;
@@ -20820,7 +20820,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description `application/problem+json`: `insufficient_scope` — an access token bound to an MCP resource lacks a scope the request needs; `WWW-Authenticate` names the scopes to ask for. `forbidden` — any other refusal (no role in the organization or the space, a token bound to another organization or space): no scope would lift it, and no challenge is sent. */
+            /** @description `application/problem+json`: `insufficient_scope` — an access token bound to an MCP resource lacks a scope the request needs; `WWW-Authenticate` names the scopes to ask for. `forbidden` — any other refusal (no role in the organization or the space, a token bound to another organization or space): no scope would lift it, and no challenge is sent. `application/json`: an `Origin` header that is not an origin of this platform (`APP_URL`, `TRUSTED_ORIGINS`), `null` included: a JSON-RPC error (`-32000`) without an `id`, sent before the credentials are read. A request without the header is not concerned. */
             403: {
                 headers: {
                     /** @description On `insufficient_scope` only: `Bearer error="insufficient_scope"` with the `scope` the request needs and the `resource_metadata` of the endpoint. */
@@ -20828,6 +20828,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        jsonrpc: "2.0";
+                        error: {
+                            code: number;
+                            message: string;
+                            data?: unknown;
+                        };
+                    };
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
@@ -20906,7 +20915,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description `application/problem+json`: `insufficient_scope` — an access token bound to an MCP resource lacks a scope the request needs; `WWW-Authenticate` names the scopes to ask for. `forbidden` — any other refusal (no role in the organization or the space, a token bound to another organization or space): no scope would lift it, and no challenge is sent. `application/json`: an `Origin` header that is not an origin of this platform (`APP_URL`, `TRUSTED_ORIGINS`), `null` included: a JSON-RPC error (`-32000`) without an `id`. A request without the header is served. */
+            /** @description `application/problem+json`: `insufficient_scope` — an access token bound to an MCP resource lacks a scope the request needs; `WWW-Authenticate` names the scopes to ask for. `forbidden` — any other refusal (no role in the organization or the space, a token bound to another organization or space): no scope would lift it, and no challenge is sent. `application/json`: an `Origin` header that is not an origin of this platform (`APP_URL`, `TRUSTED_ORIGINS`), `null` included: a JSON-RPC error (`-32000`) without an `id`, sent before the credentials are read. A request without the header is not concerned. */
             403: {
                 headers: {
                     /** @description On `insufficient_scope` only: `Bearer error="insufficient_scope"` with the `scope` the request needs and the `resource_metadata` of the endpoint. */
@@ -21015,7 +21024,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description `application/problem+json`: `insufficient_scope` — an access token bound to an MCP resource lacks a scope the request needs; `WWW-Authenticate` names the scopes to ask for. `forbidden` — any other refusal (no role in the organization or the space, a token bound to another organization or space): no scope would lift it, and no challenge is sent. */
+            /** @description `application/problem+json`: `insufficient_scope` — an access token bound to an MCP resource lacks a scope the request needs; `WWW-Authenticate` names the scopes to ask for. `forbidden` — any other refusal (no role in the organization or the space, a token bound to another organization or space): no scope would lift it, and no challenge is sent. `application/json`: an `Origin` header that is not an origin of this platform (`APP_URL`, `TRUSTED_ORIGINS`), `null` included: a JSON-RPC error (`-32000`) without an `id`, sent before the credentials are read. A request without the header is not concerned. */
             403: {
                 headers: {
                     /** @description On `insufficient_scope` only: `Bearer error="insufficient_scope"` with the `scope` the request needs and the `resource_metadata` of the endpoint. */
@@ -21023,6 +21032,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        jsonrpc: "2.0";
+                        error: {
+                            code: number;
+                            message: string;
+                            data?: unknown;
+                        };
+                    };
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
@@ -21103,7 +21121,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description `application/problem+json`: `insufficient_scope` — an access token bound to an MCP resource lacks a scope the request needs; `WWW-Authenticate` names the scopes to ask for. `forbidden` — any other refusal (no role in the organization or the space, a token bound to another organization or space): no scope would lift it, and no challenge is sent. `application/json`: an `Origin` header that is not an origin of this platform (`APP_URL`, `TRUSTED_ORIGINS`), `null` included: a JSON-RPC error (`-32000`) without an `id`. A request without the header is served. */
+            /** @description `application/problem+json`: `insufficient_scope` — an access token bound to an MCP resource lacks a scope the request needs; `WWW-Authenticate` names the scopes to ask for. `forbidden` — any other refusal (no role in the organization or the space, a token bound to another organization or space): no scope would lift it, and no challenge is sent. `application/json`: an `Origin` header that is not an origin of this platform (`APP_URL`, `TRUSTED_ORIGINS`), `null` included: a JSON-RPC error (`-32000`) without an `id`, sent before the credentials are read. A request without the header is not concerned. */
             403: {
                 headers: {
                     /** @description On `insufficient_scope` only: `Bearer error="insufficient_scope"` with the `scope` the request needs and the `resource_metadata` of the endpoint. */
@@ -25157,7 +25175,7 @@ export interface operations {
                             system_client_ref: string | null;
                             /** @description False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise. */
                             available: boolean;
-                            /** @description True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin), or when the last token refresh was stopped for that reason: they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration when listed, its `issuer` metadata not read: a token endpoint moved in that metadata alone shows once a refresh was stopped. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded. */
+                            /** @description True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin), or, when it declares an `issuer` alone, when the last token refresh was stopped for that reason: they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration when listed, its `issuer` metadata not read: a token endpoint moved in that metadata alone shows once a refresh was stopped. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded. */
                             server_changed: boolean;
                             /** @description The registered OAuth client_id; `null` for a client that adopts a platform client (the real client_id is a deployment secret, see `client_id_fingerprint`). Display-only; the connect/refresh keyspace is `client_ref`. */
                             client_id: string | null;
@@ -25276,7 +25294,7 @@ export interface operations {
                             system_client_ref: string | null;
                             /** @description False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise. */
                             available: boolean;
-                            /** @description True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin), or when the last token refresh was stopped for that reason: they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration when listed, its `issuer` metadata not read: a token endpoint moved in that metadata alone shows once a refresh was stopped. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded. */
+                            /** @description True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin), or, when it declares an `issuer` alone, when the last token refresh was stopped for that reason: they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration when listed, its `issuer` metadata not read: a token endpoint moved in that metadata alone shows once a refresh was stopped. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded. */
                             server_changed: boolean;
                             /** @description The registered OAuth client_id; `null` for a client that adopts a platform client (the real client_id is a deployment secret, see `client_id_fingerprint`). Display-only; the connect/refresh keyspace is `client_ref`. */
                             client_id: string | null;
@@ -25403,7 +25421,7 @@ export interface operations {
                             system_client_ref: string | null;
                             /** @description False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise. */
                             available: boolean;
-                            /** @description True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin), or when the last token refresh was stopped for that reason: they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration when listed, its `issuer` metadata not read: a token endpoint moved in that metadata alone shows once a refresh was stopped. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded. */
+                            /** @description True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin), or, when it declares an `issuer` alone, when the last token refresh was stopped for that reason: they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration when listed, its `issuer` metadata not read: a token endpoint moved in that metadata alone shows once a refresh was stopped. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded. */
                             server_changed: boolean;
                             /** @description The registered OAuth client_id; `null` for a client that adopts a platform client (the real client_id is a deployment secret, see `client_id_fingerprint`). Display-only; the connect/refresh keyspace is `client_ref`. */
                             client_id: string | null;
@@ -25529,7 +25547,7 @@ export interface operations {
                             system_client_ref: string | null;
                             /** @description False when the client adopts a platform client the deployment no longer provides: it mints and refreshes nothing, and can only be deleted. True otherwise. */
                             available: boolean;
-                            /** @description True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin), or when the last token refresh was stopped for that reason: they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration when listed, its `issuer` metadata not read: a token endpoint moved in that metadata alone shows once a refresh was stopped. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded. */
+                            /** @description True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin), or, when it declares an `issuer` alone, when the last token refresh was stopped for that reason: they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration when listed, its `issuer` metadata not read: a token endpoint moved in that metadata alone shows once a refresh was stopped. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded. */
                             server_changed: boolean;
                             /** @description The registered OAuth client_id; `null` for a client that adopts a platform client (the real client_id is a deployment secret, see `client_id_fingerprint`). Display-only; the connect/refresh keyspace is `client_ref`. */
                             client_id: string | null;
@@ -34807,6 +34825,23 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description `application/json`: an `Origin` header that is not an origin of this platform (`APP_URL`, `TRUSTED_ORIGINS`), `null` included: a JSON-RPC error (`-32000`) without an `id`, sent before the credentials are read. A request without the header is not concerned. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        jsonrpc: "2.0";
+                        error: {
+                            code: number;
+                            message: string;
+                            data?: unknown;
+                        };
+                    };
+                };
+            };
             /** @description `method_not_allowed` — the stateless server has no GET stream; `Allow: POST`. */
             405: {
                 headers: {
@@ -34895,7 +34930,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description `application/json`: an `Origin` header that is not an origin of this platform (`APP_URL`, `TRUSTED_ORIGINS`), `null` included: a JSON-RPC error (`-32000`) without an `id`. A request without the header is served. */
+            /** @description `application/json`: an `Origin` header that is not an origin of this platform (`APP_URL`, `TRUSTED_ORIGINS`), `null` included: a JSON-RPC error (`-32000`) without an `id`, sent before the credentials are read. A request without the header is not concerned. */
             403: {
                 headers: {
                     [name: string]: unknown;

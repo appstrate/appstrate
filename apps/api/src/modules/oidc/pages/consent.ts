@@ -75,6 +75,8 @@ interface ConsentPageProps {
    * list is described as a limit — see {@link reachNotice}.
    */
   clientLevel: OAuthClientLevel;
+  /** Whether every token this authorization can yield is bound to an MCP resource. */
+  mcpBound: boolean;
   /**
    * Set for a client that registered itself (DCR, CIMD), whose name is its own
    * claim: the `client_id` and the `redirect_uri` of the request being approved.
@@ -107,14 +109,14 @@ const MCP_READ_NOTICE_FR =
  * What the authorization grants beyond the words of the scope list.
  *
  * `org` and `space` tokens carry the scope claim as a ceiling, so the list is
- * the limit it looks like. A self-registered client only ever gets a token
- * bound to an MCP resource, whose two scopes bind (`mcpTokenCeiling`):
- * `mcp:read` alone acts on nothing, `mcp:invoke` acts within the user's live
- * role. Any other `instance` token is the user, whatever its claim names.
+ * the limit it looks like. Of an `instance` token bound to an MCP resource, the
+ * two MCP scopes bind (`mcpTokenCeiling`): `mcp:read` alone acts on nothing,
+ * `mcp:invoke` acts within the user's live role. Any other `instance` token is
+ * the user, whatever its claim names.
  */
 function reachNotice(props: ConsentPageProps): string | undefined {
   if (props.clientLevel !== "instance") return undefined;
-  if (!props.selfRegistered) return FULL_REACH_NOTICE_FR;
+  if (!props.mcpBound) return FULL_REACH_NOTICE_FR;
   if (props.scopes.includes("mcp:invoke")) return MCP_INVOKE_NOTICE_FR;
   return props.scopes.includes("mcp:read") ? MCP_READ_NOTICE_FR : undefined;
 }

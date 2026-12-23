@@ -4,14 +4,20 @@
  * What the consent page shows of a client that registered itself, over the real authorize flow:
  * the host this authorization's code goes to, the host of its metadata document, and a warning
  * when the code goes to a program of the user's device. All of it comes from the request the
- * server signed, and a query it did not sign shows nothing.
+ * server signed, and a query it did not sign shows nothing. Of a client an operator provisioned, the
+ * page says what the resources of the request leave its token.
  */
 
 import { afterEach, beforeEach, describe, expect, it, setSystemTime, spyOn } from "bun:test";
 import * as cimdTransport from "@better-auth/cimd/node";
+import { getEnv } from "@appstrate/env";
+import { oauthClient } from "@appstrate/db/schema";
 import { getTestApp } from "../../../../../../test/helpers/app.ts";
-import { truncateAll } from "../../../../../../test/helpers/db.ts";
+import { createTestContext } from "../../../../../../test/helpers/auth.ts";
+import { db, truncateAll } from "../../../../../../test/helpers/db.ts";
 import { flushRedis } from "../../../../../../test/helpers/redis.ts";
+import { getMcpOrgResourceUri } from "../../../../../lib/audiences.ts";
+import mcpModule from "../../../../mcp/index.ts";
 import oidcModule from "../../../index.ts";
 import { resetOidcGuardsLimiters } from "../../../auth/guards.ts";
 import { signedAuthorizationQuery } from "../../helpers/authorization-code-flow.ts";
@@ -142,5 +148,52 @@ describe("consent page of a self-registered client", () => {
     expect((await consentPage(signed)).status).toBe(200);
     setSystemTime(new Date(Date.now() + 3_600_000));
     expect((await consentPage(signed)).status).toBe(400);
+  });
+});
+
+describe("consent page of a client an operator provisioned", () => {
+  const platform = getTestApp();
+  const FULL_REACH = "elle ne le restreint pas";
+  const READ_ONLY = "Accès en lecture seule";
+
+  it("says the scopes limit the token only when every resource asked for is an MCP one", async () => {
+    await truncateAll();
+    await flushRedis();
+    resetOidcGuardsLimiters();
+    const ctx = await createTestContext({ orgSlug: "consentres" });
+    await mcpModule.events!.onOrgCreate!(ctx.orgId, ctx.user.email);
+    const clientId = "operator-client";
+    await db.insert(oauthClient).values({
+      id: clientId,
+      clientId,
+      name: "Operator client",
+      redirectUris: [HTTPS_REDIRECT],
+      scopes: ["openid", "mcp:read"],
+      level: "instance",
+      grantTypes: ["authorization_code"],
+      responseTypes: ["code"],
+      tokenEndpointAuthMethod: "none",
+      requirePKCE: true,
+    });
+    const mcp = getMcpOrgResourceUri(ctx.orgId);
+    const api = getEnv().APP_URL;
+    for (const [resource, said, unsaid] of [
+      [mcp, READ_ONLY, FULL_REACH],
+      [api, FULL_REACH, READ_ONLY],
+      [[mcp, api], FULL_REACH, READ_ONLY],
+      [undefined, FULL_REACH, READ_ONLY],
+    ] as const) {
+      const query = await signedAuthorizationQuery(platform, {
+        clientId,
+        redirectUri: HTTPS_REDIRECT,
+        scope: "openid mcp:read",
+        ...(resource ? { resource } : {}),
+      });
+      const res = await platform.request(`/api/oauth/consent${query}`);
+      expect(res.status).toBe(200);
+      const html = (await res.text()).replace(/\s+/g, " ");
+      expect(html).toContain(said);
+      expect(html).not.toContain(unsaid);
+    }
   });
 });

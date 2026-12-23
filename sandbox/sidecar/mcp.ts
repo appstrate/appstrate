@@ -171,8 +171,6 @@ export function mountMcp(app: Hono, options: MountMcpOptions): void {
           serverInfo: MCP_SERVER_INFO,
           options: {},
           request: c.req.raw,
-          // Its one caller is the platform process, which sends no `Origin`.
-          trustedOrigins: [],
           body: bodyBytes,
           post: parseMcpPost(bodyBytes),
         },

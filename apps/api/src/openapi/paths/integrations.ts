@@ -777,7 +777,7 @@ export const integrationClientsListSchema = {
           server_changed: {
             type: "boolean",
             description:
-              "True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin), or when the last token refresh was stopped for that reason: they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration when listed, its `issuer` metadata not read: a token endpoint moved in that metadata alone shows once a refresh was stopped. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded.",
+              "True when the client's credentials were saved for another authorization server than the one the integration declares now (another `issuer`, or a token endpoint on another origin), or, when it declares an `issuer` alone, when the last token refresh was stopped for that reason: they are not sent there, and connecting through the client is refused with 409 `oauth_client_server_changed` until they are saved again. Judged on the integration's declaration when listed, its `issuer` metadata not read: a token endpoint moved in that metadata alone shows once a refresh was stopped. Always false for an adopted or auto-provisioned client, and for one whose server was not recorded.",
           },
           client_id: {
             type: ["string", "null"],

@@ -137,6 +137,22 @@ describe("sidecar control surface — token authentication", () => {
     }
   });
 
+  it("refuses an Origin on /mcp before the token and the method are looked at", async () => {
+    const app = createApp(makeDeps());
+    for (const [method, token, otherwise] of [
+      ["POST", WRONG_TOKEN, 401],
+      ["GET", WRONG_TOKEN, 401],
+      ["GET", TOKEN, 405],
+    ] as const) {
+      const from = (headers: Record<string, string>) =>
+        app.request("/mcp", withToken({ method, headers: { Host: "sidecar", ...headers } }, token));
+      const refused = await from({ Origin: "https://app.test" });
+      expect(refused.status).toBe(403);
+      expect(await refused.json()).toMatchObject({ jsonrpc: "2.0", error: { code: -32000 } });
+      expect((await from({})).status).toBe(otherwise);
+    }
+  });
+
   it("denies by default: a sidecar with NO configured token authenticates nobody", async () => {
     // A sidecar that was never handed a token cannot tell the platform from the
     // integration runners on its network, so it must answer neither. The

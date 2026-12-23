@@ -42,8 +42,12 @@ function ClientBadge({
 export function ClientCell({ client }: { client: IntegrationClient }) {
   const { t } = useTranslation("settings");
   const name = clientDisplayName(client);
-  // A changed server is told once: the refresh stopped for it is no provider's refusal.
-  const refusal = client.server_changed ? null : client.last_refresh_error;
+  // The refresh stopped for a changed server is no provider's refusal: `server_changed` tells it,
+  // for as long as it is true.
+  const refusal =
+    client.server_changed || client.last_refresh_error === "oauth_client_server_changed"
+      ? null
+      : client.last_refresh_error;
   const adopted = client.system_client_ref !== null;
   return (
     <div className="min-w-0">

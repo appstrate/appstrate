@@ -131,16 +131,16 @@ describe("the reader's own apps here", () => {
     ]);
   });
 
-  it("says an app only reads after its origin, and nothing of one that acts or is unknown", () => {
+  it("says an app only reads ahead of its origin, and nothing of one that acts or is unknown", () => {
     const local: Grant = { ...base, client_registration: "dynamic" };
     const org = orgFixture([]);
     const origin = i18n.t("settings:accessGrants.originLocal");
     const sessions = i18n.t("settings:accessGrants.sessionCount", { count: 2 });
     expect(renderPage(org, [{ ...local, read_only: true }])).toContain(
-      `>${origin} · Lecture seule<`,
+      `>Lecture seule · ${origin}<`,
     );
     expect(renderPage(org, [{ ...local, read_only: true, session_count: 2 }])).toContain(
-      `>${origin} · Lecture seule · ${sessions}<`,
+      `>Lecture seule · ${origin} · ${sessions}<`,
     );
     for (const read_only of [false, null]) {
       expect(renderPage(org, [{ ...local, read_only }])).toContain(`>${origin}<`);

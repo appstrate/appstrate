@@ -3,7 +3,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { Hono, type MiddlewareHandler } from "hono";
 import { mountMcp } from "./mcp.ts";
-import type { AppstrateToolDefinition } from "@appstrate/mcp-transport";
+import { untrustedOriginRefusal, type AppstrateToolDefinition } from "@appstrate/mcp-transport";
 import {
   SIDECAR_AUTH_HEADER,
   SIDECAR_CALLING_RUN_HEADER,
@@ -159,6 +159,10 @@ export function createApp(deps: AppDeps): Hono {
   // The `Host` every route answers, checked before anything else. `/mcp` applies the same
   // predicate itself, answering in JSON-RPC.
   app.use("*", controlHostMiddleware(deps.runId, "/mcp"));
+
+  // The Origin rule of MCP covers every connection, one without the token included. The one caller
+  // is the platform process, which sends no `Origin`.
+  app.use("/mcp", async (c, next) => untrustedOriginRefusal(c.req.raw, []) ?? next());
 
   // DENY BY DEFAULT, with `/health` as the single exemption: a route added to this app later is
   // protected without anyone remembering to say so. `/health` discloses one bit (the process

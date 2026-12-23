@@ -152,7 +152,6 @@ async function mcpResponse(req: Request): Promise<Response> {
       serverInfo: { name: "stub", version: "1.0.0" },
       options: {},
       request: req,
-      trustedOrigins: [],
       body,
       post: parseMcpPost(body),
     },

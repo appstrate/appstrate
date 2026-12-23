@@ -25,7 +25,12 @@ async function challengeFor(verifier: string): Promise<string> {
  */
 export async function signedAuthorizationQuery(
   app: TestAppLike,
-  request: { clientId: string; redirectUri: string; scope: string; resource?: string },
+  request: {
+    clientId: string;
+    redirectUri: string;
+    scope: string;
+    resource?: string | readonly string[];
+  },
 ): Promise<string> {
   const query = new URLSearchParams({
     response_type: "code",
@@ -35,8 +40,8 @@ export async function signedAuthorizationQuery(
     state: "signed-authorization-query",
     code_challenge: "a".repeat(43),
     code_challenge_method: "S256",
-    ...(request.resource ? { resource: request.resource } : {}),
   });
+  for (const resource of [request.resource ?? []].flat()) query.append("resource", resource);
   const res = await app.request(`/api/auth/oauth2/authorize?${query}`, {
     headers: { accept: "text/html" },
   });

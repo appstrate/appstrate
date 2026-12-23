@@ -19,7 +19,7 @@
 import type { ServerNotification } from "@modelcontextprotocol/server";
 import type { AppstrateRequestExtra } from "./surface.ts";
 
-export { serveDualEraPost, serveModernPost } from "./server.ts";
+export { serveDualEraPost, serveModernPost, untrustedOriginRefusal } from "./server.ts";
 export type {
   AppstratePromptProvider,
   AppstrateRequestExtra,

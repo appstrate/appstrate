@@ -276,8 +276,8 @@ the client.
   permissions remain the real authorization gate.
 - **Browser origins:** a request that carries an `Origin` header is served only
   when that origin is one of the platform's: `APP_URL`, or an entry of
-  `TRUSTED_ORIGINS`. Any other value, `null` included, gets a `403` before any
-  tool runs. The comparison covers the scheme, the host and the port. A client
+  `TRUSTED_ORIGINS`. Any other value, `null` included, gets a `403` before the
+  credentials are read. The comparison covers the scheme, the host and the port. A client
   that is not a browser sends no `Origin` and is not concerned. To call an MCP
   endpoint from a web page of your own, add its origin to
   [`TRUSTED_ORIGINS`](../ENV.md).

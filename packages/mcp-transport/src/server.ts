@@ -109,11 +109,6 @@ interface AuthenticatedPost {
   serverInfo: Implementation;
   options: McpServerOptions;
   request: Request;
-  /**
-   * The web origins whose pages may call the endpoint, as a browser sends them
-   * (`scheme://host[:port]`). Empty when no page calls it.
-   */
-  trustedOrigins: readonly string[];
   body: ArrayBuffer | Uint8Array<ArrayBuffer>;
   /** `parseMcpPost` of `body`. */
   post: McpPost | null;
@@ -122,13 +117,18 @@ interface AuthenticatedPost {
 /**
  * The Origin rule of the Streamable HTTP transport: a present `Origin` that is not trusted is a
  * 403, `null` included, in a JSON-RPC error that has no `id`. A client that is not a browser sends
- * none. The whole origin is compared: the SDK's `originValidationResponse` compares the hostname
- * alone, so every port and scheme of a trusted host would pass.
+ * none. It covers every request of an endpoint, so the endpoint applies it ahead of its
+ * authentication, which {@link serveModernPost} and {@link serveDualEraPost} run behind.
+ *
+ * `trustedOrigins` are the web origins whose pages may call the endpoint, as a browser sends them
+ * (`scheme://host[:port]`); empty when no page calls it. The whole origin is compared: the SDK's
+ * `originValidationResponse` compares the hostname alone, so every port and scheme of a trusted
+ * host would pass.
  */
-function untrustedOriginRefusal({
-  request,
-  trustedOrigins,
-}: Pick<AuthenticatedPost, "request" | "trustedOrigins">): Response | undefined {
+export function untrustedOriginRefusal(
+  request: Request,
+  trustedOrigins: readonly string[],
+): Response | undefined {
   const origin = request.headers.get("origin");
   if (origin === null || trustedOrigins.includes(origin)) return undefined;
   return Response.json(
@@ -142,8 +142,6 @@ export async function serveModernPost(
   input: AuthenticatedPost,
   logger: Pick<Logger, "debug" | "warn">,
 ): Promise<Response> {
-  const refusal = untrustedOriginRefusal(input);
-  if (refusal) return refusal;
   const { tools, serverInfo, options, request, body, post } = input;
   const server = createServer(tools, serverInfo, options);
   const report = (error: Error, status: number | undefined) =>
@@ -174,10 +172,7 @@ export async function serveDualEraPost(
   if (post === null || (await isLegacyRequest(request, post.payload))) {
     // The Tasks extension belongs to 2026-07-28: a 2025 client is neither offered nor served it.
     const options = { ...input.options, tasks: undefined };
-    return (
-      untrustedOriginRefusal(input) ??
-      serveAuthenticatedPost(createServer(tools, serverInfo, options), request, body, post)
-    );
+    return serveAuthenticatedPost(createServer(tools, serverInfo, options), request, body, post);
   }
   return serveModernPost(input, logger);
 }

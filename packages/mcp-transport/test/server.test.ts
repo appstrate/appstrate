@@ -11,7 +11,7 @@ import {
   ProtocolErrorCode,
   ResourceNotFoundError,
   serveDualEraPost,
-  serveModernPost,
+  untrustedOriginRefusal,
   type AppstratePromptProvider,
   type AppstrateRequestExtra,
   type AppstrateResourceProvider,
@@ -114,23 +114,19 @@ const logger = {
     logs.push({ level: "warn", message, data }),
 };
 
-const TRUSTED_ORIGIN = "https://app.test";
-
 /** The endpoint as the platform router drives it: body read first, then served with `served`. */
 async function endpointWith(
   served: AppstrateToolDefinition[],
   request: Request,
-  serve: typeof serveDualEraPost = serveDualEraPost,
 ): Promise<Response> {
   if (request.method !== "POST") return new Response(null, { status: 405 });
   const body = await request.arrayBuffer();
-  return serve(
+  return serveDualEraPost(
     {
       tools: served,
       serverInfo: { name: "dual", version: "1.2.3" },
       options: { instructions: "Use the tools.", resources, skills, prompts },
       request,
-      trustedOrigins: [TRUSTED_ORIGIN],
       body,
       post: parseMcpPost(body),
     },
@@ -392,68 +388,36 @@ describe("serveDualEraPost — modern wire", () => {
   });
 });
 
-describe("Origin of a POST", () => {
-  let calls = 0;
-  const counted: AppstrateToolDefinition[] = [
-    {
-      descriptor: { name: "count", inputSchema: { type: "object" } },
-      handler: async () => {
-        calls++;
-        return { content: [{ type: "text", text: "counted" }] };
-      },
-    },
-  ];
-  const call = { name: "count", arguments: {} };
-  const eras = [
-    ["2026-07-28 alone", serveModernPost, () => modernRequest("tools/call", call)],
-    ["dual, 2026-07-28 request", serveDualEraPost, () => modernRequest("tools/call", call)],
-    [
-      "dual, 2025 request",
-      serveDualEraPost,
-      () => legacyRequest({ jsonrpc: "2.0", id: 1, method: "tools/call", params: call }),
-    ],
-  ] as const;
+describe("untrustedOriginRefusal", () => {
+  const TRUSTED = ["https://app.test"];
+  const refusal = (origin: string | undefined) =>
+    untrustedOriginRefusal(
+      new Request(URL_, { headers: origin === undefined ? {} : { origin } }),
+      TRUSTED,
+    );
 
-  async function send(
-    serve: typeof serveDualEraPost,
-    request: Request,
-    origin: string | undefined,
-  ): Promise<Response> {
-    const headers = new Headers(request.headers);
-    if (origin !== undefined) headers.set("origin", origin);
-    calls = 0;
-    return endpointWith(counted, new Request(request, { headers }), serve);
-  }
+  it("lets a request without Origin and one of a trusted origin through", () => {
+    expect(refusal(undefined)).toBeUndefined();
+    expect(refusal("https://app.test")).toBeUndefined();
+  });
 
-  for (const [name, serve, request] of eras) {
-    it(`${name}: serves a request without Origin and one of a trusted origin`, async () => {
-      for (const origin of [undefined, TRUSTED_ORIGIN]) {
-        const response = await send(serve, request(), origin);
-        expect(response.status).toBe(200);
-        expect((await rpc(response)).result.content).toEqual([{ type: "text", text: "counted" }]);
-        expect(calls).toBe(1);
-      }
-    });
-
-    it(`${name}: answers any other origin 403 before the tool runs, in an error without id`, async () => {
-      for (const origin of [
-        "https://elsewhere.test",
-        "null",
-        "",
-        "http://app.test",
-        "https://app.test:8443",
-        "https://app.test.elsewhere.test",
-      ]) {
-        const response = await send(serve, request(), origin);
-        expect(response.status).toBe(403);
-        expect(await response.json()).toEqual({
-          jsonrpc: "2.0",
-          error: { code: -32000, message: expect.any(String) },
-        });
-        expect(calls).toBe(0);
-      }
-    });
-  }
+  it("answers any other origin 403, in an error without id", async () => {
+    for (const origin of [
+      "https://elsewhere.test",
+      "null",
+      "",
+      "http://app.test",
+      "https://app.test:8443",
+      "https://app.test.elsewhere.test",
+    ]) {
+      const response = refusal(origin);
+      expect(response?.status).toBe(403);
+      expect(await response!.json()).toEqual({
+        jsonrpc: "2.0",
+        error: { code: -32000, message: expect.any(String) },
+      });
+    }
+  });
 });
 
 describe("serveDualEraPost — per-request surfaces", () => {

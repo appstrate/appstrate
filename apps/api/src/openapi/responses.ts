@@ -150,11 +150,11 @@ export const MCP_TRANSPORT_400_DESCRIPTION =
 
 export const mcpTransport400Content = jsonRpcErrorContent({ type: ["string", "number", "null"] });
 
-/** The refusal of a POST whose `Origin` is not trusted, before any tool runs. */
+/** The refusal of a request whose `Origin` is not trusted, ahead of its authentication. */
 export const MCP_UNTRUSTED_ORIGIN_DESCRIPTION =
   "an `Origin` header that is not an origin of this platform (`APP_URL`, `TRUSTED_ORIGINS`), " +
-  "`null` included: a JSON-RPC error (`-32000`) without an `id`. A request without the header is " +
-  "served";
+  "`null` included: a JSON-RPC error (`-32000`) without an `id`, sent before the credentials are " +
+  "read. A request without the header is not concerned";
 
 export const mcpUntrustedOriginContent = jsonRpcErrorContent();
 

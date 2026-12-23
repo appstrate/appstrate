@@ -97,9 +97,10 @@ export function useMcpGrantColumns<T extends AccessGrant>(
       identity: true,
       cell: (grant) => {
         const name = grantLabel(grant, t);
+        // What the client may do comes first: a narrow column cuts the end of the line.
         const second = [
-          grantOriginLabel(grant, t),
           grant.read_only && t("accessGrants.readOnly"),
+          grantOriginLabel(grant, t),
           grant.session_count > 1 && t("accessGrants.sessionCount", { count: grant.session_count }),
         ]
           .filter(Boolean)

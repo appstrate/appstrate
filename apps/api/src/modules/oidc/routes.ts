@@ -36,6 +36,7 @@ import { logger } from "../../lib/logger.ts";
 import { EncryptionKeyUnavailableError } from "../../lib/stored-credential.ts";
 import { getClientIp } from "../../lib/client-ip.ts";
 import { appendSetCookies, getSessionForwardingCookies } from "../../lib/auth-cookies.ts";
+import { parseMcpResourceUri } from "../../lib/audiences.ts";
 import { getPublicAppOrigin } from "../../lib/public-url.ts";
 import { db } from "@appstrate/db/client";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@appstrate/db/password-policy";
@@ -2148,13 +2149,17 @@ export function createOidcRouter() {
         400,
       );
     }
+    const selfRegistered = await isSelfServiceClient(client.clientId);
+    // A token request may name any of these resources, and no other.
+    const resources = url.searchParams.getAll("resource");
     const body = renderConsentPage({
       clientName: client.name ?? client.clientId,
       scopes: (url.searchParams.get("scope") ?? "openid").split(/\s+/).filter(Boolean),
       clientLevel: client.level,
-      selfRegistered: (await isSelfServiceClient(client.clientId))
-        ? { clientId: client.clientId, redirectUri }
-        : null,
+      // A self-registered client is granted no other kind of token, whatever its request names.
+      mcpBound:
+        selfRegistered || (resources.length > 0 && resources.every((r) => parseMcpResourceUri(r))),
+      selfRegistered: selfRegistered ? { clientId: client.clientId, redirectUri } : null,
       action: `/api/oauth/consent${url.search}`,
       branding: ctx.branding,
       csrfToken: ctx.csrfToken,

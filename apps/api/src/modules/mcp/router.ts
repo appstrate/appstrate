@@ -18,7 +18,8 @@
  * authenticated (session cookie, API key, or OIDC Bearer), the audience check
  * confirms a Bearer token is bound to THIS endpoint's resource, and the org-context
  * middleware membership-checks and pins the org — all before any tool runs. An
- * unauthenticated request is rejected with the standard platform 401.
+ * unauthenticated request is rejected with the standard platform 401. Ahead of it all, a
+ * page of an untrusted origin is refused (`mcpOriginGuard`).
  * `requireModulePermission("mcp", "read")` then gates access, and an org guard
  * asserts the resolved org equals `:org` (defence in depth, and the
  * authoritative check for API-key callers whose org comes from the key, not the
@@ -77,7 +78,6 @@ import type { SpaceScope } from "../../lib/scope.ts";
 import { enterSpaceById } from "../../middleware/space-context.ts";
 import { rateLimitMcp } from "../../middleware/rate-limit.ts";
 import { logger } from "../../lib/logger.ts";
-import { getAppConfig } from "../../lib/app-config.ts";
 import { getPublicAppOrigin } from "../../lib/public-url.ts";
 import { registerAuthChallenge } from "../../lib/auth-challenges.ts";
 import { registerProtectedResourceFamily } from "../../lib/protected-resources.ts";
@@ -915,7 +915,6 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
           tasks,
         },
         request: c.req.raw,
-        trustedOrigins: getAppConfig().trustedOrigins,
         body: await c.req.arrayBuffer(),
         post: c.get("mcpPost") ?? null,
       },
@@ -929,8 +928,8 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
   // (GET) and has no session to terminate (DELETE), so POST is the only
   // meaningful verb. Reject everything else with 405 + `Allow: POST` rather
   // than letting the SDK open a dangling GET SSE stream that never receives a
-  // message. Auth still runs first (global pipeline), so an unauthenticated
-  // request of any verb is rejected with 401 before reaching here.
+  // message. The `Origin` check and auth still run first (global pipeline), so an
+  // untrusted page is answered 403 and an unauthenticated request 401, whatever the verb.
   const notAllowed = () => {
     throw methodNotAllowed(["POST"]);
   };

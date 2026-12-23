@@ -902,6 +902,26 @@ describe("run MCP server", () => {
       expect(await runTranscript(run.id)).toHaveLength(2);
     });
 
+    it("answers an untrusted Origin 403 before the signature and the method are looked at", async () => {
+      const run = await seedRemoteRun();
+      for (const [method, refused] of [
+        ["POST", 401],
+        ["GET", 405],
+      ] as const) {
+        const from = (headers: Record<string, string>) =>
+          app.request(path(run.id), { method, headers });
+        const res = await from({ Origin: "https://elsewhere.test" });
+        expect(res.status).toBe(403);
+        expect(await res.json()).toEqual({
+          jsonrpc: "2.0",
+          error: { code: -32000, message: expect.any(String) },
+        });
+        for (const headers of [{}, { Origin: getEnv().APP_URL }] as Record<string, string>[]) {
+          expect((await from(headers)).status).toBe(refused);
+        }
+      }
+    });
+
     it("answers 429 past the per-minute budget of one run", async () => {
       const run = await seedRemoteRun();
       const limited = limitedApp();
