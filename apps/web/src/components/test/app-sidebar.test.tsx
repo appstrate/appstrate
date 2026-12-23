@@ -256,6 +256,37 @@ describe("the drawer's footer", () => {
   });
 });
 
+describe("the credit gauge", () => {
+  afterEach(() => {
+    appConfig.features = {};
+  });
+
+  const render = (product: "studio" | "chat", usage_percent: number) => {
+    const queryClient = memberSpaceClient([testSpace("spc_a", ["runs:read", "billing:read"])]);
+    queryClient.setQueryData(
+      ["get", "/api/billing", { params: { header: { "X-Org-Id": "org_1" } } }],
+      { usage_percent, credits_used: usage_percent, credit_quota: 100 },
+    );
+    return renderInSpace(
+      <SidebarProvider>
+        <AppSidebar product={product} />
+      </SidebarProvider>,
+      { spanning: false, queryClient },
+    );
+  };
+
+  it("warns from 70 % in both products, at the foot, above the profile", () => {
+    appConfig.features = { billing: true };
+    for (const product of ["chat", "studio"] as const) {
+      const html = render(product, 70);
+      const gauge = html.indexOf('href="/o/acme/settings/billing"');
+      expect(gauge).toBeGreaterThan(html.indexOf('data-sidebar="footer"'));
+      expect(gauge).toBeLessThan(html.indexOf('aria-label="Menu utilisateur"'));
+      expect(render(product, 69)).not.toContain("/o/acme/settings/billing");
+    }
+  });
+});
+
 describe("the space's settings entry", () => {
   const render = (product: "studio" | "chat") =>
     renderInSpace(

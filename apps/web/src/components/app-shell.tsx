@@ -97,15 +97,13 @@ export function AppSidebar({ product }: { product: "studio" | "chat" }) {
               )
             )
           ) : (
-            <>
-              <NavOrg />
-              <SidebarCredits />
-            </>
+            <NavOrg />
           )}
         </SidebarContent>
         <SidebarFooter className="gap-0 p-0">
           {/* Desktop only: a phone's drawer keeps its whole height for the navigation. */}
           {!isMobile && <SidebarTips />}
+          <SidebarCredits />
           <div className="border-sidebar-border border-t p-2">
             <NavUser variant="row" />
           </div>

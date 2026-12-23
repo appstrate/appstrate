@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The credit gauge shows where the billing tab it links to opens: the billing
- * module loaded and `billing:read` granted. Anywhere else it is not drawn.
+ * The credit gauge shows from the warning threshold, where the billing tab it links to opens: the
+ * billing module loaded and `billing:read` granted. Anywhere else it is not drawn.
  */
 
 import { afterEach, describe, expect, it } from "bun:test";
@@ -21,19 +21,20 @@ await i18n.changeLanguage("fr");
 
 const ORG_ID = "org_credits";
 
-const account: components["schemas"]["BillingAccount"] = {
+const billing = (usage_percent: number): components["schemas"]["BillingAccount"] => ({
   plan: { id: "starter", name: "Starter" },
   plans: [],
-  usage_percent: 42,
-  credits_used: 420,
+  usage_percent,
+  credits_used: usage_percent * 10,
   credit_quota: 1000,
   period_end: null,
   status: "active",
   plan_action: "plan-change",
   upgrades: [],
-};
+});
 
-function gauge(permissions: string[]): string {
+/** The gauge at `usage` percent of the quota, `null` while billing is still being read. */
+function gauge(permissions: string[], usage: number | null = 70): string {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } });
   const org: components["schemas"]["Organization"] = {
     id: ORG_ID,
@@ -47,11 +48,13 @@ function gauge(permissions: string[]): string {
     createdAt: "2026-09-05T00:00:00Z",
   };
   queryClient.setQueryData(["orgs"], [org]);
-  queryClient.setQueryData(
-    $api.queryOptions("get", "/api/billing", { params: { header: { "X-Org-Id": ORG_ID } } })
-      .queryKey,
-    account,
-  );
+  if (usage !== null) {
+    queryClient.setQueryData(
+      $api.queryOptions("get", "/api/billing", { params: { header: { "X-Org-Id": ORG_ID } } })
+        .queryKey,
+      billing(usage),
+    );
+  }
   // No space: the organization's grants decide.
   return renderInSpace(<SidebarCredits />, {
     queryClient,
@@ -72,8 +75,14 @@ describe("the sidebar credit gauge", () => {
     const html = gauge(["billing:read"]);
     expect(html).toContain('href="/o/acme/settings/billing"');
     expect(html).toContain('role="progressbar"');
-    expect(html).toContain('aria-valuenow="42"');
+    expect(html).toContain('aria-valuenow="70"');
     expect(html).toContain("Crédits");
+  });
+
+  it("is not drawn below 70 % of the quota, nor while billing is read", () => {
+    appConfig.features.billing = true;
+    expect(gauge(["billing:read"], 69)).toBe("");
+    expect(gauge(["billing:read"], null)).toBe("");
   });
 
   it("is not drawn without billing:read", () => {
