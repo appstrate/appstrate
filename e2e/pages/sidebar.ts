@@ -2,9 +2,11 @@
 
 import { expect, type Locator, type Page } from "@playwright/test";
 import { inStudioOf, orgPath, underPath } from "../helpers/addresses.ts";
+import { menuItem } from "../helpers/menu.ts";
 
 /**
- * Page Object for the organisation and workspace switcher (`OrgSwitcher`).
+ * Page Object for the sidebar: the organisation and workspace switcher (`OrgSwitcher`), the product
+ * switch and the profile's menu.
  *
  * The switcher is a two-column popover: organisations on the left, the
  * workspaces of the current organisation on the right. Clicking another
@@ -126,6 +128,23 @@ export class Sidebar {
     await this.clickSpaceItem(
       this.dropdownMenu.getByRole("button", { name: "Tous les espaces", exact: true }),
     );
+  }
+
+  /** Open the profile's menu, at the foot of the sidebar in both products. */
+  async openProfileMenu() {
+    await this.page.getByRole("button", { name: "Menu utilisateur", exact: true }).click();
+    await expect(menuItem(this.page, "Déconnexion", { exact: true })).toBeVisible();
+  }
+
+  /** The group of the open profile's menu about the organisation, named after it. */
+  organizationSection(orgName: string) {
+    return this.page.getByRole("group", { name: orgName, exact: true });
+  }
+
+  /** Open the profile's menu and follow the entry `name`. */
+  async followProfileEntry(name: string) {
+    await this.openProfileMenu();
+    await menuItem(this.page, name, { exact: true }).click();
   }
 
   private async clickSpaceItem(item: Locator) {
