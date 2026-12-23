@@ -21,7 +21,7 @@
  * One semantic, four shapes — the read-all test itself, a WHERE fragment for
  * the queries that list, an ownership test for a loaded row, and the assertion
  * that turns it into the 404 a handler throws. Nothing re-derives ownership on
- * its own. Continuing a run asks more than reading it: {@link continuesRun}.
+ * its own. Continuing or replaying a run asks more than reading it: {@link continuesRun}.
  */
 
 import type { Context } from "hono";
@@ -68,11 +68,12 @@ export function readsRun(
 }
 
 /**
- * Whether a caller holding `permissions` in a run's space may continue that loaded run. The new run
- * is told the whole exchange, so the caller must read all of it: the run, and what it was given
- * (its input, its task), which `agents:read` shows. Its own runs are the exception, without which a
- * `runner` could hold no conversation: one it did not launch by hand (a schedule that runs as it, a
- * run of its API key's creator) can so tell it an input it is not shown.
+ * Whether a caller holding `permissions` in a run's space may continue that loaded run, or replay it
+ * (`rerun_from`). The new run is told the whole exchange, or given the same input, so the caller must
+ * read all of it: the run, and what it was given (its input, its task), which `agents:read` shows.
+ * Its own runs are the exception, without which a `runner` could hold no conversation: one it did not
+ * launch by hand (a schedule that runs as it, a run of its API key's creator) can so tell it an input
+ * it is not shown.
  */
 export function continuesRun(
   permissions: ReadonlySet<string>,

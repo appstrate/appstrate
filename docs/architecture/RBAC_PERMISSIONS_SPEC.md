@@ -136,7 +136,10 @@ Run visibility does not grant access to an agent's imposed input values. Without
 `agents:read`, registered-agent run responses return `input: null`, including launch,
 lists, cancellation and long polling. This also protects historical values after
 locks change or an agent is reactivated. Inline inputs remain visible; execution
-and authorized server-side reruns retain the complete stored input.
+and authorized server-side reruns retain the complete stored input. `rerun_from`
+hands that input to a new run, so replaying a run the caller did not launch takes
+`agents:read` beside `runs:read-all`, and replaying one's own a right to read runs
+(`continuesRun`, `lib/run-visibility.ts`).
 
 ### 3.4 Permission vocabulary by level
 

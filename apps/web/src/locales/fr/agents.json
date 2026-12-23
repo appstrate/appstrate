@@ -337,6 +337,7 @@
   "runs.deletedAgentBadge": "Supprimé",
   "runs.deletedAgentTitle": "L'agent source a été supprimé. Le run est conservé pour l'historique mais ne peut plus être relancé.",
   "run.rerun": "Relancer",
+  "run.rerunInputUnreadable": "Ce run a été lancé par quelqu'un d'autre et vous n'avez pas accès à son entrée : vous ne pouvez pas le relancer. Lancez un nouveau run.",
   "run.rerunPreviousDeleted": "Le run que celui-ci poursuivait a été supprimé : il ne peut plus être relancé. Lancez un nouveau run.",
   "run.rerunPreviousUnreadable": "Ce run poursuit un run auquel vous n'avez pas accès : seul quelqu'un qui y a accès peut le relancer. Lancez un nouveau run.",
   "run.rerunPreviousDraft": "Ce run poursuit un run du brouillon de l'agent : seul quelqu'un qui peut modifier l'agent peut le relancer. Lancez un nouveau run.",

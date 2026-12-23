@@ -4,6 +4,7 @@ import { useCallback, useMemo, useEffect, useState } from "react";
 import { useParams, useLocation, useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
+import { useStore } from "zustand";
 import { usePackageDetail } from "../hooks/use-packages";
 import { usePackageListCrumb } from "../hooks/use-package-list-crumb";
 import { agentLaunchRefusal } from "../hooks/use-agent-readiness";
@@ -59,6 +60,7 @@ import { isQueryInFlight } from "../lib/query-state";
 import { findModelFallback } from "../lib/run-model-fallback";
 import { findRunErrorReason } from "../lib/run-error";
 import { useStudioPath, useCurrentSpaceId, useCurrentOrgId } from "../hooks/use-scope";
+import { authStore } from "../stores/auth-store";
 import { packageRest } from "../lib/addresses";
 
 const RUN_DETAIL_TABS = ["overview", "journal", "results"] as const;
@@ -93,6 +95,7 @@ function RunDetailBody() {
   const spaceId = useCurrentSpaceId();
   const { can, ready: permissionsReady } = usePermissions();
   const canReadAgent = can("agents:read");
+  const viewerId = useStore(authStore, (s) => s.user?.id);
   // A run PROVES the agent was active here once; it does not prove it still is.
   // Deactivating is an ordinary, reversible gesture now, so "Relancer" answers
   // to the same gate as the detail page's Run button and the card's launcher —
@@ -223,7 +226,12 @@ function RunDetailBody() {
   if (error || !run || !inTree) {
     return <UnreadableDetail kind="run" id={runId ?? ""} error={error} />;
   }
-  const rerunRefusal = agent ? (agentLaunchRefusal(agent) ?? turnReplayRefusal(run, agent)) : null;
+  // The server replays an input for who may read it, or launched the run.
+  const inputUnreadable = !canReadAgent && run.userId !== viewerId;
+  const rerunRefusal = agent
+    ? (agentLaunchRefusal(agent) ??
+      (inputUnreadable ? "run.rerunInputUnreadable" : turnReplayRefusal(run, agent)))
+    : null;
 
   const enrichedRun = inTree.run;
   const knownAgent = qc

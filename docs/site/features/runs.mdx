@@ -73,6 +73,12 @@ curl "https://your-instance/api/runs/run_0194...?wait=55" \
 
 Send `rerun_from` instead of `input`. Files attached through `upload://` are kept as durable `appfile://` references, so a rerun does not need them uploaded again. Inline `data:` files are not replayable (`409 rerun_inline_input_unavailable`): stage them with an upload when the input must be replayable. A rerun of a run that [continued](#continuing-a-run) another one continues that same run again (Preview).
 
+The new run is given what the first one was, so you must be able to read all of it. Any other run answers `404`, as a missing one does:
+
+- With `runs:read`, you can rerun the runs you launched. An API key can rerun those of the person who created it.
+- With `runs:read-all` and `agents:read`, you can rerun every run of the space.
+- An [end-user](/features/end-users) can rerun their own runs.
+
 ### Continuing a run
 
 <Callout type="info" title="Preview">
