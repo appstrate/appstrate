@@ -11,37 +11,26 @@
  * The chat discovers the server's tools via `listTools()` (or its cached surface) and hands them
  * to the wrapper every loop's tools go through (`toolSourceFactories`), as one tool source: one
  * forwarding Pi tool per advertised tool, its result finished by the chat (spaces, connect
- * offers, the turn's large results, images). `start_run` gets a bespoke
- * extension bounded by the turn's deadline, its result blocked on the run's completion (the
- * platform records the run in the turn's transcript at launch). `read_resource` reads a large result the turn kept by
- * range or pattern, and any other resource of the platform server (a skill's files, by
- * `skill://` URI) through `resources/read`.
+ * offers, the turn's large results, images). `start_run` is launched by the chat itself, and
+ * comes with the chat's own `continue_run` (`run-tools.ts`). `read_resource` reads a large result
+ * the turn kept by range or pattern, and any other resource of the platform server (a skill's
+ * files, by `skill://` URI) through `resources/read`.
  */
 
 import { withChatToolCall, type ChatTurnRef } from "../launch-origin.ts";
 import { createCallPresentations, type CallPresentations } from "./call-presentation.ts";
-import {
-  isStartRunTerminalStatus,
-  START_RUN_CHAT_RESUME,
-  type InlineRunModel,
-} from "@appstrate/core/start-run-client";
+import { isStartRunTerminalStatus, type InlineRunModel } from "@appstrate/core/start-run-client";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import {
   ACTIVE_SPACES_META_KEY,
-  defaultMcpSpaceId,
   OPERATION_SPACES_META_KEY,
-  projectActiveInSpaces,
   spaceIdRefusal,
-  type NamedSpace,
 } from "@appstrate/core/mcp-spaces";
-import { canComposeInline, canRunAgents } from "@appstrate/core/permissions";
 import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
-import { formatTurnBudgetNote, turnBudgetNoteBlock } from "@appstrate/core/chat-turn-metadata";
 import {
   isLookupTool,
   readToolPresentation,
   TOOL_PRESENTATION_META_KEY,
-  type ToolPresentation,
 } from "@appstrate/core/mcp-presentation";
 import { parseSkillUri } from "@appstrate/core/skill-address";
 import { SKILL_DEFINITION_META_KEY } from "@appstrate/core/skill-uri";
@@ -60,7 +49,6 @@ import {
 import {
   mcpContentToPi,
   toolSourceFactories,
-  unsafeSchema,
   untilAborted,
   type ExtensionAPI,
   type ExtensionFactory,
@@ -80,84 +68,30 @@ import {
   type ConnectOffer,
   type OfferScope,
 } from "../connect-offer.ts";
-import { startRunStepsWithinTurnBudget } from "../run-budget.ts";
 import { logger } from "../logger.ts";
 import { FILE_NAME_META_KEY, isFileUri } from "@appstrate/core/file-uri";
 import { isRasterImageMime, normalizeMime } from "@appstrate/core/mime";
 import type { FileDelivery } from "../file-input.ts";
+import type { UserEntryBody } from "../user-entry.ts";
 import type { TurnPdfInput } from "./native-pdf.ts";
 import { platformMcpSurfaceCache, type PlatformMcpSurface } from "./mcp-surface-cache.ts";
 import type { TurnLargeResults } from "./large-results.ts";
+import { runToolExtensions, START_RUN_TOOL } from "./run-tools.ts";
+import {
+  toPiToolResult,
+  withTurnBudgetNote,
+  type PiToolResult,
+  type PiTurnBudget,
+  type TextBlock,
+} from "./tool-result.ts";
+import { recordResultSpaces, type TurnSpaces } from "./turn-spaces.ts";
 import {
   LINKED_SUMMARY_FIELD,
   linkedResultSummary,
   type LinkedResultSummary,
 } from "@appstrate/ui/transcript/tool-result";
 
-const START_RUN_TOOL = "start_run";
 const SEARCH_TOOL = "search";
-
-type TextBlock = { type: "text"; text: string; annotations?: unknown; _meta?: unknown };
-
-/** Pi `AgentToolResult`-shaped payload (text content + structured details). */
-interface PiToolResult {
-  content: Array<TextBlock | { type: "image"; data: string; mimeType: string }>;
-  isError?: true;
-  /**
-   * `content` with a pointer in place of each block whose bytes the transcript never holds (an
-   * image, a PDF): what is stored, and what the next turns send. Absent when it holds none.
-   */
-  persistedContent?: TextBlock[];
-  details: unknown;
-  /**
-   * Typed connect offers for the UI cards — one per connect URL the payload
-   * carried, in walk order; omitted entirely when there were none, so a payload
-   * without connect links stays byte-identical. pi-ai never serializes the
-   * field upstream.
-   * CONTRACT: pi-agent-core preserves unknown result fields across the
-   * `afterToolCall` hook — `finalizeExecutedToolCall` SPREADS the original
-   * result (`{...result, content, details, usage, terminate}`, `agent-loop.js`),
-   * so a configured hook cannot strip this field. Re-check on an SDK bump:
-   * `details` is redacted and nothing would fall back.
-   */
-  connectOffers?: ConnectOffer[];
-  /** Platform-owned metadata for the UI. Remote result text never supplies destinations. */
-  actedSpaceIds?: readonly string[];
-  /** The run the call returned ended, whose end its stored response tells; never stored itself. */
-  endedRunId?: string;
-  terminate?: boolean;
-  /**
-   * The platform marked the result relayed (`_meta["dev.appstrate/relayed"]`): a third party
-   * wrote it whole, so it was passed on verbatim. Persisted beside `connectOffers` (same
-   * contract), so a replay walks the stored text under the scope the live call had.
-   */
-  relayed?: true;
-  /** The platform's `readToolPresentation`: the UI stream's metadata, never the model's. */
-  presentation?: ToolPresentation;
-  /**
-   * What the UI reads of the outcome of a result whose text the turn kept behind a link, read
-   * before the link: its status and failure. Persisted with the output; never the model's.
-   */
-  [LINKED_SUMMARY_FIELD]?: LinkedResultSummary;
-}
-
-/**
- * Wrap an arbitrary payload as a Pi tool result. The channel split is the
- * point. The model-visible channel: `content` is what pi-ai serializes to
- * the MODEL, so connect links are redacted there; the connect URLs surface
- * ONLY through the typed `connectOffers` field the connect cards read.
- * `details` (Pi's in-memory UI channel; stripped before persistence by
- * `tool-response.ts`) carries the redacted payload — the live URLs live in
- * exactly one place.
- */
-export function toPiToolResult(payload: unknown, scope: OfferScope): PiToolResult {
-  const { redacted, offers } = scope(payload);
-  return {
-    content: [{ type: "text", text: JSON.stringify(redacted) }],
-    details: redacted,
-    ...(offers.length > 0 ? { connectOffers: offers } : {}),
-  };
-}
 
 /**
  * Adapt an MCP `CallToolResult` to Pi's `AgentToolResult` (every block as text). `scope` says
@@ -318,48 +252,6 @@ interface PlatformMcpTools {
   close(): Promise<void>;
 }
 
-/**
- * The hosting turn's budget, as the tool layer sees it: an absolute deadline
- * (propagated into every `start_run`) plus the live model-call count (so each
- * tool result can tell the model where it stands — A5).
- */
-export interface PiTurnBudget {
-  /** Absolute instant this turn ends. */
-  deadlineAt: number;
-  /** Model calls started so far in the turn (`TranscriptDriver.modelCalls`). */
-  stepCount: () => number;
-  /**
-   * Trace attribution, and the origin of every run this turn launches, so an orphaned run can
-   * still report back (C3) and the turn's transcript learns each run its calls launch.
-   */
-  turn: ChatTurnRef;
-  /** Clock seam (tests inject a fixed now). */
-  now?: () => number;
-}
-
-/**
- * What a conversation's connection needs from it: the spaces a call may name (on the
- * organization endpoint, `/api/mcp/o/:org`, each space-acting tool takes a `space_id`; a
- * limited conversation's are its origin space alone), and the record of the spaces the
- * conversation touched.
- */
-export interface TurnSpaces {
-  /** Defaults apply only to the current turn and remain subject to its reachable spaces. */
-  originSpaceId?: string;
-  /** The turn's spaces, each with the caller's effective permissions there. */
-  spaces: readonly (NamedSpace & { permissions: readonly string[] })[];
-  /**
-   * Record `spaceId` (one of `spaces`) on the session. Throws when it cannot be recorded, and
-   * the call fails.
-   */
-  touch(spaceId: string): Promise<void>;
-  /**
-   * The space of the file `uri` names. A missing file names none, nor does one the conversation
-   * holds: it is reached through its container, not a space.
-   */
-  fileSpace(uri: string): Promise<string | undefined>;
-}
-
 type BuildPlatformMcpToolsOptions = {
   /** Platform MCP endpoint (`/api/mcp/o/:org?renders_cards=true`). */
   url: string;
@@ -367,16 +259,21 @@ type BuildPlatformMcpToolsOptions = {
   organization: TurnSpaces;
   /** Auth + org headers (short-lived MCP loopback bearer + org id). */
   headers: Record<string, string>;
-  /** Cancellation for tool calls + the start_run poll loop. */
+  /**
+   * The parts of the message the turn answers, for `continue_run` to send its text; absent when
+   * the turn answers none (the end of a run opened it).
+   */
+  userParts?: UserEntryBody["parts"];
+  /** Cancellation for tool calls + the poll loop of the run tools. */
   signal: AbortSignal;
-  /** Turn deadline + step counter — bounds start_run and feeds the budget note. */
+  /** Turn deadline + step counter — bounds the run tools and feeds the budget note. */
   turnBudget: PiTurnBudget;
   /**
    * Transport for every platform hop the tool layer makes. Production passes the platform's
    * in-process dispatch, so the MCP connect (pinned to 2026-07-28: `server/discover`, then
-   * `tools/list`) AND each `start_run`'s launch POST + poll loop re-enter the Hono app
+   * `tools/list`) AND each run tool's launch POST + poll loop re-enter the Hono app
    * directly instead of opening real loopback TCP connections to this same process.
-   * `start_run` is the heavier half by far — a turn's connect is `server/discover` plus, on
+   * A launch is the heavier half by far — a turn's connect is `server/discover` plus, on
    * an uncached surface, `tools/list`, a single run is one launch plus a poll per ~55 s of
    * wait. Auth and RBAC still run on every hop — `dispatch` goes through the full pipeline —
    * so this trades sockets for latency, not safety.
@@ -400,42 +297,6 @@ type BuildPlatformMcpToolsOptions = {
    */
   largeResults: TurnLargeResults;
 };
-
-/**
- * Append the turn-budget line to a tool result's MODEL channel (A5).
- *
- * Why the tool result and not the system prompt: the Pi system prompt is built
- * ONCE per session, and pi-ai anchors its Anthropic conversation cache breakpoint
- * on the LAST message of each request — so a per-step note appended as a trailing
- * synthetic message would move the breakpoint every step and never hit the cache
- * again. Written into a tool result the note is frozen into the transcript the
- * moment it is produced, so every later request keeps the exact same prefix and
- * the cache still hits.
- *
- * The note lands in `content`, which the UI parses too (nothing reads `details`),
- * so the payload stops being the only text part. The block is marked
- * (`isTurnBudgetNoteBlock`); readers that want the payload alone drop it by that marker.
- *
- * `nextStep`, what the result asks of the model, opens the note: it is not the reader's either.
- */
-export function withTurnBudgetNote(
-  result: PiToolResult,
-  budget: PiTurnBudget,
-  nextStep?: string,
-): PiToolResult {
-  const now = (budget.now ?? Date.now)();
-  const text = formatTurnBudgetNote({
-    remainingMs: budget.deadlineAt - now,
-    stepsUsed: budget.stepCount(),
-  });
-  const note = turnBudgetNoteBlock(nextStep ? `${nextStep}\n${text}` : text);
-  return {
-    ...result,
-    content: [...result.content, note],
-    // What is stored ends with the note too: the next turns send what the model read.
-    ...(result.persistedContent && { persistedContent: [...result.persistedContent, note] }),
-  };
-}
 
 /**
  * A connected client of the platform MCP server at `opts.url`, authenticated by `opts.headers`.
@@ -519,22 +380,24 @@ export async function buildPlatformMcpTools(
     new Set(forwarded.map((tool) => stripMcpToolPrefix(tool.name))),
   );
   const forwarders = platformToolFactories(forwarded, getClient, opts, callPresentations);
-  // The server's order, `start_run` in its place: the model reads the same tool list.
+  // The server's order, the run tools in the place of its `start_run`. Whatever the conversation
+  // holds: a list that changed between two turns would lose the provider's prompt cache.
   const extensionFactories = [
-    ...surface.tools.map((tool) =>
+    ...surface.tools.flatMap((tool) =>
       tool.name === START_RUN_TOOL
-        ? makeStartRunExtension(tool, {
+        ? runToolExtensions(tool, {
             origin: runOrigin,
             headers: opts.headers,
             organization,
-            // Same seam as the handshake above, and this is the tool that needs
-            // it most: every `start_run` is a launch POST plus a poll loop.
+            userParts: opts.userParts ?? [],
+            // Same seam as the handshake above, and these are the tools that need
+            // it most: every call is a launch POST plus a poll loop.
             fetch: opts.fetch ?? fetch,
             signal: opts.signal,
             turnBudget: opts.turnBudget,
             ...(opts.inlineRunModel ? { inlineRunModel: opts.inlineRunModel } : {}),
           })
-        : forwarders.shift()!,
+        : [forwarders.shift()!],
     ),
     makeReadResourceExtension(getClient, opts),
   ];
@@ -590,32 +453,6 @@ function omitsOptionalSpace(inputSchema: unknown, args: Record<string, unknown>)
     schema.properties?.space_id !== undefined &&
     !(Array.isArray(schema.required) && schema.required.includes("space_id"))
   );
-}
-
-/**
- * Record the spaces a platform result says it read (a search or a configuration refusal),
- * before the result is returned. The refusal that withholds the result when a listed space is not
- * the turn's or cannot be recorded; `undefined` when every one is recorded.
- */
-async function recordResultSpaces(
-  organization: TurnSpaces,
-  listed: unknown,
-): Promise<Record<string, unknown> | undefined> {
-  if (listed === undefined) return undefined;
-  const turnSpaces = new Set(organization.spaces.map((space) => space.id));
-  const ids: unknown[] = Array.isArray(listed) ? listed : [null];
-  const recorded =
-    ids.every((id) => typeof id === "string" && turnSpaces.has(id)) &&
-    (await Promise.all(ids.map((id) => organization.touch(id as string))).then(
-      () => true,
-      () => false,
-    ));
-  return recorded
-    ? undefined
-    : {
-        code: "spaces_not_recorded",
-        error: "The spaces this call read could not be recorded on the conversation.",
-      };
 }
 
 /**
@@ -1048,142 +885,4 @@ async function liveResources(
     }
   }
   return { content, ...(unstored && { persistedContent: stored }) };
-}
-
-/**
- * `start_run` Pi tool: launch a run, wait for it as long as asked and the turn allows, and return
- * the payload the wait ended on. Meanwhile the platform records the run in the turn's transcript (a
- * `run_launched` step naming this call), and a reader follows the run's own transcript.
- */
-function makeStartRunExtension(
-  tool: { name: string; description?: string; inputSchema: unknown },
-  ctx: {
-    origin: string;
-    /** Auth + org headers; the space rides in `X-Space-Id`, set per call from the space it names. */
-    headers: Record<string, string>;
-    /** The spaces one of which each call names. */
-    organization: TurnSpaces;
-    /** Transport for the launch POST and the poll loop — see the option above. */
-    fetch: typeof fetch;
-    signal: AbortSignal;
-    turnBudget: PiTurnBudget;
-    inlineRunModel?: InlineRunModel;
-  },
-): ExtensionFactory {
-  const startRunScope = offerScopeOf(START_RUN_TOOL, {});
-  return (pi: ExtensionAPI) => {
-    pi.registerTool({
-      name: START_RUN_TOOL,
-      label: START_RUN_TOOL,
-      description: tool.description ?? "Launch an Appstrate run.",
-      parameters: unsafeSchema<Record<string, unknown>>(
-        tool.inputSchema as Record<string, unknown>,
-      ),
-      async execute(toolCallId: string, params: unknown, execSignal?: AbortSignal) {
-        // Taken out of the arguments (the shared launch refuses one it does not declare) and
-        // recorded before anything is launched.
-        const { space_id: explicit, ...args } = (params as Record<string, unknown> | null) ?? {};
-        const spaceId =
-          explicit !== undefined
-            ? explicit
-            : defaultMcpSpaceId(
-                ctx.organization.spaces,
-                ctx.organization.originSpaceId,
-                args.kind === "inline",
-              );
-        const canLaunch = ({ permissions }: TurnSpaces["spaces"][number]) => {
-          const has = (permission: string) => permissions.includes(permission);
-          return has("mcp:read") && has("mcp:invoke") && canRunAgents(has);
-        };
-        const eligible = () =>
-          ctx.organization.spaces.filter(
-            (space) =>
-              canLaunch(space) &&
-              (args.kind !== "inline" || canComposeInline((p) => space.permissions.includes(p))),
-          );
-        if (spaceId === undefined) {
-          // The model asks the user which of these spaces, then launches again with it.
-          const allowed = eligible();
-          if (allowed.length > 0)
-            return withTurnBudgetNote(
-              toPiToolResult(spaceIdRefusal(allowed, undefined), startRunScope),
-              ctx.turnBudget,
-            );
-        }
-        const target = ctx.organization.spaces.find((space) => space.id === spaceId);
-        if (spaceId !== undefined && !target) {
-          return withTurnBudgetNote(
-            toPiToolResult(spaceIdRefusal(ctx.organization.spaces, spaceId), startRunScope),
-            ctx.turnBudget,
-          );
-        }
-        if (!target || !canLaunch(target)) {
-          return withTurnBudgetNote(
-            toPiToolResult(
-              {
-                code: "not_granted",
-                error: "Your role does not allow launching and reading this run here.",
-                granted_in: eligible().map(({ id, name }) => ({ id, name })),
-              },
-              startRunScope,
-            ),
-            ctx.turnBudget,
-          );
-        }
-        // REST rechecks the launch grants and can explain a missing inline authoring
-        // permission together with the other spaces where the caller may compose.
-        await ctx.organization.touch(target.id);
-        let finalPayload: Record<string, unknown> = {
-          error: "start_run produced no result",
-        };
-        for await (const step of startRunStepsWithinTurnBudget(args, {
-          origin: ctx.origin,
-          headers: { ...ctx.headers, "x-space-id": target.id },
-          // The launch records this call as the run's origin.
-          fetch: ((input: Parameters<typeof fetch>[0], init?: RequestInit) =>
-            withChatToolCall(ctx.turnBudget.turn, toolCallId, () =>
-              ctx.fetch(input, init),
-            )) as typeof fetch,
-          signal: execSignal ?? ctx.signal,
-          // The chat holds the connect capability itself — the link goes to a
-          // card, never to the model. See `RUN_CONNECT_OFFERS_HEADER` in
-          // `@appstrate/core/start-run-client`.
-          connectOffers: true,
-          ...(ctx.inlineRunModel ? { inlineRunModel: ctx.inlineRunModel } : {}),
-          budget: {
-            turnDeadlineAt: ctx.turnBudget.deadlineAt,
-            ...(ctx.turnBudget.now ? { now: ctx.turnBudget.now } : {}),
-          },
-        })) {
-          finalPayload = step.payload;
-          if (step.isError) {
-            // This tool launches over REST. Restrict its alternatives to the same tool and
-            // record them before any tool result or history can reveal them.
-            const projected = projectActiveInSpaces(step.payload.body, eligible);
-            if (projected) {
-              const unrecorded = await recordResultSpaces(ctx.organization, projected.ids);
-              if (unrecorded) {
-                return withTurnBudgetNote(
-                  toPiToolResult(unrecorded, startRunScope),
-                  ctx.turnBudget,
-                );
-              }
-              finalPayload = { ...step.payload, body: projected.body };
-            }
-          }
-        }
-        // The final step is the call's response, the budget note appended to its `content`.
-        const { id, done } = finalPayload;
-        return withTurnBudgetNote(
-          {
-            ...toPiToolResult(finalPayload, startRunScope),
-            actedSpaceIds: [target.id],
-            ...(done === true && typeof id === "string" && { endedRunId: id }),
-          },
-          ctx.turnBudget,
-          done === false ? START_RUN_CHAT_RESUME : undefined,
-        );
-      },
-    });
-  };
 }

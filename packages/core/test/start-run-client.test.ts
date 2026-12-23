@@ -806,6 +806,20 @@ describe("launchStartRun launch body", () => {
     expect(shaped({ display_name: "Inline", ...own }).dependencies).toEqual(own.dependencies);
   });
 
+  it("kind:inline gives a run that answers in text no default `output`, and keeps one of its own", () => {
+    const manifestOf = (manifest: Record<string, unknown>) => {
+      const args = { kind: "inline", manifest, prompt: "do it" };
+      const result = shapeStartRun(args, { textAnswer: true });
+      if (!result.ok || result.request.kind !== "inline") throw new Error("expected a launch");
+      return result.request.manifest;
+    };
+    const bare = manifestOf({ display_name: "Inline" });
+    expect(bare).not.toHaveProperty("output");
+    expect(bare).toMatchObject({ dependencies: PLATFORM_DEPENDENCY });
+    const output = { schema: { type: "object", properties: { n: { type: "number" } } } };
+    expect(manifestOf({ display_name: "Inline", output })).toMatchObject({ output });
+  });
+
   it("an unknown argument is refused with the arguments of the caller's own tool", () => {
     const refused = shapeStartRun(
       { kind: "inline", files: [] },

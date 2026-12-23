@@ -125,6 +125,8 @@ export interface StartRunClientOptions {
    * for `kind: "agent"`. The route judges it like any explicit `modelId`.
    */
   inlineRunModel?: InlineRunModel;
+  /** As in {@link ShapeStartRunOptions}. */
+  textAnswer?: boolean;
 }
 
 /** What a `start_run` call launches, its arguments checked and its inline manifest completed. */
@@ -158,6 +160,8 @@ interface ShapeStartRunOptions {
    * `@appstrate/platform` ({@link INLINE_MANIFEST_RULE}). Its parent's launch says what it holds.
    */
   childRun?: boolean;
+  /** An INLINE run answers in its last message: its manifest gets no default `output` schema. */
+  textAnswer?: boolean;
   /** The arguments the caller's tool declares besides and has taken off: a refusal lists them too. */
   callerArguments?: readonly string[];
 }
@@ -229,12 +233,11 @@ export const INLINE_MANIFEST_RULE =
  * Turn the concise manifest accepted by `start_run` into the one canonical
  * AFPS manifest sent to the inline-run route, as {@link INLINE_MANIFEST_RULE}
  * states. A `dependencies` or `dependencies.integrations` value that is not an
- * object is left as written, for manifest validation to refuse. `childRun` as in
- * {@link ShapeStartRunOptions}.
+ * object is left as written, for manifest validation to refuse.
  */
 function materializeInlineManifest(
   manifest: Record<string, unknown>,
-  childRun: boolean,
+  { childRun, textAnswer }: ShapeStartRunOptions,
 ): MaterializedManifest {
   const hasOwn = (key: string): boolean => Object.prototype.hasOwnProperty.call(manifest, key);
 
@@ -258,7 +261,7 @@ function materializeInlineManifest(
   if (!hasOwn("name")) defaults.name = derivedName;
   if (!hasOwn("type")) defaults.type = "agent";
   if (!hasOwn("version")) defaults.version = "1.0.0";
-  if (!childRun && !hasOwn("output")) {
+  if (!childRun && !textAnswer && !hasOwn("output")) {
     defaults.output = {
       schema: { type: "object", properties: {}, additionalProperties: true },
     };
@@ -842,7 +845,7 @@ export function shapeStartRun(
               "alongside `manifest` (not inside it).",
       );
     }
-    const materialized = materializeInlineManifest(manifest, opts.childRun ?? false);
+    const materialized = materializeInlineManifest(manifest, opts);
     if (!materialized.manifest) {
       return refuseArguments("invalid_argument", materialized.error, ["manifest"]);
     }
@@ -925,7 +928,7 @@ export async function launchStartRun(
   const signal = opts.signal;
   throwIfAborted(signal);
 
-  const shaped = shapeStartRun(rawArgs);
+  const shaped = shapeStartRun(rawArgs, { textAnswer: opts.textAnswer });
   if (!shaped.ok) return shaped;
   const chosen = shaped.request.kind === "inline" ? opts.inlineRunModel : undefined;
   const refusal = chosen && refuseOverUserModel(shaped.request, chosen);

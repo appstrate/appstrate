@@ -177,6 +177,12 @@ Two input field names have a meaning by convention (Preview):
 
 They are ordinary fields everywhere else: the launch form shows them, a schedule can fill them, and the agent reads them in its **User Input**. A manifest with both is in [Prepare the agent](/api/responses-api#prepare-the-agent). Tell the agent in its prompt how to use `history`, if you declare it.
 
+In the [chat](/using-appstrate/chat#talking-with-an-agent), people can talk to any saved agent. What it declares decides how direct the exchange is (Preview):
+
+- **A `message` field, and no other required field left without a value**: the agent receives the person's words as they are. Otherwise the assistant fills in the inputs itself.
+- **Exactly one file field, if the agent reads documents**: the files attached to a reply go into it. Make it an array to take several. With no file field or with two, the assistant has to read the file and pass on what matters.
+- **An answer in text**: it is shown to the person as the agent wrote it. An agent that declares an `output.schema` always goes through the assistant, which presents the data.
+
 ### Output
 
 The `output` tool takes one argument, `data`, the object to return. When `output.schema` is declared, it is the schema of `data`, and the model sees it in the tool definition. The call is validated in the sandbox and again on the server. A mismatch marks the run `failed`. The payload is still stored, never dropped.

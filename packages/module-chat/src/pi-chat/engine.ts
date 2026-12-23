@@ -56,7 +56,8 @@ import { applyOperationIndexPolicy } from "../operation-index.ts";
 import { logger } from "../logger.ts";
 import { classifyClientTurnError, turnErrorLogIds, type ClientTurnError } from "../turn-error.ts";
 import { fileDelivery } from "../file-input.ts";
-import { buildPlatformMcpTools, type TurnSpaces } from "./mcp-tools.ts";
+import { buildPlatformMcpTools } from "./mcp-tools.ts";
+import type { TurnSpaces } from "./turn-spaces.ts";
 import type { PiChatSlot } from "./concurrency.ts";
 import { createStepCapController, type PiChatSession } from "./turn-control.ts";
 import {
@@ -128,7 +129,7 @@ export interface PiChatInput {
   /** The platform MCP server the turn's tools come from. */
   platformMcp: {
     url: string;
-    /** The spaces a call may name, and the record of those the conversation touched. */
+    /** What the tools read and record of the conversation. */
     organization: TurnSpaces;
     headers: Record<string, string>;
     fetch?: typeof fetch;
@@ -155,7 +156,10 @@ export interface PiChatInput {
 /** How a turn ended, for the route's follow-ups (the title, the log). */
 export interface ChatTurnOutcome {
   finishReason: ChatTurnFinishReason;
-  /** The text of the turn's last assistant message, for a first turn's title. */
+  /**
+   * The text of the turn's last assistant message, or the agents' answers shown as they are when
+   * the model wrote none, for a first turn's title.
+   */
   answerText: string;
 }
 
@@ -250,6 +254,8 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
   let lastSettledUsage: PiSdkUsage | undefined;
   let afterCompaction: number | undefined;
   let answerText = "";
+  /** The agents' answers shown as they are, by the call that returned each. */
+  const shownAnswers = new Map<string, string>();
   let failure: { error: unknown } | undefined;
 
   try {
@@ -262,6 +268,7 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
       timed(
         buildMcpTools({
           ...platformMcp,
+          ...(prompt.kind === "message" ? { userParts: prompt.parts } : {}),
           fileDelivery: delivery,
           pdfInput,
           largeResults,
@@ -535,10 +542,12 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
       toolCallStamp: (toolName) => (lookupTools?.has(toolName) ? { lookup: true } : undefined),
       toolResponse: (toolName, result, isError, toolCallId) => {
         callPresentations?.ended(toolCallId);
-        const { endedRunId, ...record } = chatToolResponse(toolName, result, isError);
+        const { endedRunId, shownAnswer, ...record } = chatToolResponse(toolName, result, isError);
         // Some models reuse a call's id: each response replaces what the previous one told.
         if (endedRunId) endedRuns.set(toolCallId, endedRunId);
         else endedRuns.delete(toolCallId);
+        if (shownAnswer !== undefined) shownAnswers.set(toolCallId, shownAnswer);
+        else shownAnswers.delete(toolCallId);
         return record;
       },
       requests,
@@ -548,7 +557,10 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
     const turnDriver = driver;
 
     // Reserve the last model call for a tool-free answer.
-    stepCap = createStepCapController({ modelCallCount: () => turnDriver.modelCalls() });
+    stepCap = createStepCapController({
+      modelCallCount: () => turnDriver.modelCalls(),
+      asksToEnd: (toolCallId) => shownAnswers.has(toolCallId),
+    });
     stepCap.attach(typedSession);
 
     timings.constructionMs = Date.now() - startedAt;
@@ -735,5 +747,5 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
     });
   }
   input.slot.release();
-  return { finishReason, answerText };
+  return { finishReason, answerText: answerText || [...shownAnswers.values()].join("\n\n") };
 }

@@ -20,11 +20,23 @@ export function submittedText(parts: readonly Part[], options?: { omitAgent?: bo
   ).trim();
 }
 
-/** What a user entry says as a person reads it: its typed text, directives as `/label`. */
-function userEntryText(parts: UserEntry["parts"]): string {
+/** The typed text of a user entry, directives as `/label`, every space and line break kept. */
+function userEntryText(parts: UserEntry["parts"], options?: { omitAgent?: boolean }): string {
   return readableDirectives(
     parts.map((part) => (part.type === "text" ? part.content : "")).join(""),
-  ).trim();
+    options,
+  );
+}
+
+/**
+ * The text a person wrote in a user entry, as an agent is sent it word for word; `undefined` when
+ * they wrote none, the text of a message resuming after a connection being its card's. An agent
+ * they named is left out: it says who the message is for.
+ */
+export function sentText(parts: UserEntry["parts"]): string | undefined {
+  if (parts.some((part) => part.type === "integration_resumed")) return undefined;
+  const text = userEntryText(parts, { omitAgent: true });
+  return text.trim() ? text : undefined;
 }
 
 /**
@@ -32,7 +44,7 @@ function userEntryText(parts: UserEntry["parts"]): string {
  * the entry carries.
  */
 export function userEntryTitleText(parts: UserEntry["parts"]): string {
-  const typed = userEntryText(parts);
+  const typed = userEntryText(parts).trim();
   if (typed) return typed;
   return parts.find((part) => part.type === "agent_launch")?.title ?? "";
 }

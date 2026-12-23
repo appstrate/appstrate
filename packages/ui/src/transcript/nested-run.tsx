@@ -191,7 +191,10 @@ export function NestedRunBlock({
   const read = reading.status === "ready" || blocks.length > 0;
 
   const title =
-    slot?.title ?? facts?.name ?? runCallLabel(item.arguments) ?? t("run.fallbackLabel");
+    slot?.title ??
+    facts?.name ??
+    runCallLabel(item.arguments, call.packageId) ??
+    t("run.fallbackLabel");
   const summary = launchEnd
     ? [t(launchEnd)]
     : unreadable

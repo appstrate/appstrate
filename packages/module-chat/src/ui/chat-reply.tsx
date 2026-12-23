@@ -6,8 +6,8 @@
  * runs as a run's Journal, by the same rule. What the chat adds goes through the renderer's slots:
  * a text renders through assistant-ui's part at its index (streamed markdown, copy); a call's line
  * opens it in the context panel and says its space; a call keeps its card in view (connect,
- * created package, skill read); a run is followed live (`ChatRunBlock`); the activity or the run
- * the turn is on holds its status region.
+ * created package, skill read); a run is followed live (`ChatRunBlock`), its agent's answer under it
+ * when the platform shows it as it is; the activity or the run the turn is on holds its status region.
  *
  * An activity opens as the reader sets it and when the context panel reveals one of its calls;
  * left alone, it follows the transcript's own rule (`openBlocks`), the one a run's Journal and a
@@ -32,14 +32,16 @@ import {
   activityStep,
   blockInHand,
   transcriptBlocks,
+  type ToolCallItem,
   type TranscriptBlock,
+  type TranscriptItem,
 } from "@appstrate/ui/transcript/rows";
 import { SubjectStack as SharedSubjectStack } from "@appstrate/ui/transcript/subject-glyph";
 import { chatSourceOf, replyItems, turnEndOf } from "./chat-thread.ts";
 import { readTranscriptPage } from "./chat-route.ts";
-import { MarkdownText } from "./markdown-text.tsx";
+import { MarkdownText, WholeMarkdownText } from "./markdown-text.tsx";
 import { useChatHost, useChatTransport, type ChatTransport } from "./runtime-context.ts";
-import { orgSpaceFromHeaders, requestInSpace } from "./run-events.ts";
+import { orgSpaceFromHeaders, requestInSpace, shownAnswerOf } from "./run-events.ts";
 import {
   forgetRevealedToolCalls,
   REVEAL_RING_CLASS,
@@ -124,6 +126,9 @@ function callIdsOf(block: TranscriptBlock): string[] {
     : [];
 }
 
+/** The run's agent answers the person itself ({@link shownAnswerOf}). */
+const answersPerson = (item: ToolCallItem) => shownAnswerOf(item.response?.response) !== null;
+
 export function ChatReply() {
   const { t, lang } = useChatHost();
   const source = useAuiState((s) => chatSourceOf(s.message));
@@ -132,11 +137,13 @@ export function ChatReply() {
   const blocks = React.useMemo(() => transcriptBlocks(items, { fold: true }), [items]);
   const running = reply?.running ?? false;
   const inHand = blockInHand(blocks);
-  // An activity or a run the turn is on holds its status region; an answer being written needs none.
+  // An activity or a run the turn is on holds its status region; an answer, the model's being
+  // written or an agent's shown whole, needs none.
   const showsProgress =
     inHand.call !== undefined ||
     inHand.block?.kind === "activity" ||
-    inHand.block?.kind === "message";
+    inHand.block?.kind === "message" ||
+    (inHand.block?.kind === "runs" && inHand.block.items.every(answersPerson));
   const contentIndex = React.useMemo(
     () => new Map(items.map((item, index) => [item.id, index])),
     [items],
@@ -168,14 +175,15 @@ export function ChatReply() {
     [blocks],
   );
 
-  const slots = React.useMemo(
-    (): TranscriptSlots => ({
-      text: (item) => {
-        const index = contentIndex.get(item.id);
-        return index === undefined ? null : (
-          <MessagePrimitive.PartByIndex index={index} components={{ Text: MarkdownText }} />
-        );
-      },
+  const slots = React.useMemo((): TranscriptSlots => {
+    const textOf = (item: TranscriptItem, Text: () => React.ReactNode) => {
+      const index = contentIndex.get(item.id);
+      return index === undefined ? null : (
+        <MessagePrimitive.PartByIndex index={index} components={{ Text }} />
+      );
+    };
+    return {
+      text: (item) => textOf(item, MarkdownText),
       toolLine: (props) => <ChatToolLine {...props} />,
       breakout: (item) => <CallBreakout item={item} />,
       activity: (block, waitedOn) =>
@@ -185,10 +193,15 @@ export function ChatReply() {
               runningTrailing: <TurnClock />,
             }
           : { lead: null },
-      run: (props, waitedOn) => <ChatRunBlock props={props} waitedOn={waitedOn} />,
-    }),
-    [contentIndex, t],
-  );
+      run: (props, waitedOn) => (
+        <ChatRunBlock
+          props={props}
+          waitedOn={waitedOn}
+          answer={answersPerson(props.item) ? textOf(props.item, WholeMarkdownText) : null}
+        />
+      ),
+    };
+  }, [contentIndex, t]);
   const text = React.useMemo(() => ({ t, locale: lang }), [t, lang]);
   const calls = React.useMemo(
     () => items.flatMap((item) => (item.kind === "tool" ? (runCallOf(item) ?? []) : [])),

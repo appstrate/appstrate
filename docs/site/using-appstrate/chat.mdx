@@ -30,6 +30,35 @@ For example, ask “What is the renewal date in the contract in my connected dri
 
 If you ask “Keep this version of the contract”, an inline run retrieves that revision with the integration and publishes a file. You need permission to launch the run. The file appears on its run page and in the conversation, and its visibility follows the run’s access rules. If the exact revision cannot be retrieved, the assistant asks before keeping a different version. A run can also process Office documents and larger files.
 
+## Talking with an agent
+
+<Callout type="info" title="Preview">
+  An agent answering you in its own name in the chat is not yet in the latest release.
+</Callout>
+
+Ask for an agent, then answer it as you would a person. The assistant reads each message and chooses who it is for: you select neither a mode nor an agent. When you reply to an agent, it receives your message word for word, or only the part meant for it when you also ask for something else. It [continues its last run](/features/runs#continuing-a-run) in this conversation, so it knows what you told each other and what it read.
+
+When the answer is for you, it is shown as the agent wrote it, from the first one on, in a coloured frame just under the line of its run: the files it published, then its text. The assistant does not repeat it, and a reply made only of such frames names no model. The line of the run stays above the frame, as for any other run: the agent's name, its status, its duration and a link to the run. Open it to see what the agent did, including the agents it started. Each message to an agent is still a run, with its own status and cost.
+
+**When the assistant takes over.** It reads the result and answers you itself when something needs an explanation:
+
+- The run failed, was cancelled or ran out of time.
+- The agent returned structured data, which the assistant presents.
+- The answer is too long for the assistant to read whole.
+- The agent worked without one of its integrations. The assistant says so, offers the missing connection and can run the agent again. This applies to every message for as long as the connection is missing, even if you left it out on purpose.
+- A file you attached was not handed to the agent. The assistant tells you which one.
+- The agent is still working when the assistant can no longer wait. It tells you that the work goes on, and [comes back with the result](#runs-that-outlast-an-answer).
+
+It also reads the answer itself when it has more to do with it, for example when you ask it to try an agent it has just built, or to use the answer in its own.
+
+**Files.** When you reply to an agent, the files attached to your message go with it if the agent has exactly one file field and that field accepts them (their type, size and number). Otherwise the assistant reads the file and tells the agent what matters, or tells you that the agent cannot take it. The first time you call an agent, the assistant fills in its inputs, files included.
+
+**Several agents.** Move from one agent to another by writing what you need. An agent you come back to goes on from where you stopped, on the version it was running. When a message needs two agents, each answers in its own frame. You can question the assistant at any point: it knows what the agents told you, so "compare the two answers" works. If you write to an agent that is still working on your last message, the assistant tells you so instead of starting the same work twice.
+
+**An agent composed for one request.** When none of your agents fits, the assistant composes one for the task, and its answer is shown in the same frame. That agent is used once and cannot be continued: ask a follow-up, and the assistant composes another one that knows what it needs from the first.
+
+Any saved agent can be talked to. To have yours answer directly, see [An agent people talk to](/features/agents#an-agent-people-talk-to).
+
 ## Runs that outlast an answer
 
 <Callout type="info" title="Preview">

@@ -3,10 +3,10 @@
 /** What a chat turn records of a platform tool's result (`TranscriptDriverOptions.toolResponse`). */
 
 import { boundToolResult } from "@appstrate/core/bounded-content";
-import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
 import { TRANSCRIPT_ENTRY_BYTE_LIMIT } from "@appstrate/core/transcript";
 import type { ToolResponseRecord } from "@appstrate/runner-pi";
 import { datedConnectOffers } from "../connect-offer.ts";
+import type { PiToolResult } from "./tool-result.ts";
 
 /**
  * Strip an `mcp__<server>__` prefix so tool names match the bare MCP names
@@ -40,14 +40,14 @@ const RESPONSE_BYTE_LIMIT = TRANSCRIPT_ENTRY_BYTE_LIMIT - 16 * 1024;
  * place of the content when it holds bytes the transcript never does, the connect offers dated
  * here, where they are stored, its text cut to {@link RESPONSE_BYTE_LIMIT}; of a failed call, its
  * content alone. The presentation and the spaces a call acted in ride beside it, a failure's
- * included: the card names what the call reached either way. So does the run it returned ended,
- * for the turn alone.
+ * included: the card names what the call reached either way. So do the run it returned ended and
+ * the answer the user reads as it is, for the turn alone: the response says `shownToUser`.
  */
 export function chatToolResponse(
   _toolName: string,
   result: unknown,
   isError: boolean,
-): ToolResponseRecord & { endedRunId?: string } {
+): ToolResponseRecord & Pick<PiToolResult, "endedRunId" | "shownAnswer"> {
   if (result == null || typeof result !== "object" || Array.isArray(result)) {
     return { response: result ?? null };
   }
@@ -57,12 +57,15 @@ export function chatToolResponse(
     presentation,
     actedSpaceIds,
     endedRunId,
+    shownAnswer,
+    terminate: _terminate,
     ...rest
-  } = result as Record<string, unknown> & { presentation?: ToolPresentation; endedRunId?: string };
+  } = result as Record<string, unknown> &
+    Pick<PiToolResult, "presentation" | "endedRunId" | "shownAnswer">;
   const content = Array.isArray(persistedContent) ? persistedContent : rest.content;
   const recorded: Record<string, unknown> = isError
     ? { content, ...(rest.relayed === true && { relayed: true }) }
-    : { ...rest, content };
+    : { ...rest, content, ...(shownAnswer !== undefined && { shownToUser: true }) };
   if ("connectOffers" in recorded) {
     recorded.connectOffers = datedConnectOffers(recorded.connectOffers, new Date());
   }
@@ -71,5 +74,6 @@ export function chatToolResponse(
     ...(presentation ? { presentation } : {}),
     ...(isStringArray(actedSpaceIds) ? { actedSpaceIds } : {}),
     ...(endedRunId ? { endedRunId } : {}),
+    ...(shownAnswer !== undefined ? { shownAnswer } : {}),
   };
 }
