@@ -4,7 +4,6 @@
 
 import { afterEach, beforeAll, describe, expect, it, spyOn } from "bun:test";
 import { act } from "react";
-import type { EnrichedRun } from "@appstrate/shared-types";
 import { installPlainDocument } from "../../../../../packages/ui/test/plain-document.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 import type { ConversationSidebarAction } from "./conversation-sidebar-state.ts";
