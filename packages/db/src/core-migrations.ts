@@ -31,12 +31,16 @@ const MAX_TAGS_LISTED = 10;
 /**
  * Apply every pending core migration. `max: 1`: the lock is per session, so lock and migration
  * must share one connection. `onnotice` silences the migrator's `IF NOT EXISTS` notices.
+ * `migrationsFolder` is another tree only for `scripts/db-squash.ts`, which rehearses one.
  */
-export async function applyCoreMigrations(databaseUrl: string): Promise<void> {
+export async function applyCoreMigrations(
+  databaseUrl: string,
+  migrationsFolder: string = CORE_MIGRATIONS_FOLDER,
+): Promise<void> {
   const client = postgres(databaseUrl, { max: 1, onnotice: () => {} });
   try {
     await withSessionAdvisoryLock(client, CORE_MIGRATION_LOCK_KEY, () =>
-      migrate(drizzle(client), { migrationsFolder: CORE_MIGRATIONS_FOLDER }),
+      migrate(drizzle(client), { migrationsFolder }),
     );
   } finally {
     // Also releases the lock if its unlock failed.
